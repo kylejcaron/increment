@@ -199,22 +199,50 @@ def reader_snapshot():
         con.disconnect()
 
 
-@pytest.mark.parametrize("acknowledged", [True, False])
-def test_legacy_exclusion_context_refuses_before_unit_counts_backend_access(
-    reader_snapshot, monkeypatch, acknowledged: bool
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        *(
+            (
+                {
+                    "experiment": {
+                        "design": {
+                            "mechanism": "encouragement",
+                            "control_group": "control",
+                            "uptake": {"fact": "clicked"},
+                            "exclusion_restriction": {
+                                "acknowledged": acknowledged,
+                                "justification": "legacy assumption statement",
+                            },
+                            "one_sided": False,
+                        }
+                    }
+                },
+                "artifact.context.legacy_exclusion_acknowledged",
+            )
+            for acknowledged in (True, False)
+        ),
+        # An earlier release stored daily sums for a metric that counts distinct values.
+        *(
+            (
+                {"definitions": {"metrics": [{"name": "orders", **metric}]}},
+                "artifact.evidence.unavailable",
+            )
+            for metric in (
+                {"type": "mean", "aggregation": "count_distinct"},
+                {"type": "ratio", "numerator": {"aggregation": "count_distinct"}},
+                {"type": "ratio", "denominator": {"aggregation": "count_distinct"}},
+            )
+        ),
+    ],
+)
+def test_stored_context_refuses_before_unit_counts_backend_access(
+    reader_snapshot, monkeypatch, change: dict[str, dict[str, Any]], code: str
 ) -> None:
     manifest, ref, snapshot, store = reader_snapshot
     payload = json.loads(manifest.context.canonical_json)
-    payload["experiment"]["design"] = {
-        "mechanism": "encouragement",
-        "control_group": "control",
-        "uptake": {"fact": "clicked"},
-        "exclusion_restriction": {
-            "acknowledged": acknowledged,
-            "justification": "legacy assumption statement",
-        },
-        "one_sided": False,
-    }
+    for section, fields in change.items():
+        payload.setdefault(section, {}).update(fields)
     raw = canonical_json(payload)
     context = ArtifactContext(canonical_json=raw, sha256=context_digest(raw))
     legacy_manifest = manifest.model_copy(update={"context": context})
@@ -227,7 +255,7 @@ def test_legacy_exclusion_context_refuses_before_unit_counts_backend_access(
     with pytest.raises(ArtifactContractError) as refused:
         _unit_counts(ArtifactMomentSource.open(store, legacy_ref, expected_context=context))
 
-    assert refused.value.code == "artifact.context.legacy_exclusion_acknowledged"
+    assert refused.value.code == code
     assert snapshot.calls == {"exposures": 0, "measure_stats": 0}
     assert snapshot.executions == []
 

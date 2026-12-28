@@ -22230,6 +22230,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.query.builders`
 
+<span id="query.builders.missing_zero_type"></span>
+
+### `query.builders.missing_zero_type`
+
+**Cause and message:**
+
+<p>metric &#x27;{metric}&#x27; counts distinct values of fact &#x27;{fact}&#x27;, which declares missing: zero, but its column &#x27;{column}&#x27; is of type {dtype}, which has no zero. Declare missing: skip to leave NULL values out, or missing: error.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `DefinitionError`
+
+**Context keys:** `column`, `dtype`, `fact`, `metric`
+
+**Registering modules:** `increment.query.builders`
+
 <span id="query.builders.part_ratiometric"></span>
 
 ### `query.builders.part_ratiometric`

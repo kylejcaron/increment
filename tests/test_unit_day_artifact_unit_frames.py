@@ -13,7 +13,7 @@ import pytest
 
 from increment import from_definitions
 from increment.artifacts import publish_unit_day_artifact
-from increment.errors import CapabilityError, IncrementWarning
+from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError
 from increment.query.artifact_publish import artifact_context
 from increment.query.artifact_reader import ArtifactMomentSource
 from increment.query.session import WarehouseArtifactStore
@@ -29,8 +29,6 @@ pytestmark = pytest.mark.slow
 
 
 def test_publication_rejects_conflicting_canonical_cluster_identity(published_units):
-    from increment.errors import InvalidRequestError
-
     native, _ = published_units
     con = native_connection(native)
     con.raw_sql("""INSERT INTO events
@@ -195,7 +193,9 @@ def test_clustered_non_total_refuses_before_extension_resolution(published_units
     assert caught.value.code == "evidence.grain_unavailable"
 
 
-def _published_plain_reader(root, *, n_units: int, n_days: int, aggregation: str = "sum"):
+def _published_plain_reader(
+    root, *, n_units: int, n_days: int, aggregation: str = "sum", plan: str = "{primary: revenue}"
+):
     """A plain (no-extension) artifact reader over an unwindowed mean metric.
 
     Every unit is exposed on day one and purchases once per day for
@@ -229,7 +229,7 @@ experiments:
     start: 2025-08-01
     end: 2025-08-28
     control_group: control
-    plan: {{primary: revenue}}
+    plan: {plan}
 """)
     events = []
     for index in range(n_units):
@@ -264,11 +264,30 @@ experiments:
         experiment, resolver = from_definitions(definitions, connection, experiment_name="test")
     with pytest.warns(IncrementWarning):
         loaded = load(definitions)
-    context = artifact_context(loaded, loaded.experiments[0], "error")
     store = WarehouseArtifactStore(connection, schema_name="artifacts")
     reference = publish_unit_day_artifact(experiment, resolver, store)
+    context = artifact_context(loaded, loaded.experiments[0], "error")
     reader = ArtifactMomentSource.open(store, reference, expected_context=context)
     return reader, cast(Any, resolver), connection
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        "{primary: revenue}",
+        "{primary: {metric: revenue, decision_method: {name: cuped, variance_reduction: cuped}}}"
+        "\n    n_pre_periods: 7",
+    ],
+    ids=["unadjusted", "cuped"],
+)
+def test_publication_refuses_a_distinct_count(tmp_path, plan):
+    """Daily sums cannot give a user's distinct values."""
+    with pytest.raises(InvalidRequestError) as refused:
+        _published_plain_reader(
+            tmp_path, n_units=2, n_days=1, aggregation="count_distinct", plan=plan
+        )
+    assert refused.value.code == "artifact.evidence.unavailable"
+    assert refused.value.context["metric"] == "revenue"
 
 
 def test_plain_reader_unit_frame_agrees_with_its_own_total_moments(tmp_path):

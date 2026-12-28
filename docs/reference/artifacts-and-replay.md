@@ -106,6 +106,10 @@ definition and source-provenance hashes. Supported requests are
 `cuped_preperiod`, `assignment_counts`, `trigger_population`,
 `trigger_measure_stats`, `encouragement_uptake`, and `site_volume`.
 
+An artifact stores each user's daily sums, which cannot give a distinct count.
+Publishing or opening one refuses with `artifact.evidence.unavailable` when a
+metric of its experiment has `aggregation: count_distinct`; see
+[what to use instead](../guides/metric-types.md#mean).
 
 ### Triggered outcomes and site volume
 

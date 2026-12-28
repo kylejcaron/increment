@@ -37,9 +37,11 @@ from increment.query.builders import (
     first_exposures,
     group_summary,
     join_breakout_dimension,
+    join_pre_period_covariate,
     metric_events,
     panel_spine,
     post_exposure_stats,
+    pre_period_stats,
     site_volume,
     triggered_population,
     union_event_horizon,
@@ -874,11 +876,10 @@ def test_unit_totals_mean_sum_filter(exposures, purchase_events, experiment):
 
 
 def test_unit_totals_mean_count_distinct(exposures, purchase_events, experiment):
-    """Mean (count_distinct): nunique of daily sums over OBSERVED days only.
+    """Mean (count_distinct): the distinct raw values of each unit's window.
 
     A zero-filled day is bookkeeping, not a measurement - it must not
-    inject a phantom 0.0 into the distinct-value count (before this
-    contract, every unit with >=1 eventless in-window day was off by one).
+    inject a phantom 0.0 into the distinct-value count.
     """
     cd_metric = MeanMetric(
         name="revenue_distinct",
@@ -891,62 +892,141 @@ def test_unit_totals_mean_count_distinct(exposures, purchase_events, experiment)
     spine, stats = unit_day_spine_stats(exposures, events, experiment, cd_metric.name)
     totals = unit_totals(spine, stats, cd_metric, experiment).execute()
     totals = totals.set_index("unit_id")
-    # u1: window Aug 1-3, observed daily sums [61.99, 7.50] → nunique = 2
-    #     (Aug 2 has no events - the zero-fill is NOT a distinct value)
-    assert totals.loc["u1", "y"] == 2.0
-    # u2: window Aug 1-3, observed daily sums [30.00] → nunique = 1
-    assert totals.loc["u2", "y"] == 1.0
-    # u3: window Aug 2-4, observed daily sums [19.99] → nunique = 1
-    assert totals.loc["u3", "y"] == 1.0
+    # u1: window Aug 1-3, values {49.99, 12.00, 7.50}; u2: {30.00}; u3: {19.99}
+    assert totals["y"].to_dict() == {"u1": 3.0, "u2": 1.0, "u3": 1.0}
 
 
-def test_unit_totals_mean_count_distinct_is_daily_grain(exposures, con, experiment):
-    """count_distinct operates on the daily-collapsed panel, not raw events.
+# One unit per case, exposed on Aug 1 at 09:00 with a three-day window: its events as
+# (day of August, hour, value), and the different values it holds on each day of the
+# window and up to the end of that day. The last cumulative count is the window's.
+_DISTINCT_CASES = {
+    # Both days sum to 5 from different values.
+    "equal_daily_sums": ([(1, 10, 1), (1, 11, 4), (2, 10, 2), (2, 11, 3)], [2, 2, 0], [2, 4, 4]),
+    "repeated_on_two_days": (
+        [(1, 10, 7), (1, 11, 7), (2, 10, 7), (3, 10, 8)],
+        [1, 1, 1],
+        [1, 1, 2],
+    ),
+    # Before exposure, at exposure and on the fourth day are outside the window.
+    "window_edges": ([(1, 8, 9), (1, 9, 6), (3, 23, 9), (4, 0, 5)], [0, 0, 1], [0, 0, 1]),
+    "above_float_precision": ([(1, 10, 2**53), (1, 11, 2**53 + 1)], [2, 0, 0], [2, 2, 2]),
+    "no_events": ([], [0, 0, 0], [0, 0, 0]),
+}
 
-    u1 has two same-day events (Aug 1: 10.0, 10.0 -> daily sum 20.0) and one
-    event on a different day (Aug 2: 10.0); Aug 3 has no events and does NOT
-    contribute (observed days only - no phantom 0.0). Raw-event distinct
-    values are {10.0} (nunique=1); daily-collapsed distinct sums are
-    {20.0, 10.0} (nunique=2). Asserting y=2.0 locks in both halves of the
-    documented semantic: it would fail as 1.0 if a future change computed
-    nunique over raw per-event values, and as 3.0 if the dense zero-fill
-    leaked back into the distinct set.
-    """
-    grain_events = con.create_table(
-        "grain_events",
-        obj=[
-            {
-                "unit_id": "u1",
-                "ts": dt.datetime(2025, 8, 1, 9, 0, 1),  # not 9:00:00 - avoids colliding
-                # with u1's first_exposure_ts (an equal ts is excluded, see unit_day_panel).
-                "event": "purchase",
-                "amount": 10.0,
-            },
-            {
-                "unit_id": "u1",
-                "ts": dt.datetime(2025, 8, 1, 14, 0, 0),
-                "event": "purchase",
-                "amount": 10.0,
-            },
-            {
-                "unit_id": "u1",
-                "ts": dt.datetime(2025, 8, 2, 9, 0, 0),
-                "event": "purchase",
-                "amount": 10.0,
-            },
-        ],
+
+@pytest.mark.parametrize(
+    ("part", "kind"),
+    [
+        ("mean", int),
+        ("numerator", int),
+        ("denominator", int),
+        ("mean", "item {}".format),
+        ("denominator", "item {}".format),
+    ],
+)
+def test_count_distinct_counts_raw_values_on_every_grain(con, experiment, part, kind):
+    """A window, a day and a running count hold each unit's different raw values, for a
+    mean and for either part of a ratio, and the SQL compiles for the other warehouses."""
+    first = dt.datetime(2025, 8, 1, 9)
+    distinct = Measure(fact="purchase", aggregation="count_distinct", window_days=3)
+    count = Measure(fact="purchase", aggregation="count", window_days=3)
+    metric = (
+        MeanMetric(
+            name="m",
+            entity="unit_id",
+            fact="purchase",
+            aggregation="count_distinct",
+            window_days=3,
+        )
+        if part == "mean"
+        else RatioMetric(
+            name="m",
+            entity="unit_id",
+            numerator=distinct if part == "numerator" else count,
+            denominator=distinct if part == "denominator" else count,
+        )
     )
-    cd_metric = MeanMetric(
-        name="revenue_distinct_grain",
-        entity="unit_id",
-        fact="purchase",
-        aggregation="count_distinct",
-        window_days=3,
+    # A group of one unit has that unit's value as its mean.
+    exposures = ibis.memtable(
+        pa.table(
+            {
+                "unit_id": list(_DISTINCT_CASES),
+                "experiment_id": [experiment.name] * len(_DISTINCT_CASES),
+                "group_id": list(_DISTINCT_CASES),
+                "first_exposure_ts": [first] * len(_DISTINCT_CASES),
+            }
+        )
     )
-    events = metric_events(grain_events, cd_metric, value_column="amount")
-    spine, stats = unit_day_spine_stats(exposures, events, experiment, cd_metric.name)
-    totals = unit_totals(spine, stats, cd_metric, experiment).execute()
-    assert totals[totals["unit_id"] == "u1"]["y"].iloc[0] == 2.0
+    rows = [
+        (unit, dt.datetime(2025, 8, day, hour), "purchase", kind(value))
+        for unit, (events, _, _) in _DISTINCT_CASES.items()
+        for day, hour, value in events
+    ]
+    facts = ibis.memtable(
+        pa.table(
+            dict(zip(("unit_id", "ts", "event", "item"), zip(*rows, strict=True), strict=True))
+        )
+    )
+    events = metric_events(facts, metric, "item")
+    spine, stats = unit_day_spine_stats(exposures, events, experiment, "m")
+    panel = unit_day_panel(exposures, events, experiment, "m")
+    den_stats = den_panel = den_days = None
+    if part != "mean":
+        den_events = metric_events(facts, metric, "item", part="denominator")
+        den_stats = post_exposure_stats(den_events, exposures, source_key="den")
+        den_panel = unit_day_panel(exposures, den_events, experiment, "m")
+        den_days = window_bound_stats(den_panel, metric)
+    value, ref, resid = (
+        ("y_den", "ref_den", "cden1") if part == "denominator" else ("y", "ref_y", "cy1")
+    )
+
+    totals = unit_totals(spine, stats, metric, experiment, den_stats=den_stats)
+    got = {row["unit_id"]: row[value] for row in con.to_pyarrow(totals).to_pylist()}
+    assert got == {unit: running[-1] for unit, (_, _, running) in _DISTINCT_CASES.items()}
+
+    asof = asof_group_summary(panel, metric, den_panel=den_panel)
+    daily = daily_group_summary(
+        window_bound_stats(panel, metric), metric=metric, den_panel=den_days
+    )
+    for summary, case in ((daily, 1), (asof, 2)):
+        by_day = {
+            (row["group_id"], row["ds"].day): _total(row, ref, resid)
+            for row in con.to_pyarrow(summary.filter(summary.ds <= dt.date(2025, 8, 3))).to_pylist()
+        }
+        assert by_day == {
+            (unit, day): expected
+            for unit, counts in _DISTINCT_CASES.items()
+            for day, expected in enumerate(counts[case], start=1)
+        }
+    for expression in (totals, daily, asof):
+        for dialect in ("snowflake", "bigquery", "postgres"):
+            ibis.to_sql(expression, dialect=dialect)
+
+
+def test_count_distinct_preperiod_covariate_counts_raw_values(con, experiment):
+    """The metric's own CUPED covariate counts the different values before exposure."""
+    metric = MeanMetric(
+        name="m", entity="unit_id", fact="purchase", aggregation="count_distinct", window_days=3
+    )
+    exposures = ibis.memtable(
+        {"unit_id": ["u1"], "first_exposure_ts": [dt.datetime(2025, 8, 1, 9)]}
+    )
+    facts = ibis.memtable(
+        {
+            "unit_id": ["u1"] * 4,
+            "ts": [dt.datetime(2025, 7, day, 9) for day in (29, 30, 30, 31)],
+            "event": ["purchase"] * 4,
+            "item": [7, 7, 8, 7],
+        }
+    )
+    stats = pre_period_stats(
+        metric_events(facts, metric, "item"),
+        exposures,
+        experiment.model_copy(update={"n_pre_periods": 7}),
+        source_key="pre",
+    )
+    joined = join_pre_period_covariate(exposures.select("unit_id"), stats)
+    assert con.to_pyarrow(joined).to_pylist() == [{"unit_id": "u1", "x": 2.0}]
 
 
 def test_unit_totals_mean_min_ignores_zero_fill(con):
@@ -2803,6 +2883,7 @@ def test_daily_group_summary_min_max_count_distinct_kept_at_zero_event_day(con):
             "sum_value": 14.0,
             "min_value": 5.0,
             "max_value": 9.0,
+            "n_values": 2,
         },
         {
             "ds": dt.date(2025, 8, 2),
@@ -2810,6 +2891,7 @@ def test_daily_group_summary_min_max_count_distinct_kept_at_zero_event_day(con):
             "sum_value": 0.0,
             "min_value": 0.0,
             "max_value": 0.0,
+            "n_values": 0,
         },
         {
             "ds": dt.date(2025, 8, 3),
@@ -2817,6 +2899,7 @@ def test_daily_group_summary_min_max_count_distinct_kept_at_zero_event_day(con):
             "sum_value": 3.0,
             "min_value": 3.0,
             "max_value": 3.0,
+            "n_values": 1,
         },
     ]
 
@@ -2840,7 +2923,7 @@ def test_daily_group_summary_min_max_count_distinct_kept_at_zero_event_day(con):
         "max": {dt.date(2025, 8, 1): 9.0, dt.date(2025, 8, 2): 0.0, dt.date(2025, 8, 3): 3.0},
         "count": {dt.date(2025, 8, 1): 2.0, dt.date(2025, 8, 2): 0.0, dt.date(2025, 8, 3): 1.0},
         "count_distinct": {
-            dt.date(2025, 8, 1): 1.0,
+            dt.date(2025, 8, 1): 2.0,
             dt.date(2025, 8, 2): 0.0,
             dt.date(2025, 8, 3): 1.0,
         },
@@ -4242,6 +4325,7 @@ def test_asof_group_summary_min_max_count_distinct_kept_before_first_event_unlik
             "sum_value": 0.0,
             "min_value": 0.0,
             "max_value": 0.0,
+            "n_new_values": 0,
         },
         {
             "ds": dt.date(2025, 8, 2),
@@ -4249,6 +4333,7 @@ def test_asof_group_summary_min_max_count_distinct_kept_before_first_event_unlik
             "sum_value": 7.0,
             "min_value": 7.0,
             "max_value": 7.0,
+            "n_new_values": 1,
         },
         {
             "ds": dt.date(2025, 8, 3),
@@ -4256,6 +4341,7 @@ def test_asof_group_summary_min_max_count_distinct_kept_before_first_event_unlik
             "sum_value": 6.0,
             "min_value": 3.0,
             "max_value": 3.0,
+            "n_new_values": 1,
         },
     ]
 
@@ -5963,7 +6049,7 @@ def test_unit_day_stats_are_sparse_and_aggregation_free(con):
         ("avg_event", 47.0 / 3),
         ("min", 7.0),
         ("max", 25.0),
-        ("count_distinct", 2),
+        ("count_distinct", 3),
     ],
 )
 def test_every_aggregation_recovers_from_unit_day_stats(con, aggregation, expected):
@@ -5982,6 +6068,7 @@ def test_every_aggregation_recovers_from_unit_day_stats(con, aggregation, expect
                 ],
                 "metric": ["m"] * 3,
                 "value": [15.0, 25.0, 7.0],
+                "distinct_value": [15.0, 25.0, 7.0],
             }
         ),
         overwrite=True,
@@ -6545,6 +6632,11 @@ def test_resolved_measure_key_is_filter_order_insensitive():
     # Different filters still produce different keys.
     c = Measure(fact="purchase", aggregation="sum", filters=[f_country])
     assert resolved_measure_key(c, value_column="amount") != resolved_measure_key(
+        a, value_column="amount"
+    )
+    # A distinct count reads raw values that a sum's stats table does not hold.
+    d = a.model_copy(update={"aggregation": "count_distinct"})
+    assert resolved_measure_key(d, value_column="amount") != resolved_measure_key(
         a, value_column="amount"
     )
 

@@ -85,12 +85,32 @@ event-value sum by the qualifying event count; `avg_calendar_day` divides the
 sum by the inclusive admitted calendar-day count, treating eventless days as
 zero. Bare `avg` is rejected.
 
-Calendar reports refuse `count_distinct` on a mean, or on a ratio's numerator or
-denominator, with `report.metric.unsupported`, before any data is read. Their
-per-unit values keep only daily sums, which cannot recover the distinct raw values
-per unit. For distinct raw values over a period, use a total `count_distinct`: it
-compares exact raw values, so integers above 2^53 and decimals stay distinct. Its
-NULL handling follows `missing`.
+`count_distinct` is the number of different values of the fact's column among a
+user's qualifying events in that user's own window. A value seen on several days
+counts once, and a user without events counts 0. Raw values are compared, so
+integers above 2^53, decimals and text stay distinct. NULL is not a value:
+`missing: skip` leaves it out, and `missing: zero` reads it as 0. A column of
+text, dates or UUIDs has no zero: there `missing: zero` is refused with
+`query.builders.missing_zero_type`. A ratio's numerator and denominator, a CUPED covariate and a total count the same way. A daily view counts
+the values of that day and an as-of view the values seen so far, so daily counts
+do not add up to the window's count.
+
+Two paths keep only each user's daily sums, which cannot give this count. They
+refuse such a mean, quantile or ratio part before any data is read:
+
+- calendar reports, with `report.metric.unsupported`. A total `count_distinct`
+  counts the different values over all users;
+- unit-day artifacts, with `artifact.evidence.unavailable`, also when an earlier
+  release published them.
+
+Analyze such an experiment with `from_definitions`.
+
+!!! warning "Counting per user in your own SQL"
+    A count made in the fact source's SQL and declared with `aggregation: sum` is
+    right only if it takes just the events after that user's first exposure and
+    inside the metric's window, and if its row is dated at one of those events.
+    A count over all of a user's events can turn the sign of the effect, without
+    a warning. Its daily and as-of views do not follow the count over time.
 
 ```yaml
 - type: mean

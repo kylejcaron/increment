@@ -455,6 +455,7 @@ def history_table(records: list[tuple[Run, ResultCell]]) -> pa.Table:
         [
             ("run_id", pa.string()),
             ("execution_identity_hash", pa.string()),
+            ("package_version", pa.string()),
             ("cell", pa.string()),
             ("point", pa.float64()),
             ("lower", pa.float64()),
@@ -473,6 +474,7 @@ def history_table(records: list[tuple[Run, ResultCell]]) -> pa.Table:
             {
                 "run_id": run.run_id,
                 "execution_identity_hash": run.execution_identity_hash,
+                "package_version": cell.provenance.package_version,
                 "cell": canonical_json_bytes(cell.to_payload()).decode(),
                 "point": None if summary is None else summary.point,
                 "lower": None if summary is None else summary.lower,

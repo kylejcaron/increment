@@ -331,6 +331,15 @@ values.
 
 ### Current changes
 
+- `aggregation: count_distinct` on a mean, a quantile or a ratio part of a warehouse experiment
+  counts the different raw values in each user's window. 0.1.0a6 and before counted different
+  daily sums: five items a day against two read 0% where the effect is +150%. Run such
+  experiments again; saved results keep the old numbers. Unit-day artifacts refuse such metrics
+  with `artifact.evidence.unavailable`. See
+  [what it counts](guides/metric-types.md#mean) and
+  [what happens to saved files](reference/release-history.md#corrected-results-segments-covariates-and-planned-sizes).
+- The verdict of a clustered metric whose control average is below zero is no longer reversed.
+  Read such verdicts from 0.1.0a6 and before again; their effects and intervals were right.
 - A covariate that the metric itself measures is refused with `cate.covariate.is_outcome` for
   CUPED, observational and factor adjustment: its value column, a ratio's numerator or
   denominator, the uptake column, or on definitions a `static` property on the aggregated
@@ -346,8 +355,8 @@ values.
   standard error read 0.25 where the segment analyzed alone gives 0.39. That arm's own row is
   still unavailable. An arm with one unit in a segment, none with a value, or an average at or
   below zero no longer takes the other arms' `Method.cuped` rows, or the whole breakout, with it;
-  nor does an arm in which nobody converts. Under Bonferroni with a prior, an arm with one unit no
-  longer widens the other arms' `Method.cuped` intervals.
+  nor does an arm in which nobody converts. This holds under Bonferroni with a prior too, where an
+  arm with one unit left the other arms' `Method.cuped` rows without a result.
 - A sample size, power or smallest effect planned from a pilot credits CUPED only when CUPED is
   the pilot's decision method. A pilot that listed it as a sensitivity method was sized as if it
   decided: 214 users per arm where 744 are needed. Declare CUPED as the `decision_method` to plan

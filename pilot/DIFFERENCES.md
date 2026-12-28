@@ -114,7 +114,6 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | join an events table that shares no user with the experiment | everybody has zero | the same zeros, and the note `no_events` with the number of events in that table |
 | have an events table without a row | everybody has zero, with a warning | nobody has a value |
 | have events dated in the future | they are read, and make the table look complete | left out, with the note `events_in_future` |
-| count different values over several days (`count_distinct`) | the different daily totals are counted | the different values |
 | have users seen before `start` and again after it | they enter at the later time | left out, with the note `exposed_before_start` |
 | have rows without a user or a time in the exposure log | left out, without a word | left out, with the note `exposures_torn` and their number |
 | have NaN among the amounts, with `missing: skip` or `zero` | the analysis fails | NaN is an empty cell, as in a dataframe |
@@ -376,7 +375,6 @@ Both answers can be defended; the new one was chosen for the reason given.
 |---|---|---|---|
 | fill a gap in a covariate under a trigger | with the average of all triggered units | of the units analyzed | as a dataframe does |
 | have dates without a time in the events or the exposures | refused | compared by day, with the note `exposure_day_whole` | many tables hold dates only |
-| count the different words of a column (`count_distinct`) | fails, as it adds them up | counted | |
 | name an obvious way to secrets, settings or raw files in the SQL of a definitions file (`duckdb_secrets`, `read_text`) | allowed | refused; the SQL can still read whatever its connection may read, so a file from someone you do not trust needs a connection that may read little | |
 | have names that differ in capitals only | both are kept | refused | some warehouses take them for one |
 | have rows without a user in a table of properties | refused | they match nobody and are left out | |

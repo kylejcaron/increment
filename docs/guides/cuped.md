@@ -150,8 +150,9 @@ and [source rules](../reference/variance-reduction.md#ratio-covariate-sources).
 ## In YAML definitions
 
 `n_pre_periods` supplies each metric's pre-period total; it does not request
-adjustment. For a ratio it totals the numerator. The window ends at each
-unit's first exposure timestamp, and no pre-period activity means zero.
+adjustment. For a ratio it totals the numerator; for `count_distinct` it counts
+the distinct values. The window ends at each unit's first exposure timestamp, and
+no pre-period activity means zero.
 Exposure timestamps must be recorded the same way in every arm.
 
 ### Per-metric method bindings
