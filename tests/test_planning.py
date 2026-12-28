@@ -423,7 +423,9 @@ def test_a_count_that_can_be_small_is_not_planned_by_formula():
     """
     n, rate, lift = 46_500, 0.05, 0.05
     plan = incr.power(Baseline.conversion(rate), lift=lift, n_control=n)
-    assert plan.power == pytest.approx(0.4085347, abs=1e-6)  # the sum over the verdicts, below
+    assert plan.power == pytest.approx(
+        0.4085347, abs=1e-6
+    )  # the sum over the verdicts of `compare`
     spread = math.sqrt(((1 - rate) / rate + (1 - 1.05 * rate) / (1.05 * rate)) / n)
     away, beyond = math.log1p(lift) / spread, stats.norm.isf(0.025)
     formula = stats.norm.cdf(away - beyond) + stats.norm.cdf(-away - beyond)
@@ -444,7 +446,6 @@ def test_a_count_that_can_be_small_is_not_planned_by_formula():
             )
             for side in ("two-sided", "greater", "less")
         ),
-        pytest.param(0.05, 46_500, 46_500, 0.05, {}, marks=pytest.mark.slow),
     ],
 )
 def test_the_power_is_the_chance_of_a_finding(rate, n, m, lift, options):

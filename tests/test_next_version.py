@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
-import sys
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).parents[1] / "scripts" / "next_version.py"
+from scripts.next_version import main
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -20,10 +22,9 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    path = tmp_path / "repo"
-    path.mkdir()
+@pytest.fixture(scope="module")
+def template(tmp_path_factory) -> Path:
+    path = tmp_path_factory.mktemp("template")
     _git(path, "init", "-q", "--initial-branch=main")
     for key, value in {
         "user.name": "Version test",
@@ -37,14 +38,19 @@ def repo(tmp_path: Path) -> Path:
     return path
 
 
+@pytest.fixture
+def repo(template: Path, tmp_path: Path) -> Path:
+    return Path(shutil.copytree(template, tmp_path / "repo"))
+
+
 def _resolve(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(SCRIPT), "--repo", str(repo), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
+    """What the script gives, without a start of Python for each question."""
+    with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+        try:
+            code = main(["--repo", str(repo), *args])
+        except SystemExit as refused:
+            code = refused.code
+    return subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue())
 
 
 @pytest.mark.parametrize(
