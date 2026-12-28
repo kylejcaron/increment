@@ -49,6 +49,8 @@ This complete config opts 10% of the `shopping` population out of the `checkout`
 
 Request `checkout`, not `cart`. Each layer picks at most one of its experiments for a unit under a common configuration. A standalone experiment (not listed in any layer) can be requested by its own key. Holdouts cover only their explicit layer and standalone targets; different layers can overlap.
 
+For arm weights that follow each arm's results so far, see [Steer traffic with a bandit](bandit-weights.md).
+
 ## Decide once, then deliver
 
 In Python, import `compile_allocation` from `increment.assignment`. Compile the decoded config once and call `evaluator.decide("checkout", unit_id)`. In JavaScript, import `compileAllocation` from `@increment/assignment` and call `await evaluator.decide("checkout", unitId)`. Use the same identity string on every request. IDs are case-sensitive; `"007"` is not `"7"`.
@@ -72,6 +74,6 @@ Keep held-out units on baseline behavior across all covered surfaces. Compare ev
 
 ## Ramp without moving existing members
 
-Archive each revision. Increasing only enrollment preserves earlier members' arms. Adding a range in unused capacity leaves existing ranges in place. Changing arm weights, occupied ranges, keys or IDs can move units; in an active layer, use one consistent revision across surfaces. If you must preserve assignments through such changes, serve persisted assignments or end the affected experiments first.
+Archive each revision. Increasing only enrollment preserves earlier members' arms. Adding a range in unused capacity leaves existing ranges in place. Changing arm weights, occupied ranges, keys or IDs can move units; in an active layer, use one consistent revision across surfaces. If you must preserve assignments through such changes, serve persisted assignments or end the affected experiments first. A [bandit](bandit-weights.md#update-as-results-arrive) changes arm weights at every update, so serve persisted assignments.
 
 To reproduce a decision, compile the archived SDK config and pass the original target and unit ID. The SDK uses a different protocol from the legacy `AssignmentSpec` ledger verifier. See the [v1 protocol and vectors](../reference/assignment-protocol-v1.md) and [replay boundary](../reference/artifacts-and-replay.md#assignment-evidence-and-replay).

@@ -43,6 +43,29 @@ definitions, the design's `complete_event_metrics` alone does. A recorded
 null is unknown; denominators and forecasts are never supplied by this
 rule. There is no complete-case comparison.
 
+**Timestamped events.** With `SwitchbackAssignment(calendar=SwitchbackCalendar(start=...,
+step=...))`, `from_switchback_frame` takes a `timestamp` column in place of `step`. The
+calendar places each event in the step that contains it; an event exactly on a boundary
+belongs to the step that starts there, and a timestamp with no time zone is read as UTC.
+Events in one step combine per unit, cycle, period and step: sum-type values add; a
+conversion is true when any event has a value other than zero, with no 0/1 check; a null
+in any event makes the step unknown. Integer `step` columns keep refusing duplicate rows
+and conversion values other than 0/1. Events outside the horizon are dropped and counted
+(see `assignment_diagnostic` below). A calendar requires `schedule=`: an absent event
+cannot show an assignment.
+
+**Drawn schedules.** `draw_switchback_schedule(assignment, identification, ...)` returns a
+log that carries its assignment and identification. Passing it as `schedule=` lets
+`from_switchback_frame` omit both, and a different assignment or identification is refused.
+The log's `draw_seed` and `draw_procedure` columns record which draw made it. The procedure
+is versioned, so a change to the draw gets a new name: a design with one treatment arm is
+drawn by `increment.switchback.schedule.v1`, a per-window coin flip with several treatment arms
+by `increment.switchback.multi_arm_window.v1`, and any other design with several treatment arms
+by `increment.switchback.multi_arm_schedule.v1`.
+`draw_attempts` reports the attempts used, up to 100; 1 means the first draw passed
+and no redraw was needed. The draw is not an assignment service:
+it produces a seeded log before launch, and the log is saved beside the data.
+
 **Warehouse definitions.** A switchback `design` in experiment definitions
 names `roster`, `schedule` and `observations` relations in place of the
 roster, log and response table above; the
@@ -50,9 +73,10 @@ roster, log and response table above; the
 shows each. The same schedule validation applies. Cycle, period and step
 columns must have an integer type, and metric fact columns an integer,
 DECIMAL or (for a conversion) boolean type
-(`source.switchback.float_fact` for a floating-point type). Every run captures
-the three relations once in TEMP tables; live reads refuse with
-`source.switchback.capture_required`.
+(`source.switchback.float_fact` for a floating-point type). An optional
+`forecasts` relation supplies the pre-assignment forecasts for CUPED. Every run
+captures the three relations, plus `forecasts` when a metric adjusts by it, once
+in TEMP tables; live reads refuse with `source.switchback.capture_required`.
 
 **Separate forecast table.** For scalar mean CUPED, `pre_assignment_forecasts`
 needs exactly one row per unit × cycle × period, using the builder's key
@@ -172,6 +196,72 @@ For both metrics, the test subtracts the declared threshold before rounding
 the effect for display. This matters when a guardrail sits within a few
 floating-point steps of the estimated effect.
 
+### Percent of the control level
+
+`lift` divides the additive effect Δ̂ by the control level μ̂_C (`mean_control`). Its
+interval inverts a Fieller set on the pair (Δ̂, μ̂_C), over the same independent replicates
+(units or blocks) and degrees of freedom as the additive interval. With n replicates, D_i
+and C_i the per-replicate effect and control level, and S_DD, S_CC and S_DC the centered
+sums of squares and cross-products:
+
+- var_a = S_DD/(n(n−1)), var_c = S_CC/(n(n−1)), cov = S_DC/(n(n−1));
+- q is the t quantile on n−1 degrees of freedom at α/2 (two-sided) or α (one-sided);
+- the set is the θ with (Δ̂ − θμ̂_C)² ≤ q²(var_a − 2θ·cov + θ²·var_c).
+
+The set is bounded exactly when μ̂_C² > q²·var_c. The displayed interval is the central
+inversion, so a one-sided test also shows both percent bounds, at coverage 1 − 2α. The
+additive interval for paired and fixed-count rows is central at 1 − 2α too; window, ratio
+and CUPED additive intervals stay open on one side.
+
+The reason is the first condition that applies, in this order:
+
+| # | Condition | `relative_unavailable_reason` | Point |
+|---|---|---|---|
+| 1 | Ratio, forecast-adjusted or variance-envelope (dataframe route) | `unsupported_construction` | none |
+| 2 | Additive row has no point | the additive reason | none |
+| 3 | No finite control level recorded | `control_level_unrecorded` | none |
+| 4 | μ̂_C = 0 | `zero_denominator` | none |
+| 5 | μ̂_C < 0 on a signed metric | `nonpositive_arm_mean` | none |
+| 6 | Δ̂/μ̂_C overflows binary64 | `relative_unrepresentable` | none |
+| 7 | Additive row has a point but no test | the additive reason | Δ̂/μ̂_C |
+| 8 | Var(μ̂_C) = 0 while Var(Δ̂) > 0 | `zero_variance` | Δ̂/μ̂_C |
+| 9 | Every D_i = θ̂C_i, so the covariance is not representable | `zero_relative_variance`, `joint_covariance_indefinite` or `joint_covariance_unrepresentable` | Δ̂/μ̂_C |
+| 10 | The set is `unavailable` or `empty`, or its estimate is null | `relative_unrepresentable` | none |
+| 11 | μ̂_C² ≤ q²·var_c: the central set is disconnected or all real numbers | none: the set is kept, and the percent bounds are null | Δ̂/μ̂_C, without bounds |
+| — | Saved before this change | `not_recorded`, set on read and never written back | none |
+
+Row 8 withholds bounds because a zero estimated spread from few replicates is not a known
+zero: the set would treat the control level as known. Row 11 keeps the set with no reason.
+The additive row is never changed by any of these conditions.
+
+On a per-window design (`BernoulliWindowOrder`), the replicates are windows. Each kept series is
+one kept unit at unit grain, or the roster-mean series at shared-block grain. The pair (Δ̂, μ̂_C)
+is the weighted difference and the weighted control mean, with weights
+w_u = (n_1u + n_0u) / Σ_v (n_1v + n_0v) over the kept series. With s²_au the sample variance of
+arm a's windows in series u and n_au its window count:
+
+- var_a = Σ w_u² (s²_1u/n_1u + s²_0u/n_0u),
+- var_c = Σ w_u² s²_0u/n_0u, and cov = −var_c, because Δ̂ and μ̂_C both use the control arm.
+
+The degrees of freedom are the additive Welch–Satterthwaite value, and the Fieller set and
+reason table above apply unchanged. The ratio of weighted sums means the percent describes
+the kept windows as a whole, not an average of per-unit percents. Window ratio and
+forecast-adjusted rows take condition 1 and report `unsupported_construction`.
+
+The calibration protocol, `calibration/protocols/switchback_percent_lift.md`, is accepted: all
+256 judged cells pass, and the weakest has relative coverage 0.9458. The table,
+`calibration/protocols/switchback_percent_lift_table.md`, lists every cell. Cells at 80% order
+probability are published but not judged. For continuous outcomes with a fixed additive effect,
+the nominal 95% percent interval covered the true value in 89–94% of runs. With conversions near
+5%, bounds appeared in under 1% to about 10% of runs with 4 replicates, and in about 1% to 42%
+with 6.
+
+The per-window percent-lift calibration, `calibration/protocols/switchback_windows_percent_lift.md`,
+covers the 45 grid records at 2,000 repetitions each. Its 34 judged cells have relative coverage
+between .9405 and .9585 against nominal .95, and the weakest is unit N = 2, T = 336, p = .5, ρ = 0.
+Every admitted repetition has a bounded set in every cell. The shared 48-window, p = .8 cell is
+reported with the additive interval, below.
+
 ### Market and geo units
 
 Set `unit` to the entity that drew its own schedule. For a geo experiment,
@@ -199,10 +289,20 @@ See [Reading results](result-fields.md) for contrast rows and
 - **`estimand`:** for example, `retained_window_total_difference` (a
   difference in totals), `retained_window_conversion_difference` (a
   probability difference), or `retained_window_ratio_difference` (a
-  difference in rates). None is relative lift.
+  difference in rates). The percent of the control level is in the fields below.
+- **`lift`, `lift_lb`, `lift_ub`:** the percent-lift point and bounds, stored as fractions
+  (0.12 is 12%). The point is null when the additive row has no point; a bound is null
+  when the set is unbounded.
+- **`mean_control`:** the control level that divides the effect; null when unrecorded.
+- **`relative_unavailable_reason`, `relative_error_code`, `relative_error_context`:**
+  set when percent lift is unavailable. The code is
+  `estimation.contrast.percent_lift_unavailable`, and the context names the metric,
+  the reason and either the arm or the construction. A result saved before this change
+  reads `not_recorded` until it is run again.
 - **`n_units`, `n_cycles`, `n_blocks`, `dof`:** roster and replicate counts.
   For a shared schedule, `n_units` is the roster size and
   `n_cycles=n_units*n_blocks`; roster size is not the inferential sample size.
+  `n_units` and `n_cycles` are 0 on an unavailable comparison that no unit supports.
 - **`ct_cycles`, `tc_cycles`:** realized order draws: unit-cycle draws under
   `independent_bernoulli_order`, block draws under `shared_schedule`.
 - **`periods_per_cycle`, `treated_periods`, `treatment_probability`:**
@@ -229,14 +329,19 @@ validated schedule evidence for an experiment built with
 `probability_ct`, `randomization_law`, `independence_grain`,
 `schedule_complete`, `n_units`, `n_cycles`, `n_blocks` for shared schedules,
 `ct_count` and `tc_count` for paired draws or the declared fixed-count
-exposure, washout/observation/retained step and row counts, `carryover_order`,
-`identifying_assumption`, and any integrity failures. For fixed count it
+exposure, washout/observation/burn-out/retained step and row counts, `carryover_order`,
+`identifying_assumption`, `events_before_start` and `events_after_end` (events dropped
+outside a calendar's horizon; null without a calendar), and any integrity failures. For fixed count it
 checks the number of treated positions and realized support, not equality
 of pattern frequencies. It is not an SRM test and contains no p-value or anytime-valid
-guarantee. Unit-arm checks do not apply to switchback order randomization:
-`health_check` reports assignment balance as unavailable
-(`integrity.switchback_assignment_law`) and `srm` refuses with
-`facade.analysis.contrast_unavailable`.
+guarantee. Unit-arm checks do not apply to switchback order randomization. For a per-window
+switchback (`from_switchback_frame` with `BernoulliWindowOrder`), `health_check`
+tests the assigned window counts with the same gate and always-valid test the
+readout's integrity check uses. On the warehouse route the same test runs on the assignment-only
+diagnostic captured with the schedule, so `health_check` reads no outcome data. For every
+other switchback law, `health_check` reports assignment balance as unavailable
+(`integrity.switchback_assignment_law`). `srm` refuses for every switchback law, per-window
+included, with `facade.analysis.contrast_unavailable`; `health_check` is the assignment-count check.
 
 Unit-cycle envelopes support additive `sum` aggregation only; they reject
 `any`/conversion shifts, whose binary support does not permit an unrestricted
@@ -321,14 +426,16 @@ Switchback construction failures expose these stable codes:
 - **`source.frame.switchback.metric`:** an unsupported metric or option,
   such as quantile, retention, winsorization, `missing="skip"`, CUPED on
   a ratio or conversion, a sensitivity method or a prior.
-- **`source.frame.switchback.columns`:** a required column is missing, or the
-  group labels are empty/non-string.
+- **`source.frame.switchback.columns`:** a required column is missing, the group labels
+  are empty/non-string, or the time and step columns disagree with the calendar:
+  `timestamp_required`, `timestamp_without_calendar`, `step_with_calendar`, or `step_required`.
 - **`source.frame.switchback.domain`:** unit labels or cycle/period/step domains
   are invalid, including non-contiguous cycles or out-of-range positions.
 - **`source.frame.switchback.schedule`:** examples include duplicate cells,
   a gap in a dense schedule, the wrong treated count, a shared schedule
   that differs between units, insufficient position support or a paired
-  schedule that fails its realized-order check.
+  schedule that fails its realized-order check. A draw that finds no supported
+  schedule in 100 attempts refuses with `reason="no_supported_draw"`.
 - **`source.frame.switchback.missingness`:** a required value is null on
   the dense route.
 - **`source.frame.switchback.assignment_unrecorded`:** a declared unit,
@@ -343,6 +450,19 @@ Switchback construction failures expose these stable codes:
   metric with its reason; requesting its pilot refuses.
 - **`source.frame.switchback.numeric`:** a metric, aggregate, inverse-probability
   contribution, or reduction is non-finite or overflows.
+- **`source.frame.switchback.calendar`:** event times cannot be placed on the calendar.
+  `not_a_timestamp`: the event column is not a datetime (a date, text, or pandas `object`).
+  `null_timestamp`: an event has no time. `no_events_in_horizon`: events were supplied and
+  none is inside the horizon; the context carries both counts and the horizon's UTC bounds.
+- **`definition.assignment.calendar`:** the calendar is invalid: `naive_start` (the start has
+  no time zone), `nonpositive_step`, or `numeric_start` or `numeric_step` (a bare number
+  instead of a date and time or a duration).
+- **`source.frame.switchback.observation_design`:** the schedule log does not fit the analysis:
+  a calendar without `schedule=`, a drawn log whose assignment or identification differs,
+  an invalid `seed`, a role column named `period_start` or `period_end` (with a calendar),
+  `draw_seed` or `draw_procedure`, or, with a calendar, a `cycles` whose horizon end
+  (`start + cycles * periods_per_cycle * steps_per_period * step`) is not a representable
+  instant (field `cycles`; use fewer cycles or a shorter step).
 
 - **`source.switchback.float_fact`:** warehouse switchback facts with a
   floating-point type are refused to preserve exact period totals. Cast the
@@ -364,7 +484,7 @@ Switchback construction failures expose these stable codes:
   blocks refuses with `InvalidRequestError`, code
   `estimation.contrast.switchback_block_inference`.
 - The validator raises `InvalidRequestError` for assignment, identification,
-  columns, domain, schedule, missingness, numeric, and units codes;
+  columns, domain, schedule, missingness, numeric, calendar, observation_design, and units codes;
   unsupported metric options use `CapabilityError`.
 - Multiple primary metrics are supported and receive the compiler's
   conservative alpha splitting. Duplicate metric specifications refuse with
@@ -585,6 +705,140 @@ even though prefixes are shared. This method is
 `simultaneous_n_bernoulli_hoeffding`. Availability is recomputed at every
 prefix without assuming monotonicity. Replay the selected certificate
 with default fixed-query power and `mc_error=mc_error_per_n`.
+
+### Relative minimum detectable effect
+
+A baseline with `mean_control` (μ_C) and `sd_control` (σ_C) gives two relative figures. A
+replicate-level pilot fills both on `SwitchbackPowerResult`. A pilot on a non-ratio window metric
+fills `mean_control` on `SwitchbackWindowBaseline` when the window-weighted control mean is
+positive; a ratio pilot records none, so both figures stay unset. A hand-built baseline gets both
+figures only if it sets `mean_control`.
+
+- `mde_relative = mde_abs / mean_control`: the minimum detectable total effect over the control
+  level, not measured from the null, as a fraction of that level (0.12 is 12%). It is null with
+  `mde_relative_unavailable_reason` when the inputs are missing; the reason is `not_requested`,
+  the additive reason, or `unrepresentable` when the ratio overflows binary64.
+- `relative_bounds_probability`: the chance the percent-lift interval has bounds, computed as
+  `admission × F̄_nct(q; df, λ)`, where `q` is the procedure's critical value at `df`. For a
+  replicate baseline, `df = n−1` and `λ = √n·μ_C/σ_C`. For a window baseline,
+  `λ = μ_C·√(K̄(1−p)T)/σ_C`, where `K̄` is the expected number of kept units, `p` the treated
+  probability and `T` the windows per unit (for a shared schedule, `K̄ = 1` and `T` is the total
+  window count), and `df` is the Welch df of the closed-form
+  variance. It is null with `relative_bounds_probability_unavailable_reason` when the request
+  is `not_requested`, the sample size or admission is missing, the additive variance at the
+  requested effect is zero (`degenerate_zero_variance`), the procedure's metric differs from
+  the baseline's (`metadata_mismatch`), or a window plan has fewer than two expected windows in
+  an arm (`insufficient_expected_windows`, so the Welch df is undefined). It can also be null
+  with `numerical_resolution` or `unrepresentable` when the probability cannot be resolved or
+  stored. It is 0.0 when σ_C is 0, unless the additive variance is zero or df is unavailable
+  (both give null).
+
+The two fields follow the runtime rules for bounds: a positive control level, and a withheld
+interval when the control spread is zero.
+
+## Per-window coin-flip planning
+
+A per-window design (`BernoulliWindowOrder`) plans from a `SwitchbackWindowBaseline`.
+It holds the window standard deviations by arm and `windows_per_unit`, which is
+required at unit grain and absent for a shared schedule. `sd_treated` defaults to
+`sd_control`. Recorded untreated history (`SwitchbackWindowBaseline.from_control_windows`)
+and a pilot (`planning_baseline`) both give 80% upper bounds on the pooled spread,
+not point estimates. A pilot on a non-ratio metric with a positive window-weighted control mean
+also records `mean_control`, the control level the runtime divides by; a ratio pilot records none.
+
+Units with fewer than two windows in an arm are dropped, so the number of kept units
+is random. With per-unit admission probability `A` and `N` units, the planner
+replaces the exact distribution of the kept count with its expected value:
+
+    K̄ = N·A / (1 − (1 − A)^N),        B = 1 − (1 − A)^N
+
+Power is `B` times the normal-approximation power at `K̄` kept units. The expected count stands
+in for the random kept count, so the power is not averaged over the exact distribution of that
+count. `admission_probability` reports `B`.
+
+### Per-window interval coverage
+
+The calibration in `calibration/protocols/switchback_windows.md` simulates the Welch t
+interval and the forecast-adjusted interval under per-window coin flips: 2,000
+repetitions per cell, Gaussian outcomes, AR(1) correlation `ρ` between windows. Only
+Gaussian outcomes were simulated; skewed or heavy-tailed outcomes were not.
+
+- Every rule-applicable cell (34 cells whose expected minority-arm window count is at
+  least 40) has Welch coverage between .9405 and .9585 against nominal .95.
+- Shared schedule, 48 windows, p = .8 (9.6 minority windows) is the known weak spot.
+  Welch coverage is .9269 at ρ = 0 and .9375 at ρ = .95, and the Welch size is .0741
+  at ρ = 0 against nominal .05. The normal quantile gives .911 and .923. The window
+  percent-lift interval has the same relative coverage in this cell, .9269 and .9375, so
+  the under-coverage applies to both. This cell is reported but not gated; treat its
+  intervals as too narrow.
+- Percent-lift intervals were simulated on the same grid, in
+  `calibration/protocols/switchback_windows_percent_lift.md`. Coverage is in that report's
+  table, not repeated here.
+- Unit grain with 2 or 4 units, 48 windows, p = .8 (19.2 and 38.4 minority windows):
+  Welch coverage .937 to .950. Reported, not gated.
+- The forecast-adjusted interval covers .940 to .961 in the 36 unit-grain cells and is
+  available in every repetition. On a shared schedule it covers .9515 to .959, except at 48
+  windows and p = .8, where it covers .9319 (ρ = 0) and .9242 (ρ = .95) and is unavailable in
+  4 and 7 of 2,000 repetitions. These simulated forecasts are linearly related to the outcome.
+- The extra diagnostic cell (20 units, 14 windows, p = .8, minority count 56) refuses no
+  repetitions. Welch coverage is .9575 and forecast-adjusted coverage is .958.
+- Ratio metrics are not part of this calibration; their interval coverage is not calibrated.
+
+### Per-window ratios
+
+A per-window ratio is the ratio of each arm's totals across units, weighted by each unit's
+share of windows, `w_s`. It is not the average of the units' own ratios. More units and more
+windows both shrink its bias. With `Ȳ_s` and `D̄_s` a unit's mean numerator and denominator in
+an arm, and `n_s` its window count there:
+
+    Ȳ = Σ w_s · Ȳ_s,        D̄ = Σ w_s · D̄_s,        R = Ȳ / D̄
+
+The point is the treated `R` minus the control `R`. Each window contributes `(Y − R·D) / D̄`.
+Its variance is the sum over arms and units of `w_s² · s² / n_s`, where `s²` is the sample
+variance of the contributions around that unit's own mean, with Satterthwaite degrees of
+freedom over the same terms. This is a first-order approximation. Planning from a pilot or
+from recorded windows uses the same contributions.
+
+The denominator is judged for all units combined, so one unit with few windows or no
+denominator does not disable the metric. `zero_denominator` means that `D̄` is zero in an arm,
+and gives no point. Otherwise, for each arm, with `v_s` the sample variance of the unit's
+denominators:
+
+    rel = Σ [w_s² · v_s / n_s] / D̄²
+
+Its degrees of freedom are Satterthwaite's over those terms. When
+`t(1 − alpha/2, dof)² · rel ≥ 1`, `weak_denominator` keeps the point only and names the arm.
+A shared schedule counts as one unit.
+
+### Per-window forecast adjustment
+
+Each arm has one forecast slope, shared by all kept units, and the two arms keep separate
+slopes. A slope for each unit would leave a bias of order one over the windows per unit that
+adding units does not shrink. In one arm, for window `j` of unit `s`, with `ȳ_s` and `f̄_s` the
+unit's mean outcome and forecast in the arm, `n_s` its window count there and `F_s` its mean
+forecast over all its windows:
+
+    x = f − f̄_s,    e = y − ȳ_s,    Sxx = Σ x²,    b = Σ x·e / Sxx
+    gap = Σ w_s · (f̄_s − F_s),      level = Σ w_s · ȳ_s − b · gap
+
+The sums for `Sxx` and `b` run over every unit and window in the arm. The point is the treated
+level minus the control level. The variance is HC2, which scales each squared residual up by
+its leverage `h`. Unit `s` contributes, in each arm:
+
+    v_s = Σ_j (w_s / n_s − x · gap / Sxx)² · (e − b·x)² / (1 − h),    h = 1/n_s + x²/Sxx
+
+The degrees of freedom are Satterthwaite's over those terms, each with `n_s − 1 − 1/K` for `K`
+kept units. A shared schedule counts as one unit.
+
+- `insufficient_replicates`: no unit is kept, or the only one has two windows in an arm.
+- `rank_deficient`: the forecast is constant within every unit in an arm. There is no point.
+- `high_leverage`: one window has `h = 1`, so only the point is reported.
+
+The false-positive evidence is a quick simulation, not a calibration. At a nominal 5%, false
+positives were 4.1% to 5.3% over seven designs with 20 to 200 units, 28 to 112 windows and
+50/50 to 80/20 splits, where the forecast-outcome relation was linear or quadratic. With very
+few units, an 80/20 split and a quadratic relation the rate was higher: 6.7% with 3 units and
+28 windows, 8.6% with 2 units and 14 windows. Other relations are not covered.
 
 ## Response meaning and independent certification
 

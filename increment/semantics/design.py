@@ -16,7 +16,7 @@ alongside it.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from types import MappingProxyType
 from typing import Annotated, Literal
 
@@ -64,6 +64,23 @@ RETENTION_UNDER_ENCOURAGEMENT = RefusalSpec(
 )
 
 
+# Shared by the frame, moments and definitions entry points and by the CATE fits.
+COVARIATE_IS_OUTCOME = RefusalSpec(
+    "cate.covariate.is_outcome",
+    InvalidRequestError,
+    template="{caller}: covariate {covariate!r} is part of what metric {metric!r} measures (its value, a ratio's numerator or denominator, or the uptake), so adjusting for it removes the effect itself. Covariates must be measured before exposure: use a column recorded before the experiment, or remove this one.",
+)
+
+
+def refuse_outcome_covariates(
+    metric: str, outcome: Collection[str], covariates: Iterable[str], *, caller: str
+) -> None:
+    """Refuse the first of *covariates* among *outcome*, the names *metric*'s effect is read from."""
+    for covariate in covariates:
+        if covariate in outcome:
+            refuse(COVARIATE_IS_OUTCOME, caller=caller, metric=metric, covariate=covariate)
+
+
 _DESIGN_MECHANISM_UNSUPPORTED = RefusalSpec(
     "design.mechanism_unsupported",
     InvalidRequestError,
@@ -84,6 +101,7 @@ _REFUSALS = refusals(
         ),
         "design.allocation_scheme.incompatible": ALLOCATION_SCHEME_INCOMPATIBLE,
         "design.mechanism_unsupported": _DESIGN_MECHANISM_UNSUPPORTED,
+        "cate.covariate.is_outcome": COVARIATE_IS_OUTCOME,
     },
 )
 _raise = raiser(_REFUSALS)
@@ -284,6 +302,7 @@ class AdjustmentSet(CodedModel, BaseModel):
     """Covariates declared sufficient to identify treatment effect in an
     observational comparison; a declaration, not a validation - callers
     must argue elsewhere that it satisfies conditional ignorability.
+    A column a metric measures, or the uptake, is refused.
 
     ``missing`` controls null/NaN handling: ``"refuse"`` (default)
     raises; ``"impute-indicator"`` pooled-mean imputes with a balanced

@@ -344,6 +344,45 @@ def _contrast_plan() -> CompiledDecisionPlan:
     )
 
 
+def _split_primary_plan() -> CompiledDecisionPlan:
+    """Two primaries on three arms: the plan alpha 0.05 splits to 0.0125 per primary."""
+    return CompiledDecisionPlan(
+        declared=True,
+        alpha=0.05,
+        q=0.1,
+        path="frame/contrast",
+        arm_count=2,
+        inference=FixedInference(),
+        procedures={
+            name: ContrastDecisionProcedure(
+                reference=UnitCycleTApproximation(),
+                metric=name,
+                role="primary",
+                alternative="greater",
+                null_abs=0.0,
+                alpha=0.0125,
+                preferred_direction="increase",
+            )
+            for name in (_METRIC_A, "metric_b")
+        },
+        view_policies=_view_policies(),
+    )
+
+
+def test_split_primary_level_round_trips_with_its_arm_count() -> None:
+    restored = compiled_plan_from_dict(compiled_plan_to_dict(_split_primary_plan()))
+    assert restored.arm_count == 2
+    assert {procedure.alpha for procedure in restored.procedures.values()} == {0.0125}
+
+
+def test_split_primary_level_without_its_arm_count_is_rejected() -> None:
+    payload = cast(dict[str, Any], compiled_plan_to_dict(_split_primary_plan()))
+    payload.pop("arm_count")
+    with pytest.raises(WireFormatError) as raised:
+        compiled_plan_from_dict(payload)
+    assert raised.value.code == "wire.compiled_plan.procedure_alpha_mismatch"
+
+
 @pytest.fixture(scope="module")
 def dto_samples() -> tuple[BaseModel, ...]:
     family = WireMultiplicityFamily(

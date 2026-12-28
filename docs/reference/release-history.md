@@ -10,6 +10,99 @@ The notes describe behavior at the time each change was made. Later changes may
 supersede them; old names and call forms below are historical, not runnable
 instructions for the current API.
 
+## Corrected results: segments, covariates and planned sizes
+
+- Segments of a summary dataframe with `missing="skip"` and `Method.cuped_multicovariate` were
+  fitted with units without a value counted as 0. Read such results again; unsegmented ones were
+  right.
+- With three or more arms and `Method.cuped_multicovariate`, a segment in which one arm's average
+  was zero or negative gave the other arms a wrong effect and interval, on every source. Read such
+  segments again; unsegmented results were right.
+- A breakout with a CUPED method no longer stops because one arm of one segment has a single unit,
+  no value, an average at or below zero or no conversions. That arm's row says why it is
+  unavailable.
+- A ratio, mean or conversion adjusted by a column it measures lost its effect. The call is now
+  refused.
+- Sizes planned from a pilot that listed CUPED only as a sensitivity method were too small. Plan
+  such experiments again.
+- Sizes planned from a pilot in which some units had no value (`missing="skip"`, or an average per
+  event in a warehouse) counted only units with a value, not assigned units. With half of the
+  values missing, a plan for 80% power had about 50%. `planning_baseline` now reads the share with
+  a value as `Baseline.observed_rate`, and every solver uses it. Plan such experiments again;
+  plans from pilots without missing values are unchanged. An earlier version drops this field from
+  a saved baseline without a warning: plan with the version that saved it.
+- `planning_baseline` refuses a quantile of a clustered pilot (`arm.metric.quantile_cluster`), as
+  its readout does. The plan it gave before ignored the clusters.
+- `increment[demo]` requires DuckDB below 2: with DuckDB 2 and Ibis 12, SQL definitions fail with
+  an `AttributeError`.
+
+## Bandit arm weights
+
+- `increment.assignment.bandit_weights` turns each arm's results so far and a goal into
+  arm weights. It returns `BanditWeights`: a `revision` that names the weights, `arms`
+  ready for `compile_allocation`, and each arm's chance of clearing the bar and of being
+  the right pick. See [Steer traffic with a bandit](../guides/bandit-weights.md).
+- Bad input raises `InvalidRequestError` with `bandit.invalid_goal` or
+  `bandit.invalid_results`. Each carries `field` and `reason` in its context.
+
+## Switchback planning in percent of the control level
+
+- `SwitchbackBaseline` accepts optional `mean_control` and `sd_control`, the pilot
+  control level and its spread. Pilot-fitted `SwitchbackBaseline` objects fill both when
+  the control level is positive and there are at least two replicates.
+- `SwitchbackPowerResult` adds `mde_relative`, the absolute MDE divided by the
+  control level, and `relative_bounds_probability`, the chance that percent-lift
+  bounds are finite. Both are numeric nulls with reasons, and both are
+  `not_requested` without control inputs.
+- `SwitchbackWindowBaseline` gains `mean_control`, filled from a pilot with a positive control
+  level and a non-ratio metric.
+- `SwitchbackWindowPowerResult` adds `mde_relative` and `relative_bounds_probability`, with
+  `mde_relative_unavailable_reason` and `relative_bounds_probability_unavailable_reason`. Both
+  reasons are `not_requested` without a control level.
+
+## Per-window switchback percent lift
+
+- `BernoulliWindowOrder` switchbacks report percent lift for unadjusted means and conversions,
+  on both the dataframe and warehouse routes, in the same `lift`, `lift_lb` and `lift_ub`
+  fields as the other switchback designs. The bounds are the Fieller set over the window
+  moments of each kept series. Window ratio and forecast-adjusted rows report
+  `estimation.contrast.percent_lift_unavailable` with `unsupported_construction`, and their
+  additive effect is unchanged.
+
+## Switchback percent lift
+
+- Switchback readout rows put the percent lift in `lift`, `lower`, `higher` and
+  `level`, with `value_scale="relative"`. The additive effect moves to
+  `abs_diff`, `abs_lb`, `abs_ub` and `abs_alpha`, with `decision_scale="absolute"`.
+  Rows without a percent point (ratio, forecast-adjusted, nonpositive control or
+  zero denominator) keep `lift` empty and show the additive effect. Saved
+  switchback results from before this change read with
+  `relative_unavailable_reason="not_recorded"`. This is a pre-1.0 column change
+  with no deprecation period. Readout rows also carry `coverage_alpha`, the noncoverage
+  budget of the displayed interval (2α for a one-sided bounded percent set), the additive
+  interval fields `abs_lb`, `abs_ub`, `abs_alpha`, `abs_diff`, `abs_open_side`,
+  `abs_interval_available` and `abs_reference_kind`, and `decision_available`,
+  `mean_control`, `relative_confidence_set`, `relative_error_code` and
+  `relative_error_context`. Contrast
+  result frames gain `lift`, `lift_lb`, `lift_ub`, `mean_control` and
+  `relative_unavailable_reason`. The dashboard card shows percent lift, or the additive effect
+  when there is no percent point.
+
+## Several-arm ratio, CUPED and percent lift
+
+- Switchback designs with several treatment arms analyse ratio metrics and forecast-adjusted
+  (CUPED) metrics on the dataframe and warehouse routes. Each treatment arm is compared with
+  control, and each pair's result equals the two-arm analysis of that pair. They run at any
+  schedule mix, number of arms, number of primary metrics, plan alpha and size; a pair or metric
+  is refused or unavailable only when its data cannot answer.
+- A ratio pair whose denominator is too variable keeps its point estimate only, with no interval or test, and reports `weak_denominator`; the other pairs still report.
+- Percent lift on several arms is shown per pair, computed with that pair's own control mean,
+  wherever its own interval can be computed. Ratio and CUPED percent lift remain unavailable.
+- A comparison with fewer than 14 independent repeats (blocks, store-cycles or windows) says in
+  an advisory message on its rows, and once in the run's printout naming the comparison, that it rests on few independent
+  repeats, so a few unusual periods can sway it.
+- The default `UnitCycleTApproximation` reference is accepted on several treatment arms, with each pair analysed as its two-arm design. A declared variance envelope refuses on several arms with `unit_cycle.reference_mismatch` (reason `assignment_or_groups`), since envelopes apply only to independent coin-flip orders.
+
 ## November audit repairs
 
 Corrections from the November package audit. Each item names what changed for

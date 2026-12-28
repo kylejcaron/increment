@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from increment.compatibility import _conservative_divide
+from increment.compatibility import _conservative_divide, _primary_arm_level
 
 if TYPE_CHECKING:
     from increment.decision import CompiledDecisionPlan, DecisionProcedure
@@ -62,7 +62,7 @@ def resolve_cell_alpha(
         if n_arms < 1:
             return _with_segments(procedure.alpha, segments)
         n_primaries = sum(p.role == "primary" for p in plan.procedures.values())
-        return _conservative_divide(plan.alpha, n_primaries * n_arms * segments)
+        return _primary_arm_level(plan.alpha, n_primaries, n_arms * segments)
     if role == "secondary":
         return _with_segments(plan.alpha, segments)
     return _with_segments(procedure.alpha, segments)

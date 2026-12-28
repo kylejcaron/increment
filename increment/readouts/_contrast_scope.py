@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from increment._canonical import canonical_digest_bytes, canonical_json_bytes
 from increment.estimation.advisory import ReadoutAdvisory
-from increment.estimation.assignment_integrity import assignment_integrity, fixed_count_integrity
+from increment.estimation.assignment_integrity import (
+    assignment_integrity,
+    fixed_count_integrity,
+    window_law_integrity,
+)
+from increment.estimation.contrast import SwitchbackArmComparisons, WindowArmComparisons
 from increment.estimation.contrast_results import ContrastResults
 from increment.estimation.readout_types import (
     CellFailure,
@@ -20,6 +25,7 @@ from increment.estimation.readout_types import (
     SourceReadoutScope,
     cell_order,
 )
+from increment.readouts._common import _warn
 from increment.readouts._metric_type import declared_metric_type, declared_metric_types
 from increment.readouts._source_digest import component, composite_source, input_evidence
 
@@ -60,11 +66,49 @@ def _cell_record(cell: CellKey, row: ContrastResult, snapshot_id: str) -> CellRe
     )
 
 
+_MINORITY_WINDOW_THRESHOLD = 40
+
+
+def _kept_windows(row: ContrastResult) -> tuple[int, int]:
+    return row.treated_windows or 0, row.control_windows or 0
+
+
+def _warn_window_readout(results: Sequence[ContrastResult]) -> None:
+    """Warn when an estimated pair's retained windows are thin in one arm or units were left out.
+
+    Pairs with no kept windows in an arm are skipped; the pair with the fewest windows in its
+    smaller arm is the one reported.
+    """
+    rows = [r for r in results if min(_kept_windows(r)) > 0]
+    if not rows:
+        return
+    row = min(rows, key=lambda r: min(_kept_windows(r)))
+    treated, control = _kept_windows(row)
+    if min(treated, control) < _MINORITY_WINDOW_THRESHOLD:
+        minority_arm, retained = (
+            (row.treatment_group, treated) if treated < control else (row.control_group, control)
+        )
+        _warn(
+            "readouts.switchback.few_minority_windows",
+            minority_arm=minority_arm,
+            retained_windows=retained,
+            threshold=_MINORITY_WINDOW_THRESHOLD,
+        )
+    left_out = max(rows, key=lambda r: r.excluded_units or 0)
+    if left_out.excluded_units:
+        _warn(
+            "readouts.switchback.excluded_units",
+            excluded_units=left_out.excluded_units,
+            units=left_out.n_units + left_out.excluded_units,
+        )
+
+
 def scope_contrast_results(
     results: Sequence[ContrastResult],
     *,
     metrics: Sequence[Metric],
     stats: Mapping[str, ContrastStats | SwitchbackMetricStats | UnavailableContrastStats],
+    arm_comparisons: Mapping[str, SwitchbackArmComparisons | WindowArmComparisons],
     procedures: Mapping[str, Any],
     component_source: str | None = None,
     dimension: str | None = None,
@@ -84,7 +128,7 @@ def scope_contrast_results(
             source=component_source,
             dimension=dimension,
         )
-        for metric, value in stats.items()
+        for metric, value in {**stats, **arm_comparisons}.items()
     ]
     source = composite_source(components)
     construction_fields = {
@@ -111,16 +155,17 @@ def scope_contrast_results(
         "treatment_probability",
         "forecast_column",
     }
+    every_metric = {**stats, **arm_comparisons}
     request = {
         "kind": "contrast",
-        "metrics": sorted(stats),
+        "metrics": sorted(every_metric),
         "procedures": {
-            metric: procedures[metric].model_dump(mode="json") for metric in sorted(stats)
+            metric: procedures[metric].model_dump(mode="json") for metric in sorted(every_metric)
         },
         "populations": ["assigned"],
         "construction": {
-            metric: stats[metric].model_dump(mode="json", include=construction_fields)
-            for metric in sorted(stats)
+            metric: every_metric[metric].model_dump(mode="json", include=construction_fields)
+            for metric in sorted(every_metric)
         },
     }
     snapshot_id = (
@@ -140,9 +185,24 @@ def scope_contrast_results(
     )
 
     metric_types = declared_metric_types(metrics)
-    unavailable = tuple(sorted(row.metric for row in results if not row.sampling_available))
+    unavailable = tuple(sorted({row.metric for row in results if not row.sampling_available}))
+    arm_metrics = set(arm_comparisons)
+    unavailable_comparisons = tuple(
+        sorted(
+            (row.metric, row.treatment_group)
+            for row in results
+            if not row.sampling_available and row.metric in arm_metrics
+        )
+    )
     complete = not unavailable
-    scope_reason = {"unavailable_metrics": unavailable} if unavailable else None
+    scope_reason = {
+        key: value
+        for key, value in (
+            ("unavailable_metrics", unavailable),
+            ("unavailable_comparisons", unavailable_comparisons),
+        )
+        if value
+    } or None
     stamped = [
         row.model_copy(
             update={
@@ -163,16 +223,34 @@ def scope_contrast_results(
         sorted({group for row in results for group in (row.control_group, row.treatment_group)})
     )
     design = next(iter(stats.values()), None)
-    if design is not None and design.randomization_law == "fixed_count":
-        assert design.periods_per_cycle is not None and design.treated_periods is not None
-        integrity = fixed_count_integrity(
-            periods=design.periods_per_cycle,
-            treated=design.treated_periods,
-            grain=design.independence_grain,
-            draws=design.n_blocks if design.n_blocks is not None else design.n_cycles,
+    arm = next(iter(arm_comparisons.values()), None)
+    if isinstance(arm, SwitchbackArmComparisons):
+        integrities = (
+            fixed_count_integrity(
+                periods=arm.periods_per_cycle,
+                treated=arm.treated_periods,
+                grain=arm.independence_grain,
+                draws=arm.draws,
+            ),
         )
+    elif isinstance(arm, WindowArmComparisons):
+        integrities = tuple(window_law_integrity(row) for row in arm.comparisons)
+        _warn_window_readout(results)
+    elif design is not None and design.randomization_law == "fixed_count":
+        assert design.periods_per_cycle is not None and design.treated_periods is not None
+        integrities = (
+            fixed_count_integrity(
+                periods=design.periods_per_cycle,
+                treated=design.treated_periods,
+                grain=design.independence_grain,
+                draws=design.n_blocks if design.n_blocks is not None else design.n_cycles,
+            ),
+        )
+    elif design is not None and design.randomization_law == "bernoulli_window":
+        integrities = (window_law_integrity(design),)
+        _warn_window_readout(results)
     else:
-        integrity = assignment_integrity(None, None)
+        integrities = (assignment_integrity(None, None),)
     source_scope = SourceReadoutScope(
         source_snapshot_id=snapshot_id,
         cells=ordered,
@@ -186,7 +264,7 @@ def scope_contrast_results(
             ),
         ),
         decision_complete_by_population={"assigned": complete},
-        integrity=(integrity,),
+        integrity=integrities,
     )
     scope = ReadoutScope(
         snapshot_id=snapshot_id,

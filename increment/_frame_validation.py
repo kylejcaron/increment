@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from fractions import Fraction
 from numbers import Integral, Real
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
@@ -18,6 +20,7 @@ import numpy as np
 from increment._evidence_types import MissingValueAccount
 from increment._labels import boolean_group_count_aliases, canonical_group_label
 from increment._metric_specs import MetricsArg, MetricSpec, coerce_metrics
+from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
 from increment.errors import (
     PACKAGE_FRAMES,
     CapabilityError,
@@ -1445,6 +1448,52 @@ def _missing_count(frame: nw.DataFrame[Any], col: str) -> int:
     return int(frame.select(_is_missing(frame, col).cast(nw.Int64).sum()).item())
 
 
+@dataclass(frozen=True, slots=True)
+class MissingForecast:
+    count: int
+    first_key: tuple[object, int, int]
+    # Forecasts in schedule shape, None at each gap, so a pair can restrict them.
+    values: np.ndarray = dataclasses.field(compare=False, repr=False)
+
+
+def _is_missing_value(value: object) -> bool:
+    return value is None or (isinstance(value, float) and math.isnan(value))
+
+
+def classify_forecast_values(
+    column: str,
+    schedule_keys: Sequence[tuple[object, int, int]],
+    values: Sequence[object],
+    shape: tuple[int, int, int],
+    reject: Callable[..., NoReturn],
+) -> np.ndarray | MissingForecast:
+    """Return forecasts in schedule order, or the first scheduled key without one."""
+    observed = [value for value in values if not _is_missing_value(value)]
+    if not all(map(_finite, observed)):
+        reject(
+            message=f"Forecast column {column!r} must be finite.",
+            column=column,
+            reason="nonfinite_forecast",
+        )
+    missing = [
+        key for key, value in zip(schedule_keys, values, strict=True) if _is_missing_value(value)
+    ]
+    if missing:
+        filled = np.asarray(
+            [None if _is_missing_value(value) else value for value in values], dtype=object
+        ).reshape(shape)
+        return MissingForecast(len(missing), min(missing), filled)
+    return np.asarray(values, dtype=object).reshape(shape)
+
+
+def _finite(value: Any) -> bool:
+    if isinstance(value, Integral | Fraction):
+        return True
+    if isinstance(value, Decimal):
+        return value.is_finite()
+    return math.isfinite(value)
+
+
 def _reject_null_identity(frame: nw.DataFrame[Any], col: str, *, role: str) -> None:
     """Refuse a null value in an identity column.
 
@@ -2399,7 +2448,20 @@ class SwitchbackSchedule:
     """Complete assignment indicators in sorted unit, cycle, and period order."""
 
     units: tuple[object, ...]
-    treated: np.ndarray
+    treated_by_arm: Mapping[str, np.ndarray]
+
+    @property
+    def treated(self) -> np.ndarray:
+        """The sole arm's indicators; a multi-arm schedule is read through ``treated_by_arm``."""
+        if len(self.treated_by_arm) != 1:
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="multi-arm schedule has no single treated array; use treated_by_arm",
+                reason="multi_arm_schedule",
+                arms=tuple(self.treated_by_arm),
+            )
+        (treated,) = self.treated_by_arm.values()
+        return treated
 
     @property
     def control_first(self) -> np.ndarray:
@@ -2415,21 +2477,55 @@ class SwitchbackSchedule:
         return int(self.control_first.size) - self.ct_cycles
 
 
+def _arm_quotas(
+    treatments: tuple[str, ...], treated_periods: int | Mapping[str, int] | None
+) -> Mapping[str, int | None]:
+    """Return each treatment arm's treated-period quota per unit-cycle."""
+    if treated_periods is None or isinstance(treated_periods, int):
+        if treated_periods is not None and len(treatments) > 1:
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="a multi-arm schedule needs a per-arm treated_periods mapping",
+                reason="per_arm_quota_required",
+                arms=tuple(treatments),
+            )
+        return dict.fromkeys(treatments, treated_periods)
+    if set(treated_periods) != set(treatments):
+        refuse(
+            SWITCHBACK_ASSIGNMENT,
+            message=(
+                "per-arm treated_periods must name exactly the treatment arms "
+                f"{sorted(treatments)}; got {sorted(treated_periods)}"
+            ),
+            reason="per_arm_quota_arms",
+            arms=tuple(treatments),
+        )
+    return dict(treated_periods)
+
+
+def _quota_requirement(quotas: Mapping[str, int | None]) -> str:
+    """Describe the treated-period quota for a rejection message."""
+    if len(quotas) == 1:
+        return f"exactly {next(iter(quotas.values()))}"
+    return f"per arm {dict(quotas)}"
+
+
 def _validate_switchback_schedule(
     frame: nw.DataFrame[Any],
     *,
     keys: tuple[str, str, str, str],
     group: str,
     control: str,
-    treatment: str,
+    treatments: tuple[str, ...],
     cycles: Sequence[int],
     step_domain: range,
     periods_per_cycle: int = 2,
-    treated_periods: int = 1,
+    treated_periods: int | Mapping[str, int] | None = 1,
     reject_missingness: Callable[..., NoReturn],
     reject_schedule: Callable[..., NoReturn],
 ) -> SwitchbackSchedule:
     """Validate every assigned cell, then check the treatment quota in each draw."""
+    quotas = _arm_quotas(treatments, treated_periods)
     if _missing_count(frame, group):
         reject_missingness(
             message=f"switchback group column {group!r} contains null/NaN values",
@@ -2519,10 +2615,12 @@ def _validate_switchback_schedule(
     single = np.asarray(cells["__arms__"].to_list(), dtype=np.int64).reshape(shape) == 1
     labels = np.asarray(cells[group].to_list(), dtype=object).reshape(shape)
     units = tuple(cells[unit].gather_every(cycle_count * periods_per_cycle).to_list())
-    treated = labels == treatment
-    valid = (single & (treated | (labels == control))).all(axis=2) & (
-        treated.sum(axis=2) == treated_periods
-    )
+    treated_by_arm = {arm: labels == arm for arm in treatments}
+    treated_any = np.logical_or.reduce(list(treated_by_arm.values()))
+    valid = (single & (treated_any | (labels == control))).all(axis=2)
+    for arm, quota in quotas.items():
+        if quota is not None:
+            valid &= treated_by_arm[arm].sum(axis=2) == quota
     if not valid.all():
         # Report the first offending unit-cycle in stable unit order.
         offending = next(
@@ -2544,7 +2642,7 @@ def _validate_switchback_schedule(
                 reason="conflicting_arms",
             )
         sequence = tuple(labels[offending].tolist())
-        if any(label not in (control, treatment) for label in sequence):
+        if any(label not in (control, *treatments) for label in sequence):
             reject_schedule(
                 message=(
                     f"switchback schedule contains a third arm in unit {unit_value!r}, "
@@ -2558,8 +2656,8 @@ def _validate_switchback_schedule(
             )
         reject_schedule(
             message=(
-                f"switchback schedule requires exactly {treated_periods} treated "
-                f"period(s) per unit-cycle; got {sequence!r}"
+                f"switchback schedule requires {_quota_requirement(quotas)} "
+                f"treated period(s) per unit-cycle; got {sequence!r}"
             ),
             unit=unit_value,
             cycle=current_cycle,
@@ -2567,7 +2665,7 @@ def _validate_switchback_schedule(
             observed_arms=sequence,
             reason="invalid_period_assignment",
         )
-    return SwitchbackSchedule(units=units, treated=treated)
+    return SwitchbackSchedule(units=units, treated_by_arm=treated_by_arm)
 
 
 def _validate_switchback_metric_values(

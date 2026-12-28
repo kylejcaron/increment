@@ -1710,7 +1710,7 @@ def test_normal_useful_power_witness_has_independent_normal_tail_reference():
 
 
 def test_existing_c11_rejects_envelope_instead_of_silently_using_nct():
-    from increment.power.switchback import SwitchbackBaseline, switchback_achieved_power
+    from increment.power.switchback import SwitchbackBaseline, _two_arm_achieved_power
 
     model = law()
     baseline = SwitchbackBaseline(
@@ -1727,8 +1727,8 @@ def test_existing_c11_rejects_envelope_instead_of_silently_using_nct():
         rho=0,
     )
     with pytest.raises(InvalidRequestError) as error:
-        switchback_achieved_power(10, 1, baseline, procedure(model))
-    assert error.value.code == "power.switchback.procedure"
+        _two_arm_achieved_power(10, 1, baseline, procedure(model))
+    assert error.value.code == "power.switchback.plan"
 
 
 @pytest.mark.parametrize(

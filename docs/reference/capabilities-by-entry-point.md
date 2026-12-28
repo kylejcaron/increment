@@ -107,7 +107,11 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Triggered clustered daily/as-of outcome readouts | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_summary) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_panel) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_switchback_panel) | [refused / supported (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_definitions) | [refused / supported (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_moments) |
 | Logged-policy contrast | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_summary) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_switchback_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_definitions) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_day_artifact) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_moments) |
 | TabularPolicy persistence (JSON dump and validate) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_summary) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_switchback_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_definitions) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_day_artifact) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_moments) |
-| Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / not expressible / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
+| Multi-arm schedule capabilities | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_unit_summary) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_unit_panel) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_switchback_panel) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_definitions) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_unit_day_artifact) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_moments) |
+| Several-arm switchback sizing | [no disposition](#capability-ingresses-switchback-profile-plan-from_unit_summary) | [no disposition](#capability-ingresses-switchback-profile-plan-from_unit_panel) | [supported (conditional)](#capability-ingresses-switchback-profile-plan-from_switchback_panel) | [unfinished (conditional)](#capability-ingresses-switchback-profile-plan-from_definitions) | [no disposition](#capability-ingresses-switchback-profile-plan-from_unit_day_artifact) | [no disposition](#capability-ingresses-switchback-profile-plan-from_moments) |
+| Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / refused / not expressible (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
+| Per-window coin-flip switchback by method | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_panel) | [supported / refused / not expressible (conditional)](#capability-ingresses-switchback-window-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-window-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-window-interactions-from_moments) |
+| Percent of the control level on a switchback contrast, by method | [not measured](#capability-ingresses-switchback-percent-lift-from_unit_summary) | [not measured](#capability-ingresses-switchback-percent-lift-from_unit_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-percent-lift-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-percent-lift-from_definitions) | [not measured](#capability-ingresses-switchback-percent-lift-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-percent-lift-from_moments) |
 | Custom unit comparisons | [supported (conditional)](#capability-ingresses-custom-comparisons-from_unit_summary) | [supported / construction limited / unsound / unfinished (conditional)](#capability-ingresses-custom-comparisons-from_unit_panel) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_switchback_panel) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_definitions) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_moments) |
 | Mixed-covariate CUPED × scalar cuped | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_moments) |
 | Mixed-covariate CUPED × ratio | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-ratio-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_moments) |
@@ -7934,6 +7938,164 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Stage:** read
 
 
+<span id="capability-ingresses-multi-arm-schedule-capabilities"></span>
+
+### Multi-arm schedule capabilities
+
+<span id="capability-ingresses-multi-arm-schedule-capabilities-from_unit_summary"></span>
+
+#### Multi-arm schedule capabilities — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-multi-arm-schedule-capabilities-from_unit_panel"></span>
+
+#### Multi-arm schedule capabilities — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-multi-arm-schedule-capabilities-from_switchback_panel"></span>
+
+#### Multi-arm schedule capabilities — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-multi-arm-schedule-capabilities-from_definitions"></span>
+
+#### Multi-arm schedule capabilities — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-multi-arm-schedule-capabilities-from_unit_day_artifact"></span>
+
+#### Multi-arm schedule capabilities — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-multi-arm-schedule-capabilities-from_moments"></span>
+
+#### Multi-arm schedule capabilities — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-multi-arm-schedule-capabilities-family"></span>
+
+#### Multi-arm schedule capabilities: family-owned operations
+
+**Condition:** Multi-arm schedule draw with pair support
+
+**Status:** supported
+
+**Operation:** `draw_switchback_schedule`
+
+**Stage:** read
+
+**Condition:** Schedule refusal probability
+
+**Status:** supported
+
+**Operation:** `switchback_schedule_refusal_probability`
+
+**Stage:** read
+
+
+<span id="capability-ingresses-switchback-profile-plan"></span>
+
+### Several-arm switchback sizing
+
+<span id="capability-ingresses-switchback-profile-plan-from_unit_summary"></span>
+
+#### Several-arm switchback sizing — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-switchback-profile-plan-from_unit_panel"></span>
+
+#### Several-arm switchback sizing — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-switchback-profile-plan-from_switchback_panel"></span>
+
+#### Several-arm switchback sizing — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** several treatment arms from a dataframe pilot return one grid per arm
+
+**Status:** supported
+
+**Operation:** `switchback_profile_plan`
+
+**Stage:** read
+
+<span id="capability-ingresses-switchback-profile-plan-from_definitions"></span>
+
+#### Several-arm switchback sizing — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** the warehouse planning baseline refuses at every arm count, several arms included; the dataframe route is the route forward
+
+**Status:** unfinished
+
+**Classification:** UNFINISHED
+
+**Reason:** the warehouse planning baseline refuses at every arm count
+
+**Operation:** `switchback planning baseline`
+
+**Stage:** construction
+
+<span id="capability-ingresses-switchback-profile-plan-from_unit_day_artifact"></span>
+
+#### Several-arm switchback sizing — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-switchback-profile-plan-from_moments"></span>
+
+#### Several-arm switchback sizing — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-switchback-profile-plan-family"></span>
+
+#### Several-arm switchback sizing: family-owned operations
+
+**Condition:** Moment-t switchback baseline stays two-arm
+
+**Status:** refused
+
+**Codes:** `power.switchback.baseline`
+
+**Reason:** the moment-t baseline refuses fixed-count schedules; the profile plan sizes them
+
+**Operation:** `switchback baseline`
+
+**Stage:** construction
+
+
 <span id="capability-ingresses-switchback-warehouse-interactions"></span>
 
 ### Switchback contrast by method, dataframe and warehouse definitions
@@ -7987,6 +8149,18 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Reason:** runs; its fixed-horizon contrast is a different estimand, exercised on its own and never row-compared with the matched-arm ingresses once the request declares a separate table of retained-window forecasts fixed before assignment
 
 **Stage:** request
+
+**Condition:** Forecast adjustment without a forecasts relation
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** a CUPED mean on a switchback frame needs a separate pre-assignment forecast table
+
+**Stage:** declaration
 
 **Condition:** Clustered assignment
 
@@ -8048,7 +8222,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.plan`
 
-**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+**Reason:** a switchback contrast splits a primary's alpha across its arm comparisons, as a randomized experiment does, and supplies no plan-level family correction
 
 **Stage:** declaration
 
@@ -8056,7 +8230,85 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** a declared envelope replaces the Student-t reference
+**Reason:** with an independent coin-flip order and one treatment arm, a declared envelope replaces the Student-t reference
+
+**Stage:** request
+
+**Condition:** Several treatment arms, declared t-approximation reference
+
+**Status:** supported
+
+**Reason:** on each treatment arm a declared t-approximation applies per pair
+
+**Stage:** request
+
+**Condition:** Several treatment arms, declared variance-envelope reference
+
+**Status:** refused
+
+**Classification:** CONSTRUCTION
+
+**Codes:** `unit_cycle.reference_mismatch`
+
+**Reason:** a declared variance envelope needs an independent coin-flip order with one treatment arm, so it refuses on several arms, as on every fixed-count design
+
+**Stage:** declaration
+
+**Condition:** Events placed by clock time
+
+**Status:** supported
+
+**Reason:** a declared calendar places timestamped events and combines events in one step
+
+**Stage:** request
+
+**Condition:** Discard at the end of each period
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
+
+**Condition:** Several treatment arms
+
+**Status:** supported
+
+**Reason:** each treatment arm is compared with control as its own two-arm design, with any number of arms, periods, units, cycles and primary metrics and at any alpha
+
+**Stage:** request
+
+**Condition:** Several treatment arms, order without a count or probability per arm
+
+**Status:** refused
+
+**Codes:** `source.frame.switchback.identification`
+
+**Reason:** an order with a single treated count or probability describes one treatment arm; several arms need a treated_periods count or a probability_treated value for each arm
+
+**Stage:** declaration
+
+**Condition:** Several treatment arms on a clock-time calendar
+
+**Status:** supported
+
+**Reason:** a calendar three-arm frame with burnout matches the integer-column route
+
+**Stage:** request
+
+**Condition:** Several treatment arms, ratio metric
+
+**Status:** supported
+
+**Reason:** each treatment arm is compared with control as its own two-arm ratio design; a pair whose denominator is too variable keeps its point estimate only, with no interval or test
+
+**Stage:** request
+
+**Condition:** Several treatment arms, forecast-adjusted (CUPED) metric
+
+**Status:** supported
+
+**Reason:** each treatment arm is compared with control as its own two-arm forecast-adjusted design
 
 **Stage:** request
 
@@ -8084,17 +8336,23 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Condition:** Forecast adjustment (CUPED)
 
+**Status:** supported
+
+**Reason:** one continuous covariate from the declared forecasts relation adjusts a mean as on the dataframe route; pre-period CUPED still refuses
+
+**Stage:** request
+
+**Condition:** Forecast adjustment without a forecasts relation
+
 **Status:** refused
 
-**Classification:** UNFINISHED
+**Classification:** SOURCE
 
-**Codes:** `source.frame.switchback.plan`
+**Codes:** `source.frame.switchback.metric`
 
-**Reason:** definitions declare no pre-assignment forecast relation for a switchback
+**Reason:** a CUPED metric on a warehouse switchback needs a pre-assignment forecasts relation
 
 **Stage:** declaration
-
-**Tracked issue:** `w4az`
 
 **Condition:** Clustered assignment
 
@@ -8160,7 +8418,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.plan`
 
-**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+**Reason:** a switchback contrast splits a primary's alpha across its arm comparisons, as a randomized experiment does, and supplies no plan-level family correction
 
 **Stage:** declaration
 
@@ -8177,6 +8435,90 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Stage:** declaration
 
 **Tracked issue:** `w4az`
+
+**Condition:** Several treatment arms, declared t-approximation reference
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** the default Student-t interval already applies to each pair on several arms, so omit contrast_references
+
+**Stage:** declaration
+
+**Tracked issue:** `w4az`
+
+**Condition:** Several treatment arms, declared variance-envelope reference
+
+**Status:** refused
+
+**Classification:** CONSTRUCTION
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** a declared variance envelope needs an independent coin-flip order with one treatment arm, so it refuses on several arms, as on every fixed-count design
+
+**Stage:** declaration
+
+**Condition:** Events placed by clock time
+
+**Status:** supported
+
+**Reason:** a declared calendar places timestamped events in steps as the dataframe route does
+
+**Stage:** request
+
+**Condition:** Discard at the end of each period
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
+
+**Condition:** Several treatment arms
+
+**Status:** supported
+
+**Reason:** each treatment arm is compared with control as its own two-arm design, with any number of arms, periods, units, cycles and primary metrics and at any alpha
+
+**Stage:** request
+
+**Condition:** Several treatment arms, order without a count or probability per arm
+
+**Status:** refused
+
+**Codes:** `facade.study.switchback_study.identification_exactly_one`
+
+**Reason:** an order with a single treated count or probability describes one treatment arm; several arms need a treated_periods count or a probability_treated value for each arm
+
+**Stage:** declaration
+
+**Condition:** Several treatment arms on a clock-time calendar
+
+**Status:** supported
+
+**Reason:** a calendar three-arm design matches the integer-column route on every pair
+
+**Stage:** request
+
+**Condition:** Several treatment arms, ratio metric
+
+**Status:** supported
+
+**Reason:** each treatment arm is compared with control as its own two-arm ratio design; a pair whose denominator is too variable keeps its point estimate only, with no interval or test
+
+**Stage:** request
+
+**Condition:** Several treatment arms, forecast-adjusted (CUPED) metric
+
+**Status:** supported
+
+**Reason:** each treatment arm is compared with control as its own two-arm forecast-adjusted design
+
+**Stage:** request
 
 **Note:** switchback design declared in warehouse definitions
 
@@ -8199,6 +8541,760 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Status:** not measured
 
 **Reason:** a switchback contrast needs a switchback schedule
+
+
+<span id="capability-ingresses-switchback-window-interactions"></span>
+
+### Per-window coin-flip switchback by method
+
+<span id="capability-ingresses-switchback-window-interactions-from_unit_summary"></span>
+
+#### Per-window coin-flip switchback by method — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** not measured
+
+**Reason:** a per-window switchback needs a window schedule
+
+<span id="capability-ingresses-switchback-window-interactions-from_unit_panel"></span>
+
+#### Per-window coin-flip switchback by method — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** not measured
+
+**Reason:** a per-window switchback needs a window schedule
+
+<span id="capability-ingresses-switchback-window-interactions-from_switchback_panel"></span>
+
+#### Per-window coin-flip switchback by method — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** Unadjusted mean
+
+**Status:** supported
+
+**Reason:** the per-window law supplies the mean's point, standard error and degrees of freedom
+
+**Stage:** request
+
+**Condition:** Ratio metric
+
+**Status:** supported
+
+**Reason:** a ratio compares each arm's totals across units, weighted by each unit's share of windows; interval coverage is not calibrated
+
+**Stage:** request
+
+**Condition:** Forecast-adjusted mean
+
+**Status:** supported
+
+**Reason:** forecast adjustment fits one slope per arm, shared across units, and needs no more than the two windows per arm of a kept unit; a single series needs three
+
+**Stage:** request
+
+**Condition:** Forecast adjustment without a forecasts relation
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** a CUPED mean on a window switchback needs a pre-assignment forecast table
+
+**Stage:** declaration
+
+**Condition:** Clustered assignment
+
+**Status:** not expressible
+
+**Reason:** from_switchback_panel takes no cluster= parameter: a switchback contrast has no arm-cluster shape
+
+**Stage:** declaration
+
+**Condition:** Sequential inference
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrasts support fixed inference only
+
+**Stage:** declaration
+
+**Condition:** Winsorization
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** switchback aggregation applies no winsorization
+
+**Stage:** declaration
+
+**Condition:** Breakouts
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `facade.analysis.contrast_unavailable`
+
+**Reason:** switchback contrast evidence has no breakout view
+
+**Stage:** request
+
+**Condition:** Several primary metrics
+
+**Status:** supported
+
+**Reason:** each metric keeps its own fixed-horizon decision and availability
+
+**Stage:** request
+
+**Condition:** Explicit multiplicity policy
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a switchback contrast splits a primary's alpha across its arm comparisons, as a randomized experiment does, and supplies no plan-level family correction
+
+**Stage:** declaration
+
+**Condition:** Declared contrast reference, for any number of arms
+
+**Status:** refused
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** a per-window coin flip has no unit-cycle reference to declare; every comparison keeps its default Student-t interval
+
+**Stage:** declaration
+
+**Condition:** Events placed by clock time
+
+**Status:** supported
+
+**Reason:** a declared calendar places timestamped events in windows as the integer route does
+
+**Stage:** request
+
+**Condition:** Discard at the end of each window
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
+
+**Condition:** Several arms on shared blocks
+
+**Status:** supported
+
+**Reason:** each arm pair equals the two-arm window analysis of that pair's windows
+
+**Stage:** request
+
+**Condition:** Several arms with per-arm treated probabilities
+
+**Status:** supported
+
+**Reason:** each treatment arm is compared with control as its own two-arm window design, with any number of arms, units, windows and primary metrics and at any alpha
+
+**Stage:** request
+
+**Condition:** Several arms, ratio metric
+
+**Status:** supported
+
+**Reason:** each arm pair compares its two arms' totals across units as the two-arm ratio does
+
+**Stage:** request
+
+**Condition:** Several arms, forecast-adjusted (CUPED) mean
+
+**Status:** supported
+
+**Reason:** each arm pair fits one slope per arm, shared across units, as the two-arm adjustment does
+
+**Stage:** request
+
+**Condition:** Several-arm window planning
+
+**Status:** supported
+
+**Reason:** each arm is planned from its own window pair, on unit or shared schedules
+
+**Stage:** request
+
+<span id="capability-ingresses-switchback-window-interactions-from_definitions"></span>
+
+#### Per-window coin-flip switchback by method — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** Unadjusted mean
+
+**Status:** supported
+
+**Reason:** point, standard error and degrees of freedom match the dataframe route under unit-cycle and shared-block independence
+
+**Stage:** request
+
+**Condition:** Ratio metric
+
+**Status:** supported
+
+**Reason:** a ratio compares each arm's totals across units, weighted by each unit's share of windows; interval coverage is not calibrated
+
+**Stage:** request
+
+**Condition:** Forecast-adjusted mean
+
+**Status:** supported
+
+**Reason:** forecast adjustment fits one slope per arm, shared across units, and needs no more than the two windows per arm of a kept unit; a single series needs three
+
+**Stage:** request
+
+**Condition:** Forecast adjustment without a forecasts relation
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** a CUPED metric on a window switchback needs a pre-assignment forecasts relation
+
+**Stage:** declaration
+
+**Condition:** Clustered assignment
+
+**Status:** refused
+
+**Classification:** CONSTRUCTION
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** a window is the randomized unit, so an arm-cluster declaration has no meaning
+
+**Stage:** declaration
+
+**Condition:** Sequential inference
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrasts support fixed inference only
+
+**Stage:** declaration
+
+**Condition:** Winsorization
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** switchback aggregation applies no winsorization
+
+**Stage:** declaration
+
+**Condition:** Breakouts
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrast evidence has no breakout view
+
+**Stage:** declaration
+
+**Condition:** Several primary metrics
+
+**Status:** supported
+
+**Reason:** each metric keeps its own fixed-horizon decision and availability
+
+**Stage:** request
+
+**Condition:** Explicit multiplicity policy
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a switchback contrast splits a primary's alpha across its arm comparisons, as a randomized experiment does, and supplies no plan-level family correction
+
+**Stage:** declaration
+
+**Condition:** Declared contrast reference, for any number of arms
+
+**Status:** refused
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** a per-window coin flip has no unit-cycle reference to declare; every comparison keeps its default Student-t interval
+
+**Stage:** declaration
+
+**Condition:** Events placed by clock time
+
+**Status:** supported
+
+**Reason:** a declared calendar places timestamped events in windows as the dataframe route does
+
+**Stage:** request
+
+**Condition:** Discard at the end of each window
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
+
+**Condition:** Several arms on shared blocks
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** the warehouse route refuses a per-arm probability mapping before it reads rows; use the dataframe route
+
+**Stage:** declaration
+
+**Tracked issue:** `fv29`
+
+**Condition:** Several arms with per-arm treated probabilities
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** the warehouse route refuses one treated probability per arm before it reads rows, whatever the metric; use the dataframe route
+
+**Stage:** declaration
+
+**Tracked issue:** `fv29`
+
+**Condition:** Several arms, ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** the warehouse route refuses one treated probability per arm before it reads rows, whatever the metric; use the dataframe route
+
+**Stage:** declaration
+
+**Tracked issue:** `fv29`
+
+**Condition:** Several arms, forecast-adjusted (CUPED) mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** the warehouse route refuses one treated probability per arm before it reads rows, whatever the metric; use the dataframe route
+
+**Stage:** declaration
+
+**Tracked issue:** `fv29`
+
+**Condition:** Several-arm window planning
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** the warehouse route has no planning baseline for a several-arm window law; plan from the dataframe route
+
+**Stage:** declaration
+
+**Tracked issue:** `fv29`
+
+**Note:** window schedule declared in warehouse definitions
+
+<span id="capability-ingresses-switchback-window-interactions-from_unit_day_artifact"></span>
+
+#### Per-window coin-flip switchback by method — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** not measured
+
+**Reason:** a per-window switchback needs a window schedule
+
+<span id="capability-ingresses-switchback-window-interactions-from_moments"></span>
+
+#### Per-window coin-flip switchback by method — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** not measured
+
+**Reason:** a per-window switchback needs a window schedule
+
+
+<span id="capability-ingresses-switchback-percent-lift"></span>
+
+### Percent of the control level on a switchback contrast, by method
+
+<span id="capability-ingresses-switchback-percent-lift-from_unit_summary"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** not measured
+
+**Reason:** a percent of control needs a switchback schedule
+
+<span id="capability-ingresses-switchback-percent-lift-from_unit_panel"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** not measured
+
+**Reason:** a percent of control needs a switchback schedule
+
+<span id="capability-ingresses-switchback-percent-lift-from_switchback_panel"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** Percent of control: unadjusted mean
+
+**Status:** supported
+
+**Reason:** the percent of the control level is reported where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: conversion
+
+**Status:** supported
+
+**Reason:** the percent of the control rate is reported when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: several treatment arms
+
+**Status:** supported
+
+**Reason:** for means and conversions, the percent of the control level is reported for each arm, from that pair's own control level
+
+**Stage:** request
+
+**Condition:** Percent of control: ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: declared variance envelope
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld when a declared variance envelope replaces the reference
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: margin
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a margin stated as a percent of control is not accepted
+
+**Stage:** declaration
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window mean
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control level where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window conversion
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control rate when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: several treatment arms, per-window coin flip
+
+**Status:** supported
+
+**Reason:** for means and conversions, the percent of the control level is reported for each arm, from that pair's own control level
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+<span id="capability-ingresses-switchback-percent-lift-from_definitions"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** Percent of control: unadjusted mean
+
+**Status:** supported
+
+**Reason:** the percent of the control level is reported where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: conversion
+
+**Status:** supported
+
+**Reason:** the percent of the control rate is reported when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: several treatment arms
+
+**Status:** supported
+
+**Reason:** for means and conversions, the percent of the control level is reported for each arm, from that pair's own control level
+
+**Stage:** request
+
+**Condition:** Percent of control: ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: declared variance envelope
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** the warehouse route refuses a declared variance envelope before any estimate
+
+**Stage:** declaration
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: margin
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a margin stated as a percent of control is not accepted
+
+**Stage:** declaration
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window mean
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control level where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window conversion
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control rate when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: several treatment arms, per-window coin flip
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** the warehouse route refuses one treated probability per arm before it reads rows, whatever the metric; use the dataframe route
+
+**Stage:** declaration
+
+**Tracked issue:** `fv29`
+
+**Condition:** Percent of control: per-window ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Note:** switchback design declared in warehouse definitions
+
+<span id="capability-ingresses-switchback-percent-lift-from_unit_day_artifact"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** not measured
+
+**Reason:** a percent of control needs a switchback schedule
+
+<span id="capability-ingresses-switchback-percent-lift-from_moments"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** not measured
+
+**Reason:** a percent of control needs a switchback schedule
 
 
 <span id="capability-ingresses-custom-comparisons"></span>
@@ -10292,6 +11388,14 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Stage:** read
 
 **Condition:** switchback assignment law cannot be tested as a unit-arm allocation
+
+**Status:** supported
+
+**Operation:** `health_check()`
+
+**Stage:** read
+
+**Condition:** per-window switchback assignment counts tested against the readout's window law
 
 **Status:** supported
 

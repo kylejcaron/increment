@@ -1,6 +1,14 @@
-"""Reproduce experiment assignments and holdout membership from a configuration."""
+"""Reproduce experiment assignments and holdout membership from a configuration, and compute bandit arm weights."""
 
+from ._bandit import bandit_weights
 from ._evaluate import AllocationEvaluator, compile_allocation
-from ._types import Decision, Membership
+from ._types import BanditWeights, Decision, Membership
 
-__all__ = ["AllocationEvaluator", "Decision", "Membership", "compile_allocation"]
+__all__ = [
+    "AllocationEvaluator",
+    "BanditWeights",
+    "Decision",
+    "Membership",
+    "bandit_weights",
+    "compile_allocation",
+]

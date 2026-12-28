@@ -10,7 +10,7 @@ Must not import ibis, build queries, or touch a database.
 import math
 import re
 from bisect import bisect_right
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from types import MappingProxyType
@@ -51,7 +51,7 @@ from increment.errors import (
     refusals,
     refuse,
 )
-from increment.semantics.assignment import SwitchbackAssignment
+from increment.semantics.assignment import SwitchbackAssignment, switchback_calendar_bounds
 from increment.semantics.design import (
     ALLOCATION_SCHEME_INCOMPATIBLE,
     AllocationScheme,
@@ -1952,6 +1952,17 @@ class CupedCovariateBinding(CupedCovariate):
         return self
 
 
+def covariate_properties(
+    covariates: Iterable[CupedCovariate],
+) -> Iterator[tuple[str, str | None]]:
+    """The ``(property, declared source)`` each covariate reads; a pre-period measure reads none."""
+    for covariate in covariates:
+        if not isinstance(covariate, CupedCovariateBinding):
+            yield covariate.name, None
+        elif covariate.property is not None:
+            yield covariate.property, covariate.source
+
+
 class AdjustmentCovariate(_Base):
     """One covariate binding for an observational design's adjustment
     set, named the same way a ``Breakout``/``Factor`` names its dimension:
@@ -1985,22 +1996,10 @@ class SwitchbackColumns(_Base):
 
     unit: str = "unit"
     cycle: str = "cycle"
-    period: str = "period"
-    step: str = "step"
+    period: str | None = "period"
+    step: str | None = "step"
     group: str = "group"
-
-    @model_validator(mode="after")
-    def _distinct_roles(self) -> "SwitchbackColumns":
-        values = (self.unit, self.cycle, self.period, self.step, self.group)
-        if len(set(values)) != len(values):
-            from increment._switchback_refusals import SWITCHBACK_COLUMNS
-
-            refuse(
-                SWITCHBACK_COLUMNS,
-                message="switchback role columns must be distinct",
-                reason="overlapping_roles",
-            )
-        return self
+    timestamp: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def _switchback_relation(value: object) -> object:
@@ -2028,6 +2027,7 @@ class SwitchbackDeclaration(_Base):
     roster: RelationLocator
     schedule: RelationLocator
     observations: RelationLocator
+    forecasts: RelationLocator | None = Field(default=None, exclude_if=lambda value: value is None)
     columns: SwitchbackColumns | None = Field(default=None, exclude_if=lambda value: value is None)
     complete_event_metrics: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
 
@@ -2044,10 +2044,120 @@ class SwitchbackDeclaration(_Base):
                 metrics = (requested,)
             else:
                 metrics = ()
+            assignment = value.get("assignment")
+            sequence = (
+                assignment.get("sequence")
+                if isinstance(assignment, Mapping)
+                else getattr(assignment, "sequence", None)
+            )
+            scheme = (
+                sequence.get("scheme")
+                if isinstance(sequence, Mapping)
+                else getattr(sequence, "scheme", None)
+            )
+            if scheme == "bernoulli_window":
+                refuse(
+                    SWITCHBACK_CONTRAST_REFERENCE,
+                    metrics=metrics,
+                    reason="window_law_reference",
+                )
+            treated = (
+                sequence.get("treated_periods")
+                if isinstance(sequence, Mapping)
+                else getattr(sequence, "treated_periods", None)
+            )
+            if scheme == "fixed_count" and isinstance(treated, Mapping) and len(treated) > 1:
+                refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=metrics, reason="several_arms")
+            if scheme in ("fixed_count", "shared_schedule"):
+                # The dataframe route admits a variance envelope only on an independent
+                # coin-flip order, so these orders cannot be sent there for one.
+                refuse(
+                    SWITCHBACK_CONTRAST_REFERENCE,
+                    metrics=metrics,
+                    reason="order_without_envelope",
+                )
             if metrics:
                 refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=metrics)
             refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=(), field="contrast_references")
         return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _calendar_step_is_null_when_omitted(cls, value: Any) -> Any:
+        # A calendar sets each event's step, so an omitted step column is written as null:
+        # the default name would dump as a declared step and refuse on re-validation.
+        if not isinstance(value, Mapping):
+            return value
+        assignment = value.get("assignment")
+        calendar = (
+            assignment.get("calendar")
+            if isinstance(assignment, Mapping)
+            else getattr(assignment, "calendar", None)
+        )
+        columns = value.get("columns")
+        if calendar is None or columns is None:
+            return value
+        if isinstance(columns, SwitchbackColumns):
+            if "step" in columns.model_fields_set:
+                return value
+            columns = columns.model_dump(exclude_unset=True)
+        elif not isinstance(columns, Mapping) or "step" in columns:
+            return value
+        return {**value, "columns": {**columns, "step": None}}
+
+    @model_validator(mode="after")
+    def _refuse_switchback_step_roles(self) -> "SwitchbackDeclaration":
+        from increment._switchback_refusals import SWITCHBACK_COLUMNS, refuse_switchback_step_roles
+
+        if self.columns is None:
+            return self
+
+        columns = self.columns
+        calendar = self.assignment.calendar is not None
+        refuse_switchback_step_roles(
+            period=columns.period,
+            step=columns.step,
+            timestamp=columns.timestamp,
+            calendar=calendar,
+            frame=False,
+            scheme=self.assignment.sequence.scheme,
+            washout_steps=self.assignment.window.washout_steps,
+            observation_steps=self.assignment.window.observation_steps,
+            carryover_order=self.assignment.window.carryover_order,
+            burnout_steps=self.assignment.window.burnout_steps,
+        )
+        # A calendar keys each event by its effective timestamp column and sets its step, so the
+        # unused step role does not count toward distinctness.
+        if calendar:
+            timestamp = "timestamp" if columns.timestamp is None else columns.timestamp
+            roles = (columns.unit, columns.cycle, columns.period, columns.group, timestamp)
+        else:
+            roles = (
+                columns.unit,
+                columns.cycle,
+                columns.period,
+                columns.step,
+                columns.group,
+                columns.timestamp,
+            )
+        present = tuple(role for role in roles if role is not None)
+        if len(set(present)) != len(present):
+            refuse(
+                SWITCHBACK_COLUMNS,
+                message="switchback role columns must be distinct",
+                reason="overlapping_roles",
+            )
+        return self
+
+    @property
+    def period_column(self) -> str | None:
+        """The period column, or None when an explicit null declares the period constant."""
+        return "period" if self.columns is None else self.columns.period
+
+    @property
+    def step_column(self) -> str | None:
+        """The step column, or None when an explicit null declares each window one step."""
+        return "step" if self.columns is None else self.columns.step
 
     @field_validator("cycles", mode="before")
     @classmethod
@@ -2066,6 +2176,11 @@ class SwitchbackDeclaration(_Base):
     @classmethod
     def _parse_relation_locator(cls, value: object) -> object:
         return _switchback_relation(value)
+
+    @field_validator("forecasts", mode="before")
+    @classmethod
+    def _parse_forecasts_locator(cls, value: object) -> object:
+        return None if value is None else _switchback_relation(value)
 
     @field_validator("complete_event_metrics")
     @classmethod
@@ -2861,6 +2976,11 @@ class Experiment(AliasMixin, _ExplicitOnlyFields, _Base):
 
     @model_validator(mode="after")
     def _check_allocation(self):
+        if isinstance(self.design, SwitchbackDeclaration) and self.allocation is None:
+            derived = self.design.assignment.derived_allocation(self.control_group, None)
+            if derived is not None:
+                object.__setattr__(self, "allocation", MappingProxyType(derived))
+                self.__pydantic_fields_set__.add("allocation")
         _validate_allocation_semantics(self.control_group, self.allocation)
         if isinstance(self.design, ObservationalDeclaration) and self.allocation_scheme is not None:
             from increment.errors import refuse
@@ -3388,6 +3508,7 @@ class Definitions(_Base):
         self._validate_experiments(index, errors, owners)
         self._raise_errors(errors, owners)
         self._refuse_finite_sample_on_unsupported_metrics(index)
+        self._refuse_outcome_covariates(index)
         return self
 
     def _index_sources_and_validate_names(
@@ -3661,7 +3782,9 @@ class Definitions(_Base):
         declaration = experiment.design
         if not isinstance(declaration, SwitchbackDeclaration):
             return
-        from increment._switchback_metric_admission import validate_switchback_metric_admission
+        from increment._switchback_metric_admission import (
+            validate_switchback_metric_admission,
+        )
         from increment._switchback_refusals import (
             SWITCHBACK_ASSIGNMENT,
             SWITCHBACK_EVENT_COVERAGE,
@@ -3691,7 +3814,16 @@ class Definitions(_Base):
             for name in experiment.metric_names
             if name in index.metric_by_name
         )
-        validate_switchback_metric_admission(metrics, experiment.plan, warehouse=True)
+        calendar = declaration.assignment.calendar is not None
+        if calendar:
+            switchback_calendar_bounds(declaration.assignment, declaration.cycles)
+        validate_switchback_metric_admission(
+            metrics,
+            experiment.plan,
+            warehouse_forecasts=declaration.forecasts is not None,
+            assignment=declaration.assignment,
+            fact_columns=index.fact_to_column.items(),
+        )
         declared_metrics = {metric.name for metric in metrics}
         undeclared_complete = tuple(
             name for name in declaration.complete_event_metrics if name not in declared_metrics
@@ -3818,6 +3950,27 @@ class Definitions(_Base):
                     and metric.type not in ("conversion", "retention")
                 ):
                     refuse_finite_sample_metric_type(metric.type, metric=name)
+
+    def _refuse_outcome_covariates(self, index: _DefinitionIndex) -> None:
+        """Refuse a CUPED, observational or factor property that a plan metric measures."""
+        for experiment in self.experiments:
+            shared = (*experiment.factors, *getattr(experiment.design, "covariates", ()))
+            for name in map(_plan_entry_name, experiment.plan.entries()):
+                binding = experiment.bindings.get(name)
+                methods = (
+                    ()
+                    if binding is None
+                    else (binding.decision_method, *binding.sensitivity_methods)
+                )
+                refuse_outcome_properties(
+                    self,
+                    index.metric_by_name[name],
+                    (
+                        *((c.property, c.source) for c in shared),
+                        *covariate_properties(c for m in methods if m for c in m.covariates or ()),
+                    ),
+                    caller=f"experiment {experiment.name!r}",
+                )
 
     @staticmethod
     def _validate_experiment_metric(
@@ -4322,6 +4475,47 @@ def _check_unit_in_source_entities(
 
 
 # ── module-level helpers ──────────────────────────────────────────────
+
+
+def outcome_properties(definitions: Definitions, metric: Metric) -> frozenset[tuple[str, str]]:
+    """The ``(source, property)`` pairs that read what *metric* measures.
+
+    A ``static`` property takes a unit's latest value, so on the column a metric
+    aggregates it is the outcome; a ``pre_exposure`` property on it predates exposure.
+    """
+    measures = (
+        (metric.numerator, metric.denominator) if isinstance(metric, RatioMetric) else (metric,)
+    )
+    # A count, conversion or retention reads that an event happened, not its value.
+    facts = {m.fact for m in measures if getattr(m, "aggregation", "count") != "count"}
+    return frozenset(
+        (source.name, prop.name)
+        for source in definitions.fact_sources
+        for fact in source.facts
+        if fact.name in facts and fact.column is not None
+        for prop in source.properties
+        if prop.as_of == "static" and prop.column == fact.column
+    )
+
+
+def refuse_outcome_properties(
+    definitions: Definitions,
+    metric: Metric,
+    properties: Iterable[tuple[str, str | None]],
+    *,
+    caller: str,
+) -> None:
+    """Refuse a covariate, given as ``(property, declared source)``, that *metric* measures."""
+    from increment.semantics.design import refuse_outcome_covariates
+
+    outcome = outcome_properties(definitions, metric)
+    for name, source in properties:
+        refuse_outcome_covariates(
+            metric.name,
+            {prop for owner, prop in outcome if source in (None, owner)},
+            (name,),
+            caller=caller,
+        )
 
 
 def _visit_facts_for_metric(

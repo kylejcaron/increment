@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, Literal
 
@@ -90,6 +90,54 @@ class InterpretedGroup:
     partial: bool
     advisories: tuple[Any, ...]
     visible_rows: tuple[Any, ...]
+    _json_columns: dict[str, str | None] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _cells_by_key: dict[CellKey, list[InterpretedCell]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+
+    def cells_for(self, key: CellKey) -> Sequence[InterpretedCell]:
+        """The source cells with this key, indexed on first use."""
+        if not self._cells_by_key:
+            for cell in self.source_cells:
+                self._cells_by_key.setdefault(cell.key, []).append(cell)
+        return self._cells_by_key.get(key, ())
+
+    def json_columns(self) -> Mapping[str, str | None]:
+        """The JSON columns every row of this group shares, serialized once per group."""
+        if not self._json_columns:
+            self._json_columns.update(
+                integrity_context=_json(self.integrity_context),
+                unavailable_cells=_json(
+                    [
+                        _cell_summary(entry, hidden=False)
+                        for entry in self.unavailable_cells
+                        if entry.visible
+                    ]
+                ),
+                hidden_cells=_json(
+                    [_cell_summary(entry, hidden=True) for entry in self.hidden_cells]
+                ),
+                advisories=_json(
+                    [advisory.model_dump(mode="json") for advisory in self.advisories]
+                ),
+                retained_family=_json(
+                    [family.model_dump(mode="json") for family in self.retained_families]
+                ),
+            )
+        return self._json_columns
+
+
+def _cell_summary(entry: InterpretedCell, *, hidden: bool) -> dict[str, Any]:
+    return {
+        "cell": entry.key.model_dump(mode="json"),
+        "code": entry.failure_code,
+        "context": _jsonable(entry.failure_context),
+        "message": entry.failure_message,
+        "available": entry.available,
+        "hidden_by_filter": hidden,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,8 +494,7 @@ def readout_evidence_columns(
         (group, item)
         for group in interpretation.groups
         if source_snapshot_id is None or group.source_snapshot_id == source_snapshot_id
-        for item in group.source_cells
-        if item.key == cell
+        for item in group.cells_for(cell)
     ]
     if source_snapshot_id is None and len(matches) != 1:
         matches = []
@@ -467,6 +514,7 @@ def readout_evidence_columns(
                 None,
             )
         status = getattr(row, "multiplicity_status", None)
+        shared = group.json_columns()
         return {
             "coherence": interpretation.coherence,
             "effective_modes": _json(dict(interpretation.effective_modes or {})),
@@ -484,7 +532,7 @@ def readout_evidence_columns(
             ),
             "integrity_status": group.integrity_status,
             "integrity_code": group.integrity_code,
-            "integrity_context": _json(group.integrity_context),
+            "integrity_context": shared["integrity_context"],
             "required_cell_count": len(group.required_cells),
             "available_cell_count": sum(entry.available for entry in group.required_cells),
             "source_cell_count": len(group.source_cells),
@@ -501,36 +549,9 @@ def readout_evidence_columns(
             "failure_code": item.failure_code,
             "failure_context": _json(item.failure_context),
             "failure_message": item.failure_message,
-            "unavailable_cells": _json(
-                [
-                    {
-                        "cell": entry.key.model_dump(mode="json"),
-                        "code": entry.failure_code,
-                        "context": _jsonable(entry.failure_context),
-                        "message": entry.failure_message,
-                        "available": entry.available,
-                        "hidden_by_filter": False,
-                    }
-                    for entry in group.unavailable_cells
-                    if entry.visible
-                ]
-            ),
-            "hidden_cells": _json(
-                [
-                    {
-                        "cell": entry.key.model_dump(mode="json"),
-                        "code": entry.failure_code,
-                        "context": _jsonable(entry.failure_context),
-                        "message": entry.failure_message,
-                        "available": entry.available,
-                        "hidden_by_filter": True,
-                    }
-                    for entry in group.hidden_cells
-                ]
-            ),
-            "advisories": _json(
-                [advisory.model_dump(mode="json") for advisory in group.advisories]
-            ),
+            "unavailable_cells": shared["unavailable_cells"],
+            "hidden_cells": shared["hidden_cells"],
+            "advisories": shared["advisories"],
             "view_partial": group.partial,
             "multiplicity_status": status
             or (
@@ -540,9 +561,7 @@ def readout_evidence_columns(
                 if any(family.family is not None for family in group.retained_families)
                 else "exploratory_unadjusted"
             ),
-            "retained_family": _json(
-                [family.model_dump(mode="json") for family in group.retained_families]
-            ),
+            "retained_family": shared["retained_family"],
         }
     return {
         "coherence": interpretation.coherence,
@@ -686,7 +705,7 @@ def _label_alpha(row, alpha: float) -> Fraction | float:
 def render_brief_qualification(row, family=None, *, alpha=None) -> str | None:
     """Return compact confidence and inference labels from retained result evidence."""
     labels = []
-    estimate = getattr(row, "lift", None) or getattr(row, "estimate", None)
+    estimate = _effect_estimate(row)
     fallback = alpha if alpha is not None else getattr(estimate, "alpha", None)
     display_alpha = None if fallback is None else _label_alpha(row, fallback)
     family_definition = None if family is None else family.family
@@ -1686,6 +1705,34 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
     return f"Interpretation: {outcome}; {direction_note}."
 
 
+def _effect_estimate(row):
+    """Additive estimate for a contrast; otherwise the lift, falling back to the estimate."""
+    if hasattr(row, "control_group"):
+        return getattr(row, "estimate", None)
+    return getattr(row, "lift", None) or getattr(row, "estimate", None)
+
+
+def _percent_lift_sentence(row) -> str | None:
+    """State a contrast's percent lift, with its interval when one is retained."""
+    lift = row.lift
+    if lift is None:
+        return None
+    point = f"{lift.value:.1%}"
+    if lift.lb is None and lift.ub is None:
+        sentence = f"Percent lift {point}; no interval retained."
+    else:
+        level = format_coverage(lift.level, lift.alpha)
+        if lift.lb is None:
+            sentence = f"Percent lift {point}; {level} interval up to {lift.ub:.1%}."
+        elif lift.ub is None:
+            sentence = f"Percent lift {point}; {level} interval from {lift.lb:.1%} upward."
+        else:
+            sentence = f"Percent lift {point}; {level} interval {lift.lb:.1%} to {lift.ub:.1%}."
+    if row.null_abs:
+        sentence += f" Additive null {row.null_abs:.6g} is tested on the additive scale."
+    return sentence
+
+
 def render_effect_interpretation(row) -> str | None:
     """Render a restrained interpretation from a row's retained interval and null."""
     if hasattr(row, "value") and not hasattr(row, "lift") and not hasattr(row, "estimate"):
@@ -1698,15 +1745,20 @@ def render_effect_interpretation(row) -> str | None:
         or getattr(row, "value_scale", "relative") == "absolute"
         else "relative"
     )
-    estimate = getattr(row, "lift", None) or getattr(row, "estimate", None)
+    estimate = _effect_estimate(row)
     interpretation = _interval_interpretation(row, estimate, scale, contrast=contrast)
     if (
         interpretation is not None
         and getattr(row, "sequential_result", None) is None
         and bool(getattr(row, "low_reliability", False))
     ):
-        return f"{interpretation} {LOW_RELIABILITY_CAVEAT}"
-    return interpretation
+        interpretation = f"{interpretation} {LOW_RELIABILITY_CAVEAT}"
+    percent = _percent_lift_sentence(row) if contrast else None
+    if interpretation is None:
+        return percent
+    if percent is None:
+        return interpretation
+    return f"{interpretation} {percent}"
 
 
 def _reason(context):
@@ -2082,8 +2134,9 @@ def _render_effect(row, *, qualify_method: bool = False):
     interpretation = render_effect_interpretation(row)
     if interpretation is not None:
         lines.append(f"{row.metric} {interpretation[0].lower()}{interpretation[1:]}")
+    # Contrast rows saved before percent lift read as the "not_recorded" sentinel: nothing to say.
     relative_reason = getattr(row, "relative_unavailable_reason", None)
-    if relative_reason:
+    if relative_reason and not (contrast and relative_reason == "not_recorded"):
         lines.append(f"{row.metric} relative unavailable: {relative_reason}.")
     if getattr(row, "abs_diff", None) is not None:
         low = getattr(row, "abs_lb", None)

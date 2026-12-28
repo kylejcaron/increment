@@ -65,7 +65,11 @@ from increment.breakout.estimates import (
     DailyMetricValues,
     LiftEstimates,
 )
-from increment.dashboard._format import allocation_evidence, allocation_verdict
+from increment.dashboard._format import (
+    allocation_evidence,
+    allocation_verdict,
+    is_switchback_contrast_row,
+)
 from increment.dashboard._theme import MIDNIGHT, DashboardTheme, require_theme
 from increment.errors import (
     PACKAGE_FRAMES,
@@ -319,6 +323,9 @@ class DashboardSnapshot:
     breakouts: tuple[tuple[str | None, str], ...]
     estimates: tuple[LiftEstimate, ...]
     readout_rows: tuple[Mapping[str, ReadoutValue], ...]
+    display_readout_rows: tuple[Mapping[str, ReadoutValue], ...] = field(
+        init=False, repr=False, compare=False
+    )
     allocation: SRMResult | None
     allocation_refusal: tuple[str, str] | None
     allocation_history: tuple[Mapping[str, RowValue], ...]
@@ -359,6 +366,11 @@ class DashboardSnapshot:
             self,
             "readout_rows",
             tuple(_freeze(row) for row in self.readout_rows),
+        )
+        object.__setattr__(
+            self,
+            "display_readout_rows",
+            tuple(_freeze(_dashboard_row(row)) for row in self.readout_rows),
         )
         object.__setattr__(self, "group_data", tuple(self.group_data))
         object.__setattr__(self, "explore", MappingProxyType(dict(self.explore)))
@@ -1112,6 +1124,30 @@ def _require_treatment_arm(estimates: Sequence[LiftEstimate], *, treatment: str)
         )
 
 
+def _dashboard_row(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The dashboard's view of a readout row.
+
+    Only switchback contrast rows are affected. A saved row from before percent lift carries
+    the ``not_recorded`` sentinel, which is not a reason to show. A switchback row with no
+    percent point shows its additive effect on the absolute scale.
+    """
+    switchback = is_switchback_contrast_row(row)
+    if row.get("relative_unavailable_reason") == "not_recorded":
+        row = {**row, "relative_unavailable_reason": None}
+    if not switchback or row.get("lift") is not None or row.get("abs_diff") is None:
+        return row
+    alpha = row.get("abs_alpha")
+    return {
+        **row,
+        "lift": row["abs_diff"],
+        "value_scale": "absolute",
+        "lower": row.get("abs_lb"),
+        "higher": row.get("abs_ub"),
+        "level": None if alpha is None else 1.0 - float(alpha),
+        "open_side": row.get("abs_open_side"),
+    }
+
+
 def enriched_rows(
     estimates: Sequence[LiftEstimate | BreakoutEstimate],
 ) -> tuple[Mapping[str, ReadoutValue], ...]:
@@ -1264,7 +1300,7 @@ def decision_rows(
 ) -> tuple[Mapping[str, Any], ...]:
     """Decision rows for one population; triggered is the default when captured."""
     selected = population or _default_population(snapshot)
-    rows = snapshot.readout_rows
+    rows = snapshot.display_readout_rows
     if selected != _default_population(snapshot):
         rows = enriched_rows(
             snapshot.population_collections.get(

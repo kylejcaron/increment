@@ -5,7 +5,9 @@ The analyzed population is the one the solvers read ``Baseline.mean``/``var``
 as: under a declared trigger that is the triggered population, with
 ``trigger_rate`` its observed share of the assigned control arm; otherwise the
 assigned population at the default rate. Outcome moments and score correlation
-use that analyzed population; recruitment metadata retains assigned membership:
+use that analyzed population; recruitment metadata retains assigned membership.
+A metric that leaves out units without a value (``missing="skip"``, an average
+per event) has moments of the others alone, and ``observed_rate`` is their share:
 
 - mean/var from the control arm's moments (a ratio metric's linearized
   moments; a quantile metric's control-arm values instead). Under a declared
@@ -15,7 +17,7 @@ use that analyzed population; recruitment metadata retains assigned membership:
   freedom, or contributing control clusters - 1 under a cluster; a quantile
   baseline is not bounded, since its solvers re-read the pilot values;
 - ``cuped_rho`` from the runtime's own CUPED fit over the pilot's arms,
-  evaluated on the control arm, when the metric declares CUPED;
+  evaluated on the control arm, when the metric's decision method is CUPED;
 - ``compliance`` from the source's design-level uptake state under an
   encouragement;
 - ``cluster_icc``/``cluster_size_cv`` from contributing control clusters,
@@ -29,6 +31,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from increment._analysis_config import select_metrics
@@ -39,11 +42,22 @@ from increment._evidence_types import (
     UnitRowsRequest,
 )
 from increment._trigger_integrity import validate_trigger_fires_in_every_arm
-from increment.errors import CapabilityError, RefusalSpec, raiser, refusals
+from increment.compatibility import Unsupported, refuse_unsupported
+from increment.errors import (
+    PACKAGE_FRAMES,
+    CapabilityError,
+    IncrementWarning,
+    RefusalSpec,
+    WarningSpec,
+    raiser,
+    refusals,
+    warn,
+)
 from increment.readouts._evidence import (
     acquire_custom_triggered_population,
     load_compliance,
     load_counts,
+    load_eligible_units,
     load_moments,
     load_unit_rows,
 )
@@ -115,6 +129,24 @@ _REFUSALS = refusals(
     },
 )
 _raise = raiser(_REFUSALS)
+
+_OBSERVED_RATE_UNKNOWN = WarningSpec(
+    "analysis.planning_baseline.observed_rate_unknown",
+    IncrementWarning,
+    lambda *, metric, observed_units, assigned_units: (
+        f"metric {metric!r}: "
+        + (
+            f"{observed_units} control units have a value and this source does not count the others"
+            if assigned_units is None
+            else f"{observed_units} of {assigned_units} control units have a value and this source "
+            "does not tell whether the others lack one or only have an unfinished window"
+        )
+        + ". Sizes planned from this baseline count units with a value, not assigned units: plan "
+        "from the pilot's own rows or definitions, or set the share of assigned units that will "
+        "have a value with "
+        "Baseline.model_validate({**baseline.model_dump(), 'observed_rate': <share>})"
+    ),
+)
 
 
 # Source operations the triggered population needs, and the artifact
@@ -214,9 +246,7 @@ def _baseline_from_population(
             )
     else:
         config = next(c for c in context.configs if c.metric.name == spec.name)
-        wants_cuped = config.decision_method.variance_reduction == "cuped" or any(
-            m.variance_reduction == "cuped" for m in config.sensitivity_methods
-        )
+        wants_cuped = config.decision_method.variance_reduction == "cuped"
         baseline = _unit_baseline(
             population_source, spec, control_group, wants_cuped=wants_cuped, population=population
         )
@@ -296,6 +326,44 @@ def _with_trigger_rate(baseline: Baseline, trigger_rate: float) -> Baseline:
     return baseline.model_copy(update={"trigger_rate": trigger_rate})
 
 
+def _with_observed_rate(
+    baseline: Baseline,
+    source: _BuiltinMomentSource,
+    spec: Metric,
+    control_group: str,
+    *,
+    population: Literal["assigned", "triggered"],
+    observed: int,
+) -> Baseline:
+    """*baseline* with the share that control's *observed* units are of those that could
+    have a value; unchanged, with a warning, where the source does not tell."""
+    eligible = load_eligible_units(source, spec, control_group, population=population)
+    units = eligible.units
+    if eligible.windows_over:
+        if units is None or units == observed:
+            return baseline
+        update = {"observed_rate": observed / units}
+        if eligible.clusters is not None:
+            contributing = round(observed / baseline.avg_cluster_size)
+            update |= {
+                "avg_cluster_size": units / eligible.clusters,
+                "cluster_participation": contributing / eligible.clusters,
+            }
+        return baseline.model_copy(update=update)
+    skips = source.context.metric_missingness.get(spec.name) == "skip"
+    if skips if units is None else observed < units:
+        warn(
+            _OBSERVED_RATE_UNKNOWN,
+            skip_file_prefixes=PACKAGE_FRAMES,
+            context={
+                "metric": spec.name,
+                "observed_units": observed,
+                "assigned_units": units,
+            },
+        )
+    return baseline
+
+
 def _analyzed_population(
     source: _BuiltinMomentSource,
     *,
@@ -339,6 +407,13 @@ def _quantile_baseline(
 
     from increment.power.core import QuantileBaseline
 
+    if (cluster := source.context.cluster) is not None:
+        refuse_unsupported(
+            Unsupported("arm.metric.quantile_cluster"),
+            metric=spec.name,
+            metric_type=spec.type,
+            cluster=cluster,
+        )
     try:
         request = UnitRowsRequest(metric=spec, population=population)
         rows = load_unit_rows(source, request)
@@ -350,7 +425,14 @@ def _quantile_baseline(
     control_values = frame.filter(nw.col("group_id") == control_group)["y"].to_numpy()
     if control_values.size < 2:
         _raise("analysis.planning_baseline.quantile_insufficient_data", metric=spec.name)
-    return QuantileBaseline.from_control_values(spec, control_values)
+    return _with_observed_rate(
+        QuantileBaseline.from_control_values(spec, control_values),
+        source,
+        spec,
+        control_group,
+        population=population,
+        observed=control_values.size,
+    )
 
 
 def _unit_baseline(
@@ -383,6 +465,9 @@ def _unit_baseline(
                 "mean" if spec.type in ("total", "active") else spec.type,
             ),
         )
+    baseline = _with_observed_rate(
+        baseline, source, spec, control_group, population=population, observed=control.n
+    )
     if not wants_cuped:
         return baseline
     rho = _cuped_rho(arms, control, ratio=spec.type == "ratio", metric=spec.name)
@@ -487,6 +572,14 @@ def _clustered_baseline(
                     "choose a metric defined for every trigger-eligible unit"
                 ),
             )
+    with_observed_rate = partial(
+        _with_observed_rate,
+        source=source,
+        spec=spec,
+        control_group=control_group,
+        population=population,
+        observed=len(rows),
+    )
     y = rows["y"].to_numpy()
     clusters = rows["cluster_id"].to_numpy()
     if spec.type == "ratio":
@@ -502,7 +595,7 @@ def _clustered_baseline(
         # The ICC of the linearized score y - R*y_den, whose variance from_ratio carries.
         fields, n_clusters = _one_way_cluster_design(y - baseline.mean * den, clusters)
         var = _pilot_variance_bound(baseline.var, n_clusters - 1)
-        return baseline.model_copy(update={"var": var, **fields})
+        return with_observed_rate(baseline.model_copy(update={"var": var, **fields}))
     fields, n_clusters = _one_way_cluster_design(y, clusters)
     baseline = Baseline(
         mean=float(y.mean()),
@@ -512,7 +605,7 @@ def _clustered_baseline(
             "mean" if spec.type in ("total", "active") else spec.type,
         ),
     )
-    return baseline.model_copy(update=fields)
+    return with_observed_rate(baseline.model_copy(update=fields))
 
 
 def _compliance(

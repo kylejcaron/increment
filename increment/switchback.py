@@ -8,9 +8,10 @@ imports a warehouse adapter or a dataframe backend.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
@@ -18,24 +19,51 @@ import narwhals as nw
 import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
+from increment._frame_switchback_calendar import EventHorizon, combine_step_events, place_events
 from increment._frame_switchback_metrics import (
-    forecast_column,
+    _arm_averages,
+    forecast_data,
     reduce_joint_metrics,
     validate_metric_columns,
 )
-from increment._frame_switchback_observations import reconcile_switchback_observations
+from increment._frame_switchback_observations import (
+    MissingSwitchbackResponse as MissingSwitchbackResponse,
+)
+from increment._frame_switchback_observations import (
+    _validate_response_columns,
+    carry_draw_fields,
+    reconcile_switchback_observations,
+)
+from increment._frame_validation import (
+    MissingForecast as MissingForecast,
+)
+from increment._frame_validation import (
+    _is_missing,
+    _missing_count,
+)
+from increment._frame_validation import (
+    classify_forecast_values as classify_forecast_values,
+)
 from increment._study import (
-    SWITCHBACK_IDENTIFICATION,
     SwitchbackStudyEnvelope,
     allocation_defect,
+    derive_window_allocation,
     refuse_allocation_defect,
+    with_derived_allocation,
 )
 from increment._switchback_metric_admission import validate_switchback_metric_admission
+from increment._switchback_procedures import compile_switchback_procedures
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT as _SWITCHBACK_ASSIGNMENT,
 )
 from increment._switchback_refusals import (
     SWITCHBACK_COLUMNS as _SWITCHBACK_COLUMNS,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_CONTRAST_REFERENCE,
+    SWITCHBACK_IDENTIFICATION,
+    SWITCHBACK_OBSERVATION_DESIGN,
+    refuse_switchback_step_roles,
 )
 from increment._switchback_refusals import (
     SWITCHBACK_DOMAIN as _SWITCHBACK_DOMAIN,
@@ -59,11 +87,15 @@ from increment._unit_cycle import (
     _fixed_count_moments,
     unit_cycle_admission_outcome,
     unit_cycle_envelope_cutoff,
+    window_admission_rule,
 )
 from increment._unit_cycle import (
     _refuse as _unit_refuse,
 )
-from increment.decision import ContrastContext, compile_contrast_procedures
+from increment._unit_cycle_references import default_unit_cycle_references
+from increment.decision import (
+    ContrastContext,
+)
 from increment.errors import (
     RefusalSpec,
     refuse,
@@ -72,9 +104,13 @@ from increment.estimation.contrast import (
     ContrastEvidenceStats,
     ContrastPartition,
     ContrastStats,
+    SwitchbackArmComparisons,
     SwitchbackMetricStats,
     UnavailableContrastStats,
+    WindowArmComparisons,
+    WindowContrastStats,
     _exact_sum,
+    _unit_centered_comoment,
     reduce_contrast_partitions,
 )
 from increment.estimation.contrast_results import (
@@ -86,15 +122,21 @@ from increment.estimation.contrast_results import (
     _validate_replication_counts,
     _validate_retained_window,
 )
+from increment.estimation.switchback_windows import series_moments, zero_denominator
 from increment.power.switchback_profiles import (
     SwitchbackConversionBaseline,
     SwitchbackTrajectoryBaseline,
 )
-from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
+from increment.power.switchback_windows import SwitchbackWindowBaseline
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    FixedCountOrder,
+    SwitchbackAssignment,
+    SwitchbackWindow,
+)
 from increment.semantics.design import Randomized
 from increment.semantics.unit_cycle import (
     UnitCycleReference,
-    UnitCycleTApproximation,
     UnitCycleVarianceEnvelope,
     _copy_references,
 )
@@ -102,15 +144,11 @@ from increment.semantics.unit_cycle import (
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
 
-    from increment._frame_switchback_observations import (
-        MissingSwitchbackResponse,
-        SwitchbackObservationSchedule,
-    )
+    from increment._frame_switchback_observations import SwitchbackObservationSchedule
     from increment._frame_validation import SwitchbackSchedule
     from increment._metric_specs import MetricsArg, MetricSpec
     from increment._source_types import EvidenceCapabilities
     from increment.power.switchback import SwitchbackBaseline
-    from increment.semantics.assignment import AssignmentSequence
     from increment.semantics.models import AnalysisPlan, Metric
 
 
@@ -166,9 +204,10 @@ class SwitchbackAssignmentDiagnostic(_FixedCountMetadata):
     draws: one per unit-cycle under ``independent_bernoulli_order``, or one
     per two-period block (shared by the whole roster) under
     ``shared_schedule``. ``n_blocks`` is ``None`` for the unit-cycle law and
-    the declared block count for a shared schedule. ``n_units`` is always
-    the fixed roster size, never the inferential replicate count for a
-    shared law.
+    the declared block count for a shared schedule. ``n_units`` is the fixed
+    roster size, except under the per-window law with unit grain, where it
+    counts the units kept by window admission (``excluded_units`` counts the
+    rest). A shared law's ``n_units`` is never the inferential replicate count.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -186,18 +225,33 @@ class SwitchbackAssignmentDiagnostic(_FixedCountMetadata):
     observation_steps: int = Field(ge=1)
     retained_steps: int = Field(ge=1)
     washout_rows: int = Field(ge=0)
+    burnout_rows: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
     observation_rows: int = Field(ge=1)
     retained_rows: int = Field(ge=1)
     carryover_order: int = Field(ge=0)
+    burnout_steps: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
     identifying_assumption: Literal["no_residual_carryover_after_discarded_steps"] = (
         "no_residual_carryover_after_discarded_steps"
     )
     integrity_failures: tuple[str, ...] = ()
+    events_before_start: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
+    events_after_end: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
+    per_arm_treated_periods: dict[str, int] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    per_arm_treatment_probability: dict[str, float] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode="after")
     def _consistent_design(self) -> SwitchbackAssignmentDiagnostic:
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
-        self._validate_exposure(self.randomization_law, self.probability_ct)
+        self._validate_exposure(
+            self.randomization_law,
+            self.probability_ct,
+            per_arm_treated_periods=self.per_arm_treated_periods,
+            per_arm_treatment_probability=self.per_arm_treatment_probability,
+        )
         _validate_replication_counts(
             self.randomization_law,
             self.independence_grain,
@@ -318,7 +372,7 @@ class FrameSwitchbackSource:
         missing: Mapping[str, MissingSwitchbackResponse],
         planning: Mapping[str, _PlanningMoments | None],
         profiles: Mapping[str, np.ndarray],
-        treated: np.ndarray | None,
+        treated: np.ndarray | Mapping[str, np.ndarray] | None,
         roster: Sequence[str],
         assignment_evidence: Any,
         order_cycles: Sequence[tuple[str, str, str]],
@@ -428,9 +482,102 @@ class FrameSwitchbackSource:
                 reason="undeclared_metric",
             )
 
+    def _several_arm_planning_baseline(
+        self, metric: Metric, stats: SwitchbackArmComparisons, delta_ref: float | None
+    ) -> SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline:
+        """Each treatment arm's fitted shift removed from that arm's own pilot profiles.
+
+        A scalar ``delta_ref`` replaces every arm's fitted shift.
+        """
+        arms = tuple(sorted(stats.treated_periods))
+        rows = {row.treatment_group: row for row in stats.comparisons}
+        shifts: dict[str, float] = {}
+        for arm in arms:
+            row = rows[arm]
+            if isinstance(row, UnavailableContrastStats):
+                if row.failure_code == "source.frame.switchback.response_unobserved":
+                    self._missing[metric.name].refuse_planning()
+                _reject_metric(
+                    message=(
+                        f"Metric {metric.name!r} has no estimable contrast for arm {arm!r} "
+                        "in the pilot, so its planning baseline cannot be built."
+                    ),
+                    **row.failure_context,
+                )
+            if isinstance(row, SwitchbackMetricStats):
+                _reject_metric(
+                    message=(
+                        "Sizing this metric needs a model for its joint measurements; "
+                        "use a design-matched simulation."
+                    ),
+                    metric=metric.name,
+                    reason="planning_requires_outcome_model",
+                    arm=arm,
+                )
+            aggregation = row.aggregation
+            shift = (
+                float(math.fsum((row.reference_delta, row.mean_residual)))
+                if delta_ref is None
+                else delta_ref
+            )
+            if not math.isfinite(shift):
+                _reject_numeric(
+                    message="switchback pilot reference effect must be finite",
+                    metric=metric.name,
+                    arm=arm,
+                    reason="nonfinite_reference_effect",
+                )
+            shifts[arm] = shift
+        assert metric.name in self._profiles and isinstance(self._treated, dict)
+        model = (
+            SwitchbackConversionBaseline if aggregation == "any" else SwitchbackTrajectoryBaseline
+        )
+        # A several-arm baseline reads its arms from the assignment; this label names the first.
+        return model.from_pilot(
+            assignment=self.context.study.assignment,
+            metric=stats.metric,
+            control_group=stats.control_group,
+            treatment_group=arms[0],
+            roster=self._roster,
+            observed=self._profiles[metric.name],
+            treated=self._treated,
+            delta_ref=shifts,
+        )
+
+    def _check_window_arm_pilots(self, metric: Metric, stats: WindowArmComparisons) -> None:
+        """Each treatment arm's window pilot against the shared control, refusing unusable rows."""
+        for row in stats.comparisons:
+            if isinstance(row, UnavailableContrastStats):
+                if row.failure_code == "source.frame.switchback.response_unobserved":
+                    self._missing[metric.name].refuse_planning()
+                _reject_metric(
+                    message=(
+                        f"Metric {metric.name!r} has no estimable contrast for arm "
+                        f"{row.treatment_group!r} in the pilot, so its planning baseline cannot be built."
+                    ),
+                    **row.failure_context,
+                )
+            if row.aggregation == "ratio":
+                zero = zero_denominator(row.series)
+                if zero is not None:
+                    _reject_metric(
+                        message=(
+                            f"Metric {metric.name!r} has a zero mean denominator across the "
+                            f"pilot's units ({zero.arm} arm); a ratio has no planning spread."
+                        ),
+                        metric=metric.name,
+                        reason=zero.reason,
+                        arm=zero.arm,
+                    )
+
     def planning_baseline(
         self, metric: Metric, *, delta_ref: float | None = None
-    ) -> SwitchbackBaseline | SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline:
+    ) -> (
+        SwitchbackBaseline
+        | SwitchbackTrajectoryBaseline
+        | SwitchbackConversionBaseline
+        | SwitchbackWindowBaseline
+    ):
         """Fit the planning model corresponding to the observed metric and schedule."""
         from increment.power.switchback import SwitchbackBaseline
 
@@ -445,12 +592,31 @@ class FrameSwitchbackSource:
                 ),
                 **stats.failure_context,
             )
+        if isinstance(stats, WindowContrastStats):
+            if stats.aggregation == "ratio":
+                zero = zero_denominator(stats.series)
+                if zero is not None:
+                    _reject_metric(
+                        message=(
+                            f"Metric {metric.name!r} has a zero mean denominator across the "
+                            f"pilot's units ({zero.arm} arm); a ratio has no planning spread."
+                        ),
+                        metric=metric.name,
+                        reason=zero.reason,
+                        arm=zero.arm,
+                    )
+            return SwitchbackWindowBaseline.from_pilot(stats, self.context.study.assignment)
         if isinstance(stats, SwitchbackMetricStats):
             _reject_metric(
                 message="Sizing this metric needs a model for its joint measurements; use a design-matched simulation.",
                 metric=metric.name,
                 reason="planning_requires_outcome_model",
             )
+        if isinstance(stats, WindowArmComparisons):
+            self._check_window_arm_pilots(metric, stats)
+            return SwitchbackWindowBaseline.from_pilot(stats, self.context.study.assignment)
+        if isinstance(stats, SwitchbackArmComparisons):
+            return self._several_arm_planning_baseline(metric, stats, delta_ref)
         shared = stats.independence_grain == "shared_block"
         moments = self._planning.get(metric.name)
         if metric.name not in self._profiles and moments is None:
@@ -476,6 +642,7 @@ class FrameSwitchbackSource:
                 if stats.aggregation == "any"
                 else SwitchbackTrajectoryBaseline
             )
+            # Pilot profiles are built with the treated mask; multi-arm comparisons raise above.
             assert self._treated is not None
             return model.from_pilot(
                 assignment=self.context.study.assignment,
@@ -488,6 +655,20 @@ class FrameSwitchbackSource:
                 delta_ref=fitted_reference,
             )
         assert moments is not None
+        mean_control: float | None = None
+        sd_control: float | None = None
+        replicates = stats.n_blocks if shared else stats.n_units
+        if (
+            stats.reference_control is not None
+            and stats.mean_control_residual is not None
+            and stats.m2_control is not None
+            and replicates is not None
+            and replicates >= 2
+        ):
+            level = float(math.fsum((stats.reference_control, stats.mean_control_residual)))
+            if level > 0:
+                mean_control = level
+                sd_control = math.sqrt(stats.m2_control / (replicates - 1))
         return SwitchbackBaseline(
             assignment=self.context.study.assignment,
             metric=stats.metric,
@@ -506,6 +687,8 @@ class FrameSwitchbackSource:
             sd_g=moments.sd_g,
             moment_source="pilot_estimated",
             rho=moments.rho,
+            mean_control=mean_control,
+            sd_control=sd_control,
         )
 
     def diagnostic_report(self) -> dict[str, object]:
@@ -672,9 +855,12 @@ class RetainedPeriodSummaries:
     keys: tuple[tuple[object, int, int], ...]
     arms: tuple[str, ...]
     control_group: str
-    treatment_group: str
+    treatment_group: str | None
     values: dict[str, np.ndarray | list[Any]]
     window: SwitchbackWindow
+    forecasts: Mapping[str, np.ndarray | MissingForecast] = field(default_factory=dict)
+    # Ratio operand totals, keyed by column, kept apart from metric values in `values`.
+    column_totals: dict[str, np.ndarray | list[Any]] = field(default_factory=dict)
 
 
 def _summarize_retained_periods(
@@ -684,20 +870,18 @@ def _summarize_retained_periods(
     specs: Sequence[MetricSpec],
     schedule: SwitchbackSchedule,
     control: str,
-    treatment: str,
+    treatment: str | None,
     window: SwitchbackWindow,
 ) -> RetainedPeriodSummaries:
-    """Convert validated frame blocks into exact, keyed retained-period summaries."""
     position = {unit: index for index, unit in enumerate(schedule.units)}
-    schedule_rows = schedule.treated[[position[unit] for unit in blocks.units]]
+    ordered_units = [position[unit] for unit in blocks.units]
+    schedule_rows = _schedule_arm_labels(schedule, control)[ordered_units]
+    arms = tuple(str(arm) for arm in schedule_rows.reshape(-1))
     keys = tuple(
         (unit, int(cycle), period)
         for unit in blocks.units
         for cycle in blocks.cycles
         for period in range(blocks.periods_per_cycle)
-    )
-    arms = tuple(
-        treatment if bool(is_treated) else control for is_treated in schedule_rows.reshape(-1)
     )
     values: dict[str, np.ndarray | list[Any]] = {}
     for spec in specs:
@@ -734,9 +918,10 @@ def _retained_blocks(
 ) -> _RetainedBlocks:
     """Group retained observation steps by unit-cycle-period.
 
-    Retained steps satisfy ``step >= washout_steps + carryover_order``: the
-    declared washout, plus any additional post-washout steps still assumed
-    contaminated, are both discarded before grouping.
+    Retained steps satisfy ``washout_steps + carryover_order <= step <
+    washout_steps + observation_steps``: the declared washout and any additional
+    post-washout steps still assumed contaminated are discarded. Burn-out steps
+    at the end of each period are logged but dropped before grouping.
 
     Discarding and ordering run in the frame engine over whole columns.
     Ordering by the key columns and then by the row index leaves every block
@@ -750,8 +935,8 @@ def _retained_blocks(
     schema = frame.schema
     selected = frame.select(*dict.fromkeys((*keys, step, *measures)))
     retain_from_step = washout_steps + carryover_order
-    if retain_from_step:
-        selected = selected.filter(nw.col(step) >= retain_from_step)
+    retain_to_step = washout_steps + observation_steps
+    selected = selected.filter((nw.col(step) >= retain_from_step) & (nw.col(step) < retain_to_step))
     ordered = selected.with_row_index("__row_order__").sort(*keys, "__row_order__")
     rows = observation_steps - carryover_order
     per_unit = len(cycles) * periods_per_cycle * rows
@@ -867,31 +1052,131 @@ def _unit_order(units: Sequence[object], reject_units: Callable[..., NoReturn]) 
 
 def _switchback_groups(
     identification: Randomized, assignment: SwitchbackAssignment
-) -> tuple[str, str]:
+) -> tuple[str, tuple[str, ...]]:
+    identification = with_derived_allocation(identification, assignment)
     allocation = identification.allocation
     control = str(identification.control_group)
-    treatment_arms = [arm for arm in allocation if arm != control] if allocation is not None else []
-    if allocation is None or control not in allocation or len(treatment_arms) != 1:
+    if allocation is None or control not in allocation:
         _reject_identification(
             message=(
-                "switchback identification allocation must contain exactly "
-                "its control and one treatment weight"
+                "switchback identification must declare an allocation that "
+                "includes its control group"
             ),
             allocation=allocation,
             control_group=control,
             reason="invalid_allocation",
         )
-    treatment = str(treatment_arms[0])
-    defect = allocation_defect(allocation[control], allocation[treatment], assignment)
+    defect = allocation_defect(allocation, control, assignment)
     if defect is not None:
         refuse_allocation_defect(
-            defect,
-            allocation=allocation,
-            control_group=control,
-            treatment_group=treatment,
-            assignment=assignment,
+            defect, allocation=allocation, control_group=control, assignment=assignment
         )
-    return control, treatment
+    treatments = tuple(str(arm) for arm in allocation if arm != control)
+    return control, treatments
+
+
+def _single_treatment(
+    identification: Randomized,
+    assignment: SwitchbackAssignment,
+    control: str,
+    treatments: tuple[str, ...],
+) -> str:
+    """The lone treatment arm for an ordinary two-arm assignment."""
+    if assignment.per_arm_allocation or len(treatments) != 1:
+        _reject_identification(
+            message=(
+                "switchback identification allocation must contain exactly "
+                "its control and one treatment weight"
+            ),
+            allocation=identification.allocation,
+            control_group=control,
+            reason="invalid_allocation",
+        )
+    return treatments[0]
+
+
+def _frame_treatments(
+    identification: Randomized,
+    assignment: SwitchbackAssignment,
+    control: str,
+    treatments: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Return treatment arms for multi-arm counts, or the scalar treatment."""
+    if assignment.per_arm_allocation and len(treatments) > 1:
+        return treatments
+    return (_single_treatment(identification, assignment, control, treatments),)
+
+
+def _frame_groups(
+    identification: Randomized, assignment: SwitchbackAssignment
+) -> tuple[str, tuple[str, ...]]:
+    """The control and the treatment arms the frame route analyses."""
+    control, treatments = _switchback_groups(identification, assignment)
+    return control, _frame_treatments(identification, assignment, control, treatments)
+
+
+def _schedule_arm_labels(schedule: Any, control: str) -> np.ndarray:
+    """The arm of every (unit, cycle, period) cell, in the schedule's unit order."""
+    shape = np.shape(next(iter(schedule.treated_by_arm.values())))
+    labels = np.full(shape, control, dtype=object)
+    for arm, mask in schedule.treated_by_arm.items():
+        labels[np.asarray(mask, dtype=bool)] = arm
+    return labels
+
+
+def _declared_probabilities(
+    assignment: SwitchbackAssignment, control_arm: str, treatment_arm: str | None
+) -> tuple[tuple[str, float], ...]:
+    """The declared probability of each arm, as the evidence records it."""
+    if assignment.per_arm_allocation:
+        return tuple(assignment.exposure_by_arm(control_arm).items())
+    sequence = assignment.sequence
+    if isinstance(sequence, (FixedCountOrder, BernoulliWindowOrder)):
+        assert treatment_arm is not None
+        return tuple(zip((control_arm, treatment_arm), assignment.exposure, strict=True))
+    return (("ct", sequence.probability_ct), ("tc", 1.0 - sequence.probability_ct))
+
+
+def _derive_window_identification(
+    identification: Randomized,
+    assignment: SwitchbackAssignment,
+    sequence: BernoulliWindowOrder,
+    realized_labels: Sequence[str],
+) -> Randomized:
+    """Fill an omitted window-law allocation from the labels its schedule realized."""
+    control = str(identification.control_group)
+    allocation = derive_window_allocation(sequence.two_arm_probability(), control, realized_labels)
+    if allocation is None:
+        expected_control_weight, expected_treatment_weight = assignment.exposure
+        _reject_identification(
+            message=(
+                "per-window coin-flip switchback frame must realize exactly one non-control "
+                f"group; expected control weight {expected_control_weight!r} for {control!r} "
+                f"and treatment weight {expected_treatment_weight!r}"
+            ),
+            allocation=None,
+            control_group=control,
+            expected_control_weight=expected_control_weight,
+            expected_treatment_weight=expected_treatment_weight,
+            reason="invalid_allocation",
+        )
+    return Randomized(
+        control_group=identification.control_group,
+        allocation=allocation,
+        allocation_scheme=identification.allocation_scheme,
+    )
+
+
+def _refuse_window_law_references(
+    references: Mapping[str, UnitCycleReference] | None, assignment: SwitchbackAssignment
+) -> None:
+    copied = dict(_copy_references(references))
+    if copied and isinstance(assignment.sequence, BernoulliWindowOrder):
+        refuse(
+            SWITCHBACK_CONTRAST_REFERENCE,
+            metrics=tuple(sorted(copied)),
+            reason="window_law_reference",
+        )
 
 
 def _validated_unit_cycle_references(
@@ -899,9 +1184,14 @@ def _validated_unit_cycle_references(
     specs: Sequence[MetricSpec],
     assignment: SwitchbackAssignment,
     control: str,
-    treatment: str,
+    treatment: str | None,
 ) -> Mapping[str, UnitCycleReference]:
+    _refuse_window_law_references(references, assignment)
     copied = dict(_copy_references(references))
+    # Several arms need no refusal here. Given which periods hold the other arms, each pair's
+    # periods are arranged as its two-arm design would arrange them, so the default
+    # t-approximation interval applies to each pair unchanged (spec D8). Envelopes are checked
+    # below: they need an independent coin-flip order and one treatment group.
     declared_metrics = {spec.name: spec for spec in specs}
     for name, reference in copied.items():
         if name not in declared_metrics:
@@ -937,17 +1227,292 @@ def _validated_unit_cycle_references(
     return copied
 
 
-def default_unit_cycle_references(
-    metrics: Sequence[Metric | MetricSpec], sequence: AssignmentSequence
-) -> Mapping[str, UnitCycleReference]:
-    """Return the default t-approximation for eligible unit-cycle metrics."""
-    if sequence.independence_unit != "unit_cycle":
-        return {}
-    return {
-        metric.name: UnitCycleTApproximation()
-        for metric in metrics
-        if metric.type != "ratio" and getattr(metric, "decision_method", None) is None
+def _pair_treatment_probability(probabilities: Mapping[str, float], treatment: str) -> float:
+    """One arm's treated probability against control on its own windows: p / (p + p_control)."""
+    probability = probabilities[treatment]
+    control_probability = 1 - sum(probabilities.values())
+    return probability / (probability + control_probability)
+
+
+def _unavailable_pair_metadata(
+    metadata: Mapping[str, Any], probability: float | dict[str, float], treatment: str | None
+) -> dict[str, Any]:
+    """An unavailable pair's metadata; a per-arm law gives the pair its own treated probability."""
+    if isinstance(probability, dict):
+        assert treatment is not None
+        return {
+            **metadata,
+            "treatment_probability": _pair_treatment_probability(probability, treatment),
+        }
+    return dict(metadata)
+
+
+def _insufficient_pair_stats(
+    spec: MetricSpec,
+    summaries: RetainedPeriodSummaries,
+    metadata: Mapping[str, Any],
+    forecast_columns: Mapping[str, str],
+) -> UnavailableContrastStats:
+    """A pair with no admitted unit: one row per metric that keeps the pair's identity."""
+    column = None if spec.type == "ratio" else forecast_columns.get(spec.name)
+    if spec.type == "ratio":
+        aggregation = "ratio"
+    elif column is not None or spec.type != "conversion":
+        aggregation = "sum"
+    else:
+        aggregation = "any"
+    return UnavailableContrastStats(
+        metric=spec.name,
+        aggregation=aggregation,
+        forecast_column=column,
+        failure_code="source.frame.switchback.schedule",
+        failure_context={
+            "metric": spec.name,
+            "treatment_group": summaries.treatment_group,
+            "reason": "insufficient_windows_per_arm",
+        },
+        **metadata,
+    )
+
+
+def window_contrast_stats(
+    summaries: RetainedPeriodSummaries,
+    specs: Sequence[MetricSpec],
+    sequence: BernoulliWindowOrder,
+    metadata: Mapping[str, Any],
+    forecast_columns: Mapping[str, str],
+    column_totals: Mapping[str, np.ndarray | list[Any]],
+) -> dict[str, WindowContrastStats | UnavailableContrastStats]:
+    """Per-window series for the per-window law, one per admitted unit or one shared series.
+
+    Only windows labelled with the control or the treatment group enter the contrast, so an
+    arm pair is estimated on its own windows. Excluded units are dropped here, after reduction.
+    Shared grain averages the roster within each window, giving one series on the mean-unit
+    scale. A pair with no admitted unit reports one unavailable row per metric.
+    """
+    shared = sequence.independence_unit == "shared_block"
+    n_units, n_windows = len(summaries.units), len(summaries.cycles)
+    labels = np.asarray(summaries.arms).reshape(n_units, n_windows)
+    groups = np.array([summaries.control_group, summaries.treatment_group], dtype=object)
+    pair = np.isin(labels, groups)
+    treated = (labels == summaries.treatment_group) & pair
+    kept = _window_kept(treated, (labels == summaries.control_group) & pair)
+    if not kept.any():
+        roster = {
+            **_unavailable_pair_metadata(
+                metadata, sequence.probability_treated, summaries.treatment_group
+            ),
+            "n_units": 0,
+            "n_cycles": 0,
+            "excluded_units": n_units,
+        }
+        return {
+            spec.name: _insufficient_pair_stats(spec, summaries, roster, forecast_columns)
+            for spec in specs
+        }
+
+    def draws(column: np.ndarray | list[Any]) -> list[tuple[list[bool], list[Fraction]]]:
+        grid = np.asarray(column, dtype=object).reshape(n_units, n_windows)
+        if shared:
+            means = [
+                sum((Fraction(value) for value in grid[:, c]), Fraction(0)) / n_units
+                for c in np.flatnonzero(pair[0])
+            ]
+            return [(treated[0][pair[0]].tolist(), means)]
+        return [
+            (treated[u][pair[u]].tolist(), [Fraction(value) for value in grid[u][pair[u]]])
+            for u in range(n_units)
+            if kept[u]
+        ]
+
+    stats: dict[str, WindowContrastStats | UnavailableContrastStats] = {}
+    for spec in specs:
+        if spec.type == "ratio":
+            assert spec.denominator is not None
+            numerators = draws(column_totals[spec.y_column])
+            denominators = draws(column_totals[spec.denominator])
+            stats[spec.name] = WindowContrastStats(
+                metric=spec.name,
+                aggregation="ratio",
+                series=tuple(
+                    series_moments(arms, ys, ds)
+                    for (arms, ys), (_, ds) in zip(numerators, denominators, strict=True)
+                ),
+                **metadata,
+            )
+            continue
+        outcomes = draws(summaries.values[spec.name])
+        column = forecast_columns.get(spec.name)
+        if column is None:
+            stats[spec.name] = WindowContrastStats(
+                metric=spec.name,
+                aggregation="any" if spec.type == "conversion" else "sum",
+                series=tuple(series_moments(arms, ys) for arms, ys in outcomes),
+                **metadata,
+            )
+            continue
+        forecast = summaries.forecasts[column]
+        if isinstance(forecast, MissingForecast):
+            # Units hold different numbers of the pair's windows, so the restriction is flat.
+            gap = _pair_forecast(forecast, pair[..., None], summaries.keys, (-1,))
+            if isinstance(gap, MissingForecast):
+                stats[spec.name] = UnavailableContrastStats(
+                    metric=spec.name,
+                    forecast_column=column,
+                    aggregation="sum",
+                    failure_code="source.frame.switchback.metric",
+                    failure_context={
+                        "metric": spec.name,
+                        "column": column,
+                        "reason": "missing_forecast",
+                        "missing_count": gap.count,
+                        "first_missing_key": gap.first_key,
+                    },
+                    **metadata,
+                )
+                continue
+            forecast = forecast.values
+        predictors = draws(forecast)
+        stats[spec.name] = WindowContrastStats(
+            metric=spec.name,
+            aggregation="sum",
+            forecast_column=column,
+            series=tuple(series_moments(arms, ys) for arms, ys in outcomes),
+            window_rows=tuple(
+                tuple((bool(arm), y, f) for arm, y, f in zip(arms, ys, fs, strict=True))
+                for (arms, ys), (_, fs) in zip(outcomes, predictors, strict=True)
+            ),
+            **metadata,
+        )
+    return stats
+
+
+def _multi_arm_window_stats(
+    specs: Sequence[MetricSpec],
+    sequence: BernoulliWindowOrder,
+    summaries: RetainedPeriodSummaries,
+    metadata: Mapping[str, Any],
+    forecast_columns: Mapping[str, str],
+) -> dict[str, WindowArmComparisons]:
+    """Each treatment arm against control, on the windows labelled with that pair.
+
+    Windows are independent draws, so within a pair each window is treated with probability
+    p_arm / (p_arm + p_control). Each pair is judged as a two-arm window law on its own windows.
+    """
+    probabilities = sequence.probability_treated
+    assert isinstance(probabilities, dict)
+    labels = np.asarray(summaries.arms).reshape(len(summaries.units), len(summaries.cycles))
+    shared = sequence.independence_unit == "shared_block"
+    pairs = {
+        arm: window_contrast_stats(
+            replace(summaries, treatment_group=arm),
+            specs,
+            sequence,
+            {
+                **metadata,
+                "treatment_group": arm,
+                "treatment_probability": _pair_treatment_probability(probabilities, arm),
+                "multi_arm_comparison": True,
+                **_pair_window_counts(labels, summaries.control_group, arm, shared=shared),
+            },
+            forecast_columns,
+            summaries.column_totals,
+        )
+        for arm in sorted(probabilities)
     }
+    return {
+        spec.name: WindowArmComparisons(
+            metric=spec.name,
+            control_group=summaries.control_group,
+            independence_grain=sequence.independence_unit,
+            treatment_probabilities=probabilities,
+            windows=len(summaries.cycles),
+            comparisons=tuple(pairs[arm][spec.name] for arm in sorted(probabilities)),
+        )
+        for spec in specs
+    }
+
+
+def _joint_metric_stats(
+    specs: Sequence[MetricSpec],
+    sequence: Any,
+    summaries: RetainedPeriodSummaries,
+    metadata: dict[str, Any],
+    forecast_columns: Mapping[str, str],
+) -> dict[str, SwitchbackMetricStats | UnavailableContrastStats]:
+    """Ratio and forecast-adjusted metrics of one treatment arm against control, in one pass."""
+    treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
+        len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
+    )
+    totals: dict[str, np.ndarray] = {}
+    for spec in specs:
+        if spec.type == "ratio":
+            for column in (spec.y_column, spec.denominator):
+                if column is not None:
+                    totals[column] = np.asarray(summaries.column_totals[column])
+        else:
+            totals[spec.y_column] = np.asarray(summaries.values[spec.name])
+    return reduce_joint_metrics(
+        specs,
+        sequence=sequence,
+        totals=totals,
+        treated=treated,
+        forecast_columns=forecast_columns,
+        forecasts=summaries.forecasts,
+        metadata=metadata,
+    )
+
+
+def _aligned_treated(
+    treated: np.ndarray, realized_units: Sequence[object], block_units: Sequence[object]
+) -> np.ndarray:
+    """Treated flags of the realized schedule, reordered to the block roster."""
+    if block_units != realized_units:
+        positions = {label: i for i, label in enumerate(realized_units)}
+        treated = treated[[positions[label] for label in block_units]]
+    return treated
+
+
+def _all_arm_joint_stats(
+    joint: Sequence[MetricSpec],
+    joint_columns: Iterable[str],
+    base: RetainedPeriodSummaries,
+    blocks: _RetainedBlocks,
+    sequence: Any,
+    assignment: SwitchbackAssignment,
+    keys: tuple[str, str, str],
+    metadata: dict[str, Any],
+    forecasts: Mapping[str, str],
+    pre_assignment_forecasts: IntoDataFrame | None,
+    cycles: Sequence[int],
+) -> dict[str, Any]:
+    """Ratio and forecast-adjusted metrics of each arm against control, from all-arm summaries."""
+    joint_summaries = replace(
+        base,
+        values={
+            **base.values,
+            **{
+                spec.name: _exact_period_totals(blocks.raw_columns[spec.y_column], blocks.rows)
+                for spec in joint
+                if spec.type != "ratio"
+            },
+        },
+        column_totals={
+            col: _exact_period_totals(blocks.raw_columns[col], blocks.rows) for col in joint_columns
+        },
+        forecasts=forecast_data(
+            pre_assignment_forecasts,
+            forecasts,
+            keys=keys,
+            units=blocks.units,
+            cycles=cycles,
+            periods=assignment.periods_per_cycle,
+            reject=_reject_metric,
+        ),
+    )
+    return reduce_switchback_period_summaries(
+        joint, sequence, assignment, joint_summaries, metadata, forecast_columns=forecasts
+    )[0]
 
 
 def reduce_switchback_period_summaries(
@@ -955,42 +1520,48 @@ def reduce_switchback_period_summaries(
     sequence: Any,
     assignment: SwitchbackAssignment,
     summaries: RetainedPeriodSummaries,
-    keys: tuple[str, str, str],
     metadata: dict[str, Any],
+    forecast_columns: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Dispatch retained period summaries through the shared switchback reducers."""
     if not specs:
         return {}, {}
-    if all(spec.type == "ratio" for spec in specs):
-        treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
-            len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
+    columns_by_metric = forecast_columns or {}
+    if isinstance(sequence, BernoulliWindowOrder):
+        if sequence.multi_arm and summaries.treatment_group is None:
+            return (
+                _multi_arm_window_stats(specs, sequence, summaries, metadata, columns_by_metric),
+                {},
+            )
+        # Warehouse ratio operands travel in `column_totals`, apart from metric values in `values`.
+        return (
+            window_contrast_stats(
+                summaries,
+                specs,
+                sequence,
+                metadata,
+                columns_by_metric,
+                summaries.column_totals,
+            ),
+            {},
         )
-        columns = dict.fromkeys(
-            column
-            for spec in specs
-            for column in (spec.y_column, spec.denominator)
-            if column is not None
+    if all(spec.type == "ratio" or spec.name in columns_by_metric for spec in specs):
+        if summaries.treatment_group is None:
+            return _multi_arm_joint_stats(
+                specs, sequence, summaries, metadata, columns_by_metric
+            ), {}
+        return _joint_metric_stats(specs, sequence, summaries, metadata, columns_by_metric), {}
+    if any(spec.name in columns_by_metric for spec in specs):
+        raise AssertionError(
+            "forecast-adjusted metrics cannot share a reducer batch with unadjusted metrics"
         )
-        stats = reduce_joint_metrics(
-            specs,
-            assignment=assignment,
-            totals={column: np.asarray(summaries.values[column]) for column in columns},
-            treated=treated,
-            forecast_columns={},
-            forecast_frame=None,
-            keys=keys,
-            units=summaries.units,
-            cycles=summaries.cycles,
-            metadata=metadata,
-            reject=_reject_metric,
-        )
-        return stats, {}
     if isinstance(sequence, FixedCountOrder):
         return _fixed_count_stats(assignment, specs, summaries), {}
     if sequence.independence_unit == "shared_block":
         return _build_shared_stats(
             summaries,
             specs=specs,
+            assignment=assignment,
             probability_ct=sequence.probability_ct,
             randomization_law=sequence.scheme,
             independence_grain=sequence.independence_unit,
@@ -999,6 +1570,7 @@ def reduce_switchback_period_summaries(
     return _build_stats(
         summaries,
         specs=specs,
+        assignment=assignment,
         probability_ct=sequence.probability_ct,
         randomization_law=sequence.scheme,
         independence_grain=sequence.independence_unit,
@@ -1043,12 +1615,14 @@ def _build_stats(
     summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
+    assignment: SwitchbackAssignment,
     probability_ct: float,
     randomization_law: Literal["independent_bernoulli_order", "shared_schedule"],
     independence_grain: IndependenceGrain,
     reject_numeric: Callable[..., NoReturn],
     reject_units: Callable[..., NoReturn],
 ) -> tuple[dict[str, ContrastStats], dict[str, _PlanningMoments | None]]:
+    assert summaries.treatment_group is not None
     n_units, n_cycles = len(summaries.units), len(summaries.cycles)
     treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
         n_units, n_cycles, summaries.periods_per_cycle
@@ -1107,6 +1681,9 @@ def _build_stats(
             else exact_values
         )
         ct_sums, tc_sums = _exact_branch_sums(branch_values, ct, rows=1)
+        control_levels = _representable_control_levels(
+            np.asarray(exact_values).reshape(treated.shape), treated, assignment
+        )
         deltas: dict[str, float] = {}
         exact_deltas: dict[str, tuple[int, int]] = {}
         cycles_by_unit: dict[str, int] = {}
@@ -1130,6 +1707,11 @@ def _build_stats(
             deltas[token] = cycle_average
             exact_deltas[token] = (exact_average.numerator, exact_average.denominator)
             cycles_by_unit[token] = n_cycles
+        unit_control_levels = (
+            {}
+            if control_levels is None
+            else {tokens[index]: control_levels[index] for index in order}
+        )
         window = summaries.window
         partition = ContrastPartition(
             metric=spec.name,
@@ -1143,6 +1725,7 @@ def _build_stats(
             control_group=summaries.control_group,
             treatment_group=summaries.treatment_group,
             unit_deltas=deltas,
+            unit_control_levels=unit_control_levels,
             exact_unit_deltas=exact_deltas,
             cycles_by_unit=cycles_by_unit,
             unit_slopes=slopes,
@@ -1201,12 +1784,14 @@ def _build_shared_stats(
     summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
+    assignment: SwitchbackAssignment,
     probability_ct: float,
     randomization_law: Literal["independent_bernoulli_order", "shared_schedule"],
     independence_grain: IndependenceGrain,
     reject_numeric: Callable[..., NoReturn],
 ) -> tuple[dict[str, ContrastStats], dict[str, _PlanningMoments | None]]:
     """Reduce shared-order HT block contrasts: x_b = mean_i[(Y_t - Y_c) / (2 P(order_b))]."""
+    assert summaries.treatment_group is not None
     n_units, n_cycles = len(summaries.units), len(summaries.cycles)
     treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
         n_units, n_cycles, summaries.periods_per_cycle
@@ -1234,6 +1819,9 @@ def _build_shared_stats(
             _exact_shared_block_sums(observations, n_units=n_units, n_cycles=n_cycles, rows=rows)
             if isinstance(observations, np.ndarray) and observations.dtype.kind in "fiu"
             else None
+        )
+        control_levels = _representable_control_levels(
+            np.asarray(observations).reshape(treated.shape), treated, assignment
         )
         block_deltas: dict[str, float] = {}
         block_sizes: dict[str, int] = {}
@@ -1270,6 +1858,11 @@ def _build_shared_stats(
             token = str(current_cycle)
             block_deltas[token] = x_b
             block_sizes[token] = n_units
+        block_controls = (
+            {}
+            if control_levels is None
+            else {str(cycle): level for cycle, level in zip(cycles, control_levels, strict=True)}
+        )
         window = summaries.window
         partition = ContrastPartition(
             metric=spec.name,
@@ -1284,6 +1877,7 @@ def _build_shared_stats(
             treatment_group=summaries.treatment_group,
             washout_steps=window.washout_steps,
             unit_deltas=block_deltas,
+            unit_control_levels=block_controls,
             cycles_by_unit=block_sizes,
             ct_counts_by_unit={
                 str(cycle): int(is_ct) for cycle, is_ct in zip(cycles, block_ct, strict=True)
@@ -1311,7 +1905,7 @@ def _reduce_switchback_assignment_schedule(
     cycles: Sequence[int],
     assignment: SwitchbackAssignment,
     control_arm: str,
-    treatment_arm: str,
+    treatment_arm: str | None,
 ) -> tuple[Any, tuple[tuple[str, str, str], ...]]:
     from collections import Counter
 
@@ -1328,15 +1922,16 @@ def _reduce_switchback_assignment_schedule(
         for period in range(assignment.periods_per_cycle)
     )
     unit_indices = {str(unit): i for i, unit in enumerate(schedule.units)}
+    labels = _schedule_arm_labels(schedule, control_arm)
     rows = []
     for unit_index, unit in enumerate(schedule.units):
         for cycle_index, cycle in enumerate(cycles):
-            for period_index, treated in enumerate(schedule.treated[unit_index, cycle_index]):
+            for period_index, arm in enumerate(labels[unit_index, cycle_index]):
                 rows.append(
                     {
                         "unit": str(unit),
                         "experiment": experiment,
-                        "arm": treatment_arm if treated else control_arm,
+                        "arm": str(arm),
                         "version": 1,
                         "period": f"{cycle}:period={period_index}",
                     }
@@ -1358,7 +1953,7 @@ def _reduce_switchback_assignment_schedule(
     shared_cycles: set[str] = set()
     for unit, period, arm, next_arm in joined:
         counts[(1, period, arm)] += 1
-        if next_arm is None:
+        if next_arm is None and not isinstance(sequence, BernoulliWindowOrder):
             continue
         cycle_id, period_number = period.split(":period=", maxsplit=1)
         if period_number != "0":
@@ -1367,8 +1962,14 @@ def _reduce_switchback_assignment_schedule(
         if shared and cycle_id in shared_cycles:
             continue
         if isinstance(sequence, FixedCountOrder):
-            indicators = schedule.treated[unit_indices[unit], int(cycle_id)]
-            order = "".join("t" if treated else "c" for treated in indicators)
+            cells = labels[unit_indices[unit], int(cycle_id)]
+            if treatment_arm is None:
+                # Labels may be several characters long, so each cell is a JSON string.
+                order = json.dumps([str(cell) for cell in cells], separators=(",", ":"))
+            else:
+                order = "".join("t" if cell == treatment_arm else "c" for cell in cells)
+        elif isinstance(sequence, BernoulliWindowOrder):
+            order = "t" if arm == treatment_arm else "c"
         else:
             order = "ct" if arm == control_arm else "tc"
         order_cycles.append((cycle_id, block, order))
@@ -1385,11 +1986,7 @@ def _reduce_switchback_assignment_schedule(
             )
         ),
         independence_grain=sequence.independence_unit,
-        probabilities=(
-            tuple(zip((control_arm, treatment_arm), assignment.exposure, strict=True))
-            if isinstance(sequence, FixedCountOrder)
-            else (("ct", sequence.probability_ct), ("tc", 1.0 - sequence.probability_ct))
-        ),
+        probabilities=_declared_probabilities(assignment, control_arm, treatment_arm),
         randomization_law=sequence.scheme,
         order_draws=tuple((block, order) for _, block, order in order_cycles),
     )
@@ -1479,7 +2076,9 @@ def _admit_paired_schedule(
     return ct_cycles, tc_cycles
 
 
-def _admit_fixed_count(treated: np.ndarray, *, shared: bool) -> None:
+def _admit_fixed_count(
+    treated: np.ndarray, *, shared: bool, allow_missing: bool = False
+) -> np.ndarray:
     if shared:
         agreement = (treated == treated[:1]).all(axis=(0, 2))
         if not agreement.all():
@@ -1492,13 +2091,154 @@ def _admit_fixed_count(treated: np.ndarray, *, shared: bool) -> None:
     else:
         draws = treated.reshape(-1, treated.shape[-1])
     unsupported = np.flatnonzero(draws.all(axis=0) | ~draws.any(axis=0))
-    if unsupported.size:
+    if unsupported.size and not allow_missing:
         _reject_schedule(
             message="Both arms must occur at every position across independent schedule draws.",
             positions=tuple(unsupported.tolist()),
             order_draws=len(draws),
             reason="missing_position_support",
         )
+    return unsupported
+
+
+def _unsupported_pair_positions(
+    labels: np.ndarray, control: str, arm: str, *, shared: bool
+) -> np.ndarray:
+    """Positions where the control-versus-``arm`` comparison lacks support across the draws.
+
+    ``labels`` holds each cell's arm, shaped ``(units, cycles, periods)``. A position the pair
+    occupies in any draw is unsupported when the arm or the control is absent from every draw
+    there. A position only a third arm occupies is not a gap in this pair's support.
+    """
+    treated = labels == arm
+    control_mask = labels == control
+    unsupported = np.union1d(
+        _admit_fixed_count(treated, shared=shared, allow_missing=True),
+        _admit_fixed_count(control_mask, shared=shared, allow_missing=True),
+    )
+    pair_occupied = treated | control_mask
+    pair_occupied = pair_occupied[0] if shared else pair_occupied.reshape(-1, labels.shape[-1])
+    return unsupported[pair_occupied.any(axis=0)[unsupported]]
+
+
+@dataclass(frozen=True, slots=True)
+class AdmittedSchedule:
+    """Per-window admission: kept units and window counts over kept draws and the assignment."""
+
+    kept: np.ndarray
+    excluded_ids: tuple[str, ...]
+    treated_windows: int
+    control_windows: int
+    assigned_treated_windows: int
+    assigned_control_windows: int
+
+
+def _window_kept(treated: np.ndarray, control: np.ndarray) -> np.ndarray:
+    """Units whose realized treated and control windows each number at least two.
+
+    A pair is judged on its own windows: a third arm's windows count toward neither side.
+    The minimum is the two-arm rule's ``minimum_per_arm``.
+    """
+    return (treated.sum(axis=1) >= 2) & (control.sum(axis=1) >= 2)
+
+
+def _pair_window_counts(
+    labels: np.ndarray, control_group: str, arm: str, *, shared: bool
+) -> dict[str, int]:
+    """Window and unit counts of one arm pair, as its two-arm window law admits them.
+
+    Unit grain keeps units with two windows per arm inside the pair. Shared grain judges row 0
+    alone, since every unit shares one window order; its roster stands for the pair's blocks.
+    """
+    rows = labels.shape[0]
+    pair = np.isin(labels, (control_group, arm))
+    treated = (labels == arm) & pair
+    control = (labels == control_group) & pair
+    kept = _window_kept(treated[:1], control[:1]) if shared else _window_kept(treated, control)
+    kept_units = np.full(rows, bool(kept[0])) if shared else kept
+    assigned_treated = treated[:1] if shared else treated
+    assigned_control = control[:1] if shared else control
+    counts = {
+        "assigned_treated_windows": int(assigned_treated.sum()),
+        "assigned_control_windows": int(assigned_control.sum()),
+        "excluded_units": rows - int(kept_units.sum()),
+        "treated_windows": 0,
+        "control_windows": 0,
+    }
+    if not kept_units.any():
+        return counts
+    drawn_treated = treated[:1] if shared else treated[kept]
+    drawn_control = control[:1] if shared else control[kept]
+    windows = int(drawn_treated.sum() + drawn_control.sum())
+    counts.update(
+        n_units=int(kept_units.sum()),
+        treated_windows=int(drawn_treated.sum()),
+        control_windows=int(drawn_control.sum()),
+    )
+    if shared:
+        return {**counts, "n_blocks": windows, "n_cycles": rows * windows}
+    return {**counts, "n_cycles": windows}
+
+
+def admit_window_schedule(
+    schedule: Any, *, shared: bool, probability_treated: float
+) -> AdmittedSchedule:
+    """Admit a per-window schedule: drop thin unit series, or refuse when nothing is admitted."""
+    units = tuple(schedule.units)
+    treated = np.asarray(schedule.treated, dtype=bool).reshape(len(units), -1)
+    if shared and not (treated == treated[:1]).all():
+        _reject_schedule(
+            message="shared per-window schedule must give every unit the same window order",
+            reason="shared_block_order_mismatch",
+        )
+    kept = _window_kept(treated, ~treated)
+    if not kept.any():
+        rule = window_admission_rule(treated.shape[1], probability_treated)
+        _reject_schedule(
+            message=(
+                f"no unit has at least {rule.minimum_per_arm} treated and control windows; "
+                "lengthen the experiment or use fewer, longer windows"
+            ),
+            reason="insufficient_windows_per_arm",
+            minimum_per_arm=rule.minimum_per_arm,
+            windows=treated.shape[1],
+            failing_unit_count=len(units),
+            units=[
+                {
+                    "unit": str(units[i]),
+                    "treated_windows": int(treated[i].sum()),
+                    "control_windows": int(treated.shape[1] - treated[i].sum()),
+                }
+                for i in range(min(len(units), 20))
+            ],
+        )
+    full = treated[:1] if shared else treated
+    drawn = treated[:1] if shared else treated[kept]
+    treated_drawn = int(drawn.sum())
+    treated_assigned = int(full.sum())
+    return AdmittedSchedule(
+        kept=kept,
+        excluded_ids=tuple(sorted(str(units[i]) for i in range(len(units)) if not kept[i])),
+        treated_windows=treated_drawn,
+        control_windows=int(drawn.size) - treated_drawn,
+        assigned_treated_windows=treated_assigned,
+        assigned_control_windows=int(full.size) - treated_assigned,
+    )
+
+
+def _admit_window_arms(schedule: Any, *, shared: bool) -> None:
+    """Shared-order check for a several-arm window schedule.
+
+    Pair support is not refused for the whole schedule: each comparison judges its own arm.
+    """
+    units = tuple(schedule.units)
+    for mask in schedule.treated_by_arm.values():
+        treated = np.asarray(mask, dtype=bool).reshape(len(units), -1)
+        if shared and not (treated == treated[:1]).all():
+            _reject_schedule(
+                message="shared per-window schedule must give every unit the same window order",
+                reason="shared_block_order_mismatch",
+            )
 
 
 def admit_switchback_assignment(
@@ -1506,16 +2246,32 @@ def admit_switchback_assignment(
     assignment: SwitchbackAssignment,
     cycles: Sequence[int],
     control: str,
-    treatment: str,
+    treatment: str | None,
 ) -> SwitchbackAssignmentDiagnostic:
     """Admit a realized schedule and construct its shared assignment diagnostic."""
     sequence = assignment.sequence
     shared = sequence.independence_unit == "shared_block"
+    windowed = isinstance(sequence, (FixedCountOrder, BernoulliWindowOrder))
+    admitted: AdmittedSchedule | None = None
     ct_cycles: int | None = None
     tc_cycles: int | None = None
-    if isinstance(sequence, FixedCountOrder):
-        _admit_fixed_count(schedule.treated, shared=shared)
+    if isinstance(sequence, BernoulliWindowOrder):
+        if isinstance(sequence.probability_treated, dict):
+            _admit_window_arms(schedule, shared=shared)
+        else:
+            admitted = admit_window_schedule(
+                schedule, shared=shared, probability_treated=sequence.two_arm_probability()
+            )
+    elif isinstance(sequence, FixedCountOrder):
+        if isinstance(sequence.treated_periods, dict):
+            # Each comparison judges its own position support; here only order agreement.
+            for mask in schedule.treated_by_arm.values():
+                _admit_fixed_count(mask, shared=shared, allow_missing=True)
+        else:
+            _admit_fixed_count(schedule.treated, shared=shared)
     else:
+        # Only per-arm fixed counts run without a single treatment.
+        assert treatment is not None
         ct_cycles, tc_cycles = _admit_paired_schedule(
             schedule,
             cycles,
@@ -1527,27 +2283,49 @@ def admit_switchback_assignment(
     units = schedule.units
     window = assignment.window
     scheduled_periods = len(units) * len(cycles) * assignment.periods_per_cycle
+    # Unit grain counts kept units only; shared grain keeps the whole roster as one block order.
+    kept_units = len(units) if admitted is None or shared else int(admitted.kept.sum())
     return SwitchbackAssignmentDiagnostic(
-        probability_ct=None if isinstance(sequence, FixedCountOrder) else sequence.probability_ct,
-        periods_per_cycle=assignment.periods_per_cycle
-        if isinstance(sequence, FixedCountOrder)
-        else None,
-        treated_periods=sequence.treated_periods if isinstance(sequence, FixedCountOrder) else None,
-        treatment_probability=assignment.exposure[1]
-        if isinstance(sequence, FixedCountOrder)
-        else None,
+        probability_ct=None if windowed else sequence.probability_ct,
+        periods_per_cycle=assignment.periods_per_cycle if windowed else None,
+        treated_periods=(
+            sequence.treated_periods
+            if isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, int)
+            else None
+        ),
+        per_arm_treated_periods=(
+            dict(sequence.treated_periods)
+            if isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict)
+            else None
+        ),
+        per_arm_treatment_probability=(
+            dict(sequence.probability_treated)
+            if isinstance(sequence, BernoulliWindowOrder)
+            and isinstance(sequence.probability_treated, dict)
+            else None
+        ),
+        treatment_probability=(
+            assignment.exposure[1] if windowed and not assignment.per_arm_allocation else None
+        ),
+        treated_windows=admitted.treated_windows if admitted else None,
+        control_windows=admitted.control_windows if admitted else None,
+        assigned_treated_windows=admitted.assigned_treated_windows if admitted else None,
+        assigned_control_windows=admitted.assigned_control_windows if admitted else None,
+        excluded_units=len(admitted.excluded_ids) if admitted else None,
         randomization_law=sequence.scheme,
         independence_grain=sequence.independence_unit,
         schedule_complete=True,
-        n_units=len(units),
-        n_cycles=len(units) * len(cycles),
+        n_units=kept_units,
+        n_cycles=kept_units * len(cycles),
         ct_cycles=ct_cycles,
         tc_cycles=tc_cycles,
         n_blocks=len(cycles) if shared else None,
         washout_steps=window.washout_steps,
         observation_steps=window.observation_steps,
+        burnout_steps=window.burnout_steps,
         retained_steps=window.observation_steps - window.carryover_order,
         washout_rows=scheduled_periods * window.washout_steps,
+        burnout_rows=scheduled_periods * window.burnout_steps,
         observation_rows=scheduled_periods * window.observation_steps,
         retained_rows=scheduled_periods * (window.observation_steps - window.carryover_order),
         carryover_order=window.carryover_order,
@@ -1580,14 +2358,14 @@ def _pilot_profiles(
     specs: Sequence[MetricSpec],
     *,
     fixed_count: bool,
-) -> tuple[dict[str, np.ndarray], np.ndarray | None]:
+) -> tuple[dict[str, np.ndarray], np.ndarray | dict[str, np.ndarray] | None]:
     selected = [spec for spec in specs if fixed_count or spec.type == "conversion"]
     if not selected:
         return {}, None
     # Frame engines may sort labels differently; both arrays follow the Python-sorted roster.
     order = _unit_order(summaries.units, _reject_units)
     draw_order = _unit_order(schedule.units, _reject_units)
-    shape = schedule.treated.shape
+    shape = np.shape(next(iter(schedule.treated_by_arm.values())))
 
     def align(array: np.ndarray, indices: list[int], *, borrowed: bool = False) -> np.ndarray:
         if all(i == j for i, j in enumerate(indices)):
@@ -1604,22 +2382,75 @@ def _pilot_profiles(
         observed[spec.name] = align(
             totals.reshape(shape), order, borrowed=totals is blocks.values[spec.name]
         )
-    return observed, align(schedule.treated, draw_order)
+    if len(schedule.treated_by_arm) == 1:
+        return observed, align(schedule.treated, draw_order)
+    return observed, {arm: align(mask, draw_order) for arm, mask in schedule.treated_by_arm.items()}
+
+
+def _representable_control_levels(
+    observations: np.ndarray, treated: np.ndarray, assignment: SwitchbackAssignment
+) -> list[float] | None:
+    """Per-replicate control-arm levels, or None when any is not representable.
+
+    Control levels are optional evidence: None leaves the control moments unrecorded
+    and never refuses the additive row.
+    """
+    try:
+        levels = _arm_averages(observations, treated, assignment.sequence)
+        return [float(control) for _, control in levels]
+    except (OverflowError, ValueError):
+        return None
+
+
+def _fixed_count_control_moments(
+    sums: Sequence[Fraction], n: int, per_replicate: int, m: int, k: int
+) -> tuple[float, float, float, float] | None:
+    """Control moments from the exact group sums, or None when not representable.
+
+    Replicate i has control level C_i = S_control / ((k - m) * per_replicate) and
+    treated level T_i = S_treated / (m * per_replicate); its contrast is T_i - C_i.
+    """
+    levels = [sums[2 * i] / ((k - m) * per_replicate) for i in range(n)]
+    deltas = [sums[2 * i + 1] / (m * per_replicate) - level for i, level in enumerate(levels)]
+    try:
+        moments = _unit_centered_comoment([float(d) for d in deltas], [float(c) for c in levels])
+    except (OverflowError, ValueError):
+        return None
+    return moments if all(math.isfinite(value) for value in moments) else None
 
 
 def _fixed_count_stats(
     assignment: SwitchbackAssignment,
     specs: Sequence[MetricSpec],
     summaries: RetainedPeriodSummaries,
-) -> dict[str, ContrastStats]:
+) -> dict[str, ContrastStats] | dict[str, SwitchbackArmComparisons]:
     sequence = assignment.sequence
     assert isinstance(sequence, FixedCountOrder)
+    if isinstance(sequence.treated_periods, dict):
+        return _multi_arm_fixed_count_stats(assignment, specs, summaries)
+    return _arm_contrasts(
+        specs,
+        summaries,
+        treated_count=sequence.single_count,
+        independence_unit=sequence.independence_unit,
+    )
+
+
+def _arm_contrasts(
+    specs: Sequence[MetricSpec],
+    summaries: RetainedPeriodSummaries,
+    *,
+    treated_count: int,
+    independence_unit: Literal["unit_cycle", "shared_block"],
+    multi_arm_comparison: bool = False,
+) -> dict[str, ContrastStats]:
+    assert summaries.treatment_group is not None
     order = _unit_order(summaries.units, _reject_units)
     units, cycles, k = len(order), len(summaries.cycles), summaries.periods_per_cycle
     treated = np.asarray(summaries.arms) == summaries.treatment_group
     treated = treated.reshape(len(summaries.units), cycles, k)[order]
-    m = sequence.treated_periods
-    shared = sequence.independence_unit == "shared_block"
+    m = treated_count
+    shared = independence_unit == "shared_block"
     n = cycles if shared else units
     per_replicate = units if shared else cycles
     replicate = np.arange(n)[None, :, None] if shared else np.arange(n)[:, None, None]
@@ -1629,8 +2460,10 @@ def _fixed_count_stats(
     stats = {}
     for spec in specs:
         # Exact period totals may exceed binary64 when the centered contrast cancels them.
-        values = np.asarray(summaries.values[spec.name]).reshape(len(summaries.units), cycles, k)
-        values = values[order].ravel()
+        cell_values = np.asarray(summaries.values[spec.name]).reshape(
+            len(summaries.units), cycles, k
+        )[order]
+        values = cell_values.ravel()
         if values.dtype.kind == "O":
             sums = [Fraction(0)] * (2 * n)
             for group, value in zip(groups, values, strict=True):
@@ -1647,11 +2480,14 @@ def _fixed_count_stats(
                 metric=spec.name,
                 reason="centered_contrast_reduction_overflow",
             )
+        control = _fixed_count_control_moments(sums, n, per_replicate, m, k)
+        control_ref, control_mean, control_m2, control_c2 = control or (None, None, None, None)
         stats[spec.name] = ContrastStats(
             metric=spec.name,
+            multi_arm_comparison=multi_arm_comparison,
             aggregation="any" if spec.type == "conversion" else "sum",
             randomization_law="fixed_count",
-            independence_grain=sequence.independence_unit,
+            independence_grain=independence_unit,
             periods_per_cycle=k,
             treated_periods=m,
             treatment_probability=m / k,
@@ -1670,8 +2506,305 @@ def _fixed_count_stats(
             mean_residual=0.0,
             exact_delta_total=total.as_integer_ratio(),
             m2_delta=m2,
+            reference_control=control_ref,
+            mean_control_residual=control_mean,
+            m2_control=control_m2,
+            c2_delta_control=control_c2,
         )
     return stats
+
+
+def _metric_aggregation(spec: MetricSpec) -> Literal["ratio", "any", "sum"]:
+    """How an unavailable contrast of ``spec`` aggregates its retained positions."""
+    if spec.type == "ratio":
+        return "ratio"
+    return "any" if spec.type == "conversion" else "sum"
+
+
+def _unavailable_pair(
+    spec: MetricSpec,
+    *,
+    sequence: FixedCountOrder,
+    window: SwitchbackWindow,
+    control: str,
+    treatment: str,
+    treated: int,
+    pair_k: int,
+    units: int,
+    cycles: int,
+    failure_code: Literal[
+        "source.frame.switchback.response_unobserved",
+        "source.frame.switchback.schedule",
+    ],
+    failure_context: Mapping[str, object],
+    forecast_column: str | None = None,
+) -> UnavailableContrastStats:
+    """One control-versus-treatment pair of a multi-arm metric that cannot be estimated."""
+    return UnavailableContrastStats(
+        metric=spec.name,
+        forecast_column=forecast_column,
+        aggregation=_metric_aggregation(spec),
+        probability_ct=None,
+        randomization_law="fixed_count",
+        independence_grain=sequence.independence_unit,
+        periods_per_cycle=pair_k,
+        multi_arm_comparison=True,
+        treated_periods=treated,
+        treatment_probability=treated / pair_k,
+        washout_steps=window.washout_steps,
+        carryover_order=window.carryover_order,
+        observation_steps=window.observation_steps,
+        retained_steps=window.observation_steps - window.carryover_order,
+        control_group=control,
+        treatment_group=treatment,
+        n_units=units,
+        n_cycles=units * cycles,
+        n_blocks=cycles if sequence.independence_unit == "shared_block" else None,
+        mean_slope=1.0,
+        failure_code=failure_code,
+        failure_context=failure_context,
+    )
+
+
+def _pair_forecast(
+    forecast: np.ndarray | MissingForecast,
+    mask: np.ndarray,
+    keys: Sequence[tuple[object, int, int]],
+    shape: tuple[int, ...],
+) -> np.ndarray | MissingForecast:
+    """Restrict a forecast to a pair's positions; a gap stays a marker only when the pair holds it."""
+    if not isinstance(forecast, MissingForecast):
+        return np.asarray(forecast).reshape(-1)[mask.reshape(-1)].reshape(shape)
+    values = forecast.values[mask].reshape(shape)
+    missing = [
+        key
+        for key, value, keep in zip(
+            keys, forecast.values.reshape(-1), mask.reshape(-1), strict=True
+        )
+        if keep and value is None
+    ]
+    if not missing:
+        return values
+    return MissingForecast(len(missing), min(missing), values)
+
+
+def _pair_summaries(
+    summaries: RetainedPeriodSummaries, arm: str, control: str
+) -> RetainedPeriodSummaries:
+    """Keep the control's and ``arm``'s periods as a two-arm design, re-indexed per unit-cycle."""
+    units, cycles, k = len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
+    if not {arm, control} <= set(summaries.arms):
+        _reject_schedule(
+            message="Each compared arm must appear in the retained periods.",
+            reason="invalid_period_assignment",
+        )
+    labels = np.asarray(summaries.arms, dtype=object).reshape(units, cycles, k)
+    mask = (labels == control) | (labels == arm)
+    per_cycle = mask.sum(axis=2)
+    if (per_cycle != per_cycle.flat[0]).any():
+        _reject_schedule(
+            message="Each unit-cycle must have the declared fixed arm counts.",
+            reason="invalid_period_assignment",
+        )
+    keep = mask.reshape(-1)
+    pair_k = int(per_cycle.flat[0])
+    forecasts = {
+        name: _pair_forecast(forecast, mask, summaries.keys, (units, cycles, pair_k))
+        for name, forecast in summaries.forecasts.items()
+    }
+    return RetainedPeriodSummaries(
+        units=summaries.units,
+        cycles=summaries.cycles,
+        periods_per_cycle=pair_k,
+        keys=tuple(
+            (unit, int(cycle), period)
+            for unit in summaries.units
+            for cycle in summaries.cycles
+            for period in range(pair_k)
+        ),
+        arms=tuple(str(label) for label in labels.reshape(-1)[keep]),
+        control_group=control,
+        treatment_group=arm,
+        values={
+            name: np.asarray(column)[keep].tolist() for name, column in summaries.values.items()
+        },
+        window=summaries.window,
+        forecasts=forecasts,
+        column_totals={
+            name: np.asarray(column)[keep].tolist()
+            for name, column in summaries.column_totals.items()
+        },
+    )
+
+
+def _unsupported_pair_results(
+    specs: Sequence[MetricSpec],
+    sequence: FixedCountOrder,
+    summaries: RetainedPeriodSummaries,
+    *,
+    treatment: str,
+    treated_count: int,
+    pair_k: int,
+    positions: tuple[int, ...],
+    order_draws: int,
+    forecast_columns: Mapping[str, str],
+) -> dict[str, UnavailableContrastStats]:
+    """Each metric's unavailable row for a treatment arm whose positions lack support."""
+    return {
+        spec.name: _unavailable_pair(
+            spec,
+            sequence=sequence,
+            window=summaries.window,
+            control=summaries.control_group,
+            treatment=treatment,
+            treated=treated_count,
+            pair_k=pair_k,
+            units=len(summaries.units),
+            cycles=len(summaries.cycles),
+            failure_code="source.frame.switchback.schedule",
+            failure_context={
+                "metric": spec.name,
+                "treatment_group": treatment,
+                "reason": "missing_position_support",
+                "positions": positions,
+                "order_draws": order_draws,
+            },
+            forecast_column=forecast_columns.get(spec.name),
+        )
+        for spec in specs
+    }
+
+
+def _arm_comparisons(
+    specs: Sequence[MetricSpec],
+    summaries: RetainedPeriodSummaries,
+    sequence: FixedCountOrder,
+    comparisons_by_metric: Mapping[
+        str, Sequence[ContrastStats | SwitchbackMetricStats | UnavailableContrastStats]
+    ],
+) -> dict[str, SwitchbackArmComparisons]:
+    """Each metric's rows, one per treatment arm against control, in arm order."""
+    assert isinstance(sequence.treated_periods, dict)
+    units, cycles = len(summaries.units), len(summaries.cycles)
+    shared = sequence.independence_unit == "shared_block"
+    return {
+        spec.name: SwitchbackArmComparisons(
+            metric=spec.name,
+            control_group=summaries.control_group,
+            periods_per_cycle=summaries.periods_per_cycle,
+            treated_periods=sequence.treated_periods,
+            independence_grain=sequence.independence_unit,
+            draws=cycles if shared else units * cycles,
+            comparisons=tuple(comparisons_by_metric[spec.name]),
+        )
+        for spec in specs
+    }
+
+
+def _multi_arm_comparisons(
+    specs: Sequence[MetricSpec],
+    sequence: FixedCountOrder,
+    summaries: RetainedPeriodSummaries,
+    forecast_columns: Mapping[str, str],
+    reduce_pair: Callable[
+        [RetainedPeriodSummaries, int],
+        Mapping[str, ContrastStats | SwitchbackMetricStats | UnavailableContrastStats],
+    ],
+) -> dict[str, SwitchbackArmComparisons]:
+    """Each treatment arm against control, reduced by `reduce_pair` on that arm's own periods."""
+    assert isinstance(sequence.treated_periods, dict)
+    units, cycles, k = len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
+    shared = sequence.independence_unit == "shared_block"
+    labels = np.asarray(summaries.arms, dtype=object).reshape(units, cycles, k)
+    counts = sequence.treated_periods
+    control_count = k - sum(counts.values())
+    comparisons_by_metric: dict[
+        str, list[ContrastStats | SwitchbackMetricStats | UnavailableContrastStats]
+    ] = {spec.name: [] for spec in specs}
+    for treatment in sorted(counts):
+        m = counts[treatment]
+        pair_k = control_count + m
+        positions = _unsupported_pair_positions(
+            labels, summaries.control_group, treatment, shared=shared
+        )
+        if positions.size:
+            unavailable = _unsupported_pair_results(
+                specs,
+                sequence,
+                summaries,
+                treatment=treatment,
+                treated_count=m,
+                pair_k=pair_k,
+                positions=tuple(int(position) for position in positions),
+                order_draws=cycles if shared else units * cycles,
+                forecast_columns=forecast_columns,
+            )
+            for spec in specs:
+                comparisons_by_metric[spec.name].append(unavailable[spec.name])
+            continue
+        pair_summary = _pair_summaries(summaries, treatment, summaries.control_group)
+        if pair_summary.periods_per_cycle != pair_k:
+            _reject_schedule(
+                message="Each unit-cycle must have the declared fixed arm counts.",
+                reason="invalid_period_assignment",
+            )
+        pair_stats = reduce_pair(pair_summary, m)
+        for spec in specs:
+            comparisons_by_metric[spec.name].append(pair_stats[spec.name])
+    return _arm_comparisons(specs, summaries, sequence, comparisons_by_metric)
+
+
+def _multi_arm_fixed_count_stats(
+    assignment: SwitchbackAssignment,
+    specs: Sequence[MetricSpec],
+    summaries: RetainedPeriodSummaries,
+) -> dict[str, SwitchbackArmComparisons]:
+    sequence = assignment.sequence
+    assert isinstance(sequence, FixedCountOrder)
+
+    def reduce_pair(pair_summary: RetainedPeriodSummaries, m: int) -> dict[str, ContrastStats]:
+        return _arm_contrasts(
+            specs,
+            pair_summary,
+            treated_count=m,
+            independence_unit=sequence.independence_unit,
+            multi_arm_comparison=True,
+        )
+
+    return _multi_arm_comparisons(specs, sequence, summaries, {}, reduce_pair)
+
+
+def _multi_arm_joint_stats(
+    specs: Sequence[MetricSpec],
+    sequence: Any,
+    summaries: RetainedPeriodSummaries,
+    metadata: dict[str, Any],
+    forecast_columns: Mapping[str, str],
+) -> dict[str, SwitchbackArmComparisons]:
+    """Each treatment arm against control, reduced as the two-arm design of its own periods."""
+    assert isinstance(sequence, FixedCountOrder)
+
+    def reduce_pair(pair_summary: RetainedPeriodSummaries, m: int) -> dict[str, Any]:
+        pair_k = pair_summary.periods_per_cycle
+        pair_metadata = {
+            key: value for key, value in metadata.items() if key != "per_arm_treated_periods"
+        }
+        pair_metadata.update(
+            treatment_group=pair_summary.treatment_group,
+            periods_per_cycle=pair_k,
+            treated_periods=m,
+            treatment_probability=m / pair_k,
+            multi_arm_comparison=True,
+        )
+        return _joint_metric_stats(
+            specs,
+            FixedCountOrder(treated_periods=m, independence_unit=sequence.independence_unit),
+            pair_summary,
+            pair_metadata,
+            forecast_columns,
+        )
+
+    return _multi_arm_comparisons(specs, sequence, summaries, forecast_columns, reduce_pair)
 
 
 def _validate_metric_declarations(
@@ -1679,60 +2812,123 @@ def _validate_metric_declarations(
     plan: AnalysisPlan | None,
     schedule: SwitchbackObservationSchedule | None,
     pre_assignment_forecasts: IntoDataFrame | None,
+    assignment: SwitchbackAssignment,
 ) -> dict[str, str]:
     return validate_switchback_metric_admission(
         specs,
         plan,
         schedule=schedule,
         pre_assignment_forecasts=pre_assignment_forecasts,
-        forecast_column=forecast_column,
+        assignment=assignment,
     )
 
 
-def from_switchback_panel(  # noqa: PLR0913, PLR0915
+def _placeholder_unobserved(
+    frame: nw.DataFrame[Any], specs: Sequence[MetricSpec]
+) -> nw.DataFrame[Any]:
+    """Give each unobserved multi-arm response a placeholder so its metric stays numeric.
+
+    Only pairs that include the unobserved arm read these positions, and those pairs are
+    replaced by unavailable comparisons, so no placeholder is ever reported.
+    """
+    columns = dict.fromkeys(
+        col for spec in specs for col in (spec.y_column, spec.denominator) if col is not None
+    )
+    if not columns:
+        return frame
+    return frame.with_columns(
+        *(
+            nw.when(_is_missing(frame, col))
+            .then(nw.lit(False if frame.schema[col] == nw.Boolean else 0))
+            .otherwise(nw.col(col))
+            .alias(col)
+            for col in columns
+        )
+    )
+
+
+def _read_switchback_observations(
     frame: IntoDataFrame,
     *,
+    schedule: SwitchbackObservationSchedule | None,
+    assignment: SwitchbackAssignment,
+    specs: Sequence[MetricSpec],
     unit: str,
     cycle: str,
     period: str,
     step: str,
     group: str,
-    metrics: MetricsArg,
+    timestamp: str | None,
+    axes: tuple[str, str, str] | None,
+) -> tuple[
+    nw.DataFrame[Any],
+    dict[str, MissingSwitchbackResponse],
+    EventHorizon | None,
+    Sequence[MetricSpec],
+]:
+    """Place calendar events, reconcile the frame with its schedule, then validate the labels."""
+    from increment._frame_validation import _validate_switchback_labels, eager_frame
+
+    placed, horizon, reading = _place_calendar_events(
+        frame,
+        timestamp=timestamp,
+        cycles=None if schedule is None else schedule.cycles,
+        axes=axes,
+        assignment=assignment,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        group=group,
+        specs=specs,
+    )
+    nwf, missing = reconcile_switchback_observations(
+        eager_frame(placed),
+        schedule=schedule,
+        assignment=assignment,
+        specs=reading,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        step=step,
+        group=group,
+        reject_columns=_reject_columns,
+        reject_domain=_reject_domain,
+        reject_schedule=_reject_schedule,
+    )
+    _validate_switchback_labels(
+        nwf,
+        unit=unit,
+        group=group,
+        reject_unit=_reject_domain,
+        reject_group=_reject_columns,
+    )
+    return nwf, missing, horizon, reading
+
+
+def _window_identification_from_observed(
     identification: Randomized,
     assignment: SwitchbackAssignment,
-    experiment_id: str = "frame",
-    plan: AnalysisPlan | None = None,
-    schedule: SwitchbackObservationSchedule | None = None,
-    pre_assignment_forecasts: IntoDataFrame | None = None,
-    contrast_references: Mapping[str, UnitCycleReference] | None = None,
-) -> FrameSwitchbackSource:
-    """Build a validated eager switchback source from a complete schedule.
+    sequence: BernoulliWindowOrder,
+    observed: nw.DataFrame[Any],
+    group: str,
+) -> Randomized:
+    """Derive an omitted window-law allocation from the observed group labels.
 
-    ``unit`` names a roster member, such as a market or geo. Independent
-    unit-cycle schedules average cycles within each unit; shared schedules
-    average the roster within each independently randomized block. The paired
-    laws draw an order for two periods. The fixed-count law draws a uniform
-    subset of treated positions in each cycle.
-
-    Each period retains ``observation_steps - carryover_order`` steps starting
-    at ``washout_steps + carryover_order``. Identification assumes no residual
-    carryover after the discarded steps. Ratios use treated and control ratios
-    of retained totals. For a CUPED mean, ``pre_assignment_forecasts`` supplies
-    one forecast of that total per unit, cycle and period. Its ``forecast_at``
-    timestamps must all strictly precede the earliest ``assigned_at``.
+    Null labels refuse as missingness first; dropping them would shrink the realized label set.
     """
-    from increment._frame_validation import (
-        _validate_switchback_domains,
-        _validate_switchback_labels,
-        _validate_switchback_metric_values,
-        _validate_switchback_schedule,
-        eager_frame,
-        require_eager_frame,
-    )
-    from increment._metric_specs import _metrics_need_schema, coerce_metrics, synthesise_metric
+    if _missing_count(observed, group):
+        _reject_missingness(
+            message=f"switchback group column {group!r} contains null/NaN values",
+            column=group,
+            reason="null_group",
+        )
+    labels = [str(label) for label in observed[group].unique().to_list()]
+    return _derive_window_identification(identification, assignment, sequence, labels)
 
-    require_eager_frame(frame, constructor="from_switchback_panel")
 
+def _validate_panel_declarations(
+    identification: Randomized, assignment: SwitchbackAssignment
+) -> None:
     if not isinstance(identification, Randomized):
         _reject_identification(
             message=(
@@ -1753,19 +2949,459 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             expected="SwitchbackAssignment",
             reason="unsupported_assignment",
         )
-    if assignment.periods_per_cycle != 2 and not isinstance(assignment.sequence, FixedCountOrder):
+    if isinstance(assignment.sequence, BernoulliWindowOrder):
+        # Refuses a malformed two-arm window law before any row is read.
+        if not assignment.sequence.multi_arm:
+            assignment.sequence.two_arm_probability()
+        if assignment.periods_per_cycle != 1:
+            _reject_assignment(
+                message="per-window coin-flip switchback assignment must declare exactly one period per cycle",
+                assignment_type=type(assignment).__name__,
+                periods_per_cycle=assignment.periods_per_cycle,
+                reason="unsupported_assignment_mechanism",
+            )
+    elif assignment.periods_per_cycle != 2 and not isinstance(assignment.sequence, FixedCountOrder):
         _reject_assignment(
             message="switchback assignment must declare exactly two periods per cycle",
             assignment_type=type(assignment).__name__,
             periods_per_cycle=assignment.periods_per_cycle,
             reason="unsupported_assignment_mechanism",
         )
-    control, treatment = _switchback_groups(identification, assignment)
-    schema = eager_frame(frame).schema if _metrics_need_schema(metrics) else None
-    specs = coerce_metrics(metrics, schema=schema)
 
-    forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
+
+def _with_constant_column(frame: IntoDataFrame, name: str) -> IntoDataFrame:
+    return (
+        nw.from_native(frame, eager_only=True)
+        .with_columns(nw.lit(0, nw.Int64).alias(name))
+        .to_native()
+    )
+
+
+def _stand_in_omitted_roles(
+    frame: IntoDataFrame,
+    *,
+    schedule: SwitchbackObservationSchedule | None,
+    forecasts: IntoDataFrame | None,
+    period: str | None,
+    step: str | None,
+    declared: Iterable[str | None],
+) -> tuple[IntoDataFrame, SwitchbackObservationSchedule | None, IntoDataFrame | None, str, str]:
+    """Add a constant column for each omitted role, under a name the inputs do not use.
+
+    The stand-in keeps the reader's per-period and per-step paths unchanged: an omitted
+    role reads as one period or one step per window. ``declared`` names every column the
+    declaration reads; a stand-in never takes one of those names, so a declared column that
+    is missing still refuses as missing.
+    """
+    if period is not None and step is not None:
+        return frame, schedule, forecasts, period, step
+
+    from increment._frame_validation import eager_frame, require_eager_frame
+
+    taken = {name for name in declared if name is not None}
+    taken |= set(eager_frame(frame).columns)
+    if schedule is not None:
+        taken |= set(eager_frame(schedule.assignments).columns)
+    if forecasts is not None:
+        require_eager_frame(forecasts, constructor="pre_assignment_forecasts")
+        taken |= set(eager_frame(forecasts).columns)
+
+    def fresh(base: str) -> str:
+        name = base
+        while name in taken:
+            name = f"_{name}"
+        taken.add(name)
+        return name
+
+    stand_in_period = fresh("period") if period is None else period
+    stand_in_step = fresh("step") if step is None else step
+    if step is None:
+        frame = _with_constant_column(frame, stand_in_step)
+    if period is None:
+        frame = _with_constant_column(frame, stand_in_period)
+        if schedule is not None:
+            schedule = carry_draw_fields(
+                schedule,
+                replace(
+                    schedule,
+                    assignments=_with_constant_column(schedule.assignments, stand_in_period),
+                ),
+            )
+        if forecasts is not None:
+            forecasts = _with_constant_column(forecasts, stand_in_period)
+    return frame, schedule, forecasts, stand_in_period, stand_in_step
+
+
+def _calendar_axes(frame: IntoDataFrame) -> tuple[str, str, str]:
+    """Internal cycle, period and step column names for a calendar, none present in the frame."""
+    from increment._frame_validation import eager_frame
+
+    taken = set(eager_frame(frame).columns)
+
+    def fresh(axis: str) -> str:
+        name = f"__{axis}"
+        while name in taken:
+            name = f"_{name}"
+        taken.add(name)
+        return name
+
+    return fresh("cycle"), fresh("period"), fresh("step")
+
+
+def _place_calendar_events(
+    frame: IntoDataFrame,
+    *,
+    timestamp: str | None,
+    cycles: int | None,
+    axes: tuple[str, str, str] | None,
+    assignment: SwitchbackAssignment,
+    unit: str,
+    cycle: str,
+    period: str,
+    group: str,
+    specs: Sequence[MetricSpec],
+) -> tuple[IntoDataFrame, EventHorizon | None, Sequence[MetricSpec]]:
+    """Place each event on the calendar, then combine each step's events into one row.
+
+    Without a calendar, timestamp, or schedule the frame and specs pass through unchanged. The
+    placed cycle and period take their declared names; the step keeps its internal name, which
+    the reader takes as the step column.
+    """
+    if axes is None or cycles is None or timestamp is None:
+        return frame, None, specs
+    from increment._frame_validation import eager_frame
+
+    eager = eager_frame(frame)
+    _validate_response_columns(
+        eager,
+        roles=(("unit", unit), ("timestamp", timestamp)),
+        specs=specs,
+        identities={unit, cycle, period, group, timestamp},
+        reject_columns=_reject_columns,
+    )
+
+    cycle_axis, period_axis, step_axis = axes
+    placed, horizon = place_events(
+        eager,
+        timestamp=timestamp,
+        assignment=assignment,
+        cycles=cycles,
+        cycle=cycle_axis,
+        period=period_axis,
+        step=step_axis,
+    )
+    combined = combine_step_events(
+        placed,
+        specs=specs,
+        keys=(unit, cycle_axis, period_axis, step_axis),
+        group=group if group in placed.columns else None,
+    )
+    placed_frame = combined.frame.rename({cycle_axis: cycle, period_axis: period})
+    return placed_frame.to_native(), horizon, combined.reducer_specs
+
+
+def _refuse_calendar_without_log(
+    assignment: SwitchbackAssignment, schedule: SwitchbackObservationSchedule | None
+) -> None:
+    """A declared calendar places events against the assignment log, so the log is required."""
+    if assignment.calendar is not None and schedule is None:
+        refuse(
+            SWITCHBACK_OBSERVATION_DESIGN,
+            field="schedule",
+            reason="a calendar needs a separate assignment log",
+        )
+
+
+def _record_unavailable_metrics(
+    stats: dict[str, ContrastEvidenceStats],
+    specs: Sequence[MetricSpec],
+    missing: Mapping[str, MissingSwitchbackResponse],
+    forecasts: Mapping[str, str],
+    assignment: SwitchbackAssignment,
+    metadata: Mapping[str, Any],
+    *,
+    control: str,
+    units: int,
+    cycles: int,
+) -> None:
+    """Record each metric whose response was unobserved as unavailable.
+
+    On a two-arm frame an unobserved metric is unavailable as a whole. On a per-arm frame only
+    the pairs that include an unobserved arm are unavailable; the other pairs keep their own
+    estimates.
+    """
+    for spec in specs:
+        failure = missing.get(spec.name)
+        if failure is None:
+            continue
+        window_probabilities = assignment.window_probabilities
+        if window_probabilities is not None:
+            estimated = stats[spec.name]
+            assert isinstance(estimated, WindowArmComparisons)
+            stats[spec.name] = unobserved_window_arm_comparisons(
+                spec,
+                failure,
+                estimated,
+                control=control,
+                units=units,
+                cycles=cycles,
+                metadata=metadata,
+                forecast_column=forecasts.get(spec.name),
+                probabilities=window_probabilities,
+            )
+            continue
+        if assignment.per_arm_fixed_count:
+            estimated = stats[spec.name]
+            assert isinstance(estimated, SwitchbackArmComparisons)
+            stats[spec.name] = unobserved_arm_comparisons(
+                spec,
+                failure,
+                estimated,
+                assignment,
+                control=control,
+                units=units,
+                cycles=cycles,
+                forecast_column=forecasts.get(spec.name),
+            )
+            continue
+        stats[spec.name] = UnavailableContrastStats(
+            metric=spec.name,
+            forecast_column=forecasts.get(spec.name),
+            aggregation=_metric_aggregation(spec),
+            failure_code=failure.code,
+            failure_context=failure.context(),
+            **metadata,
+        )
+
+
+def unobserved_arm_comparisons(
+    spec: MetricSpec,
+    failure: MissingSwitchbackResponse,
+    estimated: SwitchbackArmComparisons,
+    assignment: SwitchbackAssignment,
+    *,
+    control: str,
+    units: int,
+    cycles: int,
+    forecast_column: str | None,
+) -> SwitchbackArmComparisons:
+    """Replace each pair that includes an unobserved arm; the other pairs keep their estimates."""
+    sequence = assignment.sequence
+    assert isinstance(sequence, FixedCountOrder)
+    assert isinstance(sequence.treated_periods, dict)
+    counts = sequence.treated_periods
+    k = assignment.periods_per_cycle
+    control_count = k - sum(counts.values())
+    observed = {row.treatment_group: row for row in estimated.comparisons}
+    rows = tuple(
+        _unavailable_pair(
+            spec,
+            sequence=sequence,
+            window=assignment.window,
+            control=control,
+            treatment=treatment,
+            treated=m,
+            pair_k=control_count + m,
+            units=units,
+            cycles=cycles,
+            failure_code=failure.code,
+            failure_context=failure.pair_context(control=control, treatment=treatment),
+            forecast_column=forecast_column,
+        )
+        if control in failure.arms or treatment in failure.arms
+        else observed[treatment]
+        for treatment, m in sorted(counts.items())
+    )
+    return estimated.model_copy(update={"comparisons": rows})
+
+
+def _unobserved_pair_fields(
+    metadata: Mapping[str, Any], *, treatment_group: str, units: int, cycles: int
+) -> dict[str, Any]:
+    """Fields of an unavailable pair row that keep its sample size."""
+    return {
+        **metadata,
+        "treatment_group": treatment_group,
+        "multi_arm_comparison": True,
+        "n_units": units,
+        "n_cycles": units * cycles,
+    }
+
+
+def unobserved_window_arm_comparisons(
+    spec: MetricSpec,
+    failure: MissingSwitchbackResponse,
+    estimated: WindowArmComparisons,
+    *,
+    control: str,
+    units: int,
+    cycles: int,
+    metadata: Mapping[str, Any],
+    probabilities: dict[str, float],
+    forecast_column: str | None,
+) -> WindowArmComparisons:
+    """Replace each window pair that includes an unobserved arm; the other pairs keep their estimates."""
+    rows = tuple(
+        UnavailableContrastStats(
+            metric=spec.name,
+            forecast_column=forecast_column,
+            aggregation=_metric_aggregation(spec),
+            failure_code=failure.code,
+            failure_context=failure.pair_context(control=control, treatment=row.treatment_group),
+            **_unobserved_pair_fields(
+                _unavailable_pair_metadata(metadata, probabilities, row.treatment_group),
+                treatment_group=row.treatment_group,
+                units=units,
+                cycles=cycles,
+            ),
+        )
+        if control in failure.arms or row.treatment_group in failure.arms
+        else row
+        for row in estimated.comparisons
+    )
+    return estimated.model_copy(update={"comparisons": rows})
+
+
+def _with_horizon_counts(
+    diagnostics: SwitchbackAssignmentDiagnostic, horizon: EventHorizon | None
+) -> SwitchbackAssignmentDiagnostic:
+    """Count the events a calendar placed outside its horizon; absent without a calendar."""
+    if horizon is None:
+        return diagnostics
+    return diagnostics.model_copy(
+        update={"events_before_start": horizon.before_start, "events_after_end": horizon.after_end}
+    )
+
+
+def _per_arm_frame(assignment: SwitchbackAssignment) -> bool:
+    """A frame whose law names each treatment arm, so each arm pair is judged on its own."""
+    return assignment.per_arm_fixed_count or assignment.window_probabilities is not None
+
+
+def from_switchback_panel(  # noqa: PLR0913, PLR0915
+    frame: IntoDataFrame,
+    *,
+    unit: str,
+    cycle: str,
+    period: str | None = None,
+    step: str | None = None,
+    timestamp: str | None = None,
+    group: str,
+    metrics: MetricsArg,
+    identification: Randomized,
+    assignment: SwitchbackAssignment,
+    experiment_id: str = "frame",
+    plan: AnalysisPlan | None = None,
+    schedule: SwitchbackObservationSchedule | None = None,
+    pre_assignment_forecasts: IntoDataFrame | None = None,
+    contrast_references: Mapping[str, UnitCycleReference] | None = None,
+) -> FrameSwitchbackSource:
+    """Build a validated eager switchback source from a complete schedule.
+
+    ``unit`` names a roster member, such as a market or geo. Independent
+    unit-cycle schedules average cycles within each unit; shared schedules
+    average the roster within each independently randomized block. The paired
+    laws draw an order for two periods. The fixed-count law draws a uniform
+    subset of treated positions in each cycle.
+
+    Each period retains ``observation_steps - carryover_order`` steps starting
+    at ``washout_steps + carryover_order``. Burn-out steps at the end of each period are
+    logged but never retained. Identification assumes no residual
+    carryover after the discarded steps. Ratios use treated and control ratios
+    of retained totals. For a CUPED mean, ``pre_assignment_forecasts`` supplies
+    one forecast of that total per unit, cycle and period. Its ``forecast_at``
+    timestamps must all strictly precede the earliest ``assigned_at``.
+    ``period`` may be omitted only for a per-window coin-flip schedule, where each window is its
+    own period. For that schedule, ``step`` may also be omitted when each window has one step,
+    no washout and no burn-out. With a declared calendar, pass ``timestamp`` instead of
+    ``step``: events are placed on the calendar's cycle, period and step. Events before the
+    calendar start or after its horizon are counted in the diagnostics and excluded from the
+    estimate.
+    """
+    from increment._frame_validation import (
+        _validate_switchback_domains,
+        _validate_switchback_metric_values,
+        _validate_switchback_schedule,
+        eager_frame,
+        require_eager_frame,
+    )
+    from increment._metric_specs import _metrics_need_schema, coerce_metrics, synthesise_metric
+
+    require_eager_frame(frame, constructor="from_switchback_panel")
+    _validate_panel_declarations(identification, assignment)
+    refuse_switchback_step_roles(
+        period=period,
+        step=step,
+        timestamp=timestamp,
+        calendar=assignment.calendar is not None,
+        frame=True,
+        scheme=assignment.sequence.scheme,
+        washout_steps=assignment.window.washout_steps,
+        observation_steps=assignment.window.observation_steps,
+        carryover_order=assignment.window.carryover_order,
+        burnout_steps=assignment.window.burnout_steps,
+    )
+    _refuse_calendar_without_log(assignment, schedule)
+    window_omitted = (
+        isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None
+    )
+    if not window_omitted:
+        control, arms = _frame_groups(identification, assignment)
+    specs = coerce_metrics(
+        metrics,
+        schema=eager_frame(frame).schema if _metrics_need_schema(metrics) else None,
+    )
+
+    forecasts = _validate_metric_declarations(
+        specs, plan, schedule, pre_assignment_forecasts, assignment
+    )
+    axes = _calendar_axes(frame) if assignment.calendar is not None else None
+    frame, schedule, pre_assignment_forecasts, period, step = _stand_in_omitted_roles(
+        frame,
+        schedule=schedule,
+        forecasts=pre_assignment_forecasts if forecasts else None,
+        period=period,
+        step=step if axes is None else axes[2],
+        declared=(
+            unit,
+            cycle,
+            group,
+            period,
+            step,
+            timestamp,
+            *(axes or ()),
+            *(name for spec in specs for name in (spec.y_column, spec.denominator)),
+        ),
+    )
+
+    # An omitted window allocation comes from the observed labels, so the groups check waits for the
+    # frame read. The window-law reference refusal and the plan compile need no labels, so they run
+    # first.
     synthesised = [synthesise_metric(spec) for spec in specs]
+    observed = None
+    if window_omitted:
+        _refuse_window_law_references(contrast_references, assignment)
+        procedures = compile_switchback_procedures(
+            plan, synthesised, assignment, route="frame", forecasts=forecasts
+        )
+        observed = _read_switchback_observations(
+            frame,
+            schedule=schedule,
+            assignment=assignment,
+            specs=specs,
+            unit=unit,
+            cycle=cycle,
+            period=period,
+            step=step,
+            group=group,
+            timestamp=timestamp,
+            axes=axes,
+        )
+        identification = _window_identification_from_observed(
+            identification, assignment, assignment.sequence, observed[0], group
+        )
+        control, arms = _frame_groups(identification, assignment)
+    treatment = arms[0] if len(arms) == 1 else None
     study = SwitchbackStudyEnvelope(
         identification=identification,
         assignment=assignment,
@@ -1774,13 +3410,31 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     references = _validated_unit_cycle_references(
         contrast_references, specs, assignment, control, treatment
     )
-    procedures = compile_contrast_procedures(
-        plan,
-        synthesised,
-        path="frame/contrast",
-        contrast_references=references,
-        forecast_columns=forecasts,
+    if not window_omitted:
+        procedures = compile_switchback_procedures(
+            plan,
+            synthesised,
+            assignment,
+            route="frame",
+            forecasts=forecasts,
+            contrast_references=references,
+            treatment_arms=arms,
+        )
+    nwf, missing, horizon, reading = observed or _read_switchback_observations(
+        frame,
+        schedule=schedule,
+        assignment=assignment,
+        specs=specs,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        step=step,
+        group=group,
+        timestamp=timestamp,
+        axes=axes,
     )
+    if _per_arm_frame(assignment):
+        nwf = _placeholder_unobserved(nwf, [spec for spec in reading if spec.name in missing])
     context = ContrastContext(
         study_id=experiment_id,
         study=study,
@@ -1790,32 +3444,16 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
 
     window = assignment.window
-    total_steps = window.washout_steps + window.observation_steps
-    step_domain = range(
-        0 if schedule is None else window.washout_steps + window.carryover_order, total_steps
+    # Schedule reconciliation keeps only retained steps; the dense route keeps every step of a period.
+    step_domain = (
+        range(0, window.steps_per_period)
+        if schedule is None
+        else range(
+            window.washout_steps + window.carryover_order,
+            window.washout_steps + window.observation_steps,
+        )
     )
 
-    nwf, missing = reconcile_switchback_observations(
-        eager_frame(frame),
-        schedule=schedule,
-        assignment=assignment,
-        specs=specs,
-        unit=unit,
-        cycle=cycle,
-        period=period,
-        step=step,
-        group=group,
-        reject_columns=_reject_columns,
-        reject_domain=_reject_domain,
-        reject_schedule=_reject_schedule,
-    )
-    _validate_switchback_labels(
-        nwf,
-        unit=unit,
-        group=group,
-        reject_unit=_reject_domain,
-        reject_group=_reject_columns,
-    )
     cycles, _, _ = _validate_switchback_domains(
         nwf,
         unit=unit,
@@ -1832,8 +3470,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             cycles
         ):
             _unit_refuse("unit_cycle.reference_mismatch", reason="cycles_per_unit")
-
-    available = [spec for spec in specs if spec.name not in missing]
+    # A per-arm frame keeps its unobserved metrics: pairs without the unobserved arm still estimate.
+    available = [spec for spec in reading if spec.name not in missing or _per_arm_frame(assignment)]
     ordinary = [spec for spec in available if spec.type != "ratio" and spec.name not in forecasts]
     joint = [spec for spec in available if spec.type == "ratio" or spec.name in forecasts]
     _validate_switchback_metric_values(
@@ -1851,7 +3489,12 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     has_envelopes = all(
         isinstance(references.get(spec.name), UnitCycleVarianceEnvelope) for spec in ordinary
     )
-    if len(units) < 2 and not is_shared and not has_envelopes:
+    if (
+        len(units) < 2
+        and not is_shared
+        and not has_envelopes
+        and not isinstance(sequence, BernoulliWindowOrder)
+    ):
         _reject_units(
             message=(
                 f"switchback contrast requires at least two independent units; found {len(units)}"
@@ -1865,16 +3508,23 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         keys=(unit, cycle, period, step),
         group=group,
         control=control,
-        treatment=treatment,
+        treatments=arms,
         cycles=cycles,
         step_domain=step_domain,
         periods_per_cycle=assignment.periods_per_cycle,
-        treated_periods=sequence.treated_periods if isinstance(sequence, FixedCountOrder) else 1,
+        treated_periods=(
+            sequence.treated_periods
+            if isinstance(sequence, FixedCountOrder)
+            else None
+            if isinstance(sequence, BernoulliWindowOrder)
+            else 1
+        ),
         reject_missingness=_reject_missingness,
         reject_schedule=_reject_schedule,
     )
 
     diagnostics = admit_switchback_assignment(realized, assignment, cycles, control, treatment)
+    diagnostics = _with_horizon_counts(diagnostics, horizon)
 
     for name, reference in references.items():
         if isinstance(reference, UnitCycleVarianceEnvelope):
@@ -1924,76 +3574,165 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         if summaries is not None
         else ({}, None)
     )
-    if ordinary:
+    metadata = diagnostics.model_dump(
+        exclude={
+            "schedule_complete",
+            "washout_rows",
+            "burnout_steps",
+            "burnout_rows",
+            "observation_rows",
+            "retained_rows",
+            "integrity_failures",
+            "events_before_start",
+            "events_after_end",
+            "per_arm_treatment_probability",
+        }
+    )
+    metadata.update(control_group=control, treatment_group=treatment)
+    window_law = isinstance(sequence, BernoulliWindowOrder)
+    if ordinary and not window_law:
         assert summaries is not None
         scalar_stats, planning = reduce_switchback_period_summaries(
             ordinary,
             sequence,
             assignment,
             summaries,
-            (unit, cycle, period),
-            {},
+            metadata,
         )
     else:
         scalar_stats: dict[str, ContrastStats] = {}
         planning: dict[str, _PlanningMoments | None] = {}
 
     stats: dict[str, ContrastEvidenceStats] = dict(scalar_stats)
-    if joint or missing:
-        metadata = diagnostics.model_dump(
-            exclude={
-                "schedule_complete",
-                "washout_rows",
-                "observation_rows",
-                "retained_rows",
-                "integrity_failures",
-            }
+    if isinstance(sequence, BernoulliWindowOrder):
+        ratio_columns = dict.fromkeys(
+            col
+            for spec in joint
+            if spec.type == "ratio"
+            for col in (spec.y_column, spec.denominator)
+            if col is not None
         )
-        metadata.update(control_group=control, treatment_group=treatment)
-        if joint or forecasts:
+        base = (
+            summaries
+            if summaries is not None
+            else _summarize_retained_periods(
+                blocks,
+                reduced,
+                specs=(),
+                schedule=realized,
+                control=control,
+                treatment=treatment,
+                window=window,
+            )
+        )
+        # Metric names and ratio operand columns are separate namespaces: a ratio numerator or
+        # forecast column named like a metric must not overwrite that metric's values.
+        window_values = {
+            **base.values,
+            **{
+                spec.name: _exact_period_totals(blocks.raw_columns[spec.y_column], blocks.rows)
+                for spec in joint
+                if spec.type != "ratio"
+            },
+        }
+        column_totals = {
+            col: _exact_period_totals(blocks.raw_columns[col], blocks.rows) for col in ratio_columns
+        }
+        window_summaries = replace(
+            base,
+            values=window_values,
+            column_totals=column_totals,
+            forecasts=forecast_data(
+                pre_assignment_forecasts,
+                forecasts,
+                keys=(unit, cycle, period),
+                units=blocks.units,
+                cycles=cycles,
+                periods=assignment.periods_per_cycle,
+                reject=_reject_metric,
+            ),
+        )
+        stats.update(
+            reduce_switchback_period_summaries(
+                available,
+                sequence,
+                assignment,
+                window_summaries,
+                metadata,
+                forecast_columns=forecasts,
+            )[0]
+        )
+    if joint or missing:
+        if (joint or forecasts) and not window_law:
             joint_columns = dict.fromkeys(
                 col
                 for spec in joint
                 for col in (spec.y_column, spec.denominator)
                 if col is not None
             )
-            aligned = realized.treated
-            if blocks.units != realized.units:
-                positions = {label: i for i, label in enumerate(realized.units)}
-                aligned = aligned[[positions[label] for label in blocks.units]]
-            stats.update(
-                reduce_joint_metrics(
-                    joint,
-                    assignment=assignment,
-                    totals={
-                        col: _exact_period_totals(blocks.raw_columns[col], blocks.rows)
-                        for col in joint_columns
-                    },
-                    treated=aligned,
-                    forecast_columns=forecasts,
-                    forecast_frame=pre_assignment_forecasts,
-                    keys=(unit, cycle, period),
-                    units=blocks.units,
-                    cycles=cycles,
-                    metadata=metadata,
-                    reject=_reject_metric,
+            if treatment is None:
+                base = (
+                    summaries
+                    if summaries is not None
+                    else _summarize_retained_periods(
+                        blocks,
+                        reduced,
+                        specs=(),
+                        schedule=realized,
+                        control=control,
+                        treatment=None,
+                        window=window,
+                    )
                 )
-            )
-        for spec in specs:
-            failure = missing.get(spec.name)
-            if failure is not None:
-                stats[spec.name] = UnavailableContrastStats(
-                    metric=spec.name,
-                    forecast_column=forecasts.get(spec.name),
-                    aggregation="ratio"
-                    if spec.type == "ratio"
-                    else "any"
-                    if spec.type == "conversion"
-                    else "sum",
-                    failure_code=failure.code,
-                    failure_context=failure.context(),
-                    **metadata,
+                stats.update(
+                    _all_arm_joint_stats(
+                        joint,
+                        joint_columns,
+                        base,
+                        blocks,
+                        sequence,
+                        assignment,
+                        (unit, cycle, period),
+                        metadata,
+                        forecasts,
+                        pre_assignment_forecasts,
+                        cycles,
+                    )
                 )
+            else:
+                stats.update(
+                    reduce_joint_metrics(
+                        joint,
+                        sequence=sequence,
+                        totals={
+                            col: _exact_period_totals(blocks.raw_columns[col], blocks.rows)
+                            for col in joint_columns
+                        },
+                        treated=_aligned_treated(realized.treated, realized.units, blocks.units),
+                        forecast_columns=forecasts,
+                        forecasts=forecast_data(
+                            pre_assignment_forecasts,
+                            forecasts,
+                            keys=(unit, cycle, period),
+                            units=blocks.units,
+                            cycles=cycles,
+                            periods=assignment.periods_per_cycle,
+                            reject=_reject_metric,
+                        ),
+                        metadata=metadata,
+                    )
+                )
+    _record_unavailable_metrics(
+        stats,
+        specs,
+        missing,
+        forecasts,
+        assignment,
+        metadata,
+        control=control,
+        units=len(units),
+        cycles=len(cycles),
+    )
     inputs: dict[str, object] = {}
     outcome_aliases = tuple(
         sorted(
@@ -2018,7 +3757,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         # hash the actual assignments in that order, independently of either frame's ordering.
         digest = sha256()
         for index in _unit_order(realized.units, _reject_units):
-            digest.update(np.ascontiguousarray(realized.treated[index]))
+            for arm in sorted(realized.treated_by_arm):
+                digest.update(np.ascontiguousarray(realized.treated_by_arm[arm][index]))
         inputs["logged_assignment_digest"] = digest.hexdigest()
     assignment_evidence, order_cycles = _reduce_switchback_assignment_schedule(
         experiment=context.study_id,

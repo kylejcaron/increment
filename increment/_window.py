@@ -41,6 +41,21 @@ _raise = raiser(_REFUSALS)
 NO_DATA_SIGNAL = dt.date(9999, 12, 31)
 
 
+def counting_events(metric: Metric) -> Metric | None:
+    """*metric* with each average of a unit's events replaced by their number, which a
+    unit without events has too; ``None`` when no unit lacks a value for want of events."""
+
+    def averaged(part: object) -> bool:
+        return getattr(part, "aggregation", None) == "avg_event"
+
+    count = {"aggregation": "count"}
+    if not isinstance(metric, RatioMetric):
+        return metric.model_copy(update=count) if averaged(metric) else None
+    parts = {"numerator": metric.numerator, "denominator": metric.denominator}
+    update = {name: part.model_copy(update=count) for name, part in parts.items() if averaged(part)}
+    return metric.model_copy(update=update) if update else None
+
+
 def resolve_window_days(metric: Metric) -> int | None:
     """Return the observation band's right edge, in days after exposure
     (exclusive). None means no right edge - callers skip the bound.

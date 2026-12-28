@@ -1,4 +1,4 @@
-# Traced on commit: 87f42d0f77b775b0184281ad465ba2ca205a5b29
+# Traced on commit: 845606fb3d1017f099be665a06e6e47001fe3746
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -22,6 +22,7 @@ increment._fact_resolution_refusals
 increment._finite_sample_refusals
 increment._frame_moments
 increment._frame_panel
+increment._frame_switchback_calendar
 increment._frame_switchback_metrics
 increment._frame_switchback_observations
 increment._frame_validation
@@ -52,10 +53,14 @@ increment._source_sequential
 increment._source_types
 increment._source_workflows
 increment._study
+increment._switchback_draw
 increment._switchback_metric_admission
+increment._switchback_procedures
 increment._switchback_refusals
+increment._switchback_small_design
 increment._trigger_integrity
 increment._unit_cycle
+increment._unit_cycle_references
 increment._warehouse_namespace
 increment._window
 increment._winsor_errors
@@ -137,6 +142,7 @@ increment.estimation.risk_difference
 increment.estimation.sequential
 increment.estimation.sequential_result
 increment.estimation.switchback_metrics
+increment.estimation.switchback_windows
 increment.estimation.variance
 increment.estimation.winsor
 increment.estimators
@@ -154,18 +160,23 @@ increment.plan
 increment.power
 increment.power._binomial
 increment.power._noncentral_t
+increment.power._planning_rule
 increment.power._search
 increment.power._sequential_certificate
 increment.power._sequential_inverse
 increment.power._shared
+increment.power._switchback_guards
 increment.power._validation
 increment.power.core
 increment.power.curve
 increment.power.pairwise
 increment.power.sequential
 increment.power.switchback
+increment.power.switchback_planning
+increment.power.switchback_profile_search
 increment.power.switchback_profiles
 increment.power.switchback_schedule
+increment.power.switchback_windows
 increment.power.unit_cycle
 increment.query
 increment.query._artifact_float

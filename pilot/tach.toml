@@ -1,0 +1,99 @@
+# The layers of the rebuilt package. A file named here is a unit, and every other file of `incr/` is
+# the core: a unit may import the core and itself, and the core imports no unit.
+layers = ["units", "core"]
+layers_explicit_depends_on = true
+source_roots = ["."]
+root_module = "ignore"
+exact = true
+ignore_type_checking_imports = true
+forbid_circular_dependencies = true
+
+[[modules]]
+path = "incr"
+layer = "core"
+depends_on = []
+
+[[modules]]
+path = "incr.assignment"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.bayes"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.cuped"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.dashboard"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.encouragement"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.health"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.heterogeneity"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.logged_policy"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.observational"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.overlap"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.quantiles"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.sequential"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.sitewide"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.statistics"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.store"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.switchback"
+layer = "units"
+depends_on = ["incr"]
+
+[[modules]]
+path = "incr.warehouse"
+layer = "units"
+depends_on = ["incr"]

@@ -16,6 +16,20 @@ def test_register_hashes_compiled_plan_without_opening_a_source():
     assert registration == repeated
 
 
+def test_frame_contrast_registration_forwards_treatment_arms_to_the_plan():
+    from increment.plan import compile_decision_plan
+
+    metric = synthesise_metric(MetricSpec(name="revenue", type="mean"))
+    plan = AnalysisPlan(primary="revenue")
+    arms = ("B", "C")
+
+    registration = register(plan, [metric], path="frame/contrast", treatment_arms=arms)
+    compiled = compile_decision_plan(plan, [metric], path="frame/contrast", treatment_arms=arms)
+
+    assert registration == Registration.from_plan(compiled)
+    assert registration != register(plan, [metric], path="frame/contrast")
+
+
 def test_compiled_plan_binding_is_versioned_and_validates_registration():
     from increment.decision_wire import compiled_plan_from_dict, compiled_plan_to_dict
     from increment.kernel.contracts import CompiledPlanBinding

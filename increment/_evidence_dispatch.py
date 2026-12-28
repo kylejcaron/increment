@@ -18,14 +18,18 @@ from increment.declarations import Method
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.errors import refuse as _refuse
 from increment.estimation.contrast import (
+    SwitchbackArmComparisons,
     SwitchbackMetricStats,
     UnavailableContrastStats,
+    WindowArmComparisons,
+    WindowContrastStats,
     compute_contrast,
     unavailable_contrast,
 )
 from increment.estimation.contrast_results import ContrastResults
 from increment.estimation.inference import Prior
 from increment.estimation.results import LiftEstimate
+from increment.semantics.assignment import BernoulliWindowOrder
 from increment.semantics.models import Metric
 from increment.sources import EvidenceSource
 
@@ -129,6 +133,7 @@ class ContrastHandler:
                 )
             if (
                 source.context.study.assignment.sequence.independence_unit == "unit_cycle"
+                and not isinstance(source.context.study.assignment.sequence, BernoulliWindowOrder)
                 and procedure.reference is None
                 and metric.type != "ratio"
                 and procedure.forecast_column is None
@@ -154,6 +159,7 @@ class ContrastHandler:
         self.preflight(source, request)
         results = []
         stats = {}
+        arm_comparisons = {}
         for metric in request.metrics:
             procedure = request.procedures[metric.name]
             evidence = load_contrast_stats(
@@ -161,17 +167,30 @@ class ContrastHandler:
                 ContrastStatsRequest(metric),
                 execution_context=execution_context,
             )
-            stats[metric.name] = evidence
-            computation = compute_contrast(evidence, procedure)
-            results.extend(computation.results)
-            if not computation.results:
-                assert isinstance(evidence, (SwitchbackMetricStats, UnavailableContrastStats))
-                (failure,) = computation.failures.values()
-                results.append(unavailable_contrast(evidence, procedure, failure))
+            if isinstance(evidence, (SwitchbackArmComparisons, WindowArmComparisons)):
+                arm_comparisons[metric.name] = evidence
+            else:
+                stats[metric.name] = evidence
+            items = (
+                evidence.comparisons
+                if isinstance(evidence, (SwitchbackArmComparisons, WindowArmComparisons))
+                else (evidence,)
+            )
+            for item in items:
+                computation = compute_contrast(item, procedure)
+                results.extend(computation.results)
+                if not computation.results:
+                    assert isinstance(
+                        item,
+                        (SwitchbackMetricStats, WindowContrastStats, UnavailableContrastStats),
+                    )
+                    (failure,) = computation.failures.values()
+                    results.append(unavailable_contrast(item, procedure, failure))
         rows = scope_contrast_results(
             results,
             metrics=request.metrics,
             stats=stats,
+            arm_comparisons=arm_comparisons,
             procedures=request.procedures,
             source_identity_record=source_identity(source),
             coherence=(

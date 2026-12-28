@@ -159,6 +159,20 @@ def test_compile_rejects_plan_bound_estimation_overrides_for_every_role(role, ov
     assert raised.value.context["fields"] == (override,)
 
 
+def test_compile_refuses_plan_override_when_forecast_is_metric_level():
+    # Dataframe route: the forecast column comes from the metric's own CUPED declaration,
+    # so a plan-bound decision_method on that metric would be silently ignored.
+    entry = ExperimentMetric(metric="revenue", decision_method=MethodSpec(name="unadjusted"))
+    with pytest.raises(CapabilityError) as raised:
+        compile_contrast_procedures(
+            AnalysisPlan(primary=entry),
+            (metric(),),
+            forecast_columns={"revenue": "pre"},
+        )
+    assert raised.value.code == "source.frame.switchback.plan"
+    assert raised.value.context["reason"] == "unsupported_plan_override"
+
+
 def test_compile_rejects_sensitivity_only_plan_entry_with_field_context():
     plan = AnalysisPlan(
         primary=ExperimentMetric(

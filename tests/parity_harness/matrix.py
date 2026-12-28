@@ -179,11 +179,21 @@ class SwitchbackInteraction:
 
 
 _WAREHOUSE_SWITCHBACK_TESTS = "tests/test_switchback_warehouse_declaration.py"
+_SWITCHBACK_METRIC_TESTS = "tests/test_switchback_metric_inputs.py"
 _WAREHOUSE_SWITCHBACK_REFUSALS = (
     f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_switchback_method_interactions_refuse"
 )
 # Backlog for warehouse switchback evidence beyond the default unadjusted contrast.
 _T_WAREHOUSE_SWITCHBACK = "w4az"
+
+_SEVERAL_ARMS_TERMS = (
+    "each treatment arm is compared with control as its own two-arm design, with any number of "
+    "arms, periods, units, cycles and primary metrics and at any alpha"
+)
+_ONE_TREATMENT_ORDER = (
+    "an order with a single treated count or probability describes one treatment arm; several "
+    "arms need a treated_periods count or a probability_treated value for each arm"
+)
 
 WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
     "unadjusted": SwitchbackInteraction(
@@ -211,13 +221,28 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
     "cuped": SwitchbackInteraction(
         "Forecast adjustment (CUPED)",
         SwitchbackVerdict(
-            "unfinished",
-            "source.frame.switchback.plan",
-            "definitions declare no pre-assignment forecast relation for a switchback",
-            _WAREHOUSE_SWITCHBACK_REFUSALS,
-            tracker=_T_WAREHOUSE_SWITCHBACK,
+            "supported",
+            None,
+            "one continuous covariate from the declared forecasts relation adjusts a mean as on the dataframe route; pre-period CUPED still refuses",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_forecast_adjusted_mean_matches_frame_route",
+            "request",
         ),
         frame_cell="mean-run-cuped-utc-error",
+    ),
+    "cuped_without_forecasts": SwitchbackInteraction(
+        "Forecast adjustment without a forecasts relation",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "a CUPED metric on a warehouse switchback needs a pre-assignment forecasts relation",
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "a CUPED mean on a switchback frame needs a separate pre-assignment forecast table",
+            f"{_SWITCHBACK_METRIC_TESTS}::test_only_complete_pre_assignment_measurements_can_adjust_a_mean",
+        ),
     ),
     "clustering": SwitchbackInteraction(
         "Clustered assignment",
@@ -282,15 +307,15 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
         SwitchbackVerdict(
             "source_limited",
             "source.frame.switchback.plan",
-            "a switchback contrast tests one absolute difference per metric and supplies no "
-            "family correction",
+            "a switchback contrast splits a primary's alpha across its arm comparisons, as a "
+            "randomized experiment does, and supplies no plan-level family correction",
             _WAREHOUSE_SWITCHBACK_REFUSALS,
         ),
         frame=SwitchbackVerdict(
             "source_limited",
             "source.frame.switchback.plan",
-            "a switchback contrast tests one absolute difference per metric and supplies no "
-            "family correction",
+            "a switchback contrast splits a primary's alpha across its arm comparisons, as a "
+            "randomized experiment does, and supplies no plan-level family correction",
             "tests/test_readouts_switchback.py::test_switchback_plan_multiplicity_refusals_precede_frame_access",
         ),
     ),
@@ -307,8 +332,632 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
         frame=SwitchbackVerdict(
             "supported",
             None,
-            "a declared envelope replaces the Student-t reference",
+            "with an independent coin-flip order and one treatment arm, a declared envelope "
+            "replaces the Student-t reference",
             "tests/test_frame_switchback.py::test_same_order_zero_sample_se_has_finite_envelope_inference",
+            "request",
+        ),
+    ),
+    "several_arms_t_reference": SwitchbackInteraction(
+        "Several treatment arms, declared t-approximation reference",
+        SwitchbackVerdict(
+            "unfinished",
+            "source.switchback.contrast_reference",
+            "the default Student-t interval already applies to each pair on several arms, so "
+            "omit contrast_references",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_references_refuse_every_arm_count",
+            tracker=_T_WAREHOUSE_SWITCHBACK,
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "on each treatment arm a declared t-approximation applies per pair",
+            "tests/test_switchback_multi_arm_pairs.py::test_declared_t_approximation_matches_omitted_on_several_arms",
+            "request",
+        ),
+    ),
+    "several_arms_variance_envelope": SwitchbackInteraction(
+        "Several treatment arms, declared variance-envelope reference",
+        SwitchbackVerdict(
+            "construction_limited",
+            "source.switchback.contrast_reference",
+            "a declared variance envelope needs an independent coin-flip order with one "
+            "treatment arm, so it refuses on several arms, as on every fixed-count design",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_references_refuse_every_arm_count",
+        ),
+        frame=SwitchbackVerdict(
+            "construction_limited",
+            "unit_cycle.reference_mismatch",
+            "a declared variance envelope needs an independent coin-flip order with one "
+            "treatment arm, so it refuses on several arms, as on every fixed-count design",
+            "tests/test_switchback_multi_arm_pairs.py::test_variance_envelope_refuses_on_every_fixed_count_design",
+            "declaration",
+        ),
+    ),
+    "clock_time": SwitchbackInteraction(
+        "Events placed by clock time",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "a declared calendar places timestamped events in steps as the dataframe route does",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_calendar_placement_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "a declared calendar places timestamped events and combines events in one step",
+            "tests/test_frame_switchback.py::test_calendar_route_matches_the_integer_route_on_the_same_events",
+            "request",
+        ),
+    ),
+    "burnout": SwitchbackInteraction(
+        "Discard at the end of each period",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "burn-out steps are validated and never retained",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_burnout_rows_match_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "burn-out steps are validated and never retained",
+            "tests/test_switchback_observations.py::test_logged_responses_in_burnout_steps_are_accepted_and_never_retained",
+            "request",
+        ),
+    ),
+    "several_arms": SwitchbackInteraction(
+        "Several treatment arms",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            _SEVERAL_ARMS_TERMS,
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_multi_arm_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            _SEVERAL_ARMS_TERMS,
+            "tests/test_switchback_multi_arm_pairs.py::test_several_arm_design_runs_on_the_same_terms_as_two_arms",
+            "request",
+        ),
+    ),
+    "several_arms_one_treatment_order": SwitchbackInteraction(
+        "Several treatment arms, order without a count or probability per arm",
+        SwitchbackVerdict(
+            "not_expressible",
+            "facade.study.switchback_study.identification_exactly_one",
+            _ONE_TREATMENT_ORDER,
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+        ),
+        frame=SwitchbackVerdict(
+            "not_expressible",
+            "source.frame.switchback.identification",
+            _ONE_TREATMENT_ORDER,
+            "tests/test_switchback_fixed_count.py::test_scalar_schedule_with_several_arms_refuses_on_the_frame_route",
+        ),
+    ),
+    "several_arms_clock_time": SwitchbackInteraction(
+        "Several treatment arms on a clock-time calendar",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "a calendar three-arm design matches the integer-column route on every pair",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_calendar_three_arm_matches_integer_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "a calendar three-arm frame with burnout matches the integer-column route",
+            "tests/test_switchback_fixed_count.py::test_three_arm_calendar_frame_with_burnout_matches_integer_columns",
+            "request",
+        ),
+    ),
+    "several_arms_ratio": SwitchbackInteraction(
+        "Several treatment arms, ratio metric",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "each treatment arm is compared with control as its own two-arm ratio design; "
+            "a pair whose denominator is too variable keeps its point estimate only, "
+            "with no interval or test",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_multi_arm_ratio_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each treatment arm is compared with control as its own two-arm ratio design; "
+            "a pair whose denominator is too variable keeps its point estimate only, "
+            "with no interval or test",
+            "tests/test_switchback_multi_arm_pairs.py::test_ratio_pair_equals_two_arm_pair_frame",
+            "request",
+        ),
+    ),
+    "several_arms_forecast_adjusted": SwitchbackInteraction(
+        "Several treatment arms, forecast-adjusted (CUPED) metric",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "each treatment arm is compared with control as its own two-arm "
+            "forecast-adjusted design",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_multi_arm_forecast_adjusted_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each treatment arm is compared with control as its own two-arm "
+            "forecast-adjusted design",
+            "tests/test_switchback_multi_arm_pairs.py::test_forecast_adjusted_pair_equals_two_arm_pair_frame",
+            "request",
+        ),
+    ),
+}
+
+_WINDOW_LAW_FRAME_TESTS = "tests/test_switchback_window_frame.py"
+_WINDOW_LAW_WAREHOUSE_TESTS = "tests/test_switchback_warehouse_window.py"
+# Tracker for several-arm window laws on the warehouse route.
+_T_SEVERAL_ARM_WINDOW = "fv29"
+_WAREHOUSE_SEVERAL_ARM_WINDOW = SwitchbackVerdict(
+    "unfinished",
+    "source.frame.switchback.assignment",
+    "the warehouse route refuses one treated probability per arm before it reads rows, "
+    "whatever the metric; use the dataframe route",
+    f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+    tracker=_T_SEVERAL_ARM_WINDOW,
+)
+
+# Per-window coin-flip law: one record for both routes, keyed like the warehouse record.
+WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
+    "unadjusted": SwitchbackInteraction(
+        "Unadjusted mean",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "point, standard error and degrees of freedom match the dataframe route under "
+            "unit-cycle and shared-block independence",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "the per-window law supplies the mean's point, standard error and degrees of freedom",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_frame_route_reports_hand_derived_two_store_estimate",
+            "request",
+        ),
+    ),
+    "ratio": SwitchbackInteraction(
+        "Ratio metric",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "a ratio compares each arm's totals across units, weighted by each unit's share of "
+            "windows; interval coverage is not calibrated",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_metrics_match_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "a ratio compares each arm's totals across units, weighted by each unit's share of "
+            "windows; interval coverage is not calibrated",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_ratio_and_forecast_metrics_run_under_window_law",
+            "request",
+        ),
+    ),
+    "cuped": SwitchbackInteraction(
+        "Forecast-adjusted mean",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "forecast adjustment fits one slope per arm, shared across units, and needs no more than "
+            "the two windows per arm of a kept unit; a single series needs three",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_forecast_adjusted_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "forecast adjustment fits one slope per arm, shared across units, and needs no more than "
+            "the two windows per arm of a kept unit; a single series needs three",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_ratio_and_forecast_metrics_run_under_window_law",
+            "request",
+        ),
+    ),
+    "cuped_without_forecasts": SwitchbackInteraction(
+        "Forecast adjustment without a forecasts relation",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "a CUPED metric on a window switchback needs a pre-assignment forecasts relation",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "a CUPED mean on a window switchback needs a pre-assignment forecast table",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "clustering": SwitchbackInteraction(
+        "Clustered assignment",
+        SwitchbackVerdict(
+            "construction_limited",
+            "source.frame.switchback.assignment",
+            "a window is the randomized unit, so an arm-cluster declaration has no meaning",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame_cell="mean-run-cluster-utc-error",
+    ),
+    "sequential": SwitchbackInteraction(
+        "Sequential inference",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "switchback contrasts support fixed inference only",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "switchback contrasts support fixed inference only",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "winsorization": SwitchbackInteraction(
+        "Winsorization",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "switchback aggregation applies no winsorization",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "switchback aggregation applies no winsorization",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "breakouts": SwitchbackInteraction(
+        "Breakouts",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "switchback contrast evidence has no breakout view",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "facade.analysis.contrast_unavailable",
+            "switchback contrast evidence has no breakout view",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+            "request",
+        ),
+    ),
+    "multiplicity_roles": SwitchbackInteraction(
+        "Several primary metrics",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "each metric keeps its own fixed-horizon decision and availability",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_two_primaries_keep_their_own_decisions",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each metric keeps its own fixed-horizon decision and availability",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_two_primary_metrics_keep_their_own_decisions",
+            "request",
+        ),
+    ),
+    "multiplicity_policy": SwitchbackInteraction(
+        "Explicit multiplicity policy",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "a switchback contrast splits a primary's alpha across its arm comparisons, as a "
+            "randomized experiment does, and supplies no plan-level family correction",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "a switchback contrast splits a primary's alpha across its arm comparisons, as a "
+            "randomized experiment does, and supplies no plan-level family correction",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "contrast_references": SwitchbackInteraction(
+        "Declared contrast reference, for any number of arms",
+        SwitchbackVerdict(
+            "not_expressible",
+            "source.switchback.contrast_reference",
+            "a per-window coin flip has no unit-cycle reference to declare; every comparison "
+            "keeps its default Student-t interval",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "not_expressible",
+            "source.switchback.contrast_reference",
+            "a per-window coin flip has no unit-cycle reference to declare; every comparison "
+            "keeps its default Student-t interval",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "clock_time": SwitchbackInteraction(
+        "Events placed by clock time",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "a declared calendar places timestamped events in windows as the dataframe route does",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_calendar_placement_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "a declared calendar places timestamped events in windows as the integer route does",
+            "tests/test_frame_switchback.py::test_calendar_route_matches_the_integer_route_on_the_same_events",
+            "request",
+        ),
+    ),
+    "burnout": SwitchbackInteraction(
+        "Discard at the end of each window",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "burn-out steps are validated and never retained",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "burn-out steps are validated and never retained",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_washout_and_burnout_steps_are_discarded_in_every_window",
+            "request",
+        ),
+    ),
+    "several_arms_shared_block": SwitchbackInteraction(
+        "Several arms on shared blocks",
+        SwitchbackVerdict(
+            "unfinished",
+            "source.frame.switchback.assignment",
+            "the warehouse route refuses a per-arm probability mapping before it reads rows; "
+            "use the dataframe route",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::"
+            "test_warehouse_several_arm_shared_block_refuses_before_reading",
+            "declaration",
+            _T_SEVERAL_ARM_WINDOW,
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each arm pair equals the two-arm window analysis of that pair's windows",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_pair_counts_match_two_arm_window_frame",
+            "request",
+        ),
+    ),
+    "several_arms_per_arm_law": SwitchbackInteraction(
+        "Several arms with per-arm treated probabilities",
+        _WAREHOUSE_SEVERAL_ARM_WINDOW,
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each treatment arm is compared with control as its own two-arm window design, with "
+            "any number of arms, units, windows and primary metrics and at any alpha",
+            f"{_WINDOW_LAW_FRAME_TESTS}::"
+            "test_several_arm_window_law_is_runnable_and_estimates_on_the_frame_route",
+            "request",
+        ),
+    ),
+    "several_arms_ratio": SwitchbackInteraction(
+        "Several arms, ratio metric",
+        _WAREHOUSE_SEVERAL_ARM_WINDOW,
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each arm pair compares its two arms' totals across units as the two-arm ratio does",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_ratio_pair_equals_two_arm_window_frame",
+            "request",
+        ),
+    ),
+    "several_arms_forecast_adjusted": SwitchbackInteraction(
+        "Several arms, forecast-adjusted (CUPED) mean",
+        _WAREHOUSE_SEVERAL_ARM_WINDOW,
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each arm pair fits one slope per arm, shared across units, as the two-arm "
+            "adjustment does",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_cuped_pair_equals_two_arm_window_frame",
+            "request",
+        ),
+    ),
+    "several_arms_planning": SwitchbackInteraction(
+        "Several-arm window planning",
+        SwitchbackVerdict(
+            "unfinished",
+            "source.frame.switchback.assignment",
+            "the warehouse route has no planning baseline for a several-arm window law; "
+            "plan from the dataframe route",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::"
+            "test_warehouse_several_arm_window_law_refuses_before_reading",
+            "declaration",
+            _T_SEVERAL_ARM_WINDOW,
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each arm is planned from its own window pair, on unit or shared schedules",
+            f"{_WINDOW_LAW_FRAME_TESTS}::"
+            "test_several_arm_window_planning_plans_each_arm_from_its_own_pair",
+            "request",
+        ),
+    ),
+}
+
+_PERCENT_LIFT_TESTS = "tests/test_switchback_percent_lift.py"
+_PERCENT_LIFT_EVIDENCE = (
+    f"{_PERCENT_LIFT_TESTS}::test_percent_lift_record_matches_measured_behaviour"
+)
+_PERCENT_LIFT_UNAVAILABLE = "estimation.contrast.percent_lift_unavailable"
+# Tracker for each switchback percent-lift row that is not yet supported.
+_T_PERCENT_LIFT = "2v8r"
+_PERCENT_LIFT_ADDITIVE = "the additive effect is unchanged"
+
+
+def _percent_lift_supported(reason: str) -> SwitchbackVerdict:
+    return SwitchbackVerdict("supported", None, reason, _PERCENT_LIFT_EVIDENCE, "request")
+
+
+def _percent_lift_unfinished(code: str, reason: str, stage: Stage) -> SwitchbackVerdict:
+    return SwitchbackVerdict(
+        "unfinished", code, reason, _PERCENT_LIFT_EVIDENCE, stage, _T_PERCENT_LIFT
+    )
+
+
+# Percent of the control level on a switchback contrast, by method interaction. Both routes
+# are named for every row.
+SWITCHBACK_PERCENT_LIFT: Mapping[str, SwitchbackInteraction] = {
+    "unadjusted_mean": SwitchbackInteraction(
+        "Percent of control: unadjusted mean",
+        _percent_lift_supported(
+            "the percent of the control level is reported where it is positive"
+        ),
+        frame=_percent_lift_supported(
+            "the percent of the control level is reported where it is positive"
+        ),
+    ),
+    "conversion": SwitchbackInteraction(
+        "Percent of control: conversion",
+        _percent_lift_supported(
+            "the percent of the control rate is reported when control has events"
+        ),
+        frame=_percent_lift_supported(
+            "the percent of the control rate is reported when control has events"
+        ),
+    ),
+    "several_arms": SwitchbackInteraction(
+        "Percent of control: several treatment arms",
+        _percent_lift_supported(
+            "for means and conversions, the percent of the control level is reported for each "
+            "arm, from that pair's own control level"
+        ),
+        frame=_percent_lift_supported(
+            "for means and conversions, the percent of the control level is reported for each "
+            "arm, from that pair's own control level"
+        ),
+    ),
+    "ratio": SwitchbackInteraction(
+        "Percent of control: ratio metric",
+        _percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a ratio metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a ratio metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+    ),
+    "cuped": SwitchbackInteraction(
+        "Percent of control: CUPED-adjusted mean",
+        _percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a CUPED-adjusted metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a CUPED-adjusted metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+    ),
+    "contrast_references": SwitchbackInteraction(
+        "Percent of control: declared variance envelope",
+        _percent_lift_unfinished(
+            "source.switchback.contrast_reference",
+            "the warehouse route refuses a declared variance envelope before any estimate",
+            "declaration",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            "the percent is withheld when a declared variance envelope replaces the reference",
+            "request",
+        ),
+    ),
+    "relative_margin": SwitchbackInteraction(
+        "Percent of control: margin",
+        _percent_lift_unfinished(
+            "source.frame.switchback.plan",
+            "a margin stated as a percent of control is not accepted",
+            "declaration",
+        ),
+        frame=_percent_lift_unfinished(
+            "source.frame.switchback.plan",
+            "a margin stated as a percent of control is not accepted",
+            "declaration",
+        ),
+    ),
+    "window_mean": SwitchbackInteraction(
+        "Percent of control: per-window mean",
+        _percent_lift_supported(
+            "the per-window law reports the percent of the control level where it is positive"
+        ),
+        frame=_percent_lift_supported(
+            "the per-window law reports the percent of the control level where it is positive"
+        ),
+    ),
+    "window_conversion": SwitchbackInteraction(
+        "Percent of control: per-window conversion",
+        _percent_lift_supported(
+            "the per-window law reports the percent of the control rate when control has events"
+        ),
+        frame=_percent_lift_supported(
+            "the per-window law reports the percent of the control rate when control has events"
+        ),
+    ),
+    "window_several_arms": SwitchbackInteraction(
+        "Percent of control: several treatment arms, per-window coin flip",
+        replace(_WAREHOUSE_SEVERAL_ARM_WINDOW, evidence=_PERCENT_LIFT_EVIDENCE),
+        frame=_percent_lift_supported(
+            "for means and conversions, the percent of the control level is reported for each "
+            "arm, from that pair's own control level"
+        ),
+    ),
+    "window_ratio": SwitchbackInteraction(
+        "Percent of control: per-window ratio metric",
+        _percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a ratio metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a ratio metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+    ),
+    "window_cuped": SwitchbackInteraction(
+        "Percent of control: per-window CUPED-adjusted mean",
+        _percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a CUPED-adjusted metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a CUPED-adjusted metric; {_PERCENT_LIFT_ADDITIVE}",
             "request",
         ),
     ),

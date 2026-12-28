@@ -411,7 +411,7 @@ def test_cluster_with_observational_design_constructs():
     covers the estimation side)."""
     design = Observational(
         control_group="control",
-        adjustment=AdjustmentSet(covariates=("revenue",)),
+        adjustment=AdjustmentSet(covariates=("tenure",)),
     )
     assert _source(design=design).context.cluster == "store_id"
 

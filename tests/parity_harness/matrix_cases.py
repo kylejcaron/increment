@@ -759,3 +759,98 @@ def linear_cuped_frame_case(
         plan=plan,
         design=Randomized(control_group="control", allocation=_ALLOCATION),
     )
+
+
+_CALENDAR = {"start": "2026-03-02T00:00:00Z", "step": "P1D"}
+# Periods per cycle, treated periods per arm, and the arm pattern repeated over one cycle.
+_THREE_ARM_SCHEDULES = {
+    "A1": (3, {"B": 1, "C": 1}, ("control", "B", "C")),
+    "A2": (6, {"B": 2, "C": 2}, ("control", "control", "B", "B", "C", "C")),
+}
+_THREE_ARM_STORES = ("a", "b", "c", "d")
+
+
+def _switchback(**changes: object) -> dict[str, object]:
+    declaration: dict[str, object] = {
+        "mechanism": "switchback",
+        "assignment": {
+            "sequence": {"scheme": "independent_bernoulli_order"},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        "cycles": 2,
+        "roster": "analytics.roster",
+        "schedule": "analytics.assignments",
+        "observations": "analytics.absent_outcomes",
+    }
+    declaration.update(changes)
+    return declaration
+
+
+def _three_arm_rows(schedule, independence_unit, cycles):
+    periods, _treated, pattern = _THREE_ARM_SCHEDULES[schedule]
+    effect = {"control": 0, "B": 5, "C": 9}
+    rows = []
+    for index, store in enumerate(_THREE_ARM_STORES):
+        for cycle in range(cycles):
+            # A shared block gives every unit of a cycle the same arm sequence.
+            offset = cycle if independence_unit == "shared_block" else cycle + index
+            for period in range(periods):
+                arm = pattern[(period + offset) % periods]
+                rows.append(
+                    {
+                        "store": store,
+                        "cycle": cycle,
+                        "period": period,
+                        "step": 0,
+                        "arm": arm,
+                        "purchase": 1 + period + 2 * cycle + index + effect[arm],
+                    }
+                )
+    return rows
+
+
+def _three_arm_declaration(schedule, independence_unit, cycles):
+    periods, treated, _pattern = _THREE_ARM_SCHEDULES[schedule]
+    return _switchback(
+        cycles=cycles,
+        assignment={
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": treated,
+                "independence_unit": independence_unit,
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+            "periods_per_cycle": periods,
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+
+
+def _three_arm_calendar_declaration(cycles):
+    periods, treated, _pattern = _THREE_ARM_SCHEDULES["A1"]
+    return _switchback(
+        cycles=cycles,
+        assignment={
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": treated,
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+            "periods_per_cycle": periods,
+            "calendar": _CALENDAR,
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "group": "arm",
+            "timestamp": "ordered_at",
+        },
+    )

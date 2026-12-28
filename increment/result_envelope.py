@@ -85,13 +85,14 @@ _TYPED_REPORT_MODELS = {
     "switchback_unit_variance_envelope": "ContrastResult",
     "switchback_ratio_delta_t": "ContrastResult",
     "switchback_cuped_jackknife_t": "ContrastResult",
+    "switchback_window_welch_t": "ContrastResult",
 }
 
 
 def _report_summary(row: BaseModel, identity: CellIdentity) -> EffectEstimate:
     if identity.key.kind == "contrast" and getattr(row, "sampling_available", None) is False:
         return project_effect(row)
-    if hasattr(row, "lift"):
+    if identity.key.kind != "contrast" and hasattr(row, "lift"):
         effect = project_effect(row)
         reason = next(
             (

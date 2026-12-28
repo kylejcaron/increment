@@ -1,0 +1,659 @@
+{
+  "cells": [
+    {
+      "components": {
+        "posterior": {
+          "construction": null,
+          "kind": null,
+          "reason": null,
+          "status": {
+            "advisories": [],
+            "code": "results.component.unavailable",
+            "context": {},
+            "reason": null,
+            "state": "unavailable"
+          },
+          "supports": []
+        },
+        "sampling": {
+          "construction": null,
+          "kind": null,
+          "reason": null,
+          "status": {
+            "advisories": [],
+            "code": null,
+            "context": {},
+            "reason": null,
+            "state": "available"
+          },
+          "supports": []
+        },
+        "sequential": {
+          "construction": null,
+          "kind": null,
+          "reason": null,
+          "status": {
+            "advisories": [],
+            "code": "results.component.unavailable",
+            "context": {},
+            "reason": null,
+            "state": "unavailable"
+          },
+          "supports": []
+        }
+      },
+      "family": null,
+      "identity": {
+        "analysis_spec_hash": "ffb2837307f2d99b31f01f571168f58311aee040b928065752eddec0ab6b31d5",
+        "estimator_id": "switchback_unit_t_approximation",
+        "experiment_id": "retained",
+        "key": {
+          "aggregation": "sum",
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "control_group": "A",
+          "dimension": null,
+          "dimension_value": null,
+          "ds": null,
+          "ds_basis": null,
+          "estimand": "retained_window_total_difference",
+          "group_id": null,
+          "inference": "fixed",
+          "kind": "contrast",
+          "method": "switchback_unit_t_approximation",
+          "method_role": "decision",
+          "metric": "orders",
+          "source": null,
+          "treatment_group": "B",
+          "value_scale": "absolute"
+        },
+        "method_config_hash": "c3f50c8231a150e3ce788c4d6b1612bf944e2d83d1f98b59c6f64317e79d0035",
+        "method_instance_id": "orders:decision:switchback_unit_t_approximation",
+        "metric_hash": "52b652bfc05b426498149f7ac4d9a2a935cbdff03a5a10e7bd4978163427b43b",
+        "scope": {
+          "completion_policy": false,
+          "day_domain": [],
+          "grain": "total",
+          "population": "assigned",
+          "segment": [],
+          "through_day": null,
+          "time_basis": "calendar",
+          "view": "switchback"
+        },
+        "source_snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23"
+      },
+      "label": "switchback_unit_t_approximation",
+      "projection_fields": {},
+      "provenance": {
+        "artifact_manifest_sha256": null,
+        "artifact_relation_digests": [],
+        "created_at": "2026-12-03T05:59:01.074185+00:00",
+        "execution_identity_hash": "0089c55314d644b27a47dcdbfcadaa022a067184e198d9414a5d39b2b4d807f7",
+        "package_version": "0.1.0a7.dev144+g8b1542652",
+        "run_id": "run-d38565986b91477dad6d51742e482d49",
+        "source_content_digest": null,
+        "source_declaration_identity_unavailable_reason": null
+      },
+      "retained_row": null,
+      "row_kind": "switchback_unit_t_approximation",
+      "row_payload": {
+        "data": {
+          "aggregation": "sum",
+          "alpha": 0.05,
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "assignment": "switchback",
+          "carryover_order": 0,
+          "control_group": "A",
+          "ct_cycles": 3,
+          "decision_scope_complete": true,
+          "decision_scope_reason_code": null,
+          "decision_scope_reason_context": null,
+          "dof": 5.0,
+          "dof_unavailable_reason": null,
+          "effective_alpha": null,
+          "estimand": "retained_window_total_difference",
+          "estimate": {
+            "alpha": 0.05,
+            "lb": 3.0733713860393514,
+            "level": 0.95,
+            "log_mean": null,
+            "log_se": null,
+            "open_side": null,
+            "ub": 10.926628613960649,
+            "value": 7.0
+          },
+          "identifying_assumption": "no_residual_carryover_after_discarded_steps",
+          "independence_grain": "unit_cycle",
+          "inference": "fixed",
+          "maximum_cycles_per_unit": 1,
+          "mean_slope": 1.0,
+          "method": "switchback_unit_t_approximation",
+          "method_role": "decision",
+          "metric": "orders",
+          "metric_type": "mean",
+          "minimum_cycles_per_unit": 1,
+          "n_blocks": null,
+          "n_cycles": 6,
+          "n_units": 6,
+          "null_abs": 0.0,
+          "observation_steps": 1,
+          "preferred_direction": null,
+          "probability_ct": 0.5,
+          "provenance": null,
+          "randomization_law": "independent_bernoulli_order",
+          "reference": "unit_t_approximation",
+          "reference_spec": {
+            "kind": "unit_t_approximation"
+          },
+          "refusal_probability_upper": null,
+          "residual_cutoff": null,
+          "residual_p_value": null,
+          "response_meaning": null,
+          "retained_steps": 1,
+          "role": "unassigned",
+          "source_snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23",
+          "standard_error": 1.5275252316519468,
+          "standard_error_unavailable_reason": null,
+          "tc_cycles": 3,
+          "treatment_group": "B",
+          "value_scale": "absolute",
+          "washout_steps": 0
+        },
+        "payload_version": 1
+      },
+      "schema_version": 3,
+      "source_snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23",
+      "summary": {
+        "alpha": 0.05,
+        "geometry": "interval",
+        "intervals": [
+          [
+            3.0733713860393514,
+            10.926628613960649
+          ]
+        ],
+        "lower": 3.0733713860393514,
+        "point": 7.0,
+        "qualification": null,
+        "reason": null,
+        "upper": 10.926628613960649,
+        "value_scale": "absolute"
+      }
+    },
+    {
+      "components": {
+        "posterior": {
+          "construction": null,
+          "kind": null,
+          "reason": null,
+          "status": {
+            "advisories": [],
+            "code": "results.component.unavailable",
+            "context": {},
+            "reason": null,
+            "state": "unavailable"
+          },
+          "supports": []
+        },
+        "sampling": {
+          "construction": null,
+          "kind": null,
+          "reason": null,
+          "status": {
+            "advisories": [],
+            "code": null,
+            "context": {},
+            "reason": null,
+            "state": "available"
+          },
+          "supports": []
+        },
+        "sequential": {
+          "construction": null,
+          "kind": null,
+          "reason": null,
+          "status": {
+            "advisories": [],
+            "code": "results.component.unavailable",
+            "context": {},
+            "reason": null,
+            "state": "unavailable"
+          },
+          "supports": []
+        }
+      },
+      "family": null,
+      "identity": {
+        "analysis_spec_hash": "ffb2837307f2d99b31f01f571168f58311aee040b928065752eddec0ab6b31d5",
+        "estimator_id": "switchback_cuped_jackknife_t",
+        "experiment_id": "retained",
+        "key": {
+          "aggregation": "sum",
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "control_group": "A",
+          "dimension": null,
+          "dimension_value": null,
+          "ds": null,
+          "ds_basis": null,
+          "estimand": "retained_window_total_difference",
+          "group_id": null,
+          "inference": "fixed",
+          "kind": "contrast",
+          "method": "switchback_cuped_jackknife_t",
+          "method_role": "decision",
+          "metric": "adjusted",
+          "source": null,
+          "treatment_group": "B",
+          "value_scale": "absolute"
+        },
+        "method_config_hash": "519db0ddef5a04ac5aa533c95b9d3269ef4d9a29e1781a2924dc1b0c0c4c1933",
+        "method_instance_id": "adjusted:decision:switchback_cuped_jackknife_t",
+        "metric_hash": "b57bf5fe28259d0e9735b1144f7527313b817a53e6ac02cda1187aff84c58baa",
+        "scope": {
+          "completion_policy": false,
+          "day_domain": [],
+          "grain": "total",
+          "population": "assigned",
+          "segment": [],
+          "through_day": null,
+          "time_basis": "calendar",
+          "view": "switchback"
+        },
+        "source_snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23"
+      },
+      "label": "switchback_cuped_jackknife_t",
+      "projection_fields": {},
+      "provenance": {
+        "artifact_manifest_sha256": null,
+        "artifact_relation_digests": [],
+        "created_at": "2026-12-03T05:59:01.074185+00:00",
+        "execution_identity_hash": "0089c55314d644b27a47dcdbfcadaa022a067184e198d9414a5d39b2b4d807f7",
+        "package_version": "0.1.0a7.dev144+g8b1542652",
+        "run_id": "run-d38565986b91477dad6d51742e482d49",
+        "source_content_digest": null,
+        "source_declaration_identity_unavailable_reason": null
+      },
+      "retained_row": null,
+      "row_kind": "switchback_cuped_jackknife_t",
+      "row_payload": {
+        "data": {
+          "aggregation": "sum",
+          "alpha": 0.05,
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "assignment": "switchback",
+          "carryover_order": 0,
+          "control_group": "A",
+          "ct_cycles": 3,
+          "decision_scope_complete": true,
+          "decision_scope_reason_code": null,
+          "decision_scope_reason_context": null,
+          "dof": 4.0,
+          "dof_unavailable_reason": null,
+          "effective_alpha": null,
+          "estimand": "retained_window_total_difference",
+          "estimate": {
+            "alpha": 0.05,
+            "lb": 1.9309279540278792,
+            "level": 0.95,
+            "log_mean": null,
+            "log_se": null,
+            "open_side": null,
+            "ub": 12.069072045972122,
+            "value": 7.0
+          },
+          "forecast_column": "prior_position",
+          "identifying_assumption": "no_residual_carryover_after_discarded_steps",
+          "independence_grain": "unit_cycle",
+          "inference": "fixed",
+          "maximum_cycles_per_unit": null,
+          "mean_slope": null,
+          "method": "switchback_cuped_jackknife_t",
+          "method_role": "decision",
+          "metric": "adjusted",
+          "metric_type": "mean",
+          "minimum_cycles_per_unit": null,
+          "n_blocks": null,
+          "n_cycles": 6,
+          "n_units": 6,
+          "null_abs": 0.0,
+          "observation_steps": 1,
+          "preferred_direction": null,
+          "probability_ct": 0.5,
+          "provenance": null,
+          "randomization_law": "independent_bernoulli_order",
+          "reference": "switchback_cuped_jackknife_t",
+          "reference_spec": null,
+          "refusal_probability_upper": null,
+          "residual_cutoff": null,
+          "residual_p_value": 0.01855356229278278,
+          "residual_side": "greater",
+          "response_meaning": null,
+          "retained_steps": 1,
+          "role": "unassigned",
+          "source_snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23",
+          "standard_error": 1.8257418583505538,
+          "standard_error_unavailable_reason": null,
+          "tc_cycles": 3,
+          "treatment_group": "B",
+          "value_scale": "absolute",
+          "washout_steps": 0
+        },
+        "payload_version": 1
+      },
+      "schema_version": 3,
+      "source_snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23",
+      "summary": {
+        "alpha": 0.05,
+        "geometry": "interval",
+        "intervals": [
+          [
+            1.9309279540278792,
+            12.069072045972122
+          ]
+        ],
+        "lower": 1.9309279540278792,
+        "point": 7.0,
+        "qualification": null,
+        "reason": null,
+        "upper": 12.069072045972122,
+        "value_scale": "absolute"
+      }
+    }
+  ],
+  "metadata": {
+    "cells": [
+      {
+        "advisories": [
+          {
+            "code": "estimation.contrast.approximate_t",
+            "context": {
+              "reference": "switchback_cuped_jackknife_t"
+            },
+            "message": "This switchback test uses a t approximation. Depending on the schedule and outcomes, false positives can be more frequent than the chosen test level.",
+            "severity": "warning"
+          }
+        ],
+        "cell": {
+          "aggregation": "sum",
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "control_group": "A",
+          "dimension": null,
+          "dimension_value": null,
+          "ds": null,
+          "ds_basis": null,
+          "estimand": "retained_window_total_difference",
+          "group_id": null,
+          "inference": "fixed",
+          "kind": "contrast",
+          "method": "switchback_cuped_jackknife_t",
+          "method_role": "decision",
+          "metric": "adjusted",
+          "source": null,
+          "treatment_group": "B",
+          "value_scale": "absolute"
+        },
+        "failure": null,
+        "posterior": null,
+        "sampling": null,
+        "source_snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23"
+      },
+      {
+        "advisories": [
+          {
+            "code": "estimation.contrast.approximate_t",
+            "context": {
+              "reference": "unit_t_approximation"
+            },
+            "message": "This switchback test uses a t approximation. Depending on the schedule and outcomes, false positives can be more frequent than the chosen test level.",
+            "severity": "warning"
+          }
+        ],
+        "cell": {
+          "aggregation": "sum",
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "control_group": "A",
+          "dimension": null,
+          "dimension_value": null,
+          "ds": null,
+          "ds_basis": null,
+          "estimand": "retained_window_total_difference",
+          "group_id": null,
+          "inference": "fixed",
+          "kind": "contrast",
+          "method": "switchback_unit_t_approximation",
+          "method_role": "decision",
+          "metric": "orders",
+          "source": null,
+          "treatment_group": "B",
+          "value_scale": "absolute"
+        },
+        "failure": null,
+        "posterior": null,
+        "sampling": null,
+        "source_snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23"
+      }
+    ],
+    "coherence": "captured",
+    "effective_modes": {
+      "adjusted": "captured",
+      "orders": "captured"
+    },
+    "partial": false,
+    "partial_reason": [],
+    "scope": {
+      "by_source": {
+        "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23": {
+          "cells": [
+            {
+              "aggregation": "sum",
+              "alternative": "two-sided",
+              "analysis_population": "assigned",
+              "control_group": "A",
+              "dimension": null,
+              "dimension_value": null,
+              "ds": null,
+              "ds_basis": null,
+              "estimand": "retained_window_total_difference",
+              "group_id": null,
+              "inference": "fixed",
+              "kind": "contrast",
+              "method": "switchback_cuped_jackknife_t",
+              "method_role": "decision",
+              "metric": "adjusted",
+              "source": null,
+              "treatment_group": "B",
+              "value_scale": "absolute"
+            },
+            {
+              "aggregation": "sum",
+              "alternative": "two-sided",
+              "analysis_population": "assigned",
+              "control_group": "A",
+              "dimension": null,
+              "dimension_value": null,
+              "ds": null,
+              "ds_basis": null,
+              "estimand": "retained_window_total_difference",
+              "group_id": null,
+              "inference": "fixed",
+              "kind": "contrast",
+              "method": "switchback_unit_t_approximation",
+              "method_role": "decision",
+              "metric": "orders",
+              "source": null,
+              "treatment_group": "B",
+              "value_scale": "absolute"
+            }
+          ],
+          "decision_cells": [
+            {
+              "aggregation": "sum",
+              "alternative": "two-sided",
+              "analysis_population": "assigned",
+              "control_group": "A",
+              "dimension": null,
+              "dimension_value": null,
+              "ds": null,
+              "ds_basis": null,
+              "estimand": "retained_window_total_difference",
+              "group_id": null,
+              "inference": "fixed",
+              "kind": "contrast",
+              "method": "switchback_cuped_jackknife_t",
+              "method_role": "decision",
+              "metric": "adjusted",
+              "source": null,
+              "treatment_group": "B",
+              "value_scale": "absolute"
+            },
+            {
+              "aggregation": "sum",
+              "alternative": "two-sided",
+              "analysis_population": "assigned",
+              "control_group": "A",
+              "dimension": null,
+              "dimension_value": null,
+              "ds": null,
+              "ds_basis": null,
+              "estimand": "retained_window_total_difference",
+              "group_id": null,
+              "inference": "fixed",
+              "kind": "contrast",
+              "method": "switchback_unit_t_approximation",
+              "method_role": "decision",
+              "metric": "orders",
+              "source": null,
+              "treatment_group": "B",
+              "value_scale": "absolute"
+            }
+          ],
+          "decision_complete_by_population": {
+            "assigned": true
+          },
+          "integrity": [
+            {
+              "alpha": null,
+              "analysis_population": "assigned",
+              "code": "integrity.switchback_assignment_law",
+              "construction": "none",
+              "context": {},
+              "expected": null,
+              "observed": null,
+              "randomization_grain": null,
+              "status": "unsupported_assignment"
+            }
+          ],
+          "rosters": [
+            {
+              "analysis_population": "assigned",
+              "arms": [
+                "A",
+                "B"
+              ],
+              "complete": true,
+              "control_group": null,
+              "source": "observed_union"
+            }
+          ],
+          "source": null,
+          "source_snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23"
+        }
+      },
+      "cells": [
+        {
+          "aggregation": "sum",
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "control_group": "A",
+          "dimension": null,
+          "dimension_value": null,
+          "ds": null,
+          "ds_basis": null,
+          "estimand": "retained_window_total_difference",
+          "group_id": null,
+          "inference": "fixed",
+          "kind": "contrast",
+          "method": "switchback_cuped_jackknife_t",
+          "method_role": "decision",
+          "metric": "adjusted",
+          "source": null,
+          "treatment_group": "B",
+          "value_scale": "absolute"
+        },
+        {
+          "aggregation": "sum",
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "control_group": "A",
+          "dimension": null,
+          "dimension_value": null,
+          "ds": null,
+          "ds_basis": null,
+          "estimand": "retained_window_total_difference",
+          "group_id": null,
+          "inference": "fixed",
+          "kind": "contrast",
+          "method": "switchback_unit_t_approximation",
+          "method_role": "decision",
+          "metric": "orders",
+          "source": null,
+          "treatment_group": "B",
+          "value_scale": "absolute"
+        }
+      ],
+      "decision_cells": [
+        {
+          "aggregation": "sum",
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "control_group": "A",
+          "dimension": null,
+          "dimension_value": null,
+          "ds": null,
+          "ds_basis": null,
+          "estimand": "retained_window_total_difference",
+          "group_id": null,
+          "inference": "fixed",
+          "kind": "contrast",
+          "method": "switchback_cuped_jackknife_t",
+          "method_role": "decision",
+          "metric": "adjusted",
+          "source": null,
+          "treatment_group": "B",
+          "value_scale": "absolute"
+        },
+        {
+          "aggregation": "sum",
+          "alternative": "two-sided",
+          "analysis_population": "assigned",
+          "control_group": "A",
+          "dimension": null,
+          "dimension_value": null,
+          "ds": null,
+          "ds_basis": null,
+          "estimand": "retained_window_total_difference",
+          "group_id": null,
+          "inference": "fixed",
+          "kind": "contrast",
+          "method": "switchback_unit_t_approximation",
+          "method_role": "decision",
+          "metric": "orders",
+          "source": null,
+          "treatment_group": "B",
+          "value_scale": "absolute"
+        }
+      ],
+      "families": [],
+      "populations": [
+        "assigned"
+      ],
+      "snapshot_id": "sha256:2ac952b28a532526db0d730a00ed42b9f2159318dea625bb29f0fba729b91c23"
+    }
+  },
+  "schema_version": 3
+}

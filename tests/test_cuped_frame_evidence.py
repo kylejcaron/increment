@@ -6,8 +6,17 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from increment import Method, MetricSpec, View, from_definitions, from_frame
+from increment import (
+    AnalysisPlan,
+    Method,
+    MetricSpec,
+    MultiplicitySpec,
+    View,
+    from_definitions,
+    from_frame,
+)
 from increment.errors import CodedError, IncrementWarning
+from increment.estimation.priors import Normal
 from increment.estimation.results import LiftEstimate
 from increment.evidence import (
     EvidenceProvider,
@@ -227,6 +236,257 @@ def test_summary_breakout_imputes_before_outcome_deletion():
     for observed in (headline, breakout):
         row = observed["treatment"]
         assert row["ref_x"] + row["cx1"] / row["n"] == pytest.approx(expected_mean)
+
+
+@pytest.mark.parametrize("metric_type", ["mean", "conversion", "ratio"])
+def test_segment_with_unobserved_outcomes_matches_its_own_analysis(metric_type):
+    records: list[dict[str, Any]] = []
+    for i in range(240):
+        arm, segment = ("control", "treatment")[i % 2], ("east", "west")[i // 2 % 2]
+        history, tenure = float(i * 7 % 13), float(i * 5 % 11)
+        noise = float(i * 17 % 19) / 4
+        value = 20 + history - tenure + noise + (arm == "treatment") * (1 + (segment == "west"))
+        records.append(
+            {
+                "unit": f"u{i}",
+                "arm": arm,
+                "segment": segment,
+                "history": history,
+                "tenure": tenure,
+                "region": ("north", "south", "coast")[i // 4 % 3],
+                "outcome": float(value > 25) if metric_type == "conversion" else value,
+                "orders": 2 + noise,
+            }
+        )
+    for i in range(0, 240, 9):
+        records[i]["outcome"] = None
+    if metric_type == "ratio":
+        for i in range(4, 240, 9):
+            records[i]["orders"] = None
+    region = CupedCovariate(name="region", kind="categorical")
+    spec = MetricSpec(
+        name="outcome",
+        type=metric_type,
+        missing="skip",
+        decision_method=Method.cuped_multicovariate(
+            name="numeric", covariates=["history", "tenure"]
+        ),
+        sensitivity_methods=(
+            Method.cuped_multicovariate(name="categorical", covariates=region),
+            Method.cuped_multicovariate(name="mixed", covariates=["history", region]),
+        ),
+        **({"numerator": "outcome", "denominator": "orders"} if metric_type == "ratio" else {}),
+    )
+
+    def rows(selected, **options):
+        experiment, reader = from_frame(
+            pa.Table.from_pylist(selected),
+            shape="summary",
+            unit="unit",
+            group="arm",
+            control="control",
+            metrics=[spec],
+            **options,
+        )
+        view = View(view="breakout", grain="total") if options else None
+        return view_readout(experiment, reader, *([view] if view else []))
+
+    segmented = rows(records, breakouts=["segment"])
+    assert len(segmented) == 6
+    for segment in ("east", "west"):
+        alone = {row.method: row for row in rows([r for r in records if r["segment"] == segment])}
+        for row in segmented:
+            if row.dimension_value != segment:
+                continue
+            expected = alone[row.method]
+            assert row.require_lift().value == pytest.approx(
+                expected.require_lift().value, rel=1e-10
+            )
+            assert row.require_lift().log_se == pytest.approx(
+                expected.require_lift().log_se, rel=1e-10
+            )
+            assert row.abs_diff == pytest.approx(expected.abs_diff, rel=1e-10)
+            assert row.abs_se == pytest.approx(expected.abs_se, rel=1e-10)
+
+
+def _three_armed_units(arm_outcome: str, metric_type: str) -> list[dict[str, Any]]:
+    """Three arms in two segments; in ``west`` arm ``b``'s outcome is *arm_outcome*."""
+    units = []
+    for i in range(360):
+        arm, segment = ("control", "a", "b")[i % 3], ("east", "west")[i // 3 % 2]
+        history, noise = float(i * 7 % 13), float(i * 17 % 19) / 4
+        value = 20 + history + noise + 2.0 * (arm == "a") + (arm == "b")
+        if metric_type == "conversion":
+            value = float(value > 28)
+        odd = arm == "b" and segment == "west"
+        if odd and arm_outcome == "one unit" and i > 5:
+            continue
+        units.append(
+            {
+                "unit": f"u{i}",
+                "arm": arm,
+                "segment": segment,
+                "history": history,
+                "tenure": float(i * 5 % 11),
+                "outcome": {"zero": 0.0, "negative": -value, "constant": 5.0, "missing": None}.get(
+                    arm_outcome, value
+                )
+                if odd
+                else value,
+                **({"orders": 2 + noise} if metric_type == "ratio" else {}),
+            }
+        )
+    return units
+
+
+def _three_armed_warehouse(units, *, segmented: bool, artifact: bool, tmp_path):
+    """The same units as events; the covariates are properties known before exposure."""
+    import ibis
+
+    from tests.test_cuped_portable_journey import _publish
+    from tests.warehouse_cuped_cases import mixed_cuped_definitions_yaml, mixed_cuped_event_rows
+
+    source = "segmented" if segmented else "alone"
+    events = mixed_cuped_event_rows(
+        [
+            {
+                "user_id": unit["unit"],
+                "variant": unit["arm"],
+                "revenue": unit["outcome"],
+                "orders": 1,
+                "signups": 1,
+                "pre_revenue": unit["history"],
+                "region": unit["segment"],
+                "country": ("n", "s")[int(unit["tenure"]) % 2],
+                "device": "phone",
+                "new_user": "old",
+            }
+            for unit in units
+        ]
+    )
+    text = mixed_cuped_definitions_yaml(source, breakout=True).replace(
+        "{control: 0.5, treatment: 0.5}", "{control: 0.34, a: 0.33, b: 0.33}"
+    )
+    if not segmented:
+        text = text.replace(
+            "    breakouts:\n      - property: region\n        source: events\n", ""
+        )
+    con = ibis.duckdb.connect()
+    con.create_table(source, obj=events)
+    path = tmp_path / f"{source}.yaml"
+    path.write_text(text)
+    bound = from_definitions(path, con, experiment_name="mixed_cuped")
+    return _publish(con, bound)[0] if artifact else bound
+
+
+@pytest.mark.grid("each row is another way an arm falls out: its outcome, the method that decides")
+@pytest.mark.parametrize(
+    ("ingress", "metric_type", "arm_outcome", "decision"),
+    [
+        *(
+            ("summary", "mean", outcome, "mixed")
+            for outcome in ("zero", "negative", "constant", "one unit", "missing")
+        ),
+        *(
+            ("summary", "mean", outcome, "scalar")
+            for outcome in ("zero", "negative", "one unit", "missing")
+        ),
+        ("summary", "ratio", "zero", "mixed"),
+        ("summary", "ratio", "one unit", "scalar"),
+        ("summary", "conversion", "one unit", "mixed"),
+        ("summary", "conversion", "zero", "scalar"),
+        ("summary", "conversion", "zero", "plain"),
+        ("summary", "conversion", "one unit", "scalar, bonferroni with a prior"),
+        ("panel", "mean", "zero", "mixed"),
+        ("panel", "mean", "one unit", "scalar"),
+        *(
+            pytest.param(
+                *(ingress, "mean", "zero", "mixed"),
+                marks=[pytest.mark.integration, pytest.mark.slow],
+            )
+            for ingress in ("definitions", "artifact")
+        ),
+    ],
+)
+@pytest.mark.filterwarnings("ignore::increment.errors.IncrementWarning")
+def test_an_arms_outcomes_do_not_move_its_siblings_in_a_segment(
+    ingress, metric_type, arm_outcome, decision, tmp_path
+):
+    """A sibling's row equals the analysis of the segment alone, whatever one arm measured; only
+    an arm with fewer than two observed units is left out of the fit all arms share, and one with
+    a single unit out of the family too."""
+    decision, _, bonferroni = decision.partition(", ")
+    methods = {
+        "mixed": Method.cuped_multicovariate(name="mixed", covariates=["history", "tenure"]),
+        "scalar": _scalar("scalar"),
+        "plain": Method.unadjusted(name="plain"),
+    }
+    units = _three_armed_units(arm_outcome, metric_type)
+    spec = MetricSpec(
+        name="outcome",
+        type=metric_type,
+        missing="error" if ingress == "panel" else "skip",
+        decision_method=methods.pop(decision),
+        sensitivity_methods=tuple(methods.values()),
+        prior=Normal(mu=0.0, sigma=0.3) if bonferroni else None,
+        **({"numerator": "outcome", "denominator": "orders"} if metric_type == "ratio" else {}),
+    )
+
+    plan = (
+        AnalysisPlan(primary="outcome", view_multiplicity=MultiplicitySpec(correction="bonferroni"))
+        if bonferroni
+        else None
+    )
+
+    def rows(selected, *, segmented: bool):
+        view = [View(view="breakout", grain="total")] if segmented else []
+        if ingress in ("definitions", "artifact"):
+            bound = _three_armed_warehouse(
+                selected, segmented=segmented, artifact=ingress == "artifact", tmp_path=tmp_path
+            )
+            return view_readout(*bound, *view, metrics=["revenue"])
+        panel = ingress == "panel"
+        bound = from_frame(
+            pa.Table.from_pylist([{**unit, "day": 1} for unit in selected] if panel else selected),
+            shape=ingress,
+            unit="unit",
+            group="arm",
+            control="control",
+            metrics=[spec],
+            plan=plan,
+            **({"date": "day"} if panel else {}),
+            **({"breakouts": ["segment"]} if segmented else {}),
+        )
+        return view_readout(*bound, *view)
+
+    def of_arm(found, arm):
+        return {
+            row.method: row
+            for row in found
+            if row.group_id == arm and getattr(row, "dimension_value", "west") == "west"
+        }
+
+    def estimates(row, *, interval=False):
+        lift = row.require_lift()  # an exact conversion test has no standard error of its log
+        ends = [lift.lb, lift.ub] if interval else []
+        return [lift.value, lift.log_se or 0.0, row.abs_diff, row.abs_se, *ends]
+
+    few = arm_outcome in ("one unit", "missing")
+    compared = [u for u in units if not (few and u["arm"] == "b" and u["segment"] == "west")]
+    west = [unit for unit in compared if unit["segment"] == "west"]
+    segmented = rows(units, segmented=True)
+    siblings, alone = of_arm(segmented, "a"), of_arm(rows(west, segmented=False), "a")
+    assert siblings.keys() == alone.keys() and siblings
+    for name, row in siblings.items():
+        assert estimates(row) == pytest.approx(estimates(alone[name]), rel=1e-9)
+    if arm_outcome == "one unit":
+        without = of_arm(rows(compared, segmented=True), "a")
+        decided = [estimates(found[decision], interval=True) for found in (siblings, without)]
+        assert decided[0] == pytest.approx(decided[1], rel=1e-9)
+    own = of_arm(segmented, "b")
+    assert own.keys() == siblings.keys()
+    if arm_outcome != "constant" and metric_type != "conversion":
+        assert not any(row.lift for row in own.values())
 
 
 def test_panel_scalar_fixed_caps_are_applied_once():

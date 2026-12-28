@@ -418,6 +418,7 @@ def _compile_contrast_plan(
     plan: AnalysisPlan | None,
     metrics: Sequence[Metric],
     path: Literal["frame/contrast"],
+    treatment_arms: tuple[str, ...],
 ) -> Any:
     from increment.decision import (
         CompiledDecisionPlan,
@@ -433,8 +434,11 @@ def _compile_contrast_plan(
         q=state.resolved.q,
         q_explicit=plan is not None and "q" in plan.model_fields_set,
         path=path,
+        arm_count=max(len(treatment_arms), 1),
         inference=FixedInference(),
-        procedures=compile_contrast_procedures(plan, metrics, path=path),
+        procedures=compile_contrast_procedures(
+            plan, metrics, path=path, treatment_arms=treatment_arms
+        ),
         view_policies=CompiledViewPolicies(
             asof=MultiplicityFamily(name="asof", axes=("metric", "arm")),
             randomized_breakout=MultiplicityFamily(
@@ -587,6 +591,7 @@ def compile_decision_plan(
     methods: Sequence[Method] | None = None,
     prior: Prior | None = None,
     estimands: Sequence[str] | None = None,
+    treatment_arms: Sequence[str] = (),
 ) -> CompiledDecisionPlan:
     """Compile pure, immutable arm procedures before a source is queried."""
     from increment.decision import CompiledDecisionPlan
@@ -628,7 +633,7 @@ def compile_decision_plan(
     if path == "frame/contrast" and (methods is not None or prior is not None):
         _raise("plan.frame_contrast_does")
     if path == "frame/contrast":
-        return _compile_contrast_plan(state, plan, metrics, path)
+        return _compile_contrast_plan(state, plan, metrics, path, tuple(treatment_arms))
     state = _resolve_compile_configs(
         state, plan, metrics, path=path, configs=configs, methods=methods, prior=prior
     )

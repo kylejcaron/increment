@@ -1,0 +1,125 @@
+"""The options of a call, checked before any data is read.
+
+Section numbers are those of pilot/features/cate_targeting/method.md.
+"""
+
+from collections.abc import Mapping, Sequence
+
+from incr import _units
+from incr.design import Observational
+from incr.errors import hidden, refuse
+from incr.metrics import Metric, written
+from incr.observational.targeting.model import Recipe
+from incr.spec import Spec
+
+
+def recipe_of(vary_by: object, adjust: object) -> Recipe:
+    """The model asked for, checked without data."""
+    varying, other = _names("vary_by", vary_by), _names("adjust", adjust)
+    if not varying:
+        reason = "without one the effect is the same for everybody"
+        route = "vary_by=['<column>'], or incr.analyze(..., covariate=[...]) for the average alone"
+        refuse("missing_option", field="vary_by", value=None, route=route, reason=reason)
+    return Recipe(varying, tuple(name for name in other if name not in varying))
+
+
+def _names(field: str, given: object) -> tuple[str, ...]:
+    listed = isinstance(given, Sequence) and not isinstance(given, str)
+    if not listed or not all(isinstance(one, str) and one.strip() for one in given):
+        value = given if isinstance(given, str) else hidden(given)
+        refuse("invalid_option", field=field, value=value, route=f"{field}=['<column>']")
+    return tuple(dict.fromkeys(given))
+
+
+def declared(
+    spec: Spec | None,
+    metric: str | None,
+    recipe: Recipe,
+    given: Mapping[str, object],
+    *,
+    ranks: bool = True,
+) -> Spec:
+    """The spec with the one metric asked about, refused for what needs no data to see; `ranks`
+    when the units are to be ranked.
+    """
+    spec = (spec or Spec()).adding(**given)
+    found = _metric(spec, metric)
+    _check_spec(spec, found, recipe, ranks=ranks)
+    return spec.replace(metrics=[found])
+
+
+def _metric(spec: Spec, name: str | None) -> Metric:
+    """The one metric asked about, of a kind whose effect a mean describes."""
+    metrics = {metric.name: metric for metric in spec.metrics or ()}
+    if name is None and len(metrics) == 1:
+        name = next(iter(metrics))
+    if not metrics:
+        route = "metrics=[incr.mean('<column>')]"
+        refuse("missing_option", field="metrics", value=None, route=route)
+    if name is None or name not in metrics:
+        code = "missing_option" if name is None else "unknown_metric"
+        route = f"metric=<one of {', '.join(map(repr, metrics))}>"
+        refuse(code, field="metric", value=name, allowed=tuple(metrics), route=route)
+    found = metrics[name]
+    if found.kind not in ("mean", "conversion"):
+        route = " and ".join(f"incr.mean({column!r})" for column in found.measured)
+        route += ", each in a call of its own" if found.kind == "ratio" else ""
+        reason = f"the effect on a {found.kind} is no average of effects on single units"
+        refuse("unsupported", field="metric", value=name, route=route, reason=reason)
+    if found.adjusted:
+        route = f"adjust={list(found.covariates)}, and {written(found)} without covariate="
+        columns, reason = ", ".join(found.covariates), "the model names its covariates itself"
+        refuse("unsupported", field="covariate", value=columns, route=route, reason=reason)
+    return found
+
+
+def _check_spec(spec: Spec, metric: Metric, recipe: Recipe, *, ranks: bool) -> None:
+    """What a spec made for another call may hold and this one cannot answer."""
+    faults = {
+        "by": "vary_by=[...] says how the effect varies",
+        "trend": "units are compared as a whole",
+        "sequential": "the check holds for one look",
+    }
+    for name, reason in faults.items():
+        if getattr(spec, name) is not None:
+            value, route = getattr(spec, name), f"spec.replace({name}=None)"
+            refuse("unsupported", field=name, value=value, route=route, reason=reason)
+    if spec.alternative != "two-sided":
+        value, route = spec.alternative, "spec.replace(alternative=None)"
+        reason = "the check of a ranking is always one-sided, and every interval two-sided"
+        refuse("unsupported", field="alternative", value=value, route=route, reason=reason)
+    if metric.prior is not None:
+        route, reason = f"{written(metric)} without prior=", "no part of the answer is a posterior"
+        refuse("unsupported", field="prior", value=metric.name, route=route, reason=reason)
+    design = spec.design
+    if design.kind not in ("randomized", "observational") or _units.find(design.kind, "read"):
+        route, reason = "design=incr.Randomized(...)", "units must have an arm of their own"
+        refuse("unsupported", field="design", value=design.kind, route=route, reason=reason)
+    if design.kind == "observational":
+        _check_chosen(design, ranks=ranks)
+    taken = {metric.outcome: "outcome", spec.arm: "arm", spec.unit: "unit"}
+    taken |= {getattr(design, "cluster", None): "cluster"}
+    for name in (*recipe.vary_by, *recipe.adjust, *getattr(design, "adjust", ())):
+        if name in taken:
+            field = "vary_by" if name in recipe.vary_by else "adjust"
+            route = f"{field}=<the list without {name!r}>"
+            what = f"it is the {taken[name]} column"
+            reason = f"{what}, and a covariate is known before the experiment"
+            refuse("conflicting_option", field=field, value=name, route=route, reason=reason)
+
+
+def _check_chosen(design: Observational, *, ranks: bool) -> None:
+    """The options of an observational design that the check of a ranking does not take (§4)."""
+    if not ranks:
+        route = "incr.targeting.validate(...) or .rule(...), which weigh by the choice of arm"
+        reason = "the model of the effect is for arms that were drawn"
+        refuse("unsupported", field="design", value=design.kind, route=route, reason=reason)
+    if design.method == "unadjusted":
+        route, reason = "method='aipw'", "units that chose their arm differ without the treatment"
+        refuse("unsupported", field="method", value=design.method, route=route, reason=reason)
+    if design.missing != "refuse":
+        route = "missing='refuse' and a table with every covariate filled"
+        refuse("unsupported", field="missing", value=design.missing, route=route)
+    if design.max_imbalance is not None:
+        route = "without max_imbalance=, and read the balance in incr.analyze"
+        refuse("unsupported", field="max_imbalance", value=design.max_imbalance, route=route)

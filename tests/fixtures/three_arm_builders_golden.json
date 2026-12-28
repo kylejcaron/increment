@@ -1,0 +1,171 @@
+{
+  "declarations": {
+    "A1/shared_block/56": {
+      "assignment": {
+        "periods_per_cycle": 3,
+        "sequence": {
+          "independence_unit": "shared_block",
+          "scheme": "fixed_count",
+          "treated_periods": {
+            "B": 1,
+            "C": 1
+          }
+        },
+        "window": {
+          "observation_steps": 1,
+          "washout_steps": 0
+        }
+      },
+      "columns": {
+        "cycle": "cycle",
+        "group": "arm",
+        "period": "period",
+        "step": "step",
+        "unit": "store"
+      },
+      "cycles": 56,
+      "mechanism": "switchback",
+      "observations": "analytics.absent_outcomes",
+      "roster": "analytics.roster",
+      "schedule": "analytics.assignments"
+    },
+    "A1/unit_cycle/56": {
+      "assignment": {
+        "periods_per_cycle": 3,
+        "sequence": {
+          "independence_unit": "unit_cycle",
+          "scheme": "fixed_count",
+          "treated_periods": {
+            "B": 1,
+            "C": 1
+          }
+        },
+        "window": {
+          "observation_steps": 1,
+          "washout_steps": 0
+        }
+      },
+      "columns": {
+        "cycle": "cycle",
+        "group": "arm",
+        "period": "period",
+        "step": "step",
+        "unit": "store"
+      },
+      "cycles": 56,
+      "mechanism": "switchback",
+      "observations": "analytics.absent_outcomes",
+      "roster": "analytics.roster",
+      "schedule": "analytics.assignments"
+    },
+    "A2/shared_block/56": {
+      "assignment": {
+        "periods_per_cycle": 6,
+        "sequence": {
+          "independence_unit": "shared_block",
+          "scheme": "fixed_count",
+          "treated_periods": {
+            "B": 2,
+            "C": 2
+          }
+        },
+        "window": {
+          "observation_steps": 1,
+          "washout_steps": 0
+        }
+      },
+      "columns": {
+        "cycle": "cycle",
+        "group": "arm",
+        "period": "period",
+        "step": "step",
+        "unit": "store"
+      },
+      "cycles": 56,
+      "mechanism": "switchback",
+      "observations": "analytics.absent_outcomes",
+      "roster": "analytics.roster",
+      "schedule": "analytics.assignments"
+    },
+    "A2/unit_cycle/56": {
+      "assignment": {
+        "periods_per_cycle": 6,
+        "sequence": {
+          "independence_unit": "unit_cycle",
+          "scheme": "fixed_count",
+          "treated_periods": {
+            "B": 2,
+            "C": 2
+          }
+        },
+        "window": {
+          "observation_steps": 1,
+          "washout_steps": 0
+        }
+      },
+      "columns": {
+        "cycle": "cycle",
+        "group": "arm",
+        "period": "period",
+        "step": "step",
+        "unit": "store"
+      },
+      "cycles": 56,
+      "mechanism": "switchback",
+      "observations": "analytics.absent_outcomes",
+      "roster": "analytics.roster",
+      "schedule": "analytics.assignments"
+    },
+    "calendar/56": {
+      "assignment": {
+        "calendar": {
+          "start": "2026-03-02T00:00:00Z",
+          "step": "P1D"
+        },
+        "periods_per_cycle": 3,
+        "sequence": {
+          "independence_unit": "unit_cycle",
+          "scheme": "fixed_count",
+          "treated_periods": {
+            "B": 1,
+            "C": 1
+          }
+        },
+        "window": {
+          "observation_steps": 1,
+          "washout_steps": 0
+        }
+      },
+      "columns": {
+        "cycle": "cycle",
+        "group": "arm",
+        "period": "period",
+        "timestamp": "ordered_at",
+        "unit": "store"
+      },
+      "cycles": 56,
+      "mechanism": "switchback",
+      "observations": "analytics.absent_outcomes",
+      "roster": "analytics.roster",
+      "schedule": "analytics.assignments"
+    }
+  },
+  "rows": {
+    "A1/shared_block/56": {
+      "count": 672,
+      "sha256": "c26d6af3debb66ddcebb0116b32039880abba9226c0b8446f69bf949ada98c6c"
+    },
+    "A1/unit_cycle/56": {
+      "count": 672,
+      "sha256": "2b21d33b7cbc688d8b951e90fbabd37edf947cc31b45d28f94852134cf72f087"
+    },
+    "A2/shared_block/56": {
+      "count": 1344,
+      "sha256": "8938cf1b11a68ac99b4867ba69ca1d7ca3b49ae85e5b4ab47553ec659b1566a2"
+    },
+    "A2/unit_cycle/56": {
+      "count": 1344,
+      "sha256": "edae23cbc142a16a131816c804643b4034b1d356fe85231f34461a607e31c815"
+    }
+  }
+}

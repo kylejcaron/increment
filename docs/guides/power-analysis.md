@@ -238,16 +238,19 @@ release, cannot plan; restoring it refuses with
 
 CUPED credit follows the **decision** method: `cuped_rho` reduces its planning
 variance by `1 - cuped_rho**2`. A sensitivity-only CUPED result earns no credit
-for an unadjusted decision. Scalar CUPED can compose with prospective
-`asymptotic_mean` planning. Multicovariate `cuped_linear` planning refuses
+for an unadjusted decision, so to plan a test that CUPED will decide, declare
+CUPED as the pilot metric's `decision_method`. Scalar CUPED can compose with
+prospective `asymptotic_mean` planning. Multicovariate `cuped_linear` planning refuses
 with `power.cuped_linear_unavailable`; a scalar substitute is an approximation,
 not guaranteed conservative when extra fitted columns cost degrees of freedom.
 
 `compliance` accounts for diluted encouragement effects; `trigger_rate` is
-the assigned share analyzed. Clustered plans also need assigned mean cluster
+the assigned share that a trigger selects, and `observed_rate` the share of
+those that will have a value. `planning_baseline()` reads both from the pilot.
+Clustered plans also need assigned mean cluster
 size, analyzed-score ICC and the size CV across **contributing** clusters.
-For triggered clusters, `cluster_participation` is the fraction of recruited
-clusters contributing, not the unit trigger rate.
+Where a trigger or missing values leave units out, `cluster_participation` is the
+fraction of recruited clusters contributing, not the share of units.
 
 Cluster counts and t references are pilot-conditioned approximations. They
 require at least two represented clusters per arm, not ten; two does not
@@ -370,12 +373,9 @@ Two depots share each two-period block; CT is more likely than TC but
 each depot still receives treatment in half its periods.
 
 ```python
+from increment import AnalysisPlan, MetricSpec
 from increment.estimators import SharedScheduleOrder, SwitchbackAssignment, SwitchbackWindow
-from increment.power import (
-    ContrastDecisionProcedure,
-    SwitchbackConversionBaseline,
-    switchback_profile_plan,
-)
+from increment.power import SwitchbackConversionBaseline, switchback_profile_plan
 
 delivery = SwitchbackConversionBaseline(
     assignment=SwitchbackAssignment(
@@ -389,16 +389,12 @@ delivery = SwitchbackConversionBaseline(
     cycles_per_unit=1,
     untreated_risk=0.60,
 )
-decision = ContrastDecisionProcedure(
-    metric="on_time",
-    role="primary",
-    alternative="greater",
-    null_abs=0.0,
-    alpha=0.05,
-)
+# The future study's plan: one primary, tested for an increase at alpha 0.05.
+study_plan = AnalysisPlan(primary=["on_time"], alternative="greater", alpha=0.05)
 delivery_plan = switchback_profile_plan(
     delivery,
-    decision,
+    study_plan,
+    metrics=[MetricSpec(name="on_time", type="conversion", preferred_direction="increase")],
     sizes=(32, 96, 192),
     effects=(0.10,),
     target_power=0.8,

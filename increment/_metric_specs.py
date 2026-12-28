@@ -133,7 +133,8 @@ class MetricSpec(CodedModel, BaseModel):
         replaces this declared value, ``run()`` warns.
     sensitivity_methods : tuple[Method, ...]
         Additional estimators reported after the decision estimator. Each
-        CUPED method owns its covariate declarations and missing policy. A
+        CUPED method owns its covariate declarations and missing policy; a
+        column this metric measures cannot be its covariate. A
         call-time ``run(sensitivity_methods=...)`` replaces this list for
         that run; if it replaces a non-empty declaration, ``run()`` warns.
     prior : Normal | RelativeLiftPrior | None
@@ -296,10 +297,13 @@ class MetricSpec(CodedModel, BaseModel):
         cols = [self.y_column]
         if self.denominator is not None:
             cols.append(self.denominator)
-        cols.extend(
-            covariate.name for method in self._methods for covariate in (method.covariates or ())
-        )
+        cols.extend(method_covariate_names(self._methods))
         return list(dict.fromkeys(cols))
+
+
+def method_covariate_names(methods: Sequence[Method]) -> tuple[str, ...]:
+    """The covariate names *methods* declare, in order."""
+    return tuple(c.name for method in methods for c in method.covariates or ())
 
 
 MetricsArg = str | Mapping[str, str] | Sequence["str | MetricSpec | Mapping[str, object]"]

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
 from typing import (
@@ -2393,6 +2393,70 @@ def _partition_nonpositive_mean_rows(
     )
 
 
+def linear_fit_arms(
+    rows: Iterable[Mapping[str, Any]], *, control_group: str, metric: Metric
+) -> frozenset[str]:
+    """The arms of one segment that a mixed-covariate fit takes, by their counts alone.
+
+    All arms share one fit, so leaving one out moves the others' estimates: an arm
+    whose own relative row is unavailable for its outcome mean still belongs to it. A
+    ratio arm without a positive denominator does not; the estimator withholds it too.
+    """
+    live = _partition_nonpositive_mean_rows(
+        list(rows),
+        control_group=control_group,
+        metric_types={metric.name: metric.type},
+        binomial_gate_exempt_metrics=frozenset(),
+        nonpositive_mean_exempt_metrics=frozenset({metric.name}),
+    ).live
+    return frozenset(str(row["group_id"]) for row in live)
+
+
+def _narrowed(
+    computation: DecisionComputation[LiftEstimate],
+    *,
+    results: Iterable[LiftEstimate],
+    evidence: Mapping[Any, Any],
+    failures: Mapping[Any, Any],
+) -> DecisionComputation[LiftEstimate]:
+    """*computation* with only these cells: an advisory of any other one goes with it."""
+    from increment.decision import ArmHypothesisKey
+
+    kept = tuple(results)
+    represented = {
+        *evidence,
+        *failures,
+        *(ArmHypothesisKey(row.metric, row.group_id, row.estimand) for row in kept),
+    }
+    return replace(
+        computation,
+        results=kept,
+        evidence=evidence,
+        failures=failures,
+        advisories={
+            key: items
+            for key, items in computation.advisories.items()
+            if getattr(key, "hypothesis", key) in represented
+        },
+    )
+
+
+def _for_arms(
+    computation: DecisionComputation[LiftEstimate], arms: Collection[str]
+) -> DecisionComputation[LiftEstimate]:
+    """*computation* without the cells of any arm outside *arms*."""
+
+    def kept[V](entries: Mapping[Any, V]) -> dict[Any, V]:
+        return {key: value for key, value in entries.items() if key.group_id in arms}
+
+    return _narrowed(
+        computation,
+        results=(row for row in computation.results if row.group_id in arms),
+        evidence=kept(computation.evidence),
+        failures=kept(computation.failures),
+    )
+
+
 def _warn_nonpositive_mean_partition(part: _MeanPartition, *, label: str) -> None:
     """Emit ``run_breakout``'s per-row and per-metric drop warnings.
 
@@ -2585,6 +2649,7 @@ def _estimate_lift_computation_or_reason(  # noqa: PLR0913, PLR0915
     inference: AsymptoticMean | AlwaysValid | MixedFamily | None,
     method_roles: Mapping[str, Literal["decision", "sensitivity"]] | None,
     unit_frame: Any | None = None,
+    fit_arms: Collection[str] = (),
     covariates: Sequence[Any] = (),
     method_fit_answers: Sequence[Any] = (),
     breakout_cell: Any | None = None,
@@ -2605,13 +2670,11 @@ def _estimate_lift_computation_or_reason(  # noqa: PLR0913, PLR0915
             estimate_cuped_linear_fit,
         )
 
+        reported = {str(row["group_id"]) for row in summary if str(row["metric"]) == metric.name}
         if unit_frame is not None:
-            admitted = [
-                str(row["group_id"]) for row in summary if str(row["metric"]) == metric.name
-            ]
             unit_frame = (
                 nw.from_native(unit_frame, eager_only=True)
-                .filter(nw.col("group_id").cast(nw.String).is_in(admitted))
+                .filter(nw.col("group_id").cast(nw.String).is_in(sorted(fit_arms)))
                 .to_native()
             )
         results: list[LiftEstimate] = []
@@ -2701,6 +2764,7 @@ def _estimate_lift_computation_or_reason(  # noqa: PLR0913, PLR0915
                             alternative=alternative,
                             prior=prior,
                         )
+                    bundle = _for_arms(bundle, reported)
                     cache[cache_key] = (bundle, None)
                 results.extend(bundle.results)
                 evidence.update(bundle.evidence)
@@ -2709,23 +2773,7 @@ def _estimate_lift_computation_or_reason(  # noqa: PLR0913, PLR0915
             except CodedError as exc:
                 if exc.code not in CELL_ESTIMATION_GUARD_CODES:
                     raise
-                groups = (
-                    {
-                        str(row["group_id"])
-                        for row in summary
-                        if str(row["metric"]) == metric.name
-                        and str(row["group_id"]) != control_group
-                    }
-                    if unit_frame is None
-                    else {
-                        str(value)
-                        for value in nw.from_native(unit_frame, eager_only=True)
-                        .get_column("group_id")
-                        .to_list()
-                        if str(value) != control_group
-                    }
-                )
-                for group_id in sorted(groups):
+                for group_id in sorted(reported - {control_group}):
                     results.append(
                         _cuped_linear_unavailable_row(
                             metric,
@@ -3339,38 +3387,32 @@ def _prepare_lift_slice(
     return _PreparedLiftSlice(part.live, control_n, arm_n, unestimable, route2_pairs, part)
 
 
-def _scalar_cuped_decision_metrics(
+def _adjusted_decision_metrics(
     metrics: Sequence[Metric],
     *,
     methods: list[Method] | None,
     methods_by_metric: Mapping[str, list[Method]] | None,
     method_roles: Mapping[str, Literal["decision", "sensitivity"]] | None,
     method_roles_by_metric: Mapping[str, Mapping[str, Literal["decision", "sensitivity"]]] | None,
-    prior: Prior | None,
-    prior_by_metric: Mapping[str, Prior | None] | None,
 ) -> frozenset[str]:
-    """Fixed-horizon metrics whose decision method is scalar CUPED beside an exact or linear
-    lane: the shared gate admits their one-unit binary arms for that lane, and the decision
-    lane gates them again at two units."""
-    regated: set[str] = set()
+    """Fixed-horizon metrics whose decision method adjusts by covariates: the shared gate may
+    admit a one-unit binary arm for an unadjusted sibling, and the decision's own gate
+    (``_gate_adjusted_rows``) leaves it out."""
+    adjusted: set[str] = set()
     for metric in metrics:
         configured = _configured_methods_for_metric(
             metric.name, methods=methods, methods_by_metric=methods_by_metric
         )
-        metric_prior = (prior_by_metric or {}).get(metric.name, prior)
-        mixed = _mixed_binomial_method_groups(
-            metric, configured, inference=None, prior=metric_prior
+        roles = _derive_method_roles(
+            configured, (method_roles_by_metric or {}).get(metric.name, method_roles)
         )
-        if mixed is not None:
-            roles = _derive_method_roles(
-                configured, (method_roles_by_metric or {}).get(metric.name, method_roles)
-            )
-            if any(
-                method.variance_reduction == "cuped" and roles.get(method.name) == "decision"
-                for method in configured
-            ):
-                regated.add(metric.name)
-    return frozenset(regated)
+        if any(
+            method.variance_reduction in ("cuped", "cuped_multicovariate")
+            and roles.get(method.name) == "decision"
+            for method in configured
+        ):
+            adjusted.add(metric.name)
+    return frozenset(adjusted)
 
 
 def _count_estimable_cells(
@@ -3380,7 +3422,7 @@ def _count_estimable_cells(
     *,
     control_group: str,
     metric_types: Mapping[str, str],
-    scalar_cuped_decisions: frozenset[str],
+    adjusted_decisions: frozenset[str],
     nonpositive_mean_exempt_metrics: frozenset[str] = frozenset(),
 ) -> dict[str, int]:
     """Per metric, how many (treatment arm, segment) cells its decision method's arm counts
@@ -3392,19 +3434,19 @@ def _count_estimable_cells(
         rows = segments[value]
         regated = (
             _prepare_lift_slice(
-                [row for row in rows if str(row["metric"]) in scalar_cuped_decisions],
+                [row for row in rows if str(row["metric"]) in adjusted_decisions],
                 control_group=control_group,
                 metric_types=metric_types,
                 binomial_gate_exempt_metrics=frozenset(),
                 nonpositive_mean_exempt_metrics=nonpositive_mean_exempt_metrics,
                 unobserved_control_missing=True,
             ).unestimable
-            if scalar_cuped_decisions
+            if adjusted_decisions
             else {}
         )
         present = {(str(row["metric"]), str(row.get("group_id"))) for row in rows}
         for metric_name, group_id in all_pairs & present:
-            unestimable = regated if metric_name in scalar_cuped_decisions else prepared.unestimable
+            unestimable = regated if metric_name in adjusted_decisions else prepared.unestimable
             if unestimable.get((metric_name, group_id)) not in DESIGN_EXCLUSIONS:
                 counts[metric_name] = counts.get(metric_name, 0) + 1
     return counts
@@ -3695,8 +3737,6 @@ def _without_failed_cells(
 
     It is returned as is when no row, failure or method cell changed.
     """
-    from increment.decision import DecisionComputation
-
     if (
         projected_results == list(computation.results)
         and len(decision_failures) == len(computation.failures)
@@ -3719,8 +3759,9 @@ def _without_failed_cells(
         if getattr(key, "metric", None) == metric_name
         and getattr(key, "group_id", None) in failed_groups
     )
-    return DecisionComputation(
-        results=tuple(
+    return _narrowed(
+        computation,
+        results=(
             result
             for result in projected_results
             if result.lift is not None
@@ -3732,7 +3773,73 @@ def _without_failed_cells(
             if key not in failed_hypotheses
         },
         failures=decision_failures,
-        advisories=computation.advisories,
+    )
+
+
+def _settled_computation(
+    computation: DecisionComputation[LiftEstimate],
+    *,
+    metric_name: str,
+    method_group: Sequence[Method],
+    resolved_roles: Mapping[str, Literal["decision", "sensitivity"]],
+    method_unestimable: dict[tuple[str, str, str], ExclusionReason],
+    method_failures: dict[tuple[str, str, str], Any],
+    method_posteriors: dict[tuple[str, str, str], _PosteriorUnavailable],
+) -> DecisionComputation[LiftEstimate]:
+    """*computation* with each failure on the cell it belongs to.
+
+    Every failure is recorded for its own method; only the decision method's remain as
+    failures of the family.
+    """
+    from increment.decision import ArmHypothesisKey
+
+    decision_failures: dict[Any, Any] = {}
+    projected_results = list(computation.results)
+    for hypothesis, failure in computation.failures.items():
+        if not isinstance(hypothesis, ArmHypothesisKey):
+            continue
+        method_name = failure.context.get(
+            "method", method_group[0].name if len(method_group) == 1 else None
+        )
+        if method_name is not None:
+            method_failures[(metric_name, str(hypothesis.group_id), str(method_name))] = failure
+        if failure.context.get("projection") == "absolute":
+            projected_results = [
+                result.model_copy(
+                    update={
+                        "failure_code": failure.code,
+                        "failure_context": dict(failure.context),
+                    }
+                )
+                if result.metric == metric_name
+                and result.group_id == str(hypothesis.group_id)
+                and (method_name is None or result.method == method_name)
+                else result
+                for result in projected_results
+            ]
+        elif resolved_roles.get(method_name, "decision") == "sensitivity":
+            method_unestimable[(metric_name, str(hypothesis.group_id), str(method_name))] = (
+                "estimation_failed"
+            )
+        else:
+            decision_failures[hypothesis] = failure
+    failed_method_results = _record_failed_method_rows(
+        projected_results,
+        metric_name=metric_name,
+        method_group=method_group,
+        resolved_roles=resolved_roles,
+        method_unestimable=method_unestimable,
+        method_failures=method_failures,
+        method_posteriors=method_posteriors,
+        decision_failures=decision_failures,
+    )
+    return _without_failed_cells(
+        computation,
+        projected_results,
+        metric_name=metric_name,
+        decision_failures=decision_failures,
+        failed_method_results=failed_method_results,
+        resolved_roles=resolved_roles,
     )
 
 
@@ -3765,6 +3872,43 @@ def _method_input_groups(
         elif group:
             result.append(group)
     return result
+
+
+def _gate_adjusted_rows(
+    method_rows: Sequence[Mapping[str, Any]],
+    method: Method,
+    metric: Metric,
+    prepared: _PreparedLiftSlice,
+    context: _BreakoutContext,
+    *,
+    warning_label: str | None,
+) -> _PreparedLiftSlice:
+    """Gate the arms of one adjusted method's rows by what that method needs of them.
+
+    The shared gate answers for every method at once: it admits one-unit binary arms for
+    an exact sibling and has not read this method's rows. A mixed-covariate fit also takes
+    the arms that gate dropped for their outcome mean, since all arms share it.
+    """
+    linear = method.variance_reduction == "cuped_multicovariate"
+    dropped = [
+        dropped.row
+        for dropped in prepared.part.dropped
+        if linear and str(dropped.row["metric"]) == metric.name
+    ]
+    absolute = context.policy_by_metric[metric.name].null_abs is not None
+    return _prepare_lift_slice(
+        [*method_rows, *dropped],
+        control_group=context.control_group,
+        metric_types={metric.name: metric.type},
+        binomial_gate_exempt_metrics=frozenset(),
+        nonpositive_mean_exempt_metrics=(
+            frozenset({metric.name})
+            if linear or (absolute and metric.type != "ratio")
+            else frozenset()
+        ),
+        warning_label=warning_label,
+        unobserved_control_missing=True,
+    )
 
 
 def _scalar_breakout_input(
@@ -3818,12 +3962,11 @@ def _scalar_breakout_input(
     return None, failures, computation
 
 
-def _estimate_breakout_slice_metrics(  # noqa: C901, PLR0915
+def _estimate_breakout_slice_metrics(  # noqa: PLR0915
     prepared: _PreparedLiftSlice,
     context: _BreakoutContext,
 ) -> _BreakoutMetricPass:
     """Estimate each live breakout metric and retain immutable cell outcomes."""
-    from increment.decision import ArmHypothesisKey
 
     declared_names = {m.name for m in context.metrics}
     unknown_metrics = {str(r["metric"]) for r in prepared.live_rows} - declared_names
@@ -3858,8 +4001,6 @@ def _estimate_breakout_slice_metrics(  # noqa: C901, PLR0915
             if not rows:
                 continue
             policy = context.policy_by_metric[metric.name]
-            if context.correction == "bh":
-                metric_rows[(context.segment_value, metric.name)] = rows
             configured = _configured_methods_for_metric(
                 metric.name,
                 methods=context.methods,
@@ -3885,7 +4026,9 @@ def _estimate_breakout_slice_metrics(  # noqa: C901, PLR0915
             )
             for method_group in groups:
                 legacy_lane = method_group[0].variance_reduction == "cuped"
+                linear_lane = method_group[0].variance_reduction == "cuped_multicovariate"
                 method_rows = rows
+                fit_arms: frozenset[str] = frozenset()
                 if metric_evidence is not None and legacy_lane:
                     method_rows, failed_inputs, failed_computation = _scalar_breakout_input(
                         metric_evidence,
@@ -3911,38 +4054,42 @@ def _estimate_breakout_slice_metrics(  # noqa: C901, PLR0915
                         _keep_non_guard_failures(failed_computation.failures, original_failures)
                     if method_rows is None:
                         continue
-                if mixed_groups is not None and method_group[0].variance_reduction not in (
-                    "cuped",
-                    "cuped_multicovariate",
-                ):
-                    method_rows = _unadjusted_binomial_rows(rows)
-                elif legacy_lane and (mixed_groups is not None or absolute_ratio):
-                    legacy_prepared = _prepare_lift_slice(
+                if legacy_lane or linear_lane:
+                    regated = legacy_lane and (mixed_groups is not None or absolute_ratio)
+                    gated = _gate_adjusted_rows(
                         method_rows,
-                        control_group=context.control_group,
-                        metric_types={metric.name: metric.type},
-                        binomial_gate_exempt_metrics=frozenset(),
-                        nonpositive_mean_exempt_metrics=(
-                            frozenset({metric.name})
-                            if policy.null_abs is not None and metric.type != "ratio"
-                            else frozenset()
-                        ),
+                        method_group[0],
+                        metric,
+                        prepared,
+                        context,
                         warning_label=(
                             f"run_breakout: segment {context.dimension}="
                             f"{context.segment_value!r} method={method_group[0].name!r}"
+                            if regated
+                            else None
                         ),
-                        unobserved_control_missing=True,
                     )
-                    method_rows = legacy_prepared.live_rows
                     _record_method_exclusions(
-                        legacy_prepared.unestimable,
+                        {
+                            pair: reason
+                            for pair, reason in gated.unestimable.items()
+                            if regated or pair not in prepared.unestimable
+                        },
                         method_group,
                         resolved_roles,
                         method_unestimable,
                         unestimable,
                     )
-                    if not legacy_prepared.part.live_control_metrics:
+                    if not gated.part.live_control_metrics:
                         continue
+                    fit_arms = frozenset(str(row["group_id"]) for row in gated.live_rows)
+                    method_rows = [row for row in method_rows if str(row["group_id"]) in fit_arms]
+                elif mixed_groups is not None:
+                    method_rows = _unadjusted_binomial_rows(rows)
+                if any(resolved_roles[method.name] == "decision" for method in method_group):
+                    # What the decision was estimated from; a selected cell is estimated again
+                    # from the same rows.
+                    metric_rows[(context.segment_value, metric.name)] = list(method_rows)
                 computation, skip_reason = _estimate_lift_computation_or_reason(
                     metric=metric,
                     summary=method_rows,
@@ -3964,6 +4111,7 @@ def _estimate_breakout_slice_metrics(  # noqa: C901, PLR0915
                         if context.unit_frames_by_metric is not None
                         else None
                     ),
+                    fit_arms=fit_arms,
                     covariates=(context.covariates_by_metric or {}).get(metric.name, ()),
                     method_fit_answers=(
                         cast(Any, metric_evidence).method_fit_answers
@@ -3985,55 +4133,14 @@ def _estimate_breakout_slice_metrics(  # noqa: C901, PLR0915
                         computation.advisories,
                         (method.name for method in method_group),
                     )
-                    decision_failures: dict[Any, Any] = {}
-                    projected_results = list(computation.results)
-                    for hypothesis, failure in computation.failures.items():
-                        if not isinstance(hypothesis, ArmHypothesisKey):
-                            continue
-                        method_name = failure.context.get(
-                            "method", method_group[0].name if len(method_group) == 1 else None
-                        )
-                        if method_name is not None:
-                            method_failures[
-                                (metric.name, str(hypothesis.group_id), str(method_name))
-                            ] = failure
-                        if failure.context.get("projection") == "absolute":
-                            projected_results = [
-                                result.model_copy(
-                                    update={
-                                        "failure_code": failure.code,
-                                        "failure_context": dict(failure.context),
-                                    }
-                                )
-                                if result.metric == metric.name
-                                and result.group_id == str(hypothesis.group_id)
-                                and (method_name is None or result.method == method_name)
-                                else result
-                                for result in projected_results
-                            ]
-                        elif resolved_roles.get(method_name, "decision") == "sensitivity":
-                            method_unestimable[
-                                (metric.name, str(hypothesis.group_id), str(method_name))
-                            ] = "estimation_failed"
-                        else:
-                            decision_failures[hypothesis] = failure
-                    failed_method_results = _record_failed_method_rows(
-                        projected_results,
+                    computation = _settled_computation(
+                        computation,
                         metric_name=metric.name,
                         method_group=method_group,
                         resolved_roles=resolved_roles,
                         method_unestimable=method_unestimable,
                         method_failures=method_failures,
                         method_posteriors=method_posteriors,
-                        decision_failures=decision_failures,
-                    )
-                    computation = _without_failed_cells(
-                        computation,
-                        projected_results,
-                        metric_name=metric.name,
-                        decision_failures=decision_failures,
-                        failed_method_results=failed_method_results,
-                        resolved_roles=resolved_roles,
                     )
                 if computation is not None and computation.failures:
                     _keep_non_guard_failures(computation.failures, original_failures)
@@ -4252,7 +4359,6 @@ class _BreakoutFamilyContext(NamedTuple):
     policy_by_metric: Mapping[str, _ReadoutCellPolicy]
     method_roles: Mapping[str, Literal["decision", "sensitivity"]] | None
     method_roles_by_metric: Mapping[str, Mapping[str, Literal["decision", "sensitivity"]]] | None
-    method_evidence: Mapping[str, Any] | None = None
 
 
 def _breakout_family_cells(
@@ -4396,26 +4502,6 @@ def _apply_breakout_family_correction(  # noqa: PLR0915
             metric_methods[0] if metric_methods else Method(name="unadjusted"),
         )
         decision_method_by_metric[metric_name] = decision_method
-        if decision_method.variance_reduction == "cuped" and context.method_evidence is not None:
-            metric_rows = list(
-                context.method_evidence[metric_name].rows_for_method(
-                    decision_method,
-                    dimension=dimension,
-                    dimension_value=segment_value,
-                )
-            )
-        if (
-            decision_method.variance_reduction == "cuped"
-            and metrics_by_name[metric_name].type == "ratio"
-            and policy.null_abs is not None
-        ):
-            metric_rows = _prepare_lift_slice(
-                metric_rows,
-                control_group=control_group,
-                metric_types={metric_name: "ratio"},
-                binomial_gate_exempt_metrics=frozenset(),
-                unobserved_control_missing=True,
-            ).live_rows
         if decision_method.variance_reduction == "cuped_multicovariate":
             # Only a selected cell is rebuilt at the FCR level; an unselected
             # sibling keeps its nominal row, so its wider interval is never built.
@@ -4882,14 +4968,12 @@ def _run_fixed_breakout(  # noqa: PLR0913
             control_group=control_group,
             metric_types={m.name: m.type for m in metrics},
             nonpositive_mean_exempt_metrics=nonpositive_mean_exempt_metrics,
-            scalar_cuped_decisions=_scalar_cuped_decision_metrics(
+            adjusted_decisions=_adjusted_decision_metrics(
                 metrics,
                 methods=methods,
                 methods_by_metric=methods_by_metric,
                 method_roles=method_roles,
                 method_roles_by_metric=method_roles_by_metric,
-                prior=prior,
-                prior_by_metric=_prior_by_metric,
             ),
         )
         if correction == "bonferroni"
@@ -4963,7 +5047,6 @@ def _run_fixed_breakout(  # noqa: PLR0913
         policy_by_metric,
         method_roles,
         method_roles_by_metric,
-        _method_evidence_by_metric,
     )
     results = _apply_breakout_family_correction(results, family_context)
     results = [

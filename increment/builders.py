@@ -35,10 +35,17 @@ if TYPE_CHECKING:
 
 from increment._analysis_config import UNSET, _Unset
 from increment._binding import ExperimentReader, SourceBinding, resolver_for
+from increment._frame_switchback_observations import resolve_columns, resolve_declaration
 from increment._optional import require_warehouse
+from increment._switchback_procedures import compile_switchback_procedures
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
 from increment.kernel.experiment import Experiment
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    FixedCountOrder,
+    _require_warehouse_window_law,
+)
 
 _BINDING_REFUSALS = refusals(
     InvalidRequestError,
@@ -148,6 +155,13 @@ def bind_source(
     return SourceBinding(state)
 
 
+def _treatment_arm_labels(sequence: object, *, per_arm: bool) -> tuple[str, ...]:
+    if per_arm:
+        treated = cast(dict[str, int], cast(FixedCountOrder, sequence).treated_periods)
+        return tuple(str(arm) for arm in treated)
+    return ()
+
+
 def _bind_definitions(
     experiment_name: str,
     definitions_path: str | Path,
@@ -193,16 +207,49 @@ def _bind_definitions(
 
     if isinstance(experiment.design, SwitchbackDeclaration):
         from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
-        from increment.decision import ContrastContext, compile_contrast_procedures
-        from increment.query.switchback_source import SwitchbackWarehouseSource
-        from increment.semantics.design import Randomized
-        from increment.switchback import default_unit_cycle_references
-
-        sequence = experiment.design.assignment.sequence
-        references = default_unit_cycle_references(metrics, sequence)
-        procedures = compile_contrast_procedures(
-            experiment.plan, metrics, path="frame", contrast_references=references
+        from increment.decision import ContrastContext
+        from increment.query.switchback_source import (
+            SwitchbackWarehouseSource,
+            resolve_window_identification,
         )
+        from increment.semantics.design import Randomized
+        from increment.switchback import _frame_groups, validate_switchback_metric_admission
+
+        assignment = experiment.design.assignment
+        sequence = assignment.sequence
+        if isinstance(sequence, BernoulliWindowOrder):
+            _require_warehouse_window_law(sequence)
+        per_arm = assignment.per_arm_fixed_count
+        treatment_arms = _treatment_arm_labels(sequence, per_arm=per_arm)
+        forecast_columns = validate_switchback_metric_admission(
+            metrics,
+            experiment.plan,
+            warehouse_forecasts=experiment.design.forecasts is not None,
+            assignment=assignment,
+            fact_columns=(
+                (fact.name, fact.column) for source in defs.fact_sources for fact in source.facts
+            ),
+        )
+        procedures = compile_switchback_procedures(
+            experiment.plan,
+            metrics,
+            assignment,
+            route="warehouse",
+            forecasts=forecast_columns,
+            treatment_arms=treatment_arms,
+        )
+        references = {
+            name: procedure.reference
+            for name, procedure in procedures.items()
+            if procedure.reference is not None
+        }
+        if per_arm:
+            # Refuses an allocation that disagrees with the per-arm counts before any read.
+            _frame_groups(cast(Randomized, design), experiment.design.assignment)
+        session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
+        verify_sql_admission_matches_execution(defs, con)
+        # The run re-validates these labels against the pinned schedule before any read.
+        design = resolve_window_identification(con, experiment.design, design)
         context = ContrastContext(
             study_id=experiment.name,
             study=SwitchbackStudyEnvelope(
@@ -218,8 +265,6 @@ def _bind_definitions(
             procedures=procedures,
             contrast_references=references,
         )
-        session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
-        verify_sql_admission_matches_execution(defs, con)
         session.drop_materialized()
         source = SwitchbackWarehouseSource(session, experiment.design, context)
         binding = bind_source(
@@ -411,21 +456,31 @@ def _bind_artifact(
 def _bind_switchback(  # noqa: PLR0913
     frame: IntoDataFrame,
     *,
-    unit: str,
-    cycle: str,
-    period: str,
-    step: str,
-    group: str,
+    unit: str | None = None,
+    cycle: str | None = None,
+    period: str | None = None,
+    step: str | None = None,
+    timestamp: str | None = None,
+    group: str | None = None,
     metrics: MetricsArg,
-    identification: Randomized,
-    assignment: SwitchbackAssignment,
+    identification: Randomized | None = None,
+    assignment: SwitchbackAssignment | None = None,
     experiment_id: str = "frame",
     plan: AnalysisPlan | None = None,
     contrast_references: Mapping[str, UnitCycleReference] | None = None,
     schedule: SwitchbackObservationSchedule | None = None,
     pre_assignment_forecasts: IntoDataFrame | None = None,
 ) -> SourceBinding:
+    from increment._study import with_derived_allocation
+    from increment.semantics.design import Randomized
     from increment.switchback import from_switchback_panel
+
+    identification, assignment = resolve_declaration(schedule, identification, assignment)
+    unit, cycle, period, group = resolve_columns(
+        schedule, assignment, unit=unit, cycle=cycle, period=period, group=group
+    )
+    if assignment is not None and isinstance(identification, Randomized):
+        identification = with_derived_allocation(identification, assignment)
 
     source = from_switchback_panel(
         frame,
@@ -433,6 +488,7 @@ def _bind_switchback(  # noqa: PLR0913
         cycle=cycle,
         period=period,
         step=step,
+        timestamp=timestamp,
         group=group,
         metrics=metrics,
         identification=identification,
@@ -443,7 +499,12 @@ def _bind_switchback(  # noqa: PLR0913
         schedule=schedule,
         pre_assignment_forecasts=pre_assignment_forecasts,
     )
-    binding = bind_source(cast(Any, source), identification)
+    # A per-window declaration may omit its allocation; the panel fills it from the realized
+    # labels, so the design to bind is the one the source carries.
+    bound = identification
+    if identification.allocation is None:
+        bound = cast(Any, source.context).study.identification
+    binding = bind_source(cast(Any, source), bound)
     return SourceBinding(binding.state, input_backend=_input_backend_of(frame))
 
 
@@ -465,14 +526,19 @@ def _bind_moments(
     from increment._cuped_evidence import invalid_evidence, method_key
     from increment._frame_validation import (
         _coerce_source_metrics,
+        _resolve_uptake_column,
         canonical_control_for_moments,
         canonical_design_for_moments,
         validate_moments_control,
     )
-    from increment.frame import synthesise_metric
+    from increment.frame import _metric_outcome_columns, synthesise_metric
     from increment.query.fact_resolution import _require_design
     from increment.semantics.design import Encouragement, Randomized
-    from increment.sources import MomentsSource, cuped_evidence_items
+    from increment.sources import (
+        MomentsSource,
+        cuped_evidence_items,
+        refuse_measured_moment_covariates,
+    )
 
     design = canonical_design_for_moments(design)
     _require_design(control, design, constructor="from_moments")
@@ -487,6 +553,11 @@ def _bind_moments(
             control_group=control
         )
     specs = _coerce_source_metrics(metrics, design=design)
+    outcome_columns = _metric_outcome_columns(specs, _resolve_uptake_column(design, None)[0])
+    for spec in specs:
+        refuse_measured_moment_covariates(
+            spec.name, outcome_columns[spec.name], spec._methods, caller="from_moments"
+        )
     evidence_items = cuped_evidence_items(rows, require_plan=plan is None)
     evidence = {
         metric: {key: item.kind for key, item in items.items()}
@@ -585,6 +656,7 @@ def _bind_moments(
         plan=plan,
         configs=configs,
         metric_missingness={spec.name: "skip" for spec in specs if spec.missing == "skip"},
+        metric_outcome_columns=outcome_columns,
     )
     return bind_source(source, design)
 
@@ -995,26 +1067,36 @@ def from_unit_day_artifact(
 def from_switchback_frame(  # noqa: PLR0913
     frame: IntoDataFrame,
     *,
-    unit: str,
-    cycle: str,
-    period: str,
-    step: str,
-    group: str,
+    unit: str | None = None,
+    cycle: str | None = None,
+    period: str | None = None,
+    step: str | None = None,
+    timestamp: str | None = None,
+    group: str | None = None,
     metrics: MetricsArg,
-    identification: Randomized,
-    assignment: SwitchbackAssignment,
+    identification: Randomized | None = None,
+    assignment: SwitchbackAssignment | None = None,
     experiment_id: str = "frame",
     plan: AnalysisPlan | None = None,
     contrast_references: Mapping[str, UnitCycleReference] | None = None,
     schedule: SwitchbackObservationSchedule | None = None,
     pre_assignment_forecasts: IntoDataFrame | None = None,
 ) -> tuple[Experiment, ExperimentReader]:
+    """Bind a switchback frame and return its experiment and reader.
+
+    ``identification`` and ``assignment`` may be omitted when ``schedule`` came from
+    ``draw_switchback_schedule``, which supplies them. So may ``unit``, ``cycle``, ``period``
+    and ``group``, which then name the schedule's columns; a per-window coin flip still treats
+    an omitted ``period`` as one period per window. Without a drawn schedule, ``unit``,
+    ``cycle`` and ``group`` are required.
+    """
     binding = _bind_switchback(
         frame,
         unit=unit,
         cycle=cycle,
         period=period,
         step=step,
+        timestamp=timestamp,
         group=group,
         metrics=metrics,
         identification=identification,

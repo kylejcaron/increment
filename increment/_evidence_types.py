@@ -1149,8 +1149,9 @@ class SourceContext:
     #: Per-metric missing-value policy retained by the source that owns the
     #: metric catalog. Evidence consumers must not reach into loader internals.
     metric_missingness: Mapping[str, str] = dataclass_field(default_factory=dict)
-    #: Physical columns each metric's outcome reads, retained by a source whose
-    #: metrics name dataframe columns; empty where metrics name no column.
+    #: Names each metric's effect is read from, none of which can be its covariate: the
+    #: columns of its value and denominator and the uptake, or on definitions the
+    #: properties that read its value. Empty where a source knows none.
     #: Runtime state derived from the metrics, so not part of a source declaration.
     metric_outcome_columns: Mapping[str, frozenset[str]] = dataclass_field(
         default_factory=dict, metadata={"declaration": False}

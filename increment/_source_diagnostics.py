@@ -38,6 +38,9 @@ if TYPE_CHECKING:
         SwitchbackConversionBaseline,
         SwitchbackTrajectoryBaseline,
     )
+    from increment.power.switchback_windows import (
+        SwitchbackWindowBaseline,
+    )
     from increment.sources import _BuiltinMomentSource
     from increment.switchback import SwitchbackAssignmentDiagnostic
 
@@ -269,7 +272,13 @@ def _assignment_diagnostic_binding(binding: SourceBinding) -> SwitchbackAssignme
 
 def planning_baseline(
     experiment: Experiment, reader: ExperimentReader, metric: str
-) -> Baseline | SwitchbackBaseline | SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline:
+) -> (
+    Baseline
+    | SwitchbackBaseline
+    | SwitchbackTrajectoryBaseline
+    | SwitchbackConversionBaseline
+    | SwitchbackWindowBaseline
+):
     """The planning input a power solver needs, computed from this experiment's data.
 
     The experiment is a prior or pilot experiment (or an in-flight experiment's
@@ -286,8 +295,9 @@ def planning_baseline(
     ``trigger_rate=1.0``. From that population's control arm: mean/var (a ratio
     metric's linearized moments; a quantile metric returns a
     ``QuantileBaseline`` over its per-unit control values); cuped_rho, when the
-    metric declares CUPED, as the control arm's variance reduction under the
-    runtime's own CUPED fit; compliance from the pilot's single treatment-control
+    metric's decision method is CUPED, as the control arm's variance reduction
+    under the runtime's own CUPED fit (CUPED among the sensitivity methods
+    leaves it 0); compliance from the pilot's single treatment-control
     uptake contrast when the design is Encouragement, refusing with
     analysis.planning_baseline.ambiguous_compliance unless every treatment arm
     shows the same exact contrast; and cluster_icc/cluster_size_cv from
@@ -303,6 +313,14 @@ def planning_baseline(
     each candidate size. ``Baseline.model_validate_json(baseline.model_dump_json())``
     restores an arm baseline as the class it was, a quantile baseline included.
 
+    A per-window coin-flip pilot returns a ``SwitchbackWindowBaseline`` for
+    ``switchback_achieved_power``, ``switchback_minimum_detectable_effect`` and
+    ``switchback_required_blocks_or_units``. Its SDs are 80% upper bounds on the
+    pooled window spread.
+
+    A several-arm window pilot returns a ``SwitchbackWindowBaseline`` with a value per
+    treated arm; name the treated arm with ``arm=``.
+
     A paired switchback mean returns a ``SwitchbackBaseline`` for the moment-based
     solvers. A fixed-count mean returns whole pilot trajectories. A conversion
     metric returns retained-window control risk. Use ``switchback_profile_plan``
@@ -317,7 +335,13 @@ def planning_baseline(
 
 def _planning_baseline_binding(
     binding: SourceBinding, metric: str
-) -> Baseline | SwitchbackBaseline | SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline:
+) -> (
+    Baseline
+    | SwitchbackBaseline
+    | SwitchbackTrajectoryBaseline
+    | SwitchbackConversionBaseline
+    | SwitchbackWindowBaseline
+):
     source = binding.source
     if binding.state.family == "contrast":
         context = cast("ContrastContext", binding.context)

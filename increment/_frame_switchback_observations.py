@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from numbers import Integral
 from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
     from increment._metric_specs import MetricSpec
     from increment.semantics.assignment import SwitchbackAssignment
+    from increment.semantics.design import Randomized
 
 
 _ASSIGNMENT_UNRECORDED = SWITCHBACK_ASSIGNMENT_UNRECORDED
@@ -57,18 +58,42 @@ def _names(values: Sequence[str], name: str, *, required: bool) -> tuple[str, ..
     return tuple(sorted(values))
 
 
+def _positive_cycles(cycles: object) -> int:
+    if isinstance(cycles, bool) or not isinstance(cycles, Integral) or cycles < 1:
+        refuse(SWITCHBACK_OBSERVATION_DESIGN, field="cycles", reason="supply a positive integer")
+    return int(cycles)
+
+
+_DRAW_FIELDS = ("draw_attempts", "assignment", "identification", "seed", "procedure", "columns")
+
+
+def carry_draw_fields(
+    source: SwitchbackObservationSchedule, target: SwitchbackObservationSchedule
+) -> SwitchbackObservationSchedule:
+    """Copy the draw-time fields that ``dataclasses.replace`` resets to their defaults."""
+    for name in _DRAW_FIELDS:
+        object.__setattr__(target, name, getattr(source, name))
+    return target
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class SwitchbackObservationSchedule:
     """One assigned arm per roster member, cycle and period, independent of responses.
 
     ``units`` and ``cycles`` declare the expected roster and number of cycles starting
     at zero, even if a unit or the last cycle is absent from ``assignments``. The log
-    uses the builder's unit, cycle, period and group columns. An observation need not
-    repeat the arm; if it does, the two labels must agree.
+    uses the builder's unit, cycle, period and group columns; a per-window coin-flip
+    schedule may omit the period column. The log never has a step column. An observation need
+    not repeat the arm; if it does, the two labels must agree.
 
     ``complete_event_metrics`` names sparse feeds known to cover every retained step.
     For those metrics only, ``missing='zero'`` means an absent event row contributes
     zero. A recorded null is still an unknown measurement, as is an absent denominator.
+
+    ``draw_attempts``, ``assignment``, ``identification``, ``seed``, ``procedure`` and
+    ``columns`` record how a schedule from ``draw_switchback_schedule`` was drawn: the attempts
+    used, the declaration, the integer seed, the procedure name, and the log's unit, cycle,
+    period and group column names. A log the caller supplied leaves all six as ``None``.
     """
 
     assignments: IntoDataFrame = field(repr=False)
@@ -76,18 +101,16 @@ class SwitchbackObservationSchedule:
     cycles: int
     complete_event_metrics: tuple[str, ...] = ()
 
+    # Draw-time facts, set only by draw_switchback_schedule; declaration() never reads them.
+    draw_attempts: int | None = field(default=None, init=False, repr=False)
+    assignment: SwitchbackAssignment | None = field(default=None, init=False, repr=False)
+    identification: Randomized | None = field(default=None, init=False, repr=False)
+    seed: int | None = field(default=None, init=False, repr=False)
+    procedure: str | None = field(default=None, init=False, repr=False)
+    columns: tuple[str, str, str, str] | None = field(default=None, init=False, repr=False)
+
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.cycles, bool)
-            or not isinstance(self.cycles, Integral)
-            or self.cycles < 1
-        ):
-            refuse(
-                SWITCHBACK_OBSERVATION_DESIGN,
-                field="cycles",
-                reason="supply a positive integer",
-            )
-        object.__setattr__(self, "cycles", int(self.cycles))
+        object.__setattr__(self, "cycles", _positive_cycles(self.cycles))
         object.__setattr__(self, "units", _names(self.units, "units", required=True))
         object.__setattr__(
             self,
@@ -114,6 +137,73 @@ class SwitchbackObservationSchedule:
         )
 
 
+_SUPPLY_OR_DRAW = "supply it, or pass a drawn schedule"
+_DIFFERS_FROM_DRAW = "differs from the declaration the schedule was drawn under"
+
+
+def resolve_declaration(
+    schedule: SwitchbackObservationSchedule | None,
+    identification: Randomized | None,
+    assignment: SwitchbackAssignment | None,
+) -> tuple[Randomized, SwitchbackAssignment]:
+    """Return the declaration the responses are checked against.
+
+    A schedule from ``draw_switchback_schedule`` supplies an omitted identification or
+    assignment, and a passed one must equal the drawn one. Without a drawn value, both
+    must be passed.
+    """
+    drawn_identification = None if schedule is None else schedule.identification
+    drawn_assignment = None if schedule is None else schedule.assignment
+    if identification is None:
+        if drawn_identification is None:
+            refuse(SWITCHBACK_OBSERVATION_DESIGN, field="identification", reason=_SUPPLY_OR_DRAW)
+        identification = drawn_identification
+    elif drawn_identification is not None and identification != drawn_identification:
+        refuse(SWITCHBACK_OBSERVATION_DESIGN, field="identification", reason=_DIFFERS_FROM_DRAW)
+    if assignment is None:
+        if drawn_assignment is None:
+            refuse(SWITCHBACK_OBSERVATION_DESIGN, field="assignment", reason=_SUPPLY_OR_DRAW)
+        assignment = drawn_assignment
+    elif drawn_assignment is not None and assignment != drawn_assignment:
+        refuse(SWITCHBACK_OBSERVATION_DESIGN, field="assignment", reason=_DIFFERS_FROM_DRAW)
+    return identification, assignment
+
+
+def resolve_columns(
+    schedule: SwitchbackObservationSchedule | None,
+    assignment: SwitchbackAssignment,
+    *,
+    unit: str | None,
+    cycle: str | None,
+    period: str | None,
+    group: str | None,
+) -> tuple[str, str, str | None, str]:
+    """Return the unit, cycle, period and group columns, taking omitted ones from a drawn log.
+
+    A passed name always wins. A per-window coin flip keeps an omitted period omitted, since
+    each window is its own period. Without a drawn log, unit, cycle and group must be passed.
+    """
+    drawn: tuple[str | None, ...] = (None,) * 4
+    if schedule is not None and schedule.columns is not None:
+        drawn = schedule.columns
+
+    def name(value: str | None, default: str | None, role: str) -> str:
+        if value is not None:
+            return value
+        if default is None:
+            refuse(SWITCHBACK_OBSERVATION_DESIGN, field=role, reason=_SUPPLY_OR_DRAW)
+        return default
+
+    if period is None and assignment.sequence.scheme != "bernoulli_window":
+        period = drawn[2]
+    return (
+        name(unit, drawn[0], "unit"),
+        name(cycle, drawn[1], "cycle"),
+        period,
+        name(group, drawn[3], "group"),
+    )
+
+
 type _Period = tuple[str, int, int]
 type _Step = tuple[str, int, int, int]
 type _Reject = Callable[..., NoReturn]
@@ -121,12 +211,20 @@ type _Reject = Callable[..., NoReturn]
 
 @dataclass(frozen=True, slots=True)
 class MissingSwitchbackResponse:
-    """One metric's unmeasured scheduled steps, before any no-event zeros are filled."""
+    """One metric's unmeasured scheduled steps, before any no-event zeros are filled.
+
+    ``by_arm`` holds each unobserved arm with its own unmeasured step count and first key.
+    """
 
     metric: str
     missing_count: int
     first_missing_key: _Step
     arm: str
+    by_arm: tuple[tuple[str, int, _Step], ...]
+
+    @property
+    def arms(self) -> tuple[str, ...]:
+        return tuple(arm for arm, _, _ in self.by_arm)
 
     @property
     def code(self) -> Literal["source.frame.switchback.response_unobserved"]:
@@ -140,6 +238,13 @@ class MissingSwitchbackResponse:
             "first_missing_key": self.first_missing_key,
             "arm": self.arm,
         }
+
+    def pair_context(self, *, control: str, treatment: str) -> dict[str, object]:
+        """The failure of one pair, located at the unobserved arm it includes (control first)."""
+        located = {arm: (count, key) for arm, count, key in self.by_arm}
+        arm = control if control in located else treatment
+        count, key = located[arm]
+        return {**self.context(), "missing_count": count, "first_missing_key": key, "arm": arm}
 
     def refuse_planning(self) -> NoReturn:
         refuse(_RESPONSE_UNOBSERVED, **self.context())
@@ -304,6 +409,17 @@ def _observation_indices(
     return indices
 
 
+def _retained_rows(frame: nw.DataFrame[Any], step: str, retained: range) -> nw.DataFrame[Any]:
+    """Rows whose step lies in the retained window; carryover and burn-out steps are excluded."""
+    return frame.filter((nw.col(step) >= retained.start) & (nw.col(step) < retained.stop))
+
+
+def _note_arm(per_arm: dict[str, tuple[int, _Step]], arm: str, key: _Step, count: int) -> None:
+    """Add ``count`` unmeasured steps to ``arm``, keeping the arm's first one."""
+    seen, first = per_arm.get(arm, (0, key))
+    per_arm[arm] = (seen + count, min(first, key))
+
+
 def _missing_responses(
     frame: nw.DataFrame[Any],
     specs: Sequence[MetricSpec],
@@ -312,38 +428,33 @@ def _missing_responses(
     indices: dict[_Step, int],
     retained: range,
 ) -> dict[str, MissingSwitchbackResponse]:
-    n_retained = sum(key[3] >= retained.start for key in indices)
-    n_absent = len(arms) * (retained.stop - retained.start) - n_retained
-    first_absent = (
-        next(
-            (u, c, p, s)
-            for u, c, p in sorted(arms)
-            for s in retained
-            if (u, c, p, s) not in indices
-        )
-        if n_absent
-        else None
-    )
-    recorded = frame.filter(nw.col(axes.step) >= retained.start)
+    absent = {
+        (u, c, p): [s for s in retained if (u, c, p, s) not in indices] for u, c, p in sorted(arms)
+    }
+    recorded = _retained_rows(frame, axes.step, retained)
     missing: dict[str, MissingSwitchbackResponse] = {}
     for spec in specs:
+        per_arm: dict[str, tuple[int, _Step]] = {}
         # A ratio needs its measured denominator even when an absent numerator means zero.
-        absent_unknown = spec.missing != "zero" or spec.denominator is not None
-        count = n_absent if absent_unknown else 0
-        key = first_absent if absent_unknown else None
+        if spec.missing != "zero" or spec.denominator is not None:
+            for (u, c, p), steps in absent.items():
+                if steps:
+                    _note_arm(per_arm, arms[u, c, p], (u, c, p, steps[0]), len(steps))
         unknown = _is_missing(recorded, spec.y_column)
         if spec.denominator is not None:
             unknown |= _is_missing(recorded, spec.denominator)
-        nulls = recorded.filter(unknown).select(*axes.keys)
-        if not nulls.is_empty():
-            count += len(nulls)
-            u, c, p, s = min(nulls.iter_rows())
-            null_key = (u, c, p, s)
-            if key is None or null_key < key:
-                key = null_key
-        if key is not None:
+        for u, c, p, s in recorded.filter(unknown).select(*axes.keys).iter_rows():
+            _note_arm(per_arm, arms[u, c, p], (u, c, p, s), 1)
+        if per_arm:
+            key = min(first for _, first in per_arm.values())
             u, c, p, _ = key
-            missing[spec.name] = MissingSwitchbackResponse(spec.name, count, key, arms[u, c, p])
+            missing[spec.name] = MissingSwitchbackResponse(
+                spec.name,
+                sum(count for count, _ in per_arm.values()),
+                key,
+                arms[u, c, p],
+                tuple(sorted((arm, count, first) for arm, (count, first) in per_arm.items())),
+            )
     return missing
 
 
@@ -356,7 +467,7 @@ def _align(
     retained: range,
 ) -> nw.DataFrame[Any]:
     expected_rows = len(arms) * (retained.stop - retained.start)
-    observed = frame.filter(nw.col(axes.step) >= retained.start) if retained.start else frame
+    observed = _retained_rows(frame, axes.step, retained)
     if len(observed) == expected_rows:
         if axes.group in observed.columns:
             return observed
@@ -423,6 +534,34 @@ def _align(
     return aligned.with_columns(*zeros).drop(idx)
 
 
+def _validate_response_columns(
+    frame: nw.DataFrame[Any],
+    *,
+    roles: Sequence[tuple[str, str]],
+    specs: Sequence[MetricSpec],
+    identities: Collection[str],
+    reject_columns: _Reject,
+) -> None:
+    """Refuse missing role or response columns, and responses that read an identity column."""
+    # Pre-assignment forecasts are a separate input, never inferred from outcome rows.
+    outcomes = tuple(
+        spec.model_copy(update={"decision_method": None, "sensitivity_methods": ()})
+        if spec._methods
+        else spec
+        for spec in specs
+    )
+    _validate_columns(frame, roles=roles, metrics=outcomes, reject=reject_columns)
+    for spec in specs:
+        for col in (spec.y_column, spec.denominator):
+            if col in identities:
+                reject_columns(
+                    message="An observation identity column is not a measured response.",
+                    name=col,
+                    metric=spec.name,
+                    reason="metric_overlaps_column",
+                )
+
+
 def reconcile_switchback_observations(
     frame: nw.DataFrame[Any],
     *,
@@ -459,23 +598,9 @@ def reconcile_switchback_observations(
         )
         if group not in frame.columns:
             roles = tuple((role, name) for role, name in roles if role != "group")
-    # Pre-assignment forecasts are a separate input, never inferred from outcome rows.
-    outcomes = tuple(
-        spec.model_copy(update={"decision_method": None, "sensitivity_methods": ()})
-        if spec._methods
-        else spec
-        for spec in specs
+    _validate_response_columns(
+        frame, roles=roles, specs=specs, identities=identities, reject_columns=reject_columns
     )
-    _validate_columns(frame, roles=roles, metrics=outcomes, reject=reject_columns)
-    for spec in specs:
-        for col in (spec.y_column, spec.denominator):
-            if col in identities:
-                reject_columns(
-                    message="An observation identity column is not a measured response.",
-                    name=col,
-                    metric=spec.name,
-                    reason="metric_overlaps_column",
-                )
     if arms is None:
         return frame, {}
     window = assignment.window
@@ -483,6 +608,8 @@ def reconcile_switchback_observations(
         window.washout_steps + window.carryover_order,
         window.washout_steps + window.observation_steps,
     )
-    indices = _observation_indices(frame, axes, arms, retained.stop, reject_domain, reject_schedule)
+    indices = _observation_indices(
+        frame, axes, arms, window.steps_per_period, reject_domain, reject_schedule
+    )
     missing = _missing_responses(frame, specs, axes, arms, indices, retained)
     return _align(frame, specs, axes, arms, indices, retained), missing

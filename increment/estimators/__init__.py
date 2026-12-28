@@ -121,11 +121,13 @@ _EXPORTS = {
     "WireFormatError": ("increment.errors", "WireFormatError"),
     "Assignment": ("increment.semantics.assignment", "Assignment"),
     "ParallelAssignment": ("increment.semantics.assignment", "ParallelAssignment"),
+    "BernoulliWindowOrder": ("increment.semantics.assignment", "BernoulliWindowOrder"),
     "FixedCountOrder": ("increment.semantics.assignment", "FixedCountOrder"),
     "IndependentBernoulliOrder": ("increment.semantics.assignment", "IndependentBernoulliOrder"),
     "SharedScheduleOrder": ("increment.semantics.assignment", "SharedScheduleOrder"),
     "SwitchbackWindow": ("increment.semantics.assignment", "SwitchbackWindow"),
     "SwitchbackAssignment": ("increment.semantics.assignment", "SwitchbackAssignment"),
+    "SwitchbackCalendar": ("increment.semantics.assignment", "SwitchbackCalendar"),
     "ParallelStudyEnvelope": ("increment._study", "ParallelStudyEnvelope"),
     "SwitchbackStudyEnvelope": ("increment._study", "SwitchbackStudyEnvelope"),
     "StudyEnvelope": ("increment._study", "StudyEnvelope"),
@@ -303,6 +305,9 @@ if TYPE_CHECKING:
         Assignment as Assignment,
     )
     from increment.semantics.assignment import (
+        BernoulliWindowOrder as BernoulliWindowOrder,
+    )
+    from increment.semantics.assignment import (
         FixedCountOrder as FixedCountOrder,
     )
     from increment.semantics.assignment import (
@@ -316,6 +321,9 @@ if TYPE_CHECKING:
     )
     from increment.semantics.assignment import (
         SwitchbackAssignment as SwitchbackAssignment,
+    )
+    from increment.semantics.assignment import (
+        SwitchbackCalendar as SwitchbackCalendar,
     )
     from increment.semantics.assignment import (
         SwitchbackWindow as SwitchbackWindow,
@@ -473,11 +481,13 @@ __all__ = [
     "WireFormatError",
     "Assignment",
     "ParallelAssignment",
+    "BernoulliWindowOrder",
     "FixedCountOrder",
     "IndependentBernoulliOrder",
     "SharedScheduleOrder",
     "SwitchbackWindow",
     "SwitchbackAssignment",
+    "SwitchbackCalendar",
     "ParallelStudyEnvelope",
     "SwitchbackStudyEnvelope",
     "StudyEnvelope",

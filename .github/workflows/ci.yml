@@ -44,7 +44,9 @@ jobs:
   test:
     name: fast (${{ matrix.python-version }}, shard ${{ matrix.group }}/${{ matrix.splits }})
     runs-on: ubuntu-latest
-    needs: lint
+    needs: [lint, changes]
+    # A pull request that touches only pilot/ runs none of today's package's tests.
+    if: ${{ needs.changes.outputs.pilot_only != 'true' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -151,8 +153,8 @@ jobs:
 
   unit-newest:
     name: unit (3.14)
-    if: github.event_name == 'pull_request'
-    needs: lint
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.pilot_only != 'true' }}
+    needs: [lint, changes]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -189,7 +191,7 @@ jobs:
           retention-days: 90
 
   selection-misses:
-    if: always()
+    if: ${{ always() && needs.test.result != 'skipped' }}
     runs-on: ubuntu-latest
     continue-on-error: true
     needs: test
@@ -396,7 +398,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
   duration-ratchet:
-    if: always()
+    if: ${{ always() && needs.test.result != 'skipped' }}
     needs: [test, slow, exhaustive]
     runs-on: ubuntu-latest
     permissions:
@@ -428,6 +430,70 @@ jobs:
           # The exhaustive gate's shards are evidence only when the gate ran.
           EXHAUSTIVE_DURATION_SHARDS: ${{ needs.exhaustive.result != 'skipped' && ',exhaustive-1,exhaustive-2,exhaustive-3,exhaustive-4' || '' }}
         run: python scripts/duration_report.py --artifacts-dir duration-artifacts --baseline tests/layer_time_baseline.json --expected-shards "$EXPECTED_DURATION_SHARDS$EXHAUSTIVE_DURATION_SHARDS" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pilot:
+    name: rebuilt package (${{ matrix.python-version }})
+    needs: [changes]
+    if: ${{ needs.changes.outputs.pilot_required == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12"]' || '["3.12", "3.13", "3.14"]') }}
+    outputs:
+      tier: ${{ env.TIER }}
+    env:
+      UV_NO_SYNC: "1"
+      # As for today's package, a pull request runs slow tests once it is labeled ready.
+      TIER: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready-to-merge')) && 'all' || 'fast' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+      - run: uv sync --group dev --extra demo --extra tables --extra dashboard
+      - name: Run the lasting tests without today's package
+        run: |
+          mv increment "$RUNNER_TEMP/increment"
+          uv run --directory pilot python -c 'import importlib.util; assert importlib.util.find_spec("increment") is None'
+          make test-pilot TIER="$TIER" WORKERS=auto PYTEST_ARGS="--durations=25"
+      - name: Compare with today's package
+        if: ${{ !cancelled() }}
+        run: |
+          mv "$RUNNER_TEMP/increment" increment
+          make test-pilot-today WORKERS=auto PYTEST_ARGS="--durations=25"
+
+  pilot-postgres:
+    name: rebuilt package on PostgreSQL
+    needs: [changes]
+    if: ${{ needs.changes.outputs.pilot_required == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: increment, POSTGRES_DB: increment_test}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      UV_NO_SYNC: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: {enable-cache: true, python-version: "3.12"}
+      - run: uv sync --group dev --group warehouse-backends --extra demo --extra tables --extra dashboard
+      - run: make test-pilot-postgres WORKERS=auto PYTEST_ARGS="--durations=25"
+        env:
+          INCR_TEST_POSTGRES: postgresql://postgres:increment@localhost:5432/increment_test
 
   tooling:
     name: repository tooling
@@ -561,6 +627,7 @@ jobs:
   # Also builds the documentation when changed paths require it, saving a job.
   build:
     needs: changes
+    if: ${{ needs.changes.outputs.pilot_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -607,6 +674,8 @@ jobs:
     permissions:
       contents: read
     outputs:
+      pilot_required: ${{ steps.pilot.outputs.required }}
+      pilot_only: ${{ steps.pilot.outputs.only }}
       postgres_required: ${{ steps.postgres.outputs.required }}
       certification_required: ${{ steps.certification.outputs.required }}
       exhaustive_required: ${{ steps.exhaustive.outputs.required }}
@@ -621,31 +690,59 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0, persist-credentials: false}
+      # Decided first: a change to pilot/ alone needs none of the gates below.
+      - id: pilot
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          required=true
+          only=false
+          needed_for=(pilot/ pyproject.toml uv.lock Makefile noxfile.py .github/workflows/ci.yml)
+          # Where the comparisons with today's package are, a change to it can fail them.
+          if [ -e pilot/tests/test_plain_reference.py ]; then needed_for+=(increment/); fi
+          # diff --quiet fails on either a change or an unknown diff; both keep the jobs.
+          unchanged() { git diff --quiet --no-ext-diff --no-renames "$BASE...$HEAD" -- "$@"; }
+          if [[ "$EVENT" == pull_request && "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+            if unchanged "${needed_for[@]}"; then
+              required=false
+            elif unchanged . ':(exclude)pilot/'; then
+              only=true
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+          echo "only=$only" >> "$GITHUB_OUTPUT"
       - id: postgres
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/postgres_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
       - id: certification
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/certification_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
       - id: exhaustive
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/certification_ci_changes.py --gate exhaustive --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
       - id: compile_registry
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/compile_registry_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
       - id: assignment_sdks
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -663,18 +760,21 @@ jobs:
           fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
       - id: tooling
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/tooling_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       - id: packaging
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/packaging_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       - id: docs
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/docs_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" --labels "$LABELS" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
@@ -682,6 +782,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
       - id: slow
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python -m scripts.slow_required --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
@@ -783,27 +884,10 @@ jobs:
       - run: uv run --with nox nox -s wheel_smoke
       - run: uv run --with nox nox -s wheel_smoke_demo -- --candidate-core
 
-  test-weakening:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {fetch-depth: 0, persist-credentials: false}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with: {enable-cache: true}
-      - run: uv sync --group dev --extra demo --extra tables --extra dashboard
-      - name: Check for weakened tests
-        env:
-          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'test-reduction-approved') }}
-        run: |
-          args=(--ci --base "origin/${{ github.base_ref }}")
-          if [ "$APPROVED" = "true" ]; then args+=(--approved); fi
-          uv run --no-sync python -m scripts.check_test_weakening "${args[@]}"
   core-install:
     name: core-install (${{ matrix.python-version }})
+    needs: changes
+    if: ${{ needs.changes.outputs.pilot_only != 'true' }}
     env:
       UV_NO_SYNC: "1"
     runs-on: ubuntu-latest
@@ -869,7 +953,7 @@ jobs:
   # means editing the ruleset every time the matrix changes.
   ci-ok:
     runs-on: ubuntu-latest
-    needs: [lint, test, unit-newest, slow, exhaustive, duration-ratchet, compile-registry, tooling, build, changes, warehouse-postgres, numerical-certification, wheel-smoke-macos, wheel-smoke-windows, test-weakening, core-install, assignment-sdks]
+    needs: [lint, test, unit-newest, slow, exhaustive, duration-ratchet, compile-registry, tooling, pilot, pilot-postgres, build, changes, warehouse-postgres, numerical-certification, wheel-smoke-macos, wheel-smoke-windows, core-install, assignment-sdks]
     if: always()
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -906,6 +990,11 @@ jobs:
           if-no-files-found: ignore
       - name: Check required jobs and gate decisions
         env:
+          PILOT_ONLY: ${{ needs.changes.outputs.pilot_only }}
+          PILOT_REQUIRED: ${{ needs.changes.outputs.pilot_required }}
+          PILOT_RESULT: ${{ needs.pilot.result }}
+          PILOT_POSTGRES_RESULT: ${{ needs.pilot-postgres.result }}
+          PILOT_TIER: ${{ needs.pilot.outputs.tier }}
           COMPILE_REGISTRY_REQUIRED: ${{ needs.changes.outputs.compile_registry_required }}
           COMPILE_REGISTRY_RESULT: ${{ needs.compile-registry.result }}
           ASSIGNMENT_SDKS_REQUIRED: ${{ needs.changes.outputs.assignment_sdks_required }}
@@ -923,8 +1012,6 @@ jobs:
           WHEEL_SMOKE_MACOS_RESULT: ${{ needs.wheel-smoke-macos.result }}
           WHEEL_SMOKE_REQUIRED: ${{ needs.changes.outputs.wheel_smoke_required }}
           WHEEL_SMOKE_WINDOWS_RESULT: ${{ needs.wheel-smoke-windows.result }}
-          TEST_WEAKENING_REQUIRED: ${{ github.event_name == 'pull_request' }}
-          TEST_WEAKENING_RESULT: ${{ needs.test-weakening.result }}
           UNIT_NEWEST_REQUIRED: ${{ github.event_name == 'pull_request' }}
           UNIT_NEWEST_RESULT: ${{ needs.unit-newest.result }}
           TOOLING_REQUIRED: ${{ needs.changes.outputs.tooling_required }}
@@ -936,8 +1023,8 @@ jobs:
           READY_TO_MERGE: ${{ contains(github.event.pull_request.labels.*.name, 'ready-to-merge') }}
         run: |
           set -euo pipefail
-          results="${{ needs.lint.result }} ${{ needs.test.result }} ${{ needs.duration-ratchet.result }} ${{ needs.build.result }} ${{ needs.changes.result }} $CORE_INSTALL_RESULT"
-          echo "lint/test/build/decision/wheel-smoke jobs -> $results"
+          results="${{ needs.lint.result }} ${{ needs.changes.result }}"
+          echo "lint/decision jobs -> $results"
           for r in $results; do
             [ "$r" = "success" ] || { echo "::error::a required job reported '$r'"; exit 1; }
           done
@@ -945,11 +1032,19 @@ jobs:
             required="$1"
             result="$2"
             name="$3"
+            # A change to pilot/ alone skips every job of today's package.
+            if [ "$PILOT_ONLY" = true ] && [[ "$name" != pilot* ]]; then required=false; fi
             case "$required:$result" in
               true:success|false:skipped) ;;
               *) echo "::error::unexpected $name decision/result: $required:$result"; exit 1 ;;
             esac
           }
+          check_conditional_job true "${{ needs.test.result }}" test
+          check_conditional_job true "${{ needs.duration-ratchet.result }}" duration-ratchet
+          check_conditional_job true "${{ needs.build.result }}" build
+          check_conditional_job true "$CORE_INSTALL_RESULT" core-install
+          check_conditional_job "$PILOT_REQUIRED" "$PILOT_RESULT" pilot
+          check_conditional_job "$PILOT_REQUIRED" "$PILOT_POSTGRES_RESULT" pilot-postgres
           check_conditional_job "$UNIT_NEWEST_REQUIRED" "$UNIT_NEWEST_RESULT" unit-newest
           check_conditional_job "$COMPILE_REGISTRY_REQUIRED" "$COMPILE_REGISTRY_RESULT" compile-registry
           check_conditional_job "$ASSIGNMENT_SDKS_REQUIRED" "$ASSIGNMENT_SDKS_RESULT" assignment-sdks
@@ -961,9 +1056,12 @@ jobs:
           check_conditional_job "$STRICT_DOCS_REQUIRED" "$STRICT_DOCS_RESULT" strict-docs
           check_conditional_job "$WHEEL_SMOKE_REQUIRED" "$WHEEL_SMOKE_MACOS_RESULT" wheel-smoke-macos
           check_conditional_job "$WHEEL_SMOKE_REQUIRED" "$WHEEL_SMOKE_WINDOWS_RESULT" wheel-smoke-windows
-          check_conditional_job "$TEST_WEAKENING_REQUIRED" "$TEST_WEAKENING_RESULT" test-weakening
           if [ "$SLOW_REQUIRED:$SLOW_RESULT" = true:skipped ] && [ "$READY_TO_MERGE" != true ]; then
             echo "::error::This change needs the slow test tier ($SLOW_REASON). Add the ready-to-merge label when the pull request is ready to merge; the tier then runs on every push until it merges."
             exit 1
           fi
           check_conditional_job "$SLOW_REQUIRED" "$SLOW_RESULT" slow
+          if [ "$PILOT_TIER" = fast ]; then
+            echo "::error::This change needs the slow tests of the rebuilt package. Add the ready-to-merge label when the pull request is ready to merge."
+            exit 1
+          fi

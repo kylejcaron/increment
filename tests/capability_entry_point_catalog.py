@@ -67,12 +67,21 @@ class InteractionBinding:
     ingress: str
 
 
+WINDOW_LAW = "window_law"
+
+
 @dataclass(frozen=True)
 class SwitchbackBinding:
-    """One recorded warehouse switchback method interaction on a switchback route."""
+    """One recorded switchback method interaction: warehouse, or a law such as ``WINDOW_LAW``.
+
+    ``record`` names which table holds the verdict: the contrast interactions or the percent-lift
+    interactions.
+    """
 
     name: str
     ingress: str
+    law: str | None = None
+    record: Literal["interactions", "percent_lift"] = "interactions"
 
 
 @dataclass(frozen=True)
@@ -221,10 +230,20 @@ def resolve_binding(binding: Binding) -> CellDisplay:
 
 def _switchback_peer(binding: SwitchbackBinding) -> MatrixBinding | SwitchbackVerdict:
     """The recorded verdict, or the matrix leg that records the dataframe peer."""
-    from tests.parity_harness.matrix import WAREHOUSE_SWITCHBACK_INTERACTIONS
+    from tests.parity_harness.matrix import (
+        SWITCHBACK_PERCENT_LIFT,
+        WAREHOUSE_SWITCHBACK_INTERACTIONS,
+        WINDOW_LAW_SWITCHBACK_INTERACTIONS,
+    )
 
+    if binding.record == "percent_lift":
+        records = SWITCHBACK_PERCENT_LIFT
+    elif binding.law == WINDOW_LAW:
+        records = WINDOW_LAW_SWITCHBACK_INTERACTIONS
+    else:
+        records = WAREHOUSE_SWITCHBACK_INTERACTIONS
     try:
-        interaction = WAREHOUSE_SWITCHBACK_INTERACTIONS[binding.name]
+        interaction = records[binding.name]
     except KeyError as exc:
         raise KeyError(f"unknown switchback interaction {binding.name!r}") from exc
     if binding.ingress == D:
@@ -1805,6 +1824,7 @@ _AUXILIARY_ROWS: tuple[EntryRow, ...] = (
                 _consumer("callable_experiment_health", "health_unit_summary"),
                 _consumer("callable_experiment_health", "health_unit_panel"),
                 _consumer("callable_experiment_health", "health_switchback"),
+                _consumer("callable_experiment_health", "health_switchback_window_law"),
                 _consumer("callable_experiment_health", "health_moments"),
             ),
         },
@@ -1960,6 +1980,45 @@ def _cuped_interaction_rows() -> tuple[EntryRow, ...]:
     )
 
 
+def _multi_arm_schedule_capability_row() -> EntryRow:
+    return _row(
+        "multi-arm-schedule-capabilities",
+        "Multi-arm schedule capabilities",
+        {ingress: (_unmeasured(),) for ingress in INGRESSES},
+        family=(
+            _consumer(
+                "multi-arm-schedule-capabilities",
+                "schedule-draw-pair-support",
+                "Multi-arm schedule draw with pair support",
+            ),
+            _consumer(
+                "multi-arm-schedule-capabilities",
+                "schedule-refusal-probability",
+                "Schedule refusal probability",
+            ),
+        ),
+    )
+
+
+def _switchback_profile_plan_row() -> EntryRow:
+    return _row(
+        "switchback-profile-plan",
+        "Several-arm switchback sizing",
+        {ingress: (_unmeasured(),) for ingress in INGRESSES}
+        | {
+            SB: (_consumer("switchback-profile-plan", "several-arms-dataframe"),),
+            D: (_consumer("switchback-profile-plan", "warehouse-planning"),),
+        },
+        family=(
+            _consumer(
+                "switchback-profile-plan",
+                "moment-t-two-arm",
+                "Moment-t switchback baseline stays two-arm",
+            ),
+        ),
+    )
+
+
 def _switchback_warehouse_row() -> EntryRow:
     from tests.parity_harness.matrix import WAREHOUSE_SWITCHBACK_INTERACTIONS
 
@@ -1985,10 +2044,67 @@ def _switchback_warehouse_row() -> EntryRow:
     )
 
 
+def _switchback_window_row() -> EntryRow:
+    from tests.parity_harness.matrix import WINDOW_LAW_SWITCHBACK_INTERACTIONS
+
+    def clauses(ingress: str) -> tuple[CellClause, ...]:
+        return tuple(
+            CellClause(interaction.label, SwitchbackBinding(name, ingress, law=WINDOW_LAW))
+            for name, interaction in WINDOW_LAW_SWITCHBACK_INTERACTIONS.items()
+        )
+
+    parallel = _unmeasured("a per-window switchback needs a window schedule")
+    return _row(
+        "switchback-window-interactions",
+        "Per-window coin-flip switchback by method",
+        {
+            S: (parallel,),
+            P: (parallel,),
+            SB: clauses(SB),
+            D: clauses(D),
+            A: (parallel,),
+            M: (parallel,),
+        },
+        notes={D: "window schedule declared in warehouse definitions"},
+    )
+
+
+def _switchback_percent_lift_row() -> EntryRow:
+    from tests.parity_harness.matrix import SWITCHBACK_PERCENT_LIFT
+
+    def clauses(ingress: str) -> tuple[CellClause, ...]:
+        return tuple(
+            CellClause(
+                interaction.label,
+                SwitchbackBinding(name, ingress, record="percent_lift"),
+            )
+            for name, interaction in SWITCHBACK_PERCENT_LIFT.items()
+        )
+
+    parallel = _unmeasured("a percent of control needs a switchback schedule")
+    return _row(
+        "switchback-percent-lift",
+        "Percent of the control level on a switchback contrast, by method",
+        {
+            S: (parallel,),
+            P: (parallel,),
+            SB: clauses(SB),
+            D: clauses(D),
+            A: (parallel,),
+            M: (parallel,),
+        },
+        notes={D: "switchback design declared in warehouse definitions"},
+    )
+
+
 ENTRY_ROWS: tuple[EntryRow, ...] = (
     _INGRESS_ROWS
-    + (_switchback_warehouse_row(),)
     + (
+        _multi_arm_schedule_capability_row(),
+        _switchback_profile_plan_row(),
+        _switchback_warehouse_row(),
+        _switchback_window_row(),
+        _switchback_percent_lift_row(),
         EntryRow(
             "custom-comparisons",
             "Custom unit comparisons",

@@ -10,6 +10,7 @@ append: Value appended to a sequential checkpoint.
 ard: Target value used by conditional-effect analysis.
 arm: Label identifying an assignment arm.
 arm_order: Ordered assignment arms associated with a fitted adjustment.
+arms: Named arms with each one's results so far.
 audience: Amount of detail to include when rendering result qualifications.
 as_of: Look or time at which to evaluate results.
 archives: Original saved assignment configurations and their validity periods.
@@ -45,7 +46,9 @@ covered_from: Earliest timestamp covered by these records.
 covariate: Pre-exposure covariate column or covariate definition.
 covariate_missing: Policy for missing covariate values.
 credible_level: Posterior probability level for allocation bands.
+complete_event_metrics: Metrics whose event feed records every event, so a step without events counts as zero.
 cycle: Column identifying switchback cycles.
+cycles: Number of cycles in the planned switchback horizon.
 cycles_per_unit: Number of independent schedule draws per unit; one for shared schedules.
 date: Column containing observation dates.
 day_domain: Ordered observation days requested for a temporal view.
@@ -101,6 +104,8 @@ level: Confidence or credible level as a numeric probability in (0, 1).
 lower: Lower bound of a confidence or credible interval.
 manifest: Artifact manifest describing source contents.
 max_workers: Maximum parallel workers to use.
+maximize: Metric to make as large as possible.
+minimize: Metric to make as small as possible.
 model: Model specification for sequential inference.
 n: Sample size or number of units.
 n_folds: Number of folds for honest validation.
@@ -112,7 +117,7 @@ on_unassigned: Policy for rows without a recognized arm.
 operation: Operation to perform on the supplied data.
 path: File or resource path.
 payload: Serialized data or request payload.
-period: Column identifying switchback periods.
+period: Column identifying switchback periods; omitted for a per-window coin-flip schedule.
 plan: Declared analysis and decision policy.
 planned_looks: Number or schedule of planned analysis looks.
 pooling: How factor-adjusted observations are pooled.
@@ -131,6 +136,7 @@ ref: Artifact reference.
 reference: Reference policy or reference values.
 refresh_of: Generation that a refreshed artifact replaces.
 registration: Sequential model and data contract registered before outcomes are read.
+require: Metric and bar an arm must meet to be preferred.
 relative_lift: Relative effect used for sample-size planning.
 request: Portable request describing desired evidence.
 reason: Explanation for a refusal or unavailable result.
@@ -141,7 +147,7 @@ row: Single relation row.
 provider: Source supplying typed statistical evidence.
 rows: Collection of rows.
 schema: Field schema describing serialized data.
-seed: Random seed for deterministic resampling.
+seed: Random seed for deterministic resampling or schedule draws.
 sensitivity_methods: Alternative analysis methods used for sensitivity checks.
 site_volume_coverage: Coverage declaration for site-volume evidence.
 skip_file_prefixes: File prefixes ignored when locating warning sources.
@@ -155,7 +161,7 @@ source_mapping: Mapping from source columns to analysis fields.
 source_snapshot_evidence: Source cutoff and completeness evidence.
 spec: Specification describing behavior or input shape.
 stacklevel: Warning call-site stack depth.
-step: Column identifying steps within a switchback period.
+step: Column identifying steps within a switchback period; omitted for a per-window coin-flip schedule with one step per window, and not allowed with a declared calendar.
 store: Policy for materializing warehouse reductions.
 study_id: Stable identifier for the study.
 summary: Per-arm summary statistics.
@@ -167,11 +173,13 @@ tau_prior_scale: Prior scale for segment-level heterogeneity.
 threshold_risk_ratio: Confounding risk ratio the sensitivity bound is evaluated against.
 through_day: Last observation day included in a temporal view.
 time_basis: Calendar or cohort basis for a temporal view.
+timestamp: Column holding each event's time, for a switchback with a declared calendar.
 trace: Logged policy decisions and outcomes.
 transformations: Declared transformations applied to the source.
 treatments: Treatment arms to compare against the control.
 triggered: Whether the sequential analysis has triggered.
 unit: Column identifying experimental units.
+units: Roster of units a switchback schedule covers, or the number of units a switchback pilot plan holds fixed.
 unit_id: Stable identifier for the assignment unit.
 unit_counts: Counts of units by arm.
 units_per_week: Weekly unit volume used for planning.

@@ -297,6 +297,7 @@ class WireCompiledDecisionPlan(_WireBase):
     q: float = Field(gt=0, lt=1, allow_inf_nan=False)
     q_explicit: bool = False
     path: Literal["warehouse", "frame", "frame/contrast"]
+    arm_count: int = Field(default=1, ge=1, exclude_if=lambda value: value == 1)
     inference: WireInference
     compliance: SequentialCompliancePolicy | None = None
     procedures: Mapping[str, WireProcedure]
@@ -367,9 +368,9 @@ class WireCompiledDecisionPlan(_WireBase):
                 _raise("wire.compiled_plan.compliance_mismatch", str(exc))
         primary_count = sum(procedure.role == "primary" for procedure in self.procedures.values())
         if primary_count:
-            from increment.compatibility import _conservative_divide
+            from increment.compatibility import _primary_arm_level
 
-            primary_expected = _conservative_divide(self.alpha, primary_count)
+            primary_expected = _primary_arm_level(self.alpha, primary_count, self.arm_count)
         else:
             primary_expected = None
         for procedure in self.procedures.values():
@@ -653,6 +654,7 @@ def compiled_plan_to_dto(plan: CompiledDecisionPlan) -> WireCompiledDecisionPlan
         q=plan.q,
         q_explicit=plan.q_explicit,
         path=plan.path,
+        arm_count=plan.arm_count,
         inference=_inference_to_wire(plan.inference),
         compliance=plan.compliance,
         procedures={
@@ -690,6 +692,7 @@ def compiled_plan_from_dto(dto: WireCompiledDecisionPlan) -> CompiledDecisionPla
             q=dto.q,
             q_explicit=dto.q_explicit,
             path=dto.path,
+            arm_count=dto.arm_count,
             inference=_inference_from_wire(dto.inference),
             compliance=dto.compliance,
             procedures=procedures,

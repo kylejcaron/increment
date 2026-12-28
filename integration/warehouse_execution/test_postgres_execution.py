@@ -2044,3 +2044,477 @@ def test_switchback_definitions_match_the_dataframe_oracle(postgres_con, tmp_pat
         warehouse_status.code == frame_status.code == "source.frame.switchback.response_unobserved"
     )
     assert warehouse_status.context == frame_status.context
+
+
+def test_switchback_calendar_matches_the_dataframe_oracle(postgres_con, tmp_path, monkeypatch):
+    """A calendar switchback on live PostgreSQL places TIMESTAMPTZ events into 24-hour steps
+    anchored at 2026-03-07T08:00Z (local midnight in America/Los_Angeles) while the session
+    runs in that zone. The 2026-03-08 clock change does not move step boundaries, the horizon
+    is half-open, and the placement agrees with from_switchback_frame on the same events."""
+    import warnings
+
+    import polars as pl
+    import yaml
+
+    from increment import (
+        AnalysisPlan,
+        MetricSpec,
+        SwitchbackObservationSchedule,
+        from_definitions,
+        from_switchback_frame,
+        run,
+    )
+    from increment._frame_switchback_calendar import EventHorizon
+    from increment.errors import IncrementWarning
+    from increment.query.switchback_source import SwitchbackWarehouseSource
+    from increment.semantics.assignment import (
+        IndependentBernoulliOrder,
+        SwitchbackAssignment,
+        SwitchbackCalendar,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+
+    day = dt.timedelta(days=1)
+    start = dt.datetime(2026, 3, 7, 8, tzinfo=dt.UTC)
+    end = start + 4 * day
+    stores = ("s1", "s2")
+    assignment_rows = [
+        (
+            store,
+            cycle,
+            period,
+            "treatment" if (store_index + 2 * cycle + period) % 2 == 0 else "control",
+        )
+        for store_index, store in enumerate(stores)
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    events = [
+        (store, start + step * day + dt.timedelta(hours=3), 1 + store_index + step)
+        for store_index, store in enumerate(stores)
+        for step in range(4)
+    ]
+    # One event before the horizon, one exactly at its start, one exactly at its end (excluded),
+    # and one in the final second of the horizon.
+    events += [
+        ("s1", start - dt.timedelta(seconds=1), 100),
+        ("s1", start, 5),
+        ("s2", end, 50),
+        ("s2", end - dt.timedelta(seconds=1), 7),
+    ]
+    # The clocks go forward on 2026-03-08 (02:00 PST to 03:00 PDT). 2026-03-09T07:30Z is 00:30
+    # PDT, 47.5 hours after the start in UTC; on local wall-clock time it is 48.5 hours after
+    # local midnight, so a placement that reads local wall-clock time puts it in step 2.
+    events.append(("s1", dt.datetime(2026, 3, 9, 7, 30, tzinfo=dt.UTC), 1000))
+    schema = f"switchback_calendar_{uuid4().hex}"
+    statements = (
+        f'CREATE SCHEMA "{schema}"',
+        f'CREATE TABLE "{schema}".roster (store_id TEXT)',
+        f'INSERT INTO "{schema}".roster VALUES ' + ", ".join(f"('{s}')" for s in stores),
+        f'CREATE TABLE "{schema}".assignments '
+        "(store_id TEXT, cycle INTEGER, period INTEGER, arm TEXT)",
+        f'INSERT INTO "{schema}".assignments VALUES '
+        + ", ".join(f"('{s}', {c}, {p}, '{a}')" for s, c, p, a in assignment_rows),
+        f'CREATE TABLE "{schema}".events (store_id TEXT, event_at TIMESTAMPTZ, purchase BIGINT)',
+        f'INSERT INTO "{schema}".events VALUES '
+        + ", ".join(f"('{s}', TIMESTAMPTZ '{at.isoformat()}', {v})" for s, at, v in events),
+    )
+    definitions = {
+        "dialect": "postgres",
+        "fact_sources": [
+            {
+                "name": "orders",
+                "sql": f'SELECT * FROM "{schema}".events',
+                "timestamp_column": "event_at",
+                "entities": ["store_id"],
+                "facts": [
+                    {"name": "exposure", "column": None},
+                    {"name": "purchase", "column": "purchase"},
+                ],
+            }
+        ],
+        "exposures": [{"name": "assignment", "fact": "exposure"}],
+        "metrics": [
+            {
+                "type": "mean",
+                "name": "purchase",
+                "entity": "store_id",
+                "fact": "purchase",
+                "aggregation": "sum",
+            }
+        ],
+        "experiments": [
+            {
+                "name": "calendar-test",
+                "exposure": "assignment",
+                "unit": "store_id",
+                "start": "2026-03-07",
+                "end": "2026-03-11",
+                "control_group": "control",
+                "allocation": {"control": 0.5, "treatment": 0.5},
+                "plan": {"primary": ["purchase"]},
+                "design": {
+                    "mechanism": "switchback",
+                    "assignment": {
+                        "sequence": {
+                            "scheme": "independent_bernoulli_order",
+                            "probability_ct": 0.5,
+                        },
+                        "window": {"washout_steps": 0, "observation_steps": 1},
+                        "calendar": {"start": "2026-03-07T08:00:00Z", "step": "PT24H"},
+                    },
+                    "cycles": 2,
+                    "roster": f"{schema}.roster",
+                    "schedule": f"{schema}.assignments",
+                    "observations": f"{schema}.events",
+                    "columns": {
+                        "unit": "store_id",
+                        "cycle": "cycle",
+                        "period": "period",
+                        "group": "arm",
+                        "timestamp": "event_at",
+                    },
+                },
+            }
+        ],
+    }
+    path = tmp_path / "calendar.yaml"
+    path.write_text(yaml.safe_dump(definitions))
+    frame_data = pl.DataFrame(
+        {
+            "store": [store for store, _, _ in events],
+            "at": pl.Series("at", [at for _, at, _ in events], dtype=pl.Datetime("us", "UTC")),
+            "purchase": [value for _, _, value in events],
+        }
+    )
+    schedule_data = pl.DataFrame(
+        {
+            "store": [row[0] for row in assignment_rows],
+            "cycle": [row[1] for row in assignment_rows],
+            "period": [row[2] for row in assignment_rows],
+            "arm": [row[3] for row in assignment_rows],
+        }
+    )
+    frame = from_switchback_frame(
+        frame_data,
+        schedule=SwitchbackObservationSchedule(assignments=schedule_data, units=stores, cycles=2),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        group="arm",
+        timestamp="at",
+        metrics=(MetricSpec(name="purchase"),),
+        plan=AnalysisPlan(primary=("purchase",)),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=SwitchbackAssignment(
+            sequence=IndependentBernoulliOrder(probability_ct=0.5),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+            periods_per_cycle=2,
+            calendar=SwitchbackCalendar(start=start, step=day),
+        ),
+    )
+    horizons = []
+    original_horizon = SwitchbackWarehouseSource._check_horizon
+
+    def record_horizon(self, pinned):
+        horizon = original_horizon(self, pinned)
+        horizons.append(horizon)
+        return horizon
+
+    monkeypatch.setattr(SwitchbackWarehouseSource, "_check_horizon", record_horizon)
+    try:
+        for statement in statements:
+            with postgres_con.raw_sql(statement):
+                pass
+        postgres_con.raw_sql("SET TIME ZONE 'America/Los_Angeles'")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            warehouse = from_definitions(path, postgres_con, experiment_name="calendar-test")
+        try:
+            warehouse_cells = {cell.identity.key.metric: cell for cell in run(*warehouse).cells}
+        finally:
+            warehouse[1].close()
+        frame_cells = {cell.identity.key.metric: cell for cell in run(*frame).cells}
+    finally:
+        frame[1].close()
+        postgres_con.raw_sql("SET TIME ZONE 'UTC'")
+        with postgres_con.raw_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'):
+            pass
+    # Eleven events are inside the horizon: eight dense ones, the start, the final second, and
+    # the clock-change event. One is before it and one is at its end.
+    assert horizons[-1] == EventHorizon(before_start=1, inside=11, after_end=1)
+    actual, expected = warehouse_cells["purchase"].summary, frame_cells["purchase"].summary
+    assert actual is not None and expected is not None
+    for field in ("point", "lower", "upper"):
+        assert getattr(actual, field) == pytest.approx(getattr(expected, field))
+
+
+def _forecast_switchback_case(schema, *, nan_key=None, extra_order_event=None):
+    """Four stores over three cycles: one purchase count per store-day and one NUMERIC(12,2)
+    pre-assignment forecast per store-day. ``nan_key`` stores ``'NaN'::numeric`` as the
+    forecast of that (store, cycle, period) instead. ``extra_order_event`` adds one SQL row
+    (without parentheses) to the ``order_events`` view."""
+    import random
+    from decimal import Decimal
+
+    noise = random.Random(3)
+
+    stores = ("s1", "s2", "s3", "s4")
+    assignments, orders, forecasts, frame_rows, forecast_rows = [], [], [], [], []
+    for store_index, store in enumerate(stores):
+        for cycle in range(3):
+            for period in range(2):
+                arm = "treatment" if (store_index + cycle) % 2 == period else "control"
+                assignments.append(f"('{store}', {cycle}, {period}, '{arm}')")
+                day = dt.datetime(2026, 1, 1) + dt.timedelta(days=2 * cycle + period)
+                store_orders = _switchback_orders(store_index, cycle, period)
+                orders.extend(
+                    f"('{store}', TIMESTAMP '{day + dt.timedelta(hours=hour)}')"
+                    for hour, _ in store_orders
+                )
+                # Quarter-unit forecasts are exact at two decimal places. Seeded noise keeps the
+                # CUPED regressor from being collinear with the assignment, so the adjusted
+                # standard error is estimable.
+                base = Decimal(4 + 4 * store_index + 2 * cycle + period)
+                forecast = (base + noise.randrange(-3, 4)) / 4
+                assigned_at = day.date()
+                frame_rows.append(
+                    {
+                        "store_id": store,
+                        "cycle": cycle,
+                        "period": period,
+                        "step": 0,
+                        "arm": arm,
+                        "purchase": len(store_orders),
+                    }
+                )
+                forecast_rows.append(
+                    {
+                        "store_id": store,
+                        "cycle": cycle,
+                        "period": period,
+                        "forecast_at": dt.date(2025, 12, 31),
+                        "assigned_at": assigned_at,
+                        "forecast": forecast,
+                    }
+                )
+                literal = "'NaN'::numeric" if (store, cycle, period) == nan_key else str(forecast)
+                forecasts.append(
+                    f"('{store}', {cycle}, {period}, DATE '2025-12-31', DATE '{assigned_at}', "
+                    f"{literal})"
+                )
+    statements = (
+        f'CREATE SCHEMA "{schema}"',
+        f'CREATE TABLE "{schema}".roster (store_id TEXT)',
+        f'INSERT INTO "{schema}".roster VALUES ' + ", ".join(f"('{s}')" for s in stores),
+        f'CREATE TABLE "{schema}".assignments (store_id TEXT, cycle INTEGER, period INTEGER, '
+        "arm TEXT)",
+        f'INSERT INTO "{schema}".assignments VALUES ' + ", ".join(assignments),
+        f'CREATE TABLE "{schema}".raw_orders (store_id TEXT, event_at TIMESTAMP)',
+        f'INSERT INTO "{schema}".raw_orders VALUES ' + ", ".join(orders),
+        f'CREATE TABLE "{schema}".forecasts (store_id TEXT, cycle INTEGER, period INTEGER, '
+        "forecast_at DATE, assigned_at DATE, forecast NUMERIC(12, 2))",
+        f'INSERT INTO "{schema}".forecasts VALUES ' + ", ".join(forecasts),
+        # One row per order, keyed to its half-open day-long step.
+        f'CREATE VIEW "{schema}".order_events AS SELECT a.store_id, a.cycle, a.period, '
+        "0 AS step, a.arm, CAST(1 AS BIGINT) AS purchase "
+        f'FROM "{schema}".assignments a JOIN "{schema}".raw_orders o '
+        "ON o.store_id = a.store_id "
+        "AND o.event_at >= TIMESTAMP '2026-01-01' + (a.cycle * 2 + a.period) * INTERVAL '1 day' "
+        "AND o.event_at < TIMESTAMP '2026-01-01' + (a.cycle * 2 + a.period + 1) * INTERVAL '1 day'"
+        + (f" UNION ALL SELECT {extra_order_event}" if extra_order_event else ""),
+    )
+    cuped_primary = {
+        "metric": "purchase_adj",
+        "decision_method": {
+            "name": "cuped",
+            "variance_reduction": "cuped",
+            "covariates": [{"name": "forecast", "kind": "continuous", "missing": "refuse"}],
+        },
+    }
+    definitions = {
+        "dialect": "postgres",
+        "fact_sources": [
+            {
+                "name": "orders",
+                "sql": f'SELECT * FROM "{schema}".order_events',
+                "timestamp_column": "event_at",
+                "entities": ["store_id"],
+                "facts": [
+                    {"name": "exposure", "column": None},
+                    {"name": "purchase", "column": "purchase"},
+                ],
+            }
+        ],
+        "exposures": [{"name": "assignment", "fact": "exposure"}],
+        "metrics": [
+            {
+                "type": "mean",
+                "name": name,
+                "entity": "store_id",
+                "fact": "purchase",
+                "aggregation": "sum",
+            }
+            for name in ("purchase", "purchase_adj")
+        ],
+        "experiments": [
+            {
+                "name": "cuped-test",
+                "exposure": "assignment",
+                "unit": "store_id",
+                "start": "2026-01-01",
+                "end": "2026-01-07",
+                "control_group": "control",
+                "allocation": {"control": 0.5, "treatment": 0.5},
+                "plan": {"primary": ["purchase", cuped_primary]},
+                "design": {
+                    "mechanism": "switchback",
+                    "assignment": {
+                        "sequence": {
+                            "scheme": "independent_bernoulli_order",
+                            "probability_ct": 0.5,
+                        },
+                        "window": {"washout_steps": 0, "observation_steps": 1},
+                    },
+                    "cycles": 3,
+                    "roster": f"{schema}.roster",
+                    "schedule": f"{schema}.assignments",
+                    "observations": f"{schema}.order_events",
+                    "forecasts": f"{schema}.forecasts",
+                    "columns": {
+                        "unit": "store_id",
+                        "cycle": "cycle",
+                        "period": "period",
+                        "step": "step",
+                        "group": "arm",
+                    },
+                },
+            }
+        ],
+    }
+    return statements, definitions, frame_rows, forecast_rows
+
+
+def test_switchback_forecast_adjustment_matches_the_dataframe_oracle(postgres_con, tmp_path):
+    """A forecast-adjusted (CUPED) warehouse switchback on live PostgreSQL gives the same
+    estimate, standard error and dof as from_switchback_frame on the same store-day steps
+    and pre-assignment forecasts."""
+    import warnings
+
+    import polars as pl
+    import yaml
+
+    from increment import (
+        AnalysisPlan,
+        MetricSpec,
+        SwitchbackObservationSchedule,
+        from_definitions,
+        from_switchback_frame,
+        run,
+    )
+    from increment.declarations import Method
+    from increment.errors import IncrementWarning
+    from increment.semantics.assignment import (
+        IndependentBernoulliOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+
+    schema = f"switchback_cuped_{uuid4().hex}"
+    statements, definitions, frame_rows, forecast_rows = _forecast_switchback_case(schema)
+    path = tmp_path / "switchback.yaml"
+    path.write_text(yaml.safe_dump(definitions))
+    frame_data = pl.DataFrame(frame_rows)
+    frame = from_switchback_frame(
+        frame_data,
+        schedule=SwitchbackObservationSchedule(
+            assignments=frame_data.select("store_id", "cycle", "period", "arm"),
+            units=("s1", "s2", "s3", "s4"),
+            cycles=3,
+        ),
+        unit="store_id",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(
+            MetricSpec(name="purchase"),
+            MetricSpec(
+                name="purchase_adj",
+                value_column="purchase",
+                decision_method=Method.cuped(covariates="forecast"),
+            ),
+        ),
+        plan=AnalysisPlan(primary=("purchase", "purchase_adj")),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=SwitchbackAssignment(
+            sequence=IndependentBernoulliOrder(probability_ct=0.5),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        ),
+        pre_assignment_forecasts=pl.DataFrame(forecast_rows),
+    )
+    try:
+        for statement in statements:
+            with postgres_con.raw_sql(statement):
+                pass
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            warehouse = from_definitions(path, postgres_con, experiment_name="cuped-test")
+        try:
+            warehouse_rows = {item.metric: item for item in run(*warehouse).readout()}
+        finally:
+            warehouse[1].close()
+        frame_rows_out = {item.metric: item for item in run(*frame).readout()}
+    finally:
+        frame[1].close()
+        with postgres_con.raw_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'):
+            pass
+    actual, expected = warehouse_rows["purchase_adj"], frame_rows_out["purchase_adj"]
+    assert actual.estimate.value == expected.estimate.value
+    assert actual.standard_error == pytest.approx(expected.standard_error, rel=1e-12)
+    assert actual.dof == expected.dof
+
+
+def test_switchback_numeric_nan_forecast_refuses(postgres_con, tmp_path):
+    """One 'NaN'::numeric forecast refuses the CUPED warehouse switchback as nonfinite."""
+    import warnings
+
+    import yaml
+
+    from increment import from_definitions, run
+    from increment.errors import CodedError, IncrementWarning
+
+    schema = f"switchback_cuped_nan_{uuid4().hex}"
+    statements, definitions, _, _ = _forecast_switchback_case(
+        schema,
+        nan_key=("s2", 1, 0),
+        # An off-schedule order row. Its refusal only appears if observation keys are checked
+        # first, so the NaN reason proves the forecast check runs before them.
+        extra_order_event="'ghost', 0, 0, 0, 'control', CAST(1 AS BIGINT)",
+    )
+    path = tmp_path / "switchback.yaml"
+    path.write_text(yaml.safe_dump(definitions))
+    try:
+        for statement in statements:
+            with postgres_con.raw_sql(statement):
+                pass
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            warehouse = from_definitions(path, postgres_con, experiment_name="cuped-test")
+
+        try:
+            with pytest.raises(CodedError) as raised:
+                run(*warehouse)
+        finally:
+            warehouse[1].close()
+    finally:
+        with postgres_con.raw_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'):
+            pass
+    assert raised.value.code == "source.frame.switchback.metric"
+    assert raised.value.context["reason"] == "nonfinite_forecast"

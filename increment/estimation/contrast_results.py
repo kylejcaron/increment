@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from fractions import Fraction
 from operator import index
-from typing import TYPE_CHECKING, Literal, SupportsIndex, overload
+from typing import TYPE_CHECKING, Any, Final, Literal, SupportsIndex, get_args, overload
 
 import narwhals as nw
 from narwhals.typing import IntoDataFrame
@@ -20,6 +21,7 @@ from increment._literals import (
     Role,
     default_frame_backend,
 )
+from increment._switchback_small_design import SMALL_DESIGN_NOTE, SMALL_DESIGN_REPEATS
 from increment._unit_cycle import unit_cycle_envelope_cutoff
 from increment.declarations import freeze, thaw
 from increment.errors import CodedModel, InvalidRequestError, RefusalSpec, refuse
@@ -36,6 +38,7 @@ from increment.estimation.readout_types import (
 from increment.estimation.results import (
     Estimate,
     RejectionSide,
+    RelativeConfidenceSet,
     contrast_p_value,
     contrast_stat_sig,
 )
@@ -51,7 +54,9 @@ if TYPE_CHECKING:
 
 
 # Independent units and shared blocks have different replication grains.
-RandomizationLaw = Literal["independent_bernoulli_order", "shared_schedule", "fixed_count"]
+RandomizationLaw = Literal[
+    "independent_bernoulli_order", "shared_schedule", "fixed_count", "bernoulli_window"
+]
 IndependenceGrain = Literal["unit_cycle", "shared_block"]
 
 ContrastAggregation = Literal["sum", "any", "ratio"]
@@ -61,6 +66,7 @@ ContrastMethod = Literal[
     "switchback_unit_variance_envelope",
     "switchback_ratio_delta_t",
     "switchback_cuped_jackknife_t",
+    "switchback_window_welch_t",
 ]
 ContrastReference = Literal[
     "unit_t_approximation",
@@ -69,7 +75,12 @@ ContrastReference = Literal[
     "residual_cantelli",
     "switchback_ratio_delta_t",
     "switchback_cuped_jackknife_t",
+    "window_welch_t",
 ]
+
+#: Residual envelopes bound the tail without a t law; every other contrast reference is one.
+_ENVELOPE_REFERENCES: Final = frozenset({"residual_chebyshev", "residual_cantelli"})
+
 ContrastEstimand = Literal[
     "retained_window_total_difference",
     "mean_unit_retained_window_difference",
@@ -79,12 +90,20 @@ ContrastEstimand = Literal[
 
 
 def _contrast_identity(
+    law: RandomizationLaw,
     aggregation: ContrastAggregation,
     forecast_column: str | None,
     grain: IndependenceGrain,
     reference: UnitCycleReference | None,
     alternative: Alternative,
 ) -> tuple[ContrastMethod, ContrastReference, ContrastEstimand]:
+    if law == "bernoulli_window":
+        window_estimands: dict[ContrastAggregation, ContrastEstimand] = {
+            "sum": "retained_window_total_difference",
+            "any": "retained_window_conversion_difference",
+            "ratio": "retained_window_ratio_difference",
+        }
+        return "switchback_window_welch_t", "window_welch_t", window_estimands[aggregation]
     if aggregation == "ratio":
         return (
             "switchback_ratio_delta_t",
@@ -111,6 +130,56 @@ def _contrast_identity(
     if grain == "shared_block":
         return "switchback_block_t", "block_t", estimand
     return "switchback_unit_t_approximation", "unit_t_approximation", estimand
+
+
+# Percent lift is the additive point over the control level. Its reason names why the
+# ratio cannot be kept as an interval or a point.
+PERCENT_LIFT_UNAVAILABLE: Final = "estimation.contrast.percent_lift_unavailable"
+PercentLiftConstruction = Literal["ratio", "forecast_adjusted", "variance_envelope"]
+ContrastRelativeReason = Literal[
+    "unsupported_construction",
+    "control_level_unrecorded",
+    "not_recorded",
+    "unobserved_response",
+    "zero_standard_error",
+    "insufficient_replicates",
+    "numeric_range",
+    "zero_denominator",
+    "nonpositive_arm_mean",
+    "zero_variance",
+    "zero_relative_variance",
+    "joint_covariance_indefinite",
+    "joint_covariance_unrepresentable",
+    "relative_unrepresentable",
+]
+_PERCENT_LIFT_KEYS = frozenset(
+    {
+        "lift",
+        "mean_control",
+        "relative_confidence_set",
+        "relative_unavailable_reason",
+        "relative_error_code",
+        "relative_error_context",
+    }
+)
+_PERCENT_LIFT_NO_CONTROL = frozenset(
+    {"unsupported_construction", "control_level_unrecorded", "not_recorded", "unobserved_response"}
+)
+_PERCENT_LIFT_POINT = frozenset(
+    {
+        "zero_standard_error",
+        "insufficient_replicates",
+        "numeric_range",
+        "zero_variance",
+        "zero_relative_variance",
+        "joint_covariance_indefinite",
+        "joint_covariance_unrepresentable",
+    }
+)
+_PERCENT_LIFT_NO_POINT = frozenset(
+    {"unobserved_response", "insufficient_replicates", "numeric_range"}
+)
+_PERCENT_LIFT_ARM = frozenset({"zero_denominator", "nonpositive_arm_mean", "zero_variance"})
 
 
 _REFUSALS = {
@@ -153,6 +222,12 @@ _REFUSALS = {
         InvalidRequestError,
         template="retained_steps={retained_steps} must equal observation_steps={observation_steps} minus carryover_order={carryover_order} and be positive",
     ),
+    "estimation.contrast.percent_lift_state": RefusalSpec(
+        "estimation.contrast.percent_lift_state",
+        InvalidRequestError,
+        template="percent-lift fields of {metric} do not describe its additive contrast",
+        keys=frozenset({"relative_unavailable_reason"}),
+    ),
 }
 
 
@@ -176,9 +251,9 @@ def _valid_missing_key(
 def _valid_missing_response(
     context: Mapping[str, object], metric: str, control: str, treatment: str
 ) -> bool:
-    return _valid_missing_key(context, metric, "unobserved_response", 4) and context.get("arm") in (
-        control,
-        treatment,
+    arm = context.get("arm")
+    return _valid_missing_key(context, metric, "unobserved_response", 4) and (
+        arm in (control, treatment)
     )
 
 
@@ -205,7 +280,7 @@ def _validate_retained_window(
 
 
 def _validate_assignment_metadata(law: RandomizationLaw, grain: IndependenceGrain) -> None:
-    if law == "fixed_count":
+    if law in ("fixed_count", "bernoulli_window"):
         return
     expected = "unit_cycle" if law == "independent_bernoulli_order" else "shared_block"
     if grain != expected:
@@ -225,7 +300,7 @@ def _validate_replication_counts(
     n_blocks: int | None,
 ) -> int:
     if grain == "unit_cycle":
-        if n_blocks is None and n_cycles >= n_units:
+        if n_blocks is None and n_cycles >= n_units and (n_units > 0 or n_cycles == 0):
             return n_units
     elif n_blocks is not None and n_cycles == n_units * n_blocks:
         return n_blocks
@@ -270,20 +345,84 @@ class _FixedCountMetadata(CodedModel, BaseModel):
     periods_per_cycle: int | None = Field(default=None, strict=True, exclude_if=lambda x: x is None)
     treated_periods: int | None = Field(default=None, strict=True, exclude_if=lambda x: x is None)
     treatment_probability: float | None = Field(default=None, exclude_if=lambda x: x is None)
+    assigned_treated_windows: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
+    assigned_control_windows: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
+    treated_windows: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
+    control_windows: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
+    excluded_units: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
 
-    def _validate_exposure(self, law: RandomizationLaw, probability_ct: float | None) -> None:
+    def _validate_exposure(
+        self,
+        law: RandomizationLaw,
+        probability_ct: float | None,
+        *,
+        multi_arm_comparison: bool = False,
+        per_arm_treated_periods: dict[str, int] | None = None,
+        per_arm_treatment_probability: dict[str, float] | None = None,
+    ) -> None:
         k, m, p = self.periods_per_cycle, self.treated_periods, self.treatment_probability
+        no_window_counts = all(
+            count is None
+            for count in (
+                self.assigned_treated_windows,
+                self.assigned_control_windows,
+                self.treated_windows,
+                self.control_windows,
+                self.excluded_units,
+            )
+        )
         if law == "fixed_count":
+            if (
+                per_arm_treated_periods is not None
+                and k is not None
+                and m is None
+                and p is None
+                and probability_ct is None
+                and no_window_counts
+                and len(per_arm_treated_periods) >= 2
+                and all(0 < count < k for count in per_arm_treated_periods.values())
+            ):
+                return
             if (
                 k is not None
                 and m is not None
-                and k >= 3
+                and (k >= 3 or (multi_arm_comparison and k >= 2))
                 and 0 < m < k
                 and p == m / k
                 and probability_ct is None
+                and no_window_counts
             ):
                 return
-        elif k is None and m is None and p is None and probability_ct is not None:
+        elif law == "bernoulli_window":
+            if k == 1 and m is None and p is not None and 0 < p < 1 and probability_ct is None:
+                return
+            if (
+                k == 1
+                and m is None
+                and p is None
+                and probability_ct is None
+                and per_arm_treatment_probability is not None
+                and all(0 < value < 1 for value in per_arm_treatment_probability.values())
+                and sum(per_arm_treatment_probability.values()) < 1
+            ):
+                return
+        elif (
+            k is None
+            and m is None
+            and p is None
+            and probability_ct is not None
+            and no_window_counts
+        ):
             return
         refuse(
             _REFUSALS["estimation.contrast.exposure"],
@@ -306,6 +445,7 @@ class ContrastResult(_FixedCountMetadata):
     method: ContrastMethod = "switchback_unit_t_approximation"
     method_role: Literal["decision"] = "decision"
     role: Role = "unassigned"
+    multi_arm_comparison: bool = Field(default=False, strict=True, exclude_if=lambda x: x is False)
     estimand: ContrastEstimand
     aggregation: ContrastAggregation
     probability_ct: float | None = Field(gt=0.0, lt=1.0)
@@ -329,8 +469,9 @@ class ContrastResult(_FixedCountMetadata):
     preferred_direction: PreferredDirection | None = None
     null_abs: float = Field(allow_inf_nan=False)
     alpha: float = Field(gt=0.0, lt=1.0)
-    n_units: int = Field(ge=1, strict=True)
-    n_cycles: int = Field(ge=1, strict=True)
+    # Zero only on a row with no estimate, when no unit supports the comparison.
+    n_units: int = Field(ge=0, strict=True)
+    n_cycles: int = Field(ge=0, strict=True)
     n_blocks: int | None = Field(default=None, ge=1, strict=True)
     dof: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
     assignment: Literal["switchback"] = "switchback"
@@ -369,17 +510,47 @@ class ContrastResult(_FixedCountMetadata):
     failure_context: Mapping[str, object] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    #: Percent lift: the additive point over the control level, with its Fieller set or the
+    #: reason it is unavailable. Rows saved before these fields read as ``not_recorded``.
+    lift: Estimate | None = Field(default=None, exclude_if=lambda v: v is None)
+    mean_control: float | None = Field(
+        default=None, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    relative_confidence_set: RelativeConfidenceSet | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    relative_unavailable_reason: ContrastRelativeReason | None = Field(
+        default=None, exclude_if=lambda v: v in (None, "not_recorded")
+    )
+    relative_error_code: Literal["estimation.contrast.percent_lift_unavailable"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    relative_error_context: Mapping[str, object] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _mark_unrecorded_percent_lift(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and _PERCENT_LIFT_KEYS.isdisjoint(data):
+            return {**data, "relative_unavailable_reason": "not_recorded"}
+        return data
 
     @model_validator(mode="after")
     def _freeze_scope_context(self):
-        for name in ("decision_scope_reason_context", "failure_context"):
+        for name in ("decision_scope_reason_context", "failure_context", "relative_error_context"):
             context = getattr(self, name)
             if context is not None:
                 canonical_json_bytes(thaw(context))
                 object.__setattr__(self, name, freeze(context))
         return self
 
-    @field_serializer("failure_context", "decision_scope_reason_context", when_used="json")
+    @field_serializer(
+        "failure_context",
+        "decision_scope_reason_context",
+        "relative_error_context",
+        when_used="always",
+    )
     def _dump_reason_context(self, value):
         return thaw(value)
 
@@ -404,7 +575,22 @@ class ContrastResult(_FixedCountMetadata):
         return None
 
     @property
+    def abs_reference_kind(self) -> Literal["t"] | None:
+        """The additive interval's reference law; residual envelopes have none."""
+        return None if self.reference in _ENVELOPE_REFERENCES else "t"
+
+    @property
+    def _small_design(self) -> bool:
+        """Fewer independent repeats than ``SMALL_DESIGN_REPEATS``: shared blocks, otherwise
+        unit-cycles (windows on a per-window design)."""
+        repeats = self.n_blocks if self.n_blocks is not None else self.n_cycles
+        return repeats < SMALL_DESIGN_REPEATS
+
+    @property
     def reference_qualification(self) -> str | None:
+        notes = []
+        if self.multi_arm_comparison and self.sampling_available and self._small_design:
+            notes.append(SMALL_DESIGN_NOTE)
         if (
             self.sampling_available
             and self.standard_error
@@ -414,13 +600,14 @@ class ContrastResult(_FixedCountMetadata):
                 "unit_t_approximation",
                 "switchback_ratio_delta_t",
                 "switchback_cuped_jackknife_t",
+                "window_welch_t",
             )
         ):
-            return (
+            notes.append(
                 "This switchback test uses a t approximation. Depending on the schedule and "
                 "outcomes, false positives can be more frequent than the chosen test level."
             )
-        return None
+        return " ".join(notes) or None
 
     def _valid_t_residual(self) -> bool:
         p, side = self.residual_p_value, self.residual_side
@@ -438,9 +625,11 @@ class ContrastResult(_FixedCountMetadata):
         reason = None if self.failure_context is None else self.failure_context.get("reason")
         adjusted = self.forecast_column is not None
         ratio = self.aggregation == "ratio"
+        window = self.randomization_law == "bernoulli_window"
         if (
             (self.method, self.reference, self.estimand)
             != _contrast_identity(
+                self.randomization_law,
                 self.aggregation,
                 self.forecast_column,
                 self.independence_grain,
@@ -450,7 +639,7 @@ class ContrastResult(_FixedCountMetadata):
             or (adjusted and self.aggregation != "sum")
             or (
                 (self.reference_spec is not None)
-                != (not (ratio or adjusted) and self.independence_grain == "unit_cycle")
+                != (not (ratio or adjusted or window) and self.independence_grain == "unit_cycle")
             )
             or any(
                 value is not None
@@ -472,13 +661,17 @@ class ContrastResult(_FixedCountMetadata):
             return False
         if self.failure_code is None:
             return (
-                (ratio or adjusted)
+                (ratio or adjusted or window)
                 and self._valid_t_residual()
                 and self.failure_context is None
                 and estimate is not None
                 and self.standard_error is not None
                 and self.standard_error > 0
-                and self.dof == replicates - (2 if adjusted else 1)
+                and (
+                    self.dof is not None and self.dof > 0
+                    if window
+                    else self.dof == replicates - (2 if adjusted else 1)
+                )
                 and estimate.alpha == self.alpha
                 and estimate.open_side
                 == (
@@ -492,6 +685,17 @@ class ContrastResult(_FixedCountMetadata):
         if self.residual_p_value is not None or self.residual_side is not None:
             return False
         if reason == "zero_standard_error":
+            if window:
+                return (
+                    not (ratio or adjusted)
+                    and self.failure_code == "evidence.p_value.unavailable"
+                    and self.failure_context == {"metric": self.metric, "reason": reason}
+                    and estimate is not None
+                    and estimate.lb is None
+                    and estimate.ub is None
+                    and self.standard_error == 0
+                    and self.dof is None
+                )
             return (
                 not (ratio or adjusted)
                 and self.method in ("switchback_unit_t_approximation", "switchback_block_t")
@@ -511,12 +715,22 @@ class ContrastResult(_FixedCountMetadata):
             or (estimate is not None and (estimate.lb is not None or estimate.ub is not None))
         ):
             return False
+        if reason in ("missing_position_support", "insufficient_windows_per_arm"):
+            return (
+                self.multi_arm_comparison
+                and self.failure_code == "source.frame.switchback.schedule"
+                and estimate is None
+                and self.failure_context.get("treatment_group") == self.treatment_group
+            )
         if reason == "unobserved_response":
             return (
                 self.failure_code == "source.frame.switchback.response_unobserved"
                 and estimate is None
                 and _valid_missing_response(
-                    self.failure_context, self.metric, self.control_group, self.treatment_group
+                    self.failure_context,
+                    self.metric,
+                    self.control_group,
+                    self.treatment_group,
                 )
             )
         if reason == "missing_forecast":
@@ -525,7 +739,7 @@ class ContrastResult(_FixedCountMetadata):
                 and estimate is None
                 and _valid_missing_forecast(self.failure_context, self.metric, self.forecast_column)
             )
-        if self.failure_code != "evidence.p_value.unavailable" or not (adjusted or ratio):
+        if self.failure_code != "evidence.p_value.unavailable" or not (adjusted or ratio or window):
             return False
         if reason in ("zero_denominator", "weak_denominator"):
             return (
@@ -541,11 +755,101 @@ class ContrastResult(_FixedCountMetadata):
             return estimate is not None
         return reason in ("numeric_range", "insufficient_replicates")
 
+    def _valid_percent_lift(self) -> bool:
+        """Whether the percent-lift fields describe this row's additive contrast."""
+        reason = self.relative_unavailable_reason
+        if reason is None:
+            return self._valid_kept_percent_set()
+        if self.relative_confidence_set is not None:
+            return False
+        if reason == "not_recorded":
+            if self.relative_error_code is not None or self.relative_error_context is not None:
+                return False
+        else:
+            context = self.relative_error_context
+            if self.relative_error_code != PERCENT_LIFT_UNAVAILABLE or context is None:
+                return False
+            if context.get("reason") != reason or context.get("metric") != self.metric:
+                return False
+            if reason in _PERCENT_LIFT_ARM and context.get("arm") != self.control_group:
+                return False
+            construction = context.get("construction")
+            if reason == "unsupported_construction" and construction not in get_args(
+                PercentLiftConstruction
+            ):
+                return False
+        return self._valid_percent_point(reason)
+
+    def _valid_kept_percent_set(self) -> bool:
+        relative = self.relative_confidence_set
+        estimate, lift, control = self.estimate, self.lift, self.mean_control
+        if relative is None or estimate is None or lift is None or control is None:
+            return False
+        if self.relative_error_code is not None or self.relative_error_context is not None:
+            return False
+        reference = relative.reference
+        return (
+            reference.kind == "t"
+            and reference.df == self.dof
+            and reference.a == estimate.value
+            and reference.c == control
+            and control > 0
+            and relative.alpha == self.alpha
+            and relative.alternative == self.alternative
+            and relative.geometry not in ("empty", "unavailable")
+            and lift == relative.estimate()
+        )
+
+    def _valid_percent_point(self, reason: ContrastRelativeReason) -> bool:
+        control, lift = self.mean_control, self.lift
+        if self.estimate is None and reason in _PERCENT_LIFT_NO_POINT:
+            return control is None and lift is None
+        if reason in _PERCENT_LIFT_NO_CONTROL:
+            if control is not None:
+                return False
+        elif control is None:
+            return False
+        elif reason == "zero_denominator":
+            if control != 0:
+                return False
+        elif reason == "nonpositive_arm_mean":
+            if control >= 0:
+                return False
+        elif control <= 0:
+            return False
+        if lift is None:
+            return True
+        if reason not in _PERCENT_LIFT_POINT or self.estimate is None or control is None:
+            return False
+        if (
+            lift.lb is not None
+            or lift.ub is not None
+            or lift.level is not None
+            or lift.alpha is not None
+            or lift.open_side is not None
+        ):
+            return False
+        try:
+            exact = float(Fraction(self.estimate.value) / Fraction(control))
+        except (OverflowError, ValueError):
+            return False
+        return lift.value == exact
+
     @model_validator(mode="after")
     def _consistent_design(self) -> ContrastResult:
+        if not self._valid_percent_lift():
+            refuse(
+                _REFUSALS["estimation.contrast.percent_lift_state"],
+                metric=self.metric,
+                relative_unavailable_reason=self.relative_unavailable_reason,
+            )
         _validate_retained_window(self.observation_steps, self.retained_steps, self.carryover_order)
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
-        self._validate_exposure(self.randomization_law, self.probability_ct)
+        self._validate_exposure(
+            self.randomization_law,
+            self.probability_ct,
+            multi_arm_comparison=self.multi_arm_comparison,
+        )
         replicates = _validate_replication_counts(
             self.randomization_law,
             self.independence_grain,
@@ -553,12 +857,21 @@ class ContrastResult(_FixedCountMetadata):
             self.n_cycles,
             self.n_blocks,
         )
+        if self.n_units == 0 and self.estimate is not None:
+            refuse(
+                _REFUSALS["estimation.contrast.replication_counts"],
+                randomization_law=self.randomization_law,
+                n_units=self.n_units,
+                n_cycles=self.n_cycles,
+                n_blocks=self.n_blocks,
+            )
         _validate_order_counts(
             self.randomization_law, self.n_cycles, self.n_blocks, self.ct_cycles, self.tc_cycles
         )
         if (
             self.aggregation == "ratio"
             or self.forecast_column is not None
+            or self.randomization_law == "bernoulli_window"
             or self.method in ("switchback_ratio_delta_t", "switchback_cuped_jackknife_t")
             or self.failure_code is not None
             or self.failure_context is not None
@@ -708,8 +1021,9 @@ class ContrastResult(_FixedCountMetadata):
         return self
 
     def __repr__(self) -> str:
-        """Show the additive contrast identity and its interval, not its full evidence model."""
+        """Show the additive contrast and its percent lift, not the full evidence model."""
         estimate = self.estimate
+        lift = self.lift
         if estimate is None:
             interval = "unavailable"
         elif estimate.open_side == "lower" and estimate.ub is not None:
@@ -718,12 +1032,20 @@ class ContrastResult(_FixedCountMetadata):
             interval = f"({estimate.lb!r}, +inf)"
         else:
             interval = f"({estimate.lb!r}, {estimate.ub!r})"
+        if lift is None:
+            lift_text = f"lift=unavailable({self.relative_unavailable_reason!r})"
+        else:
+            if lift.lb is None and lift.ub is None:
+                lift_text = f"lift={lift.value!r}"
+            else:
+                lift_text = f"lift={lift.value!r} ({lift.lb!r}, {lift.ub!r})"
         return (
             f"ContrastResult(metric={self.metric!r}, control={self.control_group!r}, "
             f"treatment={self.treatment_group!r}, method={self.method!r}, "
             f"role={self.role!r}, estimand={self.estimand!r}, "
             f"population={self.analysis_population!r}, inference={self.inference!r}, "
-            f"scale='absolute', estimate={None if estimate is None else estimate.value!r}, interval={interval}, "
+            f"scale='absolute', estimate={None if estimate is None else estimate.value!r}, "
+            f"interval={interval}, {lift_text}, "
             f"alternative={self.alternative!r}, null_abs={self.null_abs!r}, "
             f"randomization_law={self.randomization_law!r}, "
             f"independence_grain={self.independence_grain!r}, "
@@ -801,6 +1123,11 @@ CONTRAST_FRAME_COLUMNS = (
     "decision_scope_complete",
     "decision_scope_reason_code",
     "decision_scope_reason_context",
+    "lift",
+    "lift_lb",
+    "lift_ub",
+    "mean_control",
+    "relative_unavailable_reason",
 )
 
 
@@ -1029,12 +1356,17 @@ class ContrastResults(list[ContrastResult]):
     def _frame_data(self) -> dict[str, list[object]]:
         columns = list(CONTRAST_FRAME_COLUMNS)
         fixed_count = any(row.randomization_law == "fixed_count" for row in self)
-        if fixed_count:
+        windowed = any(row.randomization_law == "bernoulli_window" for row in self)
+        if fixed_count or windowed:
             columns.extend(_FixedCountMetadata.model_fields)
             columns.append("stat_sig")
         if any(row.forecast_column is not None for row in self):
             columns.append("forecast_column")
-        if fixed_count or any(row.aggregation == "ratio" or row.forecast_column for row in self):
+        if (
+            fixed_count
+            or windowed
+            or any(row.aggregation == "ratio" or row.forecast_column for row in self)
+        ):
             columns.append("p_value")
         data: dict[str, list[object]] = {name: [] for name in columns}
         for result in self:
@@ -1051,6 +1383,11 @@ class ContrastResults(list[ContrastResult]):
                     data["lb"].append(None if estimate is None else estimate.lb)
                     data["ub"].append(None if estimate is None else estimate.ub)
                     data["open_side"].append(None if estimate is None else estimate.open_side)
+                elif name == "lift":
+                    lift = result.lift
+                    data["lift"].append(None if lift is None else lift.value)
+                    data["lift_lb"].append(None if lift is None else lift.lb)
+                    data["lift_ub"].append(None if lift is None else lift.ub)
                 elif name in {"reference_spec", "provenance"}:
                     value = getattr(result, name)
                     data[name].append(
@@ -1100,6 +1437,10 @@ class ContrastResults(list[ContrastResult]):
                 "refusal_probability_upper",
                 "residual_cutoff",
                 "residual_p_value",
+                "lift",
+                "lift_lb",
+                "lift_ub",
+                "mean_control",
             }
             else nw.Int64()
             if name
@@ -1117,6 +1458,11 @@ class ContrastResults(list[ContrastResult]):
                 "washout_steps",
                 "minimum_cycles_per_unit",
                 "maximum_cycles_per_unit",
+                "assigned_treated_windows",
+                "assigned_control_windows",
+                "treated_windows",
+                "control_windows",
+                "excluded_units",
             }
             else nw.String()
             for name in columns

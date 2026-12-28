@@ -8,6 +8,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -717,8 +718,8 @@ def test_pull_request_slow_tier_runs_once_labeled_ready_when_the_change_needs_it
         assert _slow_tier_runs(condition, event, "true", ()), event
 
 
-@pytest.mark.integration
-def test_ci_ok_fails_a_required_slow_tier_that_did_not_run() -> None:
+def _ci_ok(*, skipped: tuple[str, ...] = (), **given: str) -> subprocess.CompletedProcess[str]:
+    """Run the gate's script where every job not named passed or was not selected."""
     gate = next(
         step
         for step in yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]["ci-ok"][
@@ -726,20 +727,26 @@ def test_ci_ok_fails_a_required_slow_tier_that_did_not_run() -> None:
         ]
         if step.get("name") == "Check required jobs and gate decisions"
     )
-    script = re.sub(r"\$\{\{ needs\.[\w-]+\.result \}\}", "success", gate["run"])
-    # Every other gate passed or was not selected.
+    script = re.sub(
+        r"\$\{\{ needs\.([\w-]+)\.result \}\}",
+        lambda need: "skipped" if need[1] in skipped else "success",
+        gate["run"],
+    )
     passing = {name: "skipped" if name.endswith("_RESULT") else "false" for name in gate["env"]}
     passing["CORE_INSTALL_RESULT"] = "success"
+    return subprocess.run(
+        ["bash", "-c", script],
+        env=os.environ | passing | given,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
 
+
+@pytest.mark.integration
+def test_ci_ok_fails_a_required_slow_tier_that_did_not_run() -> None:
     def ci_ok(required: str, result: str, ready: str) -> subprocess.CompletedProcess[str]:
-        slow = {"SLOW_REQUIRED": required, "SLOW_RESULT": result, "READY_TO_MERGE": ready}
-        return subprocess.run(
-            ["bash", "-c", script],
-            env=os.environ | passing | slow,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        return _ci_ok(SLOW_REQUIRED=required, SLOW_RESULT=result, READY_TO_MERGE=ready)
 
     unlabeled = ci_ok("true", "skipped", "false")
     assert unlabeled.returncode != 0
@@ -747,6 +754,97 @@ def test_ci_ok_fails_a_required_slow_tier_that_did_not_run() -> None:
     assert ci_ok("true", "failure", "true").returncode != 0
     assert ci_ok("true", "success", "true").returncode == 0
     assert ci_ok("false", "skipped", "false").returncode == 0
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("only", [True, False])
+@pytest.mark.parametrize("job", ["PILOT_RESULT", "PILOT_POSTGRES_RESULT"])
+def test_ci_ok_needs_both_jobs_of_the_rebuilt_package_when_it_changed(job: str, only: bool) -> None:
+    """Also where nothing else changed, and every job of today's package was skipped."""
+    given = {
+        "PILOT_REQUIRED": "true",
+        "PILOT_RESULT": "success",
+        "PILOT_POSTGRES_RESULT": "success",
+    }
+    skipped = ()
+    if only:
+        given |= {"PILOT_ONLY": "true", "CORE_INSTALL_RESULT": "skipped"}
+        skipped = ("test", "duration-ratchet", "build")
+    assert _ci_ok(skipped=skipped, **given).returncode == 0
+    for result in ("failure", "cancelled", "skipped"):
+        assert _ci_ok(skipped=skipped, **given | {job: result}).returncode != 0, result
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("comparisons", "changed", "required", "only"),
+    [
+        (True, "increment/a.py", "true", "false"),
+        (False, "increment/a.py", "false", "false"),
+        (True, "docs/a.md", "false", "false"),
+        (True, "pilot/incr/a.py", "true", "true"),
+        (False, "pilot/incr/a.py", "true", "true"),
+    ],
+)
+def test_a_change_to_todays_package_runs_the_comparisons_where_they_are(
+    comparisons: bool, changed: str, required: str, only: str, tmp_path: Path
+) -> None:
+    """The comparisons with `increment/` are on one branch; elsewhere it cannot fail the pilot."""
+    step = next(
+        step
+        for step in yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]["changes"][
+            "steps"
+        ]
+        if step.get("id") == "pilot"
+    )
+
+    def commit(path: str, text: str) -> str:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+        _scratch_git(tmp_path, "add", ".")
+        _scratch_git(tmp_path, "commit", "-qm", "Change")
+        return _scratch_git(tmp_path, "rev-parse", "HEAD")
+
+    _scratch_git(tmp_path, "init", "-q")
+    base = commit("README.md", "")
+    if comparisons:
+        base = commit("pilot/tests/test_plain_reference.py", "")
+    head = commit(changed, "x = 1\n")
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env=_outside_this_repository()
+        | {"EVENT": "pull_request", "BASE": base, "HEAD": head, "GITHUB_OUTPUT": str(output)},
+        check=True,
+        timeout=30,
+    )
+    assert output.read_text().split() == [f"required={required}", f"only={only}"]
+
+
+def test_the_rebuilt_package_reads_the_postgresql_that_its_job_starts() -> None:
+    job = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]["pilot-postgres"]
+    (step,) = (s for s in job["steps"] if "make test-pilot-postgres" in s.get("run", ""))
+    server = job["services"]["postgres"]
+    url = urlsplit(step["env"]["INCR_TEST_POSTGRES"])
+
+    assert (url.username, url.password) == ("postgres", server["env"]["POSTGRES_PASSWORD"])
+    assert (url.hostname, url.path) == ("localhost", f"/{server['env']['POSTGRES_DB']}")
+    assert f"{url.port}:5432" in server["ports"]
+
+
+@pytest.mark.integration
+def test_the_postgresql_run_is_refused_without_a_server() -> None:
+    """Without one the same files would pass on DuckDB, and nothing would say so."""
+    ran = subprocess.run(
+        ["make", "test-pilot-postgres"],
+        env={k: v for k, v in os.environ.items() if k != "INCR_TEST_POSTGRES"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert ran.returncode != 0
+    assert "usage: make test-pilot-postgres INCR_TEST_POSTGRES=" in ran.stdout
 
 
 def _makefile_recipes() -> dict[str, str]:

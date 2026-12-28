@@ -129,6 +129,19 @@ def test_results_import_avoids_heavy_dependencies():
     assert result.returncode == 0, result.stderr
 
 
+def test_assignment_import_avoids_numerical_dependencies():
+    code = (
+        "import increment.assignment\n"
+        "import sys\n"
+        "heavy = {'numpy', 'scipy'} & set(sys.modules)\n"
+        "assert not heavy, sorted(heavy)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_power_and_armstats_avoid_heavy_dependencies():
     code = (
         "import increment\n"

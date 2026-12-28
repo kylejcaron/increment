@@ -15,6 +15,11 @@ from increment._source_types import (
 from increment.errors import CodedError
 from increment.kernel.contracts import View, declared_breakouts
 from increment.kernel.experiment import Experiment, SourceReference
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    SwitchbackAssignment,
+    _require_warehouse_window_law,
+)
 
 if TYPE_CHECKING:
     from increment._evidence_types import SequentialCaptureRequest
@@ -99,10 +104,16 @@ def _scope_compatibility(
     return ()
 
 
-def _switchback_live_refusal(exp: Experiment) -> CodedError | None:
-    if exp.request_options.get("coherence", "captured") != "live" or not any(
+def _has_warehouse_switchback_source(exp: Experiment) -> bool:
+    return any(
         source.capabilities is not None and is_warehouse_switchback_capture(source.capabilities)
         for source in exp.source_refs
+    )
+
+
+def _switchback_live_refusal(exp: Experiment) -> CodedError | None:
+    if exp.request_options.get("coherence", "captured") != "live" or not (
+        _has_warehouse_switchback_source(exp)
     ):
         return None
 
@@ -147,6 +158,13 @@ def _resolve_contrast(exp: Experiment, estimator_id: str) -> list[CodedError]:
         )
     except CodedError as reference_refusal:
         append_unique(reference_refusal)
+    if exp.design.get("kind") == "switchback" and _has_warehouse_switchback_source(exp):
+        assignment = TypeAdapter(SwitchbackAssignment).validate_python(exp.design["assignment"])
+        if isinstance(assignment.sequence, BernoulliWindowOrder):
+            try:
+                _require_warehouse_window_law(assignment.sequence)
+            except CodedError as law_refusal:
+                append_unique(law_refusal)
     if estimator_id != "switchback.contrast":
         append_unique(
             CodedError(

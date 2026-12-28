@@ -572,16 +572,6 @@
     ]
   },
   {
-    "path": "scripts/check_test_weakening.py",
-    "file_name": "check_test_weakening.py",
-    "functions": [
-      {
-        "name": "_tests",
-        "complexity": 89
-      }
-    ]
-  },
-  {
     "path": "scripts/combine_fast_coverage.py",
     "file_name": "combine_fast_coverage.py",
     "functions": [

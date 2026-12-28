@@ -195,6 +195,12 @@ only unwindowed mean/ratio CUPED; see [panel restrictions](../reference/variance
 
 ## When CUPED misleads: a covariate that differs by arm
 
+A covariate that the metric itself measures removes the effect, so its value
+column, a ratio's numerator or denominator and the uptake column are refused
+with `cate.covariate.is_outcome`. To adjust by an earlier value of the same
+quantity, give it its own column, or on definitions a `pre_exposure` property
+or a pre-period measure.
+
 Measure the covariate before treatment and identically across arms. Lost
 values, arm-specific rescaling or a window overlapping treatment can bias
 the adjusted effect. This bias does not shrink with sample size.

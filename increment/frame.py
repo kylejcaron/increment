@@ -118,6 +118,7 @@ from increment._metric_specs import (
     MetricSpec,
     _metrics_need_schema,
     coerce_metrics,
+    method_covariate_names,
     synthesise_metric,
 )
 from increment._source_types import (
@@ -144,7 +145,12 @@ from increment.errors import (
     refusals,
     refuse,
 )
-from increment.semantics.design import Encouragement, Observational, Randomized
+from increment.semantics.design import (
+    Encouragement,
+    Observational,
+    Randomized,
+    refuse_outcome_covariates,
+)
 from increment.semantics.models import (
     AnalysisPlan,
     Metric,
@@ -488,7 +494,7 @@ class FrameTotalsSource(SequentialSourceMixin):
             cluster=cluster,
             intervention_grain=intervention_grain,
             metric_missingness={name: spec.missing for name, spec in self._specs_by_name.items()},
-            metric_outcome_columns=_metric_outcome_columns(self._specs),
+            metric_outcome_columns=_metric_outcome_columns(self._specs, uptake),
         )
         # Snapshot exact values so later caller mutation cannot change the
         # inferred population while leaving the constructed moments fixed.
@@ -613,6 +619,12 @@ class FrameTotalsSource(SequentialSourceMixin):
         return frozenset(self._frame.columns)
 
     def _check_method_covariates(self, metric: str, methods: Sequence[Any]) -> None:
+        refuse_outcome_covariates(
+            metric,
+            self.context.metric_outcome_columns.get(metric, ()),
+            method_covariate_names(methods),
+            caller="run",
+        )
         check_covariate_columns(self._frame, metric, methods)
 
     def breakout_moments_for_method(
@@ -961,6 +973,8 @@ class FrameTotalsSource(SequentialSourceMixin):
         specs = _apply_plan_methods(
             _coerce_source_metrics(metrics, design=design, schema=schema), plan
         )
+        uptake, uptake_role = _resolve_uptake_column(design, uptake)
+        _refuse_measured_covariates(specs, design, uptake)
         _reject_windowed_specs(specs)
         synthesised_metrics = [synthesise_metric(s) for s in specs]
         from increment._analysis_config import resolve_configs, validate_scalar_route
@@ -985,7 +999,6 @@ class FrameTotalsSource(SequentialSourceMixin):
             validate_frame_registration,
         )
 
-        uptake, uptake_role = _resolve_uptake_column(design, uptake)
         control = canonical_control_for_frame(frame, group, control)
         design = canonical_design_for_frame(frame, group, design)
         design, compiled_plan = _resolve_design_and_plan(
@@ -1136,12 +1149,33 @@ class FrameTotalsSource(SequentialSourceMixin):
         )
 
 
-def _metric_outcome_columns(specs: Sequence[MetricSpec]) -> dict[str, frozenset[str]]:
-    """The columns each metric's outcome reads: its value column and any denominator."""
+def _metric_outcome_columns(
+    specs: Sequence[MetricSpec], uptake: str | None
+) -> dict[str, frozenset[str]]:
+    """The columns each metric's effect is read from: its value, any denominator and the uptake."""
     return {
-        spec.name: frozenset(column for column in (spec.y_column, spec.denominator) if column)
+        spec.name: frozenset(
+            column for column in (spec.y_column, spec.denominator, uptake) if column
+        )
         for spec in specs
     }
+
+
+def _refuse_measured_covariates(
+    specs: Sequence[MetricSpec],
+    design: Randomized | Encouragement | Observational | None,
+    uptake: str | None,
+) -> None:
+    """Refuse a declared CUPED or observational covariate that a metric itself measures."""
+    adjustment = design.adjustment.covariates if isinstance(design, Observational) else ()
+    outcome = _metric_outcome_columns(specs, uptake)
+    for spec in specs:
+        refuse_outcome_covariates(
+            spec.name,
+            outcome[spec.name],
+            (*method_covariate_names(spec._methods), *adjustment),
+            caller="from_frame",
+        )
 
 
 def _numeric_metric_columns(specs: Sequence[MetricSpec]) -> set[str]:
@@ -1797,7 +1831,7 @@ class FramePanelSource(SequentialSourceMixin):
             ),
             cluster=None,
             metric_missingness={spec.name: spec.missing for spec in metrics},
-            metric_outcome_columns=_metric_outcome_columns(metrics),
+            metric_outcome_columns=_metric_outcome_columns(metrics, uptake),
         )
 
     def _day_identity(self) -> nw.DataFrame[Any]:
@@ -2011,25 +2045,19 @@ class FramePanelSource(SequentialSourceMixin):
                 else:
                     specs = [self._spec_for(metric)] if self._summary_reducer else self._specs
                     summary_metrics = [metric] if self._summary_reducer else list(synthesised)
-                    total_panel = self._sparse_panel
                     summary_roster = (
-                        total_panel.select(*reducer_by, "group_id").unique().rows(named=True)
+                        self._sparse_panel.select(*reducer_by, "group_id").unique().rows(named=True)
                         if self._summary_reducer and reducer_by and specs[0].missing == "skip"
                         else []
                     )
                     covariates, covariate_failures = self._total_covariates(
                         specs, include=include_covariate
                     )
-                    if self._summary_reducer and specs[0].missing == "skip":
-                        missing = nw.col(specs[0].y_column).is_null()
-                        if total_panel.schema[specs[0].y_column] in (nw.Float32, nw.Float64):
-                            missing = missing | nw.col(specs[0].y_column).is_nan()
-                        if specs[0].denominator is not None:
-                            denominator = specs[0].denominator
-                            missing = missing | nw.col(denominator).is_null()
-                            if total_panel.schema[denominator] in (nw.Float32, nw.Float64):
-                                missing = missing | nw.col(denominator).is_nan()
-                        total_panel = total_panel.filter(~missing)
+                    total_panel = (
+                        self._observed_panel(specs[0])
+                        if self._summary_reducer
+                        else self._sparse_panel
+                    )
 
                     def scalar_names(spec: MetricSpec) -> tuple[str, ...]:
                         return tuple(
@@ -2114,6 +2142,12 @@ class FramePanelSource(SequentialSourceMixin):
         return frozenset(frame.columns)
 
     def _check_method_covariates(self, metric: str, methods: Sequence[Any]) -> None:
+        refuse_outcome_covariates(
+            metric,
+            self.context.metric_outcome_columns.get(metric, ()),
+            method_covariate_names(methods),
+            caller="run",
+        )
         frame = self._source_frame if self._source_frame is not None else self._sparse_panel
         check_covariate_columns(frame, metric, methods)
 
@@ -2122,6 +2156,24 @@ class FramePanelSource(SequentialSourceMixin):
         if spec is None:
             _raise("frame.frame_totals.metric_was_declared", name=metric.name)
         return spec
+
+    def _observed_panel(self, spec: MetricSpec) -> nw.DataFrame[Any]:
+        """The rows *spec* is totalled over: a ``missing="skip"`` metric's observed rows only.
+
+        They are selected before units are totalled, because a sum reads a missing
+        value as 0.
+        """
+        panel = self._sparse_panel
+        if spec.missing != "skip":
+            return panel
+        observed = []
+        for column in (spec.y_column, spec.denominator):
+            if column is None:
+                continue
+            observed.append(~nw.col(column).is_null())
+            if panel.schema[column] in (nw.Float32, nw.Float64):
+                observed.append(~nw.col(column).is_nan())
+        return panel.filter(*observed)
 
     def _unit_total_spec(self, metric: Metric) -> MetricSpec:
         spec = self._spec_for(metric)
@@ -2322,7 +2374,8 @@ class FramePanelSource(SequentialSourceMixin):
     ) -> IntoDataFrame:
         """Per-unit rows for an unwindowed, non-retention *metric*
         (mean/ratio/conversion/quantile): the same ``_collapse_to_unit_totals``
-        sum ``moments(grain="total")`` already uses, with the same declared
+        sum ``moments(grain="total")`` already uses, over the same observed rows
+        for a ``missing="skip"`` metric, with the same declared
         ``missing``/winsorization policy applied afterward (mirroring
         ``_moment_rows``, which ``moments(grain="total")`` itself feeds
         the identical collapsed frame through -- this method and that
@@ -2345,7 +2398,7 @@ class FramePanelSource(SequentialSourceMixin):
             require_evidence(self, raw_outcomes=True)
         spec = self._unit_total_spec(metric)
         admitted = _admit_panel_totals(
-            self._sparse_panel,
+            self._observed_panel(spec),
             self._exposure,
             value_columns=[c for c in (spec.y_column, spec.denominator) if c],
             observation_end=self._observation_end,
@@ -2653,6 +2706,8 @@ class FramePanelSource(SequentialSourceMixin):
         specs = _apply_plan_methods(
             _coerce_source_metrics(metrics, design=design, schema=schema), plan
         )
+        uptake, uptake_role = _resolve_uptake_column(design, uptake)
+        _refuse_measured_covariates(specs, design, uptake)
         if isinstance(design, Encouragement):
             retention = [spec.name for spec in specs if spec.type == "retention"]
             if retention:
@@ -2685,7 +2740,6 @@ class FramePanelSource(SequentialSourceMixin):
 
         control = canonical_control_for_frame(frame, group, control)
         design = canonical_design_for_frame(frame, group, design)
-        uptake, uptake_role = _resolve_uptake_column(design, uptake)
         sequential_mapping = frame_observation_mapping(
             unit=unit, group=group, uptake=uptake, date=date, exposure_date=exposure_date
         )
