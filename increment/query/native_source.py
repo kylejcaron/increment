@@ -2445,7 +2445,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             )
         elif aggregation == "count_distinct":
             values = scoped.group_by("unit_id").agg(
-                **{name: scoped.value.nunique().cast("float64")}
+                **{name: scoped.distinct_value.nunique().cast("float64")}
             )
         elif aggregation == "min":
             values = scoped.group_by("unit_id").agg(**{name: scoped.value.min()})

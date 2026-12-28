@@ -1091,7 +1091,9 @@ class ArtifactPublisher:
         elif measure.aggregation == "count":
             grouped = scoped.group_by("unit_id").agg(value=scoped.value.count().cast("float64"))
         elif measure.aggregation == "count_distinct":
-            grouped = scoped.group_by("unit_id").agg(value=scoped.value.nunique().cast("float64"))
+            grouped = scoped.group_by("unit_id").agg(
+                value=scoped.distinct_value.nunique().cast("float64")
+            )
         elif measure.aggregation == "avg_event":
             grouped = scoped.group_by("unit_id").agg(value=scoped.value.mean())
         elif measure.aggregation == "avg_calendar_day":

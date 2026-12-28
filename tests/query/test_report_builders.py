@@ -242,7 +242,8 @@ def test_calendar_periods_refuses_unknown_grain(con):
     assert exc_info.value.context["grain"] == "fortnight"
 
 
-def test_period_unit_values_refuses_unknown_aggregation():
+@pytest.mark.parametrize("aggregation", ["bogus", "count_distinct"])
+def test_period_unit_values_refuses_unknown_aggregation(aggregation):
     stats = ibis.memtable(
         {
             "unit_id": ["u1"],
@@ -256,14 +257,14 @@ def test_period_unit_values_refuses_unknown_aggregation():
     with pytest.raises(InvalidRequestError) as exc_info:
         period_unit_values(
             stats,
-            aggregation="bogus",
+            aggregation=aggregation,
             grain="week",
             week_start="monday",
             start=dt.date(2026, 1, 1),
             end_edge=dt.date(2026, 1, 31),
         )
     assert exc_info.value.code == "query.builders.unknown_aggregation"
-    assert exc_info.value.context["aggregation"] == "bogus"
+    assert exc_info.value.context["aggregation"] == aggregation
 
 
 def test_unknown_aggregation_entry_points_share_canonical_code(con, fact_table, dimmed_fact_table):
@@ -596,7 +597,7 @@ def test_ratio_period_values_point_estimates(con, fact_table):
     assert wk1.value == pytest.approx(35.0)
 
 
-def test_period_unit_values_min_max_count_distinct(con, fact_table):
+def test_period_unit_values_min_max(con, fact_table):
     # Per-unit-day sums in week 1: u1 day5=10, u1 day6=20, u2 day7=5.
     metric = MeanMetric(name="rev", entity="user_id", fact="purchase", aggregation="min")
     events = metric_events(fact_table, metric, value_column="revenue")
@@ -619,38 +620,6 @@ def test_period_unit_values_min_max_count_distinct(con, fact_table):
         (max_vals.unit_id == "u1") & (max_vals.period.dt.date == dt.date(2026, 1, 5))
     ].iloc[0]
     assert u1_wk1.y == pytest.approx(20.0)  # max(10, 20)
-
-    distinct_vals = con.execute(period_unit_values(stats, aggregation="count_distinct", **kw))
-    u1_wk1 = distinct_vals[
-        (distinct_vals.unit_id == "u1") & (distinct_vals.period.dt.date == dt.date(2026, 1, 5))
-    ].iloc[0]
-    assert u1_wk1.y == pytest.approx(2.0)  # distinct daily sums {10, 20}
-    u2_wk1 = distinct_vals[
-        (distinct_vals.unit_id == "u2") & (distinct_vals.period.dt.date == dt.date(2026, 1, 5))
-    ].iloc[0]
-    assert u2_wk1.y == pytest.approx(1.0)  # distinct daily sums {5}
-    # Equal daily sums: raw values [1, 2] on Jan 5 and [3] on Jan 6 give daily sums {3, 3}.
-    # The per-unit statistic counts distinct daily sums (1), not the three raw values.
-    # Public calendar means refuse count_distinct (tests/test_reporting.py); this pins only
-    # the internal daily-sum contract that period_unit_values retains.
-    equal_rows = [
-        ("u1", dt.datetime(2026, 1, 5, 10), "purchase", 1.0),
-        ("u1", dt.datetime(2026, 1, 5, 11), "purchase", 2.0),
-        ("u1", dt.datetime(2026, 1, 6, 10), "purchase", 3.0),
-    ]
-    equal_fact = _typed_fact_table(con, equal_rows, "float64", name="equal_events")
-    distinct_metric = MeanMetric(
-        name="m", entity="unit_id", fact="purchase", aggregation="count_distinct"
-    )
-    distinct_stats = unit_day_stats(
-        metric_events(equal_fact, distinct_metric, value_column="revenue"),
-        source_key="events",
-    )
-    equal_vals = con.execute(period_unit_values(distinct_stats, aggregation="count_distinct", **kw))
-    eq_u1 = equal_vals[
-        (equal_vals.unit_id == "u1") & (equal_vals.period.dt.date == dt.date(2026, 1, 5))
-    ].iloc[0]
-    assert eq_u1.y == pytest.approx(1.0)  # distinct daily sums {3}, not raw distinct 3
 
 
 def test_period_population_time_varying(con, fact_table):

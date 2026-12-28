@@ -557,6 +557,37 @@ _SUPPORTED_CONTEXT_FORMAT = 2
 _WINDOW_DAY_EDGES = frozenset({"start", "end", "observation_horizon"})
 
 
+def _refuse_distinct_counts(metrics: Any) -> None:
+    """Refuse dumped *metrics* that count distinct values, which stored daily sums cannot give.
+
+    A context an earlier release stored with such a metric refuses too: its relations
+    hold the same daily sums.
+    """
+    for metric in metrics if isinstance(metrics, (list, tuple)) else ():
+        if not isinstance(metric, Mapping):
+            continue
+        parts = (metric, metric.get("numerator"), metric.get("denominator"))
+        if any(
+            isinstance(part, Mapping) and part.get("aggregation") == "count_distinct"
+            for part in parts
+        ):
+            route = (
+                "analyze it with from_definitions, or count the distinct values per user in the "
+                "fact source's SQL, declare that count with aggregation: sum, and publish again"
+            )
+            raise ArtifactContractError(
+                "artifact.evidence.unavailable",
+                f"metric {metric.get('name')!r} counts distinct values (count_distinct), and a "
+                "unit-day artifact keeps only each user's daily sums, which cannot give that "
+                f"count; {route}",
+                context={
+                    "metric": metric.get("name"),
+                    "aggregation": "count_distinct",
+                    "route": route,
+                },
+            )
+
+
 def validate_artifact_context(context: Any) -> Any:
     """Validate context format, canonical JSON, and caller-visible hash."""
     received = getattr(context, "context_format", None)
@@ -595,6 +626,9 @@ def validate_artifact_context(context: Any) -> Any:
     exclusion = design.get("exclusion_restriction") if isinstance(design, Mapping) else None
     if isinstance(design, Mapping) and design.get("mechanism") == "switchback":
         refuse_unit_day_artifact(str(parsed.get("experiment_name")))
+    definitions = parsed.get("definitions")
+    if isinstance(definitions, Mapping):
+        _refuse_distinct_counts(definitions.get("metrics"))
     if isinstance(exclusion, Mapping) and "acknowledged" in exclusion:
         raise ArtifactContractError(
             "artifact.context.legacy_exclusion_acknowledged",

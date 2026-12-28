@@ -715,12 +715,14 @@ def resolved_measure_key(
     tuple[tuple[str, str, tuple[str | int | float | bool, ...]], ...],
     str | None,
     FactNullPolicy,
+    bool,
 ]:
     """Identity of the resolved measure *ref* reduces to, before aggregation.
 
     A resolved measure is a fact plus its filters plus a value column plus the
-    fact's NULL rule - everything `metric_events` needs to build one ref's
-    events. Two refs that produce the same key here produce identical
+    fact's NULL rule, and whether its distinct values are counted - everything
+    `metric_events` needs to build one ref's events. Two refs that produce the
+    same key here produce identical
     `metric_events` output in every load-bearing column, which is how the
     definitions source dedupes declared metrics down to the distinct measures
     actually scanned.
@@ -744,7 +746,13 @@ def resolved_measure_key(
         filters_key,
         None if _is_occurrence_only(ref) else value_column,
         null_policy,
+        _counts_distinct(ref),
     )
+
+
+def _counts_distinct(ref: object) -> bool:
+    """Whether *ref* counts distinct raw values, which its daily sums cannot recover."""
+    return getattr(ref, "aggregation", None) == "count_distinct"
 
 
 def measure_rows(fact_table: ir.Table, ref: FactRef) -> ir.Table:
@@ -814,7 +822,8 @@ def metric_events(
     -------
     ir.Table
         Columns: `unit_id`, `ts`, `metric`, `value` (1 per event for an
-        occurrence-only ref).
+        occurrence-only ref), and for a per-unit ``count_distinct`` ref
+        `distinct_value`, the raw value in the column's own type.
     """
     # ── Determine the reference Measure/FactRef ────────────────────────
     if isinstance(metric, RatioMetric):
@@ -846,17 +855,24 @@ def metric_events(
     value = filtered[value_column or "value"]
     if value.type().is_boolean():
         value = value.ifelse(1, 0)
-    if isinstance(metric, TotalMetric) and metric.aggregation == "count_distinct":
+    distinct: dict[str, ir.Value] = {}
+    if _counts_distinct(_ref):
         # Distinct counts compare raw values; a float64 cast merges distinct
         # integers above 2**53, so the zero policy coalesces in the value's type.
         if null_policy == "zero":
             value = ibis.coalesce(value, ibis.literal(0, type=value.type()))
+        if not isinstance(metric, TotalMetric):
+            distinct["distinct_value"] = value
+            # A value without a numeric reading, such as a name, only occurs.
+            if not value.type().is_numeric():
+                value = ibis.literal(1, type="int32")
+            value = value.cast("float64")
     else:
         value = value.cast("float64")
         if null_policy == "zero":
             value = ibis.coalesce(value, 0.0)
-    return filtered.mutate(metric=ibis.literal(metric.name), value=value).select(
-        "unit_id", "ts", "metric", "value", *keep
+    return filtered.mutate(metric=ibis.literal(metric.name), value=value, **distinct).select(
+        "unit_id", "ts", "metric", "value", *distinct, *keep
     )
 
 
@@ -970,6 +986,39 @@ def validate_site_volume_metric(metric: Metric) -> None:
         )
 
 
+# The additive per-unit-per-day state every aggregation but `count_distinct` reads,
+# and the two counts that one needs as well. Both are 0 on a day without events.
+_DAY_STATE = ("n_events", "sum_value", "min_value", "max_value")
+_DISTINCT_STATE = ("n_values", "n_new_values")
+
+
+def _zero_filled_state(
+    state: ir.Table, columns: Sequence[str] = (*_DAY_STATE, *_DISTINCT_STATE), *, prefix: str = ""
+) -> dict[str, ir.Value]:
+    """The day-state *columns* that *state* carries under *prefix*, 0 on an unmatched day."""
+    return {
+        name: ibis.coalesce(state[prefix + name], 0 if name.startswith("n_") else 0.0)
+        for name in columns
+        if prefix + name in state.columns
+    }
+
+
+def _with_new_values(state: ir.Table, days: ir.Table, keys: Sequence[str]) -> ir.Table:
+    """Add `n_new_values` to *state*: a unit's values on that day that none of its earlier days hold.
+
+    *days* are the raw rows *state* reduces, with their `ds` and `distinct_value`.
+    Summed over a unit's days from its first through any later one, this counts
+    each value once; every window and running count is such a run of days.
+    """
+    seen = days.filter(days.distinct_value.notnull())
+    first = seen.group_by([*keys, "distinct_value"]).agg(ds=seen.ds.min())
+    new = first.group_by([*keys, "ds"]).agg(n_new_values=first.count())
+    joined = state.left_join(new, [*keys, "ds"], rname="{name}_new")
+    return joined.select(
+        *(state[name] for name in state.columns), **_zero_filled_state(new, ("n_new_values",))
+    )
+
+
 def unit_day_stats(
     events: ir.Table,
     *,
@@ -993,18 +1042,28 @@ def unit_day_stats(
     -------
     ir.Table
         Columns: `unit_id`, `ds`, `source_key`, `n_events`, `sum_value`,
-        `min_value`, `max_value`.
+        `min_value`, `max_value`; for *events* with a `distinct_value` also
+        `n_values`, the distinct values of the day, and `n_new_values`, those
+        on none of the unit's earlier days in *events*.
     """
     offset = experiment.day_boundary_offset if experiment is not None else day_boundary_offset
     daily = events.mutate(ds=_local_date_at_offset(events.ts, offset))
+    distinct = "distinct_value" in events.columns
     stats = daily.group_by(["unit_id", "ds"]).agg(
         n_events=daily.count(),
         sum_value=daily.value.sum(),
         min_value=daily.value.min(),
         max_value=daily.value.max(),
+        **({"n_values": daily.distinct_value.nunique()} if distinct else {}),
     )
+    if distinct:
+        stats = _with_new_values(stats, daily, ["unit_id"])
     return stats.mutate(source_key=ibis.literal(source_key)).select(
-        "unit_id", "ds", "source_key", "n_events", "sum_value", "min_value", "max_value"
+        "unit_id",
+        "ds",
+        "source_key",
+        *_DAY_STATE,
+        *(_DISTINCT_STATE if distinct else ()),
     )
 
 
@@ -1072,9 +1131,7 @@ def aggregate_stats(stats: ir.Table, *, aggregation: str) -> ir.Table:
     if aggregation == "max":
         return g.agg(y=stats.max_value.max())
     if aggregation == "count_distinct":
-        # Day-grain by construction: this counts distinct daily-SUMMED
-        # values, not distinct raw event values.
-        return g.agg(y=stats.sum_value.nunique().cast("float64"))
+        return g.agg(y=stats.n_new_values.sum().cast("float64"))
     _raise("query.builders.unknown_aggregation", aggregation=aggregation)
 
 
@@ -1095,7 +1152,7 @@ def _measure_totals(keys: ir.Table, dense: ir.Table, aggregation: str) -> ir.Tab
         observed = dense.filter(dense.n_events > 0)
         agg = aggregate_stats(observed, aggregation="avg_event")
         return keys.join(agg, "unit_id").select(*key_cols, "y")
-    if aggregation in ("min", "max", "count_distinct"):
+    if aggregation in ("min", "max"):
         observed = dense.filter(dense.n_events > 0)
         agg = aggregate_stats(observed, aggregation=aggregation)
         totals = keys.left_join(agg, "unit_id").select(*key_cols, "y")
@@ -1110,13 +1167,13 @@ def _finalize_state_value(state: ir.Table, aggregation: str) -> ir.Table:
     ``_measure_totals``'s per-aggregation unit-inclusion rule, applied to a
     SINGLE row instead of collapsing across every day in a window.
 
-    ``sum``/``count``/``avg_calendar_day`` are defined at zero events and
+    ``sum``/``count``/``count_distinct``/``avg_calendar_day`` are defined at zero events and
     always kept (``avg_calendar_day`` divides by one calendar day at this
     grain, so it equals ``sum_value`` here -- the day-count divisor only
     matters once multiple days combine, see ``_asof_masked_value``).
     ``avg_event`` is undefined at zero events (0/0): the row is DROPPED,
-    not zero-filled. ``min``/``max``/``count_distinct`` are undefined at
-    zero events too, but folded to the ``0.0``/``0`` identity KEPT --
+    not zero-filled. ``min``/``max`` are undefined at
+    zero events too, but folded to the ``0.0`` identity KEPT --
     *state*'s ``min_value``/``max_value`` already carry that zero-fill
     (see ``_dense_unit_days``/``unit_day_panel``), so no unit is dropped.
     """
@@ -1132,7 +1189,7 @@ def _finalize_state_value(state: ir.Table, aggregation: str) -> ir.Table:
     if aggregation == "max":
         return state.mutate(value=state.max_value)
     if aggregation == "count_distinct":
-        return state.mutate(value=(state.n_events > 0).cast("int32").cast("float64"))
+        return state.mutate(value=state.n_values.cast("float64"))
     _raise("query.builders.unknown_aggregation", aggregation=aggregation)
 
 
@@ -1405,7 +1462,13 @@ def join_pre_period_covariate(
 ) -> ir.Table:
     """Attach one fixed per-unit covariate, preserving implicit zero-fill."""
     original = list(table.columns)
-    pre_totals = pre_stats.group_by("unit_id").agg(x=pre_stats.sum_value.sum())
+    # A `count_distinct` metric's own covariate counts the pre-period's distinct values.
+    total = (
+        pre_stats.n_new_values.sum().cast("float64")
+        if "n_new_values" in pre_stats.columns
+        else pre_stats.sum_value.sum()
+    )
+    pre_totals = pre_stats.group_by("unit_id").agg(x=total)
     joined = table.left_join(pre_totals, "unit_id")
     if missing == "impute":
         mean = pre_totals.aggregate(mean=pre_totals.x.mean()).as_scalar()
@@ -1472,9 +1535,10 @@ def unit_day_panel(
     Carries the same mergeable sufficient state `unit_day_stats` produces
     (`n_events`, `sum_value`, `min_value`, `max_value`) rather than a
     single pre-summed `value` -- a caller needing this metric's declared
-    aggregation (`avg_event`, `min`, `max`, `count_distinct`, not just
+    aggregation (`avg_event`, `min`, `max`, not just
     `sum`) must be able to recombine this state over any requested day or
-    window; see `_finalize_daily_state`/`_asof_masked_value`.
+    window; see `_finalize_daily_state`/`_asof_masked_value`. Events of a
+    `count_distinct` measure add `n_values` and `n_new_values`, as there.
 
     Parameters
     ----------
@@ -1497,7 +1561,8 @@ def unit_day_panel(
     ir.Table
         Columns: `unit_id`, `ds`, `experiment_id`, `group_id`, `metric`,
         `n_events` (0-filled), `sum_value`/`min_value`/`max_value`
-        (0.0-filled), `first_exposure_ts`, `first_exposure_date`, `day_offset`.
+        (0.0-filled), `first_exposure_ts`, `first_exposure_date`, `day_offset`,
+        and for a `count_distinct` measure `n_values`, `n_new_values` (0-filled).
     """
     _metric_literal = ibis.literal(metric_name) if metric_name else None
 
@@ -1528,6 +1593,7 @@ def unit_day_panel(
     value = joined.value
     if value.type().is_boolean():
         value = value.ifelse(1, 0)
+    distinct = "distinct_value" in events.columns
     collapse = joined.group_by(
         [
             "unit_id",
@@ -1543,37 +1609,26 @@ def unit_day_panel(
         sum_value=value.sum(),
         min_value=value.min(),
         max_value=value.max(),
+        **({"n_values": joined.distinct_value.nunique()} if distinct else {}),
     )
+    if distinct:
+        collapse = _with_new_values(collapse, joined, ["experiment_id", "unit_id"])
 
     # ── Fill nulls and stamp the metric name ────────────────────────
-    if _metric_literal is not None:
-        result = collapse.mutate(
-            n_events=ibis.coalesce(collapse.n_events, 0),
-            sum_value=ibis.coalesce(collapse.sum_value, 0.0),
-            min_value=ibis.coalesce(collapse.min_value, 0.0),
-            max_value=ibis.coalesce(collapse.max_value, 0.0),
-            metric=_metric_literal,
-        )
-    else:
-        # Infer metric name from the events table (metric_events stamps every
-        # row with the metric's literal name, so .min() is deterministic).
-        result = collapse.mutate(
-            n_events=ibis.coalesce(collapse.n_events, 0),
-            sum_value=ibis.coalesce(collapse.sum_value, 0.0),
-            min_value=ibis.coalesce(collapse.min_value, 0.0),
-            max_value=ibis.coalesce(collapse.max_value, 0.0),
-            metric=events.metric.min(),
-        )
+    # Without a name, infer it from the events table (metric_events stamps every
+    # row with the metric's literal name, so .min() is deterministic).
+    result = collapse.mutate(
+        **_zero_filled_state(collapse),
+        metric=events.metric.min() if _metric_literal is None else _metric_literal,
+    )
     return result.select(
         "unit_id",
         "ds",
         "experiment_id",
         "group_id",
         "metric",
-        "n_events",
-        "sum_value",
-        "min_value",
-        "max_value",
+        *_DAY_STATE,
+        *(_DISTINCT_STATE if distinct else ()),
         "first_exposure_ts",
         "first_exposure_date",
         "day_offset",
@@ -1749,10 +1804,7 @@ def _dense_unit_days(
             if column in spine_tbl.columns
         },
         **({cluster_alias: spine_tbl[cluster]} if cluster is not None else {}),
-        n_events=ibis.coalesce(stats_tbl.n_events, 0),
-        sum_value=ibis.coalesce(stats_tbl.sum_value, 0.0),
-        min_value=ibis.coalesce(stats_tbl.min_value, 0.0),
-        max_value=ibis.coalesce(stats_tbl.max_value, 0.0),
+        **_zero_filled_state(stats_tbl),
     )
 
 
@@ -2164,8 +2216,9 @@ def unit_totals(  # noqa: PLR0913
     * conversion / retention - 1 if any event occurred in the window (or,
       for retention, on/after ``threshold_days``), else 0.
     * mean (sum/count/avg_event/avg_calendar_day/min/max/count_distinct) -
-      sum/count delegate to ``aggregate_stats`` on the zero-filled window;
-      min/max/count_distinct use observed event days only, so a zero-filled
+      sum/count/count_distinct delegate to ``aggregate_stats`` on the zero-filled
+      window; count_distinct counts the raw values of the window, each once;
+      min/max use observed event days only, so a zero-filled
       day never injects a phantom value; avg_event divides by event count,
       while avg_calendar_day divides by the inclusive admitted day count.
       Both averages are undefined for a zero-event window.
@@ -2800,27 +2853,17 @@ def asof_group_summary(
         )
         if den_panel is not None:
             assert isinstance(metric, RatioMetric)
+            state = (*_DAY_STATE, *_DISTINCT_STATE)
             den_vals = den_panel.select(
                 "unit_id",
                 "experiment_id",
                 "ds",
-                den_n_events="n_events",
-                den_sum_value="sum_value",
-                den_min_value="min_value",
-                den_max_value="max_value",
+                **{f"den_{name}": name for name in state if name in den_panel.columns},
             )
             aligned = panel.left_join(den_vals, _panel_row_key(panel, den_vals), rname="{name}_dv")
-            state_cols = [
-                c
-                for c in panel.columns
-                if c not in ("n_events", "sum_value", "min_value", "max_value")
-            ]
             aligned = aligned.select(
-                *state_cols,
-                n_events=ibis.coalesce(aligned.den_n_events, 0),
-                sum_value=ibis.coalesce(aligned.den_sum_value, 0.0),
-                min_value=ibis.coalesce(aligned.den_min_value, 0.0),
-                max_value=ibis.coalesce(aligned.den_max_value, 0.0),
+                *(c for c in panel.columns if c not in state),
+                **_zero_filled_state(aligned, state, prefix="den_"),
             )
             den_panel = _asof_masked_value(
                 aligned,
@@ -3017,8 +3060,7 @@ def _asof_masked_value(
     calendar days (not events); ``min``/``max`` take the running extremum
     over observed (``n_events > 0``) days only, folded to ``0.0`` before
     any event (KEPT, mirrors the window-level convention); ``count_distinct``
-    is an exact running union of observed days' ``sum_value`` (the same
-    day-grain distinct target ``aggregate_stats`` uses at window grain).
+    sums ``n_new_values``, which counts each raw value on its first day only.
     Never averages daily means, and never sums daily distinct counts
     across repeated keys.
     """
@@ -3066,11 +3108,8 @@ def _asof_masked_value(
             asof_value=ibis.coalesce(panel.max_value.max(where=observed).over(w), 0.0)
         )
     if aggregation == "count_distinct":
-        candidate = observed.ifelse(panel.sum_value, ibis.null().cast("float64"))
         return panel.mutate(
-            asof_value=ibis.coalesce(
-                candidate.collect().over(w).unique().length().cast("float64"), 0.0
-            )
+            asof_value=panel.n_new_values.sum(where=in_window).over(w).cast("float64")
         )
     _raise("query.builders.unknown_aggregation", aggregation=aggregation)
 

@@ -224,9 +224,10 @@ def period_unit_values(
     ``avg_event`` means per-event (``sum_value.sum() / n_events.sum()``)
     over observed events only. ``avg_calendar_day`` means each unit's
     qualifying sum divided by the inclusive admitted calendar-day count,
-    including zero-event days. ``min``/``max``/``count_distinct`` range over
+    including zero-event days. ``min``/``max`` range over
     observed days only (this table is sparse - no zero-filled days exist to
-    pollute them).
+    pollute them). ``count_distinct`` is refused: a period can start after a
+    value was first seen, which this table does not record.
     """
     start_lit = ibis.literal(start)
     edge = ibis.literal(end_edge) if isinstance(end_edge, dt.date) else end_edge
@@ -252,8 +253,6 @@ def period_unit_values(
         return g.agg(y=scoped.min_value.min())
     if aggregation == "max":
         return g.agg(y=scoped.max_value.max())
-    if aggregation == "count_distinct":
-        return g.agg(y=scoped.sum_value.nunique().cast("float64"))
     refuse(UNKNOWN_AGGREGATION, aggregation=aggregation)
 
 
@@ -459,8 +458,6 @@ def total_period_values(
     elif aggregation == "count":
         agg = g.agg(value=scoped.count().cast("float64"))
     elif aggregation == "count_distinct":
-        # Distinct raw event values - events are pre-daily-summing here,
-        # so the aggregate_stats daily-sum caveat does not apply.
         agg = g.agg(value=scoped.value.nunique().cast("float64"))
     elif aggregation == "avg_event":
         agg = g.agg(value=scoped.value.mean())
@@ -500,8 +497,7 @@ def active_period_values(
 ) -> ir.Table:
     """Distinct entities with >=1 qualifying event per period (+dims).
 
-    Exact entity dedup on ``unit_id`` - immune to the distinct
-    daily-summed-values caveat on ``aggregate_stats``'s count_distinct.
+    Exact entity dedup on ``unit_id``.
     Undimensioned: dense, empty periods emit 0. Dimensioned: sparse, like
     :func:`total_period_values`.
     """

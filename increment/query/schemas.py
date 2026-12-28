@@ -42,10 +42,9 @@ UNIT_DAY_PANEL = frozenset(
         "experiment_id",
         "group_id",
         "metric",
-        # Mergeable per-unit-day sufficient state -- the same shape
-        # `unit_day_stats` produces -- so a caller can recombine it under
-        # any declared aggregation (avg_event/min/max/count_distinct, not
-        # just sum), never a single pre-summed `value` column.
+        # Mergeable per-unit-day sufficient state, as `unit_day_stats` produces it, so a
+        # caller can recombine it under any declared aggregation. A `count_distinct`
+        # measure adds `n_values` and `n_new_values`.
         "n_events",
         "sum_value",
         "min_value",
