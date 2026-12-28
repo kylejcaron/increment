@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from scripts import install_dev_hooks
+
+pytestmark = pytest.mark.tooling
 
 
 def _run(
@@ -30,7 +33,7 @@ def stable_tool(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Path, str]]:
     if match is None:
         pytest.fail(f"could not read installed prek version: {version_output!r}")
 
-    # Evidence-backed runs place tmp_path inside the project; user tools cannot live there.
+    # `tmp_path` can be set to a folder of the project; user tools cannot live there.
     with tempfile.TemporaryDirectory(prefix="increment-hook-tool-") as directory:
         tool_bin = Path(directory) / "bin"
         tool_bin.mkdir()
@@ -54,7 +57,7 @@ def _repository(path: Path, *, prek_version: str) -> Path:
         "    hooks:\n"
         "      - id: local-boundary-check\n"
         "        name: local boundary check\n"
-        "        entry: python .hook_check.py\n"
+        f"        entry: {sys.executable} .hook_check.py\n"
         "        language: system\n"
         "        types: [python]\n",
         encoding="utf-8",

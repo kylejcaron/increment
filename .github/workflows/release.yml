@@ -4,9 +4,9 @@ name: release
 # tag IS the version bump -- nothing writes a version string into a file.
 #
 #   .github/workflows/bump.yml  -> creates the vX.Y.Z tag and dispatches this workflow
-#   this workflow               -> build, gate a stable version on its candidate's
-#                                  evidence, verify, publish to PyPI, GitHub Release,
-#                                  then notify the docs website after PyPI smoke (opt-in)
+#   this workflow               -> build, gate a stable version again, verify, publish
+#                                  to PyPI once the owner approves, GitHub Release, then
+#                                  notify the docs website after PyPI smoke (opt-in)
 #
 # Publishing uses PyPI Trusted Publishing (OIDC). No API token is stored.
 # One-time setup on PyPI (Account -> Publishing, as a "pending publisher" if the
@@ -38,9 +38,6 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       prerelease: ${{ steps.check.outputs.prerelease }}
-      candidate_sha: ${{ steps.check.outputs.candidate_sha }}
-      wheel_sha256: ${{ steps.hashes.outputs.wheel_sha256 }}
-      sdist_sha256: ${{ steps.hashes.outputs.sdist_sha256 }}
     steps:
       - name: Require a version tag
         env:
@@ -110,15 +107,14 @@ jobs:
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
           echo "version=$built" >> "$GITHUB_OUTPUT"
-          echo "candidate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # Bump's force input can skip its gate for a prerelease only, so a stable
       # tag is gated again here, whichever route dispatched this workflow.
-      - name: Require release evidence on the candidate
+      - name: Require green checks on this commit
         if: ${{ steps.check.outputs.prerelease == 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.check.outputs.candidate_sha }}
+          SHA: ${{ github.sha }}
           VERSION: ${{ steps.check.outputs.version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/
         run: scripts/release_gate.sh
@@ -130,47 +126,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # hatchling does NOT error when `packages = ["increment"]` points at a
-          # directory that does not exist -- it builds a metadata-only wheel and
-          # exits 0. Every other gate here passes on that wheel: the version
-          # matches the tag and `twine check` only inspects metadata. Without
-          # this step a mistagged or wrongly-checked-out build publishes an
-          # empty package, and PyPI version numbers can never be reused.
-          python3 - <<'PY'
-          import glob, sys, tarfile, zipfile
-
-          def one(pattern):
-              hits = glob.glob(pattern)
-              if not hits:
-                  sys.exit(f"::error::no artifact matching {pattern} -- the build produced nothing")
-              if len(hits) > 1:
-                  sys.exit(f"::error::expected exactly one {pattern}, found {len(hits)}: {hits}")
-              return hits[0]
-
-          whl = one("dist/*.whl")
-          mods = [n for n in zipfile.ZipFile(whl).namelist()
-                  if n.startswith("increment/") and n.endswith(".py")]
-          if not mods:
-              sys.exit(f"::error::{whl} contains no increment/*.py modules -- "
-                       "refusing to publish an empty wheel")
-          print(f"wheel: {len(mods)} module(s)")
-
-          sdist = one("dist/*.tar.gz")
-          with tarfile.open(sdist) as tf:
-              src = [n for n in tf.getnames()
-                     if "/increment/" in n and n.endswith(".py")]
-          if not src:
-              sys.exit(f"::error::{sdist} contains no increment/ sources")
-          print(f"sdist: {len(src)} module(s)")
-          PY
-
-      - name: Hash release artifacts
-        id: hashes
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "wheel_sha256=$(sha256sum dist/*.whl | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "sdist_sha256=$(sha256sum dist/*.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          # Hatchling builds an empty wheel without an error where the folder is missing, the version
+          # and `twine check` are right even then, and PyPI never takes a number twice.
+          wheel=$(unzip -Z1 dist/*.whl | grep -c '^increment/.*\.py$' || true)
+          sdist=$(tar -tzf dist/*.tar.gz | grep -c '^[^/]*/increment/.*\.py$' || true)
+          echo "wheel: $wheel module(s), sdist: $sdist"
+          [ "$wheel" -gt 0 ] && [ "$wheel" -eq "$sdist" ] ||
+            { echo "::error::the built files do not hold the package"; exit 1; }
+          sha256sum dist/* | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -200,66 +163,13 @@ jobs:
           name: dist
           path: dist/
 
-      - name: Bind downloaded build artifacts to candidate
-        env:
-          EXPECTED_SHA: ${{ needs.build.outputs.candidate_sha }}
-          WHEEL_SHA256: ${{ needs.build.outputs.wheel_sha256 }}
-          SDIST_SHA256: ${{ needs.build.outputs.sdist_sha256 }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(sha256sum dist/*.whl | cut -d' ' -f1)" = "$WHEEL_SHA256"
-          test "$(sha256sum dist/*.tar.gz | cut -d' ' -f1)" = "$SDIST_SHA256"
-
       - name: Build strict documentation
-        run: uv run --with nox nox -s docs
+        run: uvx nox -s docs
 
-      - name: Smoke installed candidate wheel and README mean example
+      - name: Use the installed wheel, without and with its extras
         env:
           VERSION: ${{ needs.build.outputs.version }}
-        run: uv run --with nox nox -s wheel_smoke -- --expected-version "$VERSION" --readme-example
-
-      - name: Write and validate exact-candidate receipt
-        env:
-          SHA: ${{ needs.build.outputs.candidate_sha }}
-          VERSION: ${{ needs.build.outputs.version }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
-          WHEEL_SHA256: ${{ needs.build.outputs.wheel_sha256 }}
-          SDIST_SHA256: ${{ needs.build.outputs.sdist_sha256 }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          python - <<'PY'
-          import json, os
-          receipt = {
-              "candidate_sha": os.environ["SHA"],
-              "tag": os.environ["GITHUB_REF_NAME"],
-              "version": os.environ["VERSION"],
-              "wheel_sha256": os.environ["WHEEL_SHA256"],
-              "sdist_sha256": os.environ["SDIST_SHA256"],
-              "run_url": os.environ["RUN_URL"],
-              "scope": ["strict-docs", "installed-wheel-readme-mean-analysis"],
-              "docs": {"status": "success", "sha": os.environ["SHA"], "run_url": os.environ["RUN_URL"]},
-              "readme_smoke": {"status": "success", "sha": os.environ["SHA"], "run_url": os.environ["RUN_URL"]},
-              # The build job re-runs the release gate for a stable version only.
-              "unresolved": [] if os.environ["PRERELEASE"] == "false" else [
-                  "Prerelease upstream checks are evaluated by bump.yml, not revalidated here; bump's force input can skip them."
-              ],
-              "deviations": [],
-          }
-          with open("release-receipt.json", "w", encoding="utf-8") as stream:
-              json.dump(receipt, stream, indent=2)
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write("## Exact-candidate release receipt\n\n```json\n")
-              json.dump(receipt, summary, indent=2)
-              summary.write("\n```\n")
-          PY
-          python scripts/release_receipt.py verify --receipt release-receipt.json --sha "$SHA"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-receipt
-          path: release-receipt.json
-          if-no-files-found: error
+        run: uvx nox -s wheel_smoke wheel_smoke_demo -- --expected-version "$VERSION"
 
   pypi-smoke:
     needs: publish

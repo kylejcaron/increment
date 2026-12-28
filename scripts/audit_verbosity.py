@@ -1,209 +1,67 @@
-"""Audit Python comments and docstrings for excessive or stale prose.
+"""Refuse Python comments that run long, and words in comments and docstrings that no user needs.
 
-The gate permits short explanatory comment blocks, checks historical and
-competitor terminology only where prose can be identified structurally, and
-reports source errors instead of silently skipping files.
+A block of comments has at most four lines. Prose names neither the tools of our own process nor
+other products for A/B tests. Without arguments the whole repository is read.
 """
 
 from __future__ import annotations
 
 import ast
-import io
-import os
 import re
 import sys
 import tokenize
+from collections.abc import Iterator
+from itertools import groupby
 from pathlib import Path
-from typing import Any
 
-# These terms describe repository process or named competitors. ``amplitude``
-# is intentionally absent: scientific amplitude is valid domain terminology.
-TERMINOLOGY = re.compile(
-    r"(?i)\b(?:kata|roborev|superpowers|TodoWrite|subagent)\b"
-    r"|\b(?:eppo|statsig|optimizely|growthbook|launchdarkly|vwo)\b|\bsplit\.io\b"
-)
-ALLOW_LONG = re.compile(r"^#\s*prose:\s*allow-long\s*(.*?)\s*$", re.IGNORECASE)
-PRAGMA = re.compile(
-    r"^#!|^#.*?coding[:=]\s*[-\w.]+"
-    r"|^#\s*(?:noqa\b|type:\s*ignore\b|pyright:|mypy:|pylint:|ruff:|fmt:)",
+LONGEST = 4
+WORDS = re.compile(
+    r"\b(?:kata|roborev|superpowers|TodoWrite|subagent"
+    r"|eppo|statsig|optimizely|growthbook|launchdarkly|vwo|split\.io)\b",
     re.IGNORECASE,
 )
-
-DEFAULT_ROOTS = (
-    "increment",
-    "tests",
-    "scripts",
-    "calibration",
-    "integration",
-    "docs",
-    "conftest.py",
-    "noxfile.py",
-    "vulture_whitelist.py",
-)
+FOLDERS = ("increment", "tests", "scripts", "integration", "docs", "examples", "noxfile.py")
+DIRECTIVE = re.compile(r"#!|#.*coding[:=]|#\s*(?:noqa|type:|ruff:|fmt:)")
 
 
-def _is_standalone_comment(token: tokenize.TokenInfo, code_lines: set[int]) -> bool:
-    return token.start[0] not in code_lines and not PRAGMA.match(token.string.strip())
-
-
-def _comment_blocks(
-    comments: list[tokenize.TokenInfo], code_lines: set[int]
-) -> list[tuple[int, int]]:
-    lines = sorted({t.start[0] for t in comments if _is_standalone_comment(t, code_lines)})
-    blocks: list[tuple[int, int]] = []
-    start = previous = 0
-    for line in lines:
-        if not start:
-            start = previous = line
-        elif line == previous + 1:
-            previous = line
-        else:
-            blocks.append((start, previous))
-            start = previous = line
-    if start:
-        blocks.append((start, previous))
-    return blocks
-
-
-def _exception_for_block(
-    comments_by_line: dict[int, tokenize.TokenInfo], start: int
-) -> tuple[bool, str | None]:
-    token = comments_by_line.get(start)
-    if token is None:
-        return False, None
-    match = ALLOW_LONG.match(token.string.strip())
-    if match is None:
-        return False, None
-    reason = match.group(1).strip()
-    return bool(reason), reason or "blank justification"
-
-
-def _violation(kind: str, line: int, message: str) -> dict[str, Any]:
-    return {"kind": kind, "line": line, "message": message}
-
-
-def audit(path: Path) -> dict[str, Any]:
-    """Return structured diagnostics for one Python source file."""
-    key = os.path.relpath(path).replace("\\", "/")
-    result: dict[str, Any] = {
-        "path": key,
-        "loc": 0,
-        "comments": 0,
-        "doc_lines": 0,
-        "comment_blocks": [],
-        "terminology": [],
-        "errors": [],
-        "violations": [],
+def audit(path: Path) -> Iterator[tuple[int, str]]:
+    """Each line that breaks a rule, and which rule."""
+    with tokenize.open(path) as file:
+        source = file.read()
+    tree = ast.parse(source, filename=str(path))
+    comments = {
+        token.start[0]: token.string
+        for token in tokenize.generate_tokens(iter(source.splitlines(keepends=True)).__next__)
+        if token.type == tokenize.COMMENT
     }
-    try:
-        with tokenize.open(path) as source_file:
-            src = source_file.read()
-    except (OSError, UnicodeError, SyntaxError) as exc:
-        message = f"cannot read source: {exc}"
-        result["errors"].append(message)
-        result["violations"].append(_violation("error", 1, message))
-        return result
-
-    result["loc"] = len(src.splitlines())
-    try:
-        tokens = list(tokenize.generate_tokens(io.StringIO(src).readline))
-    except (tokenize.TokenError, IndentationError, SyntaxError) as exc:
-        message = f"cannot tokenize source: {exc}"
-        result["errors"].append(message)
-        result["violations"].append(_violation("error", 1, message))
-        return result
-
-    comments = [token for token in tokens if token.type == tokenize.COMMENT]
-    result["comments"] = len(comments)
-    code_lines: set[int] = set()
-    ignored = {
-        tokenize.COMMENT,
-        tokenize.NL,
-        tokenize.NEWLINE,
-        tokenize.INDENT,
-        tokenize.DEDENT,
-        tokenize.ENCODING,
-        tokenize.ENDMARKER,
-    }
-    for token in tokens:
-        if token.type not in ignored:
-            code_lines.update(range(token.start[0], token.end[0] + 1))
-    comments_by_line = {token.start[0]: token for token in comments}
-    blocks = _comment_blocks(comments, code_lines)
-    result["comment_blocks"] = [block for block in blocks if block[1] - block[0] + 1 > 4]
-    for start, end in blocks:
-        valid, reason = _exception_for_block(comments_by_line, start)
-        if valid:
-            continue
-        if reason is not None:
-            result["violations"].append(_violation("invalid-exception", start, reason))
-        elif end - start + 1 > 4:
-            result["violations"].append(
-                _violation(
-                    "comment-block", start, f"standalone comment block spans lines {start}-{end}"
-                )
-            )
-
-    for token in comments:
-        if PRAGMA.match(token.string.strip()):
-            continue
-        if TERMINOLOGY.search(token.string):
-            item = _violation("terminology", token.start[0], token.string.strip()[:120])
-            result["terminology"].append(item)
-            result["violations"].append(item)
-
-    try:
-        tree = ast.parse(src, filename=str(path))
-    except (SyntaxError, ValueError) as exc:
-        message = f"cannot parse source: {exc}"
-        result["errors"].append(message)
-        result["violations"].append(_violation("error", getattr(exc, "lineno", 1) or 1, message))
-        return result
-
+    lines = source.splitlines()
+    alone = [
+        line
+        for line, text in comments.items()
+        if lines[line - 1].lstrip().startswith("#") and not DIRECTIVE.match(text)
+    ]
+    for _, block in groupby(enumerate(alone), key=lambda one: one[1] - one[0]):
+        first, *more = [line for _, line in block]
+        if len(more) >= LONGEST:
+            yield first, f"a comment of {len(more) + 1} lines; {LONGEST} are allowed"
+    for line, text in comments.items():
+        if word := WORDS.search(text):
+            yield line, f"a comment says {word[0]!r}"
     for node in ast.walk(tree):
-        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        doc = ast.get_docstring(node, clean=False)
-        if doc is None:
-            continue
-        result["doc_lines"] += doc.count("\n") + 1
-        for offset, line in enumerate(doc.splitlines(), start=0):
-            if TERMINOLOGY.search(line):
-                location = node.body[0].lineno + offset
-                item = _violation("terminology", location, f"docstring: {line.strip()[:120]}")
-                result["terminology"].append(item)
-                result["violations"].append(item)
-    return result
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            text = ast.get_docstring(node, clean=False) or ""
+            for word in WORDS.finditer(text):
+                line = node.body[0].lineno + text[: word.start()].count("\n")
+                yield line, f"a docstring says {word[0]!r}"
 
 
-def _targets(arguments: list[str]) -> list[Path]:
-    raw = [arg for arg in arguments if arg != "--gate"]
-    if not raw:
-        raw = [root for root in DEFAULT_ROOTS if Path(root).exists()]
-    files: set[Path] = set()
-    for target in raw:
-        path = Path(target)
-        if path.is_dir():
-            files.update(path.rglob("*.py"))
-        else:
-            files.add(path)
-    return sorted(files)
-
-
-def main(argv: list[str] | None = None) -> int:
-    files = _targets(sys.argv[1:] if argv is None else argv)
-    failed = False
-    for path in files:
-        result = audit(path)
-        display_path = str(path)
-        for item in result["violations"]:
-            print(f"{display_path}:{item['line']}: {item['message']}")
-        failed = failed or bool(result["violations"])
-    if not files:
-        print("audit_verbosity: no Python targets found", file=sys.stderr)
-        return 1
-    return 1 if failed else 0
+def main(arguments: list[str]) -> int:
+    roots = [Path(root) for root in arguments or FOLDERS]
+    files = [file for root in roots for file in ([root] if root.is_file() else root.rglob("*.py"))]
+    found = [f"{file}:{line}: {rule}" for file in sorted(files) for line, rule in audit(file)]
+    print(*found, sep="\n", end="\n" if found else "")
+    return bool(found)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

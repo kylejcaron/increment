@@ -11,6 +11,8 @@ from scripts.check_push_targets import (
     parse_push_updates,
 )
 
+pytestmark = pytest.mark.tooling
+
 
 def _run(*args: str, cwd: Path | None = None) -> str:
     return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
