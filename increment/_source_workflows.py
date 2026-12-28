@@ -31,6 +31,7 @@ from increment.decision import DefinitionsArmAnalysisState
 from increment.errors import InvalidRequestError, RefusalSpec, refuse
 from increment.query.artifact_contract import (
     ArtifactContractError,
+    refuse_distinct_counts,
     unit_day_artifact_extension_catalog,
 )
 
@@ -60,6 +61,8 @@ def _artifact_context_binding(binding: SourceBinding) -> ArtifactContext:
         )
     from increment.query.artifact_ports import artifact_query_ports
 
+    # Before compilation, which refuses some CUPED bindings of such a metric without a way out.
+    refuse_distinct_counts([metric.model_dump() for metric in binding.metrics])
     return artifact_query_ports().publisher.artifact_context(
         binding.definitions,
         binding.experiment,

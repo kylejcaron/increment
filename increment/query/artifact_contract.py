@@ -557,7 +557,7 @@ _SUPPORTED_CONTEXT_FORMAT = 2
 _WINDOW_DAY_EDGES = frozenset({"start", "end", "observation_horizon"})
 
 
-def _refuse_distinct_counts(metrics: Any) -> None:
+def refuse_distinct_counts(metrics: Any) -> None:
     """Refuse dumped *metrics* that count distinct values, which stored daily sums cannot give.
 
     A context an earlier release stored with such a metric refuses too: its relations
@@ -571,10 +571,7 @@ def _refuse_distinct_counts(metrics: Any) -> None:
             isinstance(part, Mapping) and part.get("aggregation") == "count_distinct"
             for part in parts
         ):
-            route = (
-                "analyze it with from_definitions, or count the distinct values per user in the "
-                "fact source's SQL, declare that count with aggregation: sum, and publish again"
-            )
+            route = "analyze the experiment with from_definitions, which reads the raw values"
             raise ArtifactContractError(
                 "artifact.evidence.unavailable",
                 f"metric {metric.get('name')!r} counts distinct values (count_distinct), and a "
@@ -628,7 +625,7 @@ def validate_artifact_context(context: Any) -> Any:
         refuse_unit_day_artifact(str(parsed.get("experiment_name")))
     definitions = parsed.get("definitions")
     if isinstance(definitions, Mapping):
-        _refuse_distinct_counts(definitions.get("metrics"))
+        refuse_distinct_counts(definitions.get("metrics"))
     if isinstance(exclusion, Mapping) and "acknowledged" in exclusion:
         raise ArtifactContractError(
             "artifact.context.legacy_exclusion_acknowledged",

@@ -34,6 +34,7 @@ from increment._window import maturity_days as _maturity_days  # noqa: F401
 from increment._window import resolve_window_days as _resolve_window_days
 from increment.errors import (
     CapabilityError,
+    DefinitionError,
     IncrementWarning,
     InvalidRequestError,
     RefusalSpec,
@@ -138,6 +139,13 @@ _REFUSALS = refusals(
         "query.builders.unknown_part_ratiometric": "Unknown part '{part}' for RatioMetric",
         "query.builders.part_ratiometric": "part='{part}' is only valid for RatioMetric",
         "query.builders.unknown_aggregation": "unknown aggregation {aggregation!r}",
+        "query.builders.missing_zero_type": RefusalSpec(
+            "query.builders.missing_zero_type",
+            DefinitionError,
+            template="metric '{metric}' counts distinct values of fact '{fact}', which declares "
+            "missing: zero, but its column '{column}' is of type {dtype}, which has no zero. "
+            "Declare missing: skip to leave NULL values out, or missing: error.",
+        ),
         "query.builders.union_event_horizon": "union_event_horizon requires at least one event table",
         "query.builders.window_bound_stats": RefusalSpec(
             "query.builders.window_bound_stats",
@@ -860,6 +868,14 @@ def metric_events(
         # Distinct counts compare raw values; a float64 cast merges distinct
         # integers above 2**53, so the zero policy coalesces in the value's type.
         if null_policy == "zero":
+            if not (value.type().is_numeric() or value.type().is_boolean()):
+                _raise(
+                    "query.builders.missing_zero_type",
+                    metric=metric.name,
+                    fact=_ref.fact,
+                    column=value_column or "value",
+                    dtype=str(value.type()),
+                )
             value = ibis.coalesce(value, ibis.literal(0, type=value.type()))
         if not isinstance(metric, TotalMetric):
             distinct["distinct_value"] = value

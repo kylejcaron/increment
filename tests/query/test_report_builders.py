@@ -9,7 +9,7 @@ import ibis.expr.types as ir
 import pyarrow as pa
 import pytest
 
-from increment.errors import InvalidRequestError
+from increment.errors import DefinitionError, InvalidRequestError
 from increment.query.builders import (
     aggregate_stats,
     day_boundary_offset,
@@ -1101,6 +1101,36 @@ def test_total_count_distinct_null_policy_selects_raw_events(con, null_policy, w
     fact = _typed_fact_table(con, rows, "int64")
     out = _total_distinct(con, _distinct_events(fact, null_policy=null_policy))
     assert list(out.value) == [week1, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("dtype", ["uuid", "string", "date"])
+@pytest.mark.parametrize("metric_type", [TotalMetric, MeanMetric])
+def test_count_distinct_refuses_zero_for_a_type_without_one(dtype, metric_type):
+    fact = ibis.table(
+        {"unit_id": "string", "ts": "timestamp", "event": "string", "revenue": dtype}, name="facts"
+    )
+    entity = {"entity": "unit_id"} if metric_type is MeanMetric else {}
+    metric = metric_type(name="m", fact="purchase", aggregation="count_distinct", **entity)
+    with pytest.raises(DefinitionError) as refused:
+        metric_events(fact, metric, value_column="revenue", null_policy="zero")
+    assert refused.value.code == "query.builders.missing_zero_type"
+    assert refused.value.context["column"] == "revenue"
+
+
+def test_count_distinct_reads_an_empty_yes_or_no_as_no(con):
+    rows = [("a", "2025-01-01", value) for value in (True, None)]
+    fact = ibis.memtable(
+        {
+            "unit_id": [unit for unit, _, _ in rows],
+            "ts": [dt.datetime.fromisoformat(ts) for _, ts, _ in rows],
+            "event": ["purchase"] * len(rows),
+            "revenue": [value for _, _, value in rows],
+        },
+        schema={"unit_id": "string", "ts": "timestamp", "event": "string", "revenue": "boolean"},
+    )
+    metric = MeanMetric(name="m", fact="purchase", entity="unit_id", aggregation="count_distinct")
+    events = metric_events(fact, metric, value_column="revenue", null_policy="zero")
+    assert con.execute(events.distinct_value.nunique()) == 2
 
 
 @pytest.mark.parametrize("dialect", ["duckdb", "postgres", "snowflake", "bigquery"])

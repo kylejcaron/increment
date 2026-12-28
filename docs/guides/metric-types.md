@@ -89,10 +89,11 @@ zero. Bare `avg` is rejected.
 user's qualifying events in that user's own window. A value seen on several days
 counts once, and a user without events counts 0. Raw values are compared, so
 integers above 2^53, decimals and text stay distinct. NULL is not a value:
-`missing: skip` leaves it out, and `missing: zero` reads it as 0. A ratio's
-numerator and denominator, a CUPED covariate and a total count the same way. A
-daily view counts the values of that day and an as-of view the values seen so
-far, so daily counts do not add up to the window's count.
+`missing: skip` leaves it out, and `missing: zero` reads it as 0. A column of
+text, dates or UUIDs has no zero: there `missing: zero` is refused with
+`query.builders.missing_zero_type`. A ratio's numerator and denominator, a CUPED covariate and a total count the same way. A daily view counts
+the values of that day and an as-of view the values seen so far, so daily counts
+do not add up to the window's count.
 
 Two paths keep only each user's daily sums, which cannot give this count. They
 refuse such a mean, quantile or ratio part before any data is read:
@@ -102,8 +103,14 @@ refuse such a mean, quantile or ratio part before any data is read:
 - unit-day artifacts, with `artifact.evidence.unavailable`, also when an earlier
   release published them.
 
-Analyze the metric with `from_definitions`, or count the distinct values per user
-in the fact source's SQL and declare that count with `aggregation: sum`.
+Analyze such an experiment with `from_definitions`.
+
+!!! warning "Counting per user in your own SQL"
+    A count made in the fact source's SQL and declared with `aggregation: sum` is
+    right only if it takes just the events after that user's first exposure and
+    inside the metric's window, and if its row is dated at one of those events.
+    A count over all of a user's events can turn the sign of the effect, without
+    a warning. Its daily and as-of views do not follow the count over time.
 
 ```yaml
 - type: mean

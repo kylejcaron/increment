@@ -4,6 +4,7 @@ import pickle
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 
 import pandas as pd
@@ -1119,6 +1120,8 @@ def test_contrast_pairs_select_their_own_registration_across_runs(tmp_path):
     first = store.history("exp", _pair_selector(("A:B", "C")))
     assert first.num_rows == 1
     assert first["point"].to_pylist() == [pytest.approx(0.8)]
+    # The release that computed each run, so runs from before a correction can be left out.
+    assert first["package_version"].to_pylist() == [version("increment")]
 
     second = store.history("exp", _pair_selector(("A", "B:C")))
     assert second.num_rows == 1
