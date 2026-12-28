@@ -98,6 +98,8 @@ DEFAULT = COLUMNS[: COLUMNS.index("reason") + 1]
 MOVED = ("treatment", "p_value")  # to full detail, one for each further key: twelve is the limit
 # The same by day, where both averages are drawn as lines and no row concludes anything.
 MOVED_BY_DAY = ("p_value", "confidence", "treatment")
+# marimo draws a cell without any space of its own, and breaks 2.4e-07 at its hyphen.
+CELL = "padding:.2em 1em .2em 0;text-align:left;white-space:nowrap"
 
 
 def result_row(row: Row, control: str) -> ResultRow:
@@ -257,7 +259,7 @@ class Result:
         """The same for a notebook."""
         lines = as_text(self.rows, self.columns())
         head, *body = (
-            "".join(f"<{tag}>{escape(cell)}</{tag}>" for cell in line)
+            "".join(f'<{tag} style="{CELL}">{escape(cell)}</{tag}>' for cell in line)
             for tag, line in zip(["th"] + ["td"] * len(self.rows), lines, strict=True)
         )
         rows = "".join(f"<tr>{line}</tr>" for line in body)
