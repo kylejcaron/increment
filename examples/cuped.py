@@ -45,7 +45,7 @@ def _(mo):
 @app.cell
 def _(ibis, incr, seed_event_log):
     con = ibis.duckdb.connect()
-    seed_event_log(con, with_pre_period=True)
+    seed_event_log(con)
     log = con.table("event_log", database="analytics")
 
     events = incr.measure.Events(log, time="event_at")

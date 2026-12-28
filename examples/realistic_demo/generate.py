@@ -519,6 +519,7 @@ def _concat_dicts(parts: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 
 _TS = pa.timestamp("us")
+_DATE = pa.date32()
 
 SCHEMAS: dict[str, pa.Schema] = {
     "dim_user": pa.schema(
