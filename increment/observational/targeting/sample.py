@@ -44,7 +44,7 @@ class Sample:
         own = self.y[kept], self.treated[kept], self.known.rows(kept), cluster
         return Sample(*own, self.clustered, held)
 
-    def dealt(self, k: int, route: str = "more units") -> np.ndarray:
+    def dealt(self, k: int) -> np.ndarray:
         """The part of each unit, clusters whole, each part with its share of both arms (§3)."""
         if self.cluster is None:
             reason = "units are split by their ids, so that the order of the rows changes nothing"
@@ -55,7 +55,7 @@ class Sample:
         try:
             return deal(units, np.arange(count), k)[self.cluster]
         except TooFew:
-            too_few(f"to split into {k} parts", route)
+            too_few(f"to split into {k} parts", "more units")
 
     def fewest(self) -> int:
         """How many clusters the arm with the fewest is in."""

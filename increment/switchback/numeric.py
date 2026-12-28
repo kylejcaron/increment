@@ -36,11 +36,6 @@ class Exact:
         """The numbers, in row-major order."""
         return [value * self.unit for value in self.values.flat]
 
-    def floats(self) -> list[float]:
-        """The numbers, each correctly rounded; OverflowError past the floats."""
-        top, bottom = self.unit.numerator, self.unit.denominator
-        return [value * top / bottom for value in self.values.flat]
-
 
 def whole(column: nw.Series, missing: np.ndarray, read: Callable = exact) -> Exact:
     """A column of finite numbers held exactly, 0 where `missing`.

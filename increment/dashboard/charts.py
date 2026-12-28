@@ -60,9 +60,9 @@ def around(values: Iterable[float], size: float, *, keep: Sequence[float] = ()) 
     return Frame(low - room, high + room, size)
 
 
-def ticks(frame: Frame, most: int = 4) -> list[float]:
+def ticks(frame: Frame) -> list[float]:
     """Round numbers inside a frame, at most five."""
-    least = (frame.high - frame.low) / most
+    least = (frame.high - frame.low) / 4
     power = 10.0 ** math.floor(math.log10(least))
     step = next(one * power for one in STEPS if one * power >= least * (1.0 - 1e-9))
     first, last = math.ceil(frame.low / step), math.floor(frame.high / step)
