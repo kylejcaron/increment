@@ -8,10 +8,11 @@ app = marimo.App(width="medium")
 def _():
     import altair as alt
     import ibis
-    import incr
     import marimo as mo
     import polars as pl
     from _seed import seed_event_log
+
+    import increment as incr
 
     return alt, ibis, incr, mo, pl, seed_event_log
 

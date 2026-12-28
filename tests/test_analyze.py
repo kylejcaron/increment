@@ -12,16 +12,17 @@ from datetime import UTC, date, datetime
 from functools import cache
 from pathlib import Path
 
-import incr
 import narwhals as nw
 import numpy as np
 import pandas as pd
 import polars as pl
 import pyarrow as pa
 import pytest
-from incr.cells import METHODS, NOTES, REASONS, Effect, Key, Row
-from incr.result import result_row
-from incr.tables import as_text
+
+import increment as incr
+from increment.cells import METHODS, NOTES, REASONS, Effect, Key, Row
+from increment.result import result_row
+from increment.tables import as_text
 
 LIBRARIES = {"polars": pl.DataFrame, "pandas": pd.DataFrame, "pyarrow": pa.table}
 DEFAULT = ["metric", "arm", "control", "treatment", "effect", "effect_lower", "effect_upper"]
@@ -463,7 +464,9 @@ def test_a_file_of_another_format_names_the_release_to_use(tmp_path):
 
 def test_a_result_opens_without_the_libraries_that_made_it(tmp_path):
     decided().save(tmp_path / "saved")
-    code = "import sys, incr; incr.load('saved').row(metric='spend'); print(*sys.modules)"
+    code = (
+        "import sys, increment as incr; incr.load('saved').row(metric='spend'); print(*sys.modules)"
+    )
     ran = [sys.executable, "-c", code]
     env = {"PYTHONPATH": str(Path(incr.__file__).parents[1])}
     loaded = subprocess.run(ran, cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
@@ -559,9 +562,7 @@ def test_a_spec_that_is_none_is_refused():
 
 
 PROMISED = "analyze sample_size power mde load mean ratio conversion Spec Randomized Baseline "
-PROMISED += (
-    "Sequential Exposures Metric Result Plan Decision IncrError InvalidArgument InvalidDefinition "
-)
+PROMISED += "Sequential Exposures Metric Result Plan Decision IncrementError InvalidArgument InvalidDefinition "
 PROMISED += "InvalidData Unsupported OutOfRange StaleArtifact Store"
 EXPERIMENTAL = "summarize Summary quantile retention custom Encouragement Observational explain"
 

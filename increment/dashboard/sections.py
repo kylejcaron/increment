@@ -8,16 +8,16 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-import incr
-from incr.dashboard.checks import about, check_name, checks
-from incr.dashboard.days import days
-from incr.dashboard.effects import by_metric, by_segment, effects, exact, label
-from incr.dashboard.layout import Page, Section, download, misfit, note
-from incr.dashboard.markup import Html, folded, h, joined, listed
-from incr.dashboard.text import confidence, listing, off_scale, p_text
+import increment as incr
+from increment.dashboard.checks import about, check_name, checks
+from increment.dashboard.days import days
+from increment.dashboard.effects import by_metric, by_segment, effects, exact, label
+from increment.dashboard.layout import Page, Section, download, misfit, note
+from increment.dashboard.markup import Html, folded, h, joined, listed
+from increment.dashboard.text import confidence, listing, off_scale, p_text
 
 if TYPE_CHECKING:
-    from incr.result import ResultRow
+    from increment.result import ResultRow
 
 
 ROLES = {

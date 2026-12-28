@@ -10,8 +10,8 @@ from fractions import Fraction
 
 import numpy as np
 
-from incr.errors import InternalError
-from incr.numerics import ALIKE, leftover
+from increment.errors import InternalError
+from increment.numerics import ALIKE, leftover
 
 
 def exact_sum(values: Sequence[float]) -> float:

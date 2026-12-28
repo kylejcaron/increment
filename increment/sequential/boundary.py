@@ -16,10 +16,10 @@ from typing import NamedTuple
 
 from scipy import special
 
-from incr.cells import Test
-from incr.compare import slope
-from incr.moments import Moments, covariance, exact_mean, spread
-from incr.numerics import Ends, quadratic_set, up
+from increment.cells import Test
+from increment.compare import slope
+from increment.moments import Moments, covariance, exact_mean, spread
+from increment.numerics import Ends, quadratic_set, up
 
 OPEN: tuple[Ends, ...] = ((None, None),)  # every lift
 LEAST = 20  # units in each arm before a verdict at 0.05: with fewer, false alarms exceed the level

@@ -4,11 +4,11 @@ import math
 from collections.abc import Iterable, Mapping
 from fractions import Fraction
 
-from incr.cells import Effect, Key, Note, Row, Test
-from incr.metrics import Metric
-from incr.numerics import fieller_set, interval, p_value, t_quantile
-from incr.switchback.schedule import counts, kept
-from incr.switchback.types import Control, Gap, Panel, PeriodValues, SwitchbackEstimate
+from increment.cells import Effect, Key, Note, Row, Test
+from increment.metrics import Metric
+from increment.numerics import fieller_set, interval, p_value, t_quantile
+from increment.switchback.schedule import counts, kept
+from increment.switchback.types import Control, Gap, Panel, PeriodValues, SwitchbackEstimate
 
 FEW_WINDOWS = 40  # an arm with fewer windows than this is warned about
 FEW_REPEATS = 20  # and so is a test on fewer units or blocks

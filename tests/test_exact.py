@@ -6,16 +6,17 @@ import math
 import tracemalloc
 from fractions import Fraction
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import compare as rows
-from incr import exact
-from incr.cells import SIZE, Key, Test
-from incr.exact import Counts, compare, interval, p_value
-from incr.moments import bernoulli, centred
 from scipy import stats
+
+import increment as incr
+from increment import compare as rows
+from increment import exact
+from increment.cells import SIZE, Key, Test
+from increment.exact import Counts, compare, interval, p_value
+from increment.moments import bernoulli, centred
 
 BOTH = (0.025, 0.025)
 TABLES = [
@@ -361,7 +362,7 @@ def test_an_extreme_option_is_answered_or_refused(counts):
     ]
     answered = 0
     for options, alpha in itertools.product(margins, (1e-300, 5e-9, 0.05, 0.999)):
-        with contextlib.suppress(incr.IncrError):
+        with contextlib.suppress(incr.IncrementError):
             metric = incr.conversion("y", **options)
             row = incr.analyze(table, arm="arm", control="a", metrics=[metric], alpha=alpha).rows[0]
             answered += row.finding is not None

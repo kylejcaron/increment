@@ -15,16 +15,16 @@ from numbers import Integral, Real
 from os import PathLike
 from typing import NoReturn
 
-from incr.cells import NOTES, SIZE, TAKEN, UPTAKE, Arms, Day, Note, Slice, Trigger
-from incr.columns import RESERVED, as_values, open_table
-from incr.design import in_order, label
-from incr.errors import IncrError, listed, refuse, to_float
-from incr.metrics import Metric, as_call, written
-from incr.moments import Moments, bernoulli, covariance, exact_mean, spread
-from incr.numerics import rounded
-from incr.result import as_plain, from_plain
-from incr.sample_ratio import REASONS
-from incr.spec import TRENDS, Spec, unreadable, write_file
+from increment.cells import NOTES, SIZE, TAKEN, UPTAKE, Arms, Day, Note, Slice, Trigger
+from increment.columns import RESERVED, as_values, open_table
+from increment.design import in_order, label
+from increment.errors import IncrementError, listed, refuse, to_float
+from increment.metrics import Metric, as_call, written
+from increment.moments import Moments, bernoulli, covariance, exact_mean, spread
+from increment.numerics import rounded
+from increment.result import as_plain, from_plain
+from increment.sample_ratio import REASONS
+from increment.spec import TRENDS, Spec, unreadable, write_file
 
 STATS = ("metric", "arm", "n", "mean", "sd", "successes")  # the columns `from_stats` reads
 JUDGED = ("name", "role", "better", "margin_lift", "margin_diff", "method", "prior")
@@ -305,7 +305,7 @@ def summary_in(body: object, source: str) -> Summary:
     try:
         summary = from_plain(body, Summary, "the summary", gaps=True)
         _check_whole(summary)
-    except IncrError as broken:  # a metric that no call can declare
+    except IncrementError as broken:  # a metric that no call can declare
         unreadable(source, str(broken).splitlines()[0])
     except ValueError as broken:
         unreadable(source, str(broken))

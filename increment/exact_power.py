@@ -15,13 +15,13 @@ from typing import NamedTuple, NoReturn
 import numpy as np
 from scipy import special
 
-from incr import exact
-from incr.closed_form import MOST_UNITS as MOST_ASSIGNED
-from incr.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan
-from incr.compare import DENSE
-from incr.errors import refuse
-from incr.exact import Counts
-from incr.numerics import critical
+from increment import exact
+from increment.closed_form import MOST_UNITS as MOST_ASSIGNED
+from increment.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan
+from increment.compare import DENSE
+from increment.errors import refuse
+from increment.exact import Counts
+from increment.numerics import critical
 
 RARE = 1e-6  # the chance of a small count up to which the counts are taken as large
 LEFT_OUT = 1e-5  # the most that a side's tables add to a power without being asked for

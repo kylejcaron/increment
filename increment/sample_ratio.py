@@ -11,8 +11,8 @@ from dataclasses import dataclass, replace
 from itertools import accumulate
 from typing import TYPE_CHECKING, Any
 
-from incr.cells import Arms, Note, Trigger
-from incr.errors import refuse
+from increment.cells import Arms, Note, Trigger
+from increment.errors import refuse
 
 if TYPE_CHECKING:
     import numpy as np

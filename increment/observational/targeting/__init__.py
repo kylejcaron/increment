@@ -5,9 +5,9 @@ units it never saw, and `rule` whom to treat and what that gains against treatin
 everybody. Every number is in the metric's own units.
 """
 
-from incr.observational.targeting.fit import Fit, fit
-from incr.observational.targeting.rule import Rule, rule
-from incr.observational.targeting.validate import Validation, validate
+from increment.observational.targeting.fit import Fit, fit
+from increment.observational.targeting.rule import Rule, rule
+from increment.observational.targeting.validate import Validation, validate
 
 __all__ = ["Fit", "Rule", "Validation", "fit", "rule", "validate"]
 

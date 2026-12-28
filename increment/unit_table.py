@@ -12,13 +12,13 @@ from typing import NamedTuple
 import narwhals as nw
 import numpy as np
 
-from incr.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
-from incr.columns import as_labels, missing
-from incr.days import DayPanel, cut_off, entry_days, not_over, read_line
-from incr.errors import InternalError, refuse
-from incr.metrics import Metric
-from incr.moments import Moments, bernoulli, centred, exact_sum
-from incr.segments import Split
+from increment.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
+from increment.columns import as_labels, missing
+from increment.days import DayPanel, cut_off, entry_days, not_over, read_line
+from increment.errors import InternalError, refuse
+from increment.metrics import Metric
+from increment.moments import Moments, bernoulli, centred, exact_sum
+from increment.segments import Split
 
 NO_NEEDS: Mapping[str, Needs] = {}  # no metric asks for more than its own sums
 

@@ -13,14 +13,14 @@ from operator import and_
 
 import ibis
 
-from incr.cells import SIZE, TAKEN, UPTAKE, Needs, Slice
-from incr.design import label
-from incr.errors import refuse
-from incr.metrics import Metric
-from incr.moments import Moments, bernoulli
-from incr.segments import MISSING
-from incr.warehouse.statement import Statement, anchor
-from incr.warehouse.units import as_float, without_nan
+from increment.cells import SIZE, TAKEN, UPTAKE, Needs, Slice
+from increment.design import label
+from increment.errors import refuse
+from increment.metrics import Metric
+from increment.moments import Moments, bernoulli
+from increment.segments import MISSING
+from increment.warehouse.statement import Statement, anchor
+from increment.warehouse.units import as_float, without_nan
 
 NONE = ibis.null("float64")
 

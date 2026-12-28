@@ -9,11 +9,12 @@ import math
 from collections.abc import Callable
 from typing import NamedTuple
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
 from scipy import special
+
+import increment as incr
 
 RNG = np.random.default_rng
 HALVES = {"control": 0.5, "t": 0.5}

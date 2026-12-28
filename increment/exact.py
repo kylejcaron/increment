@@ -37,7 +37,7 @@ import numpy as np
 from scipy import special
 from scipy.optimize import brentq
 
-from incr.cells import EXACT_FLOOR
+from increment.cells import EXACT_FLOOR
 
 MOST_UNITS = 10**9  # per arm: up to where the sums were checked
 UNSEEN = EXACT_FLOOR  # the chance, part of every p-value, that the true rates are not among those allowed

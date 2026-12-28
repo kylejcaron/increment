@@ -6,15 +6,15 @@ from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 
-from incr import compare
-from incr.cells import Cell, Key, Needs, Note, Reading, Row, Schema, Test
-from incr.errors import refuse
-from incr.metrics import Metric, written
-from incr.observational import clusters, estimate
-from incr.observational.sensitivity import Sensitivity as Sensitivity
-from incr.observational.sensitivity import SensitivityRow as SensitivityRow
-from incr.observational.sensitivity import sensitivity as sensitivity
-from incr.spec import Spec
+from increment import compare
+from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema, Test
+from increment.errors import refuse
+from increment.metrics import Metric, written
+from increment.observational import clusters, estimate
+from increment.observational.sensitivity import Sensitivity as Sensitivity
+from increment.observational.sensitivity import SensitivityRow as SensitivityRow
+from increment.observational.sensitivity import sensitivity as sensitivity
+from increment.spec import Spec
 
 __all__ = ["Sensitivity", "sensitivity"]
 

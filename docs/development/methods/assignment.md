@@ -383,9 +383,9 @@ Limits: 50 arms because time grows with the square of the count (`bguide:358-360
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/assignment/`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/assignment/`. File names and line counts below are the proposal's.*
 
-`incr.assignment` with three calls, as in `pilot/API.md`:
+`incr.assignment` with three calls, as in `docs/api.md`:
 
 ```python
 compiled = incr.assignment.compile(config)  # the protocol v1 configuration, unchanged
@@ -413,7 +413,7 @@ Anchored on the note-based code: 661 statements with every refusal, its rule mar
 
 **The one structure passed on.** Bandit: `(keys, goal, main, bar)`, where `main` and `bar` are tuples of `Rate` or of `Number` in key order; nothing after `results.py` sees a mapping. Decisions: `Compiled(revision, targets, holdouts, covered)` with prefixes hashed once, as today.
 
-**What the core offers:** `IncrError` and its classes (`field`, `value`, `reason`, `route`; pickling). **What it would have to give:** nothing. Two cautions: the core's error prints `value`, so a refused unit ID must be passed as its type name, never itself (§7.2); and `incr.errors.SMALLEST, LARGEST` are `1e±30`, not this unit's `1e±100`.
+**What the core offers:** `IncrementError` and its classes (`field`, `value`, `reason`, `route`; pickling). **What it would have to give:** nothing. Two cautions: the core's error prints `value`, so a refused unit ID must be passed as its type name, never itself (§7.2); and `incr.errors.SMALLEST, LARGEST` are `1e±30`, not this unit's `1e±100`.
 
 **Where today's 1,058 lines go**
 
@@ -425,4 +425,4 @@ Anchored on the note-based code: 661 statements with every refusal, its rule mar
 | 141 | `ev` | `assign.py`; half is docstrings |
 | 97 | `hash`, `ty`, `init` | `draw.py`, `types.py`, `__init__.py` |
 
-**Settled since.** `pilot/API.md` now has `.holdout(...)`, says `bandit_weights` returns a `BanditWeights`, and keeps the configuration and its records in whole basis points, the published format shared with JavaScript. `overlap` uses this unit's evaluator and constants (`osdk:14`, `ih:36`); by `pilot/CORE.md` it takes a compiled assignment as an argument, so nothing moves.
+**Settled since.** `docs/api.md` now has `.holdout(...)`, says `bandit_weights` returns a `BanditWeights`, and keeps the configuration and its records in whole basis points, the published format shared with JavaScript. `overlap` uses this unit's evaluator and constants (`osdk:14`, `ih:36`); by `docs/development/core.md` it takes a compiled assignment as an argument, so nothing moves.

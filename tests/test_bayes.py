@@ -2,13 +2,14 @@
 
 import math
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import bayes
-from incr.bayes import Mixture, Normal, StudentT
 from scipy import integrate, stats
+
+import increment as incr
+from increment import bayes
+from increment.bayes import Mixture, Normal, StudentT
 
 G = np.random.default_rng(5)
 N = 1500
@@ -411,6 +412,6 @@ REFUSED = [
 
 @pytest.mark.parametrize(("code", "field", "call"), REFUSED)
 def test_refusals_name_a_way_that_works(code, field, call):
-    with pytest.raises(incr.IncrError) as raised:
+    with pytest.raises(incr.IncrementError) as raised:
         call()
     assert (raised.value.code, raised.value.field) == (code, field) and raised.value.route

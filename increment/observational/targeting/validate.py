@@ -8,11 +8,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from incr.cells import Note
-from incr.compare import FEW_CLUSTERS, UNBALANCED
-from incr.errors import check_choice, check_count
-from incr.numerics import SKEWED_GAP, gap_skewness, p_value
-from incr.observational.targeting.evidence import (
+from increment.cells import Note
+from increment.compare import FEW_CLUSTERS, UNBALANCED
+from increment.errors import check_choice, check_count
+from increment.numerics import SKEWED_GAP, gap_skewness, p_value
+from increment.observational.targeting.evidence import (
     HeldGroup,
     HeldOut,
     blocks,
@@ -20,13 +20,13 @@ from incr.observational.targeting.evidence import (
     fit_on,
     judged,
 )
-from incr.observational.targeting.model import EffectModel
-from incr.observational.targeting.options import declared, recipe_of
-from incr.observational.targeting.sample import Question, Sample, asked
-from incr.sample_ratio import SampleRatio
-from incr.segments import FEW
-from incr.spec import Spec
-from incr.tables import Piece, Printed, as_frame, as_text, as_told
+from increment.observational.targeting.model import EffectModel
+from increment.observational.targeting.options import declared, recipe_of
+from increment.observational.targeting.sample import Question, Sample, asked
+from increment.sample_ratio import SampleRatio
+from increment.segments import FEW
+from increment.spec import Spec
+from increment.tables import Piece, Printed, as_frame, as_text, as_told
 
 REASONS = {
     "empty_group": "nobody is in the group: many units have the same prediction",

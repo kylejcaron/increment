@@ -7,10 +7,11 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import altair as alt
-    import incr
     import marimo as mo
     import numpy as np
     import polars as pl
+
+    import increment as incr
 
     return alt, incr, mo, np, pl
 
@@ -181,7 +182,7 @@ def _(incr, mo, people, pl, users):
     gaps = users.with_columns(prediction=pl.when(~lost).then("prediction"))
     try:
         incr.analyze(gaps, people, metrics=[incr.mean("revenue", covariate="prediction")])
-    except incr.IncrError as error:
+    except incr.IncrementError as error:
         refusal = str(error)
     mo.plain_text(refusal)
     return (gaps,)

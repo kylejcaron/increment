@@ -16,19 +16,19 @@ import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
-from incr.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
-from incr.columns import RESERVED
-from incr.days import MOST_DAYS, ONE_IN, entry_days
-from incr.design import label
-from incr.errors import SHOWN, hidden, refuse
-from incr.metrics import Metric, written
-from incr.reading import read as read_table
-from incr.reading import read_summary, split_arms, told_once, triggered
-from incr.segments import split_by
-from incr.spec import Spec
-from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
-from incr.summary import PER_UNIT, Summary, refuse_summed, single_precision, uptake_of
-from incr.table_checks import (
+from increment.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
+from increment.columns import RESERVED
+from increment.days import MOST_DAYS, ONE_IN, entry_days
+from increment.design import label
+from increment.errors import SHOWN, hidden, refuse
+from increment.metrics import Metric, written
+from increment.reading import read as read_table
+from increment.reading import read_summary, split_arms, told_once, triggered
+from increment.segments import split_by
+from increment.spec import Spec
+from increment.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
+from increment.summary import PER_UNIT, Summary, refuse_summed, single_precision, uptake_of
+from increment.table_checks import (
     check_copied,
     check_uptake_days,
     gap_routes,
@@ -38,11 +38,11 @@ from incr.table_checks import (
     refuse_uptake,
     value_routes,
 )
-from incr.warehouse.exposures import DAY, LATEST, Exposures
-from incr.warehouse.measure import UNDEFINED
-from incr.warehouse.statement import Statement, check_column, check_spelling, local_day, word
-from incr.warehouse.sums import Sums, account, number, requests, segment_of
-from incr.warehouse.units import (
+from increment.warehouse.exposures import DAY, LATEST, Exposures
+from increment.warehouse.measure import UNDEFINED
+from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
+from increment.warehouse.sums import Sums, account, number, requests, segment_of
+from increment.warehouse.units import (
     UnitSteps,
     is_outcome,
     refuse_conflicting,
@@ -969,7 +969,7 @@ def statement(data: object, spec: Spec, needs: Mapping[str, Needs]) -> str:
 
 def site(data: Exposures, spec: Spec) -> tuple[Reading, dict[str, float], tuple[date, date | None]]:
     """The sums per arm and the totals of the whole site, for `incr.sitewide`."""
-    from incr.warehouse.site import read_site  # it reads this file
+    from increment.warehouse.site import read_site  # it reads this file
 
     return read_site(data, spec)
 

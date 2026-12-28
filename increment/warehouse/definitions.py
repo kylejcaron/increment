@@ -13,16 +13,16 @@ from os import PathLike
 
 import ibis
 
-from incr import metrics as kinds
-from incr.design import Encouragement, Observational, Randomized, Sequential
-from incr.errors import refuse
-from incr.metrics import Metric
-from incr.spec import Spec, load_value
-from incr.stored import like
-from incr.warehouse import shared
-from incr.warehouse.exposures import LATEST, Exposures, read_day
-from incr.warehouse.files import Faults, faulty, files_at, read_files, shaped, unsafe
-from incr.warehouse.held import (
+from increment import metrics as kinds
+from increment.design import Encouragement, Observational, Randomized, Sequential
+from increment.errors import refuse
+from increment.metrics import Metric
+from increment.spec import Spec, load_value
+from increment.stored import like
+from increment.warehouse import shared
+from increment.warehouse.exposures import LATEST, Exposures, read_day
+from increment.warehouse.files import Faults, faulty, files_at, read_files, shaped, unsafe
+from increment.warehouse.held import (
     RESERVED,
     VALIDITY,
     Held,
@@ -34,8 +34,8 @@ from incr.warehouse.held import (
     roles,
     same,
 )
-from incr.warehouse.measure import Events, Measure, counts_from_zero
-from incr.warehouse.statement import PREFIX, Statement
+from increment.warehouse.measure import Events, Measure, counts_from_zero
+from increment.warehouse.statement import PREFIX, Statement
 
 # What a fact's own words are here.
 KINDS = {

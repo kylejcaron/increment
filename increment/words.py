@@ -2,8 +2,8 @@
 
 from difflib import get_close_matches
 
-from incr import _units, cells, errors, sample_ratio
-from incr.errors import refuse
+from increment import _units, cells, errors, sample_ratio
+from increment.errors import refuse
 
 # The words a result is printed and read with. The table in `API.md` has the same sentences.
 _TABLE = {

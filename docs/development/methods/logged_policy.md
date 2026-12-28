@@ -506,7 +506,7 @@ One result object per call (`est:34-79`); no dataframe is returned.
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/logged_policy.py`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/logged_policy.py`. File names and line counts below are the proposal's.*
 
 One structure goes from "read the data" to "compute the row":
 
@@ -525,24 +525,24 @@ Trace                     frozen; built only by the two readers (§1.5, §1.7)
 
 `contrast(trace, target, reference, alpha)` reads nothing else and returns one `Contrast` (the fields of §13) or refuses. A policy stays "any object with `policy_id`, `version`, `probability`".
 
-| Module (`pilot/incr/logged_policy/`) | Holds | Lines (estimate) |
+| Module (`increment/logged_policy/`) | Holds | Lines (estimate) |
 |---|---|---|
 | `types.py` | the contract: `Decision`, `Trace`, `Table`, `Registry`, `Contrast`, the three constants | 110 |
 | `policy.py` | context domain (§1.2), distribution check, table lookup, registry, the two dumps (§5) | 130 |
 | `read.py` | records and frames to a `Trace`: field kinds (§1.1), record rules (§1.4), the law audit, ordering, the trace rules (§1.5), unit-id text (§1.7) | 300 |
 | `estimate.py` | support gate, weights, values, exact mean, standard error, floors, interval, p-value (§2, §4) | 170 |
-| `__init__.py` | the public names, following `pilot/API.md` | 30 |
+| `__init__.py` | the public names, following `docs/api.md` | 30 |
 | **Total** | | **about 740** |
 
 The estimate is anchored: the recomputation module (`notebased.py`) reproduces every compared field in 842 statements: 153 for the field kinds of §1.1 written out by hand (today pydantic does them), 153 for the sums and the t quantile (shared, below), 151 for the estimator, 333 for contexts, policies and admission, and the rest for refusals, constants and imports. The line counts above are a judgement from those, not a measurement. Today's five files hold 570 statements in 1,576 lines, so the code that computes is already small; the lines that go are text and plumbing, not arithmetic.
 
-**What the core (`pilot/incr/*.py`) offers and what this feature would ask of it.**
+**What the core (`increment/*.py`) offers and what this feature would ask of it.**
 
-- `incr/errors.py`: four refusal classes with `code, field, value, allowed, route, reason`. §7.1's Kind column maps onto them (argument: `InvalidArgument`; data: `InvalidData`; unsupported: `Unsupported`; range: `OutOfRange`). *Ask:* today's refusals carry several named values (the record's unit and decision, per-decision diagnostics); the core has one `value`. Either a mapping is accepted as `value`, or the class gains a context mapping.
+- `increment/errors.py`: four refusal classes with `code, field, value, allowed, route, reason`. §7.1's Kind column maps onto them (argument: `InvalidArgument`; data: `InvalidData`; unsupported: `Unsupported`; range: `OutOfRange`). *Ask:* today's refusals carry several named values (the record's unit and decision, per-decision diagnostics); the core has one `value`. Either a mapping is accepted as `value`, or the class gains a context mapping.
 - `check_alpha` accepts any real number in `[1e-6, 0.5]`. Today this feature accepts only a float, anywhere in `(0, 1)`. *Ask:* a ruling. Under the core's range a user loses intervals at `alpha` below `1e-6` or above `0.5` (saved: `option.alpha.accepted.1e-12`, `.1e-300`, `.1e-323`, `.0.999999`, `.below_one`, `missing.unrepresentable.*_small_alpha`, `directed.subnormal_alpha`, `directed.alpha_ends.below_one`) and gains integer and `Decimal` alphas; steps 3 to 5 of §12.2 are then never needed.
-- The t quantile by the survival side: `incr/switchback/numeric.py:90` has steps 1 and 2 of §12.2 inside another unit. *Ask:* move it to the core (shared-to-be); this unit must not import the switchback folder.
-- `incr/frame.py` reads a dataframe through narwhals for arm-against-control analysis; its reader `_read` is private. *Ask:* a public "any eager frame to named rows" reader and the unit-id text rule of §1.7 step 3, which today's package shares between sources (`idn`); until then both are private to `read.py` and named shared-to-be.
-- `incr/estimate.py` and `incr/result.py` describe a treatment arm against control (`n_control`, `lift`, ...). This feature's result has no arms and has per-decision tuples; it keeps its own result type and could reuse `Interval`.
+- The t quantile by the survival side: `increment/switchback/numeric.py:90` has steps 1 and 2 of §12.2 inside another unit. *Ask:* move it to the core (shared-to-be); this unit must not import the switchback folder.
+- `increment/frame.py` reads a dataframe through narwhals for arm-against-control analysis; its reader `_read` is private. *Ask:* a public "any eager frame to named rows" reader and the unit-id text rule of §1.7 step 3, which today's package shares between sources (`idn`); until then both are private to `read.py` and named shared-to-be.
+- `increment/estimate.py` and `increment/result.py` describe a treatment arm against control (`n_control`, `lift`, ...). This feature's result has no arms and has per-decision tuples; it keeps its own result type and could reuse `Interval`.
 - The pairwise sum is NumPy's; nothing to ask. By §11.3, once the engineering standard's operating range applies, the exact mean, the scaled squares and the deep-tail quantile can go; the centring and the weights relative to their maximum stay.
 
 **Where today's 1,576 lines go** (line ranges, rounded; categories overlap at the edges):

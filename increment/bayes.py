@@ -14,15 +14,15 @@ import numpy as np
 from scipy import special
 from scipy.optimize import brentq
 
-from incr.cells import REASONS as OF_ROWS
-from incr.cells import Note, Row, Test
-from incr.compare import UNRELIABLE, log_ratio, mean_of
-from incr.errors import check_choice, check_fraction, check_number, keep, refuse
-from incr.metrics import Metric, written
-from incr.moments import bernoulli
-from incr.result import Result, ResultRow, result_row
-from incr.spec import Spec
-from incr.tables import as_html
+from increment.cells import REASONS as OF_ROWS
+from increment.cells import Note, Row, Test
+from increment.compare import UNRELIABLE, log_ratio, mean_of
+from increment.errors import check_choice, check_fraction, check_number, keep, refuse
+from increment.metrics import Metric, written
+from increment.moments import bernoulli
+from increment.result import Result, ResultRow, result_row
+from increment.spec import Spec
+from increment.tables import as_html
 
 __all__ = ["Mixture", "Normal", "Posterior", "StudentT", "posterior"]
 

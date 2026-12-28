@@ -14,21 +14,21 @@ import narwhals as nw
 import numpy as np
 from scipy import special
 
-from incr import _units
-from incr.cells import Arms, Day, Needs, Reading, Trigger
-from incr.columns import absent, behind, missing, open_table, spelling_route
-from incr.days import EPOCH, day_labels, entry_line
-from incr.design import Randomized, in_order, label
-from incr.errors import check_alpha, refuse
-from incr.reading import read, source_of, summary_of
-from incr.sample_ratio import ALPHA, check_arms, evidence_by_day, found_at
-from incr.sample_ratio import REASONS as UNTESTED
-from incr.segments import split
-from incr.spec import Given, Spec, unmeasured
-from incr.summary import Summary
-from incr.table_checks import check_table
-from incr.tables import Piece, Printed, as_frame, as_text
-from incr.words import ELSEWHERE, FINDINGS
+from increment import _units
+from increment.cells import Arms, Day, Needs, Reading, Trigger
+from increment.columns import absent, behind, missing, open_table, spelling_route
+from increment.days import EPOCH, day_labels, entry_line
+from increment.design import Randomized, in_order, label
+from increment.errors import check_alpha, refuse
+from increment.reading import read, source_of, summary_of
+from increment.sample_ratio import ALPHA, check_arms, evidence_by_day, found_at
+from increment.sample_ratio import REASONS as UNTESTED
+from increment.segments import split
+from increment.spec import Given, Spec, unmeasured
+from increment.summary import Summary
+from increment.table_checks import check_table
+from increment.tables import Piece, Printed, as_frame, as_text
+from increment.words import ELSEWHERE, FINDINGS
 
 __all__ = ["Check", "Health", "arm_sizes", "by_day", "check"]
 

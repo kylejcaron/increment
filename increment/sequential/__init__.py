@@ -14,15 +14,15 @@ from functools import partial
 
 import numpy as np
 
-from incr.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
-from incr.columns import among
-from incr.errors import listed, one_of, refuse
-from incr.metrics import Metric, written
-from incr.moments import Moments, bernoulli, covariance, exact_mean
-from incr.numerics import Ends, down, gap_skewness, nearest
-from incr.plan import beyond_margin, finished, first_test, select
-from incr.sample_ratio import SampleRatio, worst
-from incr.sequential.boundary import (
+from increment.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
+from increment.columns import among
+from increment.errors import listed, one_of, refuse
+from increment.metrics import Metric, written
+from increment.moments import Moments, bernoulli, covariance, exact_mean
+from increment.numerics import Ends, down, gap_skewness, nearest
+from increment.plan import beyond_margin, finished, first_test, select
+from increment.sample_ratio import SampleRatio, worst
+from increment.sequential.boundary import (
     ADMITTED,
     Boundary,
     JointArms,
@@ -32,11 +32,11 @@ from incr.sequential.boundary import (
     least,
     lone_skewness,
 )
-from incr.sequential.counts import SeenCounts
-from incr.sequential.seen import Seen
-from incr.sequential.sizing import solve as solve
-from incr.spec import Spec
-from incr.unit_table import group_moments, group_rows
+from increment.sequential.counts import SeenCounts
+from increment.sequential.seen import Seen
+from increment.sequential.sizing import solve as solve
+from increment.spec import Spec
+from increment.unit_table import group_moments, group_rows
 
 PRICE = (  # sized for 14 looks
     "which to find +10% on a 10% rate needs 4.6 times the users of one test at the end, or 3.8 times"

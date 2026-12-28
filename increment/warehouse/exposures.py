@@ -6,11 +6,11 @@ from datetime import date, datetime, timedelta
 from numbers import Real
 from typing import Any, ClassVar
 
-from incr.errors import check_choice, refuse
-from incr.spec import Spec
-from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, name_of
-from incr.warehouse.measure import Measure
-from incr.warehouse.statement import check_column, check_spelling
+from increment.errors import check_choice, refuse
+from increment.spec import Spec
+from increment.stored import EXPOSED_DAY, TAKEN_DAY, check_table, name_of
+from increment.warehouse.measure import Measure
+from increment.warehouse.statement import check_column, check_spelling
 
 LATEST = "latest_event"
 DAY = EXPOSED_DAY  # a unit's day of exposure, a column that `by=` may name
@@ -94,7 +94,7 @@ class Exposures:
         analysis of these rows needs `missing="skip"`. A short query first checks for units and
         events that `incr.analyze` would refuse.
         """
-        from incr.warehouse.units import unit_table  # it reads this file
+        from increment.warehouse.units import unit_table  # it reads this file
 
         if spec is not None and not isinstance(spec, Spec):
             route = "exposures.units(<an incr.Spec>, keep=['<another column>'])"

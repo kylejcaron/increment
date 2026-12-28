@@ -7,10 +7,11 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import altair as alt
-    import incr
     import marimo as mo
     import numpy as np
     import polars as pl
+
+    import increment as incr
 
     return alt, incr, mo, np, pl
 

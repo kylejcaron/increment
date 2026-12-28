@@ -1,6 +1,6 @@
 # Where answers differ from the released package
 
-On the same data the new package gives the same numbers, except where this page says otherwise. How to rewrite a call is in [MOVING.md](MOVING.md); improvements that will change more numbers later are in [LATER.md](LATER.md).
+On the same data the new package gives the same numbers, except where this page says otherwise. How to rewrite a call is in [MOVING.md](moving.md); improvements that will change more numbers later are in [LATER.md](development/later.md).
 
 *Today* is the released package, `increment`. *Here* is the new one, `incr`.
 

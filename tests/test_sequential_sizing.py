@@ -4,12 +4,13 @@ what is declared from a plan, and the refusals.
 
 import math
 
-import incr
 import numpy as np
 import pytest
-from incr.numerics import gap_skewness
-from incr.sequential.boundary import Boundary
 from scipy import integrate, optimize, special, stats
+
+import increment as incr
+from increment.numerics import gap_skewness
+from increment.sequential.boundary import Boundary
 
 HALVES = {"allocation": {"control": 0.5, "treatment": 0.5}, "scheme": "independent"}
 MEAN = incr.Baseline.mean(10.0, 5.0)

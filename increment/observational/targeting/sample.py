@@ -11,17 +11,17 @@ from typing import NoReturn
 import narwhals as nw
 import numpy as np
 
-from incr.cells import Needs, Note, Reading, Schema
-from incr.columns import as_labels, missing, open_table, read_numbers
-from incr.errors import refuse
-from incr.metrics import Metric
-from incr.observational.cohort import TooFew
-from incr.observational.covariates import Covariates, covariates
-from incr.observational.models import by_hash, deal
-from incr.observational.targeting.model import Known, Predictor, Recipe
-from incr.reading import read, schema
-from incr.sample_ratio import SampleRatio, check_all, notes_on
-from incr.spec import Spec
+from increment.cells import Needs, Note, Reading, Schema
+from increment.columns import as_labels, missing, open_table, read_numbers
+from increment.errors import refuse
+from increment.metrics import Metric
+from increment.observational.cohort import TooFew
+from increment.observational.covariates import Covariates, covariates
+from increment.observational.models import by_hash, deal
+from increment.observational.targeting.model import Known, Predictor, Recipe
+from increment.reading import read, schema
+from increment.sample_ratio import SampleRatio, check_all, notes_on
+from increment.spec import Spec
 
 
 @dataclass(frozen=True, slots=True, eq=False)

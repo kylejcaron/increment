@@ -3,19 +3,19 @@
 from collections.abc import Iterable, Sequence
 from typing import Never, Unpack
 
-from incr import __version__, _units, compare
-from incr.cells import Cell, Needs, Note, Reading, Row
-from incr.days import with_arms
-from incr.design import Sequential
-from incr.errors import refuse
-from incr.metrics import Kinded, Metric
-from incr.plan import decide, settle
-from incr.reading import read, schema, summary_of
-from incr.result import Result, result_row
-from incr.sample_ratio import check_all, notes_on
-from incr.segments import many_segments, skewed_segments, small_groups
-from incr.spec import Spec, Unsplit, check_names, now
-from incr.summary import Summary
+from increment import __version__, _units, compare
+from increment.cells import Cell, Needs, Note, Reading, Row
+from increment.days import with_arms
+from increment.design import Sequential
+from increment.errors import refuse
+from increment.metrics import Kinded, Metric
+from increment.plan import decide, settle
+from increment.reading import read, schema, summary_of
+from increment.result import Result, result_row
+from increment.sample_ratio import check_all, notes_on
+from increment.segments import many_segments, skewed_segments, small_groups
+from increment.spec import Spec, Unsplit, check_names, now
+from increment.summary import Summary
 
 PLAIN = ("randomized", "mean", "ratio", "conversion")  # the words the core itself serves
 

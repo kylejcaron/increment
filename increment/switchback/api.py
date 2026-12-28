@@ -6,18 +6,18 @@ from functools import partial
 
 from narwhals.dependencies import is_ibis_table
 
-from incr.cells import Arms, Cell, Key, Needs, Reading
-from incr.columns import open_table
-from incr.errors import refuse
-from incr.metrics import Metric, written
-from incr.numerics import nearest
-from incr.plan import first_test
-from incr.spec import Spec
-from incr.switchback import row, schedule
-from incr.switchback.estimate import estimate
-from incr.switchback.panel import read_panel, with_forecasts
-from incr.switchback.schedule import Schedule, admit, counts, windows
-from incr.switchback.types import Panel, SwitchbackEstimate
+from increment.cells import Arms, Cell, Key, Needs, Reading
+from increment.columns import open_table
+from increment.errors import refuse
+from increment.metrics import Metric, written
+from increment.numerics import nearest
+from increment.plan import first_test
+from increment.spec import Spec
+from increment.switchback import row, schedule
+from increment.switchback.estimate import estimate
+from increment.switchback.panel import read_panel, with_forecasts
+from increment.switchback.schedule import Schedule, admit, counts, windows
+from increment.switchback.types import Panel, SwitchbackEstimate
 
 # Columns of a default frame that no switchback ever fills (API.md journey 6).
 unfilled = ("treatment",)
@@ -105,7 +105,7 @@ def panel_of(data: object, design: Schedule, metrics: Sequence[Metric]) -> Panel
     """The data as a Panel, forecasts included, after every refusal of its schedule."""
     source = outside = folded = None
     if is_ibis_table(data):
-        from incr.switchback.warehouse import gathered  # Ibis takes most of a second to load
+        from increment.switchback.warehouse import gathered  # Ibis takes most of a second to load
 
         data, metrics, source, outside, folded = gathered(data, design, metrics)
     panel = read_panel(data, design, metrics, folded)
@@ -151,7 +151,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
 
 def sql(data: object, spec: Spec) -> str:
     """The statement that `read` sends for a table in a warehouse."""
-    from incr.switchback.warehouse import statement  # as in `panel_of`
+    from increment.switchback.warehouse import statement  # as in `panel_of`
 
     return statement(data, spec)
 
@@ -196,14 +196,14 @@ def _level(found: SwitchbackEstimate) -> float | None:
 
 def baseline(data: object, metric: Metric, spec: Spec) -> object:
     """A pilot on a schedule as what sizing plans from."""
-    from incr.switchback import planning  # an analysis does not load the solvers
+    from increment.switchback import planning  # an analysis does not load the solvers
 
     return planning.baseline(data, metric, spec)
 
 
 def solve(request: object) -> object:
     """The size, the power or the smallest effect of a switchback."""
-    from incr.switchback import planning
+    from increment.switchback import planning
 
     return planning.solve(request)
 

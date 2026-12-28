@@ -14,7 +14,7 @@ from typing import get_args
 
 import narwhals as nw
 
-from incr.errors import check_choice
+from increment.errors import check_choice
 
 BACKENDS = ("polars", "pandas", "pyarrow")
 KINDS = {str: nw.String, float: nw.Float64, int: nw.Int64, bool: nw.Boolean, Date: nw.Date}

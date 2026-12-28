@@ -1,6 +1,6 @@
 # The core
 
-What every feature shares, who may import what, and how a feature attaches. It rests on part 14 of the units' notes, first the plain one (`pilot/features/plain/method.md`). The calls a user writes are in [API.md](API.md); the units' methods are in `pilot/features/<unit>/method.md`. What those notes cite under `pilot/cases/` (the saved answers of today's package) and `pilot/evidence/` (reports and reviews; the scripts are inside its `scripts.tar.xz`, under the same paths) is on the branch `pilot/core`.
+What every feature shares, who may import what, and how a feature attaches. It rests on part 14 of the units' notes, first the plain one (`docs/development/methods/plain.md`). The calls a user writes are in [API.md](../api.md); the units' methods are in `pilot/features/<unit>/method.md`. What those notes cite under `pilot/cases/` (the saved answers of today's package) and `pilot/evidence/` (reports and reviews; the scripts are inside its `scripts.tar.xz`, under the same paths) is on the branch `pilot/core`.
 
 ## In one paragraph
 
@@ -100,21 +100,21 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 ## Who may import what
 
 1. No core file imports a unit. `_units.py`, and `__init__.py` for its lazy public names, alone may call `importlib`, each on names in its own table. A test loads every entry.
-2. A unit imports the core and itself. The dashboard imports `incr` as a user does, and only its public names. `increment_metrics`, which not every install has, is imported by `incr/warehouse/shared.py` alone, and only for a definitions file with `metric_definitions:`.
+2. A unit imports the core and itself. The dashboard imports `incr` as a user does, and only its public names. `increment_metrics`, which not every install has, is imported by `increment/warehouse/shared.py` alone, and only for a definitions file with `metric_definitions:`.
 3. What two units need goes one of three ways: it becomes a core file; it is handed over as an argument by the core or the user; or the two are one unit in one folder.
 
 4. A class name means one thing in the whole package. A unit's own kind of a core word says whose it is: `PeriodValues`, `GroupWeights`, `SwitchbackEstimate`. The one exception is a public word, `Baseline`, which a switchback has of its own under `incr.switchback`.
 
-`pilot/tests/test_boundaries.py` checks all but the third.
+`tests/test_boundaries.py` checks all but the third.
 
 ## The dependencies between units, settled
 
 | Unit | Needed from another | Settled as |
 |---|---|---|
-| `sbplan`, `sb_warehouse` (`sbplan_sim` is retired) | `switchback`: laws, draw, arithmetic, when a schedule cannot be analysed | one unit, `incr/switchback/` |
-| `sequential_sizing` | `sequential`: the boundary | one unit, `incr/sequential/` |
-| `cate-targeting` | `observational`: covariate encoding, models, cross-fitting | one unit, `incr/observational/`, with `incr.targeting` as a namespace |
-| `warehouse_defs`, `warehouse_reader` (`artifacts` is retired) | each other | one unit, `incr/warehouse/`, producing a `Reading`; the pilot's `warehouse.py` moves there |
+| `sbplan`, `sb_warehouse` (`sbplan_sim` is retired) | `switchback`: laws, draw, arithmetic, when a schedule cannot be analysed | one unit, `increment/switchback/` |
+| `sequential_sizing` | `sequential`: the boundary | one unit, `increment/sequential/` |
+| `cate-targeting` | `observational`: covariate encoding, models, cross-fitting | one unit, `increment/observational/`, with `incr.targeting` as a namespace |
+| `warehouse_defs`, `warehouse_reader` (`artifacts` is retired) | each other | one unit, `increment/warehouse/`, producing a `Reading`; the pilot's `warehouse.py` moves there |
 | CUPED, sequential and switchbacks in the warehouse | the warehouse | it collects what `needs` names; the estimator is the one a dataframe reaches |
 | `encouragement`, `sequential` | the CUPED slope for a pair of arms | one covariate is in `compare.py`; several and categorical ones stay in the CUPED unit |
 | `encouragement`, `observational`, `heterogeneity`, sizing of conversions | the exact conversion test | a core file, `exact.py` |
@@ -141,4 +141,4 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 - **Whole numbers above 2**53** are read as floats in every library, as today.
 - **A row whose lift is withheld** is on `scale="diff"`; what today leaves empty stays empty, with its reason.
 - **A confidence set in two pieces** has the reason `disconnected_interval`.
-- **Improvements that change a number** wait in [LATER.md](LATER.md). Defects in today's behaviour are fixed after the comparison with today ends, one listed change at a time.
+- **Improvements that change a number** wait in [LATER.md](later.md). Defects in today's behaviour are fixed after the comparison with today ends, one listed change at a time.

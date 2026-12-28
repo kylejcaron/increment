@@ -12,10 +12,11 @@ def _():
     from textwrap import dedent
 
     import ibis
-    import incr
     import marimo as mo
     import polars as pl
     from realistic_demo.generate import generate
+
+    import increment as incr
 
     return Path, dedent, generate, ibis, incr, mo, pl, shutil, tempfile
 

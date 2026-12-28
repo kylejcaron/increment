@@ -8,11 +8,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
-import incr
-from incr.dashboard.charts import Line
-from incr.dashboard.markup import Html, h, joined
-from incr.dashboard.text import Words
-from incr.dashboard.views import Views
+import increment as incr
+from increment.dashboard.charts import Line
+from increment.dashboard.markup import Html, h, joined
+from increment.dashboard.text import Words
+from increment.dashboard.views import Views
 
 ARM_TONES = 5  # colours for arms; a sixth takes the first again, with a broken line
 

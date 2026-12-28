@@ -18,13 +18,13 @@ from typing import NamedTuple
 
 from scipy import special
 
-from incr import exact as finite
-from incr.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test, note_on
-from incr.errors import OutOfRange, refuse
-from incr.exact import Counts
-from incr.metrics import Metric
-from incr.moments import Moments, covariance, exact_mean, mean, spread
-from incr.numerics import (
+from increment import exact as finite
+from increment.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test, note_on
+from increment.errors import OutOfRange, refuse
+from increment.exact import Counts
+from increment.metrics import Metric
+from increment.moments import Moments, covariance, exact_mean, mean, spread
+from increment.numerics import (
     ALIKE,
     LOG_LARGEST,
     LOST,

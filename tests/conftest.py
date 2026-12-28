@@ -15,7 +15,8 @@ for limit in (
 import duckdb  # noqa: E402
 import polars as pl  # noqa: E402
 import pytest  # noqa: E402
-from incr.cells import Test  # noqa: E402
+
+from increment.cells import Test  # noqa: E402
 
 Test.__test__ = False  # a level and a side, and no test of pytest's
 

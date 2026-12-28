@@ -16,11 +16,11 @@ from typing import Any, NamedTuple, NoReturn
 from urllib.parse import quote, unquote
 from uuid import uuid4
 
-from incr.cells import Day
-from incr.errors import SHOWN, check_choice, check_text, hidden, refuse
-from incr.result import Result, made_of, rows_with, text_of
-from incr.spec import parse_file
-from incr.tables import as_frame
+from increment.cells import Day
+from increment.errors import SHOWN, check_choice, check_text, hidden, refuse
+from increment.result import Result, made_of, rows_with, text_of
+from increment.spec import parse_file
+from increment.tables import as_frame
 
 # The default history: the keys, then the visitors and means beside the effect. With metric and arm
 # that is twelve columns with `run` and `saved`; treatment, confidence and reason are in full detail.

@@ -12,10 +12,10 @@ from typing import NamedTuple
 from scipy import special
 from scipy.optimize import brentq
 
-from incr.cells import Test
-from incr.closed_form import chance, first_whole
-from incr.numerics import critical, scaled_root
-from incr.switchback.planning.unusable import positions_lost, split_chances, support
+from increment.cells import Test
+from increment.closed_form import chance, first_whole
+from increment.numerics import critical, scaled_root
+from increment.switchback.planning.unusable import positions_lost, split_chances, support
 
 ROUNDING = 1e-12  # of the chance to miss an effect that a size may miss it by more
 WALK = 256  # sizes tried in turn on a shared schedule, whose power can fall as it grows

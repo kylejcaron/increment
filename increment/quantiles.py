@@ -16,16 +16,28 @@ from typing import ClassVar, NamedTuple, NoReturn
 import numpy as np
 from scipy import special
 
-from incr.cells import REASONS, Cell, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
-from incr.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan
-from incr.compare import UNRELIABLE, log_ratio
-from incr.errors import OutOfRange, refuse
-from incr.metrics import Metric, written
-from incr.numerics import ALIKE, critical, lift_interval
-from incr.pilot import Pilot, values_of
-from incr.planning import Plan, Request, arm_sizes, plan_for, refuse_effect
-from incr.spec import Spec
-from incr.summary import Summary
+from increment.cells import (
+    REASONS,
+    Cell,
+    Effect,
+    Key,
+    Needs,
+    Note,
+    Reading,
+    Row,
+    Schema,
+    Test,
+    note_on,
+)
+from increment.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan
+from increment.compare import UNRELIABLE, log_ratio
+from increment.errors import OutOfRange, refuse
+from increment.metrics import Metric, written
+from increment.numerics import ALIKE, critical, lift_interval
+from increment.pilot import Pilot, values_of
+from increment.planning import Plan, Request, arm_sizes, plan_for, refuse_effect
+from increment.spec import Spec
+from increment.summary import Summary
 
 RESOLVED = 12  # repeated values within the ranks from which ties no longer move the quantile (§3.3)
 LEAST_P, MOST_P = 1e-300, math.nextafter(1.0, 0.0)  # where the search for a p-value ends (§4.3)

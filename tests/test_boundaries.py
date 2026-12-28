@@ -19,10 +19,11 @@ from importlib import import_module
 from pathlib import Path
 
 import pytest
-from incr import _units
 
-INCR = Path(__file__).parents[1] / "incr"
-HEAVY = ("increment", "pydantic", "numpy", "scipy", "narwhals")
+from increment import _units
+
+INCR = Path(__file__).parents[1] / "increment"
+HEAVY = ("pydantic", "numpy", "scipy", "narwhals")
 UNITS = {path.name for path in INCR.iterdir() if path.is_dir() and path.name != "__pycache__"}
 UNITS |= {name.split(".")[1] for name in (_units.UNITS | _units.NAMESPACES | _units.NAMES).values()}
 
@@ -57,16 +58,12 @@ def imports() -> list[tuple[str, str, list[str]]]:
     ]
 
 
-def test_nothing_imports_todays_package():
-    assert not [(file, path) for file, _, path in imports() if path[0] == "increment"]
-
-
 def test_no_file_imports_a_unit_but_the_units_own():
     found = [
         (file, path)
         for file, home, path in imports()
         if file != "__init__.py"  # it names them for type checkers, which a test below checks
-        if path[0] == "incr" and path[1:] and path[1] in UNITS - {home}
+        if path[0] == "increment" and path[1:] and path[1] in UNITS - {home}
     ]
     # The package shows a type checker the public classes that live in a unit.
     named = {home.split(".")[1] for home in _units.NAMES.values()}
@@ -110,26 +107,26 @@ def test_a_unit_loads_and_takes_what_the_core_passes(word):
 
 @pytest.mark.parametrize("name", _units.NAMESPACES)
 def test_a_namespace_is_reached_from_the_package(name):
-    assert getattr(import_module("incr"), name) is import_module(_units.NAMESPACES[name])
+    assert getattr(import_module("increment"), name) is import_module(_units.NAMESPACES[name])
 
 
 @pytest.mark.integration
-def test_importing_the_package_is_light_and_loads_no_unit_and_nothing_of_today():
-    code = "import sys, incr; print(*sys.modules)"
+def test_importing_the_package_is_light_and_loads_no_unit():
+    code = "import sys, increment as incr; print(*sys.modules)"
     ran = subprocess.run(
         [sys.executable, "-c", code], cwd=INCR.parent, capture_output=True, text=True, check=True
     )
     loaded = ran.stdout.split()
-    units = tuple(f"incr.{unit}" for unit in UNITS)
+    units = tuple(f"increment.{unit}" for unit in UNITS)
     unwanted = [m for m in loaded if m.split(".")[0] in HEAVY or m in units]
-    assert "incr" in loaded and not unwanted, unwanted
+    assert "increment" in loaded and not unwanted, unwanted
 
 
 def _package(root: Path) -> Path:
-    """As much of the package as `import incr` loads, in a folder of its own."""
-    (root / "incr").mkdir(parents=True)
+    """As much of the package as `import increment` loads, in a folder of its own."""
+    (root / "increment").mkdir(parents=True)
     for name in ("__init__.py", "_units.py", "errors.py"):
-        shutil.copy(INCR / name, root / "incr")
+        shutil.copy(INCR / name, root / "increment")
     return root
 
 
@@ -138,7 +135,7 @@ def _installed(site: Path, origin: dict | None = None) -> Path:
     held = site / "increment-1.2.3.dist-info"
     held.mkdir(parents=True)
     (held / "METADATA").write_text("Metadata-Version: 2.1\nName: increment\nVersion: 1.2.3\n")
-    packages = ["incr/__init__.py,sha256=0,1"] if (site / "incr").exists() else []
+    packages = ["increment/__init__.py,sha256=0,1"] if (site / "increment").exists() else []
     (held / "RECORD").write_text("\n".join(packages))
     if origin is not None:
         (held / "direct_url.json").write_text(json.dumps(origin))
@@ -192,7 +189,7 @@ INSTALLS = {  # the folders on the path, in order, and what a package there says
 def test_a_damaged_install_still_loads(lost, tmp_path):
     site = _installed(_package(tmp_path))
     (site / "increment-1.2.3.dist-info" / lost).write_text("{")
-    ran = [sys.executable, "-S", "-c", "import incr; print(incr.__version__)"]
+    ran = [sys.executable, "-S", "-c", "import increment as incr; print(incr.__version__)"]
     given = {"env": {"PYTHONPATH": str(site)}, "capture_output": True, "text": True}
     said = subprocess.run(ran, **given, check=True, cwd=tmp_path).stdout.strip()
     assert said == "unreleased"
@@ -203,14 +200,14 @@ def test_the_version_is_that_of_the_install_the_running_file_lies_in(install, tm
     lay_out, said = INSTALLS[install]
     path = os.pathsep.join(map(str, lay_out(tmp_path)))
     # Without the environment's own packages, among which another build may be.
-    ran = [sys.executable, "-S", "-c", "import incr; print(incr.__version__)"]
+    ran = [sys.executable, "-S", "-c", "import increment as incr; print(incr.__version__)"]
     given = {"env": {"PYTHONPATH": path}, "cwd": tmp_path, "capture_output": True, "text": True}
     assert subprocess.run(ran, **given, check=True).stdout.strip() == said
 
 
 def test_a_type_checker_sees_the_names_a_user_gets():
     """The imports under TYPE_CHECKING name what is loaded at first use, from the same place."""
-    package = import_module("incr")
+    package = import_module("increment")
     shown = {
         (alias.asname, node.module)
         for block in parsed(INCR / "__init__.py").body
@@ -226,13 +223,13 @@ def test_a_type_checker_sees_the_names_a_user_gets():
 
 def test_no_public_name_is_also_a_module():
     """Loading a module puts it on the package under its own name, in place of a function."""
-    assert not set(import_module("incr").__all__) & {path.stem for path in INCR.iterdir()}
+    assert not set(import_module("increment").__all__) & {path.stem for path in INCR.iterdir()}
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("used", ["warehouse.load", "Exposures", "measure"])
 def test_without_the_warehouse_extra_it_says_what_to_install(used):
-    asks = f"import sys; sys.modules['ibis'] = None; import incr; incr.{used}"
+    asks = f"import sys; sys.modules['ibis'] = None; import increment as incr; incr.{used}"
     given = {"cwd": INCR.parent, "capture_output": True, "text": True}
     said = subprocess.run([sys.executable, "-c", asks], **given).stderr
     assert 'pip install "increment[warehouse]"' in said.splitlines()[-1]

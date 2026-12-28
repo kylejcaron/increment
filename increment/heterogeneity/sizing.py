@@ -13,7 +13,7 @@ from typing import ClassVar
 import numpy as np
 from scipy import special
 
-from incr.closed_form import (
+from increment.closed_form import (
     MOST_LIFT,
     MOST_UNITS,
     NoEffect,
@@ -23,11 +23,11 @@ from incr.closed_form import (
     first_float,
     first_whole,
 )
-from incr.compare import DENSE
-from incr.errors import check_alpha, check_fraction, check_number, keep, refuse
-from incr.numerics import LOG_LARGEST
-from incr.pilot import Pilot, refuse_other
-from incr.planning import Baseline, Plan, Request, arm_sizes, plan_for, refuse_effect
+from increment.compare import DENSE
+from increment.errors import check_alpha, check_fraction, check_number, keep, refuse
+from increment.numerics import LOG_LARGEST
+from increment.pilot import Pilot, refuse_other
+from increment.planning import Baseline, Plan, Request, arm_sizes, plan_for, refuse_effect
 
 
 @dataclass(frozen=True, slots=True)

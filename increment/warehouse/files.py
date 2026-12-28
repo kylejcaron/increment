@@ -10,7 +10,7 @@ from typing import NoReturn
 
 import yaml
 
-from incr.errors import refuse
+from increment.errors import refuse
 
 SECTIONS = ("fact_sources", "dim_sources", "exposures", "metrics", "experiments")
 AGGREGATIONS = ("sum", "count", "count_distinct", "avg_event", "avg_calendar_day", "min", "max")

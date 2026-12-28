@@ -14,16 +14,16 @@ import numpy as np
 from narwhals.dependencies import is_ibis_table
 from scipy import special
 
-from incr import _units
-from incr.cells import Arms, Needs, Note, Reading, Slice, Trigger
-from incr.columns import holds, open_table, spelling_route
-from incr.design import in_order
-from incr.errors import refuse
-from incr.metrics import Metric, written
-from incr.moments import Moments
-from incr.segments import MISSING, Split, split_by
-from incr.spec import Spec
-from incr.summary import (
+from increment import _units
+from increment.cells import Arms, Needs, Note, Reading, Slice, Trigger
+from increment.columns import holds, open_table, spelling_route
+from increment.design import in_order
+from increment.errors import refuse
+from increment.metrics import Metric, written
+from increment.moments import Moments
+from increment.segments import MISSING, Split, split_by
+from increment.spec import Spec
+from increment.summary import (
     PER_UNIT,
     Summary,
     refuse_summed,
@@ -33,8 +33,8 @@ from incr.summary import (
     units_of,
     uptake_of,
 )
-from incr.table_checks import as_spelled, check_table, known_arms, known_control
-from incr.unit_table import NO_NEEDS, UnitTable
+from increment.table_checks import as_spelled, check_table, known_arms, known_control
+from increment.unit_table import NO_NEEDS, UnitTable
 
 DIFFERS = 0.001
 # p-value below which what differs by arm is noted: missing values, segments (§10.3)

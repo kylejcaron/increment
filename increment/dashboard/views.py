@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple, NoReturn
 
-import incr
+import increment as incr
 
 WHOLE, SEGMENTS, DAYS = "Results", "Effects by segment", "Effects by day"
 SHARES = "Arm sizes by day"
@@ -58,11 +58,11 @@ class Views:
         """What a call gives, or None and a line in `missing` when it is refused."""
         try:
             return call()
-        except incr.IncrError as refused:
+        except incr.IncrementError as refused:
             self.lack(view, refused)
         return None
 
-    def lack(self, view: str, refused: incr.IncrError) -> None:
+    def lack(self, view: str, refused: incr.IncrementError) -> None:
         """Note a view that was refused."""
         why = refused.reason or incr.explain(refused.code)
         if refused.code == "missing_option":
@@ -149,7 +149,7 @@ def _read_once(
         for trend in dict.fromkeys([*trends[:1], None]):
             try:
                 return incr.summarize(data, plan, by=by or None, trend=trend), trend
-            except incr.IncrError:
+            except incr.IncrementError:
                 continue  # the reading itself says what is wrong, if anything is
     return data, None
 
@@ -163,14 +163,14 @@ def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str
 
     try:
         return ask(declared)
-    except incr.IncrError as refused:
+    except incr.IncrementError as refused:
         first = refused
     kept, lost = [], []
     for metric in declared if len(declared) > 1 else ():
         try:
             ask([metric])
             kept.append(metric)
-        except incr.IncrError as refused:
+        except incr.IncrementError as refused:
             lost.append((metric, refused))
     if not kept:  # for a reason most of them share, such as a table without days
         codes = Counter(refused.code for _, refused in lost)

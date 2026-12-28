@@ -4,15 +4,16 @@ from dataclasses import replace
 from datetime import date
 from functools import cache
 
-import incr
 import numpy as np
 import pandas as pd
 import polars as pl
 import pyarrow as pa
 import pytest
-from incr.cells import Needs
-from incr.reading import read
 from scipy import stats
+
+import increment as incr
+from increment.cells import Needs
+from increment.reading import read
 
 SIZES = {"eu": (60, 60, 60), "us": (90, 80, 50), "apac": (60, 49, 60)}  # units of a, b and c
 
@@ -470,7 +471,7 @@ FAULTS = {
 @pytest.mark.parametrize("fault", FAULTS)
 def test_a_fault_is_refused_and_its_route_works(fault):
     call, code, field, route = FAULTS[fault]
-    with pytest.raises(incr.IncrError) as raised:
+    with pytest.raises(incr.IncrementError) as raised:
         call()
     assert (raised.value.code, raised.value.field) == (code, field) and raised.value.route
     assert route()

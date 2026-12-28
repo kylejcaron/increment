@@ -4,9 +4,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from datetime import timedelta
 
-from incr.cells import Note
-from incr.errors import percent
-from incr.tables import as_call
+from increment.cells import Note
+from increment.errors import percent
+from increment.tables import as_call
 
 # Why a number of a plan is missing: the words of `SwitchbackPlan.reason`.
 REASONS = {

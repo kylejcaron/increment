@@ -12,15 +12,27 @@ from functools import partial
 
 import numpy as np
 
-from incr import compare
-from incr.cells import REASONS, Cell, Key, Needs, Note, Reading, Row, Schema, Slice, Test, note_on
-from incr.columns import among
-from incr.cuped.columns import Columns, Unfit, columns
-from incr.cuped.regression import Regression, fit
-from incr.errors import OutOfRange, refuse
-from incr.metrics import Metric, written
-from incr.moments import Moments, exact_mean
-from incr.spec import Spec
+from increment import compare
+from increment.cells import (
+    REASONS,
+    Cell,
+    Key,
+    Needs,
+    Note,
+    Reading,
+    Row,
+    Schema,
+    Slice,
+    Test,
+    note_on,
+)
+from increment.columns import among
+from increment.cuped.columns import Columns, Unfit, columns
+from increment.cuped.regression import Regression, fit
+from increment.errors import OutOfRange, refuse
+from increment.metrics import Metric, written
+from increment.moments import Moments, exact_mean
+from increment.spec import Spec
 
 
 def check(spec: Spec) -> None:

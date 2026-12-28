@@ -11,9 +11,9 @@ from typing import NamedTuple
 
 import numpy as np
 
-from incr.columns import as_labels, open_table
-from incr.errors import check_number, refuse
-from incr.observational.targeting.evidence import (
+from increment.columns import as_labels, open_table
+from increment.errors import check_number, refuse
+from increment.observational.targeting.evidence import (
     FOLDS,
     HeldGroup,
     apart,
@@ -21,13 +21,13 @@ from incr.observational.targeting.evidence import (
     fit_on,
     judged,
 )
-from incr.observational.targeting.model import ROUNDING, Predictor
-from incr.observational.targeting.options import declared, recipe_of
-from incr.observational.targeting.sample import Question, asked, named, scores_of
-from incr.observational.targeting.validate import Validation, checked, halves, table_of
-from incr.result import as_plain, from_plain
-from incr.spec import Spec, write_file
-from incr.tables import Piece, Printed, as_frame, as_text
+from increment.observational.targeting.model import ROUNDING, Predictor
+from increment.observational.targeting.options import declared, recipe_of
+from increment.observational.targeting.sample import Question, asked, named, scores_of
+from increment.observational.targeting.validate import Validation, checked, halves, table_of
+from increment.result import as_plain, from_plain
+from increment.spec import Spec, write_file
+from increment.tables import Piece, Printed, as_frame, as_text
 
 HOLDS = "targeting_rule"  # what a saved file says it holds
 

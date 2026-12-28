@@ -2,7 +2,7 @@
 
 What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a conversion or retention has too few events for the large-sample comparison, or when the finite-sample test is asked for; and how it plans sizes for rates from their counts. Written to be implemented without reading that code. Proven by `method/recompute.py`, which imports nothing of `increment`; results in the lane's report.
 
-**File keys.** Under `increment/`: `brr` estimation/binomial_rr.py · `fh` estimation/_fixed_horizon.py · `sup` estimation/_binomial_support.py · `rd` estimation/risk_difference.py · `route` estimation/conversion_route.py · `eng` estimation/engine.py · `res` estimation/results.py · `rnd` readouts/_randomized.py · `bp` power/_binomial.py · `pc` power/core.py. Under `docs/`: `lim` limitations.md · `drf` reference/result-fields.md · `pmd` reference/planning-methods.md · `api` api.md. Tests: `tbr` tests/estimation/test_binomial_rr.py · `tbg` tests/estimation/test_binomial_grid_calibration.py · `tba` tests/estimation/test_binomial_abs_sidecar.py · `tcc` tests/estimation/test_conversion_composite.py · `tcr` tests/estimation/test_conversion_route_calibration.py · `tbp` tests/power/test_binomial_planning.py · `tcp` tests/power/test_conversion_route_planning.py. "Plain §x" is `pilot/features/plain/method.md`, "planning §x" `pilot/features/planning/method.md`.
+**File keys.** Under `increment/`: `brr` estimation/binomial_rr.py · `fh` estimation/_fixed_horizon.py · `sup` estimation/_binomial_support.py · `rd` estimation/risk_difference.py · `route` estimation/conversion_route.py · `eng` estimation/engine.py · `res` estimation/results.py · `rnd` readouts/_randomized.py · `bp` power/_binomial.py · `pc` power/core.py. Under `docs/`: `lim` limitations.md · `drf` reference/result-fields.md · `pmd` reference/planning-methods.md · `api` api.md. Tests: `tbr` tests/estimation/test_binomial_rr.py · `tbg` tests/estimation/test_binomial_grid_calibration.py · `tba` tests/estimation/test_binomial_abs_sidecar.py · `tcc` tests/estimation/test_conversion_composite.py · `tcr` tests/estimation/test_conversion_route_calibration.py · `tbp` tests/power/test_binomial_planning.py · `tcp` tests/power/test_conversion_route_planning.py. "Plain §x" is `docs/development/methods/plain.md`, "planning §x" `docs/development/methods/planning.md`.
 
 **Where the line is drawn.** In scope: everything computed from the four counts of one control and one treatment arm; the p-value a family reads from a large-sample row's counts; the second cut of a selected row; enumerated power, size and smallest effect of a rate. Elsewhere: reading data, the count rule, levels, selection (plain); the baseline, the plan's level, the closed form (planning); segments, days, encouragement, observational, posteriors, sequential tests, the store. Their saved rows in this unit's calls were still checked from the counts each row carries.
 
@@ -452,7 +452,7 @@ What the plain row has is in plain §13; here, what an exact row puts there.
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/exact.py`, sizes in `incr/exact_power.py`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/exact.py`, sizes in `increment/exact_power.py`. File names and line counts below are the proposal's.*
 
 `exact.py` already stands in the core (538 lines, written from §2 by another lane and bit-equal to today on 2,500 random cuts too) and follows §2.1 to §2.8 and §11.2: `Conversions(counts).cut(level, side, null) -> Lift`, `.p_value(...)`, `difference(counts, spent)`, `difference_p_value(...)`. `compare.py` holds the route (§3.2), the family's p-value (§3.3) and the row. What is missing is planning.
 
@@ -494,7 +494,7 @@ About **670 lines** beside the 538, against 5,055 today in the six files that ar
 
 - *Sizes.* To give today's numbers, the start and the path of §2.12 are part of the method. The alternative is a rule one can state: the smallest size from which every larger one, up to some count, reaches the target; or the smallest that does. Both change today's sizes by a few units. Recommended after the comparison ends (defect 1).
 - *An `auto` size whose exact route refuses the level* (defect 2): refuse, or say so in `Plan.reason`.
-- *The exact p-value of a selected row* (defect 8): `CORE.md` says the second cut's stands; it is today's.
+- *The exact p-value of a selected row* (defect 8): `docs/development/core.md` says the second cut's stands; it is today's.
 
 **Not carried:** `reintervalize`, `reissue`, `null_p_value` on a stored set, `model_copy` at another null, the saved-set checks of §5 (a saved result keeps the numbers), `numerical_qualification`, `delta_evidence`, the notes' wording. A user who wants another null calls `analyze` again.
 
@@ -556,7 +556,7 @@ Written after the comparison with today; the evidence is in `pilot/evidence/core
 
 **What it does not do**
 
-- *Levels do not nest.* The ranking follows the level, so another `alpha`, also a looser one, can take a finding away: 5.4% of experiments at 60 per arm (30% against 50%) over levels from 0.02 to 0.10, 0.8% at 200. One ranking for all levels costs up to 60 points of power at strict ones. A cure that seems to keep the power is row 27 of `LATER.md`.
+- *Levels do not nest.* The ranking follows the level, so another `alpha`, also a looser one, can take a finding away: 5.4% of experiments at 60 per arm (30% against 50%) over levels from 0.02 to 0.10, 0.8% at 200. One ranking for all levels costs up to 60 points of power at strict ones. A cure that seems to keep the power is row 27 of `docs/development/later.md`.
 - *A selected row is cut again at another level*, so it can be selected and read `inconclusive`, and its p-value can be the raised one. The p-value it was selected by is valid at every cut.
 - *Lift and difference are two intervals.* The lift can leave out 0 where the difference holds it, in 0.01% of experiments over 40 random designs, 0.4% in the worst; the row is decided on the scale it names. The other way round is mended.
 - *No p-value is below 2e-9* two-sided, though at 9,006 against 9,817 of 30,000 the large-sample one is 2,000 times smaller. Levels below 4e-9 are refused.

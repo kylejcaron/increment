@@ -3,11 +3,11 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
-import incr
-from incr.dashboard.charts import BAR, Frame, around, bar
-from incr.dashboard.layout import Page, segment_name
-from incr.dashboard.markup import Html, breakable, facts, h, heading, joined, table
-from incr.dashboard.text import (
+import increment as incr
+from increment.dashboard.charts import BAR, Frame, around, bar
+from increment.dashboard.layout import Page, segment_name
+from increment.dashboard.markup import Html, breakable, facts, h, heading, joined, table
+from increment.dashboard.text import (
     LABELS,
     PERCENT,
     Words,
@@ -19,7 +19,7 @@ from incr.dashboard.text import (
 )
 
 if TYPE_CHECKING:
-    from incr.result import ResultRow
+    from increment.result import ResultRow
 
 
 def by_metric(page: Page, row: "ResultRow") -> Html:

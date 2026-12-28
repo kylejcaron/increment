@@ -12,12 +12,12 @@ from typing import NamedTuple
 import narwhals as nw
 import numpy as np
 
-from incr.cells import Note, Row
-from incr.compare import FEW_CLUSTERS
-from incr.design import in_order, label
-from incr.errors import listed, refuse
-from incr.numerics import SKEWED_GAP, gap_skewness
-from incr.spec import Spec
+from increment.cells import Note, Row
+from increment.compare import FEW_CLUSTERS
+from increment.design import in_order, label
+from increment.errors import listed, refuse
+from increment.numerics import SKEWED_GAP, gap_skewness
+from increment.spec import Spec
 
 MISSING = "__null__"  # the segment of units without a value; text that reads so joins them (§1.2)
 MANY = 100  # segments beyond which those without numbers are noted

@@ -9,18 +9,18 @@ from typing import ClassVar
 
 import numpy as np
 
-from incr.errors import check_fraction, check_number, refuse
-from incr.metrics import Metric
-from incr.numerics import rounded, scaled_root
-from incr.pilot import raised, size_of
-from incr.spec import Spec
-from incr.switchback.api import reduced
-from incr.switchback.declare import Declared, check_law, named
-from incr.switchback.estimate import estimate, replicates, window_spreads
-from incr.switchback.planning.closed import Noise, Orders, Windows
-from incr.switchback.planning.unusable import CONTROL, check_size
-from incr.switchback.schedule import unsupported_positions
-from incr.switchback.types import Law, Panel, PeriodValues
+from increment.errors import check_fraction, check_number, refuse
+from increment.metrics import Metric
+from increment.numerics import rounded, scaled_root
+from increment.pilot import raised, size_of
+from increment.spec import Spec
+from increment.switchback.api import reduced
+from increment.switchback.declare import Declared, check_law, named
+from increment.switchback.estimate import estimate, replicates, window_spreads
+from increment.switchback.planning.closed import Noise, Orders, Windows
+from increment.switchback.planning.unusable import CONTROL, check_size
+from increment.switchback.schedule import unsupported_positions
+from increment.switchback.types import Law, Panel, PeriodValues
 
 LAW_WORDS = {"bernoulli_window": "coin per window", "fixed_count": "fixed count"}
 ByArm = float | Mapping[str, float]  # one number for every treatment arm, or arm -> number

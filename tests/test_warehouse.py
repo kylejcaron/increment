@@ -12,16 +12,17 @@ from dataclasses import fields, replace
 from datetime import UTC, date, datetime, timedelta
 
 import ibis
-import incr
 import numpy as np
 import polars as pl
 import pytest
 from ibis import _
-from incr import measure
-from incr.errors import IncrError
-from incr.result import ResultRow
-from incr.warehouse.api import pilot as sum_pilot
-from incr.warehouse.api import units as fetch_units
+
+import increment as incr
+from increment import measure
+from increment.errors import IncrementError
+from increment.result import ResultRow
+from increment.warehouse.api import pilot as sum_pilot
+from increment.warehouse.api import units as fetch_units
 
 from .warehouse_support import connect
 
@@ -227,7 +228,7 @@ def test_uptake_that_a_dataframe_refuses_a_table_refuses_too(took, design, con):
     given = {"arm": "arm", "control": "a", "metrics": [MEAN], "design": design}
     refused = []
     for data in (users, table):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             incr.analyze(data, **given)
         refused.append((caught.value.code, caught.value.field))
     assert refused[0] == refused[1]
@@ -268,7 +269,7 @@ def test_a_gap_in_a_covariate_is_refused_as_for_a_dataframe(metric, call, con):
     table = con.create_table("gaps", users.to_arrow(), overwrite=True)
     refused = []
     for data in (users, table):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             call(data, arm="arm", control="a", metrics=[metric])
         refused.append(caught.value)
     assert str(refused[0]) == str(refused[1])
@@ -455,7 +456,7 @@ def test_a_unit_without_rows_before_exposure_has_what_its_measure_says(logs):
     assert incr.analyze(zero, **given).rows[0].lift is not None
     no_rows, units = measure.total(events, no_rows="missing", **narrow), []
     for made, trend in ((no_rows, None), (measure.average(events, **narrow), "cumulative")):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             incr.analyze(exposures(logs, {"spend": spend, "before": made}), trend=trend, **given)
         assert (caught.value.code, caught.value.field) == ("missing_values", "covariate")
         assert ("no_rows='zero'" in caught.value.route) == (made is no_rows)
@@ -510,7 +511,7 @@ def test_a_health_check_counts_units_without_an_arm_as_of_a_dataframe(con):
         (row,) = (row for row in found.rows if row.check == "unassigned_units")
         assert (row.finding, row.details["units"]) == ("warning", 12)
     for data in (twice, con.table("half")):  # its empty row is a fault of the table
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             incr.health.check(data, **given, unit="id")
         assert caught.value.code == "missing_values"
 
@@ -545,7 +546,7 @@ def test_a_summary_refuses_the_option_that_was_given(con):
         (two["days"], "date", {"date": "day"}),
         (entered, "sequential", looks),
     ):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             incr.summarize(data, **given, **more)
         assert (caught.value.code, caught.value.field) == ("unsupported", field)
     # The route of the first.
@@ -556,7 +557,7 @@ def test_a_table_with_a_unit_twice_is_refused_with_code_that_finds_its_rows(con)
     rows = pl.DataFrame({"user": ["x", "y", "z", "x", "x"], "arm": [*"ababa"], "n": range(5)})
     con.create_table("twice", rows.to_arrow(), overwrite=True)
     data = con.table("twice")
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.analyze(data, arm="arm", control="a", unit="user", metrics=[incr.mean("n")])
     assert (caught.value.code, caught.value.details["repeated_rows"]) == ("duplicate_units", 2)
     found = eval(caught.value.details["find"], {"data": data, "ibis": ibis})
@@ -653,7 +654,7 @@ def test_a_look_reads_only_units_whose_window_is_over(logs):
     expected = incr.analyze(frame, arm="arm", unit="user", exposed="at", **given)
     assert all(near(*pair) for pair in zip(found.rows, expected.rows, strict=True))
     assert sum(found.sample_ratio.counts.values()) == len(first) > len(frame)
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.analyze(exposures(logs, {"x": measure.total(logs[1], **AMOUNT)}), **given)
     assert (caught.value.code, caught.value.field) == ("unsupported", "days")
 
@@ -665,7 +666,7 @@ def test_a_unit_logged_in_two_arms_is_refused_or_left_out_and_counted(con, logs)
     log = con.create_table("log_twice", pl.concat([LOG, again]).to_arrow(), overwrite=True)
     measures = {"n": measure.count(logs[1])}
     given = {"control": "a", "metrics": [incr.mean("n")]}
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.analyze(exposures((log, logs[1]), measures), **given)
     assert (caught.value.code, caught.value.field) == ("varying_unit", "arm")
     assert not any(user in str(caught.value) for user in ("u1", "u2", "u3"))
@@ -752,7 +753,7 @@ def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_pa
     skipping = spec.replace(metrics=[replace(one, missing="skip") for one in metrics])
     found = incr.analyze(copy, skipping, arm="arm")
     assert_same(found, incr.analyze(data, spec), but=OF_EVENTS)
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.analyze(copy, spec, arm="arm")
     assert caught.value.code == "missing_values"
 
@@ -797,7 +798,7 @@ def test_a_copy_of_an_encouragement_has_its_uptake_or_is_refused(way, days, trig
     counted = [dict(one.select("user", "took").iter_rows()) for one in (plain, copy)]
     assert counted[0] != counted[1]
     for wrong in (plain, plain.join(copy.select("user", "taken_day"), on="user"), changed):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             read(wrong)
         assert (caught.value.code, caught.value.field) == ("conflicting_option", "uptake")
         assert "exposures.units(" in caught.value.route and "exposed_day" in caught.value.route
@@ -941,7 +942,7 @@ def test_a_copy_of_triggered_units_holds_no_others(logs):
 def test_a_column_that_cannot_be_kept_is_refused(code, keep, con, logs):
     log = con.table("log").mutate(kind=_.shop)
     data = exposures((log, logs[1]), {"kind": measure.count(logs[1])})
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         data.units(keep=keep)
     assert (caught.value.code, caught.value.field) == (code, "keep")
 
@@ -962,9 +963,9 @@ def test_units_that_an_analysis_would_refuse_are_not_copied(con, logs):
         (exposures(logged(shop="elsewhere"), count, conflicting="skip"), clustered),
     ):
         spec = incr.Spec(control="a", metrics=[incr.mean("n")], design=design)
-        with pytest.raises(IncrError) as copying:
+        with pytest.raises(IncrementError) as copying:
             data.units(spec)
-        with pytest.raises(IncrError) as reading:
+        with pytest.raises(IncrementError) as reading:
             incr.analyze(data, spec)
         assert str(copying.value) == str(reading.value)
     assert replace(two_arms, conflicting="skip").units().count().execute() > 100
@@ -1002,7 +1003,7 @@ def test_an_impossible_log_is_refused(code, change, logs):
         "observed_through": SEEN,
         "measures": {"n": measure.count(events)},
     }
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.Exposures(log, **given | change)
     assert caught.value.code == code
 
@@ -1058,7 +1059,7 @@ def test_events_of_nobody_enrolled_are_told_and_ids_of_another_type_refused(con,
         assert note.details == {"table": "foreign", "measure": None, "events": len(EVENTS)}
     numbered = EVENTS.with_columns(user=pl.int_range(pl.len()))
     numbered = con.create_table("numbered", numbered.to_arrow(), overwrite=True)
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         exposures(logs, {"n": measure.count(measure.Events(numbered, time="ts"))})
     assert (caught.value.code, caught.value.field) == ("invalid_option", "unit")
 
@@ -1066,7 +1067,7 @@ def test_events_of_nobody_enrolled_are_told_and_ids_of_another_type_refused(con,
 def test_names_that_a_warehouse_reads_as_one_are_refused(con, logs):
     count, total = measure.count(logs[1]), measure.total(logs[1], **AMOUNT)
     for measures in ({"Spend": total, "spend": count}, {"User": count}):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             exposures(logs, measures)
         assert (caught.value.code, caught.value.field) == ("conflicting_option", "measures")
 
@@ -1076,11 +1077,11 @@ def test_one_spec_reads_a_warehouse_and_the_units_saved_from_it(con, logs):
     spec = incr.Spec(arm="arm", control="a", metrics=[incr.mean("n", missing="skip")])
     copy = data.units(spec).to_polars()
     assert near(incr.analyze(copy, spec).rows, incr.analyze(data, spec).rows)
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.analyze(data, spec.replace(arm="shop"))
     assert (caught.value.code, caught.value.field) == ("conflicting_option", "arm")
     for rows in (copy, con.create_table("open", copy.to_arrow(), overwrite=True)):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             incr.analyze(rows, spec.replace(metrics=[incr.mean("n")]))
         route = caught.value.route  # a unit whose window is not over has no zero yet
         assert route.index("skip") < route.index("zero")
@@ -1123,7 +1124,7 @@ def test_uptake_in_a_column_of_the_log_is_uptake_at_exposure(trend, kind, con, l
 def test_a_column_of_uptake_that_is_not_0_or_1_is_refused(took, code, con, logs):
     data = exposures((taken(con, "odd", took), None), {"n": measure.count(logs[1])})
     spec = incr.Spec(control="a", metrics=[incr.mean("n")])
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.analyze(data, spec.replace(design=incr.Encouragement(uptake="took")))
     assert (caught.value.code, caught.value.field) == (code, "uptake")
 
@@ -1178,18 +1179,18 @@ def test_nan_is_an_empty_amount_to_every_measure(con):
     for missing in ("skip", "zero"):
         read = few(con, "nans", amounts, missing=missing)
         assert read == few(con, "nulls", holes, missing=missing)
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         few(con, "nans", amounts)
     assert caught.value.code == "missing_values"
 
 
 def test_different_words_have_no_zero(logs):
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         measure.distinct(logs[1], "kind", missing="zero")
     assert (caught.value.code, caught.value.field) == ("invalid_option", "missing")
     empty = measure.Events(logs[1].table.mutate(kind=_.kind.nullif("paid")), time="ts")
     for kind in (measure.distinct, measure.count, measure.occurred):
-        with pytest.raises(IncrError) as caught:  # the way out is one that is taken
+        with pytest.raises(IncrementError) as caught:  # the way out is one that is taken
             data = exposures(logs, {"n": kind(empty, column="kind")})
             incr.analyze(data, control="a", metrics=[incr.mean("n")])
         assert caught.value.code == "missing_values" and "skip" in caught.value.route
@@ -1243,7 +1244,7 @@ def test_uptake_is_measured_as_whether_it_ever_occurred(made, logs):
         control="a", metrics=[incr.mean("n")], design=incr.Encouragement(uptake="took")
     )
     for ask in (incr.analyze, incr.summarize, lambda data, spec: data.units(spec)):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             ask(data, spec)
         assert (caught.value.code, caught.value.field) == ("invalid_option", "uptake")
 
@@ -1274,7 +1275,7 @@ def test_rows_of_the_log_without_a_user_or_a_time_are_left_out_and_told(con, log
 
 def test_a_missing_amount_is_refused_by_default_and_counted(logs):
     data = exposures(logs, {"x": measure.total(logs[1], "amount")})
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.analyze(data, control="a", metrics=[incr.mean("x")])
     gone = worked_out(lambda r, _days: sum(one[1] is None for one in r), 0, None)
     assert caught.value.code == "missing_values"
@@ -1283,7 +1284,7 @@ def test_a_missing_amount_is_refused_by_default_and_counted(logs):
 
 def test_a_query_over_a_dataframe_is_refused():
     """Ibis would copy it into a table of the warehouse."""
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.analyze(ibis.memtable(USERS), arm="arm", control="a", metrics=[MEAN])
     assert caught.value.code == "unsupported"
 
@@ -1463,7 +1464,7 @@ def test_every_fault_in_the_files_is_told_at_once(tmp_path):
     text = text.replace("exposure: log", "exposure: logs").replace(
         "user, fact: seen, threshold", "user, fact: sean, threshold"
     )
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.warehouse.load(written(tmp_path, text))
     assert caught.value.code == "invalid_definition"
     for word in ("bougt", "logs", "sean"):
@@ -1496,7 +1497,7 @@ def test_every_fault_in_the_files_is_told_at_once(tmp_path):
 )
 def test_definitions_that_cannot_be_meant_are_refused(old, new, tmp_path, con):
     assert old in FILES
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.warehouse.load(written(tmp_path, FILES.replace(old, new, 1)), con)
     assert caught.value.code == "invalid_definition"
     assert con.table("users").count().execute() == N
@@ -1533,7 +1534,7 @@ def test_a_file_counts_the_words_of_a_column(tmp_path, con, logs):
     expected = exposures(logs, by_hand).units().to_polars().sort("user").select(*by_hand)
     assert data.units().to_polars().sort("user").select(*by_hand).equals(expected)
     assert expected["words"].max() > 1 and expected["words_before"].max() > 1
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         summed = WORDS.replace("aggregation: count_distinct", "aggregation: sum")
         incr.warehouse.load(written(tmp_path, summed), con).exposures()
     assert caught.value.code == "invalid_definition"
@@ -1561,7 +1562,7 @@ def test_a_file_counts_the_words_of_a_column(tmp_path, con, logs):
 def test_sql_that_names_an_obvious_way_to_secrets_is_refused(source, tmp_path, con):
     text = FILES.replace("plan_known AS plan FROM users", f"plan_known AS plan FROM {source}")
     for bound in (None, con):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             incr.warehouse.load(written(tmp_path, text), bound)
         assert caught.value.code == "invalid_definition"
 
@@ -1576,7 +1577,7 @@ def test_a_file_that_is_a_table_may_be_read(reader, tmp_path, con):
 def test_sql_for_a_warehouse_that_nobody_can_parse_is_refused(tmp_path, con):
     ours = {"name": "mystery", "dialect": None}
     stranger = type("Stranger", (type(con),), ours)()
-    with pytest.raises(IncrError, match="mystery") as caught:
+    with pytest.raises(IncrementError, match="mystery") as caught:
         incr.warehouse.load(written(tmp_path), stranger)
     assert caught.value.code == "invalid_definition"
 
@@ -1589,7 +1590,7 @@ def test_a_quantile_with_a_covariate_is_refused_when_the_files_are_read(key, tmp
     )
     method = key.format("{name: cuped, variance_reduction: cuped}")
     text = text.replace("[bought, back]", f"[{{metric: med, {method}}}]")
-    with pytest.raises(IncrError, match="quantile") as caught:
+    with pytest.raises(IncrementError, match="quantile") as caught:
         incr.warehouse.load(written(tmp_path, text))
     assert caught.value.code == "invalid_definition"
 
@@ -1701,7 +1702,7 @@ def test_rows_of_a_dimension_hold_to_the_instant_before_the_next(tmp_path, con):
     }
     overlap = datetime(2024, 1, 1), datetime(2025, 1, 2)
     for twice in (("u1", "old", *overlap), ("u1", *spans[1]), ("u1", "never", at, at)):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             read([*rows, twice])
         assert (caught.value.code, caught.value.field) == ("duplicate_units", "dims")
 
@@ -2131,7 +2132,7 @@ def test_a_look_that_blocked_on_the_split_never_passes_again(con, tmp_path, firs
     still_blocks(whole, saved(still_blocks(whole, saved(again, tmp_path)), tmp_path))
     if first is as_log:
         # Read as of a later day, a table that stops on the first is not complete on it.
-        with pytest.raises(IncrError) as refusal:
+        with pytest.raises(IncrementError) as refusal:
             incr.analyze(as_log(con, day_one(17), date(2025, 3, 2)), previous=begun)
         assert refusal.value.code == "changed_look"
         more = pl.concat(
@@ -2156,7 +2157,7 @@ def test_a_look_that_blocked_on_the_split_never_passes_again(con, tmp_path, firs
     assert kept["units"] == {"a": 980, "b": 20}
 
     def refused(change):
-        with pytest.raises(IncrError) as refusal:
+        with pytest.raises(IncrementError) as refusal:
             incr.analyze(whole, previous=saved(begun, tmp_path, change))
         assert refusal.value.code in ("changed_look", "unreadable")
 

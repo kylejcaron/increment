@@ -15,13 +15,13 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special
 
-from incr.cells import Note, Test
-from incr.closed_form import Shift, SizedPlan
-from incr.errors import refuse
-from incr.numerics import LOG_LARGEST
-from incr.planning import Plan, Request, answer, model_for
-from incr.sequential.boundary import Boundary, comparable, least
-from incr.sequential.counts import SeenCounts
+from increment.cells import Note, Test
+from increment.closed_form import Shift, SizedPlan
+from increment.errors import refuse
+from increment.numerics import LOG_LARGEST
+from increment.planning import Plan, Request, answer, model_for
+from increment.sequential.boundary import Boundary, comparable, least
+from increment.sequential.counts import SeenCounts
 
 MOST_LOOKS = 256  # beyond, more looks change a size by about 1%, and take seconds each
 FAR = 1e9  # standard errors, at which the first look is certain to stop

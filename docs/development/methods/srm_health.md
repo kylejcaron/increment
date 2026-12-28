@@ -204,7 +204,7 @@ What `run` records and `health_check` consults. `α = 0.001`, always-valid. The 
 
 **Switchbacks** (`csc:225-253`). Fixed counts: `not_applicable`; context `randomization_law: fixed_count`, `treated_periods` and `treatment_probability` (count over periods; per arm if declared so), `periods_per_cycle`, `order_draws` (unit-cycles, or cycles when shared) (`ai:44-77`). One coin per window: §2.1 on the windows of §1.6 against `{control: 1 - p, treatment: p}`; context `randomization_law: bernoulli_window` and the three counts above (`ai:80-82`, `ai:210-231`). Several arms: one result per treated arm in label order, each on that pair's windows with `p = p_a/(p_a + p_0)`, `p_0 = 1 - Σ p` (`swb:1230-1234`).
 
-**Here a trigger leaves the check standing** (`incr/sample_ratio.py`, `check_all`). It cannot change who was assigned, so all assigned units are tested as without it. Where they fit, the units it picked are tested by the same rule, on their total and at the same `α`: a mismatch among these alone blocks with a reason of its own, `trigger_mismatch`. Two checks may fail a sound experiment in up to 2 of 1,000.
+**Here a trigger leaves the check standing** (`increment/sample_ratio.py`, `check_all`). It cannot change who was assigned, so all assigned units are tested as without it. Where they fit, the units it picked are tested by the same rule, on their total and at the same `α`: a mismatch among these alone blocks with a reason of its own, `trigger_mismatch`. Two checks may fail a sound experiment in up to 2 of 1,000.
 
 ### 2.9 A trigger must fire in every arm
 
@@ -422,7 +422,7 @@ The Bayes factor of a uniform Dirichlet prior on the arm probabilities against t
 
 Under the null `E` is a non-negative martingale from 1 over cumulative prefixes of independent draws with constant `π`, so by Ville's inequality `P(E ever reaches 1/α) <= α`. Steps: §2.1, 6 and 7. The bound is on the largest `E` so far, so wherever the day of each unit is known the check takes that and not the last (`Arms.entered`; today takes the last), read at the end of whole days. A job may write one arm before the other, and on another clock those are two dates; so before the last day each arm counts as any number from what it had to what it had at the end of the next date, where that is one day later, whichever speaks least against `π`. That is never more than the `E` of the counts as they were, so the bound holds. The price is power: a share of 8% and then 12% is seen less often (`guides/looks.md`). It sees a share that moved and came back. Constants: `Γ(k)` normalises the uniform prior; the `+1` is its weight of 1 per arm. The threshold is compared on the log scale so that `1/α` cannot overflow. Check: counts 2, 1, 0 at equal shares give `E = 0.9`. The package names no source; the attribution is mine.
 
-**The core bets otherwise** (`incr/sample_ratio.py`, `_evidence`). A flat prior spreads its bet over every possible split, so the more arms, the less of it lies near the plan: `E` starts from a deep loss, and four arms at chi-square p = 1.3e-8 stay below 1,000. Any prior that is fixed before the first unit gives a martingale from 1, and so does any average of them. The core takes
+**The core bets otherwise** (`increment/sample_ratio.py`, `_evidence`). A flat prior spreads its bet over every possible split, so the more arms, the less of it lies near the plan: `E` starts from a deep loss, and four arms at chi-square p = 1.3e-8 stay below 1,000. Any prior that is fixed before the first unit gives a martingale from 1, and so does any average of them. The core takes
 
 `E = 0.9 · mean_s D(π, s) + 0.1 · mean_{a, s} D((π_a, 1 - π_a), s)`, s = 16^0, 16^1, ..., 16^6,
 
@@ -460,9 +460,9 @@ Pearson's chi-square for a multinomial and for a 2 × k table; the threshold 5 i
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/health.py`, the arm-size test in `incr/sample_ratio.py`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/health.py`, the arm-size test in `increment/sample_ratio.py`. File names and line counts below are the proposal's.*
 
-It serves three things of `pilot/API.md`: `result.sample_ratio`, the arm-size part of `result.decision`, and `incr.health.check(data, spec)`.
+It serves three things of `docs/api.md`: `result.sample_ratio`, the arm-size part of `result.decision`, and `incr.health.check(data, spec)`.
 
 One structure goes from "read the data" to "compute the row", filled by the reader of each unit:
 
@@ -481,22 +481,22 @@ Trigger                   counts per arm, metric -> (observed day, finalized day
 
 | Module | Holds | Lines (estimate) |
 |---|---|---|
-| `incr/sample_ratio.py`, core | shares, §2.1, `SampleRatio`, the untested reasons of §2.8 | 130 |
-| `incr/health/balance.py` | §2.3, §2.5, §2.6 | 110 |
-| `incr/health/check.py` | §4.2 as one table of checks, §2.9 | 170 |
-| `incr/health/bands.py` | §2.2 | 70 |
-| `incr/health/types.py`, `__init__.py` | rows and public names | 60 |
+| `increment/sample_ratio.py`, core | shares, §2.1, `SampleRatio`, the untested reasons of §2.8 | 130 |
+| `increment/health/balance.py` | §2.3, §2.5, §2.6 | 110 |
+| `increment/health/check.py` | §4.2 as one table of checks, §2.9 | 170 |
+| `increment/health/bands.py` | §2.2 | 70 |
+| `increment/health/types.py`, `__init__.py` | rows and public names | 60 |
 | **Total** | | **about 540** |
 
 The estimates are judged from the recomputation script, where the rules measure: §2.1 113 lines, §2.2 109, §2.3 to §2.6 103, §2.8 116, §4.1 78, §4.2 214, and 116 for today's two report models, which the rows replace.
 
 **What the core offers and what to ask of it.**
 
-- `incr/errors.py` has the four refusal kinds of §7. The 13 share and count refusals fall to about 5 codes.
-- `incr/frame.py` counts units per arm (`Summary`). *Ask:* unassigned units, clusters, and the arms before a metric's missing values are dropped.
+- `increment/errors.py` has the four refusal kinds of §7. The 13 share and count refusals fall to about 5 codes.
+- `increment/frame.py` counts units per arm (`Summary`). *Ask:* unassigned units, clusters, and the arms before a metric's missing values are dropped.
 - The sample-ratio test is needed by `analyze` for every result and by the decision, so it belongs to the **core**, not to this unit's folder; units may not import each other. *Ask:* the core owner takes `sample_ratio.py`.
 - Balance (§2.5, §2.6) is asked by the CUPED unit and missing-by-arm by `analyze`; both only return a note for `result.notes`. *Ask:* a place in the core for functions that several units call, or let those units own them. §2.7 belongs beside the sequential boundary.
-- The warehouse part of `incr/warehouse.py` would supply `Trigger`, feeds and mixed units; nothing of it exists there yet.
+- The warehouse part of `increment/warehouse.py` would supply `Trigger`, feeds and mixed units; nothing of it exists there yet.
 
 **What the proposed surface has no place for.** Bands, `allocation_history`, the fixed-look mode and its alpha, `expected` at call time, the snapshot id, and the three-way availability. If they are not carried a user loses the picture of shares over time, a p-value for one planned look, checking a split that was not declared, and telling "not asked" from "cannot be answered". `Randomized(allocation=)` must sum to 1 there; today any weights do. `finding` would read `consistent` or `mismatch`: a warning for sparse arms or unassigned units needs its own word. These are the owner's to decide.
 

@@ -17,19 +17,19 @@ import numpy as np
 from narwhals.dependencies import is_ibis_table
 from scipy import special
 
-from incr import _units
-from incr.cells import REASONS, Needs, Note, Slice
-from incr.columns import open_table
-from incr.compare import slope
-from incr.errors import refuse
-from incr.metrics import Metric, conversion, written
-from incr.moments import Moments, mean, spread
-from incr.numerics import ALIKE
-from incr.reading import read, schema, source_of, summary_of
-from incr.spec import Spec
-from incr.summary import Summary
-from incr.table_checks import check_table, known_control
-from incr.unit_table import NO_NEEDS, UnitTable
+from increment import _units
+from increment.cells import REASONS, Needs, Note, Slice
+from increment.columns import open_table
+from increment.compare import slope
+from increment.errors import refuse
+from increment.metrics import Metric, conversion, written
+from increment.moments import Moments, mean, spread
+from increment.numerics import ALIKE
+from increment.reading import read, schema, source_of, summary_of
+from increment.spec import Spec
+from increment.summary import Summary
+from increment.table_checks import check_table, known_control
+from increment.unit_table import NO_NEEDS, UnitTable
 
 CONFIDENCE = 0.80  # of the upper bound that a pilot's variance is raised to
 FEWEST = 10  # units with a value, below which nothing is learned of how units differ

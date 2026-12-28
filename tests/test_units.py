@@ -9,13 +9,14 @@ from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 import ibis
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import _units, compare
-from incr.cells import Row, Test
-from incr.reading import read, schema
+
+import increment as incr
+from increment import _units, compare
+from increment.cells import Row, Test
+from increment.reading import read, schema
 
 from .warehouse_support import connect
 

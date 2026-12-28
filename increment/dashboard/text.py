@@ -6,10 +6,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import incr
+import increment as incr
 
 if TYPE_CHECKING:
-    from incr.result import ResultRow
+    from increment.result import ResultRow
 
 LABELS = {
     "better": "Better",

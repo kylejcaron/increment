@@ -12,9 +12,9 @@ from typing import NamedTuple, NoReturn
 import numpy as np
 from scipy import special
 
-from incr.cells import Effect
-from incr.errors import refuse
-from incr.numerics import interval
+from increment.cells import Effect
+from increment.errors import refuse
+from increment.numerics import interval
 
 MOST_COLUMNS = 0.1  # of the units: a wider model fits noise
 DEPENDENT = 1e-8  # share of a column's own spread below which the others already say it

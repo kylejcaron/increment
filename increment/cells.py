@@ -12,13 +12,13 @@ from datetime import datetime
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple
 
-from incr.design import label
-from incr.metrics import Metric
+from increment.design import label
+from increment.metrics import Metric
 
 if TYPE_CHECKING:  # only named here, so that a saved result opens without NumPy
     import numpy as np
 
-    from incr.moments import Moments
+    from increment.moments import Moments
 
 # What a table's column holds, by name: "number", "boolean", "category" or "time".
 Schema = Mapping[str, str]

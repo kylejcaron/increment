@@ -1,6 +1,6 @@
 # Sizing an experiment that is looked at: the method
 
-How many units an experiment needs when it may stop at any of its looks, what power given arms have, and the smallest lift they find. The looks themselves, their boundary and their evidence are in `pilot/features/sequential/method.md` ("the looks note"); one test at the end, the baselines and the search are in `pilot/features/planning/method.md` ("the planning note"). This note adds what sizing needs on top of the two. The code is `pilot/incr/sequential/sizing.py`.
+How many units an experiment needs when it may stop at any of its looks, what power given arms have, and the smallest lift they find. The looks themselves, their boundary and their evidence are in `docs/development/methods/sequential.md` ("the looks note"); one test at the end, the baselines and the search are in `docs/development/methods/planning.md` ("the planning note"). This note adds what sizing needs on top of the two. The code is `increment/sequential/sizing.py`.
 
 **File keys**, under `increment/`: `ps` power/sequential.py · `pc` power/core.py · `pi` power/_sequential_inverse.py · `ce` power/_sequential_certificate.py · `sh` power/_shared.py · `ac` estimation/arm_contract.py · `am` estimation/asymptotic_mean.py. Documents: `g` docs/guides/power-analysis.md · `r` docs/reference/planning-methods.md. **ran**: seen on today's package; **read**: only read.
 

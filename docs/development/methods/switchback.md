@@ -500,7 +500,7 @@ First guesses, in 80-digit decimals: `s = sqrt(D)`, `q = −(B + s)/2` if `B >= 
 
 Why the steps are what they are. With `x = ν/(ν + t²)`, the upper tail of `t` is half the regularized incomplete beta function `I_x(ν/2, ½)`; so `x = betaincinv(ν/2, ½, 2·tail)` and `t = sqrt(ν(1−x)/x)`. `1 − x` is taken from the complementary inverse `betainccinv(½, ν/2, 2·tail)` instead of by subtraction, which would lose every digit when `x` is near 1. The three square roots are taken separately, in that order, and this fixes the last bit. The normal shortcut applies when the t and normal quantiles are the same float: the test bounds their relative gap by a quarter of a float's rounding unit, `2^−53 / 4 = 2^−55`, and needs `ν > 0.5` for `ν − 0.5` to be positive.
 
-`t_q(tail, ν)` (`tq:19-49`): `0` at `tail = 0.5`; `−t_q(1−tail, ν)` above it; `z = −ndtri(tail)`; return `z` if `ν > 0.5` and `½[−log1p(−0.5/ν) + z²/(ν−0.5)] <= 2^−55`; otherwise `sqrt(ν)·sqrt(betainccinv(½, ν/2, 2·tail)) / sqrt(betaincinv(ν/2, ½, 2·tail))`. The beta form is used only when both inverse-beta values exceed the smallest normal float and the result is finite and positive. Further fallbacks for other tails and tiny `ν` (`tq:51-64`) are not reached by any saved call and are not carried by `pilot/incr/switchback/numeric.py`: measured against today's function, they begin at a tail below about `1e-154` with 1 degree of freedom and between `1e-200` and `1e-300` with 1.5, and not through `1e-300` with 2 or more. There a paired or fixed-count row refuses and other rows report `numeric_range`, where today returns a very wide interval. `scipy.stats.t.isf` differs by up to `1.6e-14` relative in the bounds.
+`t_q(tail, ν)` (`tq:19-49`): `0` at `tail = 0.5`; `−t_q(1−tail, ν)` above it; `z = −ndtri(tail)`; return `z` if `ν > 0.5` and `½[−log1p(−0.5/ν) + z²/(ν−0.5)] <= 2^−55`; otherwise `sqrt(ν)·sqrt(betainccinv(½, ν/2, 2·tail)) / sqrt(betaincinv(ν/2, ½, 2·tail))`. The beta form is used only when both inverse-beta values exceed the smallest normal float and the result is finite and positive. Further fallbacks for other tails and tiny `ν` (`tq:51-64`) are not reached by any saved call and are not carried by `increment/switchback/numeric.py`: measured against today's function, they begin at a tail below about `1e-154` with 1 degree of freedom and between `1e-200` and `1e-300` with 1.5, and not through `1e-300` with 2 or more. There a paired or fixed-count row refuses and other rows report `numeric_range`, where today returns a very wide interval. `scipy.stats.t.isf` differs by up to `1.6e-14` relative in the bounds.
 
 Values near overflow: a period total, contrast or moment that is not a finite float refuses (§6); a control level that is not representable only removes the lift (`control_level_unrecorded`, `sb:2390-2402`).
 
@@ -547,7 +547,7 @@ In that order. Rows are in result order: metrics as declared, arms by name. Each
 
 ## 12. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/switchback/`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/switchback/`. File names and line counts below are the proposal's.*
 
 One structure goes from "reduce the panel" to "compute the row":
 

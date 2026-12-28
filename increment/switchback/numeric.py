@@ -10,7 +10,7 @@ from fractions import Fraction
 import narwhals as nw
 import numpy as np
 
-from incr.numerics import exact, rounded
+from increment.numerics import exact, rounded
 
 SPLIT_FLOOR = 1e-6  # an order split with a binomial p-value below this is refused (§2.2)
 

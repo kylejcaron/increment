@@ -4,7 +4,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when u
 
 **File keys.** Under `increment/`: `com` estimation/_adjust/common.py · `ovl` estimation/_adjust/overlap.py · `enc` estimation/_adjust/encoding.py · `ipw` estimation/_adjust/iptw.py · `aip` estimation/_adjust/aipw.py · `dml` estimation/_adjust/dml.py · `lrn` estimation/_adjust/learners.py · `vs` estimation/_adjust/value_scale.py · `wd` estimation/_adjust/weight_diagnostics.py · `cu` estimation/_adjust/clustered_unadjusted.py · `adj` estimation/adjust.py · `cf` estimation/crossfit.py · `sens` estimation/confounding.py · `obsr` readouts/_observational.py · `dsc` readouts/_design_scope.py · `req` _readout_request.py · `cfg` _analysis_config.py · `des` semantics/design.py · `inf` estimation/inference.py · `res` estimation/results.py · `arm` estimation/armstats.py · `fr` frame.py. Documents: `gobs` docs/guides/observational.md · `cm` docs/reference/causal-methods.md. Tests: `tadj` tests/estimation/test_adjust.py · `tacl` tests/estimation/test_adjust_cluster.py · `tcov` tests/estimation/test_adjust_cluster_coverage.py · `taip` tests/estimation/test_aipw.py · `tdml` tests/estimation/test_dml.py · `tabs` tests/estimation/test_abs_scale.py · `tlrn` tests/estimation/test_learner.py · `tora` tests/oracles/test_dml_oracle.py · `tsen` tests/test_confounding_sensitivity_public.py.
 
-"Plain §x" and "Decisions §x" are sections of `pilot/features/plain/method.md` and `pilot/features/decisions/method.md`.
+"Plain §x" and "Decisions §x" are sections of `docs/development/methods/plain.md` and `docs/development/methods/decisions.md`.
 
 **Where the line is drawn.** In scope: everything from per-unit rows (arm, outcome, covariates, cluster) to finished rows; the clustered unadjusted comparison, whose clusters may hold both arms; `confounding_sensitivity`. Used, not restated: the unclustered unadjusted row (plain §3, §4.1); the finite-sample conversion row (`conversion-exact`); the plan (decisions §2 to §4); the reading of panels, definitions and artifacts (`days`, `warehouse`), except the rule for covariates (§1.1). Effect targeting shares pieces, named in §14.
 
@@ -18,7 +18,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when u
 | In a catalog with other metrics, an unsupported ratio pairing warns and the rest returns (`cm:778-780`) | True of a sensitivity method. An adjusted *decision* on any ratio refuses the whole run at entry (`adj:650-671`) | ran: `plan.ratios` |
 | Under clustering `chance_to_beat()`, `prob_beyond()`, `prob_favorable()` refuse (`cm:559`) | They return `None` | ran: `cluster.posterior` |
 | "Zero additive variance carries `abs_se=None`" (`cm:201`) | A row with `zero_relative_variance` carries `abs_se = 0.0` and `abs_reference_kind = "normal"`, without bounds | ran: `edge.no_variance` (`constant_per_arm`) |
-| `pilot/API.md` promises `Observational(seed=)` | Nothing in this unit draws and no seed exists; folds are a hash of ids (§9) | read; ran: `folds.order` |
+| `docs/api.md` promises `Observational(seed=)` | Nothing in this unit draws and no seed exists; folds are a hash of ids (§9) | read; ran: `folds.order` |
 
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran). Items 1 to 12 come from the reference report.
 
@@ -416,9 +416,9 @@ Filled beyond the plain row (plain §13). Every field was compared on every reco
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/observational/`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/observational/`. File names and line counts below are the proposal's.*
 
-One unit, `incr/observational/`, also serving `incr.targeting`. The design leads, so `cells` is called once per metric.
+One unit, `increment/observational/`, also serving `incr.targeting`. The design leads, so `cells` is called once per metric.
 
 **The smallest set of words**, with today's defaults:
 
@@ -463,7 +463,7 @@ About 1,340 lines against 7,613 today for the files named above; the scripts of 
 7. `_units.UNITS` needs `"observational"`; `_units.NAMESPACES` needs `"observational"` and `"targeting"`.
 8. `ResultRow` keeps no metric kind; `sensitivity(result)` takes it from `result.spec.metrics` and the estimand from `extra`.
 
-By the ruling that one metric never refuses the others (`pilot/CORE.md`), rows 17 to 19 of §7.4 and an outcome beyond the floats become reasons on their own rows; overlap, balance, missing covariates and learners concern who is compared, so they refuse the call. Today all of them stop the run, so these calls are listed differences.
+By the ruling that one metric never refuses the others (`docs/development/core.md`), rows 17 to 19 of §7.4 and an outcome beyond the floats become reasons on their own rows; overlap, balance, missing covariates and learners concern who is compared, so they refuse the call. Today all of them stop the run, so these calls are listed differences.
 
 `Arms.unchecked = "observational"`, `Row.extra` (estimand, population, weights), `Note` and `Cell.cut` fit as they are; `plan.decide` blocks on `allocation_not_checked`, which is defect 13 kept. The unadjusted, unclustered method is `compare.cells` with one note added, exact conversion test included. The row's plain averages `control` and `treatment` should be filled for every method; today adjusted rows leave them null, so that is a listed difference.
 

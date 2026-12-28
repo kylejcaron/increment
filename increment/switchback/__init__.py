@@ -10,13 +10,13 @@ steps where it may.
 
 from typing import TYPE_CHECKING
 
-from incr.switchback.declare import Coin, FixedCount, Paired
-from incr.switchback.schedule import Realized, Schedule, check, draw
+from increment.switchback.declare import Coin, FixedCount, Paired
+from increment.switchback.schedule import Realized, Schedule, check, draw
 
 if TYPE_CHECKING:  # the names of `_PLANNING` once more, for type checkers and editors
-    from incr.switchback.planning import Baseline as Baseline
-    from incr.switchback.planning import SwitchbackPlan as SwitchbackPlan
-    from incr.switchback.planning import unusable_chance as unusable_chance
+    from increment.switchback.planning import Baseline as Baseline
+    from increment.switchback.planning import SwitchbackPlan as SwitchbackPlan
+    from increment.switchback.planning import unusable_chance as unusable_chance
 
 _PLANNING = ("Baseline", "SwitchbackPlan", "unusable_chance")  # loaded at first use
 
@@ -33,8 +33,8 @@ if not TYPE_CHECKING:  # a type checker that saw this would accept every misspel
     def __getattr__(name: str) -> object:
         """A name of planning, whose solvers an analysis does not load."""
         if name not in _PLANNING:
-            raise AttributeError(f"module 'incr.switchback' has no attribute {name!r}")
-        from incr.switchback import planning
+            raise AttributeError(f"module 'increment.switchback' has no attribute {name!r}")
+        from increment.switchback import planning
 
         globals()[name] = found = getattr(planning, name)
         return found

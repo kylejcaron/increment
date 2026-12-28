@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from incr.columns import among
+from increment.columns import among
 
 # Where the interval's coverage was simulated (§3.4): columns in all, and levels of one category.
 MOST_COLUMNS, MOST_LEVELS = 203, 200

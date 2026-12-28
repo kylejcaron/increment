@@ -8,16 +8,17 @@ from fractions import Fraction
 from types import ModuleType
 
 import pytest
-from incr import _units, conversion, custom, mean
-from incr.cells import Arms, Cell, Effect, Key, Row
-from incr.compare import compare
-from incr.design import Encouragement, Randomized, Sequential
-from incr.errors import IncrError
-from incr.moments import bernoulli
-from incr.plan import decide, first_test, planned_test, select, settle
-from incr.sample_ratio import check_arms
-from incr.spec import Spec
 from scipy import stats
+
+from increment import _units, conversion, custom, mean
+from increment.cells import Arms, Cell, Effect, Key, Row
+from increment.compare import compare
+from increment.design import Encouragement, Randomized, Sequential
+from increment.errors import IncrementError
+from increment.moments import bernoulli
+from increment.plan import decide, first_test, planned_test, select, settle
+from increment.sample_ratio import check_arms
+from increment.spec import Spec
 
 FAIR = check_arms(Arms({"c": 500, "t": 500}, shares={"c": 1, "t": 1}, scheme="independent"))
 DAYS = {"trend": "cumulative", "date": "day", "exposed": "start", "unit": "u"}
@@ -124,7 +125,7 @@ def test_the_test_a_metric_is_sized_for(metric, given, arms, expected):
 
 
 def test_a_rate_too_small_to_divide_is_refused_before_there_is_data():
-    with pytest.raises(IncrError) as refused:
+    with pytest.raises(IncrementError) as refused:
         planned_test(FOUR[0], Spec(metrics=FOUR, fdr=5e-324))
     assert (refused.value.code, refused.value.field) == ("out_of_range", "fdr")
 
@@ -268,7 +269,7 @@ def test_who_counts_among_the_secondaries():
 
 def test_a_secondary_that_cannot_be_judged_refuses_the_selection_and_the_route_works():
     cells = [cell("a", 3.0), cell("b", reason="weak_denominator")]
-    with pytest.raises(IncrError) as refused:
+    with pytest.raises(IncrementError) as refused:
         settle(Spec(metrics=FOUR[:2]), cells)
     error = refused.value
     assert (error.code, error.field, error.value) == ("incomplete_family", "metrics", "b")
@@ -283,7 +284,7 @@ def test_constant_clusters_are_refused_with_a_margin_in_units_and_never_selected
     cells = [Cell(key, lambda _: Row(key=key, method="z", diff=Effect(1.0), **constant))]
     cells += [cell("b", 9.0)]
     assert [row.selected for row in settle(Spec(metrics=FOUR[:2]), cells)] == [False, True]
-    with pytest.raises(IncrError) as refused:
+    with pytest.raises(IncrementError) as refused:
         settle(Spec(metrics=[replace(FOUR[0], margin_diff=0.1), FOUR[1]]), cells)
     assert (refused.value.code, refused.value.value) == ("incomplete_family", "a")
 
@@ -294,7 +295,7 @@ def test_constant_clusters_are_refused_with_a_margin_in_units_and_never_selected
 )
 def test_a_level_too_small_to_divide_is_refused(metrics, given, field):
     cells = [cell(metric.name, 0.1, arm) for metric in metrics for arm in "tu"]
-    with pytest.raises(IncrError) as refused:
+    with pytest.raises(IncrementError) as refused:
         settle(Spec(metrics=metrics, **given), cells)
     assert (refused.value.code, refused.value.field) == ("out_of_range", field)
 
@@ -614,6 +615,6 @@ def test_planned_shares_alone_mean_each_unit_was_drawn_on_its_own():
 
 def test_a_share_too_small_to_hold_is_refused():
     shares = Randomized(allocation={"c": 1e300, "t": 1e-300}).allocation
-    with pytest.raises(IncrError) as refused:
+    with pytest.raises(IncrementError) as refused:
         check_arms(Arms({"c": 5, "t": 5}, shares=shares, scheme="independent"))
     assert (refused.value.code, refused.value.field) == ("out_of_range", "allocation")

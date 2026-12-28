@@ -11,9 +11,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from typing import Any, NoReturn, TypedDict, Unpack
 
-from incr import _units, exact_power
-from incr.cells import Note, Test
-from incr.closed_form import (
+from increment import _units, exact_power
+from increment.cells import Note, Test
+from increment.closed_form import (
     MOST_LIFT,
     MOST_UNITS,
     NO_EFFECT,
@@ -25,14 +25,22 @@ from incr.closed_form import (
     lift_of,
     smallest_size,
 )
-from incr.design import Randomized, Sequential
-from incr.errors import check_count, check_fraction, check_number, keep, one_of, percent, refuse
-from incr.metrics import Kinded, Metric, has_kind, written
-from incr.numerics import UNIT
-from incr.pilot import Pilot, fields_of, refuse_other, small_pilot
-from incr.plan import planned_test
-from incr.spec import Spec
-from incr.tables import as_call
+from increment.design import Randomized, Sequential
+from increment.errors import (
+    check_count,
+    check_fraction,
+    check_number,
+    keep,
+    one_of,
+    percent,
+    refuse,
+)
+from increment.metrics import Kinded, Metric, has_kind, written
+from increment.numerics import UNIT
+from increment.pilot import Pilot, fields_of, refuse_other, small_pilot
+from increment.plan import planned_test
+from increment.spec import Spec
+from increment.tables import as_call
 
 # The words this module serves; any other names a unit with a `solve` and a `baseline`.
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")

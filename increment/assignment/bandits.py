@@ -16,8 +16,8 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special
 
-from incr.assignment import FULL, _is_text
-from incr.errors import refuse
+from increment.assignment import FULL, _is_text
+from increment.errors import refuse
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
 OWN = 10  # an arm with this many results is judged on its own; below, it borrows from the rest

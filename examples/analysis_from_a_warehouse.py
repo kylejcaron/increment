@@ -11,10 +11,11 @@ def _():
 
     import altair as alt
     import ibis
-    import incr
     import marimo as mo
     import polars as pl
     from realistic_demo.generate import generate
+
+    import increment as incr
 
     return Path, alt, generate, ibis, incr, mo, pl, tempfile
 

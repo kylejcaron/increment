@@ -9,22 +9,22 @@ data source that already says which columns are which carries `declares`, such a
 from collections.abc import Callable, Iterable
 from importlib import import_module
 
-from incr.errors import refuse
+from increment.errors import refuse
 
 # The word a user's option, design or data source goes by -> the module with its functions.
 UNITS = {
-    "covariate": "incr.cuped",
-    "custom": "incr.statistics",
-    "encouragement": "incr.encouragement",
-    "exposures": "incr.warehouse.api",
-    "ibis": "incr.warehouse.api",  # a table of a warehouse, which has no word of its own
-    "observational": "incr.observational",
-    "prior": "incr.bayes",
-    "quantile": "incr.quantiles",
-    "segment_pair": "incr.heterogeneity.sizing",
-    "sequential": "incr.sequential",
-    "switchback": "incr.switchback.api",
-    "targeting_rule": "incr.observational.targeting.rule",  # in a saved file alone
+    "covariate": "increment.cuped",
+    "custom": "increment.statistics",
+    "encouragement": "increment.encouragement",
+    "exposures": "increment.warehouse.api",
+    "ibis": "increment.warehouse.api",  # a table of a warehouse, which has no word of its own
+    "observational": "increment.observational",
+    "prior": "increment.bayes",
+    "quantile": "increment.quantiles",
+    "segment_pair": "increment.heterogeneity.sizing",
+    "sequential": "increment.sequential",
+    "switchback": "increment.switchback.api",
+    "targeting_rule": "increment.observational.targeting.rule",  # in a saved file alone
 }
 
 # How a user writes a word that a call may have to do without.
@@ -41,35 +41,35 @@ WRITTEN = {
 
 # The names reached as `incr.<name>` -> their module, loaded at first use.
 NAMESPACES = {
-    "assignment": "incr.assignment",
-    "bayes": "incr.bayes",
-    "dashboard": "incr.dashboard",
-    "health": "incr.health",
-    "logged_policy": "incr.logged_policy",
-    "overlap": "incr.overlap",
-    "sitewide": "incr.sitewide",
-    "observational": "incr.observational",
-    "heterogeneity": "incr.heterogeneity",
-    "measure": "incr.warehouse.measure",
-    "switchback": "incr.switchback",
-    "targeting": "incr.observational.targeting",
-    "warehouse": "incr.warehouse",
+    "assignment": "increment.assignment",
+    "bayes": "increment.bayes",
+    "dashboard": "increment.dashboard",
+    "health": "increment.health",
+    "logged_policy": "increment.logged_policy",
+    "overlap": "increment.overlap",
+    "sitewide": "increment.sitewide",
+    "observational": "increment.observational",
+    "heterogeneity": "increment.heterogeneity",
+    "measure": "increment.warehouse.measure",
+    "switchback": "increment.switchback",
+    "targeting": "increment.observational.targeting",
+    "warehouse": "increment.warehouse",
 }
 
 # The modules with a table REASONS of codes that `cells.py` does not have.
 VOCABULARIES = (
-    "incr.bayes",
-    "incr.health",
-    "incr.heterogeneity.answers",
-    "incr.logged_policy",
-    "incr.observational.targeting.validate",
-    "incr.overlap",
-    "incr.sitewide",
-    "incr.switchback.planning.plan",
+    "increment.bayes",
+    "increment.health",
+    "increment.heterogeneity.answers",
+    "increment.logged_policy",
+    "increment.observational.targeting.validate",
+    "increment.overlap",
+    "increment.sitewide",
+    "increment.switchback.planning.plan",
 )
 
 # Names at the top level of `incr` that a unit defines -> their module, loaded at first use.
-NAMES = {"Exposures": "incr.warehouse.exposures", "Store": "incr.store"}
+NAMES = {"Exposures": "increment.warehouse.exposures", "Store": "increment.store"}
 
 # What such a module may define, with the parameters it is called with. Each returns what CORE.md
 # says; the types are in cells.py, and those of sizing in planning.py.

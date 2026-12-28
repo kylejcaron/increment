@@ -10,15 +10,15 @@ from operator import and_, or_
 
 import ibis
 
-from incr.analysis import needs_of
-from incr.cells import TAKEN, UPTAKE
-from incr.errors import refuse
-from incr.segments import split_by
-from incr.spec import Spec
-from incr.stored import TAKEN_DAY, connection
-from incr.warehouse.exposures import DAY, LATEST, Exposures
-from incr.warehouse.measure import Events, Measure, counts_from_zero
-from incr.warehouse.statement import Statement, check_column, check_spelling, local_day
+from increment.analysis import needs_of
+from increment.cells import TAKEN, UPTAKE
+from increment.errors import refuse
+from increment.segments import split_by
+from increment.spec import Spec
+from increment.stored import TAKEN_DAY, connection
+from increment.warehouse.exposures import DAY, LATEST, Exposures
+from increment.warehouse.measure import Events, Measure, counts_from_zero
+from increment.warehouse.statement import Statement, check_column, check_spelling, local_day
 
 NEVER = date(1, 1, 1)
 ANCHORS = ("exposed", "exposed_day", "start", "start_day")

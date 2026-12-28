@@ -17,10 +17,10 @@ from typing import NamedTuple, NoReturn
 import numpy as np
 from scipy import special
 
-from incr.cells import Test
-from incr.compare import UNRELIABLE
-from incr.metrics import MOST_LIFT
-from incr.numerics import LOG_LARGEST, critical
+from increment.cells import Test
+from increment.compare import UNRELIABLE
+from increment.metrics import MOST_LIFT
+from increment.numerics import LOG_LARGEST, critical
 
 MOST_UNITS = 10**12  # in an arm: nothing larger is planned
 

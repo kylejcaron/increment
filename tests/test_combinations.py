@@ -14,14 +14,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import ibis
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import bayes, design, errors, metrics
-from incr import spec as specs
-from incr.metrics import KINDS
-from incr.switchback.declare import LAWS
+
+import increment as incr
+from increment import bayes, design, errors, metrics
+from increment import spec as specs
+from increment.metrics import KINDS
+from increment.switchback.declare import LAWS
 
 from .warehouse_support import connect
 
@@ -256,7 +257,7 @@ def answer(ask, call: dict) -> tuple[incr.Result | None, str | None]:
     try:
         spec = incr.Spec(**call)
         result = ask(call)
-    except incr.IncrError as refused:
+    except incr.IncrementError as refused:
         said = refused.route and refused.code in errors.CODES and refused.code not in MISFIT
         return None, None if said else repr(refused)
     except Exception as broken:
@@ -296,7 +297,7 @@ def asked(ask, names: tuple[str, ...]) -> tuple[incr.Result | None, str | None]:
         return None, None
     try:
         shape, call = written(joined)
-    except incr.IncrError as refused:  # by the metric or the design alone
+    except incr.IncrementError as refused:  # by the metric or the design alone
         return None, None if refused.route else repr(refused)
     return answer(partial(ask, shape), call)
 
@@ -330,7 +331,7 @@ def loaded(summary: incr.Summary) -> incr.Summary:
         summary.save(path)
         try:
             found = incr.load(path)
-        except errors.IncrError as refused:
+        except errors.IncrementError as refused:
             raise AssertionError(f"its own file does not load: {refused}") from refused
     assert found == summary
     return found
@@ -540,7 +541,7 @@ def test_a_summary_of_two_options_in_a_warehouse_loads(warehouse):
         try:
             shape, call = written(found)
             summary = incr.summarize(warehouse["sources"](shape)[which], **call)
-        except errors.IncrError:
+        except errors.IncrementError:
             continue
         loaded(summary)
         count += 1

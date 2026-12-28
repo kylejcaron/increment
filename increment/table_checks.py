@@ -11,8 +11,8 @@ from typing import NoReturn
 import narwhals as nw
 import numpy as np
 
-from incr.cells import TAKEN, UPTAKE, Needs
-from incr.columns import (
+from increment.cells import TAKEN, UPTAKE, Needs
+from increment.columns import (
     absent,
     as_labels,
     holds,
@@ -23,15 +23,15 @@ from incr.columns import (
     read_labels,
     read_numbers,
 )
-from incr.days import check as check_days
-from incr.days import read_panel
-from incr.errors import SHOWN, one_of, refuse
-from incr.metrics import Metric, conversion, written
-from incr.segments import Split, split
-from incr.spec import Spec
-from incr.stored import EXPOSED_DAY, TAKEN_DAY
-from incr.summary import refuse_summed
-from incr.unit_table import UnitTable
+from increment.days import check as check_days
+from increment.days import read_panel
+from increment.errors import SHOWN, one_of, refuse
+from increment.metrics import Metric, conversion, written
+from increment.segments import Split, split
+from increment.spec import Spec
+from increment.stored import EXPOSED_DAY, TAKEN_DAY
+from increment.summary import refuse_summed
+from increment.unit_table import UnitTable
 
 
 def check_table(

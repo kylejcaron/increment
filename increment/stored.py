@@ -10,7 +10,7 @@ from datetime import datetime
 
 from narwhals.dependencies import is_ibis_table
 
-from incr.errors import refuse
+from increment.errors import refuse
 
 # How each warehouse says "this instant as UTC without a time zone": a function of the zone and
 # the instant. Any other gets an interval from the epoch, which keeps whole microseconds. In

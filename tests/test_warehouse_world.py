@@ -9,12 +9,13 @@ import math
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
 from ibis import _
-from incr import measure
+
+import increment as incr
+from increment import measure
 
 from .warehouse_support import connect
 

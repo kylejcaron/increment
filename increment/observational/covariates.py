@@ -8,8 +8,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from incr.columns import among
-from incr.errors import refuse
+from increment.columns import among
+from increment.errors import refuse
 
 
 @dataclass(frozen=True, slots=True, eq=False)

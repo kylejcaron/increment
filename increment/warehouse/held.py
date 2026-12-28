@@ -8,8 +8,8 @@ import re
 from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta, timezone
 
-from incr.errors import refuse
-from incr.warehouse.files import SECTIONS, Faults, Item
+from increment.errors import refuse
+from increment.warehouse.files import SECTIONS, Faults, Item
 
 RESERVED = ("ts", "unit_id", "event", "experiment_id")
 VALIDITY = ("valid_from", "valid_to")

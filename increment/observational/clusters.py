@@ -10,11 +10,11 @@ from functools import partial
 
 import numpy as np
 
-from incr import compare
-from incr.cells import Cell, Key, Reading, Row, note_on
-from incr.metrics import Metric
-from incr.moments import Moments
-from incr.numerics import leftover, rounded
+from increment import compare
+from increment.cells import Cell, Key, Reading, Row, note_on
+from increment.metrics import Metric
+from increment.moments import Moments
+from increment.numerics import leftover, rounded
 
 ROUNDING = 1e-12  # what counts as zero beside terms near 1
 

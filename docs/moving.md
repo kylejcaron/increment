@@ -2,7 +2,7 @@
 
 Every public name of the released package `increment`, with the call that replaces it in `incr`.
 
-Answers that change on purpose are listed in [DIFFERENCES.md](DIFFERENCES.md). "Not carried" has no counterpart; what to do instead follows it. The largest group of numbers that move are conversions with fewer than about 2,100 events in an arm: their p-values and intervals come from a sharper exact test, so expect shorter intervals and some new findings.
+Answers that change on purpose are listed in [DIFFERENCES.md](differences.md). "Not carried" has no counterpart; what to do instead follows it. The largest group of numbers that move are conversions with fewer than about 2,100 events in an arm: their p-values and intervals come from a sharper exact test, so expect shorter intervals and some new findings.
 
 Files do not move: a result, a plan, an artifact or a store saved by today's package is not opened here. Analyze the data again, or write today's rows to a table with `result.to_frame()` before the switch.
 
@@ -64,7 +64,7 @@ Files do not move: a result, a plan, an artifact or a store saved by today's pac
 
 | Today | New |
 |---|---|
-| `increment.errors`, every name; the same names in `increment.estimators` | `incr.IncrError` with `.code`, `.route`; `InvalidRequestError` is `incr.InvalidArgument`, `CapabilityError` and `UnsupportedRequestError` are `incr.Unsupported`, `DefinitionError` is `incr.InvalidDefinition`, `WireFormatError` is `incr.InvalidData` or `incr.StaleArtifact`; `IdentificationError` is `incr.InvalidData`. Warnings are `result.notes` |
+| `increment.errors`, every name; the same names in `increment.estimators` | `incr.IncrementError` with `.code`, `.route`; `InvalidRequestError` is `incr.InvalidArgument`, `CapabilityError` and `UnsupportedRequestError` are `incr.Unsupported`, `DefinitionError` is `incr.InvalidDefinition`, `WireFormatError` is `incr.InvalidData` or `incr.StaleArtifact`; `IdentificationError` is `incr.InvalidData`. Warnings are `result.notes` |
 | `increment.results`, every name | the columns of a row: `row.lift`, `row.lift_lower`, `row.diff`, `row.control`, `row.n_treatment`, `row.reason`, `row.finding`; the answers of `incr.heterogeneity`, `incr.targeting`, `incr.sitewide`, `incr.health` and `incr.logged_policy` have their own |
 | `increment.assignment`: `compile_allocation(config).decide(...)`, `AllocationEvaluator`, `Decision`; `Membership`; `bandit_weights`, `BanditWeights` | `incr.assignment.compile(config).assign(...)`, `.assign_all(...)`, `.arms(...)`; `.holdout(...)`; `incr.assignment.bandit_weights` |
 | `increment.dashboard`: `prepare_dashboard`, `render_dashboard`, `dashboard_html` and every other name | `incr.dashboard.show(data, spec, by=)`, `incr.dashboard.html(..., path=)`; `css=` for a look of your own; the page has the tables as CSV |

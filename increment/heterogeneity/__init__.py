@@ -5,8 +5,8 @@ segments and `rollout` picks those worth rolling out to. Before an experiment, `
 comparison of two segments and `test_power` says how often `test` would find a difference.
 """
 
-from incr.heterogeneity.answers import Answer, Contrast, contrast, rollout, test
-from incr.heterogeneity.sizing import Pair, test_power
+from increment.heterogeneity.answers import Answer, Contrast, contrast, rollout, test
+from increment.heterogeneity.sizing import Pair, test_power
 
 __all__ = ["Answer", "Contrast", "Pair", "contrast", "rollout", "test", "test_power"]
 

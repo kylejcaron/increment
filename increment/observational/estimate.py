@@ -14,14 +14,14 @@ from typing import NamedTuple
 
 import numpy as np
 
-from incr import compare
-from incr.cells import Cell, Key, Reading, Row, Slice, Test
-from incr.columns import among
-from incr.design import Observational
-from incr.errors import refuse
-from incr.metrics import Metric
-from incr.numerics import rounded, scaled_root
-from incr.observational.cohort import (
+from increment import compare
+from increment.cells import Cell, Key, Reading, Row, Slice, Test
+from increment.columns import among
+from increment.design import Observational
+from increment.errors import refuse
+from increment.metrics import Metric
+from increment.numerics import rounded, scaled_root
+from increment.observational.cohort import (
     Cohort,
     Told,
     TooFew,
@@ -30,8 +30,8 @@ from incr.observational.cohort import (
     check_overlap,
     without_gaps,
 )
-from incr.observational.covariates import Encoding, covariates
-from incr.observational.models import (
+from increment.observational.covariates import Encoding, covariates
+from increment.observational.models import (
     RIDGE,
     FittedLearner,
     Logistic,

@@ -12,11 +12,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote
 
-import incr
 import polars as pl
 import pytest
 from ibis import _
-from incr.dashboard import charts, text
+
+import increment as incr
+from increment.dashboard import charts, text
 
 from .warehouse_support import connect
 
@@ -647,7 +648,7 @@ def test_a_call_that_cannot_be_honoured_says_the_way_on(given, code, field):
     other = incr.analyze(table(), spec(metrics=[incr.mean("spend", cap=10.0)], by="country"))
     named = {"result": result, "twice": [result, result], "others": [result, other]}
     data = given.pop("data", result)
-    with pytest.raises(incr.IncrError) as refused:
+    with pytest.raises(incr.IncrementError) as refused:
         incr.dashboard.show(named.get(data, data) if isinstance(data, str) else data, **given)
     assert (refused.value.code, refused.value.field) == (code, field)
     assert refused.value.route

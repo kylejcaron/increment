@@ -9,9 +9,9 @@ name in the events table as in the exposures.
 
 from dataclasses import KW_ONLY, dataclass
 
-from incr.errors import check_choice, check_count, refuse
-from incr.stored import check_table, name_of
-from incr.warehouse.statement import check_column
+from increment.errors import check_choice, check_count, refuse
+from increment.stored import check_table, name_of
+from increment.warehouse.statement import check_column
 
 __all__ = [
     "Events",

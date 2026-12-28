@@ -6,12 +6,13 @@ import json
 import math
 import pickle
 
-import incr
 import numpy as np
 import pytest
-from incr import assignment
-from incr.assignment import bandit_weights
 from scipy import stats
+
+import increment as incr
+from increment import assignment
+from increment.assignment import bandit_weights
 
 FULL = 10_000
 
@@ -449,7 +450,7 @@ BAD_CALLS = [
 
 @pytest.mark.parametrize(("results", "goal", "code", "field"), BAD_CALLS)
 def test_results_or_a_goal_that_cannot_be_read_are_refused(results, goal, code, field):
-    with pytest.raises(incr.IncrError) as caught:
+    with pytest.raises(incr.IncrementError) as caught:
         bandit_weights(results, **goal)
     assert (caught.value.code, caught.value.field) == (code, field)
     assert caught.value.route

@@ -1,6 +1,6 @@
 # Switchbacks read from a warehouse: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does when a switchback is declared in definitions and its roster, assignment log, events and forecasts are warehouse tables. The statistics are those of `pilot/switchback-method.md` (cited as **SB §**); this note covers what comes before them: how rows become exact period values, how the schedule and its source are checked, time zones and calendars, and every refusal. It is proven: a script that follows this note and SB recomputes `pilot/cases/sb_warehouse_old.json.xz` from the raw tables (`pilot/evidence/sb_warehouse/method/recompute.py`, with `declared.py`, `events.py` and `standin.py`; report `pilot/evidence/sb_warehouse/reports/method.md`). Every compared number is bit-identical, also on 500 random warehouses. "Ran" means today's package was run on DuckDB 1.5.5 with one thread through ibis 12.0.0; call names are those of the saved file.
+What today's package (`increment/`, tag `answer-key-2026-12-25`) does when a switchback is declared in definitions and its roster, assignment log, events and forecasts are warehouse tables. The statistics are those of `docs/development/methods/switchback.md` (cited as **SB §**); this note covers what comes before them: how rows become exact period values, how the schedule and its source are checked, time zones and calendars, and every refusal. It is proven: a script that follows this note and SB recomputes `pilot/cases/sb_warehouse_old.json.xz` from the raw tables (`pilot/evidence/sb_warehouse/method/recompute.py`, with `declared.py`, `events.py` and `standin.py`; report `pilot/evidence/sb_warehouse/reports/method.md`). Every compared number is bit-identical, also on 500 random warehouses. "Ran" means today's package was run on DuckDB 1.5.5 with one thread through ibis 12.0.0; call names are those of the saved file.
 
 **File keys.** Under `increment/`: `swh` query/switchback_source.py · `swc` query/_switchback_calendar.py · `ts` query/_timestamps.py · `rr` query/_relation_resolver.py · `ses` query/session.py · `sm` semantics/models.py · `asg` semantics/assignment.py · `ld` semantics/loader.py · `des` semantics/design.py · `adm` _switchback_metric_admission.py · `rf` _switchback_refusals.py · `prc` _switchback_procedures.py · `study` _study.py · `dec` decision.py · `bld` builders.py · `bind` _binding.py · `con` estimation/contrast.py · `sb` switchback.py · `fv` _frame_validation.py · `led` _assignment_ledger_contract.py · `evs` _evidence_scopes.py · `dig` readouts/_source_digest.py · `scope` readouts/_contrast_scope.py. Under `docs/`: `gsb` guides/switchback.md · `rsb` reference/switchback-inference.md. Tests are cited by path in the last part but one.
 
@@ -380,9 +380,9 @@ The fields are SB §11, computed from the declaration instead of a frame. What t
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/switchback/warehouse.py`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/switchback/warehouse.py`. File names and line counts below are the proposal's.*
 
-**Recommendation.** One new file, `incr/switchback/warehouse.py`, that turns tables into the `Panel` the rebuilt unit already analyses. It runs one aggregating query instead of copying rows to a TEMP table.
+**Recommendation.** One new file, `increment/switchback/warehouse.py`, that turns tables into the `Panel` the rebuilt unit already analyses. It runs one aggregating query instead of copying rows to a TEMP table.
 
 ```python
 design = incr.switchback.Schedule(
@@ -422,7 +422,7 @@ The structure passed on is `Panel` (SB §12), as `Reading.payload`. Its `Measure
 
 Anchor: `events.py`, the recomputation of the same steps with raw rows, is 530 lines with every refusal of §7.3 and §7.4 and the float variants. The finished switchback unit came to 1.8 times its estimate; expect 370 to 650.
 
-**Alone, without the warehouse unit**: everything above. It needs only Ibis tables. **Asked of the warehouse unit** (`incr/warehouse/`): the zone conversion of §2.1 as one shared function (`_instant` in the pilot's `warehouse.py` is the start); loading YAML into this `Schedule` and spec, with §7.1; the test that all tables share one connection; reopening a table from its saved name.
+**Alone, without the warehouse unit**: everything above. It needs only Ibis tables. **Asked of the warehouse unit** (`increment/warehouse/`): the zone conversion of §2.1 as one shared function (`_instant` in the pilot's `warehouse.py` is the start); loading YAML into this `Schedule` and spec, with §7.1; the test that all tables share one connection; reopening a table from its saved name.
 
 **What the contract files lack for this unit**
 

@@ -7,12 +7,13 @@ from functools import partial
 
 import numpy as np
 import pytest
-from incr import mean as mean_metric
-from incr.cells import SIZE, Arms, Key, Reading, Row, Slice, Test
-from incr.compare import Estimate, balance_note, cells, compare, joint_row, slope
-from incr.errors import IncrError
-from incr.moments import Moments, bernoulli, centred
 from scipy import stats
+
+from increment import mean as mean_metric
+from increment.cells import SIZE, Arms, Key, Reading, Row, Slice, Test
+from increment.compare import Estimate, balance_note, cells, compare, joint_row, slope
+from increment.errors import IncrementError
+from increment.moments import Moments, bernoulli, centred
 
 KEY = Key("m", "t")
 
@@ -520,7 +521,7 @@ IMPOSSIBLE = Moments(("y", "w"), 20, (5.0, 2.0), (0.0, 0.0), ((9.0, 99.0), (99.0
     ],
 )
 def test_a_refusal_names_its_route(code, call):
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         call()
     error = caught.value
     assert error.code == code

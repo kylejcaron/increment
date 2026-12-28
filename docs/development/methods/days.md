@@ -1,6 +1,6 @@
 # Results by day: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when the data has one row per unit per day: daily and as-of series, windows counted from exposure, and retention; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/days_old.json.xz` from raw inputs with a script that follows this note (`pilot/evidence/days/method/recompute.py` with `days.py`; report `pilot/evidence/days/reports/method.md`). "Ran" means today's package was run and its result is saved; "read" means the code was read. Shared rules are in `pilot/features/plain/method.md` ("plain §n"), `segments/method.md`, `encouragement/method.md` and `conversion_exact/method.md`, cited the same way.
+What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when the data has one row per unit per day: daily and as-of series, windows counted from exposure, and retention; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/days_old.json.xz` from raw inputs with a script that follows this note (`pilot/evidence/days/method/recompute.py` with `days.py`; report `pilot/evidence/days/reports/method.md`). "Ran" means today's package was run and its result is saved; "read" means the code was read. Shared rules are in `docs/development/methods/plain.md` ("plain §n"), `segments/method.md`, `encouragement/method.md` and `conversion_exact/method.md`, cited the same way.
 
 **File keys.** Under `increment/`: `da` _day_axis.py · `fp` _frame_panel.py · `win` _window.py · `lab` _day_axis_labels.py · `fm` _frame_moments.py · `fr` frame.py · `fv` _frame_validation.py · `be` breakout/estimates.py · `pa` _policy_alpha.py · `asl` readouts/_asof.py · `dly` readouts/_daily.py · `lo` _lift_options.py · `nds` query/_native_day_source.py · `nat` query/native_source.py · `qb` query/builders.py · `enc` estimation/encouragement.py · `com` readouts/_common.py. Under `docs/`: `dmt` guides/metric-types.md · `ddm` guides/data-model.md. Under `tests/`: `tbd` breakout/test_daily.py · `tad` test_analysis_daily.py · `taa` test_analysis_asof.py · `tfp` test_frame_panel.py · `tqb` query/test_builders.py · `ttr` estimation/test_triggered_sequential_validity.py.
 
@@ -452,9 +452,9 @@ Moments of a panel source (`moments(metric, grain=)`): `ds`, `experiment_id`, `m
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/days.py`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/days.py`. File names and line counts below are the proposal's.*
 
-`CORE.md` makes days a core file, `days.py`, that hands `reading.py` moments keyed by date. This suits the feature: after §2 a day is a plain comparison. The words are `API.md`'s: `date`, `exposed`, `trend="daily" | "cumulative"`, `days=`, `incr.retention(column, band=)`.
+`docs/development/core.md` makes days a core file, `days.py`, that hands `reading.py` moments keyed by date. This suits the feature: after §2 a day is a plain comparison. The words are `docs/api.md`'s: `date`, `exposed`, `trend="daily" | "cumulative"`, `days=`, `incr.retention(column, band=)`.
 
 ```
 days.py   axis(day, exposed) -> Days          order, elapsed days, the last day
@@ -481,10 +481,10 @@ Anchored on the proof: the axis, the panel's checks, windows and the three reduc
 - **Uptake by day** needs its own cohort (§2.7): cells with `metric=None` and a date, over units no metric's moments hold. `Slice(None, arm, None, date)` can carry it only if `Moments` of the uptake column are kept for it.
 - **How many units were not mature**, per metric and arm: `Note.details` can hold it, but the count should be a column, since it changes `n`.
 - **The count of arms in a cell's level is by date**: `plan.py` must count cells per date (§4.3). A cell for an arm without units has the reason `no_units`, which is in `NEVER_MEMBER`, so this falls out if it groups by date.
-- **`trend="cumulative"` keeps units whose window is open.** Today's `completion_policy` has no word on the API page. Leaving it out loses one listed behaviour; `API.md` must say so.
+- **`trend="cumulative"` keeps units whose window is open.** Today's `completion_policy` has no word on the API page. Leaving it out loses one listed behaviour; `docs/api.md` must say so.
 - `Reading.notes` has no note "not for repeated looks": the finding `monitoring` replaces it.
 
-**Where the pages are silent or wrong for this unit.** `API.md` calls every row by day `monitoring`, no verdict; today a daily row of a declared primary has a role and a decision. "In a warehouse the window is the measure's" and "in a dataframe it is the metric's": two places for one word, to be checked for agreement. The daily retention of the warehouse (§2.4) is not on the page: a cohort is a segment by exposure day, `by="exposed_on"`, and needs no word.
+**Where the pages are silent or wrong for this unit.** `docs/api.md` calls every row by day `monitoring`, no verdict; today a daily row of a declared primary has a role and a decision. "In a warehouse the window is the measure's" and "in a dataframe it is the metric's": two places for one word, to be checked for agreement. The daily retention of the warehouse (§2.4) is not on the page: a cohort is a segment by exposure day, `by="exposed_on"`, and needs no word.
 
 **Rulings to ask for**: a listed day for every calendar day between the first and the last (defect 8); a completed window counts from its last day (16); no copied fields on empty days (17); one rule for arms in the level (20); one correction for both trends (21); a conversion is "ever" on every path (22); no day after a fact's last load (23); the level of values rows (14); counts always shown (13).
 

@@ -4,11 +4,12 @@ comparison of the same units.
 
 from datetime import date, timedelta
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
 from scipy import stats
+
+import increment as incr
 
 RNG = np.random.default_rng(5)
 WHY = "an unopened email changes nothing"

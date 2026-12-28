@@ -5,10 +5,11 @@ import math
 import pickle
 from datetime import date, timedelta
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
+
+import increment as incr
 
 FIRST = date(2025, 3, 1)
 KEYS = {"arm": "arm", "control": "c", "unit": "unit", "date": "day", "exposed": "seen"}
@@ -503,7 +504,7 @@ REFUSED = [
 @pytest.mark.parametrize(("code", "field", "change", "given"), REFUSED)
 def test_what_cannot_be_read_by_day_is_refused_with_a_route(code, field, change, given):
     data = random_table() if change is None else change(random_table())
-    with pytest.raises(incr.IncrError) as refused:
+    with pytest.raises(incr.IncrementError) as refused:
         incr.analyze(data, **{"metrics": [incr.mean("y")], **KEYS, **given})
     error = refused.value
     assert (error.code, error.field) == (code, field) and error.route

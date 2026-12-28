@@ -13,11 +13,13 @@ from fractions import Fraction
 from types import ModuleType
 from typing import NamedTuple
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import (
+from scipy import special, stats
+
+import increment as incr
+from increment import (
     Encouragement,
     Observational,
     Randomized,
@@ -33,11 +35,10 @@ from incr import (
     ratio,
     retention,
 )
-from incr.cells import Test
-from incr.design import in_order, label
-from incr.errors import CODES, check_alpha, check_number, hidden, refuse
-from incr.metrics import as_call
-from scipy import special, stats
+from increment.cells import Test
+from increment.design import in_order, label
+from increment.errors import CODES, check_alpha, check_number, hidden, refuse
+from increment.metrics import as_call
 
 HALVES = {"control": 0.5, "treatment": 0.5}
 DRAWN = Randomized(allocation=HALVES)  # shares alone: each unit drawn on its own
@@ -375,7 +376,7 @@ def follow(way, function, given):
 @pytest.mark.parametrize("refusal", REFUSALS, ids=lambda row: f"{row[0]}-{row[1]}")
 def test_a_refusal_names_the_fault_and_each_way_it_offers_works(refusal):
     code, field, value, function, given, *fill = refusal
-    with pytest.raises(incr.IncrError) as raised:
+    with pytest.raises(incr.IncrementError) as raised:
         function(**given)
     error = raised.value
     assert (error.code, error.field, error.value) == (code, field, value)
@@ -735,7 +736,7 @@ def test_means_and_covariances_are_those_of_the_rows():
             assert moments.covariance(held, i, j) == pytest.approx(want, rel=1e-12)
 
 
-# Numerics: the edge cases of pilot/features/plain/method.md, against closed forms
+# Numerics: the edge cases of docs/development/methods/plain.md, against closed forms
 
 
 @pytest.mark.parametrize(

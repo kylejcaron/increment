@@ -12,7 +12,7 @@ from typing import NoReturn
 
 from scipy import special
 
-from incr.errors import refuse
+from increment.errors import refuse
 
 DIGITS = 80  # decimal digits of a root before it is rounded to a float
 UNIT = 2.0**-53  # half the spacing of floats at 1

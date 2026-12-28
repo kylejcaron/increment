@@ -1,6 +1,6 @@
 """Effect models and targeting: every number against its formula written out here.
 
-Section numbers are those of pilot/features/cate_targeting/method.md.
+Section numbers are those of docs/development/methods/cate_targeting.md.
 """
 
 import copy
@@ -10,12 +10,13 @@ import pickle
 from itertools import combinations
 from zlib import crc32
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import targeting
 from scipy import linalg, stats
+
+import increment as incr
+from increment import targeting
 
 VARY = ["spend", "plan"]
 
@@ -754,7 +755,7 @@ REFUSED = {  # the call, its table, its spec, its options, the code
 def test_a_request_without_an_answer_is_refused_with_a_way_on(name):
     call, data, declared, ask, code = REFUSED[name]
     ask = {"vary_by": VARY} | ({"fraction": 0.4} if call == "rule" else {}) | ask
-    with pytest.raises(incr.IncrError) as refused:
+    with pytest.raises(incr.IncrementError) as refused:
         getattr(targeting, call)(data, spec(**declared), **ask)
     error = refused.value
     assert error.code == code and error.route

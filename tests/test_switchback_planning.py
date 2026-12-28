@@ -4,12 +4,13 @@ import itertools
 import math
 from datetime import UTC, datetime, timedelta
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr.switchback import Baseline, Coin, FixedCount, Paired, draw, unusable_chance
 from scipy import stats
+
+import increment as incr
+from increment.switchback import Baseline, Coin, FixedCount, Paired, draw, unusable_chance
 
 ONE = {"washout": 0, "observe": 1}
 SHARED, OWN = {"shared": True, **ONE}, {"shared": False, **ONE}
@@ -588,7 +589,7 @@ LIFT = incr.Spec(metrics=[incr.mean("y", role="guardrail", better="higher", marg
     ],
 )
 def test_a_refusal_names_the_field_and_a_route(ask, code, field):
-    with pytest.raises(incr.IncrError) as refused:
+    with pytest.raises(incr.IncrementError) as refused:
         ask()
     assert (refused.value.code, refused.value.field) == (code, field)
     assert refused.value.route
@@ -598,7 +599,7 @@ def test_a_refusal_names_the_field_and_a_route(ask, code, field):
 def test_a_baseline_of_another_measure_is_refused(pilot):
     schedule, frame = _pilot(Paired(probability=0.5, **OWN), 12, 6)
     base = incr.Baseline.from_data(frame.with_columns(z=2.0 * pl.col("y")), pilot, design=schedule)
-    with pytest.raises(incr.IncrError) as refused:
+    with pytest.raises(incr.IncrementError) as refused:
         incr.sample_size(base, incr.Spec(metrics=[incr.mean("y")]), diff=1.0, cycles=6)
     assert (refused.value.code, refused.value.field) == ("conflicting_option", "baseline")
     assert "design=<the same design>" in refused.value.route

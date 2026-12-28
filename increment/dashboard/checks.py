@@ -2,13 +2,22 @@
 
 from collections.abc import Mapping, Sequence
 
-import incr
-from incr.dashboard.charts import Line, over_days
-from incr.dashboard.effects import definition
-from incr.dashboard.layout import Page, Section, csv_link, legend, misfit, straddled
-from incr.dashboard.markup import Html, facts, folded, h, joined, listed, table
-from incr.dashboard.text import PERCENT, PLAIN, Format, between, confidence, count, listing, p_text
-from incr.dashboard.views import SHARES
+import increment as incr
+from increment.dashboard.charts import Line, over_days
+from increment.dashboard.effects import definition
+from increment.dashboard.layout import Page, Section, csv_link, legend, misfit, straddled
+from increment.dashboard.markup import Html, facts, folded, h, joined, listed, table
+from increment.dashboard.text import (
+    PERCENT,
+    PLAIN,
+    Format,
+    between,
+    confidence,
+    count,
+    listing,
+    p_text,
+)
+from increment.dashboard.views import SHARES
 
 CHECKS = {
     "arm_sizes": "Arm sizes",

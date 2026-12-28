@@ -5,7 +5,7 @@ from dataclasses import KW_ONLY, dataclass, fields, replace
 from inspect import signature
 from typing import Never, NoReturn, Protocol
 
-from incr.errors import (
+from increment.errors import (
     check_choice,
     check_count,
     check_fraction,

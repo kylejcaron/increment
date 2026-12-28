@@ -8,11 +8,11 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from incr.cells import Note
-from incr.compare import FEW_CLUSTERS
-from incr.design import Observational
-from incr.errors import refuse
-from incr.observational.covariates import Covariates, Encoding, filled
+from increment.cells import Note
+from increment.compare import FEW_CLUSTERS
+from increment.design import Observational
+from increment.errors import refuse
+from increment.observational.covariates import Covariates, Encoding, filled
 
 UNBALANCED = 0.1  # a difference of covariate means, in standard deviations, worth a note (§2.5)
 

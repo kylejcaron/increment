@@ -14,11 +14,11 @@ from hashlib import sha256
 from itertools import count
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from incr.errors import hidden, refuse
+from increment.errors import hidden, refuse
 
 if TYPE_CHECKING:
-    from incr.assignment.bandits import BanditWeights as BanditWeights
-    from incr.assignment.bandits import bandit_weights as bandit_weights
+    from increment.assignment.bandits import BanditWeights as BanditWeights
+    from increment.assignment.bandits import bandit_weights as bandit_weights
 
 __all__ = ["BanditWeights", "Compiled", "bandit_weights", "compile"]
 
@@ -350,6 +350,6 @@ if not TYPE_CHECKING:
         """`bandit_weights` and what it returns, loaded at first use."""
         if name not in ("BanditWeights", "bandit_weights"):
             raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-        from incr.assignment import bandits
+        from increment.assignment import bandits
 
         return getattr(bandits, name)

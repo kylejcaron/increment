@@ -8,17 +8,25 @@ from dataclasses import replace
 from datetime import date, timedelta
 from itertools import product
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr.cells import Arms, Test
-from incr.moments import centred
-from incr.numerics import gap_skewness
-from incr.sample_ratio import check_arms, worst
-from incr.sequential import GOLDEN, _left_out
-from incr.sequential.boundary import LEAST, Boundary, comparable, contrast, least, lone_skewness
-from incr.sequential.counts import SeenCounts
+
+import increment as incr
+from increment.cells import Arms, Test
+from increment.moments import centred
+from increment.numerics import gap_skewness
+from increment.sample_ratio import check_arms, worst
+from increment.sequential import GOLDEN, _left_out
+from increment.sequential.boundary import (
+    LEAST,
+    Boundary,
+    comparable,
+    contrast,
+    least,
+    lone_skewness,
+)
+from increment.sequential.counts import SeenCounts
 
 RNG = np.random.default_rng(5)
 N = 600

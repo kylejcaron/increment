@@ -15,13 +15,13 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from incr.columns import open_table
-from incr.errors import refuse
-from incr.metrics import Metric
-from incr.spec import Spec
-from incr.stored import as_utc, check_table, like, name_of
-from incr.switchback.panel import CLOCKS, need, none_inside
-from incr.switchback.schedule import Schedule
+from increment.columns import open_table
+from increment.errors import refuse
+from increment.metrics import Metric
+from increment.spec import Spec
+from increment.stored import as_utc, check_table, like, name_of
+from increment.switchback.panel import CLOCKS, need, none_inside
+from increment.switchback.schedule import Schedule
 
 MICROSECOND = timedelta(microseconds=1)
 

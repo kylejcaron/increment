@@ -9,16 +9,17 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import incr
 import increment_metrics
 import polars as pl
 import pytest
-from incr.errors import IncrError
 from polars.testing import assert_frame_equal
+
+import increment as incr
+from increment.errors import IncrementError
 
 from .warehouse_support import POSTGRES, connect
 
-SHOP = Path(__file__).parents[2] / "packages/metric-definitions/examples/shop"
+SHOP = Path(__file__).parents[1] / "packages/metric-definitions/examples/shop"
 METRICS = (SHOP / "metrics.yaml").read_text()
 TAKEN = {  # a shared metric -> the same one under `metrics:`
     "average_order_value": "type: ratio, numerator: {fact: ordered, aggregation: sum, window_days: 1}, "
@@ -278,7 +279,7 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
 
 @pytest.mark.parametrize(("change", "code", "word"), REFUSED.values(), ids=REFUSED)
 def test_what_cannot_be_taken_is_refused_when_the_files_are_read(change, code, word, tmp_path):
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.warehouse.load(written(tmp_path, **change))
     assert caught.value.code == code
     assert word in str(caught.value)
@@ -362,7 +363,7 @@ def test_no_number_comes_from_tables_that_are_not_what_the_shared_file_says(
     definitions = incr.warehouse.load(written(tmp_path, **given), con)
     data, spec = definitions.exposures("shop", observed_through=SEEN), definitions.spec("shop")
     for call in (lambda: incr.analyze(data, spec), lambda: incr.summarize(data, spec), data.units):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             call()
         assert (caught.value.code, caught.value.field) == (code, field)
     # A metric that says nothing of the broken table is read as ever.
@@ -388,7 +389,7 @@ def test_what_only_the_warehouse_knows_is_refused_before_a_number(
     numbers = pl.DataFrame({"customer_id": range(90)})
     con.create_table("numbers", numbers.to_arrow(), overwrite=True)
     definitions = incr.warehouse.load(written(tmp_path, **change), con)
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         analyzed(definitions)
     assert caught.value.code == code
     assert word in str(caught.value)
@@ -407,14 +408,14 @@ def test_what_a_shared_file_imports_is_no_definition_and_lies_in_the_folder(
     if inside:
         assert "revenue_per_customer" in incr.warehouse.load(written(folder)).metrics
         return
-    with pytest.raises(IncrError, match="outside") as caught:
+    with pytest.raises(IncrementError, match="outside") as caught:
         incr.warehouse.load(written(folder))
     assert caught.value.code == "invalid_definition"
 
 
 def test_only_a_file_with_the_block_needs_the_package_of_the_format(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "increment_metrics", None)
-    with pytest.raises(IncrError, match=r"increment\[metric-definitions\]") as caught:
+    with pytest.raises(IncrementError, match=r"increment\[metric-definitions\]") as caught:
         incr.warehouse.load(written(tmp_path))
     assert caught.value.code == "unsupported"
     (tmp_path / "native.yaml").write_text(NATIVE)

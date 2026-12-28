@@ -5,9 +5,9 @@ from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
-from incr.design import label
-from incr.errors import check_count, check_fraction, check_text, keep, refuse
-from incr.switchback.types import Law
+from increment.design import label
+from increment.errors import check_count, check_fraction, check_text, keep, refuse
+from increment.switchback.types import Law
 
 TREATMENT = "treatment"  # what a law that does not name its one treatment arm calls it
 

@@ -6,16 +6,17 @@ import math
 import pickle
 from dataclasses import replace
 
-import incr
 import numpy as np
 import pandas as pd
 import polars as pl
 import pyarrow as pa
 import pytest
-from incr.plan import Decision
-from incr.result import Result, ResultRow
-from incr.sample_ratio import SampleRatio
 from scipy import integrate, stats
+
+import increment as incr
+from increment.plan import Decision
+from increment.result import Result, ResultRow
+from increment.sample_ratio import SampleRatio
 
 HET = incr.heterogeneity
 SAME = pytest.approx
@@ -883,7 +884,7 @@ def test_both_baselines_must_be_of_the_metric_they_size():
         given = {} if ask is incr.mde else {"lift": 0.1}
         given |= {} if ask is incr.sample_size else {"n_control": 5000}
         for baseline in ({"us": few, "eu": other}, {"us": other, "eu": few}):
-            with pytest.raises(incr.IncrError) as refused:
+            with pytest.raises(incr.IncrementError) as refused:
                 ask(HET.Pair(baseline, HALVES), spec, **given)
             assert (refused.value.code, refused.value.field) == ("conflicting_option", "baseline")
 
@@ -896,7 +897,7 @@ def test_the_way_out_of_a_wrong_baseline_keeps_its_clusters():
     )
     spec = incr.Spec(metrics=[incr.mean("spend")], design=shops["design"])
     assert incr.sample_size(HET.Pair(right, HALVES), spec, lift=0.1).pilot_clusters == 60
-    with pytest.raises(incr.IncrError) as refused:
+    with pytest.raises(incr.IncrementError) as refused:
         incr.sample_size(HET.Pair({"us": right, "eu": wrong}, HALVES), spec, lift=0.1)
     assert refused.value.code == "conflicting_option" and "design=" in refused.value.route
 
@@ -1106,7 +1107,7 @@ REFUSED = {
 @pytest.mark.parametrize("case", REFUSED)
 def test_a_refusal_names_the_field_and_the_way_out(case):
     call, code, field = REFUSED[case]
-    with pytest.raises(incr.IncrError) as caught:
+    with pytest.raises(incr.IncrementError) as caught:
         call()
     error = caught.value
     assert (error.code, error.field) == (code, field)

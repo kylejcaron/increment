@@ -9,10 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import ibis
-import incr
 import narwhals as nw
 import polars as pl
 import pytest
+
+import increment as incr
 
 from .warehouse_support import connect, new_schema
 
@@ -147,7 +148,7 @@ def test_a_name_that_is_taken_is_refused_and_the_kept_run_stays(store):
 @pytest.mark.parametrize("links", [True, False])
 def test_of_people_saving_a_name_at_the_same_moment_one_succeeds(tmp_path, monkeypatch, links):
     if not links:
-        monkeypatch.setattr("incr.store.link", no_links)
+        monkeypatch.setattr("increment.store.link", no_links)
     results = [result(float(at)) for at in range(8)]
 
     def save(kept):
@@ -170,7 +171,7 @@ def test_a_folder_that_cannot_be_written_is_refused_and_nothing_is_left(
     def full(*args, **options):
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr("incr.store.link", no_links)
+    monkeypatch.setattr("increment.store.link", no_links)
     with monkeypatch.context() as broken, pytest.raises(incr.InvalidArgument) as raised:
         broken.setattr(Path, step, full)
         incr.Store(tmp_path).save(result(), "checkout", run="one")
@@ -186,7 +187,7 @@ def test_a_save_interrupted_on_a_disk_without_links_hides_nothing(tmp_path, monk
     def interrupted(*args, **options):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("incr.store.link", no_links)
+    monkeypatch.setattr("increment.store.link", no_links)
     with monkeypatch.context() as stopped, pytest.raises(KeyboardInterrupt):
         stopped.setattr(Path, "replace", interrupted)
         store.save(result(0.5), "checkout", run="two")
@@ -205,7 +206,7 @@ def test_two_saves_at_one_tick_of_the_clock_get_two_names(tmp_path, monkeypatch)
         def now(cls, zone):
             return OFF
 
-    monkeypatch.setattr("incr.store.datetime", Stopped)
+    monkeypatch.setattr("increment.store.datetime", Stopped)
     store = incr.Store(tmp_path)
     assert store.save(result(), "checkout") != store.save(result(), "checkout")
 
@@ -380,7 +381,7 @@ OFF = datetime(2020, 1, 1, tzinfo=UTC)
 def test_what_cannot_be_done_is_refused_with_the_way_out(tmp_path, call, code, field):
     store = incr.Store(tmp_path)
     store.save(result(), "checkout", run="one")
-    with pytest.raises(incr.IncrError) as raised:
+    with pytest.raises(incr.IncrementError) as raised:
         call(store)
     assert (raised.value.code, raised.value.field) == (code, field) and raised.value.route
     assert len(store.runs()) == 1

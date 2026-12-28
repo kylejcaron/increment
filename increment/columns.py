@@ -12,9 +12,9 @@ from numbers import Number
 import narwhals as nw
 import numpy as np
 
-from incr.design import in_order, label
-from incr.errors import SHOWN, hidden, refuse
-from incr.tables import BACKENDS
+from increment.design import in_order, label
+from increment.errors import SHOWN, hidden, refuse
+from increment.tables import BACKENDS
 
 RESERVED = ("(unassigned)", "(mixed assignment)")  # what counts of units beside the arms go by
 FLAGS = {"yes": 1, "no": 0, "true": 1, "false": 0, "y": 1, "n": 0}

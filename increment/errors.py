@@ -13,7 +13,7 @@ ALTERNATIVES = ("two-sided", "greater", "less")
 SHOWN = 20  # labels a message lists: a column of more may be the wrong one, such as an address
 
 
-class IncrError(Exception):
+class IncrementError(Exception):
     """A refused request: a stable code, the field and value at fault, and the call that works.
 
     `details` holds further named values when one does not tell the whole story.
@@ -59,27 +59,27 @@ class IncrError(Exception):
         return partial(type(self), **fields), (self.code,)
 
 
-class InvalidArgument(IncrError):
+class InvalidArgument(IncrementError):
     """An argument names something absent or is not one of the options."""
 
 
-class InvalidDefinition(IncrError):
+class InvalidDefinition(IncrementError):
     """A definition file declares something that cannot be used."""
 
 
-class InvalidData(IncrError):
+class InvalidData(IncrementError):
     """The data cannot be analyzed as given."""
 
 
-class Unsupported(IncrError):
+class Unsupported(IncrementError):
     """The request is outside what incr does."""
 
 
-class OutOfRange(IncrError):
+class OutOfRange(IncrementError):
     """A declared value is outside the operating range."""
 
 
-class StaleArtifact(IncrError):
+class StaleArtifact(IncrementError):
     """A saved file was written by a release with another format."""
 
 
@@ -88,7 +88,7 @@ class InternalError(Exception):
 
 
 # Every refusal, raised through `refuse`: code -> (class, what it covers).
-CODES: dict[str, tuple[type[IncrError], str]] = {
+CODES: dict[str, tuple[type[IncrementError], str]] = {
     "invalid_option": (InvalidArgument, "an option has the wrong type or is not an allowed value"),
     "missing_option": (InvalidArgument, "a keyword this call needs was not given"),
     "conflicting_option": (InvalidArgument, "an option repeats or contradicts another one"),

@@ -14,20 +14,20 @@ from typing import Any, NamedTuple, NoReturn, Unpack
 
 from scipy import special
 
-from incr import _units
-from incr.cells import SIZE, Arms, Note, Reading, Slice
-from incr.compare import FEW_CLUSTERS, as_float
-from incr.design import label
-from incr.errors import check_choice, check_number, refuse
-from incr.metrics import Metric, written
-from incr.moments import Moments, covariance, exact_mean
-from incr.numerics import interval, leftover, root
-from incr.reading import read, source_of
-from incr.result import Result, ResultRow
-from incr.sample_ratio import SampleRatio, check_all, notes_on
-from incr.spec import Given, Spec
-from incr.summary import Summary
-from incr.tables import Piece, Printed, as_frame, as_told
+from increment import _units
+from increment.cells import SIZE, Arms, Note, Reading, Slice
+from increment.compare import FEW_CLUSTERS, as_float
+from increment.design import label
+from increment.errors import check_choice, check_number, refuse
+from increment.metrics import Metric, written
+from increment.moments import Moments, covariance, exact_mean
+from increment.numerics import interval, leftover, root
+from increment.reading import read, source_of
+from increment.result import Result, ResultRow
+from increment.sample_ratio import SampleRatio, check_all, notes_on
+from increment.spec import Given, Spec
+from increment.summary import Summary
+from increment.tables import Piece, Printed, as_frame, as_told
 
 __all__ = ["Impact", "impact"]
 

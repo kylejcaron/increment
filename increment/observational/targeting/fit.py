@@ -9,17 +9,17 @@ from decimal import Decimal
 
 import numpy as np
 
-from incr.cells import Effect, Note
-from incr.design import label
-from incr.errors import check_number, refuse
-from incr.observational.targeting.evidence import fit_on
-from incr.observational.targeting.model import EffectModel, Known
-from incr.observational.targeting.options import declared, recipe_of
-from incr.observational.targeting.sample import asked, scores_of
-from incr.observational.targeting.validate import moved, skewed, told
-from incr.sample_ratio import SampleRatio
-from incr.spec import Spec
-from incr.tables import Piece, Printed, as_frame, as_told
+from increment.cells import Effect, Note
+from increment.design import label
+from increment.errors import check_number, refuse
+from increment.observational.targeting.evidence import fit_on
+from increment.observational.targeting.model import EffectModel, Known
+from increment.observational.targeting.options import declared, recipe_of
+from increment.observational.targeting.sample import asked, scores_of
+from increment.observational.targeting.validate import moved, skewed, told
+from increment.sample_ratio import SampleRatio
+from increment.spec import Spec
+from increment.tables import Piece, Printed, as_frame, as_told
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

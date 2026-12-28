@@ -12,10 +12,11 @@ from functools import cache
 from typing import NamedTuple
 
 import ibis
-import incr
 import numpy as np
 import polars as pl
 import pytest
+
+import increment as incr
 
 from .warehouse_support import connect
 
@@ -177,7 +178,7 @@ def answered(data: Callable[[], object], call: dict) -> str | dict:
     """The refusal's code, or the numbers of every row."""
     try:
         rows = incr.analyze(data(), **call).rows
-    except incr.IncrError as refused:
+    except incr.IncrementError as refused:
         return refused.code
     names = ("n_control", "n_treatment", "control", "effect", "effect_lower", "p_value", "reason")
     return {(row.arm, row.estimand): [getattr(row, name) for name in names] for row in rows}
@@ -210,7 +211,7 @@ def differences(con: object, name: str, pairs: list[tuple[str, str]]) -> list[st
     units = _stored(con, "units", fault.table)
     try:
         log, broken = _log(con, name, fault.table), None
-    except incr.IncrError as refused:  # a measure is checked when it is made
+    except incr.IncrementError as refused:  # a measure is checked when it is made
         log, broken = None, refused.code
     for metric, design in pairs:
         call = CALL | DESIGNS[design] | {"metrics": [METRICS[metric](**more)]}
@@ -258,7 +259,7 @@ def test_a_ratio_of_a_column_to_itself_has_one_answer_wherever_it_is(con):
     )
     for data, given in ((SOUND, call), (held, call), (log, {"control": "c", "metrics": metrics})):
         for ask in (incr.analyze, incr.summarize):
-            with pytest.raises(incr.IncrError) as caught:
+            with pytest.raises(incr.IncrementError) as caught:
                 ask(data, **given)
             seen.add((caught.value.code, caught.value.field, str(caught.value)))
     assert len(seen) == 1 and "conflicting_option" in next(iter(seen))

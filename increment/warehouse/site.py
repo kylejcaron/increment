@@ -10,16 +10,16 @@ from functools import reduce
 
 import ibis
 
-from incr.cells import Reading
-from incr.errors import refuse
-from incr.metrics import written
-from incr.reading import read
-from incr.spec import Spec
-from incr.warehouse.api import _Exposed
-from incr.warehouse.exposures import Exposures
-from incr.warehouse.measure import Measure
-from incr.warehouse.statement import local_day
-from incr.warehouse.units import UnitSteps, _counts, _fits, as_float, without_nan
+from increment.cells import Reading
+from increment.errors import refuse
+from increment.metrics import written
+from increment.reading import read
+from increment.spec import Spec
+from increment.warehouse.api import _Exposed
+from increment.warehouse.exposures import Exposures
+from increment.warehouse.measure import Measure
+from increment.warehouse.statement import local_day
+from increment.warehouse.units import UnitSteps, _counts, _fits, as_float, without_nan
 
 
 def read_site(

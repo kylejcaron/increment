@@ -5,12 +5,13 @@ import json
 import math
 import pickle
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr.logged_policy import Table, compare, read
 from scipy import stats
+
+import increment as incr
+from increment.logged_policy import Table, compare, read
 
 START = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
 LOGGER = Table("logger", "v1", default={"A": 0.4, "B": 0.6})
@@ -325,7 +326,7 @@ BAD_LOGS = [
 
 @pytest.mark.parametrize(("rows", "given", "code", "field"), BAD_LOGS)
 def test_a_log_that_cannot_be_weighted_is_refused(rows, given, code, field):
-    with pytest.raises(incr.IncrError) as caught:
+    with pytest.raises(incr.IncrementError) as caught:
         read(rows, **({"logging": LOGGER, "context": "x"} | given))
     assert (caught.value.code, caught.value.field) == (code, field)
     assert caught.value.route
@@ -372,7 +373,7 @@ def test_the_bookkeeping_may_be_absent_and_costs_only_its_checks():
         "version": changed(logging_policy_version="v2"),
     }
     for role, rows in wrong.items():
-        with pytest.raises(incr.IncrError) as caught:
+        with pytest.raises(incr.IncrementError) as caught:
             answer(rows)
         assert caught.value.field == role
         assert numbers(answer(rows, **{role: None})) == numbers(answer())
@@ -395,7 +396,7 @@ BAD_POLICIES = [
 
 @pytest.mark.parametrize(("call", "code", "field"), BAD_POLICIES)
 def test_a_policy_that_cannot_be_asked_is_refused(call, code, field):
-    with pytest.raises(incr.IncrError) as caught:
+    with pytest.raises(incr.IncrementError) as caught:
         call()
     assert (caught.value.code, caught.value.field) == (code, field)
     assert caught.value.route

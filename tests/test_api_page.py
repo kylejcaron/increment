@@ -1,4 +1,4 @@
-"""The pages a user reads, `API.md` and `guides/`: what they print, name and promise is so."""
+"""The pages a user reads, `api.md` and `guides/`: what they print, name and promise is so."""
 
 import ast
 import contextlib
@@ -11,15 +11,16 @@ import sys
 from pathlib import Path
 from typing import get_type_hints
 
-import incr
 import pytest
-from incr import _units, errors
-from incr.spec import KEYWORDS, Given
 
-PILOT = Path(__file__).parents[1]
-API = PILOT / "API.md"
-MOVING = PILOT / "MOVING.md"
-PAGES = [API, *sorted((PILOT / "guides").glob("*.md")), MOVING]
+import increment as incr
+from increment import _units, errors
+from increment.spec import KEYWORDS, Given
+
+DOCS = Path(__file__).parents[1] / "docs"
+API = DOCS / "api.md"
+MOVING = DOCS / "moving.md"
+PAGES = [API, *sorted((DOCS / "guides").glob("*.md")), MOVING]
 FENCED = re.compile(r"^```(\w+)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 CODE = re.compile(r"`([^`\n]+)`")
 
@@ -49,14 +50,14 @@ def printed(code: str, names: dict[str, object]) -> str:
         try:
             for statement in ast.parse(code).body:
                 exec(compile(ast.Interactive([statement]), "<page>", "single"), names)
-        except incr.IncrError as refused:
+        except incr.IncrementError as refused:
             print(f"{type(refused).__name__}: {refused}")
     return out.getvalue()
 
 
 @every_page
 def test_examples_print_what_the_page_shows(page, tmp_path, monkeypatch):
-    """In order, in one session; a guide starts with the tables of `API.md`. `...` is left out."""
+    """In order, in one session; a guide starts with the tables of `api.md`. `...` is left out."""
     monkeypatch.chdir(tmp_path)
     names: dict[str, object] = {}
     if page != API:
@@ -81,7 +82,11 @@ def test_a_type_checker_accepts_the_examples_and_finds_mistakes(tmp_path):
     (tmp_path / "accepted.py").write_text("\n".join([tables, *ACCEPTED]))
     (tmp_path / "mistakes.py").write_text("\n".join([tables, *MISTAKES]))
     ty = [sys.executable, "-m", "ty", "check", "--output-format=concise", "--no-progress"]
-    places = [f"--project={tmp_path}", f"--python={sys.prefix}", f"--extra-search-path={PILOT}"]
+    places = [
+        f"--project={tmp_path}",
+        f"--python={sys.prefix}",
+        f"--extra-search-path={DOCS.parent}",
+    ]
     ran = subprocess.run([*ty, *places], cwd=tmp_path, capture_output=True, text=True)
     found = re.findall(r"^(\S+\.py):(\d+):\d+: (.*)$", ran.stdout, re.MULTILINE)
     assert not [one for one in found if one[0] != "mistakes.py"], ran.stdout
@@ -142,7 +147,7 @@ def test_names_and_keywords_in_the_text_exist(page):
 
 
 def test_every_moved_name_has_a_route():
-    """Each row of `MOVING.md` names what a user writes now, or says it is not carried."""
+    """Each row of `moving.md` names what a user writes now, or says it is not carried."""
     rows = [line.split("|")[1:-1] for line in MOVING.read_text(encoding="utf-8").splitlines()]
     moved = [[cell.strip() for cell in row] for row in rows if len(row) == 2 and row[0].strip()]
     assert moved
@@ -179,12 +184,12 @@ def test_an_area_shows_what_the_pages_name_and_what_that_returns(space):
     named = set(re.findall(rf"\bincr\.{space}\.([A-Za-z]\w*)", text))
     calls = [getattr(area, name) for name in named if inspect.isfunction(getattr(area, name))]
     returned = {inspect.signature(call, eval_str=True).return_annotation for call in calls}
-    returned = {one.__name__ for one in returned if one.__module__.startswith("incr.")}
+    returned = {one.__name__ for one in returned if one.__module__.startswith("increment.")}
     assert set(dir(area)) == set(area.__all__) == named | returned
 
 
-NOTES = sorted((PILOT / "features").glob("*/method.md"))
-NOTES += [PILOT / f"{name}.md" for name in ("CORE", "LATER", "DIFFERENCES", "switchback-method")]
+NOTES = sorted((DOCS / "development/methods").glob("*.md"))
+NOTES += [DOCS / f"{name}.md" for name in ("development/core", "development/later", "differences")]
 
 
 @pytest.mark.parametrize("note", NOTES, ids=lambda note: note.parent.name + "/" + note.stem)
@@ -194,8 +199,8 @@ def test_the_files_a_note_names_exist(note):
     proposal, _, after = rest.partition("\n## ")
     stands = proposal.strip().partition("\n")[0]
     assert not rest or stands.startswith("*The proposal from before the unit was built")
-    named = re.findall(r"`(?:pilot/)?(incr/[\w/]+(?:\.py|/))", before + stands + after)
-    assert [name for name in named if not (PILOT / name).exists()] == []
+    named = re.findall(r"`(increment/[\w/]+(?:\.py|/))", before + stands + after)
+    assert [name for name in named if not (DOCS.parent / name).exists()] == []
 
 
 def test_every_public_call_is_on_a_page():

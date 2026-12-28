@@ -3,10 +3,11 @@
 import re
 from html import unescape
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
+
+import increment as incr
 
 RNG = np.random.default_rng(3)
 N = 1200

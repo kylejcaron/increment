@@ -18,14 +18,14 @@ from typing import NamedTuple, NoReturn
 import narwhals as nw
 import numpy as np
 
-from incr.cells import NUMBERED, Day, Note, Reading, Row, Slice
-from incr.columns import missing
-from incr.compare import mean_of, ratio_of
-from incr.errors import IncrError, OutOfRange, refuse
-from incr.metrics import Metric, written
-from incr.moments import Moments, exact_sum, mean
-from incr.numerics import LOG_LARGEST, critical
-from incr.spec import Spec
+from increment.cells import NUMBERED, Day, Note, Reading, Row, Slice
+from increment.columns import missing
+from increment.compare import mean_of, ratio_of
+from increment.errors import IncrementError, OutOfRange, refuse
+from increment.metrics import Metric, written
+from increment.moments import Moments, exact_sum, mean
+from increment.numerics import LOG_LARGEST, critical
+from increment.spec import Spec
 
 ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
 EPOCH = Date(1970, 1, 1).toordinal()
@@ -101,7 +101,7 @@ def entry_days(column: nw.Series) -> np.ndarray | None:
     """
     try:
         return None if missing(column).any() else entry_line(column).number
-    except IncrError:
+    except IncrementError:
         return None
 
 

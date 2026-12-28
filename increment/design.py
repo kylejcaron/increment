@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from numbers import Number
 from typing import Any, ClassVar
 
-from incr.errors import (
+from increment.errors import (
     check_choice,
     check_count,
     check_fraction,

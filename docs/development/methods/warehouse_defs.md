@@ -104,7 +104,7 @@ A dimension's property is then a property of the event, so a unit's *trait* from
 
 ### 3.5 Shared metrics
 
-A `metric_definitions:` block, one over all files, names a file of the package `increment_metrics` and which of its metrics to `use`. That file, and any it imports, lies in the directory of the definitions and is not read as definitions of ours. Each metric becomes the entry of `metrics:` it stands for (`incr/warehouse/shared.py`), and from there on nothing tells it apart:
+A `metric_definitions:` block, one over all files, names a file of the package `increment_metrics` and which of its metrics to `use`. That file, and any it imports, lies in the directory of the definitions and is not read as definitions of ours. Each metric becomes the entry of `metrics:` it stands for (`increment/warehouse/shared.py`), and from there on nothing tells it apart:
 
 | There | Here |
 |---|---|

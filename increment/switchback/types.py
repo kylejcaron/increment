@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from incr.switchback.numeric import Exact
+from increment.switchback.numeric import Exact
 
 
 @dataclass(frozen=True, slots=True)

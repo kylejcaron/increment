@@ -13,10 +13,10 @@ from typing import NoReturn
 
 import numpy as np
 
-from incr.cells import Cell, Effect, Key, Needs, Reading, Row, Schema
-from incr.errors import refuse, to_float
-from incr.metrics import Metric, written
-from incr.spec import Spec
+from increment.cells import Cell, Effect, Key, Needs, Reading, Row, Schema
+from increment.errors import refuse, to_float
+from increment.metrics import Metric, written
+from increment.spec import Spec
 
 NUMBERS = ("estimate", "p_value", "lower", "upper", "confidence")
 ARMS = ("control", "treatment")  # what the statistic is in each arm, where that means something

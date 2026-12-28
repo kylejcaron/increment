@@ -4,14 +4,14 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-import incr
-from incr.dashboard.charts import Line, over_days
-from incr.dashboard.layout import Page, Section, download, legend, note, segment_name
-from incr.dashboard.markup import Html, folded, h, joined, listed, table
-from incr.dashboard.text import confidence, count, explained, off_scale
+import increment as incr
+from increment.dashboard.charts import Line, over_days
+from increment.dashboard.layout import Page, Section, download, legend, note, segment_name
+from increment.dashboard.markup import Html, folded, h, joined, listed, table
+from increment.dashboard.text import confidence, count, explained, off_scale
 
 if TYPE_CHECKING:
-    from incr.result import ResultRow
+    from increment.result import ResultRow
 
 
 TRENDS = {

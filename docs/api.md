@@ -15,7 +15,7 @@ You give it a table (polars, pandas or pyarrow) and say which columns matter. Yo
 9. [How do I read, keep and share a result?](#9-how-do-i-read-keep-and-share-a-result)
 10. [What if I ask for something wrong?](#10-what-if-i-ask-for-something-wrong)
 
-Then: [everything else it does](#everything-else-it-does), [the options](#the-options), [what combines](#what-combines), [the words in a result](#the-words-in-a-result), and [moving from today's package](MOVING.md).
+Then: [everything else it does](#everything-else-it-does), [the options](#the-options), [what combines](#what-combines), [the words in a result](#the-words-in-a-result), and [moving from today's package](moving.md).
 
 Outputs are what a Python prompt shows. Shares, rates and margins are fractions: `0.05` is 5%.
 
@@ -26,7 +26,7 @@ Outputs are what a Python prompt shows. Shares, rates and margins are fractions:
 from datetime import timedelta
 import numpy as np
 import polars as pl
-import incr
+import increment as incr
 
 rng = np.random.default_rng(7)
 n = 20_000
@@ -364,7 +364,7 @@ InvalidArgument: control='ctrl': the control is not one of the arms
   try:     control=<one of 'control', 'treatment'>
   code:    unknown_control
 ```
-Every refusal is an `incr.IncrError` with `code`, `field`, `value`, `allowed`, `reason` and `route`. Thin data is no refusal: that row has no numbers, its `reason` says why, and the other rows stand.
+Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowed`, `reason` and `route`. Thin data is no refusal: that row has no numbers, its `reason` says why, and the other rows stand.
 
 ## Everything else it does
 
@@ -501,4 +501,4 @@ Four rules hold everywhere:
 3. `lift` is always relative and `diff` always in the metric's units, also in `margin_lift`, `margin_diff` and in sizing.
 4. A row without a number has a `reason`. A call that makes no sense is refused, with what to write.
 
-Moving from today's `increment`? Every public name of the released package has a route in [MOVING.md](MOVING.md).
+Moving from today's `increment`? Every public name of the released package has a route in [MOVING.md](moving.md).

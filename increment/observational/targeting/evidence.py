@@ -11,12 +11,12 @@ from typing import NamedTuple
 
 import numpy as np
 
-from incr.design import Observational
-from incr.errors import refuse
-from incr.numerics import interval, welch_df
-from incr.observational.models import FittedLearner, Logistic, Ridge
-from incr.observational.targeting.model import ROUNDING, EffectModel, Recipe, fit_model
-from incr.observational.targeting.sample import Sample, too_few
+from increment.design import Observational
+from increment.errors import refuse
+from increment.numerics import interval, welch_df
+from increment.observational.models import FittedLearner, Logistic, Ridge
+from increment.observational.targeting.model import ROUNDING, EffectModel, Recipe, fit_model
+from increment.observational.targeting.sample import Sample, too_few
 
 FOLDS = 5  # of the models of the choice and of the outcome
 DRAWS = 4999  # of the arms, which the smallest p-value rests on

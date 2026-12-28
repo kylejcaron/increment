@@ -11,12 +11,12 @@ from html import escape
 from os import PathLike
 from pathlib import Path
 
-import incr
-from incr.dashboard import views
-from incr.dashboard.layout import Page, straddled
-from incr.dashboard.markup import Html, h
-from incr.dashboard.sections import SECTIONS, alarms
-from incr.dashboard.text import Words
+import increment as incr
+from increment.dashboard import views
+from increment.dashboard.layout import Page, straddled
+from increment.dashboard.markup import Html, h
+from increment.dashboard.sections import SECTIONS, alarms
+from increment.dashboard.text import Words
 
 __all__ = ["Shown", "html", "show"]
 

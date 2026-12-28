@@ -11,13 +11,13 @@ from pathlib import Path
 from types import UnionType
 from typing import Any, get_args, get_origin
 
-from incr import _units, cells, sample_ratio
-from incr.cells import NUMBERED, Day, Decision, Effect, Note, Row
-from incr.design import label
-from incr.errors import ALTERNATIVES, SHOWN, check_choice, keep, one_of, refuse
-from incr.metrics import Metric
-from incr.sample_ratio import SampleRatio
-from incr.spec import (
+from increment import _units, cells, sample_ratio
+from increment.cells import NUMBERED, Day, Decision, Effect, Note, Row
+from increment.design import label
+from increment.errors import ALTERNATIVES, SHOWN, check_choice, keep, one_of, refuse
+from increment.metrics import Metric
+from increment.sample_ratio import SampleRatio
+from increment.spec import (
     Spec,
     check_moment,
     file_text,
@@ -26,7 +26,7 @@ from incr.spec import (
     unreadable,
     write_file,
 )
-from incr.tables import Piece, Printed, as_frame, as_told
+from increment.tables import Piece, Printed, as_frame, as_told
 
 KEYS = ("metric", "segment", "date", "estimand", "arm")
 
@@ -287,7 +287,7 @@ def load(path: str | PathLike) -> Any:
     """The spec, the result, the summary or the targeting rule saved at a path."""
     saved = parse_file(Path(path).read_bytes(), str(path))
     if saved["holds"] == "summary":
-        from incr.summary import summary_in  # here, so that a result opens without NumPy
+        from increment.summary import summary_in  # here, so that a result opens without NumPy
 
         return summary_in(saved["body"], str(path))
     if own := _units.find(saved["holds"], "load"):

@@ -16,10 +16,10 @@ from typing import Any, NamedTuple, NoReturn, Protocol
 
 import numpy as np
 
-from incr.columns import missing, open_table
-from incr.errors import check_alpha, check_count, check_text, keep, refuse
-from incr.numerics import interval, p_value
-from incr.tables import Piece, Printed, as_frame, as_told
+from increment.columns import missing, open_table
+from increment.errors import check_alpha, check_count, check_text, keep, refuse
+from increment.numerics import interval, p_value
+from increment.tables import Piece, Printed, as_frame, as_told
 
 __all__ = ["Comparison", "Table", "Trace", "compare", "read"]
 

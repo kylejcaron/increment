@@ -10,11 +10,12 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import ibis
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr.summary import Summary
+
+import increment as incr
+from increment.summary import Summary
 
 from .warehouse_support import connect
 
@@ -224,7 +225,7 @@ def answers(summary: Summary) -> tuple[list, list]:
     """What the rows of an analysis say, with their differences; or why there are none."""
     try:
         rows = incr.analyze(summary, control="a").rows
-    except incr.IncrError as refused:
+    except incr.IncrementError as refused:
         assert refused.code != "unreadable"
         return [refused.code, refused.field], []
     said = [(row.metric, row.arm, row.estimand, row.finding, row.reason) for row in rows]

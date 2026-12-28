@@ -17,16 +17,16 @@ from typing import TYPE_CHECKING, NamedTuple
 import narwhals as nw
 import numpy as np
 
-from incr.columns import missing, open_table
-from incr.design import label
-from incr.errors import hidden, refuse
-from incr.metrics import Metric
-from incr.numerics import exact
-from incr.switchback.numeric import Exact, whole
-from incr.switchback.types import Gap, Law, Panel, PeriodValues
+from increment.columns import missing, open_table
+from increment.design import label
+from increment.errors import hidden, refuse
+from increment.metrics import Metric
+from increment.numerics import exact
+from increment.switchback.numeric import Exact, whole
+from increment.switchback.types import Gap, Law, Panel, PeriodValues
 
 if TYPE_CHECKING:
-    from incr.switchback.schedule import Schedule
+    from increment.switchback.schedule import Schedule
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 TICK = timedelta(microseconds=1)

@@ -1,6 +1,6 @@
 # Decisions from several metrics: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does between "every metric has an estimate" and "ship or not": the role of each metric, the level each test gets, margins, families and selection, the reissued intervals, and the verdict with its reasons. Written so that it can be implemented without reading that code. **It rests on two notes and does not restate them**: `pilot/features/plain/method.md` ("plain": the row at a given level, its §4.3 to §4.5, `down`, the t quantile) and `pilot/features/segments/method.md` ("segments": which cells exist by segment and their family, its §4). Where those are incomplete, §2 to §4 here say so and win.
+What today's package (`increment/`, tag `answer-key-2026-12-25`) does between "every metric has an estimate" and "ship or not": the role of each metric, the level each test gets, margins, families and selection, the reissued intervals, and the verdict with its reasons. Written so that it can be implemented without reading that code. **It rests on two notes and does not restate them**: `docs/development/methods/plain.md` ("plain": the row at a given level, its §4.3 to §4.5, `down`, the t quantile) and `docs/development/methods/segments.md` ("segments": which cells exist by segment and their family, its §4). Where those are incomplete, §2 to §4 here say so and win.
 
 Checked by recomputing the saved calls of `pilot/cases/decisions_old.json.xz` with a script that follows this note (`pilot/evidence/decisions/method/recompute.py`, with `rules.py`, `extra.py`; report `pilot/evidence/decisions/reports/method.md`). **ran** names a saved call on today's package that shows the rule; **read** means only the code was read.
 
@@ -398,7 +398,7 @@ The step-up counts sure non-rejections in `m`, so it is never more liberal than 
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/plan.py`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/plan.py`. File names and line counts below are the proposal's.*
 
 **One core file, `plan.py`, about 330 lines** (estimate; my script's rules for §2 to §4 with their refusals, without finished rows, saved plan and log, measure 513 lines, comments and e-BH included). Pure functions over `Spec` and `Cell`; it reads no data and imports `cells`, `errors`, `numerics`, `spec`. Today: `dec` 1,053, `pln` 752, `pa` 93, `fam` 646, `msc` 785, `evl` 822, parts of `rnd`, `be`, `xf`, `fcr`.
 

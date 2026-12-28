@@ -1,12 +1,12 @@
 """`incr.warehouse`: definitions kept in files, and the SQL an analysis sends."""
 
-from incr import _units
-from incr.analysis import needs_of
-from incr.spec import Spec
+from increment import _units
+from increment.analysis import needs_of
+from increment.spec import Spec
 
 try:
-    from incr.warehouse.api import statement
-    from incr.warehouse.definitions import Definitions, load
+    from increment.warehouse.api import statement
+    from increment.warehouse.definitions import Definitions, load
 except ModuleNotFoundError as absent:
     if absent.name not in ("ibis", "pyarrow", "yaml"):
         raise

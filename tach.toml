@@ -9,91 +9,91 @@ ignore_type_checking_imports = true
 forbid_circular_dependencies = true
 
 [[modules]]
-path = "incr"
+path = "increment"
 layer = "core"
 depends_on = []
 
 [[modules]]
-path = "incr.assignment"
+path = "increment.assignment"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.bayes"
+path = "increment.bayes"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.cuped"
+path = "increment.cuped"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.dashboard"
+path = "increment.dashboard"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.encouragement"
+path = "increment.encouragement"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.health"
+path = "increment.health"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.heterogeneity"
+path = "increment.heterogeneity"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.logged_policy"
+path = "increment.logged_policy"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.observational"
+path = "increment.observational"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.overlap"
+path = "increment.overlap"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.quantiles"
+path = "increment.quantiles"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.sequential"
+path = "increment.sequential"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.sitewide"
+path = "increment.sitewide"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.statistics"
+path = "increment.statistics"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.store"
+path = "increment.store"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.switchback"
+path = "increment.switchback"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]
 
 [[modules]]
-path = "incr.warehouse"
+path = "increment.warehouse"
 layer = "units"
-depends_on = ["incr"]
+depends_on = ["increment"]

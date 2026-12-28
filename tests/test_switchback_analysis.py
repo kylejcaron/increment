@@ -11,17 +11,18 @@ from decimal import Decimal
 from pathlib import Path
 
 import ibis
-import incr
 import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-from incr.cells import Key, Test
-from incr.switchback import Coin, FixedCount, Paired, Schedule, check, draw
-from incr.switchback.api import panel_of
-from incr.switchback.estimate import estimate
-from incr.switchback.row import cut
 from scipy import stats
+
+import increment as incr
+from increment.cells import Key, Test
+from increment.switchback import Coin, FixedCount, Paired, Schedule, check, draw
+from increment.switchback.api import panel_of
+from increment.switchback.estimate import estimate
+from increment.switchback.row import cut
 
 from .warehouse_support import connect
 
@@ -603,7 +604,7 @@ def test_a_schedule_and_a_result_are_read_in_a_new_process(tmp_path, con):
     result.save(tmp_path / "result")
     table.write_parquet(tmp_path / "table")
     code = (
-        "import incr, polars as pl; saved = incr.load('result'); "
+        "import increment as incr, polars as pl; saved = incr.load('result'); "
         "again = incr.analyze(pl.read_parquet('table'), incr.load('arms.spec')); "
         "assert saved == again; print(repr(again))"  # a loaded one has a line on its plan
     )
@@ -884,7 +885,7 @@ def _unshared():
     ("code", "field", "call"), REFUSED, ids=lambda one: one if isinstance(one, str) else ""
 )
 def test_a_refusal_names_the_fault_and_the_way_on(code, field, call):
-    with pytest.raises(incr.IncrError) as raised:
+    with pytest.raises(incr.IncrementError) as raised:
         call()
     error = raised.value
     assert (error.code, error.field) == (code, field) and error.route

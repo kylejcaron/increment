@@ -3,14 +3,15 @@
 import math
 from datetime import date
 
-import incr
 import numpy as np
 import pandas as pd
 import polars as pl
 import pyarrow as pa
 import pytest
-from incr import quantiles
 from scipy import stats
+
+import increment as incr
+from increment import quantiles
 
 LIBRARIES = {"polars": pl.DataFrame, "pandas": pd.DataFrame, "pyarrow": pa.table}
 SIX = [8.0, 9.0, 10.0, 12.0, 13.0, 14.0]
@@ -373,6 +374,6 @@ def test_a_typed_baseline_of_another_kind_is_sent_to_the_data(typed):
 
 @pytest.mark.parametrize(("code", "field", "ask"), UNPLANNED)
 def test_what_cannot_be_sized_is_refused(code, field, ask):
-    with pytest.raises(incr.IncrError) as raised:
+    with pytest.raises(incr.IncrementError) as raised:
         ask()
     assert (raised.value.code, raised.value.field) == (code, field) and raised.value.route

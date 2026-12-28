@@ -8,22 +8,22 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import timedelta
 
-from incr.cells import Note
-from incr.errors import check_number, refuse
-from incr.pilot import raised, refuse_other
-from incr.planning import Request
-from incr.switchback.api import check_judged
-from incr.switchback.planning.closed import Design, Point, Sizes
-from incr.switchback.planning.plan import SwitchbackPlan
-from incr.switchback.planning.spread import Baseline, baseline
-from incr.switchback.planning.unusable import (
+from increment.cells import Note
+from increment.errors import check_number, refuse
+from increment.pilot import raised, refuse_other
+from increment.planning import Request
+from increment.switchback.api import check_judged
+from increment.switchback.planning.closed import Design, Point, Sizes
+from increment.switchback.planning.plan import SwitchbackPlan
+from increment.switchback.planning.spread import Baseline, baseline
+from increment.switchback.planning.unusable import (
     MOST,
     check_design,
     check_size,
     least_size,
     unusable_chance,
 )
-from incr.switchback.row import FEW_WINDOWS
+from increment.switchback.row import FEW_WINDOWS
 
 FEW_REPEATS = 10  # units or cycles of a pilot, below which a plan says how far off it can be
 

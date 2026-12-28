@@ -9,13 +9,14 @@ import re
 from dataclasses import replace
 from itertools import product
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr.cuped import residuals
-from incr.moments import centred
 from scipy import stats
+
+import increment as incr
+from increment.cuped import residuals
+from increment.moments import centred
 
 RNG = np.random.default_rng(7)
 N = 240

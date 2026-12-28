@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
-from incr import _units
+from increment import _units
 
 
 def _installed() -> str:
@@ -33,61 +33,61 @@ def _installed() -> str:
 __version__ = _installed()  # also what a saved file says wrote it
 
 if TYPE_CHECKING:  # every public name and namespace once more, for type checkers and editors
-    from incr import assignment as assignment
-    from incr import bayes as bayes
-    from incr import dashboard as dashboard
-    from incr import health as health
-    from incr import heterogeneity as heterogeneity
-    from incr import logged_policy as logged_policy
-    from incr import observational as observational
-    from incr import overlap as overlap
-    from incr import sitewide as sitewide
-    from incr import switchback as switchback
-    from incr import warehouse as warehouse
-    from incr.analysis import analyze as analyze
-    from incr.analysis import summarize as summarize
-    from incr.cells import Decision as Decision
-    from incr.design import Encouragement as Encouragement
-    from incr.design import Observational as Observational
-    from incr.design import Randomized as Randomized
-    from incr.design import Sequential as Sequential
-    from incr.errors import IncrError as IncrError
-    from incr.errors import InvalidArgument as InvalidArgument
-    from incr.errors import InvalidData as InvalidData
-    from incr.errors import InvalidDefinition as InvalidDefinition
-    from incr.errors import OutOfRange as OutOfRange
-    from incr.errors import StaleArtifact as StaleArtifact
-    from incr.errors import Unsupported as Unsupported
-    from incr.metrics import Metric as Metric
-    from incr.metrics import conversion as conversion
-    from incr.metrics import custom as custom
-    from incr.metrics import mean as mean
-    from incr.metrics import quantile as quantile
-    from incr.metrics import ratio as ratio
-    from incr.metrics import retention as retention
-    from incr.observational import targeting as targeting
-    from incr.planning import Baseline as Baseline
-    from incr.planning import Plan as Plan
-    from incr.planning import mde as mde
-    from incr.planning import power as power
-    from incr.planning import sample_size as sample_size
-    from incr.result import Result as Result
-    from incr.result import load as load
-    from incr.spec import Spec as Spec
-    from incr.store import Store as Store
-    from incr.summary import Summary as Summary
-    from incr.warehouse import measure as measure
-    from incr.warehouse.exposures import Exposures as Exposures
-    from incr.words import explain as explain
+    from increment import assignment as assignment
+    from increment import bayes as bayes
+    from increment import dashboard as dashboard
+    from increment import health as health
+    from increment import heterogeneity as heterogeneity
+    from increment import logged_policy as logged_policy
+    from increment import observational as observational
+    from increment import overlap as overlap
+    from increment import sitewide as sitewide
+    from increment import switchback as switchback
+    from increment import warehouse as warehouse
+    from increment.analysis import analyze as analyze
+    from increment.analysis import summarize as summarize
+    from increment.cells import Decision as Decision
+    from increment.design import Encouragement as Encouragement
+    from increment.design import Observational as Observational
+    from increment.design import Randomized as Randomized
+    from increment.design import Sequential as Sequential
+    from increment.errors import IncrementError as IncrementError
+    from increment.errors import InvalidArgument as InvalidArgument
+    from increment.errors import InvalidData as InvalidData
+    from increment.errors import InvalidDefinition as InvalidDefinition
+    from increment.errors import OutOfRange as OutOfRange
+    from increment.errors import StaleArtifact as StaleArtifact
+    from increment.errors import Unsupported as Unsupported
+    from increment.metrics import Metric as Metric
+    from increment.metrics import conversion as conversion
+    from increment.metrics import custom as custom
+    from increment.metrics import mean as mean
+    from increment.metrics import quantile as quantile
+    from increment.metrics import ratio as ratio
+    from increment.metrics import retention as retention
+    from increment.observational import targeting as targeting
+    from increment.planning import Baseline as Baseline
+    from increment.planning import Plan as Plan
+    from increment.planning import mde as mde
+    from increment.planning import power as power
+    from increment.planning import sample_size as sample_size
+    from increment.result import Result as Result
+    from increment.result import load as load
+    from increment.spec import Spec as Spec
+    from increment.store import Store as Store
+    from increment.summary import Summary as Summary
+    from increment.warehouse import measure as measure
+    from increment.warehouse.exposures import Exposures as Exposures
+    from increment.words import explain as explain
 
 # Every public name -> its module, loaded at first use: NumPy and SciPy take most of a second.
 _HOMES = {
-    name: f"incr.{module}"
+    name: f"increment.{module}"
     for module, names in {
         "analysis": ("analyze", "summarize"),
         "cells": ("Decision",),
         "design": ("Encouragement", "Observational", "Randomized", "Sequential"),
-        "errors": ("IncrError", "InvalidArgument", "InvalidData", "InvalidDefinition")
+        "errors": ("IncrementError", "InvalidArgument", "InvalidData", "InvalidDefinition")
         + ("OutOfRange", "StaleArtifact", "Unsupported"),
         "metrics": ("Metric", "conversion", "custom", "mean", "quantile", "ratio", "retention"),
         "planning": ("Baseline", "Plan", "mde", "power", "sample_size"),
@@ -111,7 +111,7 @@ if not TYPE_CHECKING:  # a type checker that saw this would accept every misspel
             return found
         if name in _units.NAMESPACES:
             return import_module(_units.NAMESPACES[name])
-        raise AttributeError(f"module 'incr' has no attribute {name!r}")
+        raise AttributeError(f"module 'increment' has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:

@@ -4,12 +4,13 @@ import math
 import pickle
 from itertools import product
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import overlap
 from scipy import optimize, stats
+
+import increment as incr
+from increment import overlap
 
 from .warehouse_support import connect
 
@@ -697,7 +698,7 @@ REFUSED = {
 @pytest.mark.parametrize("name", REFUSED)
 def test_refusals(name):
     given, code, field = REFUSED[name]
-    with pytest.raises(incr.IncrError) as caught:
+    with pytest.raises(incr.IncrementError) as caught:
         analyze(**given)
     for error in (caught.value, pickle.loads(pickle.dumps(caught.value))):
         assert (error.code, error.field) == (code, field) and error.route
@@ -713,7 +714,7 @@ def test_refusals(name):
     ],
 )
 def test_refusals_of_a_scan(given, code, field):
-    with pytest.raises(incr.IncrError) as caught:
+    with pytest.raises(incr.IncrementError) as caught:
         overlap.scan(TABLE, **({"metrics": [ORDERS]} | ARMS | given))
     assert (caught.value.code, caught.value.field) == (code, field) and caught.value.route
 
@@ -735,7 +736,7 @@ def test_refusals_of_a_scan(given, code, field):
     ],
 )
 def test_refusals_of_planning(given, code, field):
-    with pytest.raises(incr.IncrError) as caught:
+    with pytest.raises(incr.IncrementError) as caught:
         overlap.simulate(**({"data": IMAGINED, "units": 100, "seed": 1} | PLANNED | given))
     assert (caught.value.code, caught.value.field) == (code, field) and caught.value.route
 

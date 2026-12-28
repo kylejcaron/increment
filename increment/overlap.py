@@ -19,19 +19,19 @@ import numpy as np
 from narwhals.dependencies import is_ibis_table
 from scipy import special
 
-from incr.cells import Arms, Decision, Key, Needs, Note, Row, Slice, Verdict
-from incr.columns import open_table, read_labels
-from incr.design import Randomized, label
-from incr.errors import SHOWN, OutOfRange, check_choice, check_count, check_text, refuse
-from incr.metrics import Metric, written
-from incr.moments import Moments
-from incr.numerics import ALIKE, critical, down, p_value
-from incr.plan import decide
-from incr.reading import read, summary_of
-from incr.result import rows_with
-from incr.sample_ratio import SampleRatio, check_arms
-from incr.spec import Spec
-from incr.tables import Piece, Printed, as_frame, as_text, as_told
+from increment.cells import Arms, Decision, Key, Needs, Note, Row, Slice, Verdict
+from increment.columns import open_table, read_labels
+from increment.design import Randomized, label
+from increment.errors import SHOWN, OutOfRange, check_choice, check_count, check_text, refuse
+from increment.metrics import Metric, written
+from increment.moments import Moments
+from increment.numerics import ALIKE, critical, down, p_value
+from increment.plan import decide
+from increment.reading import read, summary_of
+from increment.result import rows_with
+from increment.sample_ratio import SampleRatio, check_arms
+from increment.spec import Spec
+from increment.tables import Piece, Printed, as_frame, as_text, as_told
 
 __all__ = ["Overlap", "Simulation", "analyze", "scan", "simulate"]
 

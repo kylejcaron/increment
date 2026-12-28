@@ -524,7 +524,7 @@ The readout frame has 145 columns; a plain row fills these. `=` marks a column r
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/compare.py`, and the core files that [CORE.md](../../CORE.md) lists. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/compare.py`, and the core files that [CORE.md](../core.md) lists. File names and line counts below are the proposal's.*
 
 **Recommendation.** Core files own every declared word and the plan; units only turn data into *cells*; one core file, `_units.py`, is the only place that names units.
 
@@ -556,7 +556,7 @@ Measured: the script that follows this note is 3,595 lines with its comparisons,
 | Behaviour | the same in every process | depends on import order |
 | Cost | one table line in a core file per unit | none in the core |
 
-Take (a). The rule for the boundary test: no file under `incr/` imports a unit; only `_units.py` may call `importlib`, on names in its own table; a test loads every table entry. Values that belong to a unit (a schedule, a prior) carry a `kind` word; the table is keyed by it, so the core never imports their classes.
+Take (a). The rule for the boundary test: no file under `increment/` imports a unit; only `_units.py` may call `importlib`, on names in its own table; a test loads every table entry. Values that belong to a unit (a schedule, a prior) carry a `kind` word; the table is keyed by it, so the core never imports their classes.
 
 | Asked for by | Table key → unit function | Hands back |
 |---|---|---|
@@ -573,10 +573,10 @@ Take (a). The rule for the boundary test: no file under `incr/` imports a unit; 
 
 1. The API page has one rule: a metric with no role is tested on the call's side, reported unadjusted and decides nothing. In a two-sided call that is today's `exploratory_metrics` (§4.3); under a one-sided plan those stay two-sided (ran: `directed.metrics_added_without_a_role.greater`), so there the new row is a one-sided primary's row (§4.1) without a decision. Today's dataframe route, which makes unnamed metrics secondaries and selects them together, one-sided or not, is spelled `role="secondary"`, and the comparison with today translates it so (defect 13).
 2. A selected one-sided secondary shows one end (§4.4), as today. The API page is corrected.
-3. A row whose lift is withheld reads `scale="diff"`. What today leaves null stays null with its reason, except the arm values and counts, which are kept (defect 14; `DIFFERENCES.md`).
+3. A row whose lift is withheld reads `scale="diff"`. What today leaves null stays null with its reason, except the arm values and counts, which are kept (defect 14; `docs/differences.md`).
 4. A disconnected set reads `reason="disconnected_interval"`.
 5. Defects are fixed after the comparison with today ends, one listed change at a time.
-6. Three rules of today were changed since, each listed in `DIFFERENCES.md`; the comparison switches them back (`tests/plain_support.py`, `todays_rules`). A one-sided p-value over clusters is 1 today when the estimate lies in the null; it is now that of the statistic at the null's end. The confidence beside a single end is one minus the chance beyond that end. A conversion without an event in control, tested against no margin, has a difference without an interval.
+6. Three rules of today were changed since, each listed in `docs/differences.md`; the comparison switches them back (`tests/plain_support.py`, `todays_rules`). A one-sided p-value over clusters is 1 today when the estimate lies in the null; it is now that of the statistic at the null's end. The confidence beside a single end is one minus the chance beyond that end. A conversion without an event in control, tested against no margin, has a difference without an interval.
 
 ## 15. Today's known-truth checks
 

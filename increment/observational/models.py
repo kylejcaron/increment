@@ -11,9 +11,9 @@ from zlib import crc32
 import numpy as np
 from scipy import optimize, special
 
-from incr.errors import refuse
-from incr.observational.cohort import TooFew
-from incr.observational.covariates import Covariates, Encoding
+from increment.errors import refuse
+from increment.observational.cohort import TooFew
+from increment.observational.covariates import Covariates, Encoding
 
 RIDGE = 1e-6  # keeps the coefficients finite when the covariates tell the arms apart
 SCALED = "adjust=<columns divided or multiplied by a power of ten>"

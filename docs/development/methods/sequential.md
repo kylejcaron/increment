@@ -1,6 +1,6 @@
 # Looking while an experiment runs: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does so that results may be read at any time: the plan fixed before the data, the order in which units are revealed, the two confidence sets that hold at every look, the family of secondaries, and what one look hands to the next. Written so that it can be implemented without reading that code. It cites `pilot/features/plain/method.md` ("plain") and `pilot/features/decisions/method.md` ("decisions") instead of repeating them.
+What today's package (`increment/`, tag `answer-key-2026-12-25`) does so that results may be read at any time: the plan fixed before the data, the order in which units are revealed, the two confidence sets that hold at every look, the family of secondaries, and what one look hands to the next. Written so that it can be implemented without reading that code. It cites `docs/development/methods/plain.md` ("plain") and `docs/development/methods/decisions.md` ("decisions") instead of repeating them.
 
 Checked by recomputing the saved calls of `pilot/cases/sequential_old.json.xz` with scripts that follow this note and never import `increment` for a number: `pilot/evidence/sequential/method/recompute.py`, with `core.py` (sets and evidence), `declare.py` (registration), `reading.py` (records), `chain.py` (state), `rows.py` (family and rows), `verify.py` (reading a saved state). Report: `pilot/evidence/sequential/reports/method.md`. **ran** names a saved call that shows the rule; **read** means only the code was read.
 
@@ -409,9 +409,9 @@ Compared for every saved row, with every field of the retained result (`sequenti
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/sequential/`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/sequential/`. File names and line counts below are the proposal's.*
 
-**Two modules**, `incr/sequential/`, one unit with its sizing (sizing's lines are its own note's):
+**Two modules**, `increment/sequential/`, one unit with its sizing (sizing's lines are its own note's):
 
 | Module | Does | Lines |
 |---|---|---|

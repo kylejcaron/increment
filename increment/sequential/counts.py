@@ -11,9 +11,9 @@ from fractions import Fraction
 
 from scipy import special
 
-from incr.cells import Test
-from incr.numerics import down, up
-from incr.sequential.boundary import LiftBounds
+from increment.cells import Test
+from increment.numerics import down, up
+from increment.sequential.boundary import LiftBounds
 
 WEIGHT = 10.0  # units' worth of trust in the rate a user expects (§12.4)
 WIDTH = 1e-8  # of the bracket around an end, on the ratio of the rates

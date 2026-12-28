@@ -6,13 +6,14 @@ import math
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
 from ibis import _
-from incr import measure
-from incr.sitewide import ASSUMED, impact
+
+import increment as incr
+from increment import measure
+from increment.sitewide import ASSUMED, impact
 
 from .warehouse_support import connect
 
@@ -337,7 +338,7 @@ def test_an_events_table_without_a_row_has_no_day_that_is_over(con):
         measures = {"v": measure.total(empty, "v"), "n": measure.count(other)}
         data = exposures(con, measures=measures, observed_through=through)
         for metric in metrics:
-            with pytest.raises(incr.IncrError) as caught:
+            with pytest.raises(incr.IncrementError) as caught:
                 impact(data, control="a", metrics=[metric])
             assert (caught.value.code, caught.value.field) == ("too_few_arms", "control")
 
@@ -456,7 +457,7 @@ REFUSED = {
 def test_a_refusal_says_what_is_at_fault(name):
     changed, code, field = REFUSED[name]
     given = {"data": UNITS, "metrics": [MEAN], "site_total": 3e4, **ASKED, **changed}
-    with pytest.raises(incr.IncrError) as refused:
+    with pytest.raises(incr.IncrementError) as refused:
         impact(**given)
     assert (refused.value.code, refused.value.field) == (code, field)
     assert refused.value.route
@@ -511,6 +512,6 @@ def test_refusals_of_a_warehouse(con):
         ((exposures(con), "v", {"site_total": 5.0}), "conflicting_option", "site_total"),
     ]  # fmt: skip
     for (data, column, given), code, field in cases:
-        with pytest.raises(incr.IncrError) as refused:
+        with pytest.raises(incr.IncrementError) as refused:
             impact(data, spec, metrics=[mean(column)], **given)
         assert (refused.value.code, refused.value.field) == (code, field), column

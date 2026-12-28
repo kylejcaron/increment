@@ -9,9 +9,9 @@ from os import PathLike
 from pathlib import Path
 from typing import Any, NoReturn, TypedDict, Unpack
 
-from incr import __version__, _units
-from incr.design import Encouragement, Observational, Randomized, Sequential, label
-from incr.errors import (
+from increment import __version__, _units
+from increment.design import Encouragement, Observational, Randomized, Sequential, label
+from increment.errors import (
     ALTERNATIVES,
     check_alpha,
     check_choice,
@@ -22,7 +22,7 @@ from incr.errors import (
     one_of,
     refuse,
 )
-from incr.metrics import Kinded, Metric, as_call, conflict, from_call, has_kind, written
+from increment.metrics import Kinded, Metric, as_call, conflict, from_call, has_kind, written
 
 # A row for every day: from that day's data alone; from all data up to it; or from the same, with a
 # unit counted only once its metric's window is over.

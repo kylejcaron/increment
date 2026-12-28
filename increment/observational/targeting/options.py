@@ -5,12 +5,12 @@ Section numbers are those of pilot/features/cate_targeting/method.md.
 
 from collections.abc import Mapping, Sequence
 
-from incr import _units
-from incr.design import Observational
-from incr.errors import hidden, refuse
-from incr.metrics import Metric, written
-from incr.observational.targeting.model import Recipe
-from incr.spec import Spec
+from increment import _units
+from increment.design import Observational
+from increment.errors import hidden, refuse
+from increment.metrics import Metric, written
+from increment.observational.targeting.model import Recipe
+from increment.spec import Spec
 
 
 def recipe_of(vary_by: object, adjust: object) -> Recipe:

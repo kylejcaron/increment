@@ -5,14 +5,15 @@ a real spread is kept, however small beside the values. Every source says the sa
 import math
 from datetime import date
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import overlap
-from incr.errors import IncrError
-from incr.switchback import Coin, Paired, draw
-from incr.warehouse.statement import CAREFUL
+
+import increment as incr
+from increment import overlap
+from increment.errors import IncrementError
+from increment.switchback import Coin, Paired, draw
+from increment.warehouse.statement import CAREFUL
 
 from .warehouse_support import POSTGRES, connect
 
@@ -214,7 +215,7 @@ def test_no_size_is_planned_from_it(metric, cluster, con):
         if cluster is None:
             held.append(incr.summarize(table, metrics=[metric], **call))
         for data in held:
-            with pytest.raises(IncrError) as caught:
+            with pytest.raises(IncrementError) as caught:
                 given = {} if data is held[-1] and cluster is None else call
                 incr.Baseline.from_data(data, metric, **given)
             assert (caught.value.code, caught.value.field) == ("out_of_range", "data")

@@ -15,9 +15,10 @@ def _():
     from pathlib import Path
 
     import ibis
-    import incr
     import marimo as mo
     from realistic_demo.generate import generate
+
+    import increment as incr
 
     return Path, generate, ibis, incr, mo, tempfile
 

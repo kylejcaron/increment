@@ -4,7 +4,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when i
 
 **File keys.** Under `increment/`: `sbp` power/switchback.py · `pln` power/switchback_planning.py · `rul` power/_planning_rule.py · `grd` power/_switchback_guards.py · `win` power/switchback_windows.py · `sch` power/switchback_schedule.py · `ucp` power/unit_cycle.py · `uc` _unit_cycle.py · `suc` semantics/unit_cycle.py · `sb` switchback.py · `dec` decision.py · `comp` compatibility.py · `cor` power/core.py · `nct` power/_noncentral_t.py · `st` estimation/_student_t.py. Documents: `pm` docs/reference/planning-methods.md · `si` docs/reference/switchback-inference.md. Tests (§15): `t1` tests/power/test_switchback.py · `t2` tests/power/test_switchback_planning_calibration.py · `t3` tests/power/test_switchback_schedule.py · `t4` tests/power/test_switchback_windows.py · `t5` tests/power/test_unit_cycle_power.py · `t6` tests/simulate/test_unit_cycle_calibration.py · `t7` tests/test_window_admission_rule.py.
 
-**Where the line is drawn.** In scope: `sbp`, `pln`, `rul`, `grd`, `win`, `sch`, `ucp`, the bounds in `uc`, and the two baselines a pilot of one of these laws gives. Left to others: how a pilot frame is bound, reduced and refused (`switchback`, `pilot/switchback-method.md`); how a plan becomes a rule (`decisions`, §4); every answer that simulates from a pilot (`sbplan_sim`): `switchback_profile_plan`, and the size and effect searches given a trajectory or conversion pilot.
+**Where the line is drawn.** In scope: `sbp`, `pln`, `rul`, `grd`, `win`, `sch`, `ucp`, the bounds in `uc`, and the two baselines a pilot of one of these laws gives. Left to others: how a pilot frame is bound, reduced and refused (`switchback`, `docs/development/methods/switchback.md`); how a plan becomes a rule (`decisions`, §4); every answer that simulates from a pilot (`sbplan_sim`): `switchback_profile_plan`, and the size and effect searches given a trajectory or conversion pilot.
 
 **Notation.** `n` replicates (units, or blocks of a shared schedule); `δ` the effect in the metric's units; `δ0` the null of the rule; `α` its level; `s = ±1` the favourable direction (§4); `F(x)` the exact rational of a float; `down`, `up` the nearest float not above, not below; `fsum` the correctly rounded sum; `t_q(tail, ν)` the upper-tail Student-t quantile; `T(ν, c)` a noncentral-t variable; `Φ` the normal cdf; `p` the chance of control first, `q = 1 - p`.
 
@@ -363,7 +363,7 @@ Each exact step was replaced by plain float64, one at a time, over the saved cal
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/switchback/planning/`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/switchback/planning/`. File names and line counts below are the proposal's.*
 
 One structure passes from "read the pilot" to "compute":
 
@@ -378,7 +378,7 @@ Spread                    frozen; one per arm against control
 
 `power_at(spread, rule, n, diff) -> Point(power, se, df, admission, reason)` is the only formula; both searches call it.
 
-| Module (`pilot/incr/switchback/planning/`) | Holds | Statements in the proof engine | Lines (estimate) |
+| Module (`increment/switchback/planning/`) | Holds | Statements in the proof engine | Lines (estimate) |
 |---|---|---|---|
 | `spread.py` | the two summaries, from a reduced pilot or history (§1) | 55 | 130 |
 | `closed.py` | paired and coin power, effect, size, admission (§2.1 to §2.4) | 355 | 320 |
@@ -387,15 +387,15 @@ Spread                    frozen; one per arm against control
 
 About 600 lines without the envelope and 980 with it, against today's 6,784. Statement counts are rounded from `notebased.py`; lines are a judgement. With the engineering standard's range (1e-30 to 1e30, targets to 0.9999) the exact variance, the exact admission, the ordinal search for a first float and the 4,096-size walk all go: a root by `brentq` and the bracket of §2.1.4 are enough. The decimals in `unusable.py` and centring stay.
 
-**Reused from `pilot/incr/switchback/`:** `types.Law`, `refuse` · `numeric.exact`, `down`, `up`, `nearest`, `root`, `root_up`, `share` (the level split), `t_quantile`, `split_p`, `accepted_counts`, `split_refusal_bound`, `envelope_level`, `SPLIT_FLOOR` · `row.procedures` (level, side, null) · `panel.panel` and `estimate`'s per-arm levels, control level and window spreads, which are private there and need a public reducer returning `x_i, g_i, c_i` and `(n_u, s_u²)` · `declare`'s laws and envelope. `t_quantile` has no answer for a subnormal tail; the levels 1e-320 and 5e-324 saved here need one, or a ruling that they go.
+**Reused from `increment/switchback/`:** `types.Law`, `refuse` · `numeric.exact`, `down`, `up`, `nearest`, `root`, `root_up`, `share` (the level split), `t_quantile`, `split_p`, `accepted_counts`, `split_refusal_bound`, `envelope_level`, `SPLIT_FLOOR` · `row.procedures` (level, side, null) · `panel.panel` and `estimate`'s per-arm levels, control level and window spreads, which are private there and need a public reducer returning `x_i, g_i, c_i` and `(n_u, s_u²)` · `declare`'s laws and envelope. `t_quantile` has no answer for a subnormal tail; the levels 1e-320 and 5e-324 saved here need one, or a ruling that they go.
 
-A unit may not import another, so this must live inside `incr/switchback/`, as `sbplan_sim` also recommends for itself; otherwise those names move to the core.
+A unit may not import another, so this must live inside `increment/switchback/`, as `sbplan_sim` also recommends for itself; otherwise those names move to the core.
 
 **What `sbplan_sim` should take from here:** the plan-to-rule step (§4) and search direction, the argument checks and their order (§1.6, §7), the `Point`/result type with one reason per missing number, `mde_relative`, and `unusable` for "how often is the schedule thrown away". It should not take the admission sum: it tests its own drawn schedules.
 
-**Surface** (`pilot/API.md`, table of rarer tasks): `base = incr.Baseline.from_data(pilot, incr.mean("orders"), design=schedule)`; `incr.sample_size(base, diff=2.0)`, `incr.power(base, diff=2.0, ...)`, `incr.mde(base, ...)`; `incr.switchback.unusable_chance(law, units=48)`.
+**Surface** (`docs/api.md`, table of rarer tasks): `base = incr.Baseline.from_data(pilot, incr.mean("orders"), design=schedule)`; `incr.sample_size(base, diff=2.0)`, `incr.power(base, diff=2.0, ...)`, `incr.mde(base, ...)`; `incr.switchback.unusable_chance(law, units=48)`.
 
-**Asks of the core** (`pilot/incr/planning.py` plans a log ratio with a normal reference): (1) `Baseline.from_data` and the three solvers dispatch on a design; (2) `diff=` beside `lift=`; (3) a noncentral-t power function (§12.1) and the t quantile by its upper tail; (4) a `Plan` that can hold units, blocks or windows, an admission chance, an arm, and a missing number with its reason; (5) a first-true search over integers; (6) one level split shared by plan and analysis, floored.
+**Asks of the core** (`increment/planning.py` plans a log ratio with a normal reference): (1) `Baseline.from_data` and the three solvers dispatch on a design; (2) `diff=` beside `lift=`; (3) a noncentral-t power function (§12.1) and the t quantile by its upper tail; (4) a `Plan` that can hold units, blocks or windows, an admission chance, an arm, and a missing number with its reason; (5) a first-true search over integers; (6) one level split shared by plan and analysis, floored.
 
 **Open for a ruling:** how a size is spelled for a switchback (`units=`, `blocks=`; `n_control` has no meaning); where a summary typed by hand, or untreated history, enters the API; `cycles=` and `arm=` on `unusable_chance`; whether power means "given a usable schedule" or includes admission (today: includes it on shared schedules only); whether the unit-cycle research functions are kept at all; the levels and targets outside the core's range; whether the coin's two-sided power gains its second tail (changes saved numbers below power 0.1 or so).
 

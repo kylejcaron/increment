@@ -6,12 +6,13 @@ from importlib import import_module
 from itertools import combinations
 from pathlib import Path
 
-import incr
 import pytest
-from incr import _units, cells, errors, sample_ratio, words
-from incr.result import COLUMNS, KEYS
 
-PILOT = Path(__file__).parents[1]
+import increment as incr
+from increment import _units, cells, errors, sample_ratio, words
+from increment.result import COLUMNS, KEYS
+
+DOCS = Path(__file__).parents[1] / "docs"
 TABLES = {
     "columns": words.COLUMNS,
     "reasons": cells.REASONS,
@@ -40,7 +41,7 @@ def test_every_code_of_a_result_or_refusal_has_a_sentence():
 
 def test_every_column_is_known_and_the_page_says_the_same_of_it():
     assert {*KEYS, *COLUMNS} <= words.COLUMNS.keys()
-    page = (PILOT / "API.md").read_text(encoding="utf-8").split("## The words in a result")[1]
+    page = (DOCS / "api.md").read_text(encoding="utf-8").split("## The words in a result")[1]
     rows = [line.strip("| ").split(" | ") for line in page.splitlines() if line.startswith("| ")]
     said = {word: text.replace("`", "") for names, text in rows[1:] for word in names.split(", ")}
     assert "`p_value`" in said
@@ -82,13 +83,13 @@ def test_an_unknown_code_is_refused_with_the_near_ones(code):
 # Codes of a unit that the core has too, and whose core sentence, which is the one given, was
 # checked by eye to be true of the unit's answer. One that is not gets a name of its own.
 SAME = {
-    "incr.heterogeneity.answers": {"no_scale"},
-    "incr.observational.targeting.validate": {
+    "increment.heterogeneity.answers": {"no_scale"},
+    "increment.observational.targeting.validate": {
         "too_few_units",
         "too_few_clusters",
         "not_representable",
     },
-    "incr.overlap": {
+    "increment.overlap": {
         "no_units",
         "no_values",
         "too_few_units",
@@ -97,7 +98,7 @@ SAME = {
         "nonpositive_mean",
         "unreliable_lift",
     },
-    "incr.sitewide": {"no_values", "too_few_units", "zero_variance"},
+    "increment.sitewide": {"no_values", "too_few_units", "zero_variance"},
 }
 
 
@@ -107,7 +108,7 @@ def test_the_reasons_of_a_unit_are_known(module):
     assert reasons
     for code, text in reasons.items():
         assert incr.explain(code)[1:].startswith((core.get(code) or text)[1:])
-    if module == "incr.health":  # it repeats those of the arm sizes, in their words
+    if module == "increment.health":  # it repeats those of the arm sizes, in their words
         core = core | sample_ratio.REASONS
     assert {code for code in reasons.keys() & core.keys() if reasons[code] != core[code]} == (
         SAME.get(module, set())
@@ -124,8 +125,8 @@ def test_a_code_of_two_units_means_one_thing():
 
 @pytest.mark.integration
 def test_only_a_code_the_core_does_not_have_loads_a_unit():
-    code = "import sys, incr; incr.explain('few_clusters'); print(*sys.modules)"
+    code = "import sys, increment as incr; incr.explain('few_clusters'); print(*sys.modules)"
     ran = subprocess.run(
-        [sys.executable, "-c", code], cwd=PILOT, capture_output=True, text=True, check=True
+        [sys.executable, "-c", code], cwd=DOCS.parent, capture_output=True, text=True, check=True
     )
     assert not {*_units.VOCABULARIES} & {*ran.stdout.split()}

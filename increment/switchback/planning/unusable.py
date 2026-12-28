@@ -12,10 +12,10 @@ from itertools import combinations
 
 import numpy as np
 
-from incr.errors import check_count, one_of, refuse
-from incr.switchback.declare import Declared, check_law, named
-from incr.switchback.numeric import accepted_counts
-from incr.switchback.types import Law
+from increment.errors import check_count, one_of, refuse
+from increment.switchback.declare import Declared, check_law, named
+from increment.switchback.numeric import accepted_counts
+from increment.switchback.types import Law
 
 MOST = 2**53  # units, cycles and draws: whole numbers that a float still counts
 CONTROL = "(control)"  # no law a user writes has a treatment of this name

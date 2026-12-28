@@ -15,9 +15,9 @@ from typing import NamedTuple, NoReturn
 
 import numpy as np
 
-from incr.errors import refuse
-from incr.sample_ratio import SampleRatio
-from incr.spec import Spec
+from increment.errors import refuse
+from increment.sample_ratio import SampleRatio
+from increment.spec import Spec
 
 # Units behind each digest that is kept. A digest of one unit gives it away to whoever tries every id
 # and outcome; one of a thousand leaves too many to try, and still says about where a change is.

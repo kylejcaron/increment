@@ -10,20 +10,21 @@ from itertools import zip_longest
 from operator import add
 
 import ibis
-import incr
 import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-from incr import Observational, Randomized, Sequential, Spec, conversion, mean, quantile, ratio
-from incr.cells import SIZE, Needs, Slice
-from incr.columns import missing, open_table
-from incr.errors import IncrError
-from incr.moments import covariance
-from incr.moments import mean as centre
-from incr.reading import read, schema, summary_of
-from incr.summary import Summary
 from scipy import stats
+
+import increment as incr
+from increment import Observational, Randomized, Sequential, Spec, conversion, mean, quantile, ratio
+from increment.cells import SIZE, Needs, Slice
+from increment.columns import missing, open_table
+from increment.errors import IncrementError
+from increment.moments import covariance
+from increment.moments import mean as centre
+from increment.reading import read, schema, summary_of
+from increment.summary import Summary
 
 from .warehouse_support import connect
 
@@ -449,7 +450,7 @@ FAULTS = {
 @pytest.mark.parametrize("fault", FAULTS)
 def test_a_fault_is_refused_and_its_route_works(fault):
     refused, code, field, followed = FAULTS[fault]
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         read(*refused)
     error = caught.value
     assert (error.code, error.field) == (code, field)
@@ -463,7 +464,7 @@ def test_split_clusters_are_counted_and_their_rows_found(library):
     rows += [(shops[at], "tc"[at % 2]) for at in (4, 1, 2, 0)]
     table = pl.DataFrame(rows, schema=["shop", "arm"], orient="row").with_row_index("user")
     data = library(table.with_columns(y=1.0))
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         read(data, spec(mean("y"), unit="user", design=Randomized(cluster="shop")))
     error = caught.value
     assert error.details["clusters"] == 4
@@ -484,7 +485,7 @@ def test_split_clusters_are_counted_and_their_rows_found(library):
 def test_text_that_is_no_number_is_quoted_with_the_line_that_mends_it(library, cells, numbers):
     data = library(USERS.with_columns(paid=pl.Series(cells)))
     given = spec(mean("paid", missing="skip"))
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         read(data, given)
     error = caught.value
     assert (error.code, error.details["value"]) == ("not_numeric", cells[0])
@@ -498,7 +499,7 @@ def test_text_that_is_no_number_is_quoted_with_the_line_that_mends_it(library, c
 @pytest.mark.parametrize("first", ["1 kg", "12,50", "€1.234"])
 def test_text_that_could_be_two_numbers_is_quoted_and_not_mended(first):
     data = USERS.with_columns(paid=pl.Series([first, "2", None, "3", "4", "5"]))
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         read(data, spec(mean("paid", missing="skip")))
     assert (caught.value.code, caught.value.details["value"]) == ("not_numeric", first)
     assert "mend" not in caught.value.details
@@ -513,7 +514,7 @@ def test_cells_that_hold_several_values_are_no_numbers(cells):
     """As read wrongly from JSON; pandas keeps them as objects."""
     frame = pd.DataFrame({"arm": ["a", "b"] * 3, "y": cells, "w": [1.0, 2.0, 3.0, 4.0, 5.0, 7.0]})
     for metric in (mean("y"), mean("w", covariate="y")):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             incr.analyze(frame, arm="arm", control="a", metrics=[metric])
         assert caught.value.code == "not_numeric" and "'y'" in str(caught.value)
         assert "mend" not in caught.value.details
@@ -523,7 +524,7 @@ def test_the_rows_of_a_unit_that_recurs_are_found(library):
     twice = pl.concat([USERS, USERS.head(2)])
     for table, more in ((twice, {}), (twice.with_columns(day=1), {"date": "day"})):
         data = library(table)
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             read(data, spec(Y, unit="user", **more))
         imported, find = caught.value.details["find"].split("; ")
         exec(imported, names := {"data": data})
@@ -533,7 +534,7 @@ def test_the_rows_of_a_unit_that_recurs_are_found(library):
 def test_an_arm_close_to_a_planned_one_may_be_misspelled():
     for label, hinted in (("T ", True), ("holdout", False)):
         table = USERS.with_columns(arm=pl.col("arm").replace("t", label))
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             read(table, spec(Y, design=Randomized(allocation={"c": 1, "t": 1})))
         assert ("fix the spelling, if it is 't'" in caught.value.route) == hinted
 
@@ -557,13 +558,13 @@ def test_a_covariate_without_a_value_costs_the_sums_of_its_metric_alone():
 
 @pytest.mark.parametrize("control", ["c", 73])
 def test_a_wrong_column_of_arms_shows_none_of_what_it_holds(control):
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         read(MANY, spec(Y, arm="user", control=control))
     error = caught.value
     assert (error.value, error.allowed, error.details) == ("user", None, {"labels": 24})
     assert "@" not in str(error)
     ids = MANY.to_pandas().assign(user=[*range(23), "7"])
-    with pytest.raises(IncrError) as caught:  # two of many labels read the same
+    with pytest.raises(IncrementError) as caught:  # two of many labels read the same
         read(ids, spec(Y, arm="user"))
     assert (caught.value.code, caught.value.value) == ("ambiguous_labels", "<str>")
 
@@ -587,7 +588,7 @@ def test_the_first_fault_in_the_order_of_the_table_is_told():
     order += [("unit", order[0][1]), ("control", order[0][1]), ("metrics", spec(mean("spend")))]
     tables = [table, table.drop_nulls("arm"), USERS, USERS]
     for (field, wanted), data in zip(order, tables, strict=True):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             read(data, wanted)
         assert caught.value.field == field
 
@@ -624,7 +625,7 @@ COUNTS = {"metric": ["y", "y"], "arm": ["c", "t"], "n": [5, 5], "successes": [1,
 )
 def test_statistics_that_cannot_be_are_refused(change, metric, code, field):
     held = COUNTS if metric.kind == "conversion" else STATS
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         Summary.from_stats(pl.DataFrame(held | change, strict=False), metrics=[metric])
     assert (caught.value.code, caught.value.field) == (code, field)
     good = (conversion if metric.kind == "conversion" else mean)("y")
@@ -776,7 +777,7 @@ def test_the_work_on_totals_grows_no_faster_than_the_metrics():
 
         def trace(frame, event, _):
             nonlocal ran
-            if not frame.f_globals.get("__name__", "").startswith("incr."):
+            if not frame.f_globals.get("__name__", "").startswith("increment."):
                 return None
             ran += event == "line"
             return trace
@@ -835,7 +836,7 @@ def test_an_arm_you_counted_and_gave_no_row_has_no_value():
     ],
 )
 def test_counts_that_do_not_fit_the_statistics_are_refused(enrolled, code):
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         Summary.from_stats(pl.DataFrame(OWN), metrics=[GOOD], enrolled=enrolled)
     assert (caught.value.code, caught.value.field) == (code, "enrolled")
 
@@ -851,7 +852,7 @@ def test_counts_that_do_not_fit_the_statistics_are_refused(enrolled, code):
 def test_a_refusal_tells_the_row_and_what_is_wrong_but_no_number(held, column, number):
     make = conversion if held is not STATS else mean
     table = pl.DataFrame(held | {column: [held.get(column, [None])[0], number]}, strict=False)
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         Summary.from_stats(table, metrics=[make("y")])
     error = caught.value
     assert (error.value, error.details) == (column, {"metric": "y", "arm": "t"})
@@ -870,7 +871,7 @@ def test_a_refusal_tells_the_row_and_what_is_wrong_but_no_number(held, column, n
 )
 def test_a_summary_refuses_what_it_does_not_hold(wanted, code, field):
     held = summary_of(USERS, spec(Y))
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         read(held, wanted)
     assert (caught.value.code, caught.value.field) == (code, field)
 
@@ -882,7 +883,7 @@ def test_a_summary_knows_its_control_unless_the_analysis_names_another():
     parts = [summary_of(part, spec(Y)) for part in USERS.iter_slices(3)]
     assert read(parts[0] + parts[1], Spec()).control == "c"
     other = summary_of(USERS[3:], spec(Y, control="t"))
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         read(parts[0] + other, Spec())
     assert (caught.value.code, caught.value.field) == ("missing_option", "control")
 
@@ -891,7 +892,7 @@ def test_parts_that_do_not_make_one_whole_are_not_added():
     own_mean = spec(mean("store", covariate="past", covariate_missing="mean"))
     parts = [summary_of(part, own_mean) for part in USERS.iter_slices(3)]
     for one, other in (parts, [parts[0], summary_of(USERS, spec(Y))]):
-        with pytest.raises(IncrError) as caught:
+        with pytest.raises(IncrementError) as caught:
             one + other
         assert caught.value.field == "summary"
 
@@ -1025,7 +1026,7 @@ def test_the_units_that_wait_are_kept_in_the_file(tmp_path):
     replace(gaps, waiting=waiting).save(tmp_path / "saved")
     assert incr.load(tmp_path / "saved").waiting == waiting
     replace(gaps, waiting={Slice("spend", "c"): 2}).save(tmp_path / "saved")
-    with pytest.raises(IncrError):  # only one unit is without a value
+    with pytest.raises(IncrementError):  # only one unit is without a value
         incr.load(tmp_path / "saved")
 
 
@@ -1075,7 +1076,7 @@ def test_a_damaged_summary_is_refused(change, code, tmp_path):
     saved = json.loads(path.read_text())
     change(saved)
     path.write_text(json.dumps(saved))
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.load(path)
     assert caught.value.code == code and caught.value.route
 
@@ -1123,7 +1124,7 @@ def test_a_summary_whose_metric_was_edited_is_refused(made, edited, tmp_path):
     metric = PLAIN | made | edited
     saved["body"]["metrics"] = [{name: one for name, one in metric.items() if one is not None}]
     path.write_text(json.dumps(saved))
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         incr.load(path)
     assert caught.value.code == "unreadable" and caught.value.route
 

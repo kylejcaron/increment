@@ -2,7 +2,7 @@
 
 What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a metric is adjusted for values known before the experiment: one number, several numbers, categories, or a mixture. Written so that it can be implemented without reading that code. The rules were checked by recomputing the saved calls of `pilot/cases/cuped_old.json.xz` from raw inputs with scripts that follow this note only, in `pilot/evidence/cuped/method/`: `scalar.py` (§3.1, §3.2), `mixed.py` (§3.3 to §3.5), `cells.py` (§3.6), `absorb.py` (§3.7), `rows.py` (§4), `evidence.py` and `export.py` (§5.2), driven by `recompute.py` (readings), `direct.py` (estimator calls) and `extras.py` (what the saved calls cannot show). "Ran" means today's package gave the outcome in the saved call named; "read" means the code says so and no call shows it.
 
-`plain` followed by a section means `pilot/features/plain/method.md`. Its rules are used, not repeated: exact sums and centred moments (plain §1.4), the ratio's error (plain §3.2), the unclustered row (plain §4.1), levels and margins (plain §4.3), selection (plain §4.4), row order (plain §4.6), the t quantile (plain §12.1).
+`plain` followed by a section means `docs/development/methods/plain.md`. Its rules are used, not repeated: exact sums and centred moments (plain §1.4), the ratio's error (plain §3.2), the unclustered row (plain §4.1), levels and margins (plain §4.3), selection (plain §4.4), row order (plain §4.6), the t quantile (plain §12.1).
 
 **File keys.** Under `increment/`: `cup` estimation/cuped/scalar.py · `enc` estimation/cuped/encoding.py · `mc` estimation/cuped/multicovariate.py · `ci` estimation/cuped/inference.py · `cc` estimation/cuped/cells.py · `ct` estimation/cuped/types.py · `cev` _cuped_evidence.py · `eng` estimation/engine.py · `var` estimation/variance.py · `arm` estimation/armstats.py · `diag` estimation/diagnostics.py · `res` estimation/results.py · `abs` estimation/absorption.py · `abf` absorption.py · `fm` _frame_moments.py · `fv` _frame_validation.py · `fr` frame.py · `src` sources.py · `cfg` _analysis_config.py · `can` _canonical.py · `sm` semantics/models.py · `pas` readouts/_passes.py. Documents: `gcu` docs/guides/cuped.md · `gcp` docs/guides/cupac.md · `rvr` docs/reference/variance-reduction.md. Tests: §15.
 
@@ -428,9 +428,9 @@ Plain §13 covers every column. This unit fills or empties: `method` (the label)
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/cuped/`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/cuped/`. File names and line counts below are the proposal's.*
 
-One unit, `incr/covariates.py`, for the word `covariate` beyond one number. One number, a ratio included, stays the core's (`compare.py`), because looks and compliers use its slope too.
+One unit, `increment/covariates.py`, for the word `covariate` beyond one number. One number, a ratio included, stays the core's (`compare.py`), because looks and compliers use its slope too.
 
 **The word a user needs.** Today's API page can say everything here except `impute-indicator`. The smallest addition is a fourth value: **`covariate_missing="indicator"`**, "keep the units, and let a gap have an effect of its own". It serves one number (which then has two columns and goes to this unit), a list, and a category (a gap is a level). A policy per covariate is not needed: an indicator that marks nobody adds no column, so `"indicator"` and `"refuse"` give the same answer for a column without gaps. What is lost is refusing gaps in one column while marking them in another. For a list or a category, `"zero"` and `"mean"` fill numbers as they do for one; a category under either is a conflict to refuse. `covariate=["pre_revenue", "plan"]` and `covariate="plan"` need no other word: the data say what is a category (text, Boolean, category columns), so "a number stored as a category" is written by casting the column.
 

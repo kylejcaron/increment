@@ -5,18 +5,19 @@ import datetime as dt
 import math
 from fractions import Fraction
 
-import incr
 import narwhals as nw
 import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
 from dateutil import tz
-from incr import health
-from incr.cells import Arms, Reading, Trigger
-from incr.errors import IncrError
-from incr.sample_ratio import evidence_by_day
 from scipy import optimize, stats
+
+import increment as incr
+from increment import health
+from increment.cells import Arms, Reading, Trigger
+from increment.errors import IncrementError
+from increment.sample_ratio import evidence_by_day
 
 from .warehouse_support import connect
 
@@ -590,7 +591,7 @@ def test_the_days_shown_are_those_the_analysis_checks(kind):
     whole = incr.analyze(data, STAGED)
     if kind == "seconds":
         assert "entry_not_dated" in note_codes(whole)
-        with pytest.raises(IncrError) as refusal:
+        with pytest.raises(IncrementError) as refusal:
             health.by_day(data, STAGED)
         assert refusal.value.code == "invalid_option"
         return
@@ -624,7 +625,7 @@ def test_pandas_times_in_any_zone_are_times(zone):
     one, other = (incr.analyze(data, STAGED.replace(sequential=looks)) for data in (here, there))
     assert (one.rows, one.look) == (other.rows, other.look)
     for data in (here, there):  # which day a moment is on, `date=` leaves to the user
-        with pytest.raises(IncrError) as refusal:
+        with pytest.raises(IncrementError) as refusal:
             incr.analyze(data, STAGED.replace(date="day", trend="daily"))
         assert refusal.value.code == "invalid_option" and "time zone" in str(refusal.value)
     assert there.equals(kept)  # the user's table is not touched
@@ -665,7 +666,7 @@ def test_a_log_of_exposures_is_counted_by_day_where_it_lies():
         ({"design": incr.Randomized(cluster="segment")}, "unsupported"),
         ({"arm": "segment"}, "conflicting_option"),
     ):
-        with pytest.raises(IncrError) as refusal:
+        with pytest.raises(IncrementError) as refusal:
             health.by_day(exposures, **given)
         assert refusal.value.code == code
 
@@ -813,7 +814,7 @@ REFUSED = [
 
 @pytest.mark.parametrize(("call", "code", "field"), REFUSED)
 def test_what_cannot_be_counted_is_refused(call, code, field):
-    with pytest.raises(incr.IncrError) as caught:
+    with pytest.raises(incr.IncrementError) as caught:
         call()
     assert (caught.value.code, caught.value.field) == (code, field)
     assert caught.value.route

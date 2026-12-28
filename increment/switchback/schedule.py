@@ -14,15 +14,15 @@ import narwhals as nw
 import numpy as np
 from narwhals.dependencies import is_ibis_table
 
-from incr.columns import open_table
-from incr.design import label
-from incr.errors import check_choice, check_count, check_text, keep, refuse
-from incr.switchback import declare
-from incr.switchback.declare import Declared, arm_label, check_law, chosen, named
-from incr.switchback.numeric import SPLIT_FLOOR, split_p
-from incr.switchback.panel import check_quotas, coded, labels, need, numbered, on_roster
-from incr.switchback.types import Law, Panel
-from incr.tables import BACKENDS
+from increment.columns import open_table
+from increment.design import label
+from increment.errors import check_choice, check_count, check_text, keep, refuse
+from increment.switchback import declare
+from increment.switchback.declare import Declared, arm_label, check_law, chosen, named
+from increment.switchback.numeric import SPLIT_FLOOR, split_p
+from increment.switchback.panel import check_quotas, coded, labels, need, numbered, on_roster
+from increment.switchback.types import Law, Panel
+from increment.tables import BACKENDS
 
 COLUMNS = ("unit", "cycle", "period", "arm", "step", "time")
 ATTEMPTS = 100
@@ -431,7 +431,7 @@ def check(data: object, *, design: Schedule) -> Realized:
 
     It refuses whatever `incr.analyze` would refuse of the schedule and of where rows lie on it.
     """
-    from incr.switchback.api import panel_of
+    from increment.switchback.api import panel_of
 
     panel = panel_of(data, design, ())
     before, after = panel.outside or (None, None)

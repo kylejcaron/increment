@@ -12,19 +12,20 @@ from functools import cache, partial
 from types import ModuleType, SimpleNamespace
 
 import ibis
-import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import _units, cells, exact_power
-from incr import compare as compare_module
-from incr import pilot as pilot_module
-from incr.cells import Key, Test
-from incr.compare import compare
-from incr.errors import IncrError, InvalidArgument, InvalidData, OutOfRange, Unsupported
-from incr.moments import bernoulli
-from incr.planning import Baseline, Plan
 from scipy import optimize, special, stats
+
+import increment as incr
+from increment import _units, cells, exact_power
+from increment import compare as compare_module
+from increment import pilot as pilot_module
+from increment.cells import Key, Test
+from increment.compare import compare
+from increment.errors import IncrementError, InvalidArgument, InvalidData, OutOfRange, Unsupported
+from increment.moments import bernoulli
+from increment.planning import Baseline, Plan
 
 from .warehouse_support import connect
 
@@ -663,7 +664,7 @@ def test_a_baseline_from_your_own_totals_needs_the_spread_of_control():
     table = pl.DataFrame(table | {"sd": [2.0, None]})
     held = incr.Summary.from_stats(table, metrics=[incr.mean("y")])
     assert Baseline.from_data(held, incr.mean("y"), control="c").average == 4.0
-    with pytest.raises(IncrError) as caught:
+    with pytest.raises(IncrementError) as caught:
         Baseline.from_data(held, incr.mean("y"), control="t")
     assert (caught.value.code, caught.value.field) == ("out_of_range", "data")
 
@@ -1174,13 +1175,13 @@ def test_every_metric_of_every_pilot_is_planned_or_refused_in_words(name, past):
             for given in ({}, {"arm": "arm", "control": "c"}):
                 try:
                     baseline = Baseline.from_data(past, metric, **given)
-                except IncrError as refused:
+                except IncrementError as refused:
                     assert not re.search(r"\bnan\b|a summary holds", str(refused)), metric
                     continue
                 for ask in asks[len(given) and 1 : len(given) or 3]:  # in arms, the power alone
                     try:
                         plan = ask(baseline, incr.Spec(metrics=[metric]))
-                    except IncrError as refused:
+                    except IncrementError as refused:
                         assert not re.search(r"\bnan\b", str(refused)), metric
                     else:
                         told = f"{baseline} {plan} {[note.details for note in plan.notes]}"
@@ -1324,7 +1325,7 @@ def test_a_skewness_that_is_not_known_or_not_used_is_none_or_refused():
         lambda: Baseline.mean(20.0, 20.0, cluster_size=5.0, icc=0.1, skewness=2.0),
         lambda: Baseline.mean(20.0, 20.0, skewness=math.nan),
     ):
-        with pytest.raises(IncrError) as refused:
+        with pytest.raises(IncrementError) as refused:
             typed()
         assert refused.value.field == "skewness"
 

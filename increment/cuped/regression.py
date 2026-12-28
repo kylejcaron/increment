@@ -13,10 +13,10 @@ from fractions import Fraction
 import numpy as np
 from scipy import linalg, special
 
-from incr.compare import Estimate, as_float
-from incr.cuped.columns import Columns, Unfit
-from incr.moments import Moments, exact_mean
-from incr.numerics import ALIKE, LOST
+from increment.compare import Estimate, as_float
+from increment.cuped.columns import Columns, Unfit
+from increment.moments import Moments, exact_mean
+from increment.numerics import ALIKE, LOST
 
 EPS = float(np.finfo(float).eps)
 # Where the interval's coverage was simulated (§3.4): columns for each unit of the smallest arm,

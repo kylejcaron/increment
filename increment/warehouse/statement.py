@@ -15,8 +15,8 @@ import pyarrow as pa
 import sqlglot as sg
 from ibis.common.exceptions import IbisError
 
-from incr.errors import refuse
-from incr.stored import as_utc
+from increment.errors import refuse
+from increment.stored import as_utc
 
 PREFIX = "incr_"  # of every step's name, so that none hides a table the user's own SQL reads
 

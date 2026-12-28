@@ -13,18 +13,18 @@ from typing import Any, ClassVar, NamedTuple
 import narwhals as nw
 import numpy as np
 
-from incr.cells import NEVER_MEMBER, Note
-from incr.cells import REASONS as ROW_REASONS
-from incr.columns import missing, open_table
-from incr.compare import UNRELIABLE
-from incr.design import label
-from incr.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from incr.heterogeneity.pool import pooled_mean, shrink, spread_of
-from incr.numerics import critical
-from incr.result import Result, ResultRow
-from incr.segments import FEW, FEW_CLUSTERS
-from incr.spec import DEFAULTS
-from incr.tables import Piece, Printed, as_frame, as_text
+from increment.cells import NEVER_MEMBER, Note
+from increment.cells import REASONS as ROW_REASONS
+from increment.columns import missing, open_table
+from increment.compare import UNRELIABLE
+from increment.design import label
+from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
+from increment.heterogeneity.pool import pooled_mean, shrink, spread_of
+from increment.numerics import critical
+from increment.result import Result, ResultRow
+from increment.segments import FEW, FEW_CLUSTERS
+from increment.spec import DEFAULTS
+from increment.tables import Piece, Printed, as_frame, as_text
 
 SCALES = ("lift", "diff")
 PRIOR = 0.30  # typical spread between segments, as a share of control's mean, before looking (§4)

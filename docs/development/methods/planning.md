@@ -1,6 +1,6 @@
 # Planning before launch: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when it finds a sample size, a power or a smallest detectable effect by formula, and when it reads a baseline from a pilot; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/planning_old.json.xz` from raw inputs with a script that follows this note only and never imports today's package (`pilot/evidence/planning/method/recompute.py` with `plan.py`, `pilot.py`, `quantiles.py`, `numerics.py`, `model.py`; report `pilot/evidence/planning/reports/method.md`). "Ran" means today's package was run on that case; "read" means it was not. `plain §n` is `pilot/features/plain/method.md`.
+What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when it finds a sample size, a power or a smallest detectable effect by formula, and when it reads a baseline from a pilot; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/planning_old.json.xz` from raw inputs with a script that follows this note only and never imports today's package (`pilot/evidence/planning/method/recompute.py` with `plan.py`, `pilot.py`, `quantiles.py`, `numerics.py`, `model.py`; report `pilot/evidence/planning/reports/method.md`). "Ran" means today's package was run on that case; "read" means it was not. `plain §n` is `docs/development/methods/plain.md`.
 
 **File keys.** Under `increment/`: `core` power/core.py · `nt` power/_noncentral_t.py · `sh` power/_shared.py · `srch` power/_search.py · `cur` power/curve.py · `pb` _planning_baseline.py · `ac` estimation/arm_contract.py · `comp` compatibility.py · `route` estimation/conversion_route.py · `bin` power/_binomial.py · `quant` estimation/quantile.py · `cup` estimation/cuped/scalar.py · `tails` estimation/_tails.py · `trig` _trigger_integrity.py · `pub` query/artifact_publish.py · `lit` _literals.py. Documents: `gpa` docs/guides/power-analysis.md · `rpm` docs/reference/planning-methods.md. Tests: `tcal` tests/power/test_calibration.py · `tclu` tests/power/test_cluster_design_effect.py · `tabk` tests/power/test_absorption_knob.py · `tqpr` tests/power/test_quantile_power_recovery.py · `tcor` tests/power/test_core.py · `tpb` tests/test_analysis_planning_baseline.py.
 
@@ -392,7 +392,7 @@ How a result prints is presentation and was not compared.
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/planning.py`, `incr/closed_form.py` and `incr/pilot.py`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/planning.py`, `increment/closed_form.py` and `increment/pilot.py`. File names and line counts below are the proposal's.*
 
 `planning.py`, one core file, owns three declared values and one loop.
 
@@ -418,22 +418,22 @@ Plan       n_control, n_treatment, n_total, lift, power, alpha, alternative;
 
 About **870 lines** (the proof script's parts, plus docstrings) against 7,446 today, without the quantile (200, to the quantile unit) and the enumeration. Of today's `core`, about 2,260 lines are other units' searches; docstrings, comments and blank lines outside those are 1,500 across the unit; the noncentral t is 752; curves (450) become a loop over `incr.power`.
 
-**From the core** (`pilot/CORE.md`): `Test` (level, side, null); `numerics` (the t quantile, `down`, exact sums); `compare.py`'s covariate slope and its small-counts rule; `reading`'s `Reading`; `errors`.
+**From the core** (`docs/development/core.md`): `Test` (level, side, null); `numerics` (the t quantile, `down`, exact sums); `compare.py`'s covariate slope and its small-counts rule; `reading`'s `Reading`; `errors`.
 
 **What the core lacks for this unit**
 
-1. **`solve(...)` has no signature.** Proposed: `solve(question, baseline, shape, lift, test) -> Plan`, `question` one of `size`, `power`, `effect`. Three units need their own search, because power is not monotone (counts, quantiles) or is certified (sequential); a unit with only its own power hands back `power_at`. **Settled since:** `solve(request)`, in `pilot/CORE.md`.
+1. **`solve(...)` has no signature.** Proposed: `solve(question, baseline, shape, lift, test) -> Plan`, `question` one of `size`, `power`, `effect`. Three units need their own search, because power is not monotone (counts, quantiles) or is certified (sequential); a unit with only its own power hands back `power_at`. **Settled since:** `solve(request)`, in `docs/development/core.md`.
 2. **`plan.py` must say what test a metric would be planned at, without data**: `planned_test(spec, metric) -> Test`. A secondary is planned at `fdr/m`, a level no cell is ever cut at first, so the split `plan.py` makes for `cut` does not give it. Sequential members use `min(alpha·m, fdr)/m`.
-3. **The covariate slope is needed over every arm of the pilot**, weighted by `1/n`; `CORE.md` offers it for two arms.
+3. **The covariate slope is needed over every arm of the pilot**, weighted by `1/n`; `docs/development/core.md` offers it for two arms.
 4. **A clustered baseline needs the spread between units**, and `Moments` of a clustered reading are over cluster totals. `needs` must be able to ask for values, or the reader must also return per arm the unit-level sums of squares and per cluster `Σy` and count; from those §1.3 step 4 follows without rows.
 5. **`Arms` counts enrolled units only.** §1.3 step 5 needs eligible units and contributing clusters beside them, per arm, and `Reading`'s sets of units need `eligible` beside enrolled and kept.
 6. **The small-counts rule must work before data**: `compare.py` applies it to counts; planning needs its probability form (§3.3), which belongs in `exact.py` beside the enumeration, so that `planning.py` asks once and never learns the cell limit.
 
-**Where `CORE.md` and `API.md` do not fit**
+**Where `docs/development/core.md` and `docs/api.md` do not fit**
 
-- `CORE.md` gives `planning.py` "the solvers' search" and no owner for `Baseline` and `Plan`. They belong here; `Baseline` must not sit in `design.py`, since `solve` units extend it.
+- `docs/development/core.md` gives `planning.py` "the solvers' search" and no owner for `Baseline` and `Plan`. They belong here; `Baseline` must not sit in `design.py`, since `solve` units extend it.
 - `Plan.lift` is an absolute lift; today's `mde_relative` is relative to the null. The new value is `A(m)` of §2.3 and the comparison converts. This also removes step 6's puzzle from the user's sight.
-- `API.md` sizes by `n_control`; today derives **control from treatment**, rounding up. Equal shares agree. With unequal shares `n_control=25_000` and today's rule differ by a unit; accept `n_treatment=` too, and size by treatment as today until the comparison ends.
+- `docs/api.md` sizes by `n_control`; today derives **control from treatment**, rounding up. Equal shares agree. With unequal shares `n_control=25_000` and today's rule differ by a unit; accept `n_treatment=` too, and size by treatment as today until the comparison ends.
 - `Baseline.mean(mean, sd, rho=)` has no place for uptake, an eligible share, an absorbed factor or clusters. Proposed keywords: `uptake=`, `eligible=`, `absorbed=`, `cluster=incr.Clusters(size, icc, cv, taking_part)`, or only through `from_data` with a `design`; **needs a ruling**.
 - `from_data(df, metric)` needs `control=` or `design=` to know the control arm; "a table of past users" with no arm is the plain case and has none.
 - Reasons stay the five of §6; `Plan.reason` names one and `lift` is null.

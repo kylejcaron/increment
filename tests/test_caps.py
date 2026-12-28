@@ -4,11 +4,12 @@ values limited by hand, and the result says how many values of each arm were mov
 
 import datetime as dt
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
 from scipy.stats import chi2_contingency
+
+import increment as incr
 
 from .warehouse_support import connect
 

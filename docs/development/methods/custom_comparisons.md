@@ -6,7 +6,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) does with a com
 
 **Notation.** `fn` the user's function; `t`, `c` the values of a treatment arm and of control in one slice; a *slice* is the whole table, or one day of a daily or cumulative reading.
 
-**Where the line is drawn.** Reading a table and missing values: `pilot/features/plain/method.md` ("plain"). Which units count on a day and their values there: `pilot/features/days/method.md` ("days"). What a warehouse collects: the warehouse notes. A learner of one's own belongs to the observational unit.
+**Where the line is drawn.** Reading a table and missing values: `docs/development/methods/plain.md` ("plain"). Which units count on a day and their values there: `docs/development/methods/days.md` ("days"). What a warehouse collects: the warehouse notes. A learner of one's own belongs to the observational unit.
 
 ## 1. What a user can bring today, and the one way kept for each
 
@@ -20,7 +20,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) does with a com
 | `grains`, a subset of total, daily, as-of | leaving out slices | none. A call has one kind of rows, `trend=`; leave the metric out of the calls where it is not wanted |
 | the request beside a built-in metric | a statistic beside the usual row | the metric beside `incr.mean(column)` in one call |
 | comparing two arms of which neither is control | arm against arm | `control="<the other arm>"`; or `takes="units"` |
-| a data source of one's own (`EvidenceProvider`) | other storage | not this unit: a dataframe, an Ibis table or a summary (`pilot/API.md`) |
+| a data source of one's own (`EvidenceProvider`) | other storage | not this unit: a dataframe, an Ibis table or a summary (`docs/api.md`) |
 
 **Where the documents and the code disagree** (code and saved results win):
 

@@ -9,8 +9,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 
-from incr import _units
-from incr.cells import (
+from increment import _units
+from increment.cells import (
     NEVER_MEMBER,
     NEVER_SELECTED,
     REASONS,
@@ -21,11 +21,11 @@ from incr.cells import (
     Test,
     Verdict,
 )
-from incr.errors import refuse
-from incr.metrics import Metric, written
-from incr.numerics import down, p_value
-from incr.sample_ratio import SampleRatio
-from incr.spec import GOOD, Spec
+from increment.errors import refuse
+from increment.metrics import Metric, written
+from increment.numerics import down, p_value
+from increment.sample_ratio import SampleRatio
+from increment.spec import GOOD, Spec
 
 FAMILY = ("family_size", "family_threshold")  # what a row says of the rows it was judged with
 

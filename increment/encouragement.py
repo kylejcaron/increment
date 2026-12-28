@@ -13,8 +13,8 @@ from fractions import Fraction
 from functools import partial
 from typing import NamedTuple
 
-from incr import compare
-from incr.cells import (
+from increment import compare
+from increment.cells import (
     SIZE,
     TAKEN,
     UPTAKE,
@@ -29,13 +29,13 @@ from incr.cells import (
     Test,
     note_on,
 )
-from incr.compare import Estimate
-from incr.design import Encouragement
-from incr.errors import refuse
-from incr.metrics import Metric, written
-from incr.moments import Moments, exact_mean, mean
-from incr.numerics import welch_df
-from incr.spec import Spec
+from increment.compare import Estimate
+from increment.design import Encouragement
+from increment.errors import refuse
+from increment.metrics import Metric, written
+from increment.moments import Moments, exact_mean, mean
+from increment.numerics import welch_df
+from increment.spec import Spec
 
 NEAR = 2.0
 # An effect on takers is noted when the z of uptake passes the least one by less than this: 98 in 100

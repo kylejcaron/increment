@@ -3,10 +3,11 @@
 import datetime
 import math
 
-import incr
 import numpy as np
 import polars as pl
 import pytest
+
+import increment as incr
 
 ARMS = ["c", "b", "c", "a", "b", "c", "a"]
 UNITS = pl.DataFrame(

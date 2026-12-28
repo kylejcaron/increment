@@ -5,13 +5,14 @@ compared, what is said, and what is refused.
 import math
 from itertools import permutations
 
-import incr
 import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
 from scipy import stats
 from scipy.special import expit
+
+import increment as incr
 
 RNG = np.random.default_rng(5)
 N = 900
@@ -407,7 +408,7 @@ def test_metrics_with_other_units_are_told_apart():
 
 
 def test_once_units_are_left_out_the_chances_count_as_known():
-    from incr.observational.models import Logistic
+    from increment.observational.models import Logistic
 
     fitted, given = analyze(), analyze(propensity=Logistic)
     assert fitted.row().diff_se < 0.9 * given.row().diff_se
@@ -453,7 +454,7 @@ def test_each_rule_for_a_missing_covariate():
 
 
 def test_units_that_lack_the_same_covariates_have_a_model_of_their_own():
-    from incr.observational.models import Logistic
+    from increment.observational.models import Logistic
 
     ids = np.arange(N)
     has = {"age": ids % 5 > 0, "past": ids % 3 > 0}
@@ -569,7 +570,7 @@ def test_a_rare_level_counts_as_the_commonest_and_is_not_named():
     assert noted(result, "unseen_levels")[0].details == {"units": 1}
     assert "x-1" not in repr(result)
 
-    from incr.observational.covariates import Encoding, covariates
+    from increment.observational.covariates import Encoding, covariates
 
     held = covariates(["plan"], {"plan": np.array(["b", "a", "b", "c", "new"], dtype=object)})
     shown = Encoding(held.rows(held.x[:, 0] < 3)).design(held.x)
@@ -612,8 +613,8 @@ def test_an_arm_of_one_unit_is_not_compared():
 
 def test_a_fold_that_leaves_an_arm_nobody_to_learn_from_is_not_used():
     """Both clusters of the last arm are put in one fold, as each holds others that it lacks."""
-    from incr.observational.cohort import TooFew
-    from incr.observational.models import deal
+    from increment.observational.cohort import TooFew
+    from increment.observational.models import deal
 
     units = np.array([[27, 22, 10], [24, 0, 18], [25, 0, 0], [0, 22, 0]])
     orders = [np.array(order) for order in permutations(range(4))]
@@ -778,7 +779,7 @@ def test_a_classifier_answers_with_its_chances_and_not_its_classes():
 
 @pytest.mark.parametrize(("code", "field", "given", "route"), REFUSED)
 def test_what_is_refused_names_the_way_out(code, field, given, route):
-    with pytest.raises(incr.IncrError) as refused:
+    with pytest.raises(incr.IncrementError) as refused:
         analyze(**given)
     assert (refused.value.code, refused.value.field) == (code, field)
     assert route in refused.value.route

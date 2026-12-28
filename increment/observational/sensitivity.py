@@ -4,10 +4,10 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from incr.errors import check_number, refuse
-from incr.metrics import written
-from incr.result import Result, ResultRow
-from incr.tables import Piece, Printed, as_frame, as_text
+from increment.errors import check_number, refuse
+from increment.metrics import written
+from increment.result import Result, ResultRow
+from increment.tables import Piece, Printed, as_frame, as_text
 
 WITHOUT_BOUND = (
     "analyze again without the strongest column of adjust=, and see how far its lift moves"

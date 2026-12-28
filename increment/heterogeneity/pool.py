@@ -11,7 +11,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special
 
-from incr.numerics import critical
+from increment.numerics import critical
 
 ENOUGH = 5  # segments below which the point of I2 is mostly noise (§2)
 ALIKE = 1e-8  # share of the plain variance below which the segments are equal to rounding (§3)

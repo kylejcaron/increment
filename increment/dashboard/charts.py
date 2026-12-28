@@ -10,7 +10,7 @@ from datetime import date
 from statistics import quantiles
 from typing import NamedTuple
 
-from incr.dashboard.markup import Html, h
+from increment.dashboard.markup import Html, h
 
 WIDE, TALL = 420, 190  # of a chart over days, in the units of its own drawing
 LEFT, RIGHT, TOP, BOTTOM = 58, 12, 10, 24  # room around the lines

@@ -1,6 +1,6 @@
 # Comparisons by segment: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when an arm comparison is read once per value of a segment column, and how it corrects for reading many segments; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/segments_old.json.xz` from raw inputs with a script that follows this note (`pilot/evidence/segments/method/recompute.py` with `notebased.py` and `units.py`; report `pilot/evidence/segments/reports/method.md`). "Ran" means today's package was run and its result is saved; "read" means the code was read. Shared rules are in `pilot/features/plain/method.md`, cited as "plain §n"; uptake rules in `pilot/features/encouragement/method.md`, cited as "encouragement §n".
+What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when an arm comparison is read once per value of a segment column, and how it corrects for reading many segments; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/segments_old.json.xz` from raw inputs with a script that follows this note (`pilot/evidence/segments/method/recompute.py` with `notebased.py` and `units.py`; report `pilot/evidence/segments/reports/method.md`). "Ran" means today's package was run and its result is saved; "read" means the code was read. Shared rules are in `docs/development/methods/plain.md`, cited as "plain §n"; uptake rules in `docs/development/methods/encouragement.md`, cited as "encouragement §n".
 
 **File keys.** Under `increment/`: `be` breakout/estimates.py · `brk` readouts/_breakout.py · `nbr` _breakout_readouts.py · `fam` estimation/family.py · `mult` estimation/multiplicity.py · `msc` readouts/_multiplicity_scope.py · `plan` plan.py · `mod` semantics/models.py · `fv` _frame_validation.py · `fr` frame.py · `eng` estimation/engine.py · `res` estimation/results.py · `route` estimation/conversion_route.py · `run` readouts/_run.py · `swf` _source_workflows.py · `sqs` sequential_source.py · `nat` query/native_source.py · `bnd` _binding.py · `exk` kernel/experiment.py · `exp` _exploratory.py · `rty` estimation/readout_types.py. Under `docs/`: `dfi` reference/family-inference.md · `dcap` reference/capabilities-by-entry-point.md. Under `tests/`: `thet` breakout/test_heterogeneity.py · `tfam` estimation/test_exploratory_family.py · `tone` estimation/test_fcr_one_sided.py · `tasy` estimation/test_asymptotic_e_value_calibration.py · `tabs` breakout/test_estimates.py.
 
@@ -475,9 +475,9 @@ Summary tables: `experiment_id`, `metric`, the property, `group_id`, `ds` (daily
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `incr/segments.py`, the family in `incr/plan.py`. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/segments.py`, the family in `increment/plan.py`. File names and line counts below are the proposal's.*
 
-`pilot/CORE.md` makes segments a core file, `segments.py`, that hands `reading.py` moments keyed by segment, and puts the family in `plan.py`. This suits the feature: no estimator knows about segments. The words are `pilot/API.md`'s: `by="country"`, `segment_correction`, `segment_fdr`.
+`docs/development/core.md` makes segments a core file, `segments.py`, that hands `reading.py` moments keyed by segment, and puts the family in `plan.py`. This suits the feature: no estimator knows about segments. The words are `docs/api.md`'s: `by="country"`, `segment_correction`, `segment_fdr`.
 
 ```
 segments.py   labels(column) -> one label per unit, and the levels in order
@@ -506,7 +506,7 @@ Anchored on the proof: the gate, the levels and the selection take 130 lines in 
 - **Two counts per arm**: units in the segment, and units with a value (§1.3), to tell `no_treatment_arm` from `missing_metric_observations`. `Reading`'s "enrolled or kept" covers this if it is kept per segment.
 - **One rule for text labels** in `reading.py`, the same for each library, for arms and segments.
 
-**Where `CORE.md` is wrong or silent for this unit.**
+**Where `docs/development/core.md` is wrong or silent for this unit.**
 
 - "The segments form one family of their own, as today" holds for `"bh"` only. Today's Bonferroni forms one per metric, and metrics without a role form a further one (§1.1, §4.4).
 - "`by=` splits the level over neither primaries nor arms, as today" is true of fixed horizons. A registered plan divides a primary's level over both (§2.4). Either is defensible; the page must say which.

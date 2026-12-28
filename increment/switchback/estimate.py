@@ -12,11 +12,11 @@ from typing import NamedTuple
 
 import numpy as np
 
-from incr.errors import refuse
-from incr.numerics import nearest, root
-from incr.switchback.numeric import Exact
-from incr.switchback.schedule import kept, unsupported_positions
-from incr.switchback.types import Control, Panel, PeriodValues, SwitchbackEstimate
+from increment.errors import refuse
+from increment.numerics import nearest, root
+from increment.switchback.numeric import Exact
+from increment.switchback.schedule import kept, unsupported_positions
+from increment.switchback.types import Control, Panel, PeriodValues, SwitchbackEstimate
 
 ZERO = Fraction(0)
 METHODS = {
