@@ -67,10 +67,9 @@ most warehouse tests use, has no wheel for Python 3.15 yet, so work on 3.12 to 3
 make install
 ```
 
-This makes `.venv` and installs the git hooks. The hooks run by
-[prek](https://github.com/j178/prek); if you do not have it, the command says how
-to install the version the project uses. Before a push they run ruff and the quick
-unit tests. `git push --no-verify` skips them; CI checks everything again.
+This makes `.venv` and installs the git hooks, which [prek](https://github.com/j178/prek)
+runs. Before a push they run ruff and the quick unit tests. `git push --no-verify` skips
+them; CI checks everything again.
 
 Commit `uv.lock` when a dependency changes.
 

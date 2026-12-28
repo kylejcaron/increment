@@ -9,7 +9,7 @@ PYTEST = uv run --extra demo pytest -q $(PYTEST_ARGS)
 
 install:
 	uv sync --group dev --extra demo
-	uv run --no-sync python -m scripts.install_dev_hooks --repo "$(CURDIR)"
+	uv run --no-sync prek install -t pre-commit -t pre-push
 
 fmt:
 	uv run ruff format .
