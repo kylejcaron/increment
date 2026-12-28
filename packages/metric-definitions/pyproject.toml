@@ -1,6 +1,6 @@
 [project]
 name = "increment-metrics"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Portable definitions for analytical measures and metrics."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -8,12 +8,15 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 dependencies = ["pydantic>=2.14.2,<3", "pyyaml>=6.0.3,<7"]
 
+[project.optional-dependencies]
+ossie = ["sqlglot>=29,<30.18"]
+
 [build-system]
 requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pytest>=9,<10", "ruff>=0.17.3", "tach>=0.35.3,<0.36", "ty>=0.0.64,<0.0.65", "types-PyYAML"]
+dev = ["pytest>=9,<10", "ruff>=0.17.3", "sqlglot>=29,<30.18", "tach>=0.35.3,<0.36", "ty>=0.0.64,<0.0.65", "types-PyYAML"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/increment_metrics"]

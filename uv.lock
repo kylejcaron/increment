@@ -1339,7 +1339,7 @@ warehouse-backends = [
 
 [[package]]
 name = "increment-metrics"
-version = "0.1.0a1"
+version = "0.1.0a2"
 source = { directory = "packages/metric-definitions" }
 dependencies = [
     { name = "pydantic" },
@@ -1350,12 +1350,15 @@ dependencies = [
 requires-dist = [
     { name = "pydantic", specifier = ">=2.14.2,<3" },
     { name = "pyyaml", specifier = ">=6.0.3,<7" },
+    { name = "sqlglot", marker = "extra == 'ossie'", specifier = ">=29,<30.18" },
 ]
+provides-extras = ["ossie"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest", specifier = ">=9,<10" },
     { name = "ruff", specifier = ">=0.17.3" },
+    { name = "sqlglot", specifier = ">=29,<30.18" },
     { name = "tach", specifier = ">=0.35.3,<0.36" },
     { name = "ty", specifier = ">=0.0.64,<0.0.65" },
     { name = "types-pyyaml" },
