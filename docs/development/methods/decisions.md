@@ -395,19 +395,3 @@ The step-up counts sure non-rejections in `m`, so it is never more liberal than 
 | `decisions.families[]` | `procedure`, `members` (verdicts), `status`, `reason_codes` |
 | `decisions.program` | `status`, `reason_codes` |
 | `family_id`, `identity_hash`, `source_snapshot_id`, `evidence_digest` | digests of the `store` unit; not needed by the method |
-
-## 15. Known-truth checks in 0.1
-
-Read, not run.
-
-| Check | What it knows | Where |
-|---|---|---|
-| BH keeps the false discovery rate: mean at most 0.08 at `q = 0.10` with 10 of 20 nulls | simulated p-values | `tfam:231-248` |
-| e-BH does over repeated looks, two-sided and one-sided; the wrong side is almost never selected | a Gaussian model whose e-value is exact | `tfam:253-313` |
-| The deployed sequential family, stopped at the first discovery, stays below `q` plus a tolerance | 120 simulated experiments, exact upper bound | `tfam:438-482`, `tasy:555-580` |
-| Intervals of selected finished rows miss at most a share `q`; the uncorrected ones miss more | 2,000 simulated families of 8 | `txf:1201-1241` |
-| One-sided reissued bounds do too | simulated secondaries | `tone:10-20` |
-| A guardrail is certified at most at `alpha` when the loss equals its margin | simulated arms | `tpow:321-340` |
-| The step-up against hand-computed selections; e-BH equals BH on `1/e` | arithmetic | `tests/estimation/test_family.py` |
-
-Nothing in 0.1 checks the program verdict against a known truth: no test says how often it passes when a guardrail is harmful, or when several primaries are null.

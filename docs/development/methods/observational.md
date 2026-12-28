@@ -6,7 +6,7 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when units chose their arm (`des
 
 "Plain §x" and "Decisions §x" are sections of `docs/development/methods/plain.md` and `docs/development/methods/decisions.md`.
 
-**Where the line is drawn.** In scope: everything from per-unit rows (arm, outcome, covariates, cluster) to finished rows; the clustered unadjusted comparison, whose clusters may hold both arms; `confounding_sensitivity`. Used, not restated: the unclustered unadjusted row (plain §3, §4.1); the finite-sample conversion row (`conversion-exact`); the plan (decisions §2 to §4); the reading of panels, definitions and artifacts (`days`, `warehouse`), except the rule for covariates (§1.1). Effect targeting shares pieces, named in §14.
+**Where the line is drawn.** In scope: everything from per-unit rows (arm, outcome, covariates, cluster) to finished rows; the clustered unadjusted comparison, whose clusters may hold both arms; `confounding_sensitivity`. Used, not restated: the unclustered unadjusted row (plain §3, §4.1); the finite-sample conversion row (`conversion-exact`); the plan (decisions §2 to §4); the reading of panels, definitions and artifacts (`days`, `warehouse`), except the rule for covariates (§1.1).
 
 **Notation.** Arm 0 is control; treatments `a = 1..J` in the order of their labels. `A_i` arm, `Y_i` outcome, `X_i` covariates, `N` units in the cohort. `S_a` the pair rows `A ∈ {0, a}`. `q_a(x)` the fitted chance of arm `a` against control on `S_a`; `p_a(x)` the marginal chance of arm `a`. `w_a = 1{A=a}/p_a`. `K` clusters. `fsum`, `F`, `rnd`, `Z`, `alpha_eff` as in plain, Notation.
 
@@ -413,24 +413,3 @@ Filled beyond the plain row (plain §13). Every field was compared on every reco
 | `winsor_*` | cap bounds and how many units each moved, per arm |
 
 `ConfoundingSensitivity` adds `threshold_risk_ratio`, `observed_risk_ratio`, `tipping_bias_factor`, `minimum_equal_association`, the same two for the interval, `interval_level`, `direction`, `assumptions` and the parent row's identity.
-
-## 15. Known-truth checks in 0.1
-
-Read, not run.
-
-| Check | What it knows | Where |
-|---|---|---|
-| Hand-computed Hájek point and variances, 1e-12 | six units, fixed propensities, lift 15/13 | `tadj:202-225` |
-| Hand-computed DML slope and error | four units, slope 3 | `tdml:182-200` |
-| Hand-computed clustered score errors, 1e-12 | five units, three clusters | `tacl:392-420` |
-| IPTW and AIPW do not depend on the outcome's origin | a 192-unit design with effect 1/2 and known error | `tadj:271-349` |
-| DML against `doubleml` PLR, AIPW against its IRM, IPTW against `statsmodels` WLS-HC0, same nuisances | 500 units; points 1e-9; errors 1e-9, AIPW 1e-4 | `tora:78-126` |
-| IPTW bias and coverage | lift 0.2, n 2000, 120 draws: coverage at least 0.88, bias under 0.02 | `tadj:1863-1888` |
-| AIPW bias, coverage, error against spread, either model wrong, and DML's other target | lift 0.32, n 1500, 100 draws (coverage 400) | `taip:1071-1150` |
-| DML bias and coverage | lift 0.2, n 800, 200 draws: 0.91 to 0.99 | `tdml:750-768` |
-| Additive scale, all methods, either model wrong | effect 0.3, n 2000, 400 draws: SE/SD 0.90 to 1.10, coverage 0.92 to 0.98 | `tabs:1148-1190` |
-| Clustered intervals cover where unclustered ones do not | effect 0, 80 clusters of 20, 400 draws: 0.92 to 0.99 against under 0.70 | `tcov:116-124` |
-| `allow` with a capable learner recovers; an additive one is caught by the interaction rows | known missing-at-random design, lift 0.308, n 4000, 30 draws | `tadj:3062-3200` |
-| Default learners track the truth | correlation above 0.97, 0.999 | `tlrn:14-28`, `tdml:29-37` |
-| Marginal risk ratios, two and three arms, trimmed, clustered | exact risks by segment | `tsen:119-220` |
-| Clustered unadjusted covariance against an exact oracle | rationals | `tacl:1505-1527` |

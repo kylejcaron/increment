@@ -43,7 +43,7 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when a user gives a prior on the
 16. **A failed segment or day drops its posterior record** (null, no reason); the same failure on a whole-window row says `False` with a reason (`bre:4222-4228`; `directed.segments_with_priors.failing`).
 17. **A prior turns a result into a refusal** when the adjusted control mean is within four standard errors of 0: the whole call stops, where without a prior the row shows its confidence set (§7.2; `directed.adjusted_contrasts.weak_control`).
 18. **A selected one-sided secondary** opens its sampling interval at one end; its posterior keeps both, at `α* = f`, where an unselected one has `α* = 2·alpha` (§4.1; `directed.selected_secondaries.greater`).
-19. **The coverage test of the mixture posterior checks the sampling interval** (`tmp:781-803` reads `require_lift()`), so the package has no such check of an unwrapped posterior (§15) (read).
+19. **The coverage test of the mixture posterior checks the sampling interval** (`tmp:781-803` reads `require_lift()`), so the package has no such check of an unwrapped posterior (read).
 
 ## 1. The data
 
@@ -336,7 +336,7 @@ Step 8's second search was in no saved call. It runs when the standard error is 
 
 ### 12.3 The Student-t in 0.2
 
-**One law.** All three families are finite mixtures of Normals once updated: one component, `K` components, or the nodes of a sum over `v` (§2.6). So one small type answers every query. Checked: with `v` on an even grid of step 1/16 over where the density is within `e^-700` of its peak, weights the density divided by their sum, components `N(x·g, s_r²·g)` and `brentq` for quantiles, every saved relative Student-t number is reproduced to 1e-10 or 1e-6 relative, 0.1's reference integrals (§15) to 5e-15, about 25 to 60 times faster. The sum converges that fast because the density is smooth and falls exponentially on both sides. It fails only where `s_r·√g` underflows (a scale of 1e-260).
+**One law.** All three families are finite mixtures of Normals once updated: one component, `K` components, or the nodes of a sum over `v` (§2.6). So one small type answers every query. Checked: with `v` on an even grid of step 1/16 over where the density is within `e^-700` of its peak, weights the density divided by their sum, components `N(x·g, s_r²·g)` and `brentq` for quantiles, every saved relative Student-t number is reproduced to 1e-10 or 1e-6 relative, 0.1's reference integrals to 5e-15, about 25 to 60 times faster. The sum converges that fast because the density is smooth and falls exponentially on both sides. It fails only where `s_r·√g` underflows (a scale of 1e-260).
 
 A flat law (two far equal modes) should still give no median: give a quantile only when moving `p` by 1e-10 moves it by less than `1e-9 + 1e-6·|value|`.
 
@@ -356,18 +356,3 @@ A flat law (two far equal modes) should still give no median: give a quantile on
 | `posterior_chance_to_beat`, `posterior_risk_if_shipped`, each with `_reason_code`, `_reason_context` = | table only, §4.3 |
 | `posterior_queries`, `posterior_query_{0,1}_{value, operation, parameters, code, context}` = | table only, the same two |
 | a run cell's `posterior` = | §5.3 |
-
-## 15. Known-truth checks in 0.1
-
-| Check | What it knows | Where |
-|---|---|---|
-| Relative Student-t: tails, losses, median, extreme quantiles | independent integrals in `r` and high-precision identities, 4 laws by 6 numbers and about 20 more | `trp:50-206`, `trp:518-556` |
-| The working model is self-consistent: truths drawn from the prior, 2,048 per family | uniform probability transform (DKW bound) and 95% inclusion, Normal, mixture, Student-t with 1 and 4 df | `trp:449-515` |
-| Log mixture: quantiles, tails, losses | quadrature; rescaled densities at extreme scales | `tmp:241-261`, `tmp:306-349` |
-| The `k`-node expansion | variance and density of the Student-t | `tmp:133-150` |
-| A mixture's far tail when a weight nearly underflows | 400-digit inversion | `trc:277-294` |
-| `s_r` equals the gradient of the ratio of raw means | algebra | `tsp:391-417` |
-| Raw outcomes, 13 settings and fixed truths | six discrepancies found and kept as findings (`drb:114-119`) | `crv:1-40` |
-| "Coverage of a mixture posterior" | the sampling interval instead (defect 19) | `tmp:781-817` |
-
-They were read, not run. The first two are worth carrying over: `Law` can be tested against the same integrals.

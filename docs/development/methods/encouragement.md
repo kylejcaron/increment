@@ -2,7 +2,7 @@
 
 What 0.1 (tag `answer-key-2026-12-25`) computes for an experiment that randomises a nudge and not the treatment: the effect of the nudge (`itt`), its effect on uptake (`compliance`), and the effect of the treatment on the units whose uptake the nudge changed (`late`); written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls from raw inputs with a script that follows this note. "Ran" means 0.1 was run on that exact case (the saved call is named); "read" means the code was read and no saved call reaches it. The recompute covers 89 of the 105 saved calls: 3,151 rows and 90,896 values, no mismatch, 89,470 of them equal to the last bit and the rest within 7.1e-14; the 16 left out are registered sequences (unit `sequential`), declarations, pickling and one call of binding refusals.
 
-**File keys.** In 0.1, under `increment/`: `enc` estimation/encouragement.py · `ro` readouts/_encouragement.py · `ev` _evidence_types.py · `des` semantics/design.py · `arm` estimation/armstats.py · `cup` estimation/cuped/scalar.py · `eng` estimation/engine.py · `inf` estimation/inference.py · `res` estimation/results.py · `diag` estimation/diagnostics.py · `be` breakout/estimates.py · `fr` frame.py · `fv` _frame_validation.py · `fm` _frame_moments.py · `brk` readouts/_breakout.py · `aso` readouts/_asof.py · `day` _day_axis.py · `dsc` readouts/_design_scope.py · `com` readouts/_common.py · `pas` readouts/_passes.py · `rt` estimation/readout_types.py · `plan` plan.py · `evl` decide/evaluator.py · `src` sources.py · `nat` query/native_source.py. Documents: `gen` docs/guides/encouragement.md · `drc` docs/reference/causal-methods.md. The plain note is `docs/development/methods/plain.md`, cited as "plain §n". 0.1's checks, cited in §15 only: `trec` tests/estimation/test_encouragement_recovery.py · `tcup` tests/estimation/test_cuped_late_recovery.py · `twel` tests/calibration/test_cluster_late_welch_df.py · `tcal` tests/estimation/test_encouragement_calibration.py · `tenc` tests/estimation/test_encouragement.py.
+**File keys.** In 0.1, under `increment/`: `enc` estimation/encouragement.py · `ro` readouts/_encouragement.py · `ev` _evidence_types.py · `des` semantics/design.py · `arm` estimation/armstats.py · `cup` estimation/cuped/scalar.py · `eng` estimation/engine.py · `inf` estimation/inference.py · `res` estimation/results.py · `diag` estimation/diagnostics.py · `be` breakout/estimates.py · `fr` frame.py · `fv` _frame_validation.py · `fm` _frame_moments.py · `brk` readouts/_breakout.py · `aso` readouts/_asof.py · `day` _day_axis.py · `dsc` readouts/_design_scope.py · `com` readouts/_common.py · `pas` readouts/_passes.py · `rt` estimation/readout_types.py · `plan` plan.py · `evl` decide/evaluator.py · `src` sources.py · `nat` query/native_source.py. Documents: `gen` docs/guides/encouragement.md · `drc` docs/reference/causal-methods.md. The plain note is `docs/development/methods/plain.md`, cited as "plain §n".
 
 **Where the line is drawn.** In scope: the design, the uptake cohort and its saved state, the first stage and its gate, the compliance rows, the LATE rows (unit, clustered, CUPED), what the design changes in levels, families, views and row order, and every refusal named for it. Belonging to other units and stated only as far as these rows need them: ITT itself, which **is** the plain comparison on the assigned arms (plain §3 and §4, called unchanged, `enc:1093-1116`); the finite-sample conversion test (`conversion-exact`); the CUPED slope and adjusted ITT (`cuped`; §2.4 says what LATE takes from it); the per-day outcome windows (`days`); segments; the warehouse SQL; the confidence sequences of a registered plan (`sequential`; §2.6 gives the rules this design adds); the verdict (`decisions`; §4.8).
 
@@ -465,20 +465,3 @@ Plain §11 covers the steps inside ITT. So, for ordinary magnitudes and levels, 
 | `advisories`, `note` | §10 |
 | `ds`, `dimension`, `dimension_value` | the day; the segment |
 | `population` | which units a `skip` metric kept (plain §13); on ITT and LATE rows |
-
-## 15. Known-truth checks in 0.1 (read, not run)
-
-| Test | Truth | Check |
-|---|---|---|
-| `trec:87-91` (fast) | 2,000 units per arm, uptake 0 and 0.5, effect on takers 2.0 | 20 seeded draws from seed 11: mean error of the additive LATE below 0.3, coverage at least 0.80 |
-| `trec:93-108` | the same generator, 4,000 per arm, one-sided and two-sided | 300 draws: mean error below 0.05, coverage of the 95% interval in [0.92, 0.98] |
-| `trec:109-129` | the compliers' ratio 12/10, so 0.20 | 300 draws from seed 303: mean error below 0.05, coverage in [0.92, 0.98] |
-| `tcup:159-164`, `tcup:248-251` (fast) | LATE 0.8 with a helpful covariate; 5.0 with one that predicts uptake only | 25 draws: mean error below 0.15 and a smaller spread with CUPED; a larger spread in the second case |
-| `tcup:167-270` | the same two | 4,000 draws, 4,000 per arm (500 in one test): mean error below 0.01 (0.02), SE within 5% of the spread, coverage at least 0.935; dropping `theta·cov_xd` covers below 0.943 |
-| `twel:345-354` | a clustered generator with a LATE of 2.0 (`twel:71`) | 2,000 draws per cell of cluster counts, variance ratio and size: coverage of the Welch and pooled df against pinned values; nominal for Welch at 5 and 25 clusters |
-| `twel:357-364` (fast) | the same, 6 draws | the Welch interval equals the package's within 1e-9 and covers at least as often as the pooled one |
-| `tcal:163-178` | effect 2.0, uptake 0.6, 40 per arm, through DuckDB | one draw: finite, the right sign |
-| `tcal:181-213` | the same, 150 per arm | 60 draws: mean error below 0.10, spread over SE in [0.75, 1.30], coverage in [0.90, 0.99] |
-| `tenc:337-352` | 2.0; a ratio of 1.2 | one seeded draw each, within 0.35 and 0.06 |
-
-The smallest seeded case with a known answer is `trec:87-91`; its generator (`trec:36-65`) is twenty lines.

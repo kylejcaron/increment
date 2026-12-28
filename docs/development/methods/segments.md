@@ -472,16 +472,3 @@ A row has the plain fields (plain §13) and:
 | `source_cell_count`, `required_cell_count`, `available_cell_count`, `unavailable_cell_count`, `decision_scope_complete`, `roster_*` | §4.5, frames only |
 
 Summary tables: `experiment_id`, `metric`, the property, `group_id`, `ds` (daily), `n`, `ref_y`, `cy1`, `cy2`, for a ratio `ref_den`, `cden1`, `cden2`, `cyden`, and `analysis_population`.
-
-## 15. Known-truth checks in 0.1 (read, not run)
-
-| Test | Truth | Check |
-|---|---|---|
-| `tfam:1200-1241` | 8 log effects, 4 of them zero, standard error 0.05, `q = 0.2` | 2,000 draws, seed 20261004: the mean share of selected intervals that miss is at most `q` plus 4 Monte Carlo errors, above it without the second cut. Fast form: 40 draws, only that second intervals contain first ones |
-| `tone:8-50` | 4 effects, one of 2, 4 or 10 standard errors; one-sided, `q = 0.1` | 100,000 draws per size, seed 73019: the same share is at most `q` plus 4 Monte Carlo errors |
-| `thet:799-887` | two segments, log effects 0.20 and 0.10 on a mean of 10 | through `run_breakout` and the segment contrast: coverage in [0.90, 0.99] over 300 draws of 300 units per arm; fast form 20 draws of 100, [0.6, 1.0] |
-| `thet:889-960` | two segments with different slopes | the CUPED estimate of each segment equals the one from its own arms |
-| `tasy:553-583` | registered family, all null | six looks per draw: the chance of any selection, by an exact binomial bound, at most `q` plus a tolerance |
-| `tabs:1981-2057` | 3 conversion metrics, 2 segments, one metric always converting under treatment | one draw: the selected set and its levels equal e-BH on the recorded evidence |
-
-None checks the false discovery rate or the coverage of segments through `run` itself with several metrics and unequal segments. The smallest seeded case with a known answer is `thet:799-843`; its generator is 45 lines.

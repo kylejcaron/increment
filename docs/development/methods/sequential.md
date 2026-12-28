@@ -410,29 +410,3 @@ Compared for every saved row, with every field of the retained result (`sequenti
 | `failure_code`, `failure_context`, `sampling_reason_code` | §6, unmonitored triggered rows |
 | `effects[]` | the same lift and ends; `geometry = disconnected` and `intervals` for a set in pieces; an exact row lists its one interval |
 | `decisions` | decisions §4 with §4.4 |
-
-## 15. Known-truth checks in 0.1
-
-Tests that hold a number against something other than this code. 0.2 needs their like; paths under `tests/` in 0.1.
-
-| Check | Test |
-|---|---|
-| `Q` sums to 1 over all outcomes and obeys the one-step recurrence, for 3 priors and n to 8; Beta(1,1) gives `1/((n+1) C(n,s))` | `estimation/test_sequential_proof_acceptance.py:104` |
-| `e` for every pair of states to 4 looks equals an independent exact calculation, 3 sides, and rejects alike | `estimation/test_sequential_proof_acceptance.py:123` |
-| all paths of 4 looks enumerated: chance of ever rejecting a true null at most α, at rates 1/2 and 1/1000 | `estimation/test_sequential_proof_acceptance.py:167` |
-| 4,096 paths, shared control, two cells, stopping at the first discovery: mean `e` at most 1, false discovery rate at most `q`; also with one real effect, and with a frozen and a missing cell | `estimation/test_sequential_proof_acceptance.py:210`, `:243`, `:274` |
-| the same through the public functions | `estimation/test_sequential_public_proof_acceptance.py:242`, `:320`, `:502` |
-| the null maximum at an irrational root equals its closed form | `estimation/test_sequential_likelihood.py:475` |
-| Beta(2,2) evidence contains the exact rational Bayes factor | `estimation/test_family.py:251` |
-| a tie at `1/α` keeps an outer bracket | `estimation/test_sequential_inversion.py:324` |
-| `ln` enclosure: exact at 1, reciprocal, narrows with precision | `estimation/test_sequential_proof_acceptance.py:400` |
-| asymptotic set and evidence agree; a one-sided end equals the two-sided end at `2α` | `estimation/test_asymptotic_e_value_calibration.py:19`, `:87`; `estimation/test_asymptotic_mean.py:87` |
-| mean of the one-sided asymptotic `e` at most 1 under the null; stopped family's false discovery rate, simulated | `estimation/test_asymptotic_e_value_calibration.py:118`, `:555` |
-| the quadratic of `D² - K V` equals its definition exactly; an uncorrelated covariate gives the scalar set | `estimation/test_asymptotic_joint.py:824`, `:120` |
-| time-uniform coverage of the three joint laws: 300 draws, 6 looks of 50 a side, upper bound on misses at most `α` plus a stated margin | `estimation/test_asymptotic_joint.py:909` (fast twin `:899`) |
-| growing triggered cohort, 30 daily looks: rejections of a true null below `α`; peeking at the other population inflates the mean of `e` but not the crossing chance | `estimation/test_triggered_sequential_validity.py:96`, `:131` |
-| fixed intervals read at every look do inflate; the mixture does not | `estimation/test_sequential_validity.py:424`, `:428` |
-| states do not depend on order or on how the units were split over looks | `estimation/test_asymptotic_mean.py:427`; `estimation/test_sequential_likelihood.py:351` |
-| `ρ` at run time equals the planner's | `estimation/test_asymptotic_mean_planning_equivalence.py:45` |
-
-Outside the tests: `calibration/sequential.py` (coverage campaign) and `calibration/bernoulli_prior.py` (prior weight).

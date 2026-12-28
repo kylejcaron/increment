@@ -2,7 +2,7 @@
 
 What 0.1 (tag `answer-key-2026-12-25`) computes when it compares two decision policies offline from decisions logged under one fixed policy, written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing every saved call from raw inputs with a script that follows this note only. "Ran" below means 0.1 was run on that exact case; "read" means the code was read and no case reaches it.
 
-**File keys.** In 0.1, under `increment/`: `est` logged_policy/estimator.py · `tr` logged_policy/trace.py · `pol` logged_policy/policy.py · `rf` logged_policy/_refusals.py · `init` logged_policy/__init__.py · `idn` _identity.py · `tails` estimation/_tails.py · `tq` estimation/_student_t.py · `err` errors.py · `comp` compatibility.py · `sim` simulate/bandit_loggers.py. Documents: `guide` docs/guides/logged-policy.md · `refdoc` docs/reference/causal-methods.md · `cap` docs/reference/capabilities-by-entry-point.md. 0.1's tests, cited in §15 only: `tcal` tests/logged_policy/test_calibration.py · `test` tests/logged_policy/test_estimator.py · `tadp` tests/calibration/test_logged_policy_adaptive.py · `tess` tests/calibration/test_logged_policy_ess_floor.py.
+**File keys.** In 0.1, under `increment/`: `est` logged_policy/estimator.py · `tr` logged_policy/trace.py · `pol` logged_policy/policy.py · `rf` logged_policy/_refusals.py · `init` logged_policy/__init__.py · `idn` _identity.py · `tails` estimation/_tails.py · `tq` estimation/_student_t.py · `err` errors.py · `comp` compatibility.py · `sim` simulate/bandit_loggers.py. Documents: `guide` docs/guides/logged-policy.md · `refdoc` docs/reference/causal-methods.md · `cap` docs/reference/capabilities-by-entry-point.md.
 
 **Where the line is drawn.** In scope: the five files of `logged_policy/` (1,576 lines). Described only as far as this feature's results depend on them, because they belong to shared code or another unit: the unit-id text rule (`idn`), the critical value and interval helpers (`tails`, `tq`), the translation of a bad field value into a coded refusal (`err`), and the simulators that make the guide's data (`sim`, the `simulate` unit; §9).
 
@@ -503,16 +503,3 @@ One result object per call (`est:34-79`); no dataframe is returned.
 | `update_batches` | the trace's batches in time order |
 | `estimand`, `estimator`, `reference_kind` | the labels `delta_T`, `trajectory_hajek_ipw`, `t` |
 | `minimum_total_units`, `ess_floor` | `20`, `20.0` |
-
-## 15. Known-truth checks in 0.1 (read, not run)
-
-Recipe rule 12 asks for them. All compare the estimate or its interval with `true_policy_value` (`sim:119-146`), the closed-form value of a context-only policy under the simulator's two-state Markov chain; the simulator is the `simulate` unit's.
-
-| Test | Truth | Check |
-|---|---|---|
-| `tests/logged_policy/test_calibration.py` (`tcal:90-96`, `tcal:98-106`, `tcal:108-114`) | `Delta_T` = 0.03 with independent contexts; 0.0284 at context dependence 0.8, `T = 3` | over 400 seeded traces of 200 units: coverage of the truth by the 95% interval inside a 3-MCSE band, and mean estimate within 3 MCSE of the truth; a small twin (60 units, `T = 2`, 30 traces, seeds from 20,000) |
-| `tests/calibration/test_logged_policy_adaptive.py` (`tadp:212-230`, `tadp:338-357`) | the same recursion; 0.0275255040 at `T = 5` | coverage per cell of horizon and unit count under the fixed logger; every updating logger refused; a current-step-propensity comparator is biased under context dependence while the cumulative product is not |
-| `tests/calibration/test_logged_policy_ess_floor.py` (`tess:151-168`) | the same | coverage by band of the smallest ESS: nominal from the floor up, short below it |
-| `tests/logged_policy/test_estimator.py` (`test:96-143`) | a 40-unit fixture solved in exact rationals | every reported number within `1e-12`; this checks the arithmetic, not the estimand |
-
-The smallest seeded case with a known answer is the twin in `tcal:108-114`.

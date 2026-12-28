@@ -379,21 +379,3 @@ The fields are SB §11, computed from the declaration instead of a frame. What t
 | `coherence` | always `captured` |
 | `source_snapshot_id` | §5.2 |
 | `events_before_start`, `events_after_end` | diagnostic only |
-
-## 15. Known-truth checks in 0.1
-
-Read, not run. "Oracle" means a value known without the package.
-
-| Check | Oracle | Where |
-|---|---|---|
-| An event on a boundary belongs to the later step; events outside are counted; naive times are UTC; steps are elapsed time over a clock change | hand-placed events | `tests/test_frame_switchback_calendar.py:56,71,79,84` (dataframe route; the warehouse is held to it by the next row) |
-| Placement and horizon counts equal the dataframe route's | the other route | `tests/test_switchback_warehouse_declaration.py:5509,5580,5712` |
-| Neighbouring integers above 2^53 | exact arithmetic | `tests/test_switchback_execution_context.py:187` |
-| Discarded steps change nothing; integer precision and overflow; only recorded nulls count as missing in a complete feed | hand-built tables | `tests/test_switchback_warehouse_declaration.py:1476,1642,2899` |
-| Coin per window; derived allocation; no period column | the other route | `tests/test_switchback_warehouse_window.py:278,757,885` |
-| A whole journey; copying the roster of a shared law adds no precision | the other route; the same data twice | `tests/query/test_warehouse_switchback.py:135,215` |
-| The same on a live Postgres | the dataframe route | `integration/warehouse_execution/test_postgres_execution.py:1867,2049` |
-| Recovery of a planted effect over drawn schedules | simulation | `tests/test_frame_switchback_schedule.py:437` |
-| Coverage of each law's interval | simulation | `calibration/switchback_windows.py`, `calibration/switchback_multiple_arms.py`, `calibration/switchback_percent_lift.py`, `calibration/switchback_duration_validation.py` |
-
-None starts from raw events and a known effect: a check that plants an effect in timed events and recovers it through the calendar is missing in 0.1.

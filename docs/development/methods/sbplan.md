@@ -2,7 +2,7 @@
 
 What 0.1 (tag `answer-key-2026-12-25`) computes when it sizes a switchback without simulating it: power, smallest effect and size for paired orders and for a coin per window; the chance that a schedule cannot be analysed; and the certified bounds for the unit-cycle envelope test. Every rule cites `file:line`. The rules were checked by recomputing the saved calls with code that follows this note only. Two parts are not proved that way: the checks a declaration or an edited saved result goes through (§1.1, §1.2, §1.5, the invariants of §5) ran on 0.1's classes and were read from them, not predicted; and the binding and reduction of a pilot frame belongs to `switchback`.
 
-**File keys.** In 0.1, under `increment/`: `sbp` power/switchback.py · `pln` power/switchback_planning.py · `rul` power/_planning_rule.py · `grd` power/_switchback_guards.py · `win` power/switchback_windows.py · `sch` power/switchback_schedule.py · `ucp` power/unit_cycle.py · `uc` _unit_cycle.py · `suc` semantics/unit_cycle.py · `sb` switchback.py · `dec` decision.py · `comp` compatibility.py · `cor` power/core.py · `nct` power/_noncentral_t.py · `st` estimation/_student_t.py. Documents: `pm` docs/reference/planning-methods.md · `si` docs/reference/switchback-inference.md. Tests (§15): `t1` tests/power/test_switchback.py · `t2` tests/power/test_switchback_planning_calibration.py · `t3` tests/power/test_switchback_schedule.py · `t4` tests/power/test_switchback_windows.py · `t5` tests/power/test_unit_cycle_power.py · `t6` tests/simulate/test_unit_cycle_calibration.py · `t7` tests/test_window_admission_rule.py.
+**File keys.** In 0.1, under `increment/`: `sbp` power/switchback.py · `pln` power/switchback_planning.py · `rul` power/_planning_rule.py · `grd` power/_switchback_guards.py · `win` power/switchback_windows.py · `sch` power/switchback_schedule.py · `ucp` power/unit_cycle.py · `uc` _unit_cycle.py · `suc` semantics/unit_cycle.py · `sb` switchback.py · `dec` decision.py · `comp` compatibility.py · `cor` power/core.py · `nct` power/_noncentral_t.py · `st` estimation/_student_t.py. Documents: `pm` docs/reference/planning-methods.md · `si` docs/reference/switchback-inference.md.
 
 **Where the line is drawn.** In scope: `sbp`, `pln`, `rul`, `grd`, `win`, `sch`, `ucp`, the bounds in `uc`, and the two baselines a pilot of one of these laws gives. Left to others: how a pilot frame is bound, reduced and refused (`switchback`, `docs/development/methods/switchback.md`); how a plan becomes a rule (`decisions`, §4); every answer that simulates from a pilot (`sbplan_sim`): `switchback_profile_plan`, and the size and effect searches given a trajectory or conversion pilot.
 
@@ -360,20 +360,3 @@ Each exact step was replaced by plain float64, one at a time, over the saved cal
 **Model power**: `power`, `lower_bound`, `upper_bound`; `attempted`, `admitted`, `rejected`, `possible_rejected`, `failed`, `failed_refused`, `known_runtime_refused`, `availability_uncertified`, `sampling_failed`, `failures` (reason and count, by reason); `cdf_bands`, `cdf_terms_per_bound`, `cdf_error_each`, `cdf_radius`, `mc_method`, `mc_status`, `numerical_status`; the three of the cutoff.
 **Model effect**: `plausible_effect`, `feasible_effect`, `power_at_feasible`, `mc_error_per_effect`, the counts at `diagnostic_effect` (the null), `search_status`. **Model size**: `plausible_n`, `feasible_n`, `checked_n`, `unavailable_n`, `unavailable_reasons`, `mc_error_per_n`, the counts summed over sizes (`*_across_n`), `search_status`.
 **Schedule check**: one probability.
-
-## 15. Known-truth checks in 0.1 (read, not run)
-
-| Check | What it knows independently |
-|---|---|
-| `t1:626` (slow, parameter recovery) | shared power against 200,000 simulated admissions and noncentral-t draws |
-| `t1:1011` | the pilot's covariance predicts the spread of the panel estimate |
-| `t1:150`, `t1:355`, `t1:509` | two-branch oracle; one-degree-of-freedom closed form; admission by enumeration |
-| `t2:276`, `t2:325`, `t2:401` (parameter recovery), `t2:499` | 32 cells of a frozen bounded law: estimator mean, variance and planned variance; smallest root by an independent solver |
-| `t3:60`, `t3:84`, `t3:229`, `t3:242`, `t3:315`, `t3:410` | schedule chances against enumeration, the real loader and 200,000 draws at 8 positions |
-| `t4:158`, `t4:216`, `t4:314`, `t4:332` | coin admission by enumeration; planned variance against the analysis |
-| `t5:231`, `t5:375`, `t5:718` | law moments by full enumeration; the bound against rational Cantelli; error budgets |
-| `t5:1693` (parameter recovery) | declared-law power against a normal tail |
-| `t6:229`, `t6:332`, `t6:532`, `t6:842`, `t6:857` (last two parameter recovery) | coverage and power of the envelope test on a representative grid and a useful-power witness |
-| `t7:27`, `t7:86` | the kept-window rule by enumeration |
-
-A longer campaign (`calibration/unit_cycle.py`) is outside pytest, and the documents say it has never been run (`si:927-933`).

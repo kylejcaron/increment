@@ -389,22 +389,3 @@ Constants of this package, not published: the guard 0.5, `412` and `145` (plain 
 | baseline: the fields of §1.1, `design_effect`, `effective_var` = | §1.5 |
 
 How a result prints is presentation and was not compared.
-
-## 15. Known-truth checks in 0.1 (read, not run)
-
-| Check | What it knows independently |
-|---|---|
-| `tcal:81-190` (slow, parameter recovery) | detection rate of the real pipeline on simulated negative-binomial counts at the planned size, within 0.07 of the power for that generator |
-| `tcal:198-260`, `tcal:320` (parameter recovery) | a guardrail sized at a true lift of 0 passes at the target rate; false passes at the null boundary |
-| `tclu:511-560` (parameter recovery) | equal and unequal clusters simulated: corrected sizes reach nominal power, uncorrected ones do not |
-| `tabk:191-240` (parameter recovery) | the predicted cut in the error against `absorb_one_way` on simulated factors |
-| `tqpr:96-140` (parameter recovery) | planned against measured power of a quantile readout at the median and the 90th percentile |
-| `tcor:4498-4800` | noncentral-t tails against closed forms at 1, 2 and 3 degrees of freedom and against an odd-extension oracle |
-| `tcor:3567-3680` | power and the smallest size against an independently written two-arm formula, and one unit fewer failing |
-| `tcor:4269-4310` | the peak of a decrease against a scan |
-| `tcor:2592-2676` | Cochran's Q for two segments against the Normal contrast; random effects by simulation (parameter recovery) |
-| `tcor:5735-5760` | a quantile's planned error equals the readout's on the pilot at its own size |
-| `tpb:448-500`, `tpb:660-720` | a pilot's CUPED credit equals the analysis's own error reduction; the ratio's correlation is that of its linearised score |
-| `tpb:2108-2230` | every way in gives the unit summary's baseline |
-
-Worth keeping: the four simulations, the closed forms of the t at 1 to 3 degrees of freedom, "one unit fewer fails", and the pilot's credit against the analysis.

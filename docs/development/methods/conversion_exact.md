@@ -48,7 +48,7 @@ All ways give the same row bit for bit, except that sources that sum in SQL diff
 
 ## 2. The test
 
-This is 0.1's test, kept as the record of what the saved numbers come from. `incr` does not use it any more: its own is in §17.
+This is 0.1's test, kept as the record of what the saved numbers come from. `incr` does not use it any more: its own is in §15.
 
 ### 2.1 What it is
 
@@ -167,7 +167,7 @@ At true rates `(p_c, p_t)`, `p_t = min(1, exp(ln p_c + θ))`:
 
 ### 2.11 The smallest effect (`pc:3224-3735`)
 
-**This is 0.1's search; the core has another.** Where the closed form plans the counts, its answer stands, as here. Elsewhere the core starts beside that answer and halves between a lift without the power and one with it, until they are within `1e-10·(1 + |lift|)`; the upper one is the answer. There are no bounds, no budget and no `numerical_resolution`. 0.1's search refused where the pairs left undecided moved the power by about 1e-7 between neighbouring lifts, such as at 12,600 per arm and a rate of 6%, though the power at those sizes is given. Where both answer, all saved lifts agree within 6e-8. The core's lift can be the later of two that lie so close: it is one with the power, beside one without. The rest of this section, and `pairs.most` in §14, describe 0.1.
+**This is 0.1's search; the core has another.** Where the closed form plans the counts, its answer stands, as here. Elsewhere the core starts beside that answer and halves between a lift without the power and one with it, until they are within `1e-10·(1 + |lift|)`; the upper one is the answer. There are no bounds, no budget and no `numerical_resolution`. 0.1's search refused where the pairs left undecided moved the power by about 1e-7 between neighbouring lifts, such as at 12,600 per arm and a rate of 6%, though the power at those sizes is given. Where both answer, all saved lifts agree within 6e-8. The core's lift can be the later of two that lie so close: it is one with the power, beside one without. The rest of this section describes 0.1.
 
 Effects `m` are measured from the null as in planning §2.3, with its nearest and farthest effects. When every effect from the null to the closed form's answer is planned by the closed form, that answer stands.
 
@@ -450,35 +450,7 @@ What the plain row has is in plain §13; here, what an exact row puts there.
 | plan: `n_per_arm`, `mde_relative`, `mde_unavailable_reason` | §2.12, §2.11 |
 
 
-## 15. Known-truth checks in 0.1 (read, not run)
-
-| Check | What it knows independently |
-|---|---|
-| `calibration/binomial_oracle.py` | the binomial pmf, cdf and sf in 60-digit decimal arithmetic, no SciPy |
-| `tbr:104-230` | tails and suprema against exact fractions and decimals, at singular ends too |
-| `tbr:231-460` | the search's bounds bracket an independent supremum; the cap only loosens |
-| `tbr:631-715` | thresholds against exact quotients, to the arm ceiling |
-| `tbr:1206-1235`, `tbr:1239-1314` | ends contain a finer reference search's; an interval excludes the null exactly when its p-value is below the level |
-| `tbr:1316-1590` | the window's omitted mass against exact tails; the Chernoff exponent against decimals |
-| `tbr:1696-1775` | SciPy's error against the oracle, to 1e9 trials |
-| `tbr:1928-2055` | tails, Clopper-Pearson ends and omitted mass at large arms against the oracle |
-| `tbg:343` with `calibration/binomial_grid.py` (slow) | **coverage by summing every pair of counts** over a grid of rates: the one check of the statistical claim itself |
-| `tba:96-126`, `tba:229` | the score interval inverts its test; its size at the margin's edge (approximate, slow) |
-| `tcr:91-130`, `tcr:175-228` with `calibration/conversion_route.py` (parameter recovery) | non-coverage of the count rule's mix of both tests; this is what set 412 and 145 |
-| `tcr:797-875` | non-coverage of the composite p-value at levels below the row's |
-| `tbp:105-180`, `tbp:1145-1245` | planned decisions equal the analysis's at the same counts |
-| `tbp:1246-1370` | power's range contains the exact sum in fractions |
-| `tbp:1548-1696` | the first detectable effect on a lattice whose power is not monotone, against a scan |
-| `tcp:258-272` (parameter recovery) | planned power against simulated analyses |
-| `scripts/measure_binomial_ceiling.py` | the oracle checks at the arm ceiling; latency |
-
-Worth keeping: the oracle, coverage by full summation, containment of a finer reference, "interval excludes the null exactly when p is below the level", and planned decisions against analysed ones.
-
-## 16. Saved values that are rounding noise
-
-One: `cy1` of an exported moment row, 2.2e-16 (`state.moments.chain`): what rounding left of a sum that is zero. Compare it absolutely. The tiny p-values (down to 5.7e-205), `power_upper` (3e-323 to 4.5e-13) and `dense_level` (2.8e-42) are real numbers and reproduce bit for bit. `abs_diff` and `abs_se` of rows summed in SQL carry noise in their last digits, 6.8e-13 relative at most.
-
-## 17. The test `incr` uses instead
+## 15. The test `incr` uses instead
 
 Written after the comparison with 0.1. Code: `exact.py`, planning `exact_power.py`. It replaces §2.1 to §2.12, on both scales, with and without a margin, so also the approximate score interval of §2.8.
 

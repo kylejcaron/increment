@@ -449,36 +449,3 @@ Lift rows (`DailyLiftEstimate`) have the fields of plain §13 with these differe
 Both frames carry the counts of the view's cells, `decision_scope_*`, and the snapshot fields of plain §13.
 
 Moments of a panel source (`moments(metric, grain=)`): `ds`, `experiment_id`, `metric`, `group_id`, `n`, `ref_y`, `cy1`, `cy2`, the denominator's `ref_den`, `cden1`, `cden2`, `cden3`, `cyden`, and `successes`; one row per day and arm with a unit, in no fixed order. `readouts.daily` returns the daily ones for the metrics named (`dly:38-80`).
-
-## 15. Known-truth checks in 0.1 (read, not run)
-
-A truth is a number worked out apart from the code under test.
-
-| Check | Truth | Where |
-|---|---|---|
-| value and 95% interval of two arms on two days | closed form, by hand | `tbd:261` |
-| lifts on two days with different control means; two segments on one day; both together | the same estimator's inputs worked by hand | `tbd:812`, `tbd:917`, `tbd:968` |
-| the running total freezes when a one-day window closes | literal means 10 and 14, with large purchases afterwards | `taa:364` |
-| completed retention starts at the band's close | literal days | `taa:1262` |
-| each segment freezes by itself, values and lifts | literal | `taa:1595`, `taa:1634` |
-| daily values and lifts per arm and day | literal purchase amounts | `tad:286`, `tad:314` |
-| the cohort series: its days, its end, censoring by the fact's own last load, on the local day | literal | `tad:559`, `tad:622`, `tad:719`, `tad:842`, `tad:1270` |
-| units enter on their exposure day; an uptake window counts from exposure | literal moments | `tfp:352`, `tfp:735` |
-| window edges on number, unsigned and fractional days, and next to 2^63 | literal | `tfp:803`, `tfp:837`, `tfp:866`, `tfp:1136` |
-| `observation_end` bounds daily and unwindowed readings | literal | `tfp:1451` |
-| a sparse panel equals the same panel with its zeros written out, in both kernels, any row order | the package on another input | `tfp:1529`, `tfp:1673`, `tfp:1800` |
-| panel moments by day equal the warehouse's | the other route of the package | `tfp:253` |
-| dense days, events before exposure, window length, censoring at the last day | literal counts | `tqb:611`, `tqb:625`, `tqb:637`, `tqb:1344`, `tqb:1399`, `tqb:1533` |
-| `count_distinct` is of daily sums | literal | `tqb:903` |
-| daily looks at a cohort with three-day windows after a trigger keep their error rate | simulation, for the sequential unit | `ttr:45`, `ttr:135` |
-
-**No test simulates a day view**: no coverage, bias or false-positive check of a daily or as-of interval, of retention, or of the as-of note's claim. `dmt:510-518` quotes a simulation of unbounded retention that is not in the repository's tests.
-
-## 16. Saved values that are rounding noise
-
-| Field | Calls | Size |
-|---|---|---|
-| `abs_diff` of equal conversion rates on definitions and artifacts, where a panel gives 0.0 | `doc.day_boundary`, `path.definitions`, `path.moments`, `path.unit_day_artifact`, `warehouse.conversion`, `warehouse.horizon`, `warehouse.retention_bounded`: 22 values | up to 1.9e-17 |
-| `cy1`, `cden1` of moment rows: what rounding left of a sum that is zero in exact arithmetic | 26 calls with moments: 1,765 values | up to 3.2e-14 |
-
-A comparison must allow for these: the first within 4e-16 of the arm means, the second within 1e-12 of `n x |ref|`. The tiny values of `edge.large_offset` and `edge.near_overflow` are not noise: they repeat and agree to 1e-12.
