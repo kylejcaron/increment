@@ -278,7 +278,7 @@ def test_a_trigger_chooses_units_and_moves_no_window(con):
     found = impact(exposures(con, trigger=views), spec, design=shares)
     same(found, impact(units, spec, arm="arm", site_total=site))
     assert "trigger_unaffected" in found.assumes
-    assert found.sample_ratio.counts == dict(fired["arm"].value_counts().iter_rows())
+    assert found.sample_ratio.picked == dict(fired["arm"].value_counts().iter_rows())
     assert found.sample_ratio.finding == "consistent"
     spec = incr.Spec(control="a", metrics=[incr.mean("v")])
     two = exposures(con, "events", trigger=views)

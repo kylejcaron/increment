@@ -6,6 +6,7 @@ against the dense matrices of the weighted regression.
 
 import math
 import re
+from dataclasses import replace
 from itertools import product
 
 import incr
@@ -378,18 +379,27 @@ def test_gaps_of_one_arm_that_are_filled_with_a_number_are_warned_of(rule):
     data = TABLE.with_columns(gap=pl.when((pl.col("arm") != "a") | (pl.col("z") < 0.0)).then("x"))
     metric = incr.mean("y", covariate="gap", covariate_missing=rule)
     summary = incr.summarize(data, metrics=[metric], arm="arm", control="c")
-    clicked = {"design": incr.Encouragement(uptake="won")}  # it takes no 'indicator'
-    for table, given, named in (
-        (data, {}, True),
-        (summary, {"arm": None}, True),
-        (data, clicked, False),
+    marked, plain = (
+        "use covariate_missing='indicator', or leave out covariate=",
+        "leave out covariate=",
+    )
+    again = "summarize the units again without covariate=, or analyze them with "
+    for table, given, way in (
+        (data, {}, marked),
+        (summary, {"arm": None}, again + "covariate_missing='indicator'"),
+        (data, {"design": incr.Encouragement(uptake="won")}, plain),  # it takes no 'indicator'
     ):
         result = analyze(metric, data=table, **given)
         (note,) = [note for note in result.notes if "gap" in note.code or "filled" in note.code]
         assert note.code == "covariate_gaps_differ_by_arm" and note.details["p_value"] < 0.001
         gone = note.details["filled"]["a"]
         assert f"{gone} of 60 in 'a'" in note.message and "0 of 100 in 'c'" in note.message
-        assert ("covariate_missing='indicator'" in note.message) == named
+        assert note.message.endswith(f": {way}")
+    # The units of a cluster go missing together, so they are not tested as if each stood alone.
+    clusters = replace(summary.arms, clusters={"a": 6, "b": 8, "c": 10})
+    result = incr.analyze(replace(summary, arms=clusters), control="c")
+    (note,) = [note for note in result.notes if "gap" in note.code or "filled" in note.code]
+    assert (note.code, note.details["p_value"]) == ("covariate_filled", None)
 
 
 @pytest.mark.parametrize(

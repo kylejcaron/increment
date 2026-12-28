@@ -170,7 +170,7 @@ No random procedure. The delta method and Satterthwaite's degrees of freedom (*B
 - **A plan of looks is refused**: the interval is for one reading. Today refuses it for triggered units only.
 - **A total given that is less than what the enrolled units had** comes with a note, `site_total_too_small`. It is no refusal, because a column below zero outside the experiment can make both true.
 - **Triggered units**: chosen by the data, as for `incr.analyze`: an `Exposures` with `trigger=` is read for its triggered units, and `dataclasses.replace(exposures, trigger=None)` for all. Clusters and an open `end` are served for them too: nothing in §3 differs.
-- **The test of arm sizes** is the core's, which holds at every look (note `srm_health`), for triggered and assigned units alike. It is not Pearson's.
+- **The test of arm sizes** is the core's, which holds at every look (note `srm_health`): of all assigned units, then of those a trigger picked, as `incr.analyze` checks them. It is not Pearson's.
 - **An arm that never triggers** refuses the call, and so does an enrolled arm the allocation leaves out, as `incr.analyze` does.
 - **A trigger after the last day of observation**: `incr.warehouse.load` ends `observed_through` at the experiment's own last day, so triggers after it are not seen there. An `Exposures` with a later `observed_through` counts them, as today.
 - **Without a warehouse**: the same arithmetic on the sums of a table or a `Summary`, or for two arms of a mean on the row of a `Result`, with the site's total as a number.

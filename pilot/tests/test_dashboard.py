@@ -15,6 +15,7 @@ from urllib.parse import unquote
 import incr
 import polars as pl
 import pytest
+from ibis import _
 from incr.dashboard import charts, text
 
 from .warehouse_support import connect
@@ -544,6 +545,14 @@ def test_a_warehouse_gives_the_page_its_table_would():
     back = incr.conversion("back")  # on day 1 or later, which is never complete
     left = read(logged(table()), plan.replace(metrics=[*metrics, back]), trend="completed")
     assert "units whose window is over" in left.said["days"]
+    # A trigger changes who is compared, and not whose arms are shown by day: everyone assigned.
+    log = logged(table())
+    fires = incr.measure.occurred(log.measures["spend"].events, where=_.amount > 10)
+    picked, every = (
+        read(one, plan).said["checks"].partition("Other checks")[0]
+        for one in (replace(log, trigger=fires), log)
+    )
+    assert picked == every
     assert "Effects by day, completed: back" in left.said["about"]
     unnamed = table().with_columns(arm=pl.when(pl.col("id") > 2).then("arm"))
     warned = read(logged(unnamed, conflicting="skip"), plan)

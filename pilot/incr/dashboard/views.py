@@ -9,7 +9,6 @@ import incr
 
 WHOLE, SEGMENTS, DAYS = "Results", "Effects by segment", "Effects by day"
 SHARES = "Arm sizes by day"
-DAY_COUNT = "(units)"  # the column of a day's new units, in a table counted by a warehouse
 GIVEN = "only results were given, and this needs the data"
 
 
@@ -100,7 +99,7 @@ def of_data(data: object, spec: incr.Spec | None, by: Sequence[str], trend: Sequ
         elif len(views.missing) > 1 and views.missing[-1][1:] == views.missing[-2][1:]:
             views.missing.pop()  # refused as the trend before it, such as for want of a date
     views.checks = views.ask("Checks of the data", lambda: incr.health.check(source, plan))
-    views.shares = views.ask(SHARES, lambda: _by_day(data, plan))
+    views.shares = views.ask(SHARES, lambda: incr.health.by_day(data, plan))
     if not columns:
         views.missing.append(Missing(SEGMENTS, "no column was named", "by='<column>'"))
     return views
@@ -186,16 +185,6 @@ def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str
 def _logged(data: object) -> bool:
     """Whether the data is an `incr.Exposures`; asking its class would load the warehouse."""
     return getattr(data, "kind", None) == "exposures"
-
-
-def _by_day(data: object, plan: incr.Spec) -> object:
-    """Each arm's share by day of enrollment; a warehouse counts its own units."""
-    if not _logged(data):
-        return incr.health.by_day(data, plan)
-    units = data.units(incr.Spec())  # no metric, so no events are read
-    counts = units.group_by([data.arm, "exposed_day"]).agg(**{DAY_COUNT: units.count()})
-    named = {"arm": data.arm, "exposed": "exposed_day", "count": DAY_COUNT}
-    return incr.health.by_day(counts.to_pyarrow(), design=plan.design, alpha=plan.alpha, **named)
 
 
 def check_parts(parts: Sequence[str], views: Views) -> None:

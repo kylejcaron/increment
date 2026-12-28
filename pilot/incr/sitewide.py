@@ -24,7 +24,7 @@ from incr.moments import Moments, covariance, exact_mean
 from incr.numerics import interval, leftover, root
 from incr.reading import read, source_of
 from incr.result import Result, ResultRow
-from incr.sample_ratio import SampleRatio, check_arms, notes_on
+from incr.sample_ratio import SampleRatio, check_all, notes_on
 from incr.spec import Given, Spec
 from incr.summary import Summary
 from incr.tables import Piece, Printed, as_frame, as_told
@@ -114,7 +114,7 @@ class Impact(Printed):
     first_day: date | None  # the days counted; None: those of the site's total you gave
     last_day: date | None
     assumes: tuple[str, ...]  # words of ASSUMED
-    sample_ratio: SampleRatio  # of the triggered units, where a trigger chose them
+    sample_ratio: SampleRatio  # as `incr.analyze` checks the same data
     notes: tuple[Note, ...] = ()
     backend: str | None = None
 
@@ -339,14 +339,12 @@ class _Found(NamedTuple):
 
 
 def _of_reading(reading: Reading, metric: Metric, exposed: str | None) -> _Found:
-    enrolled, clustered = reading.arms, reading.arms.clusters is not None
-    if reading.trigger is not None:  # whatever the scheme, as in `incr.health`
-        enrolled = replace(reading.trigger.arms, scheme="independent")
+    clustered, triggered = reading.arms.clusters is not None, reading.trigger is not None
+    enrolled = reading.trigger.arms if triggered else reading.arms  # whose gain it is
     arms = {arm: _arm(reading, metric, arm, clustered=clustered) for arm in reading.arms.units}
     notes = _told(reading.notes, metric) + _left_out(metric, arms, enrolled)
-    triggered = reading.trigger is not None
-    sizes = check_arms(enrolled)
-    notes += notes_on(sizes, enrolled, exposed)
+    sizes = check_all(reading.arms, reading.trigger)
+    notes += notes_on(sizes, reading.arms, exposed)
     return _Found(reading.control, arms, clustered, triggered, sizes, tuple(notes), reading.backend)
 
 

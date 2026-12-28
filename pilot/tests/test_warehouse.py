@@ -1837,14 +1837,13 @@ def test_the_arms_of_triggered_units_are_checked_by_their_own_counts(con):
         alone.details,
     )
     assert sizes.details["units"] == {"a": 450, "b": 50} and sizes.finding == "consistent"
-    site = incr.sitewide.impact(log, **given).sample_ratio
-    assert (site.counts, site.finding, site.then) == ({"a": 450, "b": 50}, "consistent", None)
     # Of all the units it is the same rollout as without a trigger, and is told so.
     whole = incr.health.check(replace(log, trigger=None), **given).rows[0]
     assert whole.finding == "mismatch" and checks[0].details == whole.details
     decided = incr.analyze(log, **given | {"metrics": [incr.mean("n", role="primary")]})
     assert (decided.sample_ratio.finding, decided.sample_ratio.reason) == ("mismatch", None)
     assert "allocation_mismatch" in decided.decision.reasons
+    assert incr.sitewide.impact(log, **given).sample_ratio == decided.sample_ratio
 
 
 @pytest.mark.parametrize(
@@ -1891,6 +1890,9 @@ def test_a_trigger_that_fires_alike_in_the_arms_gets_a_verdict_and_another_block
         assert found.sample_ratio.picked == {"a": 2000, "b": 200 * fires}
         told = {note.code for note in found.notes} & {"trigger_off_plan", "arms_off_plan"}
         assert told == ({"trigger_off_plan"} if reasons else set())
+    site = incr.sitewide.impact(log, spec)
+    assert site.sample_ratio == found.sample_ratio
+    assert told == {note.code for note in site.notes} & {"trigger_off_plan", "arms_off_plan"}
     looks = spec.replace(sequential=incr.Sequential(method="asymptotic", expected_units=4000))
     log = replace(log, measures={"n": measure.total(seen, "n", days=3)})
     look = incr.analyze(log, looks)

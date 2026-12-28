@@ -73,7 +73,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
     if own := _units.find(spec.design.kind, "read"):
         return own(data, spec, needs)
     if isinstance(data, Summary):
-        return _of_summary(data, spec, needs)
+        return read_summary(data, spec, needs)
     if word := source_of(data):
         return _units.require(word, "read")(data, spec, needs)
     control = spec.names()["control"]
@@ -103,7 +103,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         units=units,
         values=values,
         notes=(
-            *_notes(table.metrics, arms, left, table.fills(), sums, arms.units, spec),
+            *_notes(table.metrics, arms, left, table.fills(), sums, arms.units, _way(spec)),
             *(() if by is None else _segments_by_arm(counted, arms)),
             *(() if by is None else _without_value(spec.by, by.labels)),
             *table.day_notes(spec.trend),
@@ -182,8 +182,12 @@ def _check_summed(metrics: Iterable[Metric], spec: Spec, needs: Mapping[str, Nee
 # A summary
 
 
-def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
-    """The reading of the metrics a spec names, or of all of them."""
+def read_summary(
+    summary: Summary, spec: Spec, needs: Mapping[str, Needs], *, units: bool = False
+) -> Reading:
+    """The reading of the metrics a spec names, or of all of them. `units`: the source it was just
+    made from is at hand, and gives a row per unit where that is asked for.
+    """
     _check_summed(spec.metrics or summary.metrics, spec, needs)
     control = spec.control or summary.control
     if control is None:
@@ -244,7 +248,9 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         notes=told_once(
             (
                 *(note for note in summary.notes if _is_shown(note, spec)),
-                *_notes(metrics, arms, left, summary.fills, held, told.units, spec),
+                *_notes(
+                    metrics, arms, left, summary.fills, held, told.units, _way(spec, units=units)
+                ),
                 *moved,
                 *_without_value(spec.by, segments),
             ),
@@ -359,10 +365,10 @@ def _notes(
     fills: Mapping[tuple[str, str, str], int],
     sums: Mapping[Slice, Moments],
     whole: Mapping[str, int],
-    spec: Spec,
+    way: str,
 ) -> tuple[Note, ...]:
     """What the reader should know of missing and limited values; `left` has the units a metric
-    leaves out, of the `whole` number it could have counted.
+    leaves out, of the `whole` number it could have counted, and `way` is `_way`'s.
     """
     notes = []
     limited: dict[str, list[tuple[Slice, Moments]]] = {}
@@ -379,12 +385,33 @@ def _notes(
         for name in metric.covariates:
             filled = {arm: fills.get((metric.name, name, arm), 0) for arm in whole}
             if any(filled.values()) and filled != whole:  # without any value there is no row
-                notes.append(_gaps(metric, name, filled, whole, spec))
+                clustered = arms.clusters is not None
+                notes.append(_gaps(metric, name, filled, whole, way, clustered=clustered))
     return tuple(notes)
 
 
+def _way(spec: Spec, *, units: bool = True) -> str:
+    """What to do about a number in the gaps of one arm. Marking them takes a row per unit, and some
+    options refuse it; without `units` there are only the sums, which hold the covariate.
+    """
+    if spec.design.kind != "randomized" or spec.sequential is not None or spec.trend is not None:
+        return "leave out covariate="
+    if units:
+        return "use covariate_missing='indicator', or leave out covariate="
+    return (
+        "summarize the units again without covariate=, or analyze them with "
+        "covariate_missing='indicator'"
+    )
+
+
 def _gaps(
-    metric: Metric, name: str, filled: Mapping[str, int], whole: Mapping[str, int], spec: Spec
+    metric: Metric,
+    name: str,
+    filled: Mapping[str, int],
+    whole: Mapping[str, int],
+    way: str,
+    *,
+    clustered: bool,
 ) -> Note:
     """What became of a covariate's gaps, with a warning when a number fills more of them in one arm:
     the units of that arm are then taken for others than they were, and the difference for an effect.
@@ -392,16 +419,15 @@ def _gaps(
     code, rule = "covariate_filled", metric.covariate_missing
     message = f"units without a value of {name!r} {FILLED[rule]}"
     there = {arm: n for arm, n in filled.items() if whole[arm]}
-    p = _differing(there, whole)
+    # Units of one cluster go missing together, which this test does not allow for.
+    p = None if clustered else _differing(there, whole)
     if rule != "indicator" and p is not None and p < DIFFERS:
         code = "covariate_gaps_differ_by_arm"
         counts = ", ".join(f"{n:,} of {whole[arm]:,} in {arm!r}" for arm, n in there.items())
-        marked = spec.design.kind == "randomized" and spec.sequential is None
-        way = "use covariate_missing='indicator', or leave" if marked else "leave"
         message = (
             f"values of {name!r} are missing more often in one arm than another ({counts}) and "
         )
-        message += f"{FILLED[rule]}, which can make a large false effect: {way} out covariate="
+        message += f"{FILLED[rule]}, which can make a large false effect: {way}"
     details = {"covariate": name, "filled": dict(filled), "units": dict(whole), "p_value": p}
     return Note(code, message, metric.name, details=details)
 

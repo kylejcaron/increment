@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from functools import cache, partial
 from types import ModuleType, SimpleNamespace
 
+import ibis
 import incr
 import numpy as np
 import polars as pl
@@ -1042,6 +1043,18 @@ def test_a_covariate_that_fits_control_alone_is_judged_by_the_slope_of_every_arm
     assert all(math.isfinite(note.details["most"]) for note in plan.notes)
     if found.skewness is not None:
         assert found.skewness == pytest.approx(stats.skew(x), abs=1e-6)
+
+
+@pytest.mark.integration
+def test_a_gap_in_a_warehouse_is_refused_with_the_rules_that_a_baseline_takes_there():
+    past = pl.DataFrame({"x": [None, *range(1, 100)], "y": [float(i % 7) for i in range(100)]})
+    table = ibis.duckdb.connect().create_table("past", past)
+    with pytest.raises(incr.InvalidData) as raised_:
+        Baseline.from_data(table, incr.mean("y", covariate="x"))
+    ways = re.findall(r"covariate_missing='(\w+)'", raised_.value.route)
+    assert ways == ["indicator", "mean"]
+    for way in ways:
+        Baseline.from_data(table, incr.mean("y", covariate="x", covariate_missing=way))
 
 
 @pytest.mark.parametrize("arms", [{}, {"arm": "arm", "control": "c"}], ids=["alone", "in arms"])

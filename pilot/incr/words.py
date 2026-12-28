@@ -210,7 +210,7 @@ ADVICE = {
     "imprecise_denominator": _WAIT,
     "skewed_denominator": _WAIT,
     "covariate_imbalance": "Check the assignment, and that the covariate was measured before it.",
-    "covariate_gaps_differ_by_arm": "Use covariate_missing='indicator', or leave out covariate=, and "
+    "covariate_gaps_differ_by_arm": "Use covariate_missing='indicator', which needs a row per unit, or leave out covariate=, and "
     "find out why: the treatment may decide who is measured.",
     "near_weak_first_stage": "Decide on the effect of the encouragement itself, the row 'itt'.",
     "covariate_widens": "Leave the covariate out next time, not after seeing this result.",

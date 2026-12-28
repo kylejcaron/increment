@@ -23,7 +23,7 @@ from incr.design import label
 from incr.errors import SHOWN, hidden, refuse
 from incr.metrics import Metric, written
 from incr.reading import read as read_table
-from incr.reading import split_arms, told_once, triggered
+from incr.reading import read_summary, split_arms, told_once, triggered
 from incr.segments import split_by
 from incr.spec import Spec
 from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
@@ -72,7 +72,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     source = _source(data, spec, needs, split_by(None, spec), (spec.trend,) if spec.trend else ())
     if source.fetched:
         return source.reading()
-    return read_table(source.summary(), source.spec, needs)
+    return read_summary(source.summary(), source.spec, needs, units=True)
 
 
 def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) -> Summary:
@@ -374,7 +374,12 @@ class _UnitStatement:
             for name in one.metric.covariates if one.metric and not self.fetched else ():
                 if rows := self.total(f"without{m}_{name}"):
                     category = self.units[f"value_{name}"].type().is_string()
-                    route = gap_routes(one.metric, self.spec, category=category, summed=self.kept)
+                    route = gap_routes(
+                        one.metric,
+                        self.spec,
+                        category=category,
+                        summed=self.kept and not self.piloted,
+                    )
                     made = getattr(self.data, "measures", {}).get(name)
                     if (
                         made is not None
