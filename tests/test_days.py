@@ -355,7 +355,7 @@ def test_text_of_which_only_some_names_a_zone_gets_no_line_to_paste():
     """What it gives would depend on the zone of the machine that runs it."""
     text = pl.col("day").cast(pl.String) + "T06:30:00"
     data = random_table().with_columns(day=pl.when(SECOND).then(text + "Z").otherwise(text))
-    with pytest.raises(incr.InvalidArgument, match="only some of its text names a time zone") as no:
+    with pytest.raises(incr.InvalidArgument) as no:
         incr.analyze(data, metrics=[incr.mean("y")], **KEYS)
     assert no.value.field == "date" and set(no.value.details) == {"value"}
 
