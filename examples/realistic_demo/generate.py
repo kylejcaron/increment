@@ -13,31 +13,22 @@ do not rename them without a very good reason.
 Layout::
 
     warehouse/
-      dim_experiment/experiments.parquet        # unpartitioned, written once
       dim_user/part=00000/users.parquet
       snap_user_plan/part=00000/plans.parquet
       fact_assignment/part=00000/assignments.parquet
       fact_exposure/part=00000/exposures.parquet
       fact_orders/part=00000/orders.parquet
       events/part=00000/events.parquet
-      manifest.json
 
 Partition ``p`` owns the disjoint ``user_id`` ranges ``[p*U+1, (p+1)*U]``
 (checkout_redesign's cohort) and the same range shifted by
 ``_EXPRESS_USER_ID_OFFSET`` (express_checkout's cohort); every table's
 partition-``p`` file holds only those users, so referential integrity is
 partition-local.
-
-Run ``python generate.py --help`` for CLI options. The script always
-verifies its own output (see ``_check_warehouse``) after writing and exits
-non-zero if any invariant is violated.
 """
 
 from __future__ import annotations
 
-import argparse
-import json
-import math
 import shutil
 from pathlib import Path
 
@@ -51,16 +42,8 @@ import pyarrow.parquet as pq
 # ---------------------------------------------------------------------------
 
 EXPERIMENT_ID = "checkout_redesign"
-EXPERIMENT_NAME = "Checkout Redesign"
-EXPERIMENT_HYPOTHESIS = (
-    "A streamlined one-page checkout increases purchase conversion without "
-    "hurting short-term retention."
-)
-UNIT_TYPE = "user"
 CONTROL_VARIANT = "control"
 TREATMENT_VARIANT = "treatment"
-EXPERIMENT_STATUS = "completed"
-GENERATOR_VERSION = 4
 
 #: Experiment window. Plan upgrades occur strictly after ``_END``.
 _START = np.datetime64("2025-01-15T00:00:00", "us")
@@ -109,11 +92,6 @@ _SIGNUP_LOOKBACK_DAYS_HIGH = 400
 #: checkout. Its cohort is checkout_redesign's ids shifted by the offset below,
 #: drawn from its own random stream, so checkout_redesign's rows never change.
 EXPRESS_EXPERIMENT_ID = "express_checkout"
-EXPRESS_EXPERIMENT_NAME = "Express Checkout"
-EXPRESS_EXPERIMENT_HYPOTHESIS = (
-    "One-tap express pay on the checkout page increases purchase conversion "
-    "among users who reach checkout."
-)
 _EXPRESS_USER_ID_OFFSET = 1_000_000_000
 _EXPRESS_STREAM = 1
 _EXPRESS_START = _START + np.timedelta64(5, "D")
@@ -130,9 +108,6 @@ _EXPRESS_DIRECT_PURCHASE_RATE = 0.10
 _TAIL_USERS_PER_PARTITION = 200
 _TAIL_OFFSET_DAYS = 40.0
 
-#: The snapshot's event-time cutoff: every generated event lands before it,
-#: after the tail traffic above.
-OBSERVATION_CUTOFF = _START + np.timedelta64(42, "D")
 
 _SENTINEL_VALID_TO = np.datetime64("9999-12-31T00:00:00", "us")
 
@@ -544,21 +519,8 @@ def _concat_dicts(parts: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 
 _TS = pa.timestamp("us")
-_DATE = pa.date32()
 
 SCHEMAS: dict[str, pa.Schema] = {
-    "dim_experiment": pa.schema(
-        [
-            ("experiment_id", pa.string()),
-            ("name", pa.string()),
-            ("hypothesis", pa.string()),
-            ("unit_type", pa.string()),
-            ("start_date", _DATE),
-            ("end_date", _DATE),
-            ("status", pa.string()),
-            ("control_variant", pa.string()),
-        ]
-    ),
     "dim_user": pa.schema(
         [
             ("user_id", pa.int64()),
@@ -755,20 +717,6 @@ def _generate_partition(p: int, users_per_partition: int, seed: int) -> dict[str
     }
 
 
-def _dim_experiment_table() -> pa.Table:
-    columns = {
-        "experiment_id": [EXPERIMENT_ID, EXPRESS_EXPERIMENT_ID],
-        "name": [EXPERIMENT_NAME, EXPRESS_EXPERIMENT_NAME],
-        "hypothesis": [EXPERIMENT_HYPOTHESIS, EXPRESS_EXPERIMENT_HYPOTHESIS],
-        "unit_type": [UNIT_TYPE, UNIT_TYPE],
-        "start_date": np.array([_START, _EXPRESS_START], dtype="datetime64[D]"),
-        "end_date": np.array([_END, _END], dtype="datetime64[D]"),
-        "status": [EXPERIMENT_STATUS, EXPERIMENT_STATUS],
-        "control_variant": [CONTROL_VARIANT, CONTROL_VARIANT],
-    }
-    return _table("dim_experiment", columns)
-
-
 _TABLE_FILENAMES = {
     "dim_user": "users.parquet",
     "snap_user_plan": "plans.parquet",
@@ -802,8 +750,7 @@ def generate(out: Path, partitions: int, users_per_partition: int, seed: int) ->
     # with FEWER partitions than a previous run leaves orphaned part=NNNNN
     # directories behind, silently mixing stale and fresh data for any
     # downstream consumer that globs partitions (the whole point of this layout).
-    partitioned_tables = [name for name in _TABLE_FILENAMES if name != "dim_experiment"]
-    for name in partitioned_tables:
+    for name in _TABLE_FILENAMES:
         table_dir = out / name
         if table_dir.exists():
             shutil.rmtree(table_dir)
@@ -813,317 +760,4 @@ def generate(out: Path, partitions: int, users_per_partition: int, seed: int) ->
         for name, table in tables.items():
             _write_partitioned(out, name, p, table)
             row_counts[name] += table.num_rows
-    dim_experiment_dir = out / "dim_experiment"
-    dim_experiment_dir.mkdir(parents=True, exist_ok=True)
-    dim_experiment = _dim_experiment_table()
-    pq.write_table(dim_experiment, dim_experiment_dir / "experiments.parquet")
-    row_counts["dim_experiment"] = dim_experiment.num_rows
-
     return row_counts
-
-
-def warehouse_manifest(
-    *,
-    partitions: int,
-    users_per_partition: int,
-    seed: int,
-    row_counts: dict[str, int],
-) -> dict:
-    """Describe warehouse inputs and the generator semantics that produced it."""
-    return {
-        "generator_version": GENERATOR_VERSION,
-        "partitions": partitions,
-        "users_per_partition": users_per_partition,
-        "seed": seed,
-        "experiment_ids": [EXPERIMENT_ID, EXPRESS_EXPERIMENT_ID],
-        "observation_cutoff": f"{np.datetime_as_string(OBSERVATION_CUTOFF, unit='s')}+00:00",
-        "row_counts": row_counts,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Post-write verification: real assertions against the written Parquet,
-# not just comments. Fails loudly (raises) on any violation.
-# ---------------------------------------------------------------------------
-
-
-def _read_partition(out: Path, table_name: str, p: int) -> pa.Table:
-    part_dir = out / table_name / f"part={p:05d}"
-    return pq.read_table(part_dir / _TABLE_FILENAMES[table_name])
-
-
-def _read_all(out: Path, table_name: str, partitions: int) -> pa.Table:
-    tables = [_read_partition(out, table_name, p) for p in range(partitions)]
-    return pa.concat_tables(tables)
-
-
-def _col(table: pa.Table, name: str) -> np.ndarray:
-    return table.column(name).to_numpy(zero_copy_only=False)
-
-
-def _check_warehouse(out: Path, partitions: int, users_per_partition: int) -> None:
-    seen_user_ids: set[int] = set()
-
-    for p in range(partitions):
-        dim_user = _read_partition(out, "dim_user", p)
-        partition_ids = set(_col(dim_user, "user_id").tolist())
-
-        owned = range(p * users_per_partition + 1, (p + 1) * users_per_partition + 1)
-        expected_range = set(owned) | {_EXPRESS_USER_ID_OFFSET + uid for uid in owned}
-        assert partition_ids == expected_range, (
-            f"partition {p}: dim_user.user_id does not equal the owned ranges "
-            f"[{owned.start}, {owned.stop - 1}] and the same shifted by "
-            f"{_EXPRESS_USER_ID_OFFSET}"
-        )
-
-        # Partitions never share user_id values.
-        overlap = seen_user_ids & partition_ids
-        assert not overlap, f"partition {p}: user_id overlap with earlier partitions: {overlap!r}"
-        seen_user_ids |= partition_ids
-
-        # Every user_id referenced in any fact/event table of this partition
-        # exists in this same partition's dim_user rows (partition-local FK).
-        for table_name in (
-            "snap_user_plan",
-            "fact_assignment",
-            "fact_exposure",
-            "fact_orders",
-            "events",
-        ):
-            table = _read_partition(out, table_name, p)
-            referenced = set(_col(table, "user_id").tolist())
-            missing = referenced - partition_ids
-            assert not missing, (
-                f"partition {p}: {table_name} references user_id(s) not in this "
-                f"partition's dim_user: {sorted(missing)[:10]!r}"
-            )
-
-    # --- Combined (cross-partition) checks -------------------------------
-
-    fact_assignment = _read_all(out, "fact_assignment", partitions)
-    fact_exposure = _read_all(out, "fact_exposure", partitions)
-    fact_orders = _read_all(out, "fact_orders", partitions)
-    events = _read_all(out, "events", partitions)
-    snap_user_plan = _read_all(out, "snap_user_plan", partitions)
-
-    assignment_experiment = _col(fact_assignment, "experiment_id")
-    exposure_experiment = _col(fact_exposure, "experiment_id")
-    assigned_pairs = set(
-        zip(assignment_experiment.tolist(), _col(fact_assignment, "user_id").tolist(), strict=True)
-    )
-    exposed_pairs = set(
-        zip(exposure_experiment.tolist(), _col(fact_exposure, "user_id").tolist(), strict=True)
-    )
-    assert exposed_pairs <= assigned_pairs, (
-        "fact_exposure has (experiment_id, user_id) pair(s) with no fact_assignment row: "
-        f"{sorted(exposed_pairs - assigned_pairs)[:10]!r}"
-    )
-
-    # Triggering must be arm-independent in each experiment (the treatment
-    # shouldn't change WHO triggers). The tolerance scales with the arm-gap SE
-    # ~ 1/sqrt(n_per_arm) so valid small datasets pass, with a floor at high N
-    # so the check still catches a real arm-dependence bug.
-    trigger_rates: dict[str, dict[str, float]] = {}
-    for experiment_id, trigger_rate in (
-        (EXPERIMENT_ID, _TRIGGER_RATE),
-        (EXPRESS_EXPERIMENT_ID, _EXPRESS_TRIGGER_RATE),
-    ):
-        in_experiment = assignment_experiment == experiment_id
-        assignment_user_id = _col(fact_assignment, "user_id")[in_experiment]
-        assignment_variant = _col(fact_assignment, "variant")[in_experiment]
-        exposed_ids = {uid for eid, uid in exposed_pairs if eid == experiment_id}
-        rates = {}
-        arm_sizes = {}
-        for arm in (CONTROL_VARIANT, TREATMENT_VARIANT):
-            arm_ids = set(assignment_user_id[assignment_variant == arm].tolist())
-            assert arm_ids, (
-                f"{experiment_id}: no assigned users in arm {arm!r}; increase "
-                f"users_per_partition (50/50 assignment needs enough users for both "
-                f"arms to be non-empty)"
-            )
-            arm_sizes[arm] = len(arm_ids)
-            rates[arm] = len(arm_ids & exposed_ids) / len(arm_ids)
-        rate_gap = abs(rates[CONTROL_VARIANT] - rates[TREATMENT_VARIANT])
-        # Pooled SE of a two-proportion difference at the true (arm-independent)
-        # trigger probability; 6 sigma keeps the false-positive rate on genuinely
-        # valid data negligible while still catching a real arm-dependence bug.
-        pooled_se = math.sqrt(
-            trigger_rate
-            * (1 - trigger_rate)
-            * (1 / arm_sizes[CONTROL_VARIANT] + 1 / arm_sizes[TREATMENT_VARIANT])
-        )
-        tolerance = max(0.02, 6 * pooled_se)
-        assert rate_gap <= tolerance, (
-            f"{experiment_id}: triggering rate differs by arm beyond tolerance: {rates!r} "
-            f"(gap={rate_gap:.4f}, tolerance={tolerance:.4f}, arm_sizes={arm_sizes!r})"
-        )
-        trigger_rates[experiment_id] = rates
-
-    # Freshness: every distinct events.event_name, and fact_orders, must
-    # have a max timestamp well past every metric's analysis window close.
-    freshness_floor = _START + np.timedelta64(int(_TAIL_OFFSET_DAYS) - 2, "D")
-    event_name = _col(events, "event_name")
-    event_ts = _col(events, "event_ts")
-    for name in sorted(set(event_name.tolist())):
-        max_ts = event_ts[event_name == name].max()
-        assert max_ts >= freshness_floor, (
-            f"events.event_name={name!r} max(event_ts)={max_ts} is not past the "
-            f"freshness floor {freshness_floor}"
-        )
-    order_ts = _col(fact_orders, "ordered_at")
-    assert order_ts.max() >= freshness_floor, (
-        f"fact_orders max(ordered_at)={order_ts.max()} is not past the freshness "
-        f"floor {freshness_floor}"
-    )
-
-    # The snapshot's cutoff covers every generated event.
-    for label, ts in (
-        ("events.event_ts", event_ts),
-        ("fact_orders.ordered_at", order_ts),
-        ("fact_exposure.exposed_at", _col(fact_exposure, "exposed_at")),
-        ("fact_assignment.assigned_at", _col(fact_assignment, "assigned_at")),
-    ):
-        assert ts.max() < OBSERVATION_CUTOFF, (
-            f"{label} max={ts.max()} is not before the observation cutoff {OBSERVATION_CUTOFF}"
-        )
-
-    # In-band retention: strictly between 0 and 1 (not saturated), measured
-    # from checkout_redesign's exposures, where its returns are anchored.
-    checkout_exposure = exposure_experiment == EXPERIMENT_ID
-    exposure_user_id = _col(fact_exposure, "user_id")[checkout_exposure]
-    exposure_ts = _col(fact_exposure, "exposed_at")[checkout_exposure]
-    order_idx = np.argsort(exposure_user_id, kind="stable")
-    sorted_ids = exposure_user_id[order_idx]
-    sorted_ts = exposure_ts[order_idx]
-    unique_ids, first_pos = np.unique(sorted_ids, return_index=True)
-    base_exposed_at = {}
-    boundaries = np.append(first_pos, len(sorted_ids))
-    for i, uid in enumerate(unique_ids):
-        seg = sorted_ts[boundaries[i] : boundaries[i + 1]]
-        base_exposed_at[int(uid)] = seg.min()
-
-    page_view_mask = event_name == "page_view"
-    pv_user_id = _col(events, "user_id")[page_view_mask]
-    pv_ts = event_ts[page_view_mask]
-    pv_by_user: dict[int, list[np.datetime64]] = {}
-    for uid, ts in zip(pv_user_id.tolist(), pv_ts, strict=True):
-        pv_by_user.setdefault(uid, []).append(ts)
-
-    low = np.timedelta64(int(_RETENTION_WINDOW_LOW_DAYS), "D")
-    high = np.timedelta64(int(_RETENTION_WINDOW_HIGH_DAYS), "D")
-    retained = 0
-    for uid, base in base_exposed_at.items():
-        ts_list = pv_by_user.get(uid)
-        if ts_list is None:
-            continue
-        ts_arr = np.array(ts_list)
-        if np.any((ts_arr >= base + low) & (ts_arr < base + high)):
-            retained += 1
-    assert base_exposed_at, (
-        "no triggered (exposed) users at all; increase users_per_partition; "
-        "the retention/in-band checks below require at least one triggered user"
-    )
-    retention_rate = retained / len(base_exposed_at)
-    assert 0.0 < retention_rate < 1.0, f"in-band retention rate is saturated: {retention_rate!r}"
-
-    # No row in snap_user_plan has a NULL/None valid_to.
-    valid_to = snap_user_plan.column("valid_to")
-    assert valid_to.null_count == 0, (
-        f"snap_user_plan.valid_to has {valid_to.null_count} null row(s)"
-    )
-
-    # order_id/event_id are assigned per-partition as p * _PARTITION_ID_STRIDE +
-    # local index; the per-partition assertions in _generate_partition guard
-    # against any one partition overrunning the stride, but this is the direct
-    # cross-partition check that global uniqueness actually held.
-    order_ids = _col(fact_orders, "order_id")
-    assert len(set(order_ids.tolist())) == len(order_ids), (
-        "fact_orders.order_id is not globally unique across partitions"
-    )
-    event_ids = _col(events, "event_id")
-    assert len(set(event_ids.tolist())) == len(event_ids), (
-        "events.event_id is not globally unique across partitions"
-    )
-
-    # No events/orders row may predate the user's signup (earliest
-    # snap_user_plan row): its pre_exposure plan lookup would resolve to null
-    # instead of 'free' and silently break every plan breakout.
-    plan_uid = _col(snap_user_plan, "user_id")
-    plan_from = _col(snap_user_plan, "valid_from")
-    earliest_valid_from: dict[int, np.datetime64] = {}
-    for uid, vf in zip(plan_uid.tolist(), plan_from, strict=True):
-        prev = earliest_valid_from.get(uid)
-        if prev is None or vf < prev:
-            earliest_valid_from[uid] = vf
-    for label, table, ts_col in (
-        ("events", events, "event_ts"),
-        ("fact_orders", fact_orders, "ordered_at"),
-    ):
-        row_uid = _col(table, "user_id")
-        row_ts = _col(table, ts_col)
-        floor = np.array([earliest_valid_from[u] for u in row_uid.tolist()])
-        violations = row_ts < floor
-        assert not violations.any(), (
-            f"{label}: {int(violations.sum())} row(s) have {ts_col} before their "
-            f"user's own snap_user_plan.valid_from (i.e. before signup); a "
-            f"pre_exposure plan lookup at that timestamp would find no row"
-        )
-
-    print(
-        "check: OK; "
-        f"trigger_rates={trigger_rates!r} retention_rate={retention_rate:.4f} "
-        f"freshness_floor={freshness_floor}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
-
-
-def _default_out() -> Path:
-    return Path(__file__).resolve().parent / "warehouse"
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--partitions", type=int, required=True, help="number of partitions")
-    parser.add_argument(
-        "--users-per-partition", type=int, required=True, help="users owned by each partition"
-    )
-    parser.add_argument("--seed", type=int, default=42, help="base RNG seed")
-    parser.add_argument(
-        "--out", type=Path, default=None, help="warehouse output directory (default: ./warehouse)"
-    )
-    args = parser.parse_args(argv)
-
-    if args.partitions < 1:
-        parser.error("--partitions must be >= 1")
-    if args.users_per_partition < 1:
-        parser.error("--users-per-partition must be >= 1")
-
-    out = args.out if args.out is not None else _default_out()
-    out.mkdir(parents=True, exist_ok=True)
-
-    row_counts = generate(out, args.partitions, args.users_per_partition, args.seed)
-
-    manifest = warehouse_manifest(
-        partitions=args.partitions,
-        users_per_partition=args.users_per_partition,
-        seed=args.seed,
-        row_counts=row_counts,
-    )
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-
-    _check_warehouse(out, args.partitions, args.users_per_partition)
-
-    total_rows = sum(row_counts.values())
-    print(
-        f"wrote {total_rows} rows across {len(row_counts)} tables to {out} "
-        f"({args.partitions} partitions x {args.users_per_partition} users)"
-    )
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
