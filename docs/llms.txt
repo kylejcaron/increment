@@ -1,42 +1,54 @@
 # Increment
 
-> Increment is an open-source Python library for A/B test analysis. It helps teams measure the impact of product changes using dataframes or SQL warehouses, with reusable metric definitions, effect estimates, uncertainty intervals, and shareable reports.
+> Increment is an open-source Python library for A/B test analysis. It tells you what changed, how sure you can be, and whether what you set out to show has been shown, from a dataframe or from the tables in a SQL warehouse.
 
-Analyze randomized experiments from dataframes or SQL warehouses, or
-observational treatments from dataframes or warehouse definitions. Increment supports CUPED, power
-analysis, MDE, sequential and always-valid inference, SRM diagnostics, IPTW,
-DML, AIPW, encouragement designs, and heterogeneous treatment effects.
+Install: `pip install increment`. Import: `import increment as incr`. One call analyzes a table: `incr.analyze(df, arm="variant", control="control", unit="user_id", metrics=[incr.mean("revenue"), incr.conversion("purchased")])`.
 
-Optional local SDKs make deterministic assignment decisions. Increment does
-not host feature flags, ingest events, or maintain a separate event store.
+These pages are about 0.2, which has other calls than 0.1. Code with `increment.from_frame`, `increment.run`, `MetricSpec` or `AnalysisPlan` is for 0.1 and does not run.
 
-## Documentation
+Increment does not host feature flags, collect events or keep an event store.
 
-- [README](https://raw.githubusercontent.com/kylejcaron/increment/main/README.md): Project overview and installation.
-- [Quickstart](https://getincrement.io/docs/guides/quickstart/): Analyze A/B tests from Python dataframes.
-- [Assign units](https://getincrement.io/docs/guides/assign-experiments/): Enroll units, choose arms, and use layers and holdouts from Python or JavaScript.
-- [Bandit weights](https://getincrement.io/docs/guides/bandit-weights/): Turn each arm's results so far into arm weights, with a goal and a bar.
-- [Reading results](https://getincrement.io/docs/guides/reading-results/): Interpret effects, uncertainty, missing evidence and the experiment decision.
-- [Result fields](https://getincrement.io/docs/reference/result-fields/): Exact result fields, confidence sets, unavailable reasons and export behavior.
-- [Method selection](https://getincrement.io/docs/guides/choose-a-method/): Choose a design and estimator from the treatment process and analysis goal.
-- [Data model](https://getincrement.io/docs/guides/data-model/): Declare warehouse sources, exposures, metrics, and experiments.
-- [Warehouse definitions](https://getincrement.io/docs/reference/warehouse-definitions/): YAML fields, normalized joins, clustering and backend behavior.
-- [Experiment specifications](https://getincrement.io/docs/guides/experiment-specifications/): Declare views, run an analysis and save or reopen its results.
-- [Saved data and replay](https://getincrement.io/docs/reference/artifacts-and-replay/): Artifact publication, recovery, reader identity and replay contracts.
-- [Saved formats](https://getincrement.io/docs/reference/saved-formats/): Readable versions, refusal codes and migration routes.
-- [Observational causal inference](https://getincrement.io/docs/guides/observational/): Use IPTW, DML, and AIPW with explicit causal assumptions.
-- [CUPED](https://getincrement.io/docs/guides/cuped/): Reduce variance with pre-treatment data.
-- [Variance reduction](https://getincrement.io/docs/reference/variance-reduction/): CUPED formulas, source contracts, missingness and sequential restrictions.
-- [Priors and Bayesian decisions](https://getincrement.io/docs/guides/priors-and-decisions/): Declare relative-lift beliefs and interpret posterior probabilities separately from sampling inference.
-- [Bayesian results](https://getincrement.io/docs/reference/bayesian-results/): Prior scales, historical predictions, approximation, availability and saved posterior state.
-- [Sequential registration](https://getincrement.io/docs/reference/sequential-contracts/): Sampling assumptions, capture, continuation and checkpoint formats.
-- [Family inference](https://getincrement.io/docs/reference/family-inference/): Multiplicity membership, error allocation, selection and stored-run contracts.
-- [Causal methods](https://getincrement.io/docs/reference/causal-methods/): Observational adjustment, encouragement and logged-policy assumptions and calculations.
-- [Switchback inference](https://getincrement.io/docs/reference/switchback-inference/): Assignment laws, independent replicate grain, carryover and qualified inference.
-- [Sitewide calculation](https://getincrement.io/docs/reference/sitewide-calculation/): Observed-window rollout calculations, completeness, population and artifact examples.
-- [Dashboard output](https://getincrement.io/docs/reference/dashboard-output/): Static versus live reports, capture identity, confidence-set display and export contracts.
-- [Validation evidence](https://getincrement.io/docs/reference/validation-evidence/): Method assumptions, frozen comparisons, calibration scope and reproducible evidence records.
-- [Release history](https://getincrement.io/docs/reference/release-history/): Archived development changes; current compatibility and migration guidance remains in the API reference.
-- [Power analysis](https://getincrement.io/docs/guides/power-analysis/): Calculate sample size, power, and MDE.
-- [Planning methods](https://getincrement.io/docs/reference/planning-methods/): Solver inputs, numerical qualifications, missing answers and planning approximations.
-- [API reference](https://getincrement.io/docs/api/): Public Python API.
+## Start here
+
+- [README](https://raw.githubusercontent.com/kylejcaron/increment/main/README.md): what it is, and two examples with their output.
+- [Quickstart](https://getincrement.io/docs/guides/quickstart/): from a table to a decision.
+- [API](https://getincrement.io/docs/api/): every question with its call, every option, what combines, and the words in a result.
+- [Moving from 0.1](https://getincrement.io/docs/moving/): every old name with its new one.
+
+## Guides
+
+- [Planning](https://getincrement.io/docs/guides/planning/): sample size, power and the smallest effect you can find.
+- [From a warehouse](https://getincrement.io/docs/guides/warehouse/): exposures, events and measures, YAML definitions, and what is fetched.
+- [Data checks](https://getincrement.io/docs/guides/health/): arm sizes (sample ratio mismatch), users in two arms.
+- [Covariates](https://getincrement.io/docs/guides/covariates/): CUPED with one or several columns, categories and gaps.
+- [Segments](https://getincrement.io/docs/guides/segments/): results by segment, whether they differ, where to roll out.
+- [Days](https://getincrement.io/docs/guides/days/): windows, retention, and results by day.
+- [Looks](https://getincrement.io/docs/guides/looks/): sequential tests, to stop early without false alarms.
+- [Caps](https://getincrement.io/docs/guides/caps/): a few huge values.
+- [Percentiles](https://getincrement.io/docs/guides/percentiles/): compare a quantile, such as slow requests.
+- [Small samples](https://getincrement.io/docs/guides/small-samples/): how far to trust the numbers, exact tests of conversions, clusters.
+- [Priors](https://getincrement.io/docs/guides/priors/): the chance that treatment is better.
+- [A statistic of your own](https://getincrement.io/docs/guides/custom/): bring a function.
+- [Summaries](https://getincrement.io/docs/guides/summaries/): totals instead of users.
+- [Keep and share results](https://getincrement.io/docs/guides/store/): files, a store of runs, one HTML page.
+- [Switchbacks](https://getincrement.io/docs/guides/switchbacks/): stores or cities that take turns.
+- [Encouragement](https://getincrement.io/docs/guides/encouragement/): you can offer, not make them use it.
+- [Not randomized](https://getincrement.io/docs/guides/not-randomized/): weighting and adjustment (IPTW, AIPW, DML) where people chose for themselves.
+- [Overlap](https://getincrement.io/docs/guides/overlap/): two experiments on the same users.
+- [Logged policies](https://getincrement.io/docs/guides/logged-policies/): would another policy have earned more?
+- [Targeting](https://getincrement.io/docs/guides/targeting/): whom to treat, checked on users the rule never saw.
+- [Sitewide](https://getincrement.io/docs/guides/sitewide/): what a lift is worth for the whole site.
+- [Assignment](https://getincrement.io/docs/guides/assignment/): which user gets which version, layers, holdouts, a bandit's weights.
+- [Assignment in JavaScript](https://getincrement.io/docs/guides/assign-experiments/): the same choice in Node, at the edge or in a browser.
+
+## Trust
+
+- [Limitations](https://getincrement.io/docs/limitations/): what each method assumes and cannot do, with measured shortfalls.
+- [How the results were checked](https://getincrement.io/docs/validation/): real data, exact sums, simulations, and what nobody has checked.
+- [Differences from 0.1](https://getincrement.io/docs/differences/): which numbers change, and why.
+- [Release history](https://getincrement.io/docs/reference/release-history/): what each release changed.
+
+## Optional
+
+- [Example notebooks](https://github.com/kylejcaron/increment/blob/main/examples/README.md): thirteen marimo notebooks on made-up data.
+- [Assignment protocol](https://getincrement.io/docs/reference/assignment-protocol-v1/): the bytes that are hashed, for another implementation.

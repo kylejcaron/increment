@@ -1,4 +1,4 @@
-"""The pages a user reads, `api.md` and `guides/`: what they print, name and promise is so."""
+"""The pages a user reads, the README and `docs/`: what they print, name and promise is so."""
 
 import ast
 import contextlib
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import get_type_hints
 
 import pytest
+import yaml
 
 import increment as incr
 from increment import _units, errors
@@ -20,11 +21,21 @@ from increment.spec import KEYWORDS, Given
 DOCS = Path(__file__).parents[1] / "docs"
 API = DOCS / "api.md"
 MOVING = DOCS / "moving.md"
-PAGES = [API, *sorted((DOCS / "guides").glob("*.md")), MOVING]
+README = DOCS.parent / "README.md"
+QUICKSTART = DOCS / "guides/quickstart.md"
+ALONE = [README, QUICKSTART, API]  # their examples run as they stand, and need nothing before
+PAGES = [README, API, *sorted((DOCS / "guides").glob("*.md")), MOVING]
+READ = [*PAGES, *(DOCS / f"{name}.md" for name in ("index", "limitations", "validation"))]
+READ += [DOCS / "differences.md", DOCS / "reference/release-history.md"]
+READ += sorted((DOCS / "examples").glob("*.md"))
+SITE = "https://getincrement.io/docs/"  # the website has the pages of `docs/` under this address
 FENCED = re.compile(r"^```(\w+)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 CODE = re.compile(r"`([^`\n]+)`")
 
 every_page = pytest.mark.parametrize("page", PAGES, ids=lambda page: page.stem)
+every_text = pytest.mark.parametrize(
+    "page", READ, ids=lambda page: page.parent.name + "/" + page.stem
+)
 
 
 def examples(page: Path) -> list[tuple[str, str]]:
@@ -57,10 +68,10 @@ def printed(code: str, names: dict[str, object]) -> str:
 
 @every_page
 def test_examples_print_what_the_page_shows(page, tmp_path, monkeypatch):
-    """In order, in one session; a guide starts with the tables of `api.md`. `...` is left out."""
+    """In order, in one session; most guides start with the tables of `api.md`. `...` is left out."""
     monkeypatch.chdir(tmp_path)
     names: dict[str, object] = {}
-    if page != API:
+    if page not in ALONE:
         printed(examples(API)[0][0], names)
     checker, wrong = doctest.OutputChecker(), []
     for code, shown in examples(page):
@@ -77,7 +88,7 @@ def test_a_type_checker_accepts_the_examples_and_finds_mistakes(tmp_path):
     refusal = re.compile(rf"^({'|'.join(n for n in incr.__all__ if n in vars(errors))}): ")
     for page in PAGES:
         code = [code for code, shown in examples(page) if not refusal.match(shown)]
-        written = "\n".join(code if page == API else [tables, *code])
+        written = "\n".join(code if page in ALONE else [tables, *code])
         (tmp_path / f"page_{page.stem.replace('-', '_')}.py").write_text(written)
     (tmp_path / "accepted.py").write_text("\n".join([tables, *ACCEPTED]))
     (tmp_path / "mistakes.py").write_text("\n".join([tables, *MISTAKES]))
@@ -151,21 +162,47 @@ def test_every_moved_name_has_a_route():
     rows = [line.split("|")[1:-1] for line in MOVING.read_text(encoding="utf-8").splitlines()]
     moved = [[cell.strip() for cell in row] for row in rows if len(row) == 2 and row[0].strip()]
     assert moved
-    for today, new in moved:
-        if today != "Today":
-            assert new, today
+    for old, new in moved:
+        if old != "0.1":
+            assert new, old
 
 
-@every_page
+def anchors(page: Path) -> set[str]:
+    """The headings of a page, as GitHub and the website write them in an address."""
+    titles = re.findall(
+        r"^#+ (.*)$", FENCED.sub("", page.read_text(encoding="utf-8")), re.MULTILINE
+    )
+    return {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in titles}
+
+
+@every_text
 def test_links_lead_somewhere(page):
-    text = page.read_text(encoding="utf-8")
-    titles = re.findall(r"^#+ (.*)$", FENCED.sub("", text), re.MULTILINE)
-    anchors = {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in titles}
-    for target in re.findall(r"\]\(([^)]+)\)", text):
-        if target.startswith("#"):
-            assert target[1:] in anchors
-        elif "://" not in target:
-            assert (page.parent / target).is_file(), target
+    for target in re.findall(r"\]\(([^)\s]+)\)", page.read_text(encoding="utf-8")):
+        name, _, anchor = target.partition("#")
+        if name.startswith(SITE):
+            name = name.removeprefix(SITE).strip("/") or "index"
+            found = DOCS / f"{name}.md"
+        elif "://" in name or name.endswith(".html"):  # `nox -s docs` writes the notebooks
+            continue
+        else:
+            found = page.parent / name if name else page
+        assert found.is_file(), target
+        assert not anchor or anchor in anchors(found), target
+
+
+def test_llms_txt_names_pages_that_exist():
+    text = (DOCS / "llms.txt").read_text(encoding="utf-8")
+    named = [name.strip("/") for name in re.findall(re.escape(SITE) + r"([^)]*)\)", text)]
+    assert named
+    assert [name for name in named if not (DOCS / f"{name}.md").is_file()] == []
+
+
+def test_every_example_has_a_page_in_the_navigation():
+    """The website and `nox -s docs` take the notebooks from there."""
+    sections = yaml.safe_load((DOCS.parent / "mkdocs.yml").read_text(encoding="utf-8"))["nav"]
+    listed = next(section["Examples"] for section in sections if "Examples" in section)
+    pages = {Path(path).stem for entry in listed for path in entry.values()}
+    assert pages == {book.stem for book in (DOCS.parent / "examples").glob("[!_]*.py")}
 
 
 def public() -> dict[str, object]:

@@ -1,11 +1,15 @@
-site_name: increment
+site_name: Increment
 site_description: Open-source Python library for A/B test analysis, from dataframes or SQL warehouses.
 repo_url: https://github.com/kylejcaron/increment
 repo_name: kylejcaron/increment
+
+# For contributors, to be read on GitHub. A page of the site must not link there.
 exclude_docs: |
-  superpowers/
-  proposals/
-  templates/
+  development/
+
+# Leads on to `api.md`. In the navigation it would make the website's script ask for a style sheet.
+not_in_nav: |
+  guides/compatibility.md
 
 theme:
   name: material
@@ -27,108 +31,103 @@ theme:
 
 plugins:
   - search
-  - mkdocstrings:
-      custom_templates: docs/templates
-      handlers:
-        python:
-          options:
-            docstring_style: numpy
-            docstring_options:
-              warn_unknown_params: false
-            extensions:
-              - griffe_pydantic
-            show_source: false
-            show_root_heading: true
-            members_order: source
-            separate_signature: true
-            signature_crossrefs: true
 
 markdown_extensions:
   - admonition
+  - md_in_html
   - pymdownx.details
-  - pymdownx.tabbed:
-      alternate_style: true
   - pymdownx.superfences
-  - pymdownx.arithmatex:
-      generic: true
   - toc:
       permalink: true
 
-extra_css:
-  - stylesheets/compatibility.css
-
-extra_javascript:
-  - javascripts/compatibility.js
-  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
 validation:
+  nav:
+    omitted_files: warn
   links:
     anchors: warn
 
+# The website builds its pages from this navigation (its `scripts/sync_docs.py`): it needs one
+# "Guides" and one "Examples" section, and no section inside another.
 nav:
   - Home: index.md
   - Guides:
       - Quickstart: guides/quickstart.md
-      - Assign Units to Experiments: guides/assign-experiments.md
-      - Steer Traffic with a Bandit: guides/bandit-weights.md
-      - Reading Results: guides/reading-results.md
-      - Which Method Should I Use?: guides/choose-a-method.md
-      - Refusal Navigation: guides/refusals.md
-      - Warehouse Analysis: guides/data-model.md
-      - Experiment Specifications: guides/experiment-specifications.md
-      - Metric Types: guides/metric-types.md
-      - CUPED: guides/cuped.md
-      - CUPAC: guides/cupac.md
-      - Switchback Contrasts: guides/switchback.md
-      - Overlapping Experiments: guides/overlapping-experiments.md
-      - Observational Comparisons: guides/observational.md
-      - Encouragement Designs: guides/encouragement.md
-      - Power Analysis: guides/power-analysis.md
-      - Sitewide Impact: guides/sitewide-impact.md
-      - Logged-Policy Evaluation: guides/logged-policy.md
-      - A/B Testing Dashboard: guides/dashboard.md
-      - Registered Sequential Inference: guides/sequential-inference.md
-      - Priors and Bayesian Decisions: guides/priors-and-decisions.md
-      - Multiplicity: guides/multiplicity.md
-      - Quantile Metrics: guides/quantile-metrics.md
-      - Custom Comparisons: guides/custom-comparisons.md
-      - Heterogeneity and Rollout: guides/heterogeneity-and-rollout.md
-      - SRM Diagnostics: guides/srm-diagnostics.md
-  - Trust:
-      - Statistical Limitations: limitations.md
-      - Validation: validation.md
-      - Capabilities by Entry Point: reference/capabilities-by-entry-point.md
-      - Error Codes: reference/error-codes.md
-      - Method Compatibility Reference: guides/compatibility.md
-      - Result Fields: reference/result-fields.md
-      - Variance Reduction: reference/variance-reduction.md
-      - Bayesian Results: reference/bayesian-results.md
-      - Sequential Registration: reference/sequential-contracts.md
-      - Family Inference: reference/family-inference.md
-      - Planning Methods: reference/planning-methods.md
-      - Causal Methods: reference/causal-methods.md
-      - Switchback Inference: reference/switchback-inference.md
-      - Sitewide Calculation: reference/sitewide-calculation.md
-      - Dashboard Output: reference/dashboard-output.md
-      - Validation Evidence: reference/validation-evidence.md
-      - Release History: reference/release-history.md
-      - Warehouse Definitions: reference/warehouse-definitions.md
-      - Overlap Warehouse Inputs: reference/overlap-warehouse.md
-      - Saved Data and Replay: reference/artifacts-and-replay.md
-      - Assignment Protocol v1: reference/assignment-protocol-v1.md
-      - Saved Formats: reference/saved-formats.md
-  - Development:
-      - Engineering Standard: development/engineering-standard.md
-      - Extending Estimators and Evidence: development/adding-an-estimator.md
-      - Retained State: development/retained-state.md
-  - API Reference: api.md
+      - "How many users: planning": guides/planning.md
+      - From a warehouse: guides/warehouse.md
+      - "Is the data in order?": guides/health.md
+      - "A sharper answer: covariates": guides/covariates.md
+      - Segments: guides/segments.md
+      - "Days, windows and retention": guides/days.md
+      - Looks while it runs: guides/looks.md
+      - "A few huge values: caps": guides/caps.md
+      - Percentiles: guides/percentiles.md
+      - Small samples and clusters: guides/small-samples.md
+      - Priors: guides/priors.md
+      - A statistic of your own: guides/custom.md
+      - Totals instead of users: guides/summaries.md
+      - Keep and share results: guides/store.md
+  - Other designs:
+      - "Stores that take turns: switchbacks": guides/switchbacks.md
+      - "You can offer, not make them: encouragement": guides/encouragement.md
+      - Not randomized: guides/not-randomized.md
+      - "Two experiments at once: overlap": guides/overlap.md
+      - "Would another policy earn more?": guides/logged-policies.md
+  - Acting on it:
+      - "Whom to treat: targeting": guides/targeting.md
+      - "What it is worth: sitewide": guides/sitewide.md
+  - Assignment:
+      - Which user gets which version: guides/assignment.md
+      - Assignment in JavaScript: guides/assign-experiments.md
+      - The protocol: reference/assignment-protocol-v1.md
   - Examples:
-      - DataFrame Analysis Tutorial: examples/analysis_from_a_dataframe.md
-      - Warehouse Analysis: examples/analysis_from_a_warehouse.md
+      - From a dataframe: examples/analysis_from_a_dataframe.md
+      - From a warehouse: examples/analysis_from_a_warehouse.md
+      - "Tables, metrics and experiments in files": examples/data_model.md
+      - By segment and by day: examples/breakout.md
+      - One page to send: examples/dashboard.md
+      - How many users: examples/power.md
       - CUPED: examples/cuped.md
       - CUPAC: examples/cupac.md
-      - Breakouts: examples/breakout.md
-      - Observational: examples/observational.md
-      - Power Analysis: examples/power.md
-      - Encouragement Design: examples/encouragement.md
-      - Heterogeneous Effects: examples/hte.md
-      - A/B Testing Dashboard: examples/dashboard.md
+      - Beside a t-test: examples/ttest_benchmark.md
+      - Encouragement: examples/encouragement.md
+      - Not randomized: examples/observational.md
+      - Whom to treat: examples/hte.md
+      - Two experiments at once: examples/overlapping_experiments.md
+  - API: api.md
+  - Trust:
+      - What the methods cannot do: limitations.md
+      - How the results were checked: validation.md
+      - Release history: reference/release-history.md
+  - Coming from 0.1:
+      - Moving from 0.1: moving.md
+      - What gives other answers: differences.md
+  # Addresses that PyPI, llms.txt and other sites link to. Each page only leads on.
+  - Pages of 0.1:
+      - Steer traffic with a bandit: guides/bandit-weights.md
+      - "Which method should I use?": guides/choose-a-method.md
+      - CUPED: guides/cuped.md
+      - Dashboard: guides/dashboard.md
+      - Warehouse analysis: guides/data-model.md
+      - Experiment specifications: guides/experiment-specifications.md
+      - Heterogeneity and rollout: guides/heterogeneity-and-rollout.md
+      - Multiplicity: guides/multiplicity.md
+      - Observational comparisons: guides/observational.md
+      - Power analysis: guides/power-analysis.md
+      - Priors and Bayesian decisions: guides/priors-and-decisions.md
+      - Reading results: guides/reading-results.md
+      - Sequential inference: guides/sequential-inference.md
+      - SRM diagnostics: guides/srm-diagnostics.md
+      - Saved data and replay: reference/artifacts-and-replay.md
+      - Bayesian results: reference/bayesian-results.md
+      - Causal methods: reference/causal-methods.md
+      - Dashboard output: reference/dashboard-output.md
+      - Family inference: reference/family-inference.md
+      - Planning methods: reference/planning-methods.md
+      - Result fields: reference/result-fields.md
+      - Saved formats: reference/saved-formats.md
+      - Sequential registration: reference/sequential-contracts.md
+      - Sitewide calculation: reference/sitewide-calculation.md
+      - Switchback inference: reference/switchback-inference.md
+      - Validation evidence: reference/validation-evidence.md
+      - Variance reduction: reference/variance-reduction.md
+      - Warehouse definitions: reference/warehouse-definitions.md

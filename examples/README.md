@@ -4,11 +4,13 @@ Thirteen [marimo](https://marimo.io) notebooks. Each runs in seconds on made-up 
 and needs no account, service or warehouse. Start with `analysis_from_a_dataframe.py`,
 or with `analysis_from_a_warehouse.py` if your data is in one.
 
-Run them from the repository's folder:
+Run them from the folder of the repository:
 
 ```bash
-PYTHONPATH=pilot uv run --extra demo marimo edit examples/analysis_from_a_dataframe.py
+uv run --extra demo marimo edit examples/analysis_from_a_dataframe.py
 ```
+
+To read them with their results and run nothing, see the examples on [the website](https://getincrement.io/docs/examples/analysis_from_a_dataframe/).
 
 **Did it work?**
 

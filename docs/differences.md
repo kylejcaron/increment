@@ -1,18 +1,16 @@
-# Where answers differ from the released package
+# What gives other answers than 0.1
 
-On the same data the new package gives the same numbers, except where this page says otherwise. How to rewrite a call is in [MOVING.md](moving.md); improvements that will change more numbers later are in [LATER.md](development/later.md).
+On the same data 0.2 gives the same numbers as 0.1, except where this page says otherwise. How to rewrite a call is in [Moving from 0.1](moving.md).
 
-*Today* is the released package, `increment`. *Here* is the new one, `incr`.
-
-A line belongs to one of three groups: a defect of today's package that is fixed, a decision, or something not carried over, with what to do instead.
+Each line is one of three things: a defect of 0.1 that is fixed, a decision, or something that is not carried over, with what to do instead. The largest change is in [conversions with few events](#2-decisions): they are found more often now.
 
 ## 1. Defects fixed
 
-Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
+The answer of 0.1 is wrong, or wrong in some cases. Mostly it gives no warning.
 
 ### Every analysis
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | choose a method for one metric in the plan and analyze saved totals | the choice is ignored: p = 0.0260, from a table of the same units 0.0276 | the choice counts, for a table and for totals |
 | set a margin on a secondary metric while the whole plan is one-sided | the margin can be tested on the wrong side, and harm reported as a finding | a margin always asks "is it not worse?" |
@@ -35,7 +33,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### By segment
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | adjust for several covariates, or a category, with units left out for gaps, by segment | wrong numbers, once with the wrong sign (+0.07 instead of -0.17) | the numbers of each segment analyzed alone |
 | have one segment with a one-unit arm or a covariate that never changes | every segment is refused | that row gives its reason |
@@ -44,7 +42,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### By day
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | give exposures with a time of day | each unit's first day silently drops out | the day of exposure counts, whatever the time |
 | read the arms' own averages by day at another `alpha` | always 95% intervals | intervals at the call's level |
@@ -55,7 +53,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### Encouragements
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | have an outcome that never changes | the relative effect on takers can read 2e-16 with p = 1e-94, "significant" | `zero_variance` |
 | have an outcome far from zero (around 1e9) | small relative effects on takers lose digits, or read 0 | they keep them |
@@ -66,7 +64,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### Priors
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | give a prior without saying what it is about | it is read as percent on one row and as revenue units on the next | a prior is on the lift, or on what `on=` names |
 | use a Student-t prior | replaced by 80 Normal curves: a chance of 77.4% reads 78.6% | one accurate sum |
@@ -75,7 +73,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### Observational designs
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | have arms in which nothing varies | an estimate alone, without a word | no numbers, reason `zero_variance` |
 | compare with few clusters | intervals from a Normal curve hold 77 to 80% of the time at 6 clusters, instead of 95% | from Student's t, with one degree of freedom less than clusters: 87 to 90%, and a note below 40 |
@@ -83,7 +81,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### Looks while the experiment runs
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | look from the second unit on with the large-sample method | up to 18% false alarms instead of 5% | no verdict before 20 units in each arm, or more at a stricter level: 40 at 0.5%, 80 at 0.05% |
 | continue a saved look after changing a cap, or the units it had used | often accepted without a word | refused |
@@ -91,7 +89,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### Sizes and power
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | size from a pilot whose covariate served only a second, secondary method | sized as if the covariate decided: 544 units where 1,944 are needed | sized for the test that decides |
 | size a plan with looks and the large-sample method | sized on another scale than the looks test: with 10% treated, 80% power is promised and 63 to 76% given; at equal shares up to three times too large | sized on what the looks test |
@@ -107,7 +105,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### From a warehouse
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | have an events table whose last day is only half loaded | that day counts as whole, and so do the users whose days end on it | a day is over when later events follow or `observed_through=` names it; other users wait |
 | say `observed_through=` a day that the events do not reach | the table's last day is taken, without a word | the day before the last event, and the note `events_end_early` |
@@ -123,7 +121,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### Segments compared with each other
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | have one segment with nearly all of the information | the spread between segments can read 0 | right |
 | test small segments for a difference | up to 15% false alarms at 5 units per arm, without a word | the same test, with a note that it finds too much |
@@ -132,7 +130,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### Who to target, and the whole site
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | check a ranking that says nothing | rounding noise can pass, with p = 0.0006 | `unavailable`, with the reason |
 | rank by outcomes near 1e12 | lost digits: p = 0.0043 for 0.0040 | right |
@@ -150,7 +148,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### Overlapping experiments
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | compare overlapping experiments with small treated groups | each group's own spread, which is too small by chance in some: false alarms were 0.12 for one pair and 0.50 for a scan of ten experiments, where 0.05 is promised | at least the average spread of the groups; intervals up to a tenth wider |
 | ask to launch both of two experiments where one alone is better than both | `criteria_met`: both are better than neither | `block`, `one_alone_better`, when that is shown, whether you asked for the comparison or not; when only the averages say so, a note |
@@ -159,7 +157,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 ### Switchbacks
 
-| You | Today | Here |
+| You | 0.1 | 0.2 |
 |---|---|---|
 | have a value column named `Cycle` or `STEP` | replaced by a computed number: 0.0 instead of 4.5 | your column is read |
 | have a lift of two units whose bounds hang on rounding | rounding decides whether there are bounds | exact sums decide |
@@ -171,11 +169,11 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Every analysis
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | leave a metric out of the plan | it becomes a secondary | a metric without `role=` is reported and decides nothing | what decides is said, not guessed |
 | read an adjusted row, or one whose average is at or below zero | averages, counts or the difference are empty | they are shown | an empty cell without need hides data |
-| have fewer than about 2,100 conversions in an arm | an exact test that wastes power: 3 against 12 of 400 reads p = 0.18 and a lift of -16% to +116,673%; 10% against 14% is found in 70% of experiments of 1,000 per arm | a sharper exact test with the same guarantee: p = 0.019 and +22% to +1,585%; found in 79% | the same power with 10 to 36% fewer users, in eight ordinary experiments; against Fisher's test it is 4 to 7%. **Expect more findings, up to twice as many where conversions are few:** of 118,325 comparisons of real headlines 29,718 are findings here and 14,706 today, and none of those is lost; Fisher's test finds 28,512. False alarms stay below 5%: at most 4.95% on 24 of those pairs (`pilot/evidence/core/reports/real-data.md`) |
+| have fewer than about 2,100 conversions in an arm | an exact test that wastes power: 3 against 12 of 400 reads p = 0.18 and a lift of -16% to +116,673%; 10% against 14% is found in 70% of experiments of 1,000 per arm | a sharper exact test with the same guarantee: p = 0.019 and +22% to +1,585%; found in 79% | the same power with 10 to 36% fewer users, in eight ordinary experiments; against Fisher's test it is 4 to 7%. **Expect more findings, up to twice as many where conversions are few:** of 118,325 comparisons of real headlines 29,718 are findings in 0.2 and 14,706 in 0.1, and none of those is lost; Fisher's test finds 28,512. False alarms stay below 5%: at most 4.95% on 24 of those pairs ([how this was checked](validation.md)) |
 | read such a conversion at another `alpha` | a stricter level always gives a wider interval, and the p-value moves in its last digits | a finding can also be lost at a looser level: 12 against 22 of 60 is one at 0.05 and none at 0.06; `p_value` is the same at every level, or just above `alpha` where the interval alone decides against a finding | the price of the shorter intervals; [small samples](guides/small-samples.md) |
 | exchange the arms of such a conversion | another p-value: 0.104 one way and 0.159 the other for 12 and 25 of 200 | the same | there is no first arm |
 | set a margin that nothing can exceed: `margin_diff=1` or more on a conversion, `margin_lift=` above 1,000,000 | always "no worse" | refused | a `5` that was meant as 5 points would pass any harm |
@@ -192,7 +190,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Covariates
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | pass a text column as covariate | refused, unless declared a category | a category | the column's type says it |
 | have a gap in a covariate and no rule for it | that metric's rows are empty, with a warning | the call is refused, with the rules to choose from | as for a gap in an outcome |
@@ -205,25 +203,24 @@ Both answers can be defended; the new one was chosen for the reason given.
 | adjust a mean at or below zero by several covariates | no row | the difference and its test | one rule for all rows |
 | have a covariate on a metric with `days=`, or on the share of users who come back | refused | works | nothing speaks against it |
 | pass the arm, or the column of `by=`, as a covariate | adjusts by it, or says nothing | refused | the column has a part of its own |
-| pass a covariate that changes within a unit, by day | today's daily averages ignore it | refused | it has no one value |
+| pass a covariate that changes within a unit, by day | the daily averages ignore it | refused | it has no one value |
 
 ### Decisions
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | have arm sizes that cannot be checked, and nothing else is wrong: no declared shares, another scheme than single draws, units that chose their arm | the verdict is `block` | `not_evaluated`, with the reason; arms of the wrong size still block | nothing speaks against the change; one fact is missing |
 | count only the users a trigger picked | their arm sizes are not checked, and the verdict is `block` | those of all users are checked, then those of the picked: both fit, and there is a verdict; only the second fails, and it is `block`, `trigger_mismatch` | no trigger can change who was assigned; who fires it, the treatment can |
 | give `allocation=` without `scheme=` | the arm sizes are not checked, and the verdict is `block` | units count as drawn one by one, and the sizes are checked | that is what the shares mean for most users |
-| have a split that is off by a little, above all with many arms | often called consistent: 7,898, 8,126, 8,189 and 7,475 users for four equal arms pass, where chi-square gives p = 1.3e-8. Of 7,014 real headline tests from a period with a known fault, 40% are found | a mismatch, p = 4e-6 for that example; 52% of those tests are found, and 12 of 25,471 others are called (chi-square: 70% and 119). The same promise, 1 false alarm in 1,000 however often you look | today bets evenly on every possible split, and the more arms, the less of the bet lies near the plan |
+| have a split that is off by a little, above all with many arms | often called consistent: 7,898, 8,126, 8,189 and 7,475 users for four equal arms pass, where chi-square gives p = 1.3e-8. Of 7,014 real headline tests from a period with a known fault, 40% are found | a mismatch, p = 4e-6 for that example; 52% of those tests are found, and 12 of 25,471 others are called (chi-square: 70% and 119). The same promise, 1 false alarm in 1,000 however often you look | 0.1 bets evenly on every possible split, and the more arms, the less of the bet lies near the plan |
 | have a metric that is worse than the margin you allowed, beyond doubt | `inconclusive`, as if it were unclear | `worse`, tested on that side; a guardrail then blocks with the reason `guardrail_worse` | a known harm is not an open question |
 | read what a verdict rests on | reasons without names, one verdict for all arms | the same verdict, with the metrics of each reason and a verdict for each arm | |
 | ask only whether a rate is lower, with few conversions | the end of the interval that is not tested reads -100% | it is empty, as in every other row | |
 | have a secondary whose own test finds an effect, and which is not selected with the others | no word | reason `not_selected` | |
-| show runs of one experiment together whose day labels are calendar dates in one and day numbers in another | not in today's package; the first `Store.history` raised a `TypeError` | the day labels are text, as `date=` compares them | a label is text to compare, not a number to add |
 
 ### By segment and by day
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | have a segment or a day whose average is at or below zero | an empty row | the difference and its test | as without segments |
 | read results by segment where whole clusters were assigned | refused | works | a segment's units, by cluster, are compared as all units are |
@@ -235,7 +232,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Encouragements
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | do not state why the encouragement works only through taking it up | refused | the effect of being encouraged and the uptake, with a note | the statement is needed for the effect on takers alone |
 | have a ratio metric and state `exclusion=` | refused once the effect on takers is reached | refused before the data are read; leave `exclusion=` out | there is no effect on takers for a ratio |
@@ -245,7 +242,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Priors, percentiles, your own statistic
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | use a Student-t or a mixture with an encouragement or an observational design | refused | works | |
 | have fewer than 30 units in an arm beside a prior | nothing | a note | the posterior is too sure there |
@@ -257,7 +254,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Observational designs
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | read an adjusted row | the arms' averages are empty | the adjusted averages | the row's effect is between them |
 | set a margin on the lift | refused | works | |
@@ -273,7 +270,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Looks while the experiment runs
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | have skewed data and arms of unequal size, with the large-sample method | a verdict on all units | a verdict on all of the smaller arm and a part of the larger one, spread evenly over its arrival; the row counts the units compared, and the note `skewed_for_looks` says why | false alarms of 5 to 45% on skewed values, now at most 5% in the simulated cases, and at most 5.5% where the arms lie otherwise than planned, as in a segment; a true change is seen later |
 | have an arm whose units all have one value, as when a metric dies | no verdict at any look; with a covariate, an interval from the covariate's spread alone | a verdict, with the other arm's spread in place of the missing one, and the note `no_spread`; where the one value is not 0, only once the other arm's values are nearly symmetric | the worst crash must not be the one that is not told |
@@ -290,7 +287,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Sizes and power
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | ask for a size with several arms | the total of control and one arm | the total of the experiment | it is what you recruit |
 | give `expected_units` and ask for a size | refused | the size found takes its place, and the plan prints it | |
@@ -312,7 +309,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Segments compared with each other
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | have too few segments | no row and no message | a row with `too_few_segments` | |
 | ask which segments to roll out | a recommendation whenever the estimates favour it, in 52 to 63% of runs when nothing works | `gains` only with a chance of 95%, else `expected_gain` or `no_gain` | an expected value is no evidence |
@@ -325,7 +322,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Who to target, and the whole site
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | apply a rule that the held-out units did not confirm | it predicts | refused, unless you say `unconfirmed=True` | |
 | check a ranking | a Normal approximation; over clusters a bootstrap, or clusters deleted in turn | the arms are drawn again 4,999 times, so `p_value` stops at 0.0002; of 40 shops with a strong ranking 56% are confirmed for 61% | right for skewed values, unequal arms and few clusters |
@@ -340,7 +337,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Switchbacks
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | analyze one unit with a schedule of its own | rows without numbers, or refused | refused: two units, a shared schedule or a coin | it has nothing to vary against |
 | ask for the chance that a fixed count gives an unusable schedule | an exact sum | an estimate, good to about half a percentage point | the sum cost more than its digits are worth |
@@ -353,7 +350,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### Checks, logs, assignment and overlap
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | check the data without a trigger | five empty rows about one | one row, `not_asked` | |
 | check arm sizes that are all zero | refused | `unavailable`, reason `not_counted` | a check that runs daily must not fail on day one |
@@ -365,7 +362,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | evaluate a policy on fewer than 20 units | refused | a result with a reason and no numbers | |
 | evaluate a policy when fewer than 10 units have a reward other than its usual one | numbers | a result without numbers, reason `rare_rewards` | an interval from so few events does not hold |
 | have a missing context value in a log | depends on the dataframe library | `None`, everywhere | |
-| ask an assignment for a unit | a dictionary | a value with attributes; `.to_dict()` is today's | |
+| ask an assignment for a unit | a dictionary | a value with attributes; `.to_dict()` gives the dictionary | |
 | compare two overlapping experiments whose group sizes do not fit the plan | not looked at | a launch is blocked | the assignment is in doubt |
 | have a unit without an outcome in two overlapping experiments | its whole group is emptied | `missing=` decides | |
 | have an overlapping experiment that fails while a guardrail has too few units | `insufficient_evidence` | the launch is blocked | the failure is known |
@@ -375,7 +372,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### From a warehouse
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | fill a gap in a covariate under a trigger | with the average of all triggered units | of the units analyzed | as a dataframe does |
 | have dates without a time in the events or the exposures | refused | compared by day, with the note `exposure_day_whole` | many tables hold dates only |
@@ -388,7 +385,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ### The dashboard
 
-| You | Today | Here | Why |
+| You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | have an arm's value by day at or below zero, or without spread | left out | shown | |
 | have a row without an estimate | the arms' values are shown | not shown | |
@@ -400,7 +397,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 ## 3. Not carried over
 
-| Today | Do this instead | What you lose |
+| 0.1 | Do this instead | What you lose |
 |---|---|---|
 | a cap at a percentile of the same data | take the number from earlier data: `cap=`, `floor=` | an interval that allows for the cap being estimated |
 | several segment columns in one call | one call a column; one `incr.summarize` serves several | one table |
@@ -437,11 +434,11 @@ Both answers can be defended; the new one was chosen for the reason given.
 | tables written into the warehouse; SQL of each step | `incr.warehouse.sql(data, spec)`; `data.units()`, written by you | a stored copy |
 | published artifacts, evidence files, digests, snapshot ids | `summary.save(path)`, `data.units()`; `result.provenance` | proof that a file was not edited |
 | a store of your own, and the decision log | `incr.Store`; `decided=`, `decided_by=` | replaying logged decisions |
-| runs and moments saved by today's package | analyze the data again | old files are not read |
+| runs and moments saved by 0.1 | analyze the data again | old files are not read |
 | four history tables and a certified list for overlapping experiments | one table with a column per experiment | naming the pairs that do not fit; proof that the list is whole |
 | sets of three to five experiments beside a scan | one `analyze` per set, `alpha` divided by their number | one family for both |
 | counts of pending and not eligible units in each group of an overlap | `assign_all(...)`, `to_frame("groups")` | telling pending from missing |
-| a prior of your own for the shares of the arms, in their check | | a start of your own: the core's is fixed, and finds many small deviations and one arm that is off |
+| a prior of your own for the shares of the arms, in their check | | a start of your own: it is fixed, and finds many small deviations and one arm that is off |
 | the batch names of a policy log, and how far an unmeasured cause would move each rate | the log itself; the strength that `incr.observational.sensitivity` gives | numbers that were only shown |
 | a registry of logging policies, and two built-in policies | `incr.logged_policy.Table`, or a function | |
 | shrinking many covariates of a targeting fit (`ard=True`), scores of your own, saved fits and validations | fewer columns in `vary_by`; `incr.Observational(propensity=, outcome=)`; `to_frame()` | reopening a fit |

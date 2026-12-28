@@ -1,6 +1,6 @@
 # From a warehouse
 
-You name the table that says who saw what, and the events that say what followed. `incr` sends one query and writes nothing. For most metrics only totals come back; [some fetch a row per user](#what-is-fetched).
+You name the table that says who saw what, and the events that say what followed. Increment sends one query and writes nothing. For most metrics only totals come back; [some fetch a row per user](#what-is-fetched).
 
 <details>
 <summary>The example: an <code>exposures</code> and a <code>payments</code> table in DuckDB</summary>
@@ -111,7 +111,7 @@ A user whose days are not over is empty in that table, not zero. If there are an
 
 **Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place. An experiment's `breakouts:` are checked and named when you print `definitions`, but no call reads them unasked: `incr.analyze(..., by="country")`, one at a time.
 
-DuckDB and PostgreSQL are tested. For Snowflake and BigQuery the query was written out and never run. `incr` sends queries that only read; for SQL in definition files, PostgreSQL makes a temporary view and drops it. That SQL is refused if it would change anything, but it can read whatever your connection may read, so a file from someone you do not trust needs a connection that may read little.
+DuckDB and PostgreSQL are tested on every change. <!-- cloud --> Increment sends queries that only read; for SQL in definition files, PostgreSQL makes a temporary view and drops it. That SQL is refused if it would change anything, but it can read whatever your connection may read, so a file from someone you do not trust needs a connection that may read little.
 
 ## Metrics shared with other tools
 

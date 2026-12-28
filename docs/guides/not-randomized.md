@@ -1,6 +1,6 @@
 # Not randomized: people chose for themselves
 
-Then a difference may be the treatment, or the kind of people who choose it. `incr` can take out the differences you name. It cannot know of the others.
+Then a difference may be the treatment, or the kind of people who choose it. Increment can take out the differences you name. It cannot know of the others.
 
 <details>
 <summary>The example: <code>members</code>. Long-standing users opt in more often, and spend more anyway; opting in adds 5%</summary>

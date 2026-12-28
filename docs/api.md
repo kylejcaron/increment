@@ -1,21 +1,21 @@
-# incr
+# API: every question, with its call
 
-You ran an experiment. `incr` tells you what changed, how sure you can be, and whether what you set out to show has been shown.
+You ran an experiment. Increment tells you what changed, how sure you can be, and whether what you set out to show has been shown.
 
 You give it a table (polars, pandas or pyarrow) and say which columns matter. You get back a small table to read.
 
-1. [Did it work?](#1-did-it-work)
-2. [Can I get a sharper answer?](#2-can-i-get-a-sharper-answer)
-3. [Does it work the same everywhere?](#3-does-it-work-the-same-everywhere)
-4. [Can we ship it?](#4-can-we-ship-it)
-5. [May I look before it ends?](#5-may-i-look-before-it-ends)
-6. [How many users do I need?](#6-how-many-users-do-i-need)
-7. [What if the events are in a warehouse?](#7-what-if-the-events-are-in-a-warehouse)
-8. [What if stores switch back and forth?](#8-what-if-stores-switch-back-and-forth)
-9. [How do I read, keep and share a result?](#9-how-do-i-read-keep-and-share-a-result)
-10. [What if I ask for something wrong?](#10-what-if-i-ask-for-something-wrong)
+1. [Did it work?](api.md#1-did-it-work)
+2. [Can I get a sharper answer?](api.md#2-can-i-get-a-sharper-answer)
+3. [Does it work the same everywhere?](api.md#3-does-it-work-the-same-everywhere)
+4. [Can we ship it?](api.md#4-can-we-ship-it)
+5. [May I look before it ends?](api.md#5-may-i-look-before-it-ends)
+6. [How many users do I need?](api.md#6-how-many-users-do-i-need)
+7. [What if the events are in a warehouse?](api.md#7-what-if-the-events-are-in-a-warehouse)
+8. [What if stores switch back and forth?](api.md#8-what-if-stores-switch-back-and-forth)
+9. [How do I read, keep and share a result?](api.md#9-how-do-i-read-keep-and-share-a-result)
+10. [What if I ask for something wrong?](api.md#10-what-if-i-ask-for-something-wrong)
 
-Then: [everything else it does](#everything-else-it-does), [the options](#the-options), [what combines](#what-combines), [the words in a result](#the-words-in-a-result), and [moving from today's package](moving.md).
+Then: [everything else it does](api.md#everything-else-it-does), [the options](api.md#the-options), [what combines](api.md#what-combines), [the words in a result](api.md#the-words-in-a-result), and [moving from 0.1](moving.md). What a method cannot do is in [limitations](limitations.md).
 
 Outputs are what a Python prompt shows. Shares, rates and margins are fractions: `0.05` is 5%.
 
@@ -275,7 +275,7 @@ purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398     
 effects are lifts, relative to control; 95% intervals
 ```
 
-The numbers are those of journeys 1 and 2. `days=14` is the day of exposure and the 13 after it; a user whose 14 days are not over by `observed_through`, the last day your events are complete, is left out and counted. [Warehouse](guides/warehouse.md) has the other measures, definitions kept in YAML, and results by day.
+The numbers are those of questions 1 and 2. `days=14` is the day of exposure and the 13 after it; a user whose 14 days are not over by `observed_through`, the last day your events are complete, is left out and counted. [Warehouse](guides/warehouse.md) has the other measures, definitions kept in YAML, and results by day.
 
 ## 8. What if stores switch back and forth?
 
@@ -374,7 +374,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Did the slow requests get faster? | `incr.quantile("latency_ms", 0.9)` | [percentiles](guides/percentiles.md) |
 | Did people come back in week two? | `incr.retention("active", band=(7, 14))` | [days](guides/days.md) |
 | Do a few huge orders drown the rest? | `incr.mean("revenue", cap=500)`, a cap fixed beforehand | [caps](guides/caps.md) |
-| What does an empty value mean? | `missing="zero"` or `missing="skip"` on the metric; without it, a gap refuses the call | [options](#the-options) |
+| What does an empty value mean? | `missing="zero"` or `missing="skip"` on the metric; without it, a gap refuses the call | [options](api.md#the-options) |
 | Can I use several covariates, a category, a model's prediction? | `incr.mean("revenue", covariate=["pre_revenue", "country"])` | [covariates](guides/covariates.md) |
 | How likely is it that treatment is better? | `incr.mean("revenue", better="higher", prior=incr.bayes.Normal(0, 0.05))` | [priors](guides/priors.md) |
 | Can I use my own statistic? | `incr.custom("orders", my_function)` | [your own statistic](guides/custom.md) |
@@ -501,4 +501,6 @@ Four rules hold everywhere:
 3. `lift` is always relative and `diff` always in the metric's units, also in `margin_lift`, `margin_diff` and in sizing.
 4. A row without a number has a `reason`. A call that makes no sense is refused, with what to write.
 
-Moving from today's `increment`? Every public name of the released package has a route in [MOVING.md](moving.md).
+## Compatibility policy
+
+This is an alpha. Names, defaults and numbers can change with any release before 1.0; [release history](reference/release-history.md) says what did. Pin the version you decide with. A saved file names the release and format that wrote it, and a release that cannot read it refuses it.

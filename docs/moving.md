@@ -1,14 +1,37 @@
-# Moving from today's package
+# Moving from 0.1
 
-Every public name of the released package `increment`, with the call that replaces it in `incr`.
+0.2 is a new package under the old name: the calls are different, and there are fewer of them. This page has every public name of 0.1, with what you write now. "Not carried" has no counterpart; what to do instead follows it.
 
-Answers that change on purpose are listed in [DIFFERENCES.md](differences.md). "Not carried" has no counterpart; what to do instead follows it. The largest group of numbers that move are conversions with fewer than about 2,100 events in an arm: their p-values and intervals come from a sharper exact test, so expect shorter intervals and some new findings.
+The first analysis of 0.1:
 
-Files do not move: a result, a plan, an artifact or a store saved by today's package is not opened here. Analyze the data again, or write today's rows to a table with `result.to_frame()` before the switch.
+```text
+experiment, reader = increment.from_frame(
+    df, shape="summary", unit="user_id", group="variant", control="control", metrics=["revenue"]
+)
+result = increment.run(experiment, reader)
+```
+
+The same in 0.2:
+
+```python
+import increment as incr
+
+result = incr.analyze(
+    df, unit="user_id", arm="variant", control="control", metrics=[incr.mean("revenue")]
+)
+```
+
+**Not ready to move?** Stay on 0.1 with `pip install "increment<0.2"`. Its pages are [here](https://github.com/kylejcaron/increment/tree/f0abbb2faed03c7d69fcda68566e39518435fda1/docs).
+
+**Before you compare numbers,** read [what gives other answers](differences.md). The largest group that moves are conversions with fewer than about 2,100 events in an arm: their p-values and intervals come from a sharper exact test, so expect shorter intervals and some new findings.
+
+**Files do not move.** A result, a plan, an artifact or a store saved by 0.1 is refused. Analyze the data again, or write the rows of 0.1 to a table with `result.to_frame()` before you upgrade.
+
+**Five names stay and mean something else:** `Encouragement`, `Metric`, `Observational` and `Randomized` take other keywords, and `power` was a module and is a function.
 
 **`increment`**
 
-| Today | New |
+| 0.1 | 0.2 |
 |---|---|
 | `from_frame(df, shape="summary", unit=, group=, control=, metrics=, plan=)` then `run(experiment, reader)`; `Experiment`, `ExperimentReader`, `SourceReference` | `incr.analyze(df, arm=, control=, unit=, metrics=)`, one call; the keywords as a value: `incr.Spec` |
 | `shape="panel"`, `exposure_date=`; `View.daily()`, `View.asof()`, `View.breakout(...)` | `date=`, `exposed=`; `trend="daily"`, `trend="cumulative"`, `by=`, one per call |
@@ -34,7 +57,7 @@ Files do not move: a result, a plan, an artifact or a store saved by today's pac
 
 **`increment.estimators`, `increment.power`**
 
-| Today | New |
+| 0.1 | 0.2 |
 |---|---|
 | `Baseline(mean=, var=)`, `Baseline.from_proportion`, `SummaryStats` | `incr.Baseline.mean(mean, sd)`, `incr.Baseline.conversion(rate)`, `incr.Baseline.from_data` |
 | `required_sample_size`, `achieved_power`, `minimum_detectable_effect`; `PowerDesign`, `ArmPlanningProcedure`, `AnalysisAxes`, `FamilyPolicy`, `MetricCapabilities`, `PlanningFamilyExpansion`, `RelativeDecisionPolicy`, `FixedInference`, `Assignment`, `ParallelAssignment` | `incr.sample_size`, `incr.power`, `incr.mde`, with a `spec` and `metric=` for the test |
@@ -47,7 +70,7 @@ Files do not move: a result, a plan, an artifact or a store saved by today's pac
 | `UnitComparison`, `PairwiseComparison`, `ComparisonResult`, `ComparisonResults`, `ComparisonUnavailable` | `incr.custom(column, fn)`; the function returns a dict |
 | `impute`; `absorb_factor` | `missing=`, `covariate_missing=`; `covariate="store_id"` |
 | `moments_from_summaries`; `to_frame` | `incr.Summary.from_stats`; `result.to_frame()` |
-| `Normal`, `StudentTPrior`, `MixturePrior`, `RelativeLiftPrior` | `incr.bayes.Normal`, `StudentT`, `Mixture`, on the lift; `on="log_ratio"` for a bare `Normal` of today |
+| `Normal`, `StudentTPrior`, `MixturePrior`, `RelativeLiftPrior` | `incr.bayes.Normal`, `StudentT`, `Mixture`, on the lift; `on="log_ratio"` for a bare `Normal` of 0.1 |
 | `AlwaysValid`, `AsymptoticMean`, `SequentialModel`, `SequentialRegistration`, `SequentialCell`, `ScalarMeanModel`, `PredictivePrior`, `JointReveal`, `SequentialCompliancePolicy`, `sequential_definition_id`, `synthesise_metric`, `frame_observation_mapping` | `incr.Sequential` and the metrics' roles |
 | `capture_sequential_snapshot`, `estimate_sequential`, `snapshot_from_json`, `SequentialSnapshot`, `declare_sequential_freeze`; `AsymptoticSequentialResult`, `AsymptoticSequentialEvidence` | `look.save(path)`, `incr.analyze(data, previous=incr.load(path), freeze=[...])`; the rows of the look |
 | `PredeclaredAdjustment`, `fit_predeclared_adjustment` | not carried; subtract the adjustment and pass the column |
@@ -62,7 +85,7 @@ Files do not move: a result, a plan, an artifact or a store saved by today's pac
 
 **The other modules**
 
-| Today | New |
+| 0.1 | 0.2 |
 |---|---|
 | `increment.errors`, every name; the same names in `increment.estimators` | `incr.IncrementError` with `.code`, `.route`; `InvalidRequestError` is `incr.InvalidArgument`, `CapabilityError` and `UnsupportedRequestError` are `incr.Unsupported`, `DefinitionError` is `incr.InvalidDefinition`, `WireFormatError` is `incr.InvalidData` or `incr.StaleArtifact`; `IdentificationError` is `incr.InvalidData`. Warnings are `result.notes` |
 | `increment.results`, every name | the columns of a row: `row.lift`, `row.lift_lower`, `row.diff`, `row.control`, `row.n_treatment`, `row.reason`, `row.finding`; the answers of `incr.heterogeneity`, `incr.targeting`, `incr.sitewide`, `incr.health` and `incr.logged_policy` have their own |

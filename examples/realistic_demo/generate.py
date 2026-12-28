@@ -1005,7 +1005,7 @@ def _check_warehouse(out: Path, partitions: int, users_per_partition: int) -> No
     page_view_mask = event_name == "page_view"
     pv_user_id = _col(events, "user_id")[page_view_mask]
     pv_ts = event_ts[page_view_mask]
-    pv_by_user: dict[int, np.ndarray] = {}
+    pv_by_user: dict[int, list[np.datetime64]] = {}
     for uid, ts in zip(pv_user_id.tolist(), pv_ts, strict=True):
         pv_by_user.setdefault(uid, []).append(ts)
 

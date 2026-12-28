@@ -2,6 +2,8 @@
 
 The same user always gets the same answer, here and in the JavaScript SDK. Shares are basis points: 10,000 is everybody.
 
+In Node, at the edge or in a browser, see [assignment in JavaScript](assign-experiments.md). That page also says what to save and how to measure a holdout.
+
 ```python
 compiled = incr.assignment.compile(
     {

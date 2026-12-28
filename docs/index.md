@@ -1,68 +1,65 @@
 # Increment
 
-Compare treatment with control from a dataframe or SQL warehouse. Increment
-reports effects, uncertainty intervals and the checks that qualify each result.
-Use your existing assignments or [assign units locally](guides/assign-experiments.md).
-Increment does not store events or host a feature-flag service.
-
-**Start with the [dataframe quickstart](guides/quickstart.md).** It runs without
-YAML or a warehouse connection and explains the resulting estimate.
-
-## Install
-
-For the latest prerelease and the Polars quickstart:
+You ran an experiment. Increment tells you what changed, how sure you can be, and whether what you set out to show has been shown. It is a Python library: you give it a dataframe, or name the tables in your warehouse, and you get a small table to read.
 
 ```bash
-python -m pip install --pre increment polars
+pip install increment polars
 ```
 
-Requires Python 3.12 or newer. Core/dataframe workflows are tested on
-3.12–3.15; warehouse workflows on 3.12–3.14. DuckDB-backed extras on 3.15
-need a compatible DuckDB wheel.
+```python
+import increment as incr
 
-Install extras for the task you need:
+incr.analyze(
+    users,  # one row per user
+    arm="variant",
+    control="control",
+    unit="user_id",
+    metrics=[incr.mean("revenue"), incr.conversion("purchased")],
+)
+```
 
-| Task | Extra |
+**[Start with the quickstart](guides/quickstart.md):** five minutes from a table to a decision, with an example that runs as it stands. Python 3.12 or newer.
+
+## What do you want to know?
+
+| Before the test | |
 |---|---|
-| Local DuckDB examples | `increment[demo]` |
-| SQL warehouse | `increment[warehouse]` plus an Ibis backend |
-| Formatted notebook tables | `increment[tables]` |
-| HTML experiment dashboard | `increment[dashboard]` |
+| How many users do I need? | [Planning](guides/planning.md) |
+| Which user gets which version? | [Assignment](guides/assignment.md) |
 
-For example, `python -m pip install --pre "increment[demo]"` installs the local
-warehouse dependencies. For Snowflake, install
-`"increment[warehouse]" "ibis-framework[snowflake]"` instead. The
-[warehouse guide](guides/data-model.md#other-warehouses) covers verified
-backends, query translation and required permissions.
-
-## Quickstart
-
-Run the [complete dataframe example](guides/quickstart.md), then use
-[Reading results](guides/reading-results.md) to distinguish an available
-estimate from evidence strong enough to act on.
-
-Prefer an interactive walkthrough? Open the
-[dataframe notebook](examples/analysis_from_a_dataframe.md).
-
-## Analyze from your warehouse
-
-The [warehouse setup guide](guides/data-model.md) walks through source tables,
-assignment, metrics and YAML definitions. The
-[warehouse notebook](examples/analysis_from_a_warehouse.md) runs the complete
-workflow against a local DuckDB database.
-
-## What do you want to do next?
-
-| Your question | Start here |
+| While it runs | |
 |---|---|
-| Which analysis fits my experiment? | [Choose a method](guides/choose-a-method.md) |
-| What does this result mean? | [Reading results](guides/reading-results.md) |
-| How much data do I need? | [Power analysis](guides/power-analysis.md) |
-| Can pre-experiment data help? | [CUPED](guides/cuped.md) |
-| Can I act while the test is running? | [Sequential inference](guides/sequential-inference.md) |
-| Why was my request refused? | [Find the next step](guides/refusals.md) |
+| Is the data in order? | [Data checks](guides/health.md) |
+| May I look, and stop early? | [Looks](guides/looks.md) |
 
-Before relying on an analysis, read its [assumptions and limitations](limitations.md).
-Methods have different foundations: exact constructions, asymptotic
-approximations, or empirical calibration. [Validation](validation.md) separates what has
-been checked from what has not. The [API reference](api.md) covers exact calls.
+| When it is over | |
+|---|---|
+| Did it work, and can we ship it? | [Quickstart](guides/quickstart.md) |
+| Can I get a sharper answer from the same users? | [Covariates (CUPED)](guides/covariates.md) |
+| Where does it work better? | [Segments](guides/segments.md) |
+| Whom should we treat? | [Targeting](guides/targeting.md) |
+| What is it worth for the whole site? | [Sitewide](guides/sitewide.md) |
+
+| When it is no plain A/B test | |
+|---|---|
+| Stores or cities take turns | [Switchbacks](guides/switchbacks.md) |
+| We can offer it, not make people use it | [Encouragement](guides/encouragement.md) |
+| People chose for themselves | [Not randomized](guides/not-randomized.md) |
+| Users are in two experiments at once | [Overlap](guides/overlap.md) |
+
+Every question with its call, every option and every word in a result are on [the API page](api.md). `incr.explain(word)` says the same in Python.
+
+## What to install
+
+| Your data | Install |
+|---|---|
+| a dataframe: Polars, pandas or PyArrow | `increment` |
+| a warehouse | `"increment[warehouse]"` and the Ibis backend for yours, such as `"ibis-framework[postgres]"` |
+| a warehouse, with [metrics shared with other tools](guides/warehouse.md#metrics-shared-with-other-tools) | also `"increment[metric-definitions]"` |
+| the [example notebooks](examples/analysis_from_a_dataframe.md), with DuckDB | `"increment[demo]"` |
+
+## Before you rely on it
+
+Read [what the methods assume and cannot do](limitations.md), and [how the results were checked](validation.md). This is an alpha: names, defaults and numbers can still change with a release. If you know 0.1, read [moving from 0.1](moving.md) first.
+
+Increment does not host feature flags and does not collect events.

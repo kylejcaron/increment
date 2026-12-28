@@ -1,14 +1,44 @@
 # Release history
 
-This page records prerelease API changes and numerical corrections. See
-[GitHub releases](https://github.com/kylejcaron/increment/releases) for release
-notes, or the API reference for [current changes](../api.md#current-changes),
-[compatibility policy](../api.md#compatibility-policy) and
-[migration instructions](../api.md#migrating-from-analysis).
+The newest release comes first. [GitHub releases](https://github.com/kylejcaron/increment/releases) have the notes of each version.
 
-The notes describe behavior at the time each change was made. Later changes may
-supersede them; old names and call forms below are historical, not runnable
-instructions for the current API.
+## 0.2.0a1: a new package under the old name
+
+**Every call is new.** Code written for 0.1 stops at its first call, and says so. One call analyzes a table, `incr.analyze(df, arm=, control=, metrics=)`, and the same words serve a warehouse, a switchback and a plan. [Moving from 0.1](../moving.md) has every old name with what you write now. To stay, install `"increment<0.2"`.
+
+**What changes for you**
+
+- **More findings among conversions with few events,** below about 2,100 in an arm. The exact test is sharper with the same guarantee. Of 118,325 real pairs of headlines, 29,718 are findings now and 14,706 were in 0.1; none is lost.
+- **A split that is off is caught more often.** In tests from a period with a known fault, 52% are called a mismatch, not 40%.
+- **Everything else gives the numbers of 0.1,** unless [this list](../differences.md) names it. It has each defect that is fixed and each decision, with the size of the change.
+- **A mistake is refused with the line to write.** `incr.explain(word)` says what any word in a result means.
+- **Less to install.** A dataframe needs NumPy, SciPy and Narwhals. PyArrow and Pydantic are no longer required.
+
+**What to run again**
+
+- Decisions that rest on conversions with few events, when they were close.
+- Plans made with looks, unequal arms and skewed values; for a secondary; or for a conversion with few events. Their sizes change, some by a lot.
+- Looks with the large-sample method on skewed values in unequal arms: 0.1 raised up to 45% false alarms there. Do not continue such a series; plan a new one.
+- Daily rows of exposures that have a time of day: 0.1 dropped each user's first day.
+- Whatever else applies to you in [the list of defects](../differences.md#1-defects-fixed).
+
+**What to rewrite**
+
+- Your calls, by [the table of names](../moving.md).
+- Code that reads columns of a result: `lift`, `lift_lower`, `lift_upper`, `finding`, `reason`. `incr.explain` names them all.
+- Code that catches errors: they are `incr.IncrementError` with a new `code`.
+- YAML definitions mostly load as they are. What does not is refused when they are read, with its place.
+
+**What is not there any more**
+
+- Files: results, plans, artifacts and stores saved by 0.1 are refused. Write what you want to keep to a table with `result.to_frame()` before you upgrade.
+- The extras `tables` and `dashboard`. The page is part of the package: `incr.dashboard.html`.
+- Published artifacts, digests and evidence files; the decision log with its replay; the generators in `increment.simulate`.
+- Caps at a percentile of the same data, planning switchbacks by simulation, and [the rest of this list](../differences.md#3-not-carried-over), with what to do instead.
+
+## The 0.1 releases
+
+What follows was written while 0.1 was developed. It describes that package as it was at each change: its names and calls do not run in 0.2, and its links lead to its own pages.
 
 ## Corrected results: segments, covariates and planned sizes
 
@@ -41,7 +71,7 @@ instructions for the current API.
 - `increment.assignment.bandit_weights` turns each arm's results so far and a goal into
   arm weights. It returns `BanditWeights`: a `revision` that names the weights, `arms`
   ready for `compile_allocation`, and each arm's chance of clearing the bar and of being
-  the right pick. See [Steer traffic with a bandit](../guides/bandit-weights.md).
+  the right pick. See [Steer traffic with a bandit](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/guides/bandit-weights.md).
 - Bad input raises `InvalidRequestError` with `bandit.invalid_goal` or
   `bandit.invalid_results`. Each carries `field` and `reason` in its context.
 
@@ -106,7 +136,7 @@ instructions for the current API.
 ## November audit repairs
 
 Corrections from the November package audit. Each item names what changed for
-users; refusal codes are listed on the [error-code page](error-codes.md).
+users; refusal codes are listed on the [error-code page](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/reference/error-codes.md).
 
 ### Installation and saved formats
 
@@ -281,7 +311,7 @@ reading data:
   three-to-five-experiment sets use those same records. The automatic route is
   limited to native, file-backed, read-only DuckDB and compatible independent
   binary, fixed-date experiments. Registered launch and archive tools remain
-  available separately. Start with the [complete setup](overlap-warehouse.md#prepare-reports-from-shared-history).
+  available separately. Start with the [complete setup](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/reference/overlap-warehouse.md#prepare-reports-from-shared-history).
   Other warehouse readers keep their existing optional dependencies. Original
   eligibility, including a decision that someone was not eligible, must be
   recorded before the first assignment attempt or treatment, including earlier
@@ -309,7 +339,7 @@ reading data:
   cutoff for corrected precision. Automatic joint-assignment evidence records
   required, ordered per-metric completeness in `metric_complete_through`;
   legacy `OverlapEvidence` formats 1 and 2 are unchanged. See
-  [saved formats](saved-formats.md#overlap-evidence-and-results).
+  [saved formats](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/reference/saved-formats.md#overlap-evidence-and-results).
   Invalid exact-moment inputs now use `overlap.numeric.range` with the affected
   metric and quantity instead of an uncoded `ValueError`.
   For very large effects, interval bounds now round outward instead of
@@ -769,7 +799,7 @@ reading data:
   (context `n_per_arm`, `log_se`, `log_se_limit`): at such sizes the projected
   standard error can understate the readout's, so many readouts can still report
   no lift, and
-  [Checking a quantile plan against the readout](planning-methods.md#checking-a-quantile-plan-against-the-readout)
+  [Checking a quantile plan against the readout](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/reference/planning-methods.md#checking-a-quantile-plan-against-the-readout)
   shows how to check a size against the pilot. A pilot on a recording grid as
   coarse as the quantile itself, where no size passes the limit, is refused with
   the new `power.quantile_size_search_delta_method_unreliable`
@@ -800,7 +830,7 @@ reading data:
   timestamps without a time zone in the source SQL)" in every session, instead
   of naming an internal operation. Ordinary Databricks tables take this route:
   Ibis reads a plain Databricks `TIMESTAMP` as carrying a time zone.
-  [Event times with a time zone](warehouse-definitions.md#event-times-with-a-time-zone)
+  [Event times with a time zone](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/reference/warehouse-definitions.md#event-times-with-a-time-zone)
   explains the conversion to make in the source SQL. The code and its context
   keys, estimates and experiment identity are unchanged.
 - Release note (breaking bug fix): `WarehouseResultsStore` names each run's
@@ -848,7 +878,7 @@ reading data:
   needs TEMP tables and names `from_frame` as the route. Publishing and opening
   unit-day artifacts still refuse on unverified backends with
   `query.session.warehouse_artifact.verification_unavailable`.
-  [Other warehouses](../guides/data-model.md#other-warehouses) explains the notice,
+  [Other warehouses](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/guides/data-model.md#other-warehouses) explains the notice,
   TEMP tables, and how to add a missing Ibis translation. Migration: where code
   caught Ibis's `OperationNotDefinedError` from these calls, catch `CodedError`
   and branch on this code. Estimates and experiment identity are unchanged.
@@ -1071,7 +1101,7 @@ reading data:
   a flagged segment selected by its BH family still reported
   `stat_sig() == False` and was called inconclusive. Its interpretation line
   now ends with a low-reliability caveat, and
-  [Result fields](result-fields.md#small-segments-are-flagged-not-withheld)
+  [Result fields](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/reference/result-fields.md#small-segments-are-flagged-not-withheld)
   states it. A fixed-horizon Bonferroni breakout divides each metric's alpha
   by its (treatment arm, segment) cells estimable by their arm counts under
   its decision method, so a sensitivity method never changes it, and its
@@ -1512,7 +1542,7 @@ reading data:
   (`favorable`, `adverse`, `not_established`, `unspecified`, or `None` when the
   cell does not reject), result rows gain `rejection_side()`, and sequential
   rows now carry the metric's `preferred_direction`; see
-  [Program verdict](result-fields.md#program-verdict). Estimates,
+  [Program verdict](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/reference/result-fields.md#program-verdict). Estimates,
   intervals, p-values and `stat_sig()` are unchanged. The decision plan bound
   to a run now records each metric's favorable side, so an experiment that
   declares a direction or uses a one-sided plan changes its `to_json()`,
@@ -1845,7 +1875,7 @@ reading data:
   `from_definitions`, `from_unit_day_artifact`, `from_switchback_frame`, and
   `from_moments` return an experiment/reader pair, and top-level
   `run(experiment, reader)` returns `RunResult`. See the
-  [experiment specification guide](../guides/experiment-specifications.md).
+  [experiment specification guide](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/guides/experiment-specifications.md).
 - Release note (breaking API cutover): the `Analysis` class, its
   `increment.Analysis` export and the `increment.analysis` module are removed
   without an alias. Build an experiment and reader with a module builder and
@@ -1864,7 +1894,7 @@ reading data:
   `repr(experiment)` is one bounded line naming the experiment, its design,
   metrics, view count and identity prefix; `repr(reader)` names its source
   and whether it is closed without reopening it. See
-  [Migrating from `Analysis`](../api.md#migrating-from-analysis) for every replacement.
+  [Migrating from `Analysis`](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/api.md#migrating-from-analysis) for every replacement.
 - Release note (breaking API cutover): `ResultsStore.persist_results`,
   `ParquetResultsStore.persist_results`, `WarehouseResultsStore.persist_results`
   and the `increment.store.producer` module with its `PersistenceIdentity` are
@@ -1970,4 +2000,4 @@ reading data:
   `install.warehouse_extra_missing`; its `feature` and `install` context fields
   identify the requested feature or module and the install command.
 - Compatibility policy is the same across methods; guarantees and evidence
-  differ. See [Evidence status](../validation.md#evidence-status).
+  differ. See [Evidence status](https://github.com/kylejcaron/increment/blob/f0abbb2faed03c7d69fcda68566e39518435fda1/docs/validation.md#evidence-status).

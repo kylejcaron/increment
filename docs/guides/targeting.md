@@ -1,6 +1,6 @@
 # Targeting: whom should we treat?
 
-When the effect differs between users, treat those who gain. A rule chosen and judged on the same users always looks good, so `incr` fits it on one half, measures it on the other, and says whether to act on it.
+When the effect differs between users, treat those who gain. A rule chosen and judged on the same users always looks good, so Increment fits it on one half, measures it on the other, and says whether to act on it.
 
 <details>
 <summary>The example: <code>members</code>. The treatment helps frequent visitors and annoys the rest</summary>

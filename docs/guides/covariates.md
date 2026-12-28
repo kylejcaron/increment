@@ -1,6 +1,6 @@
 # Covariates: a sharper answer from what you knew before
 
-A covariate is a column fixed before the experiment that predicts the metric. Taking out what it predicts leaves less noise. It never costs users, and a poor one hardly hurts. `df` is the table of [the API page](../api.md).
+A covariate is a column fixed before the experiment that predicts the metric. Adjusting by one is known as CUPED. Taking out what it predicts leaves less noise. It never costs users, and a poor one hardly hurts. `df` is the table of [the API page](../api.md).
 
 ```python
 incr.analyze(
