@@ -34,7 +34,7 @@ SURROGATE = re.compile("[\ud800-\udfff]")  # not text that UTF-8 can hold
 
 
 @dataclass(frozen=True, slots=True)
-class Membership:
+class HoldoutGroup:
     """Whether a unit is held out."""
 
     protocol: int
@@ -55,7 +55,7 @@ class Assignment:
     protocol: int
     revision: str  # the configuration's
     target: str  # as asked: a layer, or an experiment in none
-    membership: Membership | None  # None: no holdout covers the target
+    membership: HoldoutGroup | None  # None: no holdout covers the target
     experiment: str | None
     arm: str | None  # None unless `status` is "assigned"
     status: str  # "held_out", "unallocated" (no experiment there), "not_enrolled" or "assigned"
@@ -73,7 +73,7 @@ class Draw(NamedTuple):
 
     prefix: bytes  # what is hashed before the unit
     starts: tuple[int, ...]
-    nexts: tuple["Draw | Assignment | Membership", ...]
+    nexts: tuple["Draw | Assignment | HoldoutGroup", ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +99,7 @@ class Compiled:
         found = self.assign_all(_named("experiment", self.placed, experiment), units)
         return [one.arm if one.experiment == experiment else None for one in found]
 
-    def holdout(self, holdout: str, unit: str) -> Membership:
+    def holdout(self, holdout: str, unit: str) -> HoldoutGroup:
         """Whether a holdout keeps the unit out, whatever the target."""
         return _walk(_named("holdout", self.holdouts, holdout), _framed_unit(unit))
 
@@ -147,7 +147,7 @@ def _bucket(prefix: bytes, unit: bytes) -> int:
             return word % FULL
 
 
-def _walk(step: Draw | Assignment | Membership, unit: bytes) -> Assignment | Membership:
+def _walk(step: Draw | Assignment | HoldoutGroup, unit: bytes) -> Assignment | HoldoutGroup:
     while type(step) is Draw:
         step = step.nexts[bisect_right(step.starts, _bucket(step.prefix, unit)) - 1]
     return step
@@ -201,7 +201,7 @@ def _target(
     """Holdout, layer, enrollment, arm: each a draw of its own (§2.1)."""
     held, eligible = holdout.nexts if holdout else (None, None)
 
-    def out(status: str, *rest: object, membership: Membership | None = eligible) -> Assignment:
+    def out(status: str, *rest: object, membership: HoldoutGroup | None = eligible) -> Assignment:
         experiment, arm, *rates = rest or (None,) * 5
         return Assignment(1, revision, key, membership, experiment, arm, status, *rates)
 
@@ -288,7 +288,7 @@ def _holdouts(
             _bad(spot, record["targets"], "at least one target")
         rate = _whole(record["held_out_bps"], f"{where}.held_out_bps", 0, FULL)
         groups = (("held_out", rate), ("eligible", FULL - rate))
-        members = tuple(Membership(1, revision, key, *group) for group in groups)
+        members = tuple(HoldoutGroup(1, revision, key, *group) for group in groups)
         found[key] = Draw(_prefix("holdout", key), (0, rate), members)
         for index, given_target in enumerate(record["targets"]):
             target = _key(given_target, f"{spot}[{index}]")

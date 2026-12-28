@@ -91,6 +91,34 @@ def test_every_call_that_is_named_exists():
     assert (Path(__file__).parents[1] / "docs" / "moving.md").exists()
 
 
+def listed():
+    """Each module of 0.1 in a first column of `moving.md`, alone and with each name beside it."""
+    page = Path(__file__).parents[1] / "docs" / "moving.md"
+    modules, found = [], set()
+    for line in page.read_text(encoding="utf-8").splitlines():
+        if line.startswith(("**", "| `")):  # a row without a module goes on with the one above
+            cell = line.split("|")[1] if line.startswith("|") else line
+            modules = re.findall(r"`(increment\.[\w.]+)`", cell) or modules
+            names = re.findall(r"`(?!increment\.)([A-Za-z]\w*)", cell) if line[0] == "|" else []
+            found |= {(module, name) for module in modules for name in ["", *names]}
+    return sorted(found)
+
+
+def answered(module, name):
+    """Whether a name is told what took its place, or is public under the same name today."""
+    try:
+        found = import_module(module)
+        return not name or bool(getattr(found, name)) and name in getattr(found, "__all__", ())
+    except (ImportError, AttributeError) as told:
+        return STAY in str(told)
+
+
+def test_every_name_of_a_module_on_the_page_is_answered():
+    names = listed()
+    assert {("increment.workflows", "materialize"), ("increment.store", "Run")} <= set(names)
+    assert [".".join(filter(None, one)) for one in names if not answered(*one)] == []
+
+
 @pytest.mark.parametrize(
     "written",
     [

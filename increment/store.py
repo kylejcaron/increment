@@ -45,7 +45,7 @@ LONGEST = 255  # characters of a file's name
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Run:
+class StoredRun:
     """One kept result: a row of `Store.runs`."""
 
     experiment: str
@@ -145,8 +145,8 @@ class Store:
     def runs(self, experiment: str | None = None, *, backend: str | None = None) -> Any:
         """A dataframe with a row per run of an experiment, or of all, in the order saved."""
         _check_names(optional=True, experiment=experiment)
-        names = [one.name for one in fields(Run) if one.name != "result"]
-        return as_frame(self._read(experiment), names, backend, of=Run)
+        names = [one.name for one in fields(StoredRun) if one.name != "result"]
+        return as_frame(self._read(experiment), names, backend, of=StoredRun)
 
     def history(
         self,
@@ -182,11 +182,11 @@ class Store:
         names = ["run", "saved", *names]
         return as_frame(rows, names, backend or runs[-1].result.backend)
 
-    def _read(self, experiment: str | None = None, run: str | None = None) -> list[Run]:
+    def _read(self, experiment: str | None = None, run: str | None = None) -> list[StoredRun]:
         """The runs with these names, those saved first ahead."""
         return sorted(map(_run, self._place.read(experiment, run)), key=lambda r: (r.saved, r.run))
 
-    def _all(self, experiment: str) -> list[Run]:
+    def _all(self, experiment: str) -> list[StoredRun]:
         """The runs of an experiment, which must have one."""
         found = self._read(experiment)
         if not found:
@@ -265,13 +265,13 @@ class Kept(NamedTuple):
     source: str  # the file or the table, for a refusal
 
 
-def _run(kept: Kept) -> Run:
+def _run(kept: Kept) -> StoredRun:
     """A run from its text, checked as `incr.load` checks a file."""
     saved = parse_file(kept.written, kept.source)
     result = made_of(saved, kept.source)
     try:
         when = datetime.fromisoformat(saved["run"]["saved"]).astimezone(UTC)
-        found = Run(
+        found = StoredRun(
             verdict=result.decision.verdict,
             reasons=", ".join(result.decision.reasons) or None,
             result=result,

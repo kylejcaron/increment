@@ -47,7 +47,8 @@ def _(np, pl):
         {
             "user_id": np.arange(n_users),
             "variant": np.where(rng.random(n_users) < 0.5, "new", "old"),
-            "joined": np.datetime64("2025-01-15") + rng.integers(0, 14, n_users),
+            "joined": np.datetime64("2025-01-15")
+            + rng.integers(0, 14, n_users) * np.timedelta64(1, "D"),
             "country": rng.choice(["US", "GB", "DE", "CA"], n_users, p=[0.5, 0.2, 0.18, 0.12]),
             "platform": rng.choice(["web", "app"], n_users, p=[0.65, 0.35]),
             "habit": rng.gamma(2, 5, n_users),  # a user's usual minutes per day

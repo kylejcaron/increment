@@ -13,6 +13,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 - **Everything else gives the numbers of 0.1,** unless [this list](../differences.md) names it. It has each defect that is fixed and each decision, with the size of the change.
 - **A mistake is refused with the line to write.** `incr.explain(word)` says what any word in a result means.
 - **Less to install.** A dataframe needs NumPy, SciPy and Narwhals. PyArrow and Pydantic are no longer required.
+- **Older versions are welcome.** NumPy from 2.1 and SciPy from 1.15; for a warehouse, pandas from 2.3 up to 3.x and PyArrow from 23.0.1. 0.1 asked for NumPy 2.5.4 and SciPy 1.18.1.
 
 **What to run again**
 

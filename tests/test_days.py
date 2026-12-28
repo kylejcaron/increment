@@ -40,13 +40,14 @@ def table(units=UNITS, copies=2) -> pl.DataFrame:
 def random_table(seed=0, units=240, days=8) -> pl.DataFrame:
     g = np.random.default_rng(seed)
     unit, number = np.repeat(np.arange(units), days), np.tile(np.arange(days), units)
+    one = np.timedelta64(1, "D")
     return pl.DataFrame(
         {
             "unit": unit,
             "arm": np.array(["c", "t"])[unit % 2],
             "place": np.array(["eu", "us", "zz"])[unit // 2 % 3],
-            "seen": np.datetime64(FIRST) + np.repeat(g.integers(0, 4, units), days),
-            "day": np.datetime64(FIRST) + number,
+            "seen": np.datetime64(FIRST) + np.repeat(g.integers(0, 4, units), days) * one,
+            "day": np.datetime64(FIRST) + number * one,
             "y": g.normal(5, 1, len(unit)),
             "w": g.poisson(3, len(unit)) + 1.0,
             "act": g.random(len(unit)) < 0.4,

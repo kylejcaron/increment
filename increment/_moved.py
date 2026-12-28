@@ -63,12 +63,14 @@ _INSTEAD = {
         "store store.ParquetResultsStore store.ResultsStore store.RunHandle store.HistorySelector"
     ),
     "incr.Store(con, schema=)": "store.WarehouseResultsStore",
+    "a row of incr.Store(...).runs()": "store.Run",
     "decided= and decided_by= in incr.Store(...).save": (
         "store.DecisionLog store.DecisionEvent store.DecisionReference"
     ),
     "incr.InvalidArgument": "errors.InvalidRequestError",
     "incr.Unsupported": "errors.CapabilityError errors.UnsupportedRequestError",
     "incr.InvalidDefinition": "errors.DefinitionError",
+    "incr.InvalidData": "errors.IdentificationError",
     "incr.InvalidData or incr.StaleArtifact": "errors.WireFormatError",
     "incr.IncrementError, with .code and .route": "errors.CodedError errors.unwrap_coded",
     "result.notes": (
@@ -77,6 +79,7 @@ _INSTEAD = {
     "incr.assignment.compile(config).assign(...)": (
         "assignment.compile_allocation assignment.AllocationEvaluator assignment.Decision"
     ),
+    "incr.assignment.compile(config).holdout('<holdout>', '<user>')": "assignment.Membership",
     "incr.dashboard.show(data, spec, by=)": (
         "dashboard.prepare_dashboard dashboard.render_dashboard dashboard.DashboardConfig "
         "dashboard.DashboardSnapshot dashboard.MIDNIGHT"

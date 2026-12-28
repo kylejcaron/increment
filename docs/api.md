@@ -39,7 +39,7 @@ df = pl.DataFrame(
         "user_id": np.arange(n),
         "variant": np.where(treated, "treatment", "control"),
         "country": rng.choice(["us", "eu", "apac"], n, p=[0.5, 0.3, 0.2]),
-        "enrolled_on": np.datetime64("2025-03-01") + np.arange(n) // 1000,
+        "enrolled_on": np.datetime64("2025-03-01") + np.arange(n) // 1000 * np.timedelta64(1, "D"),
         "revenue": np.where(orders > 0, spend, 0).clip(0),
         "orders": orders,
         "purchased": orders > 0,

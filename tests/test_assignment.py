@@ -5,6 +5,8 @@ import hashlib
 import json
 import math
 import pickle
+import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -251,6 +253,24 @@ def test_the_guides_example():
     experiment = {"key": "model", "enrollment_bps": FULL, "arms": found.arms}
     config = CONFIG | {"experiments": [experiment], "layers": [], "holdouts": []}
     assert assignment.compile(config).assign("model", "task-118").arm == "haiku"
+
+
+def test_the_javascript_guide_shows_what_its_configuration_gives():
+    """The SDK follows the same protocol, so Python can check what the guide prints."""
+    guide = Path(__file__).parents[1] / "docs/guides/assign-experiments.md"
+    page = guide.read_text(encoding="utf-8")
+    (config,) = re.findall(r"^```json\n(.*?)^```$", page, re.MULTILINE | re.DOTALL)
+    ran = re.findall(r"^```js\n(.*?)^```\n```text\n(.*?)^```$", page, re.MULTILINE | re.DOTALL)
+    (choose, chosen), (ask, group) = ran
+    compiled = assignment.compile(json.loads(config))
+    (target,) = re.findall(r"decide\('(.+?)'", choose)
+    users = re.findall(r"'(user-\d+)'", choose)
+    found = [(user, compiled.assign(target, user)) for user in users]
+    assert [f"{user} {one.status} {one.arm or 'null'}" for user, one in found] == (
+        chosen.splitlines()
+    )
+    (asked,) = re.findall(r"holdoutMembership\('(.+?)', '(.+?)'\)", ask)
+    assert compiled.holdout(*asked).group == group.strip()
 
 
 def drawn(goal, bar, at, *, lower, at_least):
