@@ -57,7 +57,7 @@ warehouse = [
     "pytz>=2025.2",
     "pyyaml>=6.0.3",
     # Later releases break the SQL that Ibis 12 sends to DuckDB and PostgreSQL.
-    "sqlglot>=30.14,<30.18",
+    "sqlglot>=29.0.1,<30.18",
 ]
 metric-definitions = ["increment-metrics>=0.1.0a1,<0.2"]
 demo = [

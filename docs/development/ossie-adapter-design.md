@@ -192,7 +192,7 @@ Export raises `OssieExportError`, shaped like `MalloyExportError`.
 
 ## Packaging and versions
 
-- Import uses sqlglot behind an `increment-metrics[ossie]` extra. Its range is `>=29,<30.18`, because Terrine needs 29 and Increment needs 30.14 to 30.17. Later 30.x releases parse `AGG` differently. The core keeps its two dependencies.
+- Import uses sqlglot behind an `increment-metrics[ossie]` extra. Its range is `>=29,<30.18`, because Terrine needs 29 and Increment takes 29.0.1 to 30.17. Later 30.x releases parse `AGG` differently. The core keeps its two dependencies.
 - Build against Ossie commit `58478883eb`; development builds read and write its version, `0.3.0.dev0`. Publishing waits for the official 0.3.0 release, a passing rerun against it, and separate owner approval. The published version writes `0.3.0` and reads 0.3.x only.
 - `Catalog.model_json_schema()` describes a file without `import`, and the README says so.
 - Version 0.1.0a1 rejects a file with `import` rather than ignoring it.
