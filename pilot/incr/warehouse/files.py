@@ -87,15 +87,18 @@ class Item:
     values: Mapping[str, object]
     file: str
     at: int
+    own: str | None = None  # its place, where that is no entry of a list
 
     @property
     def place(self) -> str:
+        if self.own is not None:
+            return self.own
         name = self.values.get("name")
         return f"{self.section}[{self.at}]" + (f" ({name})" if isinstance(name, str) else "")
 
 
-def read_files(path: str | PathLike) -> tuple[dict[str, object], dict[str, list[Item]]]:
-    """The keys that stand alone, and the items of every section, of a file or a whole directory."""
+def files_at(path: str | PathLike) -> list[Path]:
+    """The file at a path, or every one of a directory."""
     if not isinstance(path, str | PathLike):
         route = "path='<a YAML file, or a directory of them>'"
         refuse("invalid_option", field="path", value=path, route=route)
@@ -106,14 +109,15 @@ def read_files(path: str | PathLike) -> tuple[dict[str, object], dict[str, list[
     if not files or not path.exists():
         route, reason = "path='<a YAML file, or a directory of them>'", "no definitions are there"
         refuse("invalid_definition", field="path", value=str(path), route=route, reason=reason)
+    return files
+
+
+def read_files(files: Iterable[Path]) -> tuple[dict[str, object], dict[str, list[Item]]]:
+    """The keys that stand alone, and the items of every section, of all files together."""
     alone: dict[str, object] = {}
     held: dict[str, list[Item]] = {name: [] for name in SECTIONS}
-    read = {file: _read_file(file) for file in files}
-    if any("metric_definitions" in found for found in read.values()):
-        route = "each metric written under metrics:"
-        refuse("unsupported", field="path", value="metric_definitions", route=route)
-    for file, found in read.items():
-        for key, value in found.items():
+    for file in files:
+        for key, value in read_file(file).items():
             if key not in SECTIONS:
                 if key in alone:
                     faulty(str(file), str(key), "another file declares it too")
@@ -125,7 +129,7 @@ def read_files(path: str | PathLike) -> tuple[dict[str, object], dict[str, list[
     return alone, held
 
 
-def _read_file(path: Path) -> dict:
+def read_file(path: Path) -> dict:
     try:
         found = yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)
     except (yaml.YAMLError, UnicodeDecodeError, TypeError) as fault:
@@ -221,7 +225,13 @@ def pairs(shape: Shape) -> Shape:
     def shaped(value: object) -> dict:
         if not isinstance(value, dict) or not all(isinstance(name, str) for name in value):
             raise Faulty("it is not a list of names with values")
-        return {name: shape(one) for name, one in value.items()}
+        found = {}
+        for name, one in value.items():
+            try:
+                found[name] = shape(one)
+            except Faulty as fault:
+                raise Faulty(fault.reason, name, *fault.where) from None
+        return found
 
     return shaped
 

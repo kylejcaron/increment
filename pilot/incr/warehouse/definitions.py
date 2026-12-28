@@ -19,8 +19,9 @@ from incr.errors import refuse
 from incr.metrics import Metric
 from incr.spec import Spec, load_value
 from incr.stored import like
+from incr.warehouse import shared
 from incr.warehouse.exposures import LATEST, Exposures, read_day
-from incr.warehouse.files import Faults, faulty, read_files, shaped, unsafe
+from incr.warehouse.files import Faults, faulty, files_at, read_files, shaped, unsafe
 from incr.warehouse.held import (
     RESERVED,
     VALIDITY,
@@ -82,10 +83,14 @@ def load(path: str | PathLike, con: object = None) -> "Definitions":
     if con is not None and not isinstance(con, ibis.backends.BaseBackend):
         route = "con=<a connection of Ibis, such as ibis.duckdb.connect('<file>')>"
         refuse("invalid_option", field="con", value=con, route=route)
-    alone, items = read_files(path)
+    files = files_at(path)
+    block = shared.find(files, path)
+    if block is not None:
+        files = [file for file in files if file.resolve() not in block.others]
+    alone, items = read_files(files)
     faults = Faults()
     for name in alone:
-        if name not in ("dialect", "week_start", "day_boundary"):
+        if name not in ("dialect", "week_start", "day_boundary", shared.KEY):
             faults.add(None, name, "there is no such section")
     dialect, boundary = alone.get("dialect"), alone.get("day_boundary", "UTC")
     if dialect is not None and not isinstance(dialect, str):
@@ -95,6 +100,9 @@ def load(path: str | PathLike, con: object = None) -> "Definitions":
     held = {section: shaped(found, faults) for section, found in items.items()}
     _check_sql(held, dialect, con, faults)
     faults.check()
+    if block is not None:
+        held["metrics"] += shared.entries(block, held["fact_sources"], faults)
+        faults.check()
     checked = Held(held, boundary)
     checked.check(faults)
     faults.check()
@@ -466,11 +474,44 @@ class _Reader:
         if metric["type"] == "retention":
             first, after = _band(metric)
             return self.measure("occurred", ref, first=first, after=after)
+        window = {"after": ref["window_days"], "promises": self.promises(metric)}
         if metric["type"] == "conversion":
-            return self.measure("occurred", ref, after=ref["window_days"])
+            return self.measure("occurred", ref, **window)
         kind = KINDS[ref["aggregation"]]
         no_rows = "missing" if kind == "average" else "zero"
-        return self.measure(kind, ref, after=ref["window_days"], no_rows=no_rows)
+        return self.measure(kind, ref, no_rows=no_rows, **window)
+
+    def promises(self, metric: Mapping) -> tuple:
+        """What the file of a shared metric says of its tables; each is counted once."""
+        said = metric.get("promised")
+        if said is None:
+            return ()
+        found = []
+        for fact, column in said.keys:
+            key = f"row key {column} of {fact}"
+            if key not in self.tables:
+                events, source, _ = self.events(fact)
+                _check_has(source, events.table, [column])
+                self.tables[key] = shared.RowKey(source["name"], events, column)
+            found.append(self.tables[key])
+        if said.roster is not None:
+            key = "roster {} of {}".format(*said.roster)
+            if key not in self.tables:
+                self.tables[key] = self.roster(metric["item"], *said.roster)
+            found.append(self.tables[key])
+        return tuple(found)
+
+    def roster(self, item: object, name: str, column: str) -> shared.Roster:
+        """The table of the units that count, by its name, which may have a schema before it."""
+        *where, table = name.split(".")
+        try:
+            units = self.con.table(table, database=tuple(where) or None)
+        except Exception as fault:  # each warehouse has errors of its own
+            reason = f"{self.con.name} cannot read its population {name!r}: {type(fault).__name__}"
+            faulty(item.file, item.place, reason)
+        if column not in units.columns:
+            faulty(item.file, item.place, f"its population {name!r} has no column {column!r}")
+        return shared.Roster(name, units.select(unit=units[column]))
 
     def before(self, ref: Mapping, days: int) -> Measure:
         """The covariate a metric brings itself: the sum of its rows before exposure (§4.3)."""

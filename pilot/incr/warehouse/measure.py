@@ -67,6 +67,7 @@ class Measure:
     where: object = None  # a condition on rows; how far the table is loaded is judged on all rows
     missing: str = "refuse"  # what a null in `column` means: one of MISSING
     no_rows: str = "zero"  # what a unit without a row gets: one of NO_ROWS
+    promises: tuple = ()  # what a file of shared metrics says of the tables, to check on their rows
 
     @property
     def last(self) -> int:

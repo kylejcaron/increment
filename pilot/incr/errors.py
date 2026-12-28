@@ -130,7 +130,10 @@ CODES: dict[str, tuple[type[IncrError], str]] = {
     "invalid_steps": (InvalidData, "cycles, periods or steps are not whole numbers without a gap"),
     "invalid_schedule": (InvalidData, "a schedule has periods too many, too few or of a wrong arm"),
     "missing_assignment": (InvalidData, "a schedule's log lacks the arm of a period"),
-    "unmatched_rows": (InvalidData, "rows are off their schedule, repeated or of another arm"),
+    "unmatched_rows": (
+        InvalidData,
+        "rows are off their schedule or roster, repeated or of another arm",
+    ),
     "invalid_times": (InvalidData, "event times are missing, no times, or all off the calendar"),
     "invalid_forecast": (InvalidData, "a forecast is not one a period, made before assignment"),
     "implausible_split": (InvalidData, "orders do not split like the probability they are said to"),

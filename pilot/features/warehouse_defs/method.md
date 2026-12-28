@@ -102,6 +102,28 @@ Instants are compared as UTC. The refusals are checked by a query of their own, 
 
 A dimension's property is then a property of the event, so a unit's *trait* from it (`warehouse_reader` §2.5) needs an event of the unit: a unit with no event before exposure has no `pre_exposure` trait, although the dimension knows it.
 
+### 3.5 Shared metrics
+
+A `metric_definitions:` block, one over all files, names a file of the package `increment_metrics` and which of its metrics to `use`. That file, and any it imports, lies in the directory of the definitions and is not read as definitions of ours. Each metric becomes the entry of `metrics:` it stands for (`incr/warehouse/shared.py`), and from there on nothing tells it apart:
+
+| There | Here |
+|---|---|
+| a formula `a / b` of two sums or row counts | `ratio`; each side keeps its own filter |
+| `per_unit_mean` | `mean`, with `sum` or `count` |
+| `conversion` | `conversion` |
+
+Other formulas and filters through a join or on a date are refused (`unsupported`), as today. A sum needs the fact with the same column and `missing: error`; a count, one without `missing: skip`; a filter, one property with the same column and type.
+
+What the shared file says of its tables is counted in the statement of the analysis, for the metrics it reads:
+
+| Said | Refused when | Code |
+|---|---|---|
+| `row_key` names each row once | over all rows of the fact, a key repeats; a key, unit or time is null | `duplicate_units`, `missing_values` |
+| the population is who counts | its rows are not exactly the enrolled units, each once | `unmatched_rows`, `duplicate_units`, `missing_values` |
+| | its key has another type than the exposures' unit; the experiment has a `trigger` | `invalid_option`, `unsupported` |
+
+Today's checks are the same. They are stricter than a wrong number needs in two places, and are kept: rows of people outside the experiment count too, and so do rows outside a metric's filter and days.
+
 ## 4. What a plan is as an analysis
 
 ### 4.1 Metrics
@@ -159,7 +181,6 @@ Nothing here produces a number. What a definition cannot serve is refused before
 | The definitions catalog, offline binding, `catalog_path` (`ses`) | `spec.save(<file>)` and `incr.load`; the YAML files themselves | a copy that notices the files have changed since |
 | `materialize`, `store=`, temporary tables | none: nothing is created in the warehouse | a second read of the same tables is a second query |
 | `coherence="live"` | none needed: one statement is one moment of every table | |
-| `metric_definitions:` with files of shared metrics (package `increment_metrics`) | each metric under `metrics:` | metrics kept once for several tools |
 | Percentile limits | `upper_value: <a number>` | note `winsor` §7 |
 | `run(metrics=, decision_method=, exploratory_metrics=)` | `spec.replace(metrics=[...])`; a metric in the plan | trying a metric without touching the file |
 | One rule for gaps per covariate of one method | one rule for all of a method | |

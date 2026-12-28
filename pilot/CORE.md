@@ -100,7 +100,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 ## Who may import what
 
 1. No core file imports a unit. `_units.py`, and `__init__.py` for its lazy public names, alone may call `importlib`, each on names in its own table. A test loads every entry.
-2. A unit imports the core and itself. The dashboard imports `incr` as a user does, and only its public names.
+2. A unit imports the core and itself. The dashboard imports `incr` as a user does, and only its public names. `increment_metrics`, which not every install has, is imported by `incr/warehouse/shared.py` alone, and only for a definitions file with `metric_definitions:`.
 3. What two units need goes one of three ways: it becomes a core file; it is handed over as an argument by the core or the user; or the two are one unit in one folder.
 
 4. A class name means one thing in the whole package. A unit's own kind of a core word says whose it is: `PeriodValues`, `GroupWeights`, `SwitchbackEstimate`. The one exception is a public word, `Baseline`, which a switchback has of its own under `incr.switchback`.

@@ -62,6 +62,9 @@ class UnitSteps:
             for name, one in self.measures.items()
             if one.kind != "latest" and name != took_up
         }
+        self.promises = tuple(
+            dict.fromkeys(promise for one in self.measures.values() for promise in one.promises)
+        )
         self.sources = self._sources()
         held = connection([said.table, *(one.table for one in self.sources)])
         self.query = Statement(held, said.offset)
@@ -76,6 +79,24 @@ class UnitSteps:
         self.matched: dict[int, object] = {}  # by table with a window: its rows of enrolled units
         self.days = [self._days(at) for at in range(len(self.sources))]
         self.table = self._units()
+
+    def with_promises(self, row: object) -> object:
+        """A table of one row with what each promise of the measures counts beside it."""
+        for at, promise in enumerate(self.promises):
+            row = row.cross_join(promise.counts(self).rename(f"promise_{at}_{{name}}"))
+        return row
+
+    def check_promises(self, fact: Mapping[str, object]) -> None:
+        """Refuse tables that break a promise, by the counts of `with_promises`."""
+        for at, promise in enumerate(self.promises):
+            own = f"promise_{at}_"
+            promise.check(
+                {
+                    name.removeprefix(own): int(held or 0)
+                    for name, held in fact.items()
+                    if name.startswith(own)
+                }
+            )
 
     # Which tables, and how far each is loaded
 
@@ -629,14 +650,17 @@ def _check_copy(found: UnitSteps, units: object) -> None:
     """Refuse what `incr.analyze` would and the rows alone no longer show."""
     said, seen = found.said, found.seen
     gaps = [name for name in found.measures if f"gaps_{name}" in units.columns]
-    if not gaps and found.cluster is None and said.conflicting != "refuse":
+    checked = gaps or found.promises or found.cluster is not None or said.conflicting == "refuse"
+    if not checked:
         return
     fact = seen.aggregate(mixed=seen.mixed.sum(), unassigned=seen.unassigned.sum())
     sums = {name: units[f"gaps_{name}"].sum() for name in gaps}
     if found.cluster is not None:
         sums["incr_relabelled"] = units.count(where=units.labels > 1)
-    fact = found.query.look(fact.cross_join(units.aggregate(**sums)) if sums else fact)
+    fact = fact.cross_join(units.aggregate(**sums)) if sums else fact
+    fact = found.query.look(found.with_promises(fact))
     refuse_conflicting(said, fact)
     refuse_relabelled(found.cluster, fact.get("incr_relabelled") or 0)
+    found.check_promises(fact)
     for name in gaps:
         refuse_gaps(said.measures[name], name, int(fact[name] or 0))

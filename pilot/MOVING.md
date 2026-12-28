@@ -13,6 +13,7 @@ Files do not move: a result, a plan, an artifact or a store saved by today's pac
 | `from_frame(df, shape="summary", unit=, group=, control=, metrics=, plan=)` then `run(experiment, reader)`; `Experiment`, `ExperimentReader`, `SourceReference` | `incr.analyze(df, arm=, control=, unit=, metrics=)`, one call; the keywords as a value: `incr.Spec` |
 | `shape="panel"`, `exposure_date=`; `View.daily()`, `View.asof()`, `View.breakout(...)` | `date=`, `exposed=`; `trend="daily"`, `trend="cumulative"`, `by=`, one per call |
 | `from_definitions`, `load_definitions`, `Definitions`, `ExperimentDefinition` | `incr.warehouse.load(path, con)`, or `incr.Exposures` in Python |
+| a `metric_definitions:` block in the definitions, with a file of shared metrics | the same block, word for word; `incr.warehouse.load` reads it ([an example](guides/warehouse.md)) |
 | `from_unit_day_artifact` | `exposures.units(spec)` written where you like, or `summary.save(path)` |
 | `from_moments` | `incr.Summary.from_stats(stats, metrics=)`, or `incr.load(path)` of a saved summary |
 | `from_switchback_frame`, `draw_switchback_schedule`, `SwitchbackObservationSchedule` | `design=schedule` in `analyze`; `incr.switchback.draw`; `incr.switchback.Schedule(law, log, units=, cycles=, control=)` |

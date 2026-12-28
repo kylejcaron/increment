@@ -698,7 +698,7 @@ class _Exposed(_UnitStatement):
         found = found.cross_join(self.found.first.aggregate(early=early.sum()))
         for at, rows in self.found.matched.items():
             found = found.cross_join(rows.aggregate(**{f"matched_{at}": rows.count()}))
-        return found.cross_join(self.found.loaded)
+        return self.found.with_promises(found.cross_join(self.found.loaded))
 
     def by_day(self, trend: str) -> object:
         return self.found.by_day(trend)
@@ -718,6 +718,7 @@ class _Exposed(_UnitStatement):
             reason = "no unit was exposed in these days"
             route = "start=, end= and exposures that hold this experiment's units"
             refuse("too_few_arms", field="start", value=said.start, route=route, reason=reason)
+        self.found.check_promises(self.fact)
         self.check_arms()
         if self.told:
             refuse_uptake(self.uptake, fact["odd_uptake"], fact["empty_uptake"])

@@ -13,7 +13,7 @@ _ = con.raw_sql("""
 CREATE TABLE exposures AS SELECT i AS user_id, CASE WHEN i % 2 = 0 THEN 'old' ELSE 'new' END AS arm,
   CASE WHEN i % 3 = 0 THEN 'us' ELSE 'eu' END AS country,
   TIMESTAMP '2025-03-03' + INTERVAL 1 MINUTE * (i * 7 % 7200) AS seen_at FROM range(4000) t(i);
-CREATE TABLE payments AS SELECT i % 4000 AS user_id, 5.0 + i % 4000 % 40 + i % 7 AS amount,
+CREATE TABLE payments AS SELECT i AS payment_id, i % 4000 AS user_id, 5.0 + i % 4000 % 40 + i % 7 AS amount,
   TIMESTAMP '2025-02-24' + INTERVAL 1 MINUTE * (i * 7919 % 28800) AS paid_at FROM range(24000) t(i);
 UPDATE payments SET amount = amount + 3 FROM exposures e
   WHERE e.user_id = payments.user_id AND arm = 'new' AND paid_at > seen_at;
@@ -106,6 +106,65 @@ A user whose days are not over is empty in that table, not zero. If there are an
 **Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place.
 
 DuckDB and PostgreSQL are tested. For Snowflake and BigQuery the query was written out and never run. `incr` sends queries that only read; for SQL in definition files, PostgreSQL makes a temporary view and drops it. That SQL is refused if it would change anything, but it can read whatever your connection may read, so a file from someone you do not trust needs a connection that may read little.
+
+## Metrics shared with other tools
+
+Metrics that a report also reads can stay in one file of the format [`increment-metrics`](https://github.com/kylejcaron/increment/tree/main/packages/metric-definitions). A `metric_definitions:` block beside the other sections takes some of them, by name. It needs `pip install "increment[metric-definitions]"`.
+
+```python
+from pathlib import Path
+
+Path("definitions").mkdir()
+_ = Path("definitions/shop.metrics.yaml").write_text("""
+version: 1
+sources:
+  payments: {table: payments, row_key: payment_id, entities: {user: user_id}, time: paid_at}
+measures:
+  revenue: {source: payments, sum: amount}
+  payment_count: {source: payments, count_rows: true}
+metrics:
+  revenue_per_payment: {formula: revenue / payment_count}
+""")
+_ = Path("definitions/checkout.yaml").write_text("""
+metric_definitions:
+  file: shop.metrics.yaml  # in this folder, or one below it
+  use: [revenue_per_payment]
+  sources: {payments: payments}  # a source there: a fact source here
+  measures: {revenue: paid, payment_count: paid}  # a sum or count there: a fact here
+  metrics:
+    revenue_per_payment: {entity: user, window_days: 7, preferred_direction: increase}
+fact_sources:
+  - name: payments
+    sql: SELECT *, 'paid' AS event FROM payments
+    timestamp_column: paid_at
+    entities: [user_id]
+    facts: [{name: paid, column: amount}]
+exposures:
+  - {name: seen, sql: "SELECT user_id AS unit_id, seen_at AS ts, arm AS group_id FROM exposures"}
+experiments:
+  - name: checkout
+    exposure: seen
+    unit: user_id
+    start: 2025-03-03
+    end: 2025-03-07
+    observation_end: 2025-03-14
+    control_group: old
+    allocation: {old: 0.5, new: 0.5}
+    plan: {primary: revenue_per_payment}
+""")
+definitions = incr.warehouse.load("definitions", con)
+incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))
+```
+```text
+metric               arm  control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
+revenue_per_payment  new  26.9854  30.7428    0.1392  0.1095        0.1698        lift   0.95        7.32e-22  better   null
+decision: pass
+arm sizes: consistent with each unit drawn on its own at these shares
+```
+
+- **What can be taken:** a ratio of two named sums or row counts, a `per_unit_mean` and a `conversion`. Any other formula, and a filter on a joined table or on a date, is refused, with what to write instead.
+- **What is checked:** the file says that `row_key` names each row once. If one repeats or is empty, or a payment has no user or no time, there is no result. That holds for every row of the fact, also of people outside the experiment.
+- **A population** (for `per_unit_mean` and `conversion`) must hold exactly the users enrolled, each once, and the experiment can have no `trigger:`. A metric written under `metrics:` needs no such table: it counts every user enrolled.
 
 ## What is fetched
 
