@@ -858,8 +858,8 @@ requires-dist = [
     { name = "pyyaml", marker = "extra == 'warehouse'", specifier = ">=6.0.3" },
     { name = "scipy", specifier = ">=1.15.0" },
     { name = "scipy", marker = "python_full_version >= '3.14'", specifier = ">=1.16.1" },
-    { name = "sqlglot", marker = "extra == 'demo'", specifier = ">=30.14,<30.18" },
-    { name = "sqlglot", marker = "extra == 'warehouse'", specifier = ">=30.14,<30.18" },
+    { name = "sqlglot", marker = "extra == 'demo'", specifier = ">=29.0.1,<30.18" },
+    { name = "sqlglot", marker = "extra == 'warehouse'", specifier = ">=29.0.1,<30.18" },
 ]
 provides-extras = ["demo", "metric-definitions", "warehouse"]
 

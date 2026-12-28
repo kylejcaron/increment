@@ -2,6 +2,10 @@
 
 The newest release comes first. [GitHub releases](https://github.com/kylejcaron/increment/releases) have the notes of each version.
 
+## 0.2.0a2
+
+- `increment[warehouse]` works with SQLGlot from 29.0.1, not only from 30.14, so it can be installed beside packages that still ask for SQLGlot 29.
+
 ## 0.2.0a1: a new package under the old name
 
 **Every call is new.** Code written for 0.1 stops at the first old name or keyword, and the message says what to write now. One call analyzes a table, `incr.analyze(df, arm=, control=, metrics=)`, and the same words serve a warehouse, a switchback and a plan. [Moving from 0.1](../moving.md) has every old name with what you write now. To stay, install `"increment<0.2"`.
