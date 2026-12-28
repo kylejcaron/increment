@@ -12,12 +12,12 @@ from datetime import time as Time
 from decimal import Decimal
 from numbers import Real
 from types import MappingProxyType
-from typing import Any, NamedTuple, NoReturn, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, Protocol
 
 import numpy as np
 
 from increment.columns import missing, open_table
-from increment.errors import check_alpha, check_count, check_text, keep, refuse
+from increment.errors import check_alpha, check_count, check_text, keep, refuse, removed
 from increment.numerics import interval, p_value
 from increment.tables import Piece, Printed, as_frame, as_told
 
@@ -639,3 +639,7 @@ def _recorded(held: _Log, actions: tuple[str, ...]) -> np.ndarray:
     needs = f"a mapping of {', '.join(actions)} to probabilities that add up to 1"
     held.refuse_rows("inconsistent_log", "logging", np.array(wrong), needs)
     return np.array(rows)
+
+
+if not TYPE_CHECKING:
+    __getattr__ = removed(__name__)

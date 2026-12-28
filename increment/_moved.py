@@ -12,11 +12,11 @@ STAY = 'pip install "increment<0.2"'
 # What to write now -> the names of 0.1, below `increment.`, that it stands for.
 _INSTEAD = {
     "incr.analyze(df, arm=, control=, unit=, metrics=), one call": (
-        "from_frame run Experiment ExperimentReader SourceReference"
+        "from_frame run Experiment ExperimentReader SourceReference frame"
     ),
     "trend='daily', trend='cumulative' or by= in incr.analyze": "View",
     "incr.warehouse.load(path, con), or incr.Exposures in Python": (
-        "from_definitions load_definitions Definitions ExperimentDefinition"
+        "from_definitions load_definitions Definitions ExperimentDefinition semantics"
     ),
     "exposures.units(spec) of an incr.Exposures, written where you like": (
         "from_unit_day_artifact artifacts"
@@ -55,6 +55,11 @@ _INSTEAD = {
     "incr.warehouse.sql(exposures, spec), exposures.units(spec)": "query",
     "nothing: no call takes a digest": "digest",
     "nothing: the generators are not in the package": "simulate",
+    "incr.analyze and the calls beside it; this file was never public": (
+        "absorption breakout builders cate comparisons compatibility decide decision decision_wire "
+        "declarations estimation experimental impute kernel readouts reporting result_envelope "
+        "sequential_source sequential_state sources summaries winsor"
+    ),
     "print(result), result.to_frame()": (
         "tables.readout_table tables.estimates_to_readout tables.contrast_results_to_readout"
     ),
@@ -94,7 +99,10 @@ _INSTEAD = {
 NOW = {f"increment.{name}": now for now, names in _INSTEAD.items() for name in names.split()}
 
 # Modules that kept their name, with names in 0.1 that are not all listed above.
-_IN_PART = ("assignment", "dashboard", "errors", "overlap", "store")
+_IN_PART = (
+    *("assignment", "dashboard", "errors", "logged_policy"),
+    *("overlap", "plan", "store", "switchback", "tables"),
+)
 
 # The keywords that a class of 0.1 took and the one of the same name does not -> why, and what to
 # write in the same call, "" where nothing is.
@@ -151,7 +159,7 @@ def told(name: str) -> str | None:
         if module not in _IN_PART or not own or own.startswith("_"):
             return None
         there = f"module 'increment.{module}' has no attribute {own!r}"
-        return f"{there}; if this is a name of 0.1: {PAGE}, the row of increment.{module}"
+        return f"{there}; if this is a name of 0.1: {PAGE}"
     lines = (
         f"{name} was in increment 0.1 and is gone",
         f"  now:   {NOW[name]}",

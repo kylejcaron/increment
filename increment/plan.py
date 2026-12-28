@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
+from typing import TYPE_CHECKING
 
 from increment import _units
 from increment.cells import (
@@ -21,7 +22,7 @@ from increment.cells import (
     Test,
     Verdict,
 )
-from increment.errors import refuse
+from increment.errors import refuse, removed
 from increment.metrics import Metric, written
 from increment.numerics import down, p_value
 from increment.sample_ratio import SampleRatio
@@ -395,3 +396,7 @@ def _arm_reasons(sizes: SampleRatio) -> set[str]:
         return {"trigger_mismatch" if sizes.reason == "triggered" else "allocation_mismatch"}
     declared = sizes.reason != "allocation_not_declared"
     return {"allocation_not_checked" if declared else "allocation_not_declared"}
+
+
+if not TYPE_CHECKING:
+    __getattr__ = removed(__name__)

@@ -5,6 +5,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 ## 0.2.0a2
 
 - `increment[warehouse]` works with SQLGlot from 29.0.1, not only from 30.14, so it can be installed beside packages that still ask for SQLGlot 29.
+- Every module of 0.1 that is gone, such as `increment.frame` and `increment.semantics`, says what to write now. 24 of them gave a bare `No module named`.
 
 ## 0.2.0a1: a new package under the old name
 

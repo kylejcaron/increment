@@ -25,6 +25,9 @@ LINES = {  # what people wrote -> the call they are told
     "from increment.errors import InvalidRequestError": "incr.InvalidArgument",
     "from increment.assignment import compile_allocation": "incr.assignment.compile(",
     "from increment.dashboard import dashboard_html": "incr.dashboard.html(",
+    "from increment.frame import from_unit_panel": "incr.analyze(",
+    "import increment.semantics.models": "incr.warehouse.load(",
+    "from increment.estimation.encouragement import wald": "incr.analyze",
 }
 
 
@@ -67,10 +70,13 @@ def test_a_keyword_of_0_1_is_told_what_took_its_place(name):
         getattr(incr, name)(colour=1)
 
 
-@pytest.mark.parametrize("module", ["assignment", "dashboard", "errors", "overlap", "store"])
+KEPT_FILES = "assignment dashboard errors logged_policy overlap plan store switchback tables"
+
+
+@pytest.mark.parametrize("module", KEPT_FILES.split())
 def test_a_name_that_is_not_listed_leads_to_the_page_of_old_names(module):
     """0.1 had hundreds, such as `overlap.OverlapPlan`; a mistake of today is told the same."""
-    page = rf"0\.1: https://\S+/docs/moving\.md, .*increment\.{module}"
+    page = rf"increment\.{module}.*0\.1: https://\S+/docs/moving\.md"
     with pytest.raises(ImportError, match=page):
         exec(f"from increment.{module} import OverlapPlan", {})
     found = import_module(f"increment.{module}")

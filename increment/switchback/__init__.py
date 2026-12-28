@@ -10,6 +10,7 @@ steps where it may.
 
 from typing import TYPE_CHECKING
 
+from increment.errors import removed
 from increment.switchback.declare import Coin, FixedCount, Paired
 from increment.switchback.schedule import Realized, Schedule, check, draw
 
@@ -33,7 +34,7 @@ if not TYPE_CHECKING:  # a type checker that saw this would accept every misspel
     def __getattr__(name: str) -> object:
         """A name of planning, whose solvers an analysis does not load."""
         if name not in _PLANNING:
-            raise AttributeError(f"module 'increment.switchback' has no attribute {name!r}")
+            removed(__name__)(name)
         from increment.switchback import planning
 
         globals()[name] = found = getattr(planning, name)
