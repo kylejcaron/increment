@@ -134,6 +134,15 @@ def test_release_requires_a_successful_nightly_on_this_commit(tmp_path, runs, ve
     assert f"run `gh workflow run nightly.yml --ref main` while main is at {SHA}" in result.stdout
 
 
+def test_a_job_that_failed_the_nightly_run_is_named(tmp_path):
+    """Else an outage of a warehouse would block a release without saying so."""
+    failed = _check("warehouses / Snowflake", conclusion="failure")
+    nightlies = [{"workflow_runs": [_nightly(conclusion="failure")]}]
+    result = _gate(tmp_path, [[_check(), failed]], nightlies=nightlies)
+    assert result.returncode != 0
+    assert "warehouses / Snowflake" in result.stdout and "gh run rerun" in result.stdout
+
+
 def test_bump_does_not_deadlock_on_its_own_running_check(tmp_path):
     own = _check("tag", status="in_progress", conclusion=None, details_url=RUN_URL + "job/1")
     result = _gate(tmp_path, [[own, _check()]])

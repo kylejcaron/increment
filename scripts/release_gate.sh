@@ -37,6 +37,16 @@ if ! printf '%s' "$runs" | jq -e --arg sha "$SHA" \
   exit 1
 fi
 
+bad=$(printf '%s' "$runs" | jq -r \
+  '.[] | select(.status != "completed" or
+    (.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")) | .name')
+if [ -n "$bad" ]; then
+  echo "::error::these checks are unfinished or did not pass on $SHA:"
+  printf '%s\n' "$bad"
+  echo '::error::if a warehouse was down, run its jobs again: `gh run rerun <run id> --failed`'
+  exit 1
+fi
+
 if ! gh api --paginate --slurp \
   "repos/${repo}/actions/workflows/nightly.yml/runs?head_sha=${SHA}&status=completed&per_page=100" \
   | jq -e --arg sha "$SHA" \
@@ -44,15 +54,6 @@ if ! gh api --paginate --slurp \
       and .conclusion == "success")' >/dev/null; then
   echo "::error::a successful nightly run is required on $SHA before release"
   printf '::error::run `gh workflow run nightly.yml --ref main` while main is at %s, or wait for the scheduled run\n' "$SHA"
-  exit 1
-fi
-
-bad=$(printf '%s' "$runs" | jq -r \
-  '.[] | select(.status != "completed" or
-    (.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")) | .name')
-if [ -n "$bad" ]; then
-  echo "::error::these checks are unfinished or did not pass on $SHA:"
-  printf '%s\n' "$bad"
   exit 1
 fi
 

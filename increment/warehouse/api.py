@@ -139,7 +139,8 @@ def armed(data: object, spec: Spec) -> tuple[object, int | None]:
         units = data.select(held=held)
     else:
         units = data.group_by(spec.unit).aggregate(held=held.any())
-        held = held.any().over(group_by=spec.unit)
+        # Not `any`, which Ibis takes over the rows so far in Snowflake and in BigQuery.
+        held = without_nan(data[spec.arm]).count().over(group_by=spec.unit) > 0
     lost = units.aggregate(lost=units.count(where=~units.held))
     lost = Statement(connection([data])).look(lost)["lost"]
     return (data.filter(held) if lost else data), lost

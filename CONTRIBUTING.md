@@ -96,17 +96,20 @@ CI runs all of it on every pull request, without labels or exceptions: the check
 the tests on each Python, the slow tests, PostgreSQL, the wheel on Linux, macOS and
 Windows, the pages with every notebook, and the assignment SDKs. Each night the
 whole suite runs in random order with the newest and with the lowest dependencies
-that `pyproject.toml` allows; a failure opens an issue.
+that `pyproject.toml` allows, and the `cloud` tests run on Snowflake and BigQuery; a
+failure opens an issue. For a change of the warehouse's SQL, run those before you merge:
+`gh workflow run warehouse-backends.yml --ref <your branch>`.
 
 ## Tests
 
-There are two groups, the default and `slow`, and two more marks:
+There are two groups, the default and `slow`, and three more marks:
 
 | Mark | For a test that | Given by |
 |---|---|---|
 | `slow` | takes over 1 second, or over 5 if it is `integration` too | you |
 | `integration` | opens a warehouse, another process or a browser | the fixtures of `tests/conftest.py`, else you |
 | `tooling` | tests the repository: releases, workflows, hooks | you |
+| `cloud` | also runs on Snowflake and BigQuery | you |
 
 A test without `integration` that opens a warehouse or a process fails and says so.
 
@@ -121,7 +124,9 @@ A test without `integration` that opens a warehouse or a process fails and says 
   what it found goes in the method note with the number of runs, and at most one small
   case of it stays as a `slow` test.
 - **Warehouses.** `tests/warehouse_support.py` gives DuckDB in memory, or a schema
-  of its own on PostgreSQL. A test must run on both. <!-- cloud -->
+  of its own on PostgreSQL. A test must run on both. Mark one `cloud` if it reaches SQL
+  that no `cloud` test reaches yet: those also run on Snowflake and BigQuery, where
+  every query costs money. Other warehouses are not tested.
 
 The pages are tested too: `tests/test_api_page.py` runs the examples of the API page
 and the guides in order and compares what they print, and
@@ -182,11 +187,15 @@ caller needs. History and derivations belong in git and in the method notes.
 The tag is the version. `bump` works it out, checks the commit and makes the tag;
 `release.yml` builds, tests and publishes.
 
-1. CI is green on the commit, and so is a nightly run. Start one if needed:
+1. CI is green on the commit, and so is a nightly run. Start one by hand: only then does it
+   run the warehouse tests on Snowflake and BigQuery too, which cost money:
 
    ```bash
    gh workflow run nightly.yml --ref main
    ```
+
+   An outage of Snowflake or BigQuery makes that run red too, and `bump` names the job.
+   Once it is over, `gh run rerun <run id> --failed` runs that job alone.
 
 2. Preview, and read the version in the summary of the run:
 

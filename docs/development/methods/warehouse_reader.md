@@ -217,7 +217,9 @@ When a table has rows and none belongs to an enrolled unit, `no_events` says so 
 
 ## 8. Other warehouses
 
-The tests run on DuckDB, and with `INCR_TEST_POSTGRES=<url>` on PostgreSQL, with the session on New York time (`tests/warehouse_support.py`). For Snowflake and BigQuery the statements were written out by Ibis and parsed by SQLGlot in the dialect, and read for the faults an independent review had found: steps quoted in every place, times moved as timestamps, no null in `GREATEST`. <!-- cloud -->
+The tests run on DuckDB, and with `INCR_TEST_POSTGRES=<url>` on PostgreSQL, with the session on New York time (`tests/warehouse_support.py`). Those marked `cloud` reach every construct of the SQL in about 60 queries. With `INCR_TEST_CLOUD=snowflake` or `bigquery` they run there, each against the same data as a dataframe or in plain Python. Other warehouses that Ibis reaches are not tested.
+
+Ibis gives an `any` over a window only the rows so far on Snowflake and BigQuery, without an error, so rows of other experiments could be counted: ask with a `count` over the window instead.
 
 The package sends one query that reads. For SQL in definition files Ibis asks PostgreSQL for the columns through a temporary view, which it drops.
 

@@ -25,6 +25,13 @@ def no_links(*names):
 
 METRICS = [incr.mean("y", role="primary", better="higher"), incr.mean("z")]
 EACH = pytest.mark.parametrize("kind", ["folder", "sqlite", "schema"])  # a schema of DuckDB
+PLACES = {  # how a schema of a warehouse is named
+    "schema": lambda con, name: name,
+    "catalog and schema": lambda con, name: f"{con.current_catalog}.{name}",
+}
+EACH_AND_CLOUD = pytest.mark.parametrize(
+    "kind", ["folder", "sqlite", *(pytest.param(kind, marks=pytest.mark.cloud) for kind in PLACES)]
+)
 
 
 def result(shift=0.0, **options):
@@ -42,7 +49,7 @@ def store(kind, tmp_path):
         yield incr.Store(tmp_path / "deep" / "results")
         return
     con = ibis.sqlite.connect() if kind == "sqlite" else connect()
-    yield incr.Store(con, schema=new_schema(con) if kind == "schema" else None)
+    yield incr.Store(con, schema=PLACES[kind](con, new_schema(con)) if kind in PLACES else None)
     con.disconnect()
 
 
@@ -71,7 +78,7 @@ def test_a_result_comes_back_by_name_as_the_last_and_as_the_last_before_a_moment
     assert store.load("checkout", before=tomorrow.isoformat()) == third
 
 
-@EACH
+@EACH_AND_CLOUD
 def test_the_runs_say_what_was_concluded_and_what_was_decided_by_whom(store):
     empty = store.runs(backend="polars")
     kept = result()

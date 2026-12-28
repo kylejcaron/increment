@@ -134,6 +134,15 @@ def test_the_postgresql_run_is_refused_without_a_server() -> None:
     assert "usage: make test-postgres" in ran.stdout
 
 
+def test_each_warehouse_job_asks_for_its_warehouse() -> None:
+    """Without that the same tests would pass on DuckDB, and nothing would say so."""
+    jobs = _jobs("warehouse-backends.yml")
+    assert set(jobs) == {"snowflake", "bigquery"}
+    for name, job in jobs.items():
+        (step,) = (step for step in job["steps"] if "pytest" in step.get("run", ""))
+        assert "-m cloud" in step["run"] and step["env"]["INCR_TEST_CLOUD"] == name
+
+
 @pytest.mark.parametrize(
     ("event", "branch", "results", "reported"),
     [

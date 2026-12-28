@@ -107,7 +107,7 @@ revenue  treatment  44.3805  47.9295    0.0800  0.0397        0.1218        7.49
 effects are lifts, relative to control; 95% intervals
 ```
 
-DuckDB and PostgreSQL are tested on every change. <!-- cloud -->
+The queries are tested on DuckDB and PostgreSQL with every change, and on Snowflake and BigQuery before a release. Other warehouses that Ibis reaches are not tested.
 Tables, metrics and experiments can also live in [YAML files](https://getincrement.io/docs/guides/warehouse/).
 
 ## What else it does

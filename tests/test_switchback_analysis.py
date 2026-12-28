@@ -285,7 +285,10 @@ def con():
     return connect()
 
 
-@pytest.mark.parametrize("name", ["paired", "fixed shared", "coin, two arms"])
+@pytest.mark.parametrize(
+    "name",
+    [pytest.param("paired", marks=pytest.mark.cloud), "fixed shared", "coin, two arms"],
+)
 def test_neither_order_nor_library_nor_warehouse_matters(name, con):
     schedule = scheduled(LAWS[name])
     table = panel(schedule)
@@ -342,12 +345,13 @@ def timed(*, shared=False):
 
 
 def events(schedule):
-    """Two events in every step that counts, except in one period, and some outside the schedule."""
+    """Two events in every step, at its first and its last microsecond, except in one period, and some
+    outside the schedule."""
     rows = []
     for row in schedule.to_frame("polars").iter_rows(named=True):
         for step in (0, 1, 2):
             for part in (0, 1):
-                at = row["period_start"] + timedelta(hours=2 * step, minutes=119 * part)
+                at = row["period_start"] + timedelta(hours=2 * (step + part), microseconds=-part)
                 if (row["unit"], row["cycle"]) != ("n", 2):
                     value = 1.5 + (row["arm"] != "a") + row["cycle"] % 3
                     rows.append((row["unit"], at, value if step else 1e6))
@@ -376,7 +380,14 @@ def test_events_in_pandas_fall_in_the_same_step_whatever_their_zone(zone):
         assert (found.rows, found.notes) == (wanted.rows, wanted.notes)
 
 
-@pytest.mark.parametrize("zone", ["UTC", "America/Los_Angeles", None])
+@pytest.mark.parametrize(
+    "zone",
+    [
+        pytest.param("UTC", marks=pytest.mark.cloud),
+        "America/Los_Angeles",
+        pytest.param(None, marks=pytest.mark.cloud),
+    ],
+)
 def test_events_fall_in_the_step_they_happen_in(zone, con):
     schedule = timed()
     table = events(schedule)

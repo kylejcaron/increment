@@ -17,7 +17,7 @@ from ibis import _
 import increment as incr
 from increment import measure
 
-from .warehouse_support import connect
+from .warehouse_support import ZONE, connect
 
 DAY = timedelta(days=1)
 START, END = date(2025, 3, 3), date(2025, 3, 8)
@@ -79,7 +79,7 @@ class World:
             )
         found = pl.Series(times, dtype=pl.Datetime("us"))
         return (
-            found.dt.replace_time_zone("UTC").dt.convert_time_zone("Asia/Kolkata")
+            found.dt.replace_time_zone("UTC").dt.convert_time_zone(ZONE)
             if self.zoned[name]
             else found
         )
@@ -244,12 +244,18 @@ def expected(world: World) -> dict[int, dict]:
     return found
 
 
+def seeds(*every: int, cloud: tuple[int, ...]) -> list:
+    """The worlds of a test, of which some are read in a cloud too."""
+    return [pytest.param(one, marks=[pytest.mark.cloud] * (one in cloud)) for one in every]
+
+
 @pytest.fixture(scope="module")
 def con():
     return connect()
 
 
-@pytest.mark.parametrize("seed", range(6))
+# Both have a clock of their own and zones; one is read by instants, the other by date and trigger.
+@pytest.mark.parametrize("seed", seeds(*range(6), cloud=(3, 5)))
 def test_every_value_of_every_unit_is_what_plain_python_reads(seed, con):
     world = World(seed)
     want = expected(world)
@@ -285,7 +291,7 @@ def test_a_day_of_a_series_is_an_analysis_that_ends_there(seed, con):
                     assert getattr(shown, name) == pytest.approx(getattr(row, name)), key
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", seeds(*range(4), cloud=(1,)))
 def test_who_took_up_in_time_is_what_plain_python_reads(seed, con):
     """From the instant of exposure, in days of 24 hours; only units whose time to do so is over."""
     world, days = World(200 + seed), [None, 2][seed % 2]

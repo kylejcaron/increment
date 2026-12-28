@@ -1,7 +1,9 @@
 name: nightly
 
 # The whole suite with its slow tests, on every Python, with the newest and with the lowest versions
-# that `pyproject.toml` allows. A release needs a green run on its commit.
+# that `pyproject.toml` allows. Started by hand, as before a release, it also runs the warehouse tests
+# on Snowflake and BigQuery, which cost money. A release needs a green run on its commit; after an
+# outage of a warehouse, run its failed jobs again.
 on:
   schedule:
     - cron: "0 6 * * *"
@@ -57,9 +59,16 @@ jobs:
       - run: uvx nox -s "tests_core_floor-${{ matrix.python }}"
       - run: uvx nox -s "tests_floor-${{ matrix.python }}" -- -m "" --durations=10
 
+  warehouses:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/warehouse-backends.yml
+    secrets: inherit
+
   report-failure:
     name: report a failed nightly run
-    needs: [newest, lowest]
+    needs: [newest, lowest, warehouses]
     # A job over its time limit counts as cancelled; whoever cancels a run by hand needs no issue.
     if: >-
       always() && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') ||
@@ -80,9 +89,10 @@ jobs:
             gh issue comment "$existing" --repo "$REPOSITORY" --body "Nightly failed again: $RUN_URL"
           else
             gh issue create --repo "$REPOSITORY" --title "Nightly failed: $RUN_URL" \
-              --label nightly-failure --body "See $RUN_URL. No release is possible until a run is green."
+              --label nightly-failure --body "See $RUN_URL. No release is possible until a run is green. If only Snowflake or BigQuery was down: \`gh run rerun $RUN_ID --failed\`."
           fi
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

@@ -128,6 +128,7 @@ markers = [
     "integration: runs a query engine, another process or a browser",
     "slow: over 1 second, or over 5 seconds where it is integration too; left out unless asked for",
     "tooling: tests the repository, not the package",
+    "cloud: also run on Snowflake and BigQuery, a few that reach every construct of the SQL",
 ]
 filterwarnings = [
     "error",

@@ -117,7 +117,9 @@ def _keys(data: object, schedule: Schedule, forecasts: Sequence[str]) -> dict[st
     # with a zone on the session's clock, which changes in spring.
     clock = as_utc(at, data.get_backend().name)
     since = clock.delta(like(law.first_step, clock), unit="microsecond")
-    place = since // (law.step_length // MICROSECOND)
+    # Only a multiple is divided: Snowflake rounds a quotient of whole numbers to six digits.
+    step = law.step_length // MICROSECOND
+    place = (since - since % step) // step
     early, late = (at < start, ibis.literal(-1)), (at >= end, ibis.literal(_steps(schedule)))
     return keys | {"(place)": ibis.cases(early, late, else_=place)}
 

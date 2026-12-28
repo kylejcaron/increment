@@ -153,6 +153,8 @@ end    = start + d*C*K*S                   (asg:522-540)
 
 An event counts when `start <= t < end`; earlier and later ones are counted and dropped, whichever unit they name (`swc:28-58`). There is no daylight-saving rule: steps have a fixed length in UTC, so after a clock change a daily step begins an hour later by the local clock, and local times stored without a zone land in the wrong step (ran: `directed.calendar_daylight_saving`; the same feed gives 67.2 with zones and 37.2 without).
 
+On Snowflake a quotient of whole numbers is rounded to six digits, so an event just before the end of a step (the last 43 ms of a day) would land in the next one. The unit subtracts the remainder first and divides a multiple of `d`.
+
 The calendar's own fields (`asg:299-353`): `start`, a date and time with a zone, as ISO 8601 text or a native YAML time; `step`, a positive duration, as ISO 8601 (`PT1H`, `P1D`) or as `1 day`, `1:00:00`, `1 days 12:00:00`. A week is 7 days, a month 30, a year 365.
 
 ### 2.3 Combining the events of a step

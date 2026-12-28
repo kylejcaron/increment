@@ -141,7 +141,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - Days are UTC days, or at a fixed number of hours from it. There is no daylight saving time.
 - SQL in a definitions file is refused if it would change anything. It can still read whatever your connection may read, so a file from someone you do not trust needs a connection that may read little.
 - Some metrics [bring a row for each user](guides/warehouse.md#what-is-fetched) to your machine.
-<!-- cloud -->
+- Tested are DuckDB, PostgreSQL, Snowflake and BigQuery. The last two are tested with tables of a few thousand rows, which says nothing about time or cost on large ones. Other warehouses that Ibis reaches are not tested.
 
 ### Saved files
 

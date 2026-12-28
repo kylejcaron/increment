@@ -111,7 +111,9 @@ A user whose days are not over is empty in that table, not zero. If there are an
 
 **Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place. An experiment's `breakouts:` are checked and named when you print `definitions`, but no call reads them unasked: `incr.analyze(..., by="country")`, one at a time.
 
-DuckDB and PostgreSQL are tested on every change. <!-- cloud --> Increment sends queries that only read; for SQL in definition files, PostgreSQL makes a temporary view and drops it. That SQL is refused if it would change anything, but it can read whatever your connection may read, so a file from someone you do not trust needs a connection that may read little.
+**Which warehouses.** DuckDB and PostgreSQL are tested with every change. Snowflake and BigQuery are tested before a release, by fewer tests: each kind of measure, means, ratios, conversions, covariates, segments, clusters, looks, days since exposure, switchbacks, definitions in files and saved results have to give what the same data give as a dataframe. Other warehouses that Ibis reaches are not tested.
+
+Increment sends queries that only read; for SQL in definition files, PostgreSQL makes a temporary view and drops it. That SQL is refused if it would change anything, but it can read whatever your connection may read, so a file from someone you do not trust needs a connection that may read little.
 
 ## Metrics shared with other tools
 

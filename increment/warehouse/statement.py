@@ -68,6 +68,12 @@ class Statement:
         """Whether the warehouse itself adds floats without losing digits."""
         return self.con.name in CAREFUL
 
+    def key(self, values: object) -> object:
+        """A column by which a window's rows are parted, for which BigQuery takes no floats."""
+        if self.con.name == "bigquery" and values.type().is_floating():
+            return (values + 0.0).cast("string")  # which leaves one zero and not two
+        return values
+
     def total(self, values: object, where: object = None, anchor: object = None) -> object:
         """The sum of a column of floats; with an `anchor` of theirs, to its last digits."""
         if self.careful:
