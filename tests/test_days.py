@@ -293,7 +293,9 @@ def test_days_may_be_numbers_or_labels(write, shown, tmp_path):
 
 
 TEXTS = {  # a day as people write it -> whether that could be another day too
-    "%Y-%m-%dT%H:%M:%SZ": None,  # it is read as it stands
+    # These two are read as they stand: midnight on the clock of the text.
+    "%Y-%m-%dT%H:%M:%SZ": None,
+    "%Y-%m-%dT%H:%M:%S+05:00": None,
     "%m/%d/%Y": False,
     "%d.%m.%Y": False,
     "%Y/%m/%d": False,
@@ -302,7 +304,7 @@ TEXTS = {  # a day as people write it -> whether that could be another day too
     "%m/%d/%Y %I:%M %p": False,
     "%Y%m%d": False,
     "%Y-%m-%dT06:30:00Z": False,
-    "%Y-%m-%dT%H:%M:%S+05:00": False,  # midnight, on the clock of the zone it is parsed into below
+    "%Y-%m-%dT06:30:00+05:00": False,
     "%Y-%m-%d 06:30:00": False,
     "%d-%m-%Y": True,
 }

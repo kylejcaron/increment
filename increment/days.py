@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, time
+from datetime import datetime, time
 from datetime import date as Date
 from itertools import pairwise, product
 from typing import NamedTuple, NoReturn
@@ -147,12 +147,12 @@ def _iso_day(text: str) -> int | None:
 
 
 def _midnight(text: str) -> int | None:
-    """The day of an ISO time at its first instant, in UTC if it names a zone."""
+    """The day of an ISO time at its first instant, on the clock that it is written in."""
     try:
         stamp = datetime.fromisoformat(text)
     except ValueError:
         return None
-    whole = stamp.tzinfo in (None, UTC) and stamp.time() == time() and ("T" in text or " " in text)
+    whole = stamp.time() == time() and ("T" in text or " " in text)
     return stamp.toordinal() - EPOCH if whole else None
 
 
