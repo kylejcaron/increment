@@ -18,7 +18,7 @@ from incr.design import Encouragement, Observational, Randomized, Sequential
 from incr.errors import refuse
 from incr.metrics import Metric
 from incr.spec import Spec, load_value
-from incr.stored import like
+from incr.stored import like, spelled, table_named
 from incr.warehouse import shared
 from incr.warehouse.exposures import LATEST, Exposures, read_day
 from incr.warehouse.files import Faults, faulty, files_at, read_files, shaped, unsafe
@@ -307,22 +307,28 @@ class _Reader:
         self.query = Statement(con, held.clock(one))
         self.tables: dict[str, object] = {}
 
-    def sql(self, item: Mapping) -> object:
-        """The table of a query in the files."""
+    def sql(self, item: Mapping, names: Iterable[str]) -> object:
+        """The table of a query in the files, its columns spelled as in `names`: Snowflake gives in
+        capitals what the query writes without quotes.
+        """
         try:
-            return self.con.sql(item["sql"], dialect=self.dialect)
+            table = self.con.sql(item["sql"], dialect=self.dialect)
         except Exception as fault:  # each warehouse has errors of its own
             reason = f"{self.con.name} cannot run its sql: {type(fault).__name__}"
             faulty(item["item"].file, item["item"].place, reason)
+        names = dict.fromkeys(names)
+        found = {spelled(name, table.columns): name for name in names}
+        found = {name: held for held, name in found.items() if held not in (None, *names)}
+        return table.rename(found) if found else table
 
     def source(self, source: dict, *, events: bool = True) -> object:
         """A source of facts with the dimensions it names joined to it."""
         name = source["name"]
         if name not in self.tables:
-            table = self.sql(source)
             columns = [source["timestamp_column"], *source["entities"]]
             columns += [one["column"] for one in source["properties"]]
             columns += [one["column"] for one in source["facts"] if one["column"] is not None]
+            table = self.sql(source, [*columns, *self.asked(source)])
             _check_has(source, table, columns)
             for dim in source["dims"]:
                 table = self.joined(source, table, self.held.dims[dim])
@@ -331,13 +337,22 @@ class _Reader:
             _check_has(source, self.tables[name], ["event"])
         return self.tables[name]
 
+    def asked(self, source: dict) -> Iterable[str]:
+        """The columns a source may have that its own entry does not name."""
+        facts = {one["name"] for one in source["facts"]}
+        said = [one["promised"] for one in self.held.metrics.values() if one.get("promised")]
+        keys = [column for one in said for fact, column in one.keys if fact in facts]
+        cluster = self.one["cluster"]
+        return "event", "group_id", "experiment_id", *keys, *([cluster] if cluster else [])
+
     def joined(self, source: dict, table: object, dim: dict) -> object:
         """A dimension's properties beside each row, as they held at the row's time (§3.4)."""
         names = [one["name"] for one in dim["properties"]]
-        held, validity = self.sql(dim), dim["validity"]
-        key = dim["entity"]
+        key, validity = dim["entity"], dim["validity"]
         times = [value for name, value in (validity or {}).items() if name != "given" and value]
-        _check_has(dim, held, [key, *(one["column"] for one in dim["properties"]), *times])
+        columns = [key, *(one["column"] for one in dim["properties"]), *times]
+        held = self.sql(dim, columns)
+        _check_has(dim, held, columns)
         held = held.filter(held[key].notnull())  # it would match no row
         taken = {*names, *(VALIDITY if validity else ())} & {*table.columns}
         if taken:
@@ -383,8 +398,9 @@ class _Reader:
         """The rows of an exposure that belong to the experiment, and its columns by role (§3.1)."""
         log, unit = self.held.logs[name], self.one["unit"]
         if log["sql"] is not None:
-            table = self.sql(log)
-            _check_has(log, table, ["unit_id", "ts", "group_id"])
+            columns, cluster = ["unit_id", "ts", "group_id"], self.one["cluster"]
+            table = self.sql(log, [*columns, "experiment_id", *([cluster] if cluster else [])])
+            _check_has(log, table, columns)
             if unit != "unit_id":  # events tables are matched by the unit's own name
                 table = table.drop(*({unit} & {*table.columns})).rename({unit: "unit_id"})
             columns = {"unit": unit, "arm": "group_id", "exposed": "ts"}
@@ -418,7 +434,8 @@ class _Reader:
                 reason=reason,
                 details=details,
             )
-        table = table.mutate(**{f"{PREFIX}keyed": key.notnull().any().over(ibis.window())})
+        # Not `any`, which Ibis takes over the rows so far in Snowflake and in BigQuery.
+        table = table.mutate(**{f"{PREFIX}keyed": key.count().over(ibis.window()) > 0})
         mine = (table.experiment_id == self.one["name"]).coalesce(False)
         return table.filter(mine | ~table[f"{PREFIX}keyed"]).drop(f"{PREFIX}keyed")
 
@@ -511,15 +528,15 @@ class _Reader:
 
     def roster(self, item: object, name: str, column: str) -> shared.Roster:
         """The table of the units that count, by its name, which may have a schema before it."""
-        *where, table = name.split(".")
         try:
-            units = self.con.table(table, database=tuple(where) or None)
+            units = table_named(self.con, name)
         except Exception as fault:  # each warehouse has errors of its own
             reason = f"{self.con.name} cannot read its population {name!r}: {type(fault).__name__}"
             faulty(item.file, item.place, reason)
-        if column not in units.columns:
+        key = spelled(column, units.columns)
+        if key is None:
             faulty(item.file, item.place, f"its population {name!r} has no column {column!r}")
-        return shared.Roster(name, units, column)
+        return shared.Roster(name, units, key)
 
     def before(self, ref: Mapping, days: int) -> Measure:
         """The covariate a metric brings itself: the sum of its rows before exposure (§4.3)."""

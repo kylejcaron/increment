@@ -16,7 +16,7 @@ import pytest
 from incr.errors import IncrError
 from polars.testing import assert_frame_equal
 
-from .warehouse_support import POSTGRES, connect
+from .warehouse_support import POSTGRES, WAREHOUSE, connect
 
 SHOP = Path(__file__).parents[2] / "packages/metric-definitions/examples/shop"
 METRICS = (SHOP / "metrics.yaml").read_text()
@@ -147,6 +147,73 @@ def test_a_shared_metric_is_the_same_as_one_written_natively(tmp_path, con):
     assert mine["lift"].is_not_null().all()
     assert mine["metric"].to_list() == [name.removeprefix("own_") for name in theirs["metric"]]
     assert_frame_equal(mine.drop("metric"), theirs.drop("metric"), rel_tol=1e-12, abs_tol=1e-12)
+
+
+@pytest.mark.cloud
+def test_definitions_as_an_analyst_writes_them_give_what_the_dataframe_gives(tmp_path):
+    """Without quotes, which Snowflake reads in capitals. Of the log only the rows of this experiment
+    count, and a customer is on the plan that held at the last order before.
+    """
+    con, noon = connect(), datetime(2026, 1, 1, 12)
+    held = tables()
+    keyed = held["assignments"].select(
+        "customer_id", "arm", seen_at="at", experiment_id=pl.lit("shop")
+    )
+    nobody = [(f"n{i}", "a", noon, None if i % 2 else "other") for i in range(20)]
+    keyed = pl.concat([pl.DataFrame(nobody, schema=keyed.schema, orient="row"), keyed])
+    moved = noon - timedelta(minutes=30)
+    before = [
+        (1000 + 100 * i + m, f"c{i}", noon - timedelta(minutes=m), "web", 9)
+        for i in range(90)
+        for m in ((), (31, 45), (30, 31), (1,))[i // 2 % 4]
+    ]
+    before = pl.DataFrame(before, schema=held["orders"].schema, orient="row")
+    held["orders"] = pl.concat([before, held["orders"]])
+    spans = [("free", datetime(2025, 1, 1), moved), ("pro", moved, None)]
+    plans = [(who, *span) for who in held["customers"]["customer_id"] for span in spans]
+    names = ["customer_id", "plan_name", "valid_from", "valid_to"]
+    held |= {"assignments": keyed, "plans": pl.DataFrame(plans, schema=names, orient="row")}
+    for name, table in held.items():
+        if WAREHOUSE in ("snowflake", "duckdb"):  # DuckDB gives a name back as the table has it
+            name, table = name.upper(), table.rename(str.upper)
+        con.create_table(name, table.to_arrow())
+    here = con.current_database
+    text = FILES.replace('"at" AS ts', "seen_at AS ts, experiment_id")
+    text = text.replace("FROM orders", f"FROM {here}.orders")
+    text = text.replace("FROM assignments", f"FROM {here}.assignments")
+    text = text.replace("entities: [customer_id]", "entities: [customer_id]\n    dims: [plans]")
+    text = text.replace("    plan:\n", "    breakouts: [{property: plan_name}]\n    plan:\n")
+    text += f"""
+dim_sources:
+  - name: plans
+    sql: SELECT customer_id, plan_name, valid_from, valid_to FROM {here}.plans
+    entity: customer_id
+    validity: {{valid_from: valid_from, valid_to: valid_to}}
+    properties: [{{name: plan_name, column: plan_name, dtype: string, as_of: pre_exposure}}]
+"""
+    definitions = incr.warehouse.load(written(tmp_path, text), con)
+    data, spec = definitions.exposures("shop", observed_through=SEEN), definitions.spec("shop")
+    paid, web = pl.col("gross_amount"), pl.col("channel") == "web"
+    orders = held["orders"].filter(pl.col("placed_at") > noon).group_by("customer_id").agg(
+        average_order_value_numerator=paid.sum(),
+        average_order_value_denominator=pl.len(),
+        web_revenue_per_order_numerator=paid.filter(web).sum(),
+        web_revenue_per_order_denominator=pl.len(),
+        revenue_per_customer=paid.sum(),
+        purchase_conversion=pl.lit(1),
+    )  # fmt: skip
+    pro = pl.col("placed_at").max() >= moved
+    plan = pl.when(pro).then(pl.lit("pro")).otherwise(pl.lit("free"))
+    orders = before.group_by("customer_id").agg(plan_name=plan).join(
+        orders, on="customer_id", how="full", coalesce=True
+    )  # fmt: skip
+    frame = keyed.filter(experiment_id="shop").join(orders, on="customer_id", how="left")
+    frame = frame.with_columns(pl.col(pl.Int32, pl.Int64, pl.UInt32).fill_null(0))
+    for by in (None, "plan_name"):
+        there = incr.analyze(data, spec, by=by).to_frame("full", backend="polars")
+        mine = incr.analyze(frame, spec, by=by, arm="arm", unit="customer_id").to_frame("full")
+        assert_frame_equal(there, mine, rel_tol=1e-12, abs_tol=1e-12)
+    assert mine["segment"].n_unique() == 3
 
 
 @pytest.mark.parametrize(

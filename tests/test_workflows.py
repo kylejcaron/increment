@@ -1535,3 +1535,13 @@ def test_live_bigquery_probes_run_in_full_partitions_that_take_turns() -> None:
     assert "matrix" not in concurrency["group"]
     assert concurrency.get("cancel-in-progress") is not True
     assert concurrency.get("queue") == "max"
+
+
+def test_every_mode_of_the_warehouse_backends_is_let_in_and_runs_a_job() -> None:
+    """A mode that the guard lets in and no job knows would pass without a query."""
+    held = yaml.safe_load(Path(".github/workflows/warehouse-backends.yml").read_text())
+    modes = held[True]["workflow_dispatch"]["inputs"]["backend_mode"]["options"]
+    guard = held["jobs"].pop("reject-unknown-backend-mode")["if"]
+    asked = [re.findall(r"backend_mode == '([^']+)'", job["if"]) for job in held["jobs"].values()]
+    assert set(modes) == set(re.findall(r"backend_mode != '([^']+)'", guard))
+    assert set(modes) == {mode for named in asked for mode in named}

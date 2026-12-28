@@ -65,6 +65,27 @@ def name_of(table: object) -> str:
         return "<a query>"
 
 
+def spelled(name: str, columns: Iterable[str]) -> str | None:
+    """How a table spells a column: as written, or else the one name that differs in capitals alone."""
+    if name in columns:
+        return name
+    alike = [one for one in columns if one.casefold() == name.casefold()]
+    return alike[0] if len(alike) == 1 else None
+
+
+def table_named(con: object, name: str) -> object:
+    """A table by the name that SQL has for it, which may have a schema before it."""
+    from ibis.common.exceptions import TableNotFound
+
+    *where, table = name.split(".")
+    try:
+        return con.table(table, database=tuple(where) or None)
+    except TableNotFound:
+        if con.name != "snowflake" or name == name.upper():
+            raise
+    return table_named(con, name.upper())  # what is written without quotes is in capitals there
+
+
 def union(parts: Iterable[object], kinds: Mapping[str, object] | None = None) -> object:
     """The rows of tables with different columns together, a column a table lacks as null; `kinds`
     are the columns and their types, by default every one of the parts'.
@@ -100,14 +121,20 @@ def as_utc(column: object, backend: str) -> object:
     if kind.timezone is None:
         return column
     aware, plain = ibis.dtype("timestamp('UTC')"), ibis.dtype("timestamp")
+    kept = backend == "snowflake"  # there the time in UTC still carries its zone
     if backend not in IN_UTC:
         since = column.delta(ibis.literal(EPOCH, type=aware), unit="microsecond")
         return ibis.literal(EPOCH) + since.as_interval("us")
 
-    @ibis.udf.scalar.builtin(name=IN_UTC[backend], signature=((str, aware), plain))
+    @ibis.udf.scalar.builtin(
+        name=IN_UTC[backend], signature=((str, aware), aware if kept else plain)
+    )
     def in_utc(zone, instant): ...
 
-    return in_utc("UTC", column)
+    @ibis.udf.scalar.builtin(name="to_timestamp_ntz", signature=((aware,), plain))
+    def without_zone(instant): ...
+
+    return without_zone(in_utc("UTC", column)) if kept else in_utc("UTC", column)
 
 
 def like(moment: datetime, column: object) -> object:

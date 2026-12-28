@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 
 for limit in (
     "OPENBLAS_NUM_THREADS",
@@ -28,6 +29,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if OUTSIDE & {*item.fixturenames}:
             item.add_marker(pytest.mark.integration)
+
+
+def pytest_unconfigure() -> None:
+    """Also after a failure or an interruption."""
+    support = sys.modules.get(f"{__name__.rpartition('.')[0]}.warehouse_support")
+    if support is not None:
+        support.drop_all()
 
 
 @pytest.fixture(autouse=True)

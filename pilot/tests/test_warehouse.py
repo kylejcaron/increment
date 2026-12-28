@@ -10,6 +10,8 @@ import math
 from collections import defaultdict
 from dataclasses import fields, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
 
 import ibis
 import incr
@@ -20,8 +22,10 @@ from ibis import _
 from incr import measure
 from incr.errors import IncrError
 from incr.result import ResultRow
+from incr.warehouse.api import armed
 from incr.warehouse.api import pilot as sum_pilot
 from incr.warehouse.api import units as fetch_units
+from incr.warehouse.statement import Statement
 
 from .warehouse_support import connect
 
@@ -201,7 +205,25 @@ SHARED = {
 }
 
 
-@pytest.mark.parametrize("given", SHARED.values(), ids=SHARED)
+IN_CLOUDS = (
+    "plain",
+    "segments with nulls",
+    "clusters by segment",
+    "one covariate by segment",
+    "gaps in a covariate",
+    "limits",
+    "looks",
+    "encouraged",
+)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        pytest.param(given, id=name, marks=[pytest.mark.cloud] if name in IN_CLOUDS else [])
+        for name, given in SHARED.items()
+    ],
+)
 def test_a_table_gives_what_the_same_dataframe_gives(given, con):
     given = {"arm": "arm", "control": "a"} | given
     found = incr.analyze(con.table("users"), **given)
@@ -234,7 +256,12 @@ def test_uptake_that_a_dataframe_refuses_a_table_refuses_too(took, design, con):
 
 
 @pytest.mark.parametrize(
-    ("trend", "by"), [("daily", "plan_known"), ("cumulative", None), ("completed", "plan_known")]
+    ("trend", "by"),
+    [
+        ("daily", "plan_known"),
+        ("cumulative", None),
+        pytest.param("completed", "plan_known", marks=pytest.mark.cloud),
+    ],
 )
 def test_a_table_of_days_gives_what_the_same_dataframe_gives(trend, by, con):
     metrics = [incr.mean("y", days=3), incr.ratio("y", "w", days=3), incr.conversion("often")]
@@ -243,6 +270,7 @@ def test_a_table_of_days_gives_what_the_same_dataframe_gives(trend, by, con):
     assert_same(incr.analyze(con.table("days"), **given), incr.analyze(DAYS, **given))
 
 
+@pytest.mark.cloud
 def test_a_summary_made_in_the_warehouse_serves_every_split(con):
     given = {"metrics": PLAIN[:4], "control": "a"}
     summary = incr.summarize(con.table("users"), arm="arm", by=["plan_known", "shop"], **given)
@@ -378,6 +406,7 @@ def by_hand(values: dict[str, dict], offset: float = 0.0) -> pl.DataFrame:
     return pl.DataFrame({"user": users, "arm": [arm[user] for user in users], **columns})
 
 
+@pytest.mark.cloud
 def test_covariates_segments_and_clusters_are_read_before_exposure(logs):
     log, events = logs
     data = exposures(
@@ -413,6 +442,7 @@ def test_covariates_segments_and_clusters_are_read_before_exposure(logs):
         assert_same(found, expected, but=OF_EVENTS)
 
 
+@pytest.mark.cloud
 @pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
 def test_days_since_exposure_are_those_of_a_panel(trend, logs):
     """The same log as a table of units and days that a user could have made."""
@@ -497,6 +527,7 @@ def test_how_far_tables_are_loaded_can_be_read_from_them(logs):
     )
 
 
+@pytest.mark.cloud
 def test_a_health_check_counts_units_without_an_arm_as_of_a_dataframe(con):
     empty = pl.when(pl.int_range(pl.len()) < 12).then(None)
     rows = USERS.with_columns(arm=empty.otherwise(pl.col("arm")))
@@ -563,6 +594,7 @@ def test_a_table_with_a_unit_twice_is_refused_with_code_that_finds_its_rows(con)
     assert sorted(found.n.to_pyarrow().to_pylist()) == [0, 3, 4]
 
 
+@pytest.mark.cloud
 def test_values_fetched_per_unit_are_those_of_a_dataframe(logs):
     """What needs every unit's value reads one row per unit, and leaves out open windows alike."""
     table = logs[1].table
@@ -658,6 +690,33 @@ def test_a_look_reads_only_units_whose_window_is_over(logs):
     assert (caught.value.code, caught.value.field) == ("unsupported", "days")
 
 
+@pytest.mark.cloud
+def test_a_second_look_at_a_log_goes_on_from_the_first(logs):
+    """As in a dataframe of the units whose windows were over at each."""
+    measures = {"x": measure.total(logs[1], days=2, **AMOUNT)}
+    values = worked_out(lambda r, _days: math.fsum(amounts(r)), 0, 1)
+    seen, looks = enrolled(), []
+    frame = by_hand({"x": values})
+    frame = frame.with_columns(at=pl.Series([seen[user] for user in frame["user"]]))
+    given = {
+        "control": "a",
+        "metrics": [incr.mean("x")],
+        "design": incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent"),
+        "sequential": incr.Sequential(method="asymptotic", expected_units=500),
+    }
+    columns = {"arm": "arm", "unit": "user", "exposed": "at"}
+    for through in (END, SEEN):
+        data = exposures(logs, measures, observed_through=through)
+        over = frame.filter(pl.col("at").dt.date() + DAY <= through)
+        if not looks:
+            looks = [incr.analyze(data, **given), incr.analyze(over, **columns, **given)]
+        else:
+            looks = [incr.analyze(data, previous=looks[0]), incr.analyze(over, previous=looks[1])]
+        assert all(near(*pair) for pair in zip(looks[0].rows, looks[1].rows, strict=True))
+        assert looks[0].rows[0].n_control > 20
+
+
+@pytest.mark.cloud
 def test_a_unit_logged_in_two_arms_is_refused_or_left_out_and_counted(con, logs):
     again = LOG.filter(pl.col("user").is_in(["u1", "u2", "u3"])).with_columns(
         arm=pl.lit("a"), at=pl.lit(datetime(2025, 3, 5))
@@ -721,8 +780,13 @@ COPIED = {
 
 @pytest.mark.parametrize(
     ("asked", "stored"),
-    [*((asked, "table") for asked in COPIED.values()), (COPIED["by exposure day"], "parquet")],
-    ids=[*COPIED, "by exposure day, in a file"],
+    [
+        *(
+            pytest.param(asked, "table", id=name, marks=[pytest.mark.cloud] * ("day" in name))
+            for name, asked in COPIED.items()
+        ),
+        pytest.param(COPIED["by exposure day"], "parquet", id="by exposure day, in a file"),
+    ],
 )
 def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_path, con, logs):
     """Units whose window is not over, more for one metric than for another, stay left out."""
@@ -917,6 +981,7 @@ def test_products_past_every_float_do_not_end_the_statement(con, logs):
         assert sum_pilot(asked, one)[1] == {}
 
 
+@pytest.mark.cloud
 def test_a_copy_of_triggered_units_holds_no_others(logs):
     fired = measure.occurred(logs[1], where=_.amount > 9.0)
     data = exposures(logs, {"spend": measure.total(logs[1], days=4, **AMOUNT)}, trigger=fired)
@@ -1181,6 +1246,114 @@ def test_nan_is_an_empty_amount_to_every_measure(con):
     with pytest.raises(IncrError) as caught:
         few(con, "nans", amounts)
     assert caught.value.code == "missing_values"
+
+
+@pytest.mark.cloud
+def test_numbers_of_every_type_are_read_as_plain_python_reads_them(con):
+    """Ids that are one number as floats are users of their own; decimals, NaN, nulls and flags."""
+    big, at, rng = 2**60, datetime(2025, 3, 3), np.random.default_rng(8)
+    users = [(big + k, "ab"[k % 2], at + timedelta(minutes=k)) for k in range(60)]
+    rows = [
+        (
+            user,
+            seen + timedelta(hours=k),
+            big + int(rng.integers(0, 4)),
+            Decimal(int(rng.integers(1, 10_000))) / 100,
+            [None, -1.0, 0.1, 0.2, -0.0, 0.0][rng.integers(0, 6)],
+            [None, True, False][rng.integers(0, 3)],
+        )
+        for user, _arm, seen in users
+        for k in range(1, 6)
+    ]
+    kinds = {"id": pl.Int64, "at": pl.Datetime("us"), "item": pl.Int64, "price": pl.Decimal(12, 2)}
+    kinds |= {"score": pl.Float64, "flag": pl.Boolean}
+    # Nobody's, so that the days before are over. Ibis's loads for BigQuery take whole numbers beside
+    # a null for floats, no null among decimals, and NaN for null: here -1 is NaN once it is stored.
+    last = (big - 1, datetime(2025, 3, 12), big, Decimal(1), None, None)
+    events = pl.DataFrame([*rows, last], schema=kinds, orient="row")
+    log = pl.DataFrame(users, schema=["id", "arm", "at"], orient="row")
+    log = con.create_table("big_log", log.to_arrow(), overwrite=True)
+    table = con.create_table("big", events.to_arrow(), overwrite=True)
+    table = table.mutate(score=ibis.ifelse(_.score == -1.0, math.nan, _.score))
+    events = measure.Events(table, time="at")
+    skip, zero = {"days": 2, "missing": "skip"}, {"days": 2, "missing": "zero"}
+    data = incr.Exposures(
+        log,
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start=at.date(),
+        observed_through=SEEN,
+        measures={
+            "items": measure.distinct(events, "item", days=2),
+            "top": measure.max(events, "item", days=2),
+            "spend": measure.total(events, "price", days=2),
+            "each": measure.average(events, "price", days=2),
+            "prices": measure.distinct(events, "price", days=2),
+            "least": measure.min(events, "price", days=2),
+            "score": measure.total(events, "score", **skip),
+            "scores": measure.count(events, "score", **skip),
+            "kinds": measure.distinct(events, "score", **skip),
+            "middle": measure.average(events, "score", **zero),
+            "flags": measure.total(events, "flag", **skip),
+            "any": measure.occurred(events, "flag", **skip, where=_.flag),
+            "last_item": measure.latest(events, "item", ever=True),
+        },
+    )
+    held = defaultdict(list)
+    for user, _at, *values in rows:
+        held[user].append(values)
+    want = []
+    for user, arm, _seen in users:
+        items, prices, scores, flags = zip(*held[user], strict=True)
+        known = [one for one in scores if one not in (None, -1.0)]
+        want.append(
+            {
+                "id": user,
+                "arm": arm,
+                "items": float(len({*items})),
+                "top": float(max(items)),
+                "spend": float(sum(prices)),
+                "each": float(sum(prices)) / 5,
+                "prices": float(len({*prices})),
+                "least": float(min(prices)),
+                "score": math.fsum(known),
+                "scores": float(len(known)),
+                "kinds": float(len({*known})),  # 0.0 and -0.0 are one
+                "middle": math.fsum(known) / 5,
+                "flags": float(sum(one is True for one in flags)),
+                "any": float(True in flags),
+                "last_item": items[-1],
+            }
+        )
+    found = data.units().to_polars().sort("id").to_dicts()
+    assert [{name: one[name] for name in want[0]} for one in found] == [
+        {name: pytest.approx(value, rel=1e-14, abs=1e-14) if isinstance(value, float) else value
+         for name, value in one.items()} for one in want
+    ]  # fmt: skip
+    metrics = [incr.mean("spend"), incr.ratio("score", "items"), incr.conversion("any")]
+    here = incr.analyze(pl.DataFrame(want), arm="arm", unit="id", control="a", metrics=metrics)
+    assert_same(incr.analyze(data, control="a", metrics=metrics), here, but=OF_EVENTS)
+
+
+@pytest.mark.cloud
+def test_names_keep_their_capitals_and_their_signs(con, logs):
+    """Snowflake keeps capitals only in quotes, and BigQuery has no column with a bracket."""
+    plans = pl.when(pl.col("y") > 8.0).then(pl.col("plan").str.to_uppercase()).otherwise("plan")
+    users = USERS.with_columns(Plan=plans).rename({"y": "Spend per User"})
+    stored = con.table("users").mutate(Plan=ibis.ifelse(_.y > 8.0, _.plan.upper(), _.plan))
+    stored = stored.rename({"Spend per User": "y"})
+    given = {"arm": "arm", "control": "a", "by": "Plan", "metrics": [incr.mean("Spend per User")]}
+    found = incr.analyze(stored, **given)
+    assert_same(found, incr.analyze(users, **given), but=("skewed_segments",))
+    assert {"PRO", "pro"} <= (seen := {row.segment for row in found.rows}) and len(seen) == 7
+    spend = {name: measure.total(logs[1], days=4, **AMOUNT) for name in ("Spend (EUR)", "plain")}
+    signed, plain = (
+        incr.analyze(exposures(logs, {name: one}), control="a", metrics=[incr.mean(name)])
+        for name, one in spend.items()
+    )
+    assert signed.rows[0].metric == "Spend (EUR)"
+    assert near(replace(signed.rows[0], metric="plain"), plain.rows[0])
 
 
 def test_different_words_have_no_zero(logs):
@@ -1450,6 +1623,32 @@ def test_rows_of_another_experiment_are_left_out(named, tmp_path, con):
     clock = timedelta(hours=-5.5)
     first = mine.group_by("user").agg(day=(pl.col("at").min() + clock).dt.date())
     assert found == set(first.filter(pl.col("day").is_between(START, END))["user"])
+
+
+@pytest.mark.parametrize("dialect", ["snowflake", "bigquery"])
+def test_what_is_asked_of_all_rows_is_read_over_all_of_them(dialect, tmp_path, con):
+    """Ibis gives an `any` over a window only the rows so far in these two, in no known order."""
+    con.create_table("keyed", LOG.with_columns(test=pl.lit("other")).to_arrow(), overwrite=True)
+    text = FILES.replace(
+        "arm AS group_id FROM log", "arm AS group_id, test AS experiment_id FROM keyed"
+    )
+    log = incr.warehouse.load(written(tmp_path, text), con).exposures().table
+    unarmed = con.table("users").mutate(arm=_.arm.nullif("c"))
+    rows, lost = armed(unarmed, incr.Spec(arm="arm", unit="id"))
+    assert lost == (ARM == "c").sum()
+    for table in (log, rows):
+        sql = ibis.to_sql(table, dialect=dialect)
+        assert "UNBOUNDED FOLLOWING" in sql and "CURRENT ROW" not in sql
+
+
+def test_a_float_that_parts_a_window_is_a_text_where_none_may_and_has_one_zero(con):
+    query = Statement(SimpleNamespace(name="bigquery"))
+    table = con.table("users").select(
+        "w", y=ibis.ifelse(_.w > 3, -0.0, ibis.ifelse(_.w > 2, 0.0, 0.1))
+    )
+    texts = table.select(y=query.key(table.y)).distinct().to_pyarrow()["y"].to_pylist()
+    assert len(texts) == 2 and all(isinstance(one, str) for one in texts)
+    assert query.key(table.w).equals(table.w)
 
 
 def test_no_day_after_the_experiment_is_read(tmp_path, con):
@@ -1955,6 +2154,7 @@ def test_a_look_checks_the_arms_of_units_whose_windows_are_open_and_reads_no_out
     assert found[0] == found[1]  # what the open units did so far is nowhere
 
 
+@pytest.mark.cloud
 def test_a_day_of_entry_is_one_in_utc_whatever_the_clock_of_the_session(con):
     """Of a time with a zone, where a session of its own may stand on another day."""
     rows = [(at, "ab"[at % 2], datetime(2025, 3, 1 + at // 50, 1, tzinfo=UTC)) for at in range(200)]

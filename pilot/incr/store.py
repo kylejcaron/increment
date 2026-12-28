@@ -369,13 +369,28 @@ class _Warehouse:
             digest[:kept] for digest, kept in zip(digests, self.DIGITS, strict=False)
         )
 
+    def _new(self, name: str) -> tuple[str, str | None]:
+        """A table's name and place for `create_table`, which in two of Ibis's warehouses takes
+        `catalog.schema` for the name of a schema.
+        """
+        if self.catalog and self.con.name == "bigquery":
+            return f"{self.place}.{name}", None
+        if (
+            self.catalog
+            and self.con.name == "postgres"
+            and self.catalog == self.con.current_catalog
+        ):
+            return name, self.schema
+        return name, self.place
+
     def add(self, experiment: str, run: str, text: str) -> None:
         import pyarrow as pa
 
         row = pa.table({"experiment": [experiment], "run": [run], "file": [text]})
         name = self._name(experiment, run)
+        made, place = self._new(name)
         try:
-            self.con.create_table(name, obj=row, database=self.place, overwrite=False)
+            self.con.create_table(made, obj=row, database=place, overwrite=False)
         except Exception:
             catalog = {"catalog": self.catalog} if self.catalog else {}
             if self.schema and self.schema not in self.con.list_databases(**catalog):

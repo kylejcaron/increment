@@ -297,7 +297,8 @@ class UnitSteps:
             one, value = self.measures[name], rows[f"value_{name}"]
             counts = _inside(one, rows) & rows[f"fits_{name}"]
             counts = counts if one.missing == "zero" else counts & ~rows[f"null_{name}"]
-            same = ibis.window(group_by=[rows.unit, value, counts], order_by=rows.since)
+            parts = [rows.unit, self.query.key(value), counts]
+            same = ibis.window(group_by=parts, order_by=rows.since)
             found[f"new_{name}"] = counts & (ibis.row_number().over(same) == 0)
         return found
 
