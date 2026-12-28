@@ -1,0 +1,39 @@
+version: 1
+import:
+  ossie: shop.ossie.yaml
+  use:
+    - revenue
+    - refunds
+    - order_count
+    - web_revenue
+    - store_refunds
+    - average_order_value
+    - net_revenue
+    - web_revenue_per_order
+    - revenue_less_store_refunds
+  datasets:
+    orders:
+      time: placed_at
+      entities: {customer: customer}
+      row_counts: [order_count, average_order_value, web_revenue_per_order]
+      dimensions: {channel: string}
+    customers:
+      entities: {customer: customer}
+    buyers:
+      entities: {customer: customer}
+sources:
+  channels:
+    table: channels
+    row_key: channel
+    dimensions:
+      marketing_group: {column: marketing_group, type: string}
+populations:
+  eligible_customers: {source: customers, entity: customer}
+  paying_customers: {source: buyers, entity: customer}
+metrics:
+  total_refunds: {formula: refunds}
+  scaled_net_revenue: {formula: 2 * net_revenue}
+  revenue_per_customer: {per_unit_mean: {measure: revenue, population: eligible_customers}}
+  revenue_per_buyer: {per_unit_mean: {measure: revenue, population: paying_customers}}
+  purchase_conversion: {conversion: {event_count: order_count, population: eligible_customers}}
+  buyer_conversion: {conversion: {event_count: order_count, population: paying_customers}}
