@@ -10,8 +10,8 @@ import math
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, time
 from datetime import date as Date
+from datetime import datetime, time
 from itertools import pairwise, product
 from typing import NamedTuple, NoReturn
 
@@ -169,7 +169,7 @@ def _refuse_text(role: str, column: nw.Series, values: Sequence[str]) -> NoRetur
     reason = "its text is neither ISO dates, such as 2025-03-01, nor one word with a number each"
     zoned = _zoned(values)
     if zoned:
-        reason = ZONED
+        reason = ZONED if zoned == len(values) else "only some of its text names a time zone"
     elif all(map(_is_iso, values)):
         reason = "some of its text has a time of day, and what is asked for is a day"
     details = {"value": found if found.strip() else repr(found)} if len(found) <= SHOWN else {}
@@ -183,7 +183,9 @@ def _refuse_text(role: str, column: nw.Series, values: Sequence[str]) -> NoRetur
 
 def _parsing(name: str, values: Sequence[str]) -> str | None:
     """The code that makes days of a column of text; None where no one form fits it."""
-    if _zoned(values):
+    if zoned := _zoned(values):
+        if zoned < len(values):  # the others would be read in the zone of the machine
+            return None
         day = "str(datetime.fromisoformat(day).astimezone(ZoneInfo('UTC')).date())"
         line = (
             "import narwhals as nw; from datetime import datetime; from zoneinfo import ZoneInfo; "
@@ -217,9 +219,11 @@ def _is_iso(text: str) -> bool:
         return False
 
 
-def _zoned(values: Sequence[str]) -> bool:
-    """Whether all text is ISO, and some of it names a time zone."""
-    return all(map(_is_iso, values)) and any(datetime.fromisoformat(one).tzinfo for one in values)
+def _zoned(values: Sequence[str]) -> int:
+    """How many name a time zone where all text is ISO; 0 where it is not."""
+    if not all(map(_is_iso, values)):
+        return 0
+    return sum(datetime.fromisoformat(one).tzinfo is not None for one in values)
 
 
 def _in_a_zone(column: str) -> str:

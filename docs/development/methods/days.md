@@ -62,7 +62,7 @@ Dates, datetimes and numbers order themselves. A column of times with a zone hol
 | all ISO timestamps at exactly midnight, on the clock they are written in | `2025-03-03T00:00:00`, `2025-03-03T00:00:00Z`, `2025-03-03T00:00:00+05:00` | the date |
 | all one prefix and a whole number with an optional minus | `d1`, `d-1`, `day_10` | the number |
 
-ISO text with a zone and a time of day is refused for its zone too.
+ISO text with a zone and a time of day is refused for its zone too. Arm sizes by day follow the same rule: midnights in the column's own zone are its days, any other time counts on its day in UTC. A warehouse keeps the moment and not the zone it was written in, so there `utc_offset=` says when a day begins.
 
 Anything else refuses `frame.asof.day_axis_unorderable`: other shapes, a mixture, binary values, and two labels with one place (`d1` beside `d01`). The rule is applied to the panel's days and the exposures together (`fm:1113`, `fp:98-107`).
 

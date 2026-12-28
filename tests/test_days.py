@@ -351,6 +351,15 @@ def test_text_that_is_no_day_is_quoted_and_not_parsed(text):
     assert (refused.value.field, refused.value.details) == ("date", {"value": text or "''"})
 
 
+def test_text_of_which_only_some_names_a_zone_gets_no_line_to_paste():
+    """What it gives would depend on the zone of the machine that runs it."""
+    text = pl.col("day").cast(pl.String) + "T06:30:00"
+    data = random_table().with_columns(day=pl.when(SECOND).then(text + "Z").otherwise(text))
+    with pytest.raises(incr.InvalidArgument, match="only some of its text names a time zone") as no:
+        incr.analyze(data, metrics=[incr.mean("y")], **KEYS)
+    assert no.value.field == "date" and set(no.value.details) == {"value"}
+
+
 def test_a_missing_row_is_a_zero_and_a_large_offset_loses_nothing():
     data = random_table().with_columns(y=pl.when(pl.col("w") > 3).then(pl.col("y")).otherwise(0.0))
     sparse = data.filter((pl.col("y") != 0) | (pl.col("unit") < 2))
