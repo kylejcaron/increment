@@ -54,13 +54,15 @@ Without `exposure_date` a panel serves only the whole window of unwindowed metri
 
 ### 1.2 The order of days (`lab:63-122`)
 
-Dates, datetimes and numbers order themselves. Text is ordered only if **one** rule fits **every** label, tried in this order:
+Dates, datetimes and numbers order themselves. A column of times with a zone holds days only if every time is midnight on the clock of that zone; each is then the date there. Any other is refused, as which day it belongs to depends on the zone. Text is ordered only if **one** rule fits **every** label, tried in this order:
 
 | Rule | Example | Place |
 |---|---|---|
 | all ISO dates | `2025-03-03` | the date |
 | all ISO timestamps at exactly midnight, no zone or `Z` | `2025-03-03T00:00:00`, `2025-03-03T00:00:00Z` | the date |
 | all one prefix and a whole number with an optional minus | `d1`, `d-1`, `day_10` | the number |
+
+ISO text with another offset, or with a zone and a time of day, is refused for its zone too: the offset of a line is not the zone of the days.
 
 Anything else refuses `frame.asof.day_axis_unorderable`: other shapes, a mixture, binary values, and two labels with one place (`d1` beside `d01`). The rule is applied to the panel's days and the exposures together (`fm:1113`, `fp:98-107`).
 
@@ -295,7 +297,7 @@ Each code was recorded by the saved call named, unless marked *read*. Codes of d
 | metric is an identity column; numerator is denominator; metric named `ds`, `unit_id`, `group_id` | `frame.validation.metric_overlaps_column`, `source.frame.ratio_same_column`, `frame.panel.declaration_canonical_collision` | `refuse.declarations` |
 | arm label reserved | `frame.validation.group_label_reserved` | `refuse.columns` |
 | unit or day null; a value or number day not finite | `source.frame.null_identity`, `source.frame.non_finite` | `refuse.columns`, `refuse.values` |
-| a time of day in text, a time zone, days past 2^63 | `source.panel.day_grain_columns` | `refuse.columns`, `edge.day_index_extremes` |
+| a time of day in text, a time zone (§1.2), days past 2^63 | `source.panel.day_grain_columns` | `refuse.columns`, `edge.day_index_extremes` |
 | numbers in one day column, dates or text in the other | `frame.validation.dtype_disagree_day` | `refuse.columns` |
 | `observation_end` of another kind, unreadable, or before the first day | `source.panel.observation_end` | `option.observation_end_refused` |
 | units without an arm (`on_unassigned="error"`) | `source.frame.unassigned` | `option.on_unassigned` |

@@ -102,7 +102,9 @@ nav:
       - Steer traffic with a bandit: guides/bandit-weights.md
       - "Which method should I use?": guides/choose-a-method.md
       - Method compatibility: guides/compatibility/index.md
+      - CUPAC: guides/cupac.md
       - CUPED: guides/cuped.md
+      - Custom comparisons: guides/custom-comparisons.md
       - Dashboard: guides/dashboard.md
       - Warehouse analysis: guides/data-model.md
       - Experiment specifications: guides/experiment-specifications.md
@@ -111,6 +113,7 @@ nav:
       - Metric types: guides/metric-types.md
       - Multiplicity: guides/multiplicity.md
       - Observational comparisons: guides/observational.md
+      - Overlapping experiments: guides/overlapping-experiments.md
       - Power analysis: guides/power-analysis.md
       - Priors and Bayesian decisions: guides/priors-and-decisions.md
       - Quantile metrics: guides/quantile-metrics.md
@@ -127,6 +130,7 @@ nav:
       - Dashboard output: reference/dashboard-output.md
       - Error codes: reference/error-codes.md
       - Family inference: reference/family-inference.md
+      - Overlap warehouse inputs: reference/overlap-warehouse.md
       - Planning methods: reference/planning-methods.md
       - Result fields: reference/result-fields.md
       - Saved formats: reference/saved-formats.md

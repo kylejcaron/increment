@@ -93,6 +93,9 @@ _INSTEAD = {
 }
 NOW = {f"increment.{name}": now for now, names in _INSTEAD.items() for name in names.split()}
 
+# Modules that kept their name, with names in 0.1 that are not all listed above.
+_IN_PART = ("assignment", "dashboard", "errors", "overlap", "store")
+
 # The keywords that a class of 0.1 took and the one of the same name does not -> why, and what to
 # write in the same call, "" where nothing is.
 _CONTROL = ("the control is named in incr.analyze(..., control='<arm>')", "")
@@ -140,9 +143,15 @@ _MARKS = (
 
 
 def told(name: str) -> str | None:
-    """What to write in place of a name of 0.1; None for any other."""
+    """What to write in place of a name of 0.1; None for any other. A name of `_IN_PART` that is not
+    listed here may be one of 0.1, and gets the page.
+    """
     if name not in NOW:
-        return None
+        module, _, own = name.removeprefix("increment.").partition(".")
+        if module not in _IN_PART or not own or own.startswith("_"):
+            return None
+        there = f"module 'increment.{module}' has no attribute {own!r}"
+        return f"{there}; if this is a name of 0.1: {PAGE}, the row of increment.{module}"
     lines = (
         f"{name} was in increment 0.1 and is gone",
         f"  now:   {NOW[name]}",

@@ -533,7 +533,7 @@ def _scaled(
     arm: str,
     alpha: float,
     clusters: int | None,
-) -> tuple[SitewideRow, list[Piece]]:
+) -> tuple[SitewideRow, list[Part]]:
     """One arm given to all units of `arms`, which are control and every arm with a value."""
     now, target = _of_site(site), arms.get(arm)
     row = SitewideRow(

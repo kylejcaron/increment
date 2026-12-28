@@ -586,12 +586,13 @@ def test_no_unit_yet_is_no_row_and_no_failure(library):
         assert health.by_day(nobody, SPEC.replace(design=design)).rows == ()
 
 
-@pytest.mark.parametrize("kind", ["zone", "text", "seconds"])
+@pytest.mark.parametrize("kind", ["zone", "midnight", "text", "seconds"])
 def test_the_days_shown_are_those_the_analysis_checks(kind):
-    """At 01:00 in Tokyo it is the day before in UTC."""
+    """At 01:00 in Tokyo it is the day before in UTC; a column of midnights holds days."""
     stamp = pl.col("day").cast(pl.Datetime) + pl.duration(hours=1)
     said = {
         "zone": stamp.dt.replace_time_zone("Asia/Tokyo"),
+        "midnight": pl.col("day").cast(pl.Datetime).dt.replace_time_zone("Asia/Tokyo"),
         "text": stamp.dt.to_string("%Y-%m-%d %H:%M"),
         "seconds": stamp.dt.epoch("s"),
     }[kind]

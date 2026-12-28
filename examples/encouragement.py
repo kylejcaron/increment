@@ -262,9 +262,10 @@ def _(WORTH, alt, pl, watched):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The band is the 95% interval of each day alone. It narrows as more users finish their
-    7 days. These rows read `monitoring`: watch them, and decide when the planned number of
-    users is in. Whoever looks every day and stops at a good one is often fooled.
+    The band is the 95% interval over all users whose 7 days are over by that day. It
+    narrows as more users finish. These rows read `monitoring`: watch them, and decide
+    when the planned number of users is in. Whoever looks every day and stops at a good
+    one is often fooled.
     """)
     return
 

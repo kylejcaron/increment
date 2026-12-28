@@ -44,13 +44,19 @@ def result(shift=0.0, **options):
 
 
 @pytest.fixture
-def store(kind, tmp_path):
+def place(kind, tmp_path):
+    """A folder or a connection, and the schema there."""
     if kind == "folder":
-        yield incr.Store(tmp_path / "deep" / "results")
+        yield tmp_path / "deep" / "results", None
         return
     con = ibis.sqlite.connect() if kind == "sqlite" else connect()
-    yield incr.Store(con, schema=PLACES[kind](con, new_schema(con)) if kind in PLACES else None)
+    yield con, PLACES[kind](con, new_schema(con)) if kind in PLACES else None
     con.disconnect()
+
+
+@pytest.fixture
+def store(place):
+    return incr.Store(place[0], schema=place[1])
 
 
 @EACH
@@ -312,17 +318,17 @@ def test_a_file_of_a_store_is_a_saved_result_and_other_files_are_let_be(tmp_path
     assert len(store.runs()) == 1 and store.load("checkout") == kept
 
 
-def test_runs_of_0_1_in_a_warehouse_are_told_until_there_is_one_of_this_release():
-    con = ibis.sqlite.connect()
-    con.create_table("increment_run_" + "7de9fbc" * 7, pl.DataFrame({"payload": [b""]}).to_arrow())
-    store = incr.Store(con)
+@pytest.mark.parametrize("kind", ["sqlite", "schema"])
+def test_runs_of_0_1_in_a_warehouse_are_told_until_there_is_one_of_this_release(place, store):
+    con, schema = place
+    old = pl.DataFrame({"payload": [b""]}).to_arrow()
+    con.create_table("increment_run_" + "7de9fbc" * 7, old, database=schema)
     for read in (store.runs, lambda: store.load("checkout")):
         with pytest.raises(incr.StaleArtifact) as raised:
             read()
         assert 'pip install "increment<0.2"' in raised.value.route
     store.save(result(), "checkout")
     assert len(store.runs()) == 1
-    con.disconnect()
 
 
 def test_a_look_continues_from_the_last_one_kept(tmp_path):

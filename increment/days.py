@@ -34,6 +34,7 @@ LONGEST = 2**62  # days beyond which a window has no end, so that no sum passes 
 EXACT = 2.0**53  # below it every whole number is a float, and so is a sum of them
 ONE_IN = 10  # above one unit in so many left out for a window not over, a note says so (§10)
 DAY_COLUMN = "'<a column of dates, whole numbers or labels such as d1, d2>'"
+ZONED = "it has a time zone, and which day a moment belongs to depends on it"
 # How people write a day, and a time after it. The month first where the day could be: a line that
 # parses such text names every form that fits.
 NUMBERS = ("%Y %m %d", "%m %d %Y", "%d %m %Y", "%m %d %y", "%d %m %y", "%y %m %d")
@@ -55,11 +56,15 @@ class DayLine(NamedTuple):
 
 
 def read_line(column: nw.Series, role: str) -> DayLine:
-    """A column without nulls as days; a time of day is dropped, so its whole day counts (§1.2)."""
+    """A column without nulls as days; a time of day is dropped, so its whole day counts (§1.2). With
+    a zone every time has to be midnight there, as only then nobody can take it for another day.
+    """
     kind = column.dtype
     if kind == nw.Date or kind == nw.Datetime:
         if getattr(kind, "time_zone", None):
-            _refuse_zone(role, column.name)
+            if not _at_midnight(column):
+                _refuse_zone(role, column.name)
+            column = column.dt.replace_time_zone(None)
         dates = column.to_numpy().astype("datetime64[us]").astype("datetime64[D]")
         return DayLine("dates", dates.astype(np.int64), {})
     if kind.is_integer():
@@ -75,7 +80,8 @@ def read_line(column: nw.Series, role: str) -> DayLine:
         return DayLine("numbers", number, {})
     values = column.unique().to_list()
     if values and all(isinstance(value, Date) for value in values):  # a timestamp is one too
-        if any(getattr(value, "tzinfo", None) for value in values):
+        zoned = any(getattr(value, "tzinfo", None) for value in values)
+        if zoned and any(value.time() != time() for value in values if isinstance(value, datetime)):
             _refuse_zone(role, column.name)
         name, places = "dates", [value.toordinal() - EPOCH for value in values]
     elif all(isinstance(value, str) for value in values):
@@ -87,12 +93,18 @@ def read_line(column: nw.Series, role: str) -> DayLine:
     return DayLine(name, number.to_numpy().astype(np.int64), text)
 
 
+def _at_midnight(column: nw.Series) -> bool:
+    """Whether every time of a column with a zone begins a day on the clock of that zone."""
+    times = column.dt.replace_time_zone(None).to_numpy()
+    return bool((times == times.astype("datetime64[D]")).all())
+
+
 def entry_line(column: nw.Series) -> DayLine:
     """The day each unit entered, for counting arms by day, of a column without nulls. A time with a
-    zone counts on its day in UTC, as in a warehouse, a text on the day it begins with, and a part of
-    a day as that day.
+    zone counts on its day in UTC, as in a warehouse, unless all are midnight in their zone; a text on
+    the day it begins with, and a part of a day as that day.
     """
-    if getattr(column.dtype, "time_zone", None):
+    if getattr(column.dtype, "time_zone", None) and not _at_midnight(column):
         column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
     elif column.dtype == nw.String and len(column) and ISO.match(column[0]):
         column = column.str.slice(0, 10)
@@ -155,19 +167,32 @@ def _refuse_text(role: str, column: nw.Series, values: Sequence[str]) -> NoRetur
     wrong = [text for text in values if _iso_day(text) is None and _midnight(text) is None]
     found = min(wrong or values)
     reason = "its text is neither ISO dates, such as 2025-03-01, nor one word with a number each"
-    if all(map(_is_iso, values)):
+    zoned = _zoned(values)
+    if zoned:
+        reason = ZONED
+    elif all(map(_is_iso, values)):
         reason = "some of its text has a time of day, and what is asked for is a day"
     details = {"value": found if found.strip() else repr(found)} if len(found) <= SHOWN else {}
     route = f"{role}={DAY_COLUMN}"
     if change is not None:
         details |= {"value": found, "mend": change}
         route = f"data=<the table with {name!r} parsed into dates>"
+    route = _in_a_zone(name) if zoned else route
     refuse("invalid_option", field=role, value=name, route=route, reason=reason, details=details)
 
 
 def _parsing(name: str, values: Sequence[str]) -> str | None:
     """The code that makes days of a column of text; None where no one form fits it."""
-    if all(map(_is_iso, values)):  # the day on the clock that wrote it
+    if _zoned(values):
+        day = "str(datetime.fromisoformat(day).astimezone(ZoneInfo('UTC')).date())"
+        line = (
+            "import narwhals as nw; from datetime import datetime; from zoneinfo import ZoneInfo; "
+        )
+        line += f"data = nw.from_native(data); days = [{day} for day in data[{name!r}].to_list()]; "
+        line += f"days = nw.new_series({name!r}, days, backend=data.implementation); "
+        line += "data = data.with_columns(days).to_native()"
+        return f"{line}  # or the zone your days are in, such as 'Europe/Berlin'"
+    if all(map(_is_iso, values)):
         return mending(f"nw.col({name!r}).str.slice(0, 10)")
     some = sorted(values)[:: -(-len(values) // TRIED)]
     forms = ["%Y%m%d"] if {*map(len, some)} == {8} else []
@@ -192,10 +217,18 @@ def _is_iso(text: str) -> bool:
         return False
 
 
+def _zoned(values: Sequence[str]) -> bool:
+    """Whether all text is ISO, and some of it names a time zone."""
+    return all(map(_is_iso, values)) and any(datetime.fromisoformat(one).tzinfo for one in values)
+
+
+def _in_a_zone(column: str) -> str:
+    return f"data=<the table with {column!r} as dates, in the time zone your days are in>"
+
+
 def _refuse_zone(role: str, column: str) -> NoReturn:
-    route = f"data=<the table with {column!r} as dates, in the time zone your days are in>"
-    reason = "it has a time zone, and which day a moment belongs to depends on it"
-    refuse("invalid_option", field=role, value=column, route=route, reason=reason)
+    route = _in_a_zone(column)
+    refuse("invalid_option", field=role, value=column, route=route, reason=ZONED)
 
 
 def _check_counted(line: DayLine, role: str, column: nw.Series) -> None:

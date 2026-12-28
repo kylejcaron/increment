@@ -233,6 +233,11 @@ def test_the_last_cumulative_day_is_the_whole_window():
             same(days.row(metric=row.metric, date=day(8)), row)
 
 
+def at_midnight(df: pl.DataFrame, zone: str) -> pl.DataFrame:
+    """The days as times that begin them on the clock of a zone."""
+    return df.with_columns(pl.col("day", "seen").cast(pl.Datetime).dt.replace_time_zone(zone))
+
+
 @pytest.mark.parametrize(
     ("change", "trend"),
     [
@@ -241,10 +246,14 @@ def test_the_last_cumulative_day_is_the_whole_window():
         (lambda df: df.to_arrow(), "completed"),
         (lambda df: df.with_columns(pl.col("day", "seen").dt.to_string()), "daily"),
         (lambda df: df.with_columns(pl.col("day", "seen").cast(pl.Datetime("ns"))), "completed"),
+        (lambda df: at_midnight(df, "UTC"), "daily"),
+        (lambda df: at_midnight(df, "Europe/Berlin"), "completed"),
+        (lambda df: at_midnight(df, "UTC").to_pandas().astype({"day": object}), "daily"),
         (lambda df: df.with_columns(seen=pl.col("seen") + pl.duration(hours=17)), "daily"),
         (lambda df: df.with_columns(unit=pl.format("user {}", "unit")), None),
     ],
-    ids=["order", "pandas", "pyarrow", "text", "timestamps", "exposed at a time of day", "ids"],
+    ids=["order", "pandas", "pyarrow", "text", "timestamps", "midnight in UTC", "in Berlin"]
+    + ["in UTC as objects", "exposed at a time of day", "ids"],
 )
 def test_how_the_table_is_written_does_not_show(change, trend):
     metrics = [incr.mean("y", days=3), incr.conversion("act")]
@@ -293,6 +302,7 @@ TEXTS = {  # a day as people write it -> whether that could be another day too
     "%m/%d/%Y %I:%M %p": False,
     "%Y%m%d": False,
     "%Y-%m-%dT06:30:00Z": False,
+    "%Y-%m-%dT%H:%M:%S+05:00": False,  # midnight, on the clock of the zone it is parsed into below
     "%Y-%m-%d 06:30:00": False,
     "%d-%m-%Y": True,
 }
@@ -317,7 +327,11 @@ def test_a_day_as_text_is_read_or_quoted_with_the_line_that_parses_it(library, f
         assert (
             "'%m-%d-%Y'" in error.details["mend"] and "'%d-%m-%Y'" in error.details["mend"]
         ) == (TEXTS[form])
+        zoned = form.endswith(("Z", "+05:00"))
+        assert ("time zone" in str(error), "time of day" in str(error)) == (zoned, " 06:30" in form)
         line = error.details["mend"]
+        if "+05:00" in form:
+            line = line.replace("'UTC'", "'Asia/Karachi'")
         if TEXTS[form]:
             line = line.replace("format='%m-%d-%Y'", "format='%d-%m-%Y'")
         exec(line, names := {"data": written})
@@ -481,8 +495,9 @@ def as_number(name: str) -> pl.Expr:
     return pl.col(name).dt.to_string("%Y%m%d").cast(pl.Int64)
 
 
-def in_utc(df: pl.DataFrame) -> pl.DataFrame:
-    return df.with_columns(day=pl.col("day").cast(pl.Datetime("us", "UTC")))
+def in_the_morning(df: pl.DataFrame) -> pl.DataFrame:
+    """At a time of the day with a zone."""
+    return at_midnight(df, "UTC").with_columns(pl.col("day") + pl.duration(hours=6))
 
 
 REFUSED = [
@@ -511,10 +526,10 @@ REFUSED = [
     ),
     ("missing_values", "metrics", changed(y=pl.when(~SECOND).then("y")), {}),
     ("invalid_option", "date", changed(day=pl.lit("Monday")), {}),
-    ("invalid_option", "date", changed(day=pl.col("day").cast(pl.Datetime("us", "UTC"))), {}),
+    ("invalid_option", "date", in_the_morning, {}),
     (  # the same, as pandas holds it beside a missing value: in a column of objects
         *("invalid_option", "date"),
-        lambda df: in_utc(df).to_pandas().astype({"day": object}),
+        lambda df: in_the_morning(df).to_pandas().astype({"day": object}),
         {},
     ),
     (

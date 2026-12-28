@@ -74,10 +74,10 @@ def _(mo):
     mo.md(r"""
     - **`checkout_redesign`** does not pass its plan. More shoppers order, but it is not
       shown that they come back nearly as often as before, and the plan asks for that.
-    - **`express_checkout`** gives no decision. Its button is on the checkout page, so
-      only shoppers who reached that page count: that is a *trigger*. That the
-      treatment itself changed who got there cannot be ruled out, so the page shows the
-      effects and leaves the decision to you.
+    - **`express_checkout`** passes its plan. Its button is on the checkout page, so
+      only shoppers who reached that page count: that is a *trigger*. The arms are then
+      checked twice, among everyone assigned and among those who got there. Had the
+      treatment changed who gets there, the page would not let the plan pass.
 
     ## Send it to somebody
 

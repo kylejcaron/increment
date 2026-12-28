@@ -313,9 +313,13 @@ def removed(module: str) -> Callable[[str], NoReturn]:
             from increment._moved import told
 
             if text := told(f"{module}.{name}"):
-                raise ImportError(text)  # `from ... import` hides the text of an AttributeError
+                raise AttributeError(text)
         raise AttributeError(f"module {module!r} has no attribute {name!r}")
 
+    # `from ... import` hides the text of an AttributeError. In a module with a path Python then looks
+    # for a module of that name, and `_Removed` in `increment/__init__.py` answers with the same text.
+    if module in sys.modules:
+        vars(sys.modules[module]).setdefault("__path__", [])
     return missing
 
 

@@ -67,6 +67,16 @@ def test_a_keyword_of_0_1_is_told_what_took_its_place(name):
         getattr(incr, name)(colour=1)
 
 
+@pytest.mark.parametrize("module", ["assignment", "dashboard", "errors", "overlap", "store"])
+def test_a_name_that_is_not_listed_leads_to_the_page_of_old_names(module):
+    """0.1 had hundreds, such as `overlap.OverlapPlan`; a mistake of today is told the same."""
+    page = rf"0\.1: https://\S+/docs/moving\.md, .*increment\.{module}"
+    with pytest.raises(ImportError, match=page):
+        exec(f"from increment.{module} import OverlapPlan", {})
+    found = import_module(f"increment.{module}")
+    assert not hasattr(found, "OverlapPlan") and getattr(found, "OverlapPlan", None) is None
+
+
 def test_a_name_nobody_ever_had_is_an_ordinary_mistake():
     for name in ("from_frme", "power_curve"):
         with pytest.raises(AttributeError) as told:
