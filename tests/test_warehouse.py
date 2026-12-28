@@ -1260,7 +1260,8 @@ def test_numbers_of_every_type_are_read_as_plain_python_reads_them(con):
             seen + timedelta(hours=k),
             big + int(rng.integers(0, 4)),
             Decimal(int(rng.integers(1, 10_000))) / 100,
-            [None, -1.0, 0.1, 0.2, -0.0, 0.0][rng.integers(0, 6)],
+            # Two of them differ in the last digit alone.
+            [None, -1.0, 0.3, 0.1 + 0.2, -0.0, 0.0][rng.integers(0, 6)],
             [None, True, False][rng.integers(0, 3)],
         )
         for user, _arm, seen in users
