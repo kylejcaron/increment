@@ -87,7 +87,7 @@ result = incr.analyze(
 
 | 0.1 | 0.2 |
 |---|---|
-| `increment.frame`; its names are in the tables above | `incr.analyze(df, arm=, control=, unit=, metrics=)` |
+| `increment.frame`: `FramePanelSource`, `FrameSwitchbackSource`, `FrameTotalsSource`, `SwitchbackAssignmentDiagnostic`, `coerce_metrics`, `from_switchback_panel`, `from_unit_panel`, `from_unit_summary`, and the names in the tables above | `incr.analyze(df, arm=, control=, unit=, metrics=)` |
 | `increment.semantics`, every name | `incr.warehouse.load(path, con)`, or `incr.Exposures` in Python |
 | `increment.errors`: `InvalidRequestError`, `CapabilityError`, `UnsupportedRequestError`, `DefinitionError`, `WireFormatError`, `IdentificationError`, `CodedError` and every other name; the same names in `increment.estimators` | `incr.IncrementError` with `.code`, `.route`; `InvalidRequestError` is `incr.InvalidArgument`, `CapabilityError` and `UnsupportedRequestError` are `incr.Unsupported`, `DefinitionError` is `incr.InvalidDefinition`, `WireFormatError` is `incr.InvalidData` or `incr.StaleArtifact`; `IdentificationError` is `incr.InvalidData`. Warnings are `result.notes` |
 | `increment.results`, every name | the columns of a row: `row.lift`, `row.lift_lower`, `row.diff`, `row.control`, `row.n_treatment`, `row.reason`, `row.finding`; the answers of `incr.heterogeneity`, `incr.targeting`, `incr.sitewide`, `incr.health` and `incr.logged_policy` have their own |
