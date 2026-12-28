@@ -868,7 +868,7 @@ def metric_events(
         # Distinct counts compare raw values; a float64 cast merges distinct
         # integers above 2**53, so the zero policy coalesces in the value's type.
         if null_policy == "zero":
-            if not (value.type().is_numeric() or value.type().is_boolean()):
+            if not value.type().is_numeric():
                 _raise(
                     "query.builders.missing_zero_type",
                     metric=metric.name,

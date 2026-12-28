@@ -916,7 +916,13 @@ _DISTINCT_CASES = {
 
 @pytest.mark.parametrize(
     ("part", "kind"),
-    [("mean", int), ("numerator", int), ("denominator", int), ("mean", str), ("denominator", str)],
+    [
+        ("mean", int),
+        ("numerator", int),
+        ("denominator", int),
+        ("mean", "item {}".format),
+        ("denominator", "item {}".format),
+    ],
 )
 def test_count_distinct_counts_raw_values_on_every_grain(con, experiment, part, kind):
     """A window, a day and a running count hold each unit's different raw values, for a
