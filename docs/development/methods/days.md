@@ -203,7 +203,7 @@ always at 95% and always Normal, never t (`da:1566-1660` passes no level). When 
 
 ### 4.2 A lift
 
-Plain §4.1, or the exact test, on the day's units, for the metric's decision method and each sensitivity method (`lo:40-175`). Which conversions go to the exact test is decided for each day by its own counts and level (conversion_exact §3.2), so a series can change method on the way. `low_reliability` is true when either arm has fewer than 50 units (`be:5511-5514`).
+Plain §4.1, or the exact test, on the day's units, for the metric's decision method and each sensitivity method (`lo:40-175`). Which conversions go to the exact test is decided for each day by its own counts and level (plain §3.3), so a series can change method on the way. `low_reliability` is true when either arm has fewer than 50 units (`be:5511-5514`).
 
 ### 4.3 The level (`pa:39-93`, `be:5648-5706`)
 
@@ -407,7 +407,7 @@ Each step was replaced by its plain float version and the proof run again; the t
 | the additive difference from rounded means (plain §4.1) | 60 | 0.059 | `edge.large_offset` |
 | the log ratio as a difference of logs | 44 | 0.12 | `edge.large_offset` |
 | the near-flat interval formula (plain §4.1) | 12 | 4.1e-12 | `missing.reliability_floor`, `option.plan_level_and_side` |
-| the exact test without its outward step; without its numerical margin; with corners only (conversion_exact §11) | 742; 752; 371 | 1.6e-6; 9.8e-9; 2e-4 | exact rows of any day |
+| the exact test without its outward step; without its numerical margin; with corners only | 742; 752; 371 | 1.6e-6; 9.8e-9; 2e-4 | exact rows of any day |
 | correctly rounded sums, exact Bernoulli variances, Fieller, clamps, conservative division, the quantile by the tail | 0 | 3.7e-13 | |
 | the running total by exact sums (the other way round) | 0 | 6.7e-14 | about 5,200 values change a last digit |
 
@@ -418,7 +418,7 @@ Each step was replaced by its plain float version and the proof run again; the t
 
 ## 12. Published procedures
 
-None beyond plain §12 and conversion_exact §12. The delta-method interval of §4.1 for a log mean is the textbook one.
+None beyond plain §12 and conversion_exact. The delta-method interval of §4.1 for a log mean is the textbook one.
 
 ## 13. Result fields
 
