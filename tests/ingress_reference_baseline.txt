@@ -1,4 +1,0 @@
-# Ingress references outside acquisition: module, kind, count. Counts may only decrease.
-# route: source-route constants, route predicates, and route values spelled as string literals
-# in a comparison with a route; custom: custom-versus-built-in predicates; unwrap: loader
-# unwrapping through _builtin_source.
