@@ -914,8 +914,11 @@ _DISTINCT_CASES = {
 }
 
 
-@pytest.mark.parametrize("part", ["mean", "numerator", "denominator"])
-def test_count_distinct_counts_raw_values_on_every_grain(con, experiment, part):
+@pytest.mark.parametrize(
+    ("part", "kind"),
+    [("mean", int), ("numerator", int), ("denominator", int), ("mean", str), ("denominator", str)],
+)
+def test_count_distinct_counts_raw_values_on_every_grain(con, experiment, part, kind):
     """A window, a day and a running count hold each unit's different raw values, for a
     mean and for either part of a ratio, and the SQL compiles for the other warehouses."""
     first = dt.datetime(2025, 8, 1, 9)
@@ -949,7 +952,7 @@ def test_count_distinct_counts_raw_values_on_every_grain(con, experiment, part):
         )
     )
     rows = [
-        (unit, dt.datetime(2025, 8, day, hour), "purchase", value)
+        (unit, dt.datetime(2025, 8, day, hour), "purchase", kind(value))
         for unit, (events, _, _) in _DISTINCT_CASES.items()
         for day, hour, value in events
     ]
