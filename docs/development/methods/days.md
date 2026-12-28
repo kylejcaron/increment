@@ -450,46 +450,6 @@ Both frames carry the counts of the view's cells, `decision_scope_*`, and the sn
 
 Moments of a panel source (`moments(metric, grain=)`): `ds`, `experiment_id`, `metric`, `group_id`, `n`, `ref_y`, `cy1`, `cy2`, the denominator's `ref_den`, `cden1`, `cden2`, `cden3`, `cyden`, and `successes`; one row per day and arm with a unit, in no fixed order. `readouts.daily` returns the daily ones for the metrics named (`dly:38-80`).
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/days.py`. File names and line counts below are the proposal's.*
-
-`docs/development/core.md` makes days a core file, `days.py`, that hands `reading.py` moments keyed by date. This suits the feature: after §2 a day is a plain comparison. The words are `docs/api.md`'s: `date`, `exposed`, `trend="daily" | "cumulative"`, `days=`, `incr.retention(column, band=)`.
-
-```
-days.py   axis(day, exposed) -> Days          order, elapsed days, the last day
-          inside(metric) -> (first, end)      [0, days), or the band
-          edge(metric, table) -> day          last day with data of its columns
-          kept(units, metric, edge) -> mask   mature units, and how many were not
-          totals(...)                         one value per unit: no trend, `days=`, retention
-          by_day(..., trend)                  (date, units, values), one day at a time
-```
-
-| Part | Holds | Lines (estimate) |
-|---|---|---|
-| `days.py` | axis and labels 90; bands, edge, maturity 50; daily, running and whole totals 100; refusals and notes 60 | 300 |
-| in `plan.py`, `result.py` | arms present on the day, finding `monitoring`, order | 30 |
-| **Total** | | **about 330** |
-
-Anchored on the proof: the axis, the panel's checks, windows and the three reductions take about 600 lines in `days.py`, of which 220 are the warehouse, which belongs to the warehouse unit.
-
-**Already in the contract files**: `Slice.date`, `Key.date`, `Reading.dates`, `values(metric, date)`; `Metric.days` and `Metric.band`; `Spec.trend`, and `segment_rule`, which corrects over segments for `cumulative` only, as in 0.1; `_needed` asks for `date`, `exposed` and `unit`; clusters with `date` or `days=` are refused; a retention metric is a conversion with a band.
-
-**What they lack.**
-
-- **Days that are not dates.** `date` is typed `datetime.date`. In 0.1 a number or `"d9"` works for windows and for the as-of lift. Either widen the type or refuse such a column under `trend=` and keep it for windows; I propose the second.
-- **Uptake by day** needs its own cohort (§2.7): cells with `metric=None` and a date, over units no metric's moments hold. `Slice(None, arm, None, date)` can carry it only if `Moments` of the uptake column are kept for it.
-- **How many units were not mature**, per metric and arm: `Note.details` can hold it, but the count should be a column, since it changes `n`.
-- **The count of arms in a cell's level is by date**: `plan.py` must count cells per date (§4.3). A cell for an arm without units has the reason `no_units`, which is in `NEVER_MEMBER`, so this falls out if it groups by date.
-- **`trend="cumulative"` keeps units whose window is open.** 0.1's `completion_policy` has no word on the API page. Leaving it out loses one listed behaviour; `docs/api.md` must say so.
-- `Reading.notes` has no note "not for repeated looks": the finding `monitoring` replaces it.
-
-**Where the pages are silent or wrong for this unit.** `docs/api.md` calls every row by day `monitoring`, no verdict; in 0.1 a daily row of a declared primary has a role and a decision. "In a warehouse the window is the measure's" and "in a dataframe it is the metric's": two places for one word, to be checked for agreement. The daily retention of the warehouse (§2.4) is not on the page: a cohort is a segment by exposure day, `by="exposed_on"`, and needs no word.
-
-**Rulings to ask for**: a listed day for every calendar day between the first and the last (defect 8); a completed window counts from its last day (16); no copied fields on empty days (17); one rule for arms in the level (20); one correction for both trends (21); a conversion is "ever" on every path (22); no day after a fact's last load (23); the level of values rows (14); counts always shown (13).
-
-**Where 0.1's lines go** (estimated): `_day_axis.py` 2,417, `_frame_panel.py` 715, the day parts of `_frame_moments.py` about 900 and of `breakout/estimates.py` about 2,300, `_native_day_source.py` 683, `readouts/_asof.py` 539, five small files 597. Reductions and checks, about 1,500, become the 300 above; two kernels for small and large panels become one, a day at a time; triggered rosters and artifacts go to the warehouse unit; the rest is request checks, row copying, signatures and refusal texts.
-
 ## 15. Known-truth checks in 0.1 (read, not run)
 
 A truth is a number worked out apart from the code under test.

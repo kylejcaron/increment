@@ -33,9 +33,9 @@ def __dir__() -> list[str]:
 
 
 SCALES = ("lift", "log_ratio", "diff")
-STEP = 1.0 / 16.0  # between the Normals a Student-t is summed over: enough for every digit (§14)
+STEP = 1.0 / 16.0  # between the Normals a Student-t is summed over: enough for every digit (§12.3)
 DROP = 100.0  # how far the logarithm of a weight may lie below the largest
-FLAT = 1e-6  # density at a quantile, for its tail and the width, below which it is no one's (§14)
+FLAT = 1e-6  # density at a quantile, for its tail and the width, below which it is no one's (§12.3)
 FEW = 30  # units in an arm below which the error is too rough to be taken as known
 
 # Words of `posterior_reason` that name the way out -> that way.

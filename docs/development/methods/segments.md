@@ -473,50 +473,6 @@ A row has the plain fields (plain §13) and:
 
 Summary tables: `experiment_id`, `metric`, the property, `group_id`, `ds` (daily), `n`, `ref_y`, `cy1`, `cy2`, for a ratio `ref_den`, `cden1`, `cden2`, `cyden`, and `analysis_population`.
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/segments.py`, the family in `increment/plan.py`. File names and line counts below are the proposal's.*
-
-`docs/development/core.md` makes segments a core file, `segments.py`, that hands `reading.py` moments keyed by segment, and puts the family in `plan.py`. This suits the feature: no estimator knows about segments. The words are `docs/api.md`'s: `by="country"`, `segment_correction`, `segment_fdr`.
-
-```
-segments.py   labels(column) -> one label per unit, and the levels in order
-              split(reading, column) -> Reading      moments by metric, segment, arm
-              roster(reading) -> cells asked for     every metric x segment x arm seen, or declared
-plan.py       reason(cell) -> None | count | outcome from the arms' moments, before estimating
-              family(cells, correction, q, alpha)    levels -> cut -> select -> cut again
-```
-
-| Part | Holds | Lines (estimate) |
-|---|---|---|
-| `segments.py` | labels (§1.2), constancy within a unit, absent and empty arms, the roster | 110 |
-| in `plan.py` | the gate (§3), the count for Bonferroni, both families (§4), family columns | 170 |
-| in `result.py` | unavailable rows, order, the 50-unit note | 60 |
-| **Total** | | **about 340** |
-
-Anchored on the proof: the gate, the levels and the selection take 130 lines in the script of the proof; labels, split and rosters about 100.
-
-**Already in the core's draft**: `Moments` per metric, segment, date and arm; `Units` with the segment beside each value; one `Reading` per column; `Cell.cut(test)` with `use` = `member` and `selected`, which is exactly §4.2 and §4.3; the exact-test rule applied at every cut.
-
-**What the core lacks.**
-
-- **A cell without an estimate.** `Cell` has no reason of its own. It needs `reason` and whether the reason is by *count* (no member, no share of the level) or by *outcome* (a member that is never selected). Every `cells()` must return a cell for each arm of the roster, not only for those it could estimate, or `m` and `k` come out wrong.
-- **The count before the cut.** Bonferroni needs `k` before the first `cut`, so the reason by count must be known from `n` alone, without estimating.
-- **The family per pass.** Bonferroni divides over the cells of one metric, `"bh"` over all; `plan.py` needs the grouping as a rule of the correction.
-- **Two counts per arm**: units in the segment, and units with a value (§1.3), to tell `no_treatment_arm` from `missing_metric_observations`. `Reading`'s "enrolled or kept" covers this if it is kept per segment.
-- **One rule for text labels** in `reading.py`, the same for each library, for arms and segments.
-
-**Where `docs/development/core.md` is wrong or silent for this unit.**
-
-- "The segments form one family of their own, as in 0.1" holds for `"bh"` only. 0.1's Bonferroni forms one per metric, and metrics without a role form a further one (§1.1, §4.4).
-- "`by=` splits the level over neither primaries nor arms, as in 0.1" is true of fixed horizons. A registered plan divides a primary's level over both (§2.4). Either is defensible; the page must say which.
-- `Reading`'s key needs no date or trend here, but the triggered population is a second `Reading`.
-- Encouragement and sequential plans own their segment rules (§2.3, §2.4): both loop over segments themselves. `segments.py` must offer them the split, and the sequential unit the declared levels.
-
-**Rulings to ask for**: labels by one rule (`true`/`false`, whole floats without `.0`); rows by segment, metric and arm label, decision method first (defects 7, 11); a CUPED cell passes the same gate as the unadjusted one (defects 1 to 3, 5); a lost sensitivity row is always shown (defect 4); the additive difference is kept for nonpositive means (defect 6); segments of numbers in numeric order; whether `sensitivity` rows should be cut at the family's level (defect 13).
-
-**Where 0.1's lines go** (estimated; 8,519 in `be`, `brk`, `nbr` and `msc`; the last serves other views too, and about 2,300 lines of `be` are the daily view's): estimates and gates about 900 become the 340 above · one failure passed through five tables per metric, arm and method, about 700, becomes one `reason` · warnings and refusal texts 600 · signatures, re-wrapping and row copying 1,500, gone · request checks 700, to `spec.py` · `run_breakout` 250, not carried.
-
 ## 15. Known-truth checks in 0.1 (read, not run)
 
 | Test | Truth | Check |

@@ -102,7 +102,7 @@ The documents state (`drb:47-66`, `drb:110-123`): the estimate is Normal around 
 - given `v`, `r ~ N(x·g, s_r²·g)`;
 - `v` has log density `ν·v/2 - ln(1+e^-v)/2 - Q·e^v/2 - t²·(1-g)/2`, up to a constant.
 
-Every query is the average over `v` of the Normal's own answer. `k` is kept and changes nothing (ran: `directed.construction_guards.student_t_k_ignored`). §12.2 gives 0.1's integration, §14 a shorter one that gives the same numbers.
+Every query is the average over `v` of the Normal's own answer. `k` is kept and changes nothing (ran: `directed.construction_guards.student_t_k_ignored`). §12.2 gives 0.1's integration, §12.3 a shorter one that gives the same numbers.
 
 ## 3. Each kind of row: which numbers are updated
 
@@ -297,7 +297,7 @@ Each step was replaced by plain float64, one at a time, over every recomputed ro
 | Relative Normal's quantile from an exact sum with checks | `m' + a'·Φ^-1(p)` | 2: `directed.construction_guards`, `directed.inversion_guards` | last bits; a refusal becomes a number |
 | Relative mixture's bisection (§12.1) | `brentq` on the cdf | 26 | up to 5e-8; 3e-3 on limits near 1e-12, inside the absolute 1e-9 it promises. **0.1's value is a bisection midpoint, not the root** |
 | `L` itself in §2.1 | `log1p` of the published lift | none | |
-| Relative Student-t (§12.2) | one trapezoid sum (§14) | 4: `missing.query_unavailable`, `query.thresholds`, `directed.student_t_fallback_search`, `missing.relative_construction` | every number agrees to 1e-10 or 1e-6 relative; the four calls get numbers where 0.1 gives up |
+| Relative Student-t (§12.2) | one trapezoid sum (§12.3) | 4: `missing.query_unavailable`, `query.thresholds`, `directed.student_t_fallback_search`, `missing.relative_construction` | every number agrees to 1e-10 or 1e-6 relative; the four calls get numbers where 0.1 gives up |
 
 **Compare new code with** `1e-10` on probabilities, `1e-9 + 1e-6·|value|` on quantiles of relative mixtures and Student-t laws, `1e-9` component deviations on quantiles of log mixtures, 1e-12 relative elsewhere. These are 0.1's own solver tolerances (`conj:308`, `rst:877`, `pri:424`).
 
@@ -334,6 +334,12 @@ The updates are textbook conjugacy (for the mixture, the weights are each compon
 
 Step 8's second search was in no saved call. It runs when the standard error is under about 1e-6 of the estimate and `scale < s_r`, because `asinh` then costs more digits than the tail allows: `directed.student_t_fallback_search` reaches it, the lost bracket of step 7, and a limit past `MAX`. Of 1,300 quantiles of 325 random laws, 239 used it and none failed (from the script that follows this note).
 
+### 12.3 The Student-t in 0.2
+
+**One law.** All three families are finite mixtures of Normals once updated: one component, `K` components, or the nodes of a sum over `v` (§2.6). So one small type answers every query. Checked: with `v` on an even grid of step 1/16 over where the density is within `e^-700` of its peak, weights the density divided by their sum, components `N(x·g, s_r²·g)` and `brentq` for quantiles, every saved relative Student-t number is reproduced to 1e-10 or 1e-6 relative, 0.1's reference integrals (§15) to 5e-15, about 25 to 60 times faster. The sum converges that fast because the density is smooth and falls exponentially on both sides. It fails only where `s_r·√g` underflows (a scale of 1e-260).
+
+A flat law (two far equal modes) should still give no median: give a quantile only when moving `p` by 1e-10 moves it by less than `1e-9 + 1e-6·|value|`.
+
 ## 13. Result fields
 
 `=` marks what recompute compares on every row it covers.
@@ -350,48 +356,6 @@ Step 8's second search was in no saved call. It runs when the standard error is 
 | `posterior_chance_to_beat`, `posterior_risk_if_shipped`, each with `_reason_code`, `_reason_context` = | table only, §4.3 |
 | `posterior_queries`, `posterior_query_{0,1}_{value, operation, parameters, code, context}` = | table only, the same two |
 | a run cell's `posterior` = | §5.3 |
-
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/bayes.py`. File names and line counts below are the proposal's.*
-
-**One law.** All three families are finite mixtures of Normals once updated: one component, `K` components, or the nodes of a sum over `v` (§2.6). So one small type answers every query, and 0.1's 1,355 lines of solvers become one sum. Checked: with `v` on an even grid of step 1/16 over where the density is within `e^-700` of its peak, weights the density divided by their sum, components `N(x·g, s_r²·g)` and `brentq` for quantiles, every saved relative Student-t number is reproduced to 1e-10 or 1e-6 relative, 0.1's reference integrals (§15) to 5e-15, about 25 to 60 times faster. The sum converges that fast because the density is smooth and falls exponentially on both sides. It fails only where `s_r·√g` underflows (a scale of 1e-260).
-
-| Module in `increment/bayes/` | Holds | Lines (est.) | 0.1 |
-|---|---|---|---|
-| `__init__.py` | names; `check`, `add`, `load` | 40 | `cfg`, `exe`, the refusals |
-| `priors.py` | `Normal`, `StudentT`, `Mixture`: checks, `kind`, `to_dict` | 170 | `pri` 1-391, `sm:2301-2461` |
-| `laws.py` | the updates (§2.2 to §2.4, §2.6) and `Law(weights, means, sds)`: tails, band, quantile, loss | 260 | `pri` rest, `conj`, `rst` |
-| `columns.py` | which point and error a row gives (§3), the columns, the reasons, reading a law back | 150 | `inf`, `eng`, `res`, `proj`, `tab` |
-
-About 620 lines, for 2,060 of its own in 0.1 and 243 shared; the one finished unit came to 1.8 times its estimate.
-
-**The structure passed on:** `Likelihood(point, se, scale)`, `scale` in `log`, `lift`, `diff`, made from `(row, test)`; then `Law`.
-
-**Columns** (`Row.extra`): `posterior`, `posterior_lower`, `posterior_upper`, `chance_better` as the API page says; and `expected_loss`, `chance_past_margin`, `posterior_reason`, `posterior_law` (JSON of the law or, for a Student-t, its four numbers). `incr.bayes.law(row)` returns the `Law` for any other question (`prob_beyond`, `prob_within`, quantiles), also from a loaded result. Without them a user loses 0.1's risk, margin probability and thresholds.
-
-**Is `add(row, metric, test)` enough?** Checked on every saved row.
-
-| Row | Enough? |
-|---|---|
-| mean, ratio, dense conversion, quantile, CUPED on one number, segments, days, both sides, margins, several arms | yes: `lift.point`, `lift.se`, `test.spent()`, `test.null`, `metric.better`. `log1p(lift.point)` gives 0.1's numbers |
-| exact conversion | yes, but not from its effect (`Effect.se` is None): from `Row.successes` and `n_control`, `n_treatment`, by `compare.py`'s arm estimator. Its guard reasons come from there too, since `Row.reason` is about the exact row |
-| a lift withheld | yes, from `Row.reason` |
-| one-sided and selected | yes, given the **last** test: `spent()` is then the family's level |
-| observational, relative | **no.** `Effect.se` is by contract the error of the log ratio; here it must be the delta-method error of the lift itself (§3) and a Fieller row has none |
-| additive LATE | yes, with a prior stated `on="diff"`; a prior on the lift gives such a row no posterior and a reason (settled; defect 12) |
-| several covariates or a category | **not from the metric**: `covariate="country"` is one name. 0.1 declines; `add` needs to see it on the row |
-
-**What the core lacks**, exactly:
-
-1. Nobody calls `add`. `plan.settle` is the place, after the second cut, and it must keep the test it cut with: `again` is dropped in 0.1, and `_finished` gets the first one.
-2. `Effect` needs a word for its error's scale (`se_scale`: `"log"` or `"lift"`), filled by the observational unit, or `add` cannot tell §3's first line from its third.
-3. `Row.method` (or a field) must tell a multicovariate CUPED row from a one-number one.
-4. `Row.reason` holds one reason; the posterior's own goes to `extra["posterior_reason"]`, which `result.py` must accept beside a row whose `reason` is None.
-5. `_units.py` needs `"prior": "incr.bayes"` in `UNITS` and `"bayes"` in `NAMESPACES`; each prior carries `kind = "prior"` and its family inside `to_dict()`.
-6. `Test.spent()` exists and is the right number. `check(spec)` suffices for refusals 3, 5 to 8, 12 and 14.
-
-**Settled:** a prior is on the lift; `on="log_ratio"` and `on="diff"` on the prior keep 0.1's two other scales. What led to it: (a) The API page had priors on the lift only. 0.1's unwrapped family on the log ratio (59 of the 117 saved calls use it, and it is what the guide calls existing declarations) then has no spelling; `incr.bayes.Normal(mean, sd, on="log_ratio")` keeps it, at about 60 lines (the `log` losses and the `k` nodes of §2.4). (b) Where 0.1 says `numerical_unavailable` and the sum has a number, the new answer is better but differs; the calls are in §11's last row. (c) A flat law (two far equal modes) should still give no median: give a quantile only when moving `p` by 1e-10 moves it by less than `1e-9 + 1e-6·|value|`.
 
 ## 15. Known-truth checks in 0.1
 

@@ -450,56 +450,6 @@ What the plain row has is in plain §13; here, what an exact row puts there.
 | plan: `n_per_arm`, `mde_relative`, `mde_unavailable_reason` | §2.12, §2.11 |
 
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/exact.py`, sizes in `increment/exact_power.py`. File names and line counts below are the proposal's.*
-
-`exact.py` already stands in the core (538 lines, written from §2 independently and bit-equal to 0.1 on 2,500 random cuts too) and follows §2.1 to §2.8 and §11.2: `Conversions(counts).cut(level, side, null) -> Lift`, `.p_value(...)`, `difference(counts, spent)`, `difference_p_value(...)`. `compare.py` holds the route (§3.2), the family's p-value (§3.3) and the row. What is missing is planning.
-
-**One new file**, `exact_power.py`, imported by `planning.py` only when a rate is decided from counts, so an analysis never loads it:
-
-```
-Pairs      n_control, n_treatment, test, routed_from; rows: {(control count, side): first or last rejecting count}
-Point      power, lower, upper, basis
-pairs.power(rate_control, rate_treatment) -> Point          §2.10
-pairs.most(rate_control, rate_from, rate_to) -> float       §2.11, the bound
-solve(question, baseline, shape, lift, test) -> Plan        planning §14's signature; §2.11, §2.12
-```
-
-`Pairs` is the one structure: a row of it is one number per side (where the rejections begin) plus the few counts the search left out of order, instead of 0.1's three arrays of up to 10,000,000 cells. It finds a row's edge by the certified extension of §2.10.
-
-| Piece | Holds | Lines (estimate) |
-|---|---|---|
-| in `exact.py`: which control counts are answered; one count pair's side at a level | §2.9 | 40 |
-| `Pairs`, windows, budget, sums | §2.9, §2.10 | 210 |
-| bound and smallest effect | §2.11 | 170 |
-| proposal and size | §2.12 | 190 |
-| refusals | §7.2 | 60 |
-
-About **670 lines** beside the 538, against 5,055 in 0.1 in the six files that are this unit's own, about 1,700 lines of `pc`, and its share of `res` and `eng`. The proof's `counts.py` and `solvers.py` are 1,117 lines, with 0.1's refusal contexts.
-
-**From the core:** `Test`, `Row`, `Cell`, `REASONS` (`beyond_exact_test`), `numerics.critical`, `errors.refuse`; planning's `Baseline`, `Shape`, `Plan`. They fit: `metrics.py` checks `method="exact"` against a covariate, `spec.py` against clusters and `Sequential`.
-
-**What the core lacks for this unit**
-
-1. `solve` is still `None` in `_units.py`; planning §14 item 1 is the shape needed here too.
-2. `Test` halves its level inside the cell when `use="selected"`; a plan needs `u` and `beta(α)` for `q/m`. `Test(level=q/m)` gives both. Nothing to add.
-3. The count rule lives in `compare.py` as counts against a level. Planning needs its probability form and its floor `M` before data: move `DENSE` and `needed(tail)` to `exact.py`, where both can read them (planning asks for the same).
-4. `exact.py` has no way to run a second tail in place of the exact one. The proposal of §2.12 needs one; `_Window.tail` is the only thing to replace.
-5. An end the search gave up on (§10) comes back as `lower = -1.0` with nothing said; `Lift.excess` covers only the other note.
-6. `Conversions.cut` refuses arms above 1e9 as `out_of_range`; `REASONS["beyond_exact_test"]` speaks of the level only. The row's `reason` cannot tell the two apart.
-7. `Row.p_value` is stored, so §5's recomputation at a copied null has no call. No loss: cut the cell at another `null`.
-
-**Needs a ruling**
-
-- *Sizes.* To give 0.1's numbers, the start and the path of §2.12 are part of the method. The alternative is a rule one can state: the smallest size from which every larger one, up to some count, reaches the target; or the smallest that does. Both change 0.1's sizes by a few units. Recommended after the comparison ends (defect 1).
-- *An `auto` size whose exact route refuses the level* (defect 2): refuse, or say so in `Plan.reason`.
-- *The exact p-value of a selected row* (defect 8): `docs/development/core.md` says the second cut's stands; it is 0.1's.
-
-**Not carried:** `reintervalize`, `reissue`, `null_p_value` on a stored set, `model_copy` at another null, the saved-set checks of §5 (a saved result keeps the numbers), `numerical_qualification`, `delta_evidence`, the notes' wording. A user who wants another null calls `analyze` again.
-
-**Speed.** `exact.py` keeps both vectors and searches (§11.2). The vectors are what costs. A shorter window (the omitted mass at 5e-13 is far below `beta`) or evaluating the binomial once per window by recurrence would save more, and both change digits: after the comparison.
-
 ## 15. Known-truth checks in 0.1 (read, not run)
 
 | Check | What it knows independently |

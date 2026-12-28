@@ -458,60 +458,6 @@ Pearson's chi-square for a multinomial and for a 2 × k table; the threshold 5 i
 
 **History table**: §1.4. **Warnings**: §10.
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/health.py`, the arm-size test in `increment/sample_ratio.py`. File names and line counts below are the proposal's.*
-
-It serves three things of `docs/api.md`: `result.sample_ratio`, the arm-size part of `result.decision`, and `incr.health.check(data, spec)`.
-
-One structure goes from "read the data" to "compute the row", filled by the reader of each unit:
-
-```
-Arms                      what was assigned, and what was planned
-  counts                  arm -> units, or clusters when the design names a cluster
-  units                   arm -> units, only beside cluster counts
-  unassigned, mixed       whole numbers, or None: the source never knew
-  shares                  arm -> planned share, normalised, or None
-  scheme                  "independent", another word, or None
-Feed                      name, complete_through or None
-Trigger                   counts per arm, metric -> (observed day, finalized day or None), feeds
-```
-
-`check_arms(arms, alpha=0.001) -> SampleRatio` reads only `Arms`. A health report is a list of rows `check, finding, p_value, reason`, with `metric` and `feed` in full detail.
-
-| Module | Holds | Lines (estimate) |
-|---|---|---|
-| `increment/sample_ratio.py`, core | shares, §2.1, `SampleRatio`, the untested reasons of §2.8 | 130 |
-| `increment/health/balance.py` | §2.3, §2.5, §2.6 | 110 |
-| `increment/health/check.py` | §4.2 as one table of checks, §2.9 | 170 |
-| `increment/health/bands.py` | §2.2 | 70 |
-| `increment/health/types.py`, `__init__.py` | rows and public names | 60 |
-| **Total** | | **about 540** |
-
-The estimates are judged from the recomputation script, where the rules measure: §2.1 113 lines, §2.2 109, §2.3 to §2.6 103, §2.8 116, §4.1 78, §4.2 214, and 116 for 0.1's two report models, which the rows replace.
-
-**What the core offers and what to ask of it.**
-
-- `increment/errors.py` has the four refusal kinds of §7. The 13 share and count refusals fall to about 5 codes.
-- `increment/frame.py` counts units per arm (`Summary`). *Ask:* unassigned units, clusters, and the arms before a metric's missing values are dropped.
-- The sample-ratio test is needed by `analyze` for every result and by the decision, so it belongs to the **core**, not to this unit's folder; units may not import each other. *Ask:* the core owner takes `sample_ratio.py`.
-- Balance (§2.5, §2.6) is asked by the CUPED unit and missing-by-arm by `analyze`; both only return a note for `result.notes`. *Ask:* a place in the core for functions that several units call, or let those units own them. §2.7 belongs beside the sequential boundary.
-- The warehouse part of `increment/warehouse.py` would supply `Trigger`, feeds and mixed units; nothing of it exists there yet.
-
-**What the proposed surface has no place for.** Bands, `allocation_history`, the fixed-look mode and its alpha, `expected` at call time, the snapshot id, and the three-way availability. If they are not carried a user loses the picture of shares over time, a p-value for one planned look, checking a split that was not declared, and telling "not asked" from "cannot be answered". `Randomized(allocation=)` must sum to 1 there; in 0.1 any weights do. `finding` would read `consistent` or `mismatch`: a warning for sparse arms or unassigned units needs its own word. These are the owner's to decide.
-
-**Where 0.1's 2,600 lines go** (rounded):
-
-| Lines | What | Essential? |
-|---|---|---|
-| ~560 | the six calculations (`dg:205-413`, `dg:416-448`, `dg:477-636`, `dg:751-874`) | yes; half is docstring and refusals |
-| ~330 | result models, displays, JSON and copy hooks (`dg:82-203`, `dg:726-749`, `hm:59-235`) | fields and order; the hooks go with plain dataclasses |
-| ~120 | refusal texts and warning prose (`dg:46-80`, `dg:639-723`) | conditions, not prose |
-| ~385 | integrity (`ai`) | the table of §2.8; about 100 lines of switchback branches are called by nothing (`ai:85-121`, `ai:190-207`, `ai:264-301`) |
-| ~540 | the health report (`hc`) | the table of §4.2; 60 are the dashboard's route |
-| ~530 | source-bound calls and orchestration (`sd`, `rs`) | §4.1; the rest is docstring and the planning call |
-| ~30 | the trigger rule (`ti`) | yes |
-
 ## 15. Known-truth checks in 0.1 (read, not run)
 
 | Test | Truth | Check |

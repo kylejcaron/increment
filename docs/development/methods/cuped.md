@@ -426,56 +426,6 @@ Not float-replaceable, and needed: orthogonal factorization in §3.4 (inverting 
 
 Plain §13 covers every column. This unit fills or empties: `method` (the label), `dof` (mixed rows only), `absolute_error_code`, `absolute_error_context`, `relative_error_code`, `relative_error_context` (mixed rows only), `relative_unavailable_reason` (`relative_unrepresentable` added), `n_control`, `n_treat`, `mean_control`, `mean_treat` (null on mixed rows), `advisories` (§10). Estimator objects: `theta`, `anchor`, `adjusted_means`, `covariance` (HC2 covariance of the adjusted means, outcome by arm), `layout`, `leverage_trace = A + p`.
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/cuped/`. File names and line counts below are the proposal's.*
-
-One unit, `increment/covariates.py`, for the word `covariate` beyond one number. One number, a ratio included, stays the core's (`compare.py`), because looks and compliers use its slope too.
-
-**The word a user needs.** 0.1's API page can say everything here except `impute-indicator`. The smallest addition is a fourth value: **`covariate_missing="indicator"`**, "keep the units, and let a gap have an effect of its own". It serves one number (which then has two columns and goes to this unit), a list, and a category (a gap is a level). A policy per covariate is not needed: an indicator that marks nobody adds no column, so `"indicator"` and `"refuse"` give the same answer for a column without gaps. What is lost is refusing gaps in one column while marking them in another. For a list or a category, `"zero"` and `"mean"` fill numbers as they do for one; a category under either is a conflict to refuse. `covariate=["pre_revenue", "plan"]` and `covariate="plan"` need no other word: the data say what is a category (text, Boolean, category columns), so "a number stored as a category" is written by casting the column.
-
-**What the unit defines**
-
-| Function | Does |
-|---|---|
-| `check(spec)` | refuses clusters, sequential looks, an encouragement, an observational design, `quantile` and `custom` beside several covariates; a list with `method="exact"` is refused by `metrics.py` already |
-| `needs(metric, spec, schema)` | `Needs(values=True, moments=True)`; moments serve the arm averages, the counts and the ratio's precision |
-| `cells(reading, metric, spec)` | per segment: `columns`, `fit`, then one `Cell` per treatment |
-
-Inside, four functions and one value:
-
-```
-columns(values, arm) -> Columns(x, names, dropped, gaps)        # §3.3, gaps filled with the mean
-fit(columns, outcomes, arm) -> Fit                              # §3.4: slopes, means, leverage, residuals
-Fit.project(jacobian) -> Estimate(point, se, df)                # §3.5, the core's own type
-cut(diff, log, moments) -> Callable[[Test], Row]                # §4.2 from two Estimates
-```
-
-A row needs only the two `Estimate`s, so the saved result needs six numbers per cell and no fit: the evidence format (§5.2), its reductions, its layout, the 1,303 lines that write and check it, and the compact cell table disappear with moments files that carry fits. Edits are refused by the file: `spec.write_file` gains a `sha256` of the body's text and `read_file` compares it before using anything (`stale_artifact`); a saved `Summary` goes the same way (§5.3).
-
-**What the core must have for its own one-covariate rows** (asked of `compare.py`, which has `slope`, `adjusted_difference`, `balance_note` and refuses the rest): the per-arm slopes of the log ratio (§3.1 step 4), the ratio's two slopes and its projections (§3.2), the adjusted denominator's precision (§10.1), and a residual variance that takes a slope per arm. `adjusted_difference` gives §3.1 step 3. Its variance forgives a deficit up to the ratio's noise floor where 0.1's refuses past `(4 + √n) eps`; with it every saved value and refusal here stays the same. The bound `B` must stay: the stored moments are rounded already, so an exact covariance does not replace it (of 6,000 made-up ratios close to defect 9's case, 0.1 accepts 5,750 and an exact covariance without `B` refuses 3,705 of those).
-
-**What the contract files lack**
-
-- `cells.REASONS`: `constant_covariate`, `missing_covariate`, `too_many_covariates` (support, degrees of freedom, leverage), `redundant_covariates` (rank), `rare_category` (level support), `lift_beyond_floats`. All but the last are known before a test is cut, and belong with `NEVER_SELECTED`: a failed decision cell stays in its family in 0.1.
-- `metrics.COVARIATE_MISSING`: the word `"indicator"`. `words` sends one covariate to the core; with `"indicator"`, or a category in the schema, it must send it here.
-- `Reading.values`: how a missing category reads. Text arrays have no gap; `None` is needed, and `reading.py` must not refuse it under `"indicator"`.
-- `Reading`: the fill of `"mean"` comes from the whole table (§5.1), which `reading.py` does; nothing to add.
-- `Note` details hold numbers and names already: `covariate_imbalance` gets a list of names for several covariates; the fit's numbers go to `Row.extra` (`leverage`, `columns`), not to a warning on every row.
-- `numerics`: nothing. Factorizations come from numpy and scipy.
-
-**Changes from 0.1 to decide**
-
-1. The dof of an adjusted ratio of several covariates in units that do not depend on the numerator's (defect 1). Taking each outcome relative to its own control mean before adding makes it invariant; it changes saved `dof` by a few units and intervals in the third digit.
-2. Gaps filled with the mean, not 0: same estimates; a constant column with gaps then fits (defects 3, 4).
-3. An adjusted denominator at or below 0, and an adjusted ratio whose variance rounding made negative, fail their cell, never the call (defects 2, 9).
-4. Counts and arm averages on every row (defect 7).
-5. `covariate=["x"]` equals `covariate="x"` (defect 8): one numeric covariate without `"indicator"` always goes to the core.
-6. Absorbing a factor (§3.7) has no call of its own; the page should say that a store or country passed as a covariate treats stores as fixed, and that a level needs 2 units in every arm.
-7. `scalar beside mixed` becomes two metrics with names, as `docs/api.md` already shows for the unadjusted one.
-
-**Size.** The note's own fit, projections, degrees of freedom, cells and rows take about 550 lines; the unit should take 350 to 400, the core's one-covariate rows about 150, against 5,855 lines in 0.1 (dataframe half, evidence included).
-
 ## 15. Known-truth checks in 0.1
 
 Keys: `tcup` tests/estimation/test_cuped.py · `tlin` tests/estimation/test_cuped_linear.py · `tcmp` tests/estimation/test_cuped_compact.py · `tbm` tests/estimation/test_cuped_paired_bm.py · `tthe` tests/calibration/test_cuped_theta_uncertainty.py · `tcpc` tests/test_cupac.py · `tabc` tests/test_absorption_calibration.py · `ccl` calibration/cuped_linear.py · `cmc` calibration/comparative_cuped.py. None was run for this note.

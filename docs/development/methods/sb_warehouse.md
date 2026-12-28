@@ -380,66 +380,6 @@ The fields are SB §11, computed from the declaration instead of a frame. What t
 | `source_snapshot_id` | §5.2 |
 | `events_before_start`, `events_after_end` | diagnostic only |
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/switchback/warehouse.py`. File names and line counts below are the proposal's.*
-
-**Recommendation.** One new file, `increment/switchback/warehouse.py`, that turns tables into the `Panel` the switchback unit already analyses. It runs one aggregating query instead of copying rows to a TEMP table.
-
-```python
-design = incr.switchback.Schedule(
-    law,
-    con.table("log"),
-    units=con.table("stores"),
-    cycles=28,
-    control="control",
-    unit="store_id",
-    time="ordered_at",
-)
-incr.analyze(con.table("orders"), design=design, metrics=[incr.mean("fee", missing="zero")])
-```
-
-`read(data, spec, needs)` of the switchback unit is called for a dataframe and for a table alike (`docs/development/core.md`: a design's own `read` comes before a data source's). For a table it does, in this order:
-
-1. **Check types from the schemas**: columns, whole-number keys, timestamp, exact facts, forecast clocks. No row read.
-2. **One statement**: a tagged `UNION ALL` of five small aggregates, so all are from one moment, with no TEMP privilege and no `capture_required`:
-
-| Branch | Rows | Columns |
-|---|---|---|
-| roster | U | unit |
-| log | about U·C·K | unit, cycle, period, arm |
-| periods | at most U·C·K, and any key off the log | key; per fact the exact sum, "any not zero", steps present, null steps, first null and first absent retained step; least and greatest step |
-| forecasts | U·C·K | key, value; both clocks' extremes and null counts on each row |
-| horizon | 1 | null, before, inside, after |
-
-3. **Check in Python** in the order of §7.4 and build `Panel(law, units, cycles, labels, measures, …, events_outside)`; then admission, estimates and rows run as they are.
-
-The structure passed on is `Panel` (SB §12), as `Reading.payload`. Its `Measure` already holds exact values, `unobserved` by arm and the forecast.
-
-| File | Holds | Lines (estimate) |
-|---|---|---|
-| `switchback/warehouse.py` | schema checks 60, the statement with calendar and sums 130, rows to `Panel` 110 | 300 |
-| `switchback/panel.py` | split so that log, quota and forecast checks take plain rows; in 0.1 they take a dataframe | +30 |
-| `switchback/declare.py` | a `Schedule` whose log and roster are tables, saved as relation names | +40 |
-
-Anchor: the recomputation of the same steps with raw rows, is 530 lines with every refusal of §7.3 and §7.4 and the float variants. The finished switchback unit came to 1.8 times its estimate; expect 370 to 650.
-
-**Alone, without the warehouse unit**: everything above. It needs only Ibis tables. **Asked of the warehouse unit** (`increment/warehouse/`): the zone conversion of §2.1 as one shared function; loading YAML into this `Schedule` and spec, with §7.1; the test that all tables share one connection; reopening a table from its saved name.
-
-**What the contract files lack for this unit**
-
-| File | Lacks |
-|---|---|
-| `design.py`, `docs/api.md` | a schedule whose log and roster are tables. `units=` and `cycles=` must be given: a log cannot show what it lacks |
-| `cells.py` | `Reading.source` is there, but nothing says what to hash: hash the periods branch, so that changed responses change the id |
-| `errors.py` | nothing: `details` holds the cell. But unit ids are hidden, and §7.4 names them: refuse with cycle, period, step and a count, and the unit's position |
-| `metrics.py` | nothing: `missing="zero"` replaces `complete_event_metrics`. It must stay refused on a ratio. Counting events needs a metric over rows; in 0.1 it is a fact without a column |
-| `_units.py` | who leads for `incr.measure` sources under a schedule. Proposed: a schedule takes tables only, and refuses an `Exposures` |
-
-**Kept, and changed later as listed changes**: every defect above that changes an answer. Not worth carrying: 5, 7, 11 and the uncoded errors, which the comparison can translate, and the limits of 3 and 4, which come from the TEMP copy and Ibis' sum type.
-
-**Where 0.1's lines go**: `swh` 1,571, `swc` 124, `rr` 45 and `ts` 116 lines become the 300 above and the shared zone function. In `swh`, 272 lines are refusal calls with their wording, 168 check the schedule, 177 the forecasts, 322 reduce one metric, 89 make the copy, and 50 give assignment evidence that no public call reaches (these overlap). `query/ledger.py` and `query/_assignment_identity.py` (436) belong to assignment and are never imported here.
-
 ## 15. Known-truth checks in 0.1
 
 Read, not run. "Oracle" means a value known without the package.

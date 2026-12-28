@@ -1,6 +1,6 @@
 # Plain arm comparisons: the method
 
-What 0.1 (tag `answer-key-2026-12-25`) computes when it compares each arm with control on a mean, a ratio or a conversion rate, once, at the end of the experiment; written so that it can be implemented without reading that code. This unit is the core that every other unit is built on, so §14 says which pieces are the core's. Every rule cites `file:line`. The rules were checked by recomputing the saved calls from raw inputs with a script that follows this note only. "Ran" means 0.1 was run on that exact case (the saved call is named); "read" means the code was read and no saved call reaches it.
+What 0.1 (tag `answer-key-2026-12-25`) computes when it compares each arm with control on a mean, a ratio or a conversion rate, once, at the end of the experiment; written so that it can be implemented without reading that code. This unit is the core that every other unit is built on. Every rule cites `file:line`. The rules were checked by recomputing the saved calls from raw inputs with a script that follows this note only. "Ran" means 0.1 was run on that exact case (the saved call is named); "read" means the code was read and no saved call reaches it.
 
 **File keys.** In 0.1, under `increment/`: `eng` estimation/engine.py · `arm` estimation/armstats.py · `inf` estimation/inference.py · `var` estimation/variance.py · `tq` estimation/_student_t.py · `tails` estimation/_tails.py · `fh` estimation/_fixed_horizon.py · `res` estimation/results.py · `route` estimation/conversion_route.py · `ac` estimation/arm_contract.py · `fam` estimation/family.py · `mult` estimation/multiplicity.py · `diag` estimation/diagnostics.py · `bern` _bernoulli_moments.py · `fm` _frame_moments.py · `mp` _moment_plan.py · `fv` _frame_validation.py · `ms` _metric_specs.py · `fr` frame.py · `bld` builders.py · `dec` decision.py · `pa` _policy_alpha.py · `comp` compatibility.py · `sm` semantics/models.py · `des` semantics/design.py · `run` readouts/_run.py · `bind` _binding.py · `cfg` _analysis_config.py · `pln` plan.py · `xpl` _exploratory.py · `pas` readouts/_passes.py · `rnd` readouts/_randomized.py · `rsc` readouts/_randomized_scope.py · `dsc` readouts/_design_scope.py · `com` readouts/_common.py · `interp` _interpretation.py · `src` sources.py · `sumr` summaries.py · `imp` impute.py. Documents: `gqs` docs/guides/quickstart.md · `gmt` docs/guides/metric-types.md · `grr` docs/guides/reading-results.md · `gref` docs/guides/refusals.md · `drf` docs/reference/result-fields.md. 0.1's checks, cited in §15 only: `tcc` tests/estimation/test_cluster_coverage.py · `tcr` tests/estimation/test_cluster_ratio_coverage.py · `tfcr` tests/estimation/test_fcr_one_sided.py · `tfam` tests/estimation/test_family_coverage.py · `tabs` tests/estimation/test_abs_scale.py · `twit` tests/estimation/test_i13_independent_witnesses.py · `crp` calibration/ratio_precision.py · `crs` calibration/ratio_skew.py.
 
@@ -192,7 +192,7 @@ Before the counts are used they are compared with the stored moments (`arm:1680-
 3. The five numbers are stored as floats; the variances are rounded up, and widened by the covariance's own rounding error `e` (`Va + e·k`, `Vc + e/k`, `k` the power of two nearest `√(Va/Vc)` from bit lengths), so the stored matrix contains the exact one (`res:3610-3641`).
 4. **Set of ratios** (`res:4033-4056`): `q` at tail `alpha/2` two-sided or `alpha` one-sided; all `x` with `(c² - q²Vc)x² + (-2ac + 2q²Cov)x + (a² - q²Va) <= 0`, coefficients exact. Leading coefficient positive: an interval; negative with real roots: the two outer rays; negative without: everything; positive without: empty; zero: the half-line of the linear inequality, or everything, or nothing. Roots are found at 80 digits and each endpoint is the nearest float **outside** the root (`res:3660-3711`). `geometry` is `bounded`, `one_sided`, `disconnected`, `all_real` or `empty`.
 5. A one-sided test closes the set toward its alternative: `greater` keeps `[lowest end, ∞)`, `less` keeps `(-∞, highest end]` (`res:4059-4074`). That set decides: `stat_sig` is "null not in the set". The row's `lb`, `ub` are the central set's ends, shown when it is bounded or one-sided; `lift = rnd(a/c)`; `alpha`, `level` as in §4.1.
-6. p-value (`res:3736-3793`): `S(r) = (a - rc)²/(Va - 2rCov + r²Vc)`. Two-sided: `S(null)`. One-sided: 1 if `a/c` is on the null side; else the smallest of `S(null)`, the limit `c²/Vc`, and `S` at its turning point `(a·Cov - c·Va)/(a·Vc - c·Cov)` if that lies on the null side. The turning point has no effect: it is the largest value of `S` anywhere (`S(r) <= w'Σ⁻¹w`, with equality there), so new code leaves it out. Then `P(|t_df| > √S)`, halved for one-sided (0 where the statistic has no variance, 1 where its numerator is 0 too), from the log tail at the largest float not above `√S`, and rounded up one float; for `S >= 256` the tail is the upper bound of §12.1's series. The core differs in one place (§14, settled 6): with `a/c` on the null side the p-value is that of `S(null)` on the other tail, one half or more.
+6. p-value (`res:3736-3793`): `S(r) = (a - rc)²/(Va - 2rCov + r²Vc)`. Two-sided: `S(null)`. One-sided: 1 if `a/c` is on the null side; else the smallest of `S(null)`, the limit `c²/Vc`, and `S` at its turning point `(a·Cov - c·Va)/(a·Vc - c·Cov)` if that lies on the null side. The turning point has no effect: it is the largest value of `S` anywhere (`S(r) <= w'Σ⁻¹w`, with equality there), so new code leaves it out. Then `P(|t_df| > √S)`, halved for one-sided (0 where the statistic has no variance, 1 where its numerator is 0 too), from the log tail at the largest float not above `√S`, and rounded up one float; for `S >= 256` the tail is the upper bound of §12.1's series. The core differs in one place. In 0.1 it is 1 there: with `a/c` on the null side the p-value is that of `S(null)` on the other tail, one half or more.
 7. Additive interval: `a ± T(alpha_eff/2, Welch df over clusters)·√Va` (`eng:1935-1948`).
 8. Counts (`eng:1978-1986`): `n_control`, `n_treat` are units, `round(K·ref_size + c1_size)`; `n_clusters = K_c + K_t`; the arm means are per-unit means `(K·ref_y + cy1)/units`. A ratio's are null, although step 1 knows both arms' ratios (ran: `cluster.all_kinds`).
 
@@ -476,7 +476,7 @@ Welch (1947) and Satterthwaite (1946): `(v_a + v_b)²/(v_a²/(n_a-1) + v_b²/(n_
 
 ### 12.3 Fieller's set
 
-Fieller (1954), for the ratio `a/c` of two correlated estimates; §4.2 steps 4 to 6. Its one-sided p-value is that of the smallest statistic over the null half-line, so it matches the closed set exactly; an estimate inside the null is tested at the null's end (§14, settled 6).
+Fieller (1954), for the ratio `a/c` of two correlated estimates; §4.2 steps 4 to 6. Its one-sided p-value is that of the smallest statistic over the null half-line, so it matches the closed set exactly; an estimate inside the null is tested at the null's end. In 0.1 it is 1 there.
 
 ### 12.4 Benjamini-Hochberg and the reissued interval
 
@@ -521,62 +521,6 @@ The readout frame has 145 columns; a plain row fills these. `=` marks a column r
 | `integrity_*`, `family_id`, `source_snapshot_id`, `retained_family`, `unavailable_cells` | other units, or a digest |
 
 `result.to_frame()` puts `scope_view`, `scope_values`, `scope_key` in front. On the row object, `lift` also carries `level`, `alpha`, `log_mean`, `log_se`. The remaining columns are null on a plain row and belong to the units named in their prefix (`posterior_`, `set_`, `sequential_`, `winsor_`, weights, quantile).
-
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/compare.py`, and the core files that [core.md](../core.md) lists. File names and line counts below are the proposal's.*
-
-**Recommendation.** Core files own every declared word and the plan; units only turn data into *cells*; one core file, `_units.py`, is the only place that names units.
-
-**The structure passed from reading to computing**, `Reading`: `metrics`; `arms` (sorted text labels), `control`, `units` (enrolled per arm); `moments: {(metric, segment, date, arm): Moments}`; `values(metric)`, per-unit columns, called only by an estimator that says it needs them; `notes`. `Moments` = `n`, `ref`, `c1`, `c2` (matrix over outcome, denominator, covariates), `c3` (denominator), `successes` (integer), `units` (when `n` counts clusters).
-
-**The structure passed from units to the plan**, `Cell`: `metric, arm, segment, date, estimand` and `cut(test) -> Row`. `Test` = `level, alternative, null_lift, null_diff`. The plan makes the tests, cuts every cell, selects, and cuts selected cells again (§4.4). Nothing else needs to know about levels.
-
-| Core file | Holds | Lines (est.) | 0.1 |
-|---|---|---|---|
-| `metrics.py`, `design.py`, `spec.py` | every option of the API page as inert values; checks without data; save and load | 550 | `ms`, `des`, parts of `sm`, kernel |
-| `errors.py` | the five refusals | 100 | `errors.py` |
-| `numerics.py` | exact sums, §12.1, `down`, Fieller, exact root | 420 | `tq`, `tails`, `fh`, parts of `arm`, `var`, `res`, `fm` |
-| `reading.py` | §1.3, clusters, moments, summaries, `impute` rules | 520 | `fv`, `fm`, `fr`, `sumr`, `imp` |
-| `compare.py` | §3 and §4.1, §4.2, the dense-count rule: the plain estimator | 520 | `eng`, `inf`, `var`, `route` rule |
-| `plan.py` | §4.3 to §4.5: roles, level split (metrics, arms, segments), margins, selection, verdict | 420 | `dec`, `pa`, `fam`, `rnd`, `decide/` |
-| `sample_ratio.py` | the arm-size check, because `analyze` always runs it | 120 | part of `srm-health` |
-| `segments.py`, `days.py`, `planning.py` | their units; `planning` holds the solvers' search | own notes | own notes |
-| `result.py`, `analysis.py`, `_units.py` | rows to frames, print, save; the one entry; the table below | 500 | `interp`, `result_envelope.py`, `run` |
-
-Measured: the script that follows this note is 3,595 lines with its comparisons, of which the method itself is 2,058 including all float variants. What the first version of 0.2 had and what had to change: `Moments` sums in float, has no third moment, no counts, no clusters; `estimate_pair` lacks the guards, the additive p-value convention, one-sided central intervals, clusters and the dense rule; there is no plan; `errors.py`, `Metric`, `Result` and the frame checks are the right shape and can grow.
-
-**How a unit attaches.** Two ways were compared.
-
-| | (a) Core owns the vocabulary and one dispatch file | (b) Units register themselves |
-|---|---|---|
-| Who imports the unit | `_units.py`, by name, when an option asks | something must import every unit first: that file is (a) again, without the table |
-| Automatic use | works: a conversion with small counts needs `conversion_exact` although the user wrote no option | fails unless the unit happens to be imported |
-| `Spec` without data, saved and reloaded | the core knows every word | a spec's meaning depends on what was imported |
-| Behaviour | the same in every process | depends on import order |
-| Cost | one table line in a core file per unit | none in the core |
-
-Take (a). The rule for the boundary test: no file under `increment/` imports a unit; only `_units.py` may call `importlib`, on names in its own table; a test loads every table entry. Values that belong to a unit (a schedule, a prior) carry a `kind` word; the table is keyed by it, so the core never imports their classes.
-
-| Asked for by | Table key → unit function | Hands back |
-|---|---|---|
-| `covariate`; small counts or `method="exact"`; `incr.quantile`; `incr.custom` | `cells(reading, metric) -> [Cell]` | cells |
-| `cap`, `floor` | `transform(values, metric)`, before moments | the values, counts for full detail |
-| `prior` | `add(row, moments, test)`, after the cut | extra columns |
-| `design=` schedule, `Encouragement`, `Observational` | `read(data, spec) -> [Cell]` | cells with their own keys (`estimand`) |
-| `sequential=`, `previous=` | `look(reading, spec, previous) -> (rows, state)` | finished rows, and state the result saves; it selects by its own rule |
-| `sample_size`, `power`, `mde` | `power(baseline, n_c, n_t, effect, test) -> float`, or its own `solve` | one number, or a `Plan` |
-
-`needs(metric)` in each entry says whether moments suffice or values are wanted, so the reader and the warehouse collect once. Extra full-detail columns go in `Row.extra`; their names and types are declared in `result.py`, so a saved result reads back without its unit. A unit that needs another's estimator (encouragement with a covariate) is given it as an argument by the core. Submodules a user calls directly (`health`, `heterogeneity`, `targeting`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard`) import the core and are not in the table.
-
-**Settled.**
-
-1. The API page has one rule: a metric with no role is tested on the call's side, reported unadjusted and decides nothing. In a two-sided call that is 0.1's `exploratory_metrics` (§4.3); under a one-sided plan those stay two-sided (ran: `directed.metrics_added_without_a_role.greater`), so there the new row is a one-sided primary's row (§4.1) without a decision. 0.1's dataframe route, which makes unnamed metrics secondaries and selects them together, one-sided or not, is spelled `role="secondary"`, and the comparison with 0.1 translated it so (defect 13).
-2. A selected one-sided secondary shows one end (§4.4), as in 0.1. The API page is corrected.
-3. A row whose lift is withheld reads `scale="diff"`. What 0.1 leaves null stays null with its reason, except the arm values and counts, which are kept (defect 14; `docs/differences.md`).
-4. A disconnected set reads `reason="disconnected_interval"`.
-5. Defects are fixed after the comparison with 0.1 ends, one listed change at a time.
-6. Three rules of 0.1 were changed since, each listed in `docs/differences.md`; the comparison with 0.1 switched them back. A one-sided p-value over clusters is 1 in 0.1 when the estimate lies in the null; it is now that of the statistic at the null's end. The confidence beside a single end is one minus the chance beyond that end. A conversion without an event in control, tested against no margin, has a difference without an interval.
 
 ## 15. Known-truth checks in 0.1
 

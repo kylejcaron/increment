@@ -414,59 +414,6 @@ Filled beyond the plain row (plain §13). Every field was compared on every reco
 
 `ConfoundingSensitivity` adds `threshold_risk_ratio`, `observed_risk_ratio`, `tipping_bias_factor`, `minimum_equal_association`, the same two for the interval, `interval_level`, `direction`, `assumptions` and the parent row's identity.
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/observational/`. File names and line counts below are the proposal's.*
-
-One unit, `increment/observational/`, also serving `incr.targeting`. The design leads, so `cells` is called once per metric.
-
-**The smallest set of words**, with 0.1's defaults:
-
-```python
-incr.Observational(
-    adjust=["tenure_days", "plan_tier"],
-    method="iptw",  # "aipw"; "dml", whose slope is not the average effect; "unadjusted"
-    missing="refuse",  # "indicator", "pattern", "complete", "model" (your learners take NaN)
-    min_overlap=0.01,  # the smallest fitted chance of an arm a unit may have
-    trim=False,  # True: leave such units out, and say who is left
-    max_imbalance=None,  # None: a note above 0.1; a number refuses above it
-    folds=5,  # "aipw" and "dml" only
-    propensity=None,
-    outcome=None,  # a class or function without arguments giving fit, predict
-    cluster=None,  # a column; its clusters may hold both arms
-)
-```
-
-One method per call: 0.1's sensitivity methods are a second call with `design=replace(...)`, so no row needs a method key and no row stands outside its family. `seed` leaves the design: nothing draws, and a seed without effect misleads. `incr.targeting.fit(..., seed=)` keeps its own.
-
-| File | Holds | Lines (est.) |
-|---|---|---|
-| `__init__.py` | `check`, `needs`, `cells`; `sensitivity` | 170 |
-| `encode.py` | category codes, encoding per fit, unseen levels, imputation, patterns (§3, §8) | 230 |
-| `models.py` | the two default learners, the learner contract and probe, coupling, folds, the cross-fitting loop (§2.6, §9) | 380 |
-| `estimate.py` | cohort, gates, three estimators, exact covariance, cells (§2, §4) | 430 |
-| `clusters.py` | §2.8 | 130 |
-| `targeting/` | its own note | its own |
-
-About 1,340 lines against 7,613 in 0.1 for the files named above; the scripts of this proof are 1,934 lines of method including the float variants.
-
-**What targeting needs** (`cate.py`, `estimation/targeting.py`): from `encode.py` the column layout, `Encoding.fit/design`, the object-column rule, the null rule, and the record of unseen levels with its text; from `models.py` both default learners, the learner wrapper that encodes inside each fit, and the learner contract. Its splits are another rule: seeded shuffles within arms (`cf:225-330`), one outer split and `k` folds, and choice among candidates out of fold. Only the placing of clusters with several arms (`cf:192-222`) is shared. So `folds(ids, arms, k, clusters, seed=None)`: `None` ranks by hash as §9, a number shuffles.
-
-**What the core lacked for this unit** when this was written:
-
-1. `design.Observational` has `adjust` and `seed` only; it needs the words above. `spec.to_dict` cannot write a learner: store `"module:name"` and import it in the unit's `load`, or refuse to save such a spec.
-2. `Needs.columns` exists but `reading._check_supported` refuses it. `Reading.values` must return the asked columns: numbers with NaN where missing **or infinite**, categories as text. `needs` returns `Needs(columns=adjust, values=True, moments=method == "unadjusted")`.
-3. `reading._clusters` refuses a cluster in two arms (`split_cluster`); under this design it must pass, and `Units.cluster` carry it.
-4. `compare._cluster_row` holds what §4.1 and §4.2 need but is private, takes its joint numbers from two separate arms and wants a t. It should be split so that a public `joint_row(known, joint, df, diff, test)` takes `(a, c, var_a, var_c, cov)`; `numerics.fieller_p_value` must accept `df=None` for the Normal.
-5. `cells.REASONS` lacks a word for `joint_covariance_unrepresentable` and `_indefinite` (proposed `"unresolved_error"`), and one for a prior-free point beyond the floats.
-6. `errors.CODES` lacks `no_overlap`, `unbalanced`, `bad_learner` and `too_few_units`; the rest map to `missing_values`, `too_few_clusters`, `invalid_option` and `unsupported`.
-7. `_units.UNITS` needs `"observational"`; `_units.NAMESPACES` needs `"observational"` and `"targeting"`.
-8. `ResultRow` keeps no metric kind; `sensitivity(result)` takes it from `result.spec.metrics` and the estimand from `extra`.
-
-By the ruling that one metric never refuses the others (`docs/development/core.md`), rows 17 to 19 of §7.4 and an outcome beyond the floats become reasons on their own rows; overlap, balance, missing covariates and learners concern who is compared, so they refuse the call. In 0.1 all of them stop the run, so these calls are listed differences.
-
-`Arms.unchecked = "observational"`, `Row.extra` (estimand, population, weights), `Note` and `Cell.cut` fit as they are; `plan.decide` blocks on `allocation_not_checked`, which is defect 13 kept. The unadjusted, unclustered method is `compare.cells` with one note added, exact conversion test included. The row's plain averages `control` and `treatment` should be filled for every method; in 0.1 adjusted rows leave them null, so that is a listed difference.
-
 ## 15. Known-truth checks in 0.1
 
 Read, not run.

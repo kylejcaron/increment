@@ -188,6 +188,10 @@ Each population and each as-of day selects anew. ran: `directed.families_in_ever
 
 One per registered cell, sorted by metric, arm, estimand, segment; a missing arm still has its row. A segmented plan is read only by its segment view (`com:218`, `so:1223`), any other only without one. `metrics=` and `estimands=` hide rows after selection (`sc:374-382`): the family does not shrink. With a trigger declared, each assigned row has a triggered twin; without a triggered chain, or for uptake, it is an unavailable row (§6). As-of rows are the same rows, one set per look's date. Verdicts: decisions §4, with a segment, as-of or uptake row always `not_evaluated` (`evl:299-331`).
 
+### 4.5 Few units
+
+**One listed departure from 0.1** (decided after this note was proven): the large-sample method gives no verdict and no interval before 20 units in each arm; the row keeps its estimate, with the reason `too_few_units`. Looking after every unit from 2 units per arm raises false alarms up to 18% instead of 5%. It is a separate piece of code, off for the comparison with 0.1.
+
 ## 5. State between calls
 
 ### 5.1 The registration
@@ -406,49 +410,6 @@ Compared for every saved row, with every field of the retained result (`sequenti
 | `failure_code`, `failure_context`, `sampling_reason_code` | §6, unmonitored triggered rows |
 | `effects[]` | the same lift and ends; `geometry = disconnected` and `intervals` for a set in pieces; an exact row lists its one interval |
 | `decisions` | decisions §4 with §4.4 |
-
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/sequential/`. File names and line counts below are the proposal's.*
-
-**Two modules**, `increment/sequential/`, one unit with its sizing (sizing's lines are its own note's):
-
-| Module | Does | Lines |
-|---|---|---|
-| `boundary.py` | `K`, `ρ`, evidence, readiness, the four laws as one gradient, the set, the one-sided join | 230 |
-| `counts.py` | `Q`, `L`, the exact set | 150 |
-| `look.py` | `check`, `needs`, `look`, `load`: order, digests, comparison with `previous`, family, rows | 330 |
-
-About 710, against 10,301 in 0.1's eighteen files of this scope [INFERENCE: the scripts of the proof hold §2-§4 in 904 lines, float variants included]. The private Gaussian laws, written registrations, their digests, the chain of ancestors, the wire formats and the second population go.
-
-**Flow.** `look(reading, spec, previous) -> (rows, state)`. `Reading.units` gives ids, arms and exposure order; `Reading.values(metric, None)` the per-unit columns with missing values, `cap` and `floor` applied; `needs` answers `Needs(values=True)`, and with an encouragement also its uptake column.
-
-**The state** (kind `look`): `spec` as `Spec.to_dict()`, `release`, `last` (latest exposure), `units` (count), `marks` (16 hex digits per unit: the start of SHA-256 over id, arm, segment and the exact values), `whole` (SHA-256 over them all), `shares` seen per arm. Every look receives every unit, so sums are recomputed: saving states, ancestors and fractions buys nothing. The next look checks the spec, that `last` has not gone back, and that its first `units` marks are the same; the first that differs gives its position, never the id. The value text is `float.hex()`, or the integer, so the rule is "the same number", as now.
-
-**What the core has**: `quadratic_set` (`numerics.py`) returns float ends and is enough, as nothing else needs the fractions, but it raises when two pieces touch where 0.1 says everything; `up`, `down`, `nearest`, `exact`; `Moments` (rounding once moves shown numbers by less than 1e-12, §11); the slope in `compare.py`; `select`, roles, margins and `decide` in `plan.py`; `Sequential` with `method`, `expected_units`, `baseline_rate`, `segments`, `looks`.
-
-**What it lacks**, exactly:
-
-1. `numerics.log_bounds(value: Fraction, digits: int = 60) -> tuple[Fraction, Fraction]`, §12.1.
-2. `analysis.analyze` has no branch that calls `look`, and `Result` no field for its state: `Result.state: object | None = None`, written by `spec.dump_value`, read by `spec.load_value` through `_units.find("look", "load")`. `UNITS` needs `"sequential"` and `"look"`.
-3. `analyze(data, previous=look)` must take the spec from `look.spec` and refuse a different one. A new code `changed_look` (`InvalidData`): `field` is `spec`, `exposed` or `unit`; `details` the position and what changed (`arm`, `values`, `order`, `missing`).
-4. A look returns rows, not cells, so the last step of `plan.settle` must be callable: `plan._finished(spec, metric, cell, row, test, lost)` without its `Cell`.
-5. `plan.first_test(...)` counts `arms` with units and returns `share(...)`, a float rounded down. A look needs the **declared** arms, `min(a_j, q/m)` for a family cell, and `q R/m`, all as fractions: §4.2 in this unit, or a `Fraction` twin of `share`.
-6. `cells.NEVER_MEMBER` takes an arm without units, or with one, out of its family. Here both stay in and are never selected.
-7. `REASONS` has `no_units`, `too_few_units`, `zero_variance`, `zero_denominator`, `nonpositive_denominator`, `disconnected_interval`; missing are `denominator_near_zero`, `constant_covariate`, `interval_not_found`.
-8. `Row.extra` gets `log_evidence`, `family_size`, `family_threshold`, and `pieces` as text for a set in two.
-9. `Table.arrival` sorts ids by their own type, in 0.1 by their text; `Reading.values` gives floats, in 0.1 an integer above 2^53 stays exact. Two listed differences.
-10. `spec._check_sequential` lacks: a quantile or custom metric, `prior`, `cluster`, `trend`, `missing="skip"`, `margin_diff`, two treatment arms under `"asymptotic"`, a mean, ratio or covariate under `"exact"`. They go in this unit's `check(spec)`.
-
-**One listed departure from 0.1** (decided after this note was proven): the large-sample method gives no verdict and no interval before 20 units in each arm; the row keeps its estimate, with the reason `too_few_units`. Looking after every unit from 2 units per arm raises false alarms up to 18% instead of 5%. It is a separate piece of code, off for the comparison with 0.1.
-
-**The core's open points, settled.**
-
-- *Which module leads under an encouragement*: this one. The effect of assignment is an ordinary sequential cell; uptake is a 0/1 metric that is always tested by the exact method, `apart` as the core has it (whole `alpha`, two-sided, decides nothing). The effect on takers has no sequential method: its row is left out and a note `late_not_sequential` says so. This unit reads only `design.uptake`; it imports nothing of the encouragement unit. 0.1's uptake policy (its own level, null, side, or a place in the family) has no option on the API page: listed as lost.
-- *Format of the saved state*: above.
-- *An adjustment fitted before the data*: no option. 0.1 stores exactly `Y - θ(X - x0)`; a user who subtracts it in float64 and passes the column gets the same lift and ends to 3.6e-14 in 20 draws. `x0` cancels at a null of 0 but shifts the lift when it is not the experiment's mean, which the user now sees. Fitting `θ` is the plain slope on earlier data.
-
-**Also not on the API page, so lost unless added**: freezing a metric, reading assigned and triggered users in one call (two calls, two looks), as-of history of looks.
 
 ## 15. Known-truth checks in 0.1
 

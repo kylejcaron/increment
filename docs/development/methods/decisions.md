@@ -396,39 +396,6 @@ The step-up counts sure non-rejections in `m`, so it is never more liberal than 
 | `decisions.program` | `status`, `reason_codes` |
 | `family_id`, `identity_hash`, `source_snapshot_id`, `evidence_digest` | digests of the `store` unit; not needed by the method |
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/plan.py`. File names and line counts below are the proposal's.*
-
-**One core file, `plan.py`, about 330 lines** (estimate; my script's rules for §2 to §4 with their refusals, without finished rows, saved plan and log, measure 513 lines, comments and e-BH included). Pure functions over `Spec` and `Cell`; it reads no data and imports `cells`, `errors`, `numerics`, `spec`. 0.1: `dec` 1,053, `pln` 752, `pa` 93, `fam` 646, `msc` 785, `evl` 822, parts of `rnd`, `be`, `xf`, `fcr`.
-
-| Function | Does | Lines |
-|---|---|---|
-| `tests(spec, reading) -> {Key: Test}` | role, side, null, level by §2.3 and §3.2; `use="member"` for secondaries and segment rows under `"fdr"` | 80 |
-| `families(spec, cells) -> [Family]` | §3.4, two kinds only: the secondaries, and the segments (all metrics under `"fdr"`, per metric under Bonferroni). Families without a correction are not needed: no word of the API shows them | 40 |
-| `select(p_values, q) -> (chosen, cut)` | §3.3; e-BH stays in the sequential unit, which selects its own | 25 |
-| `settle(spec, reading, cells) -> [Row]` | cut, drop count reasons, select, cut again with `use="selected"` at `f`, keep the first p-value, set `role`, `alternative`, `selected`, `finding`; `follows` and `apart` cells | 110 |
-| `decide(spec, rows, sample_ratio) -> Decision` | §4.3 | 75 |
-
-**Data passed.** `Cell` in, `Row` out; one internal `Family(rule, q, members)`. The level split is computed in one place from `Arms.units` and the dates' own moments; no compiled plan is stored: a saved `Spec` says the same, because every rule here is a function of the spec.
-
-**What the contract files lack**
-
-1. **Side of a clustered rejection with an unresolved or negative control**: `Row.direction` ("higher", "lower", none) carries it. The cell must apply §4.1's test, since the plan never sees `c` and `var_c`. The docstring should say so: "on the metric's own scale, turned round for a negative control".
-2. **A clustered cell with a margin in units** (`interval_only`): the API refuses margins on secondaries, so no family needs its p-value; a guardrail has `rejected` without one. Nothing to add. **Settled since:** margins stay on any metric, so a family can hold such a member: it is selected by the p-value its row does not show, as in 0.1, and the row's reason is `interval_only`.
-3. **`NEVER_SELECTED`** (`cells.py`) matches §3.3 for whole-window rows. Under `by=` the count reasons `too_few_units` and `no_units` must drop out **before** `m` is counted; whole-window `too_few_units` must refuse (**settled since:** it stays in the family as surely not selected, as does `unknown_spread`). The rule belongs in `plan.py`; the set needs a sibling `NOT_A_MEMBER = {"no_units", "too_few_units"}` with that difference in its comment. The reasons of several covariates (§3.3) are missing from `REASONS`.
-4. **The numbers behind a selection** (`m`, `c`, `q`) have no field on `Row`. Offer them in `extra` (`family_size`, `family_threshold`) or once on the result; `Effect.confidence` already shows `f`.
-5. **`Test.level` with `use="selected"`** is the level of both sides together, "the cell halves it". For clustered cells 0.1 does not halve as a secondary (§3.3). Say in `Test` that a clustered cell cuts its set at `level` itself.
-6. **`share(alpha, parts)`** (`numerics.py`) covers `down(alpha/n)`; the cut needs `down(k·q/m)`: call `down(Fraction(q) * k / m)`. A result of 0 must refuse; `share` does not.
-7. **`Spec.segment_rule`** returns 0.10 when `segment_fdr` is unset. In 0.1 a plan's own `q` applies there when no view correction was named (§2.4). To reproduce a call with `q` changed, the comparison passes `segment_fdr=q`; the API's rule stays.
-8. **`_check_plan`** refuses `alpha >= 0.5` for every one-sided call; in 0.1 two one-sided primaries at 0.8 bind and only the run refuses. Same outcome, earlier.
-9. **Narrower than 0.1, by the API page**: margins only on guardrails (defect 3 disappears); no per-metric sensitivity rows (defect 2); one population per call; `metrics=` per call is another spec (first row of the disagreements). The core's ruling "accept what 0.1 accepts" and the page disagree on margins: the page should win, and the comparison leaves those calls out. **Settled since:** the page now allows a margin on any metric, and the comparison keeps those calls, except where a one-sided plan makes 0.1 test for harm (a listed difference).
-10. **Verdict words**: `Row.finding` for a guardrail that rejects is `no_worse`. `Decision.reasons` needs one word for "several populations", which no longer exists, and none for `integrity.unknown`.
-
-**Not in the core.** Families of finished rows across calls (§3.6) have no word in the API; if wanted, `plan.select` and `use="selected"` serve them. The decision log and replay (§5.3) stay with `store`: a line needs the spec, the rule, `q` or `alpha`, the members and the outcome; replay is "load the result, call `decide` again, compare".
-
-**Order of checks**, because a call has several faults: metric's own fields, the spec's words, roles against sides, then units' `check`. §7.2's order is not worth keeping.
-
 ## 15. Known-truth checks in 0.1
 
 Read, not run.

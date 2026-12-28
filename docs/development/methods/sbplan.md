@@ -361,46 +361,6 @@ Each exact step was replaced by plain float64, one at a time, over the saved cal
 **Model effect**: `plausible_effect`, `feasible_effect`, `power_at_feasible`, `mc_error_per_effect`, the counts at `diagnostic_effect` (the null), `search_status`. **Model size**: `plausible_n`, `feasible_n`, `checked_n`, `unavailable_n`, `unavailable_reasons`, `mc_error_per_n`, the counts summed over sizes (`*_across_n`), `search_status`.
 **Schedule check**: one probability.
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/switchback/planning/`. File names and line counts below are the proposal's.*
-
-One structure passes from "read the pilot" to "compute":
-
-```
-Spread                    frozen; one per arm against control
-  law, arm
-  kind                    "paired" | "coin"
-  paired:  ref, sd_a, sd_g, rho, cycles (None when shared)
-  coin:    sd_treated, sd_control, windows (None when shared)
-  control                 (level, sd) or None
-```
-
-`power_at(spread, rule, n, diff) -> Point(power, se, df, admission, reason)` is the only formula; both searches call it.
-
-| Module (`increment/switchback/planning/`) | Holds | Statements in the proof engine | Lines (estimate) |
-|---|---|---|---|
-| `spread.py` | the two summaries, from a reduced pilot or history (§1) | 55 | 130 |
-| `closed.py` | paired and coin power, effect, size, admission (§2.1 to §2.4) | 355 | 320 |
-| `unusable.py` | the schedule checks (§2.5) | 110 | 150 |
-| `envelope.py` | the declared law, its draws and bounds (§2.6), if kept | 295 | 380 |
-
-About 600 lines without the envelope and 980 with it, against 0.1's 6,784. Statement counts are rounded from the script of the proof; lines are a judgement. With the engineering standard's range (1e-30 to 1e30, targets to 0.9999) the exact variance, the exact admission, the ordinal search for a first float and the 4,096-size walk all go: a root by `brentq` and the bracket of §2.1.4 are enough. The decimals in `unusable.py` and centring stay.
-
-**Reused from `increment/switchback/`:** `types.Law`, `refuse` · `numeric.exact`, `down`, `up`, `nearest`, `root`, `root_up`, `share` (the level split), `t_quantile`, `split_p`, `accepted_counts`, `split_refusal_bound`, `envelope_level`, `SPLIT_FLOOR` · `row.procedures` (level, side, null) · `panel.panel` and `estimate`'s per-arm levels, control level and window spreads, which are private there and need a public reducer returning `x_i, g_i, c_i` and `(n_u, s_u²)` · `declare`'s laws and envelope. `t_quantile` has no answer for a subnormal tail; the levels 1e-320 and 5e-324 saved here need one, or a ruling that they go.
-
-A unit may not import another, so this must live inside `increment/switchback/`, as `sbplan_sim` also recommends for itself; otherwise those names move to the core.
-
-**What `sbplan_sim` should take from here:** the plan-to-rule step (§4) and search direction, the argument checks and their order (§1.6, §7), the `Point`/result type with one reason per missing number, `mde_relative`, and `unusable` for "how often is the schedule thrown away". It should not take the admission sum: it tests its own drawn schedules.
-
-**Surface** (`docs/api.md`, table of rarer tasks): `base = incr.Baseline.from_data(pilot, incr.mean("orders"), design=schedule)`; `incr.sample_size(base, diff=2.0)`, `incr.power(base, diff=2.0, ...)`, `incr.mde(base, ...)`; `incr.switchback.unusable_chance(law, units=48)`.
-
-**Asks of the core** (`increment/planning.py` plans a log ratio with a normal reference): (1) `Baseline.from_data` and the three solvers dispatch on a design; (2) `diff=` beside `lift=`; (3) a noncentral-t power function (§12.1) and the t quantile by its upper tail; (4) a `Plan` that can hold units, blocks or windows, an admission chance, an arm, and a missing number with its reason; (5) a first-true search over integers; (6) one level split shared by plan and analysis, floored.
-
-**Open for a ruling:** how a size is spelled for a switchback (`units=`, `blocks=`; `n_control` has no meaning); where a summary typed by hand, or untreated history, enters the API; `cycles=` and `arm=` on `unusable_chance`; whether power means "given a usable schedule" or includes admission (0.1: includes it on shared schedules only); whether the unit-cycle research functions are kept at all; the levels and targets outside the core's range; whether the coin's two-sided power gains its second tail (changes saved numbers below power 0.1 or so).
-
-**0.1's 6,784 lines** (by line ranges, rounded): result types that check themselves 1,470 (1,100 of them in `ucp`); the rest of the envelope, with its SQLite store, 1,940; the paired solver 900, much of it certifying the last float; the coin solver 500; schedule checks 510; summaries and history 660; public functions, plan-to-rule and guards 660; headers 150.
-
 ## 15. Known-truth checks in 0.1 (read, not run)
 
 | Check | What it knows independently |

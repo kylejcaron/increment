@@ -264,56 +264,6 @@ As a plain lift row (plain §13), except:
 | `note` | §10 |
 | `metric_type` in frames | `quantile` |
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/quantiles.py`. File names and line counts below are the proposal's.*
-
-**One module, `increment/quantiles.py`** (not `increment/quantile.py`: importing a submodule of that name would replace the function `incr.quantile`). `UNITS["quantile"] = "incr.quantiles"`. No own value or state, no `payload`.
-
-```
-check(spec)                    refuse alternative != "two-sided"; by, trend; sequential; design.kind != "randomized"
-needs(metric, spec, schema)    Needs(moments=False, values=True)
-cells(reading, metric, spec)   sort each arm once -> Arm; one Cell per treatment arm; cut(test) = §3.4, §4.1; p once per cell
-baseline(data, metric, design) the control values (planning §1.3)
-solve(...)                     planning §3.4, §2.2
-```
-
-**`needs`, in words.** One value per kept unit, **in any order** (the unit sorts; sorted input saves nothing that matters), plus its arm. No moments. **A `Summary` can never serve it**: it holds sums (`docs/api.md` says so, and `reading._check_summed` refuses). **A warehouse could**, exactly, without sending units: `SELECT arm, value, count(*) GROUP BY arm, value` holds all of §1's table, serves every level, and parts of an experiment add up; it is small when the outcome is recorded coarsely and as large as the rows when it is continuous. A few percentiles computed in the warehouse do not serve, because selection sets the level, and hence the ranks, after the read. Proposed: rows first, the table of counts later if transfer hurts; no core type needs to change for it.
-
-| Piece | Holds | Lines (estimate) |
-|---|---|---|
-| `tail`, `ranks` | §3.2 with `bdtr`, `bdtrc`; a seed and one or two steps | 35 |
-| `Arm`: point, facts, width | §3.1, §3.3, §3.4 | 75 |
-| `cells`, `cut`, p-value | §4.1, §4.3 as twice a tail, §6 | 85 |
-| `check`, `needs` | §7 | 35 |
-| `solve`, `baseline` | planning §3.4 | 200 (planning's estimate) |
-
-About **230 lines** without sizing. The proof script's rules for the same parts are 424 lines with their exact-arithmetic and "plain float" switches. 0.1: `estimation/quantile.py` 930, about 115 of `_certified.py` used for it, and refusals named in 21 files.
-
-**Drop the certified logarithms.** `docs/development/core.md` settles "`quantile` needs exact bounds on a logarithm" as a function in `numerics.py`. It is no longer needed: with SciPy's tails no saved rank, tie, selection or verdict changes (§11). Done: that row is gone, and §11 here is the evidence.
-
-**What the core lacks, by name**
-
-1. `cells.REASONS` has no words for this unit's three refusals. Proposed: `too_few_for_quantile` ("too few units to bound this quantile at this level"), `nonpositive_quantile` ("the quantile, or the lower end of its bounds, is zero or below"), and 0.1's `zero_variance` for no spread. The first two must stay **out of** `NEVER_SELECTED`: a family then refuses for an incomplete member, as in 0.1. `unreliable_lift` speaks of "an arm's mean"; say "an arm's value".
-2. **`Cell.reason` cannot carry them**: it is for reasons that counts alone settle for every cut, and `too_few_for_quantile` depends on `test.level`. It must come from `cut`.
-3. **`plan._cut_again` gives a withheld row a p-value.** It copies the first cut's `p_value` onto whatever the second cut returns. When the guard withholds a selected quantile at `f`, the row reads `reason="unreliable_lift"`, `selected=None` and `p_value=0.001` (I ran `settle` on such a cell). Copy it only onto a row with an effect. No other unit's second cut can lose its effect, so only this one shows it.
-4. `Metric` takes `prior` for a mean, and `metrics.KINDS["quantile"]` has no such option; `docs/api.md` allows `name, role, better, missing` only. In 0.1 a prior on a quantile works on five ways in. It costs nothing: `bayes.add` reads the row's own point and error. **Needs a ruling**: add the option, or list the loss.
-5. `_units.FUNCTIONS["solve"]` is `None`; `planning.Baseline` has no place for a pilot's values (planning §14, points 1 and 2).
-
-Present and sufficient: `Reading.values(metric, None)`, `Units.arm`, `numerics.lift_interval` and `near_flat` with infinite degrees of freedom, `Row.extra`, `Cell.notes`, `reading._check_summed`, `spec._check_clusters`. `Units.arm` holds labels as objects; comparing them once per arm is this unit's only pass over all rows besides the sort.
-
-**The row.** `method="order_statistic"`, `scale="lift"`, `df=None`, `diff=None`; `control` and `treatment` are the arms' quantiles (**new**: null in 0.1; needs a ruling, and I recommend it); `extra={"widened": R}`, null when classical, since it changes with the cut and a `Note` may not.
-
-**Differences from 0.1 to list**
-
-- An arm that is too small, not positive or without spread costs its own rows, not the run (defects 14, 15); `docs/api.md` rules that thin data never raises. As a member of a family without segments it still refuses the call, like any member with no p-value.
-- p-values are exact, up to 9e-14 lower, and a tie with the level is selected (defect 13).
-- `unresolvable` ratios become `not_representable`, for that row.
-- One refusal, one code: `unsupported` with `field` naming the option, on every way in (defects 2 to 5, 9).
-- A withheld row keeps its counts (16). The prose of `note` becomes a number.
-
-**Not carried:** quantiles with `days=` (definitions only in 0.1; the API's quantile has no such option), and `quantile_p_value` as a second name of the p-value.
-
 ## 15. Known-truth checks in 0.1 (read, not run)
 
 | Check | What it knows independently |

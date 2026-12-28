@@ -154,5 +154,4 @@ Most were written to state what release 0.1 computed, because 0.2 had to give th
 - **0.1** is the package before 0.2, at the tag `answer-key-2026-12-25`. File keys, `file:line`, and the tests, pages and campaigns a note names without `increment/` in front are files of 0.1: `git show answer-key-2026-12-25:increment/frame.py`.
 - **A saved call** is one of the calls that were run on 0.1 and kept with their answers. A name such as `directed.small_alpha` is one of them. A script that follows only the note gave the same numbers from the raw inputs. Neither the calls nor the scripts are in the repository.
 - **What 0.2 does otherwise** is in the note, and for a user in [differences.md](../differences.md).
-- **"A proposed clean design"** is the plan from before the unit was built. Its first line says where the unit stands.
 - "plain §4" is section 4 of `methods/plain.md`, and so for every note.

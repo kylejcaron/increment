@@ -78,7 +78,7 @@ class PeriodValues:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Panel:
-    """A switchback's data reduced to periods: what every estimate and count reads (§12)."""
+    """A switchback's data reduced to periods: what every estimate and count reads."""
 
     law: Law
     units: tuple[str, ...]  # the roster in text order

@@ -231,12 +231,7 @@ NOTES += [DOCS / f"{name}.md" for name in ("development/core", "development/late
 
 @pytest.mark.parametrize("note", NOTES, ids=lambda note: note.parent.name + "/" + note.stem)
 def test_the_files_a_note_names_exist(note):
-    """A part that proposed a design keeps its names, once it says so and where the unit stands."""
-    before, _, rest = note.read_text(encoding="utf-8").partition("A proposed clean design\n")
-    proposal, _, after = rest.partition("\n## ")
-    stands = proposal.strip().partition("\n")[0]
-    assert not rest or stands.startswith("*The proposal from before the unit was built")
-    named = re.findall(r"`(increment/[\w/]+(?:\.py|/))", before + stands + after)
+    named = re.findall(r"`(increment/[\w/]+(?:\.py|/))", note.read_text(encoding="utf-8"))
     assert [name for name in named if not (DOCS.parent / name).exists()] == []
 
 

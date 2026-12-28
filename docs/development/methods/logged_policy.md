@@ -504,58 +504,6 @@ One result object per call (`est:34-79`); no dataframe is returned.
 | `estimand`, `estimator`, `reference_kind` | the labels `delta_T`, `trajectory_hajek_ipw`, `t` |
 | `minimum_total_units`, `ess_floor` | `20`, `20.0` |
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/logged_policy.py`. File names and line counts below are the proposal's.*
-
-One structure goes from "read the data" to "compute the row":
-
-```
-Trace                     frozen; built only by the two readers (§1.5, §1.7)
-  horizon                 T
-  unit_ids                the n distinct unit ids, sorted as text
-  candidates              the ordered action names
-  reward[i][t]            float
-  propensity[i][t]        float, the logged value
-  action[i][t]            the chosen action
-  context[i][t]           stored context (§1.2), asked of the policies
-  law[i][t]               tuple of floats over candidates
-  loggers, batches        distinct (policy_id, version) and update_batch, in time order
-```
-
-`contrast(trace, target, reference, alpha)` reads nothing else and returns one `Contrast` (the fields of §13) or refuses. A policy stays "any object with `policy_id`, `version`, `probability`".
-
-| Module (`increment/logged_policy/`) | Holds | Lines (estimate) |
-|---|---|---|
-| `types.py` | the contract: `Decision`, `Trace`, `Table`, `Registry`, `Contrast`, the three constants | 110 |
-| `policy.py` | context domain (§1.2), distribution check, table lookup, registry, the two dumps (§5) | 130 |
-| `read.py` | records and frames to a `Trace`: field kinds (§1.1), record rules (§1.4), the law audit, ordering, the trace rules (§1.5), unit-id text (§1.7) | 300 |
-| `estimate.py` | support gate, weights, values, exact mean, standard error, floors, interval, p-value (§2, §4) | 170 |
-| `__init__.py` | the public names, following `docs/api.md` | 30 |
-| **Total** | | **about 740** |
-
-The estimate is anchored: the script of the proof reproduces every compared field in 842 statements: 153 for the field kinds of §1.1 written out by hand (in 0.1 pydantic does them), 153 for the sums and the t quantile (shared, below), 151 for the estimator, 333 for contexts, policies and admission, and the rest for refusals, constants and imports. The line counts above are a judgement from those, not a measurement. 0.1's five files hold 570 statements in 1,576 lines, so the code that computes is already small; the lines that go are text and plumbing, not arithmetic.
-
-**What the core (`increment/*.py`) offers and what this feature would ask of it.**
-
-- `increment/errors.py`: four refusal classes with `code, field, value, allowed, route, reason`. §7.1's Kind column maps onto them (argument: `InvalidArgument`; data: `InvalidData`; unsupported: `Unsupported`; range: `OutOfRange`). *Ask:* 0.1's refusals carry several named values (the record's unit and decision, per-decision diagnostics); the core has one `value`. Either a mapping is accepted as `value`, or the class gains a context mapping.
-- `check_alpha` accepts any real number in `[1e-6, 0.5]`. In 0.1 this feature accepts only a float, anywhere in `(0, 1)`. *Ask:* a ruling. Under the core's range a user loses intervals at `alpha` below `1e-6` or above `0.5` (saved: `option.alpha.accepted.1e-12`, `.1e-300`, `.1e-323`, `.0.999999`, `.below_one`, `missing.unrepresentable.*_small_alpha`, `directed.subnormal_alpha`, `directed.alpha_ends.below_one`) and gains integer and `Decimal` alphas; steps 3 to 5 of §12.2 are then never needed.
-- The t quantile by the survival side: `increment/switchback/numeric.py:90` has steps 1 and 2 of §12.2 inside another unit. *Ask:* move it to the core (shared-to-be); this unit must not import the switchback folder.
-- `increment/frame.py` reads a dataframe through narwhals for arm-against-control analysis; its reader `_read` is private. *Ask:* a public "any eager frame to named rows" reader and the unit-id text rule of §1.7 step 3, which 0.1 shares between sources (`idn`); until then both are private to `read.py` and named shared-to-be.
-- `increment/estimate.py` and `increment/result.py` describe a treatment arm against control (`n_control`, `lift`, ...). This feature's result has no arms and has per-decision tuples; it keeps its own result type and could reuse `Interval`.
-- The pairwise sum is NumPy's; nothing to ask. By §11.3, once the engineering standard's operating range applies, the exact mean, the scaled squares and the deep-tail quantile can go; the centring and the weights relative to their maximum stay.
-
-**Where 0.1's 1,576 lines go** (line ranges, rounded; categories overlap at the edges):
-
-| Lines | What | Essential to the method? |
-|---|---|---|
-| ~230 | refusal texts and their registry (`rf`) | the conditions are (§7); the prose is not |
-| ~330 | pydantic declarations, serialisers, pickle and deep-copy hooks, the audit tokens and the re-validation of a built trace (`tr:140-190`, `tr:394-410`, `tr:504-530`, `pol:149-242`, `est:34-79`) | the fields and checks are; as dataclasses about a third |
-| ~400 | admission: record rules, law audit, ordering, trace rules, frames (`tr:50-133`, `tr:191-392`, `tr:437-502`, `tr:531-594`) | yes |
-| ~170 | context domain, policy lookup, registry, built-in policies (`pol:33-146`, `pol:244-310`) | yes |
-| ~310 | the estimator (`est:82-404`) | yes; about a third is comments on the numerical care of §11 |
-| ~130 | module docstrings, imports, exports, type aliases | no |
-
 ## 15. Known-truth checks in 0.1 (read, not run)
 
 Recipe rule 12 asks for them. All compare the estimate or its interval with `true_policy_value` (`sim:119-146`), the closed-form value of a context-only policy under the simulator's two-state Markov chain; the simulator is the `simulate` unit's.

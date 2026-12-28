@@ -466,48 +466,6 @@ Plain §11 covers the steps inside ITT. So, for ordinary magnitudes and levels, 
 | `ds`, `dimension`, `dimension_value` | the day; the segment |
 | `population` | which units a `skip` metric kept (plain §13); on ITT and LATE rows |
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/encouragement.py`. File names and line counts below are the proposal's.*
-
-It fits `docs/development/core.md` (a draft): the unit is the entry `design=Encouragement` of `_units.py`, `read(data, spec)`, and hands back `Cell`s. The surface is `docs/api.md`'s: `design=incr.Encouragement(uptake="clicked", ...)` on the one `analyze`; rows gain the key `estimand`, with `itt` on `lift` and `uptake` and `late` on `diff`; the relative LATE and relative uptake go to full detail. The structure from "read the data" to "compute the row" is, per arm and per metric (one more with no metric, for uptake):
-
-```
-ArmState          one arm, one outcome's kept units (or the enrolled units)
-  y               the core's centred moments (units, or cluster totals over sizes)
-  takers          K; with clusters the centred sums of (U, M)
-  y_takers        cyd, cy2d                          absent for uptake alone and with clusters
-  x               ref, cx1, cx2, cxy, cxd            absent without a covariate
-Stage             B, Var(B), Z, df, state: strong | near | weak | negative
-```
-
-| Module (`increment/encouragement/`) | Holds | Lines (estimate) |
-|---|---|---|
-| `state.py` | uptake per unit (§1.2), the two cohorts (§1.3), `ArmState` (§1.4), its saved form (§5, §7.4) | 200 |
-| `estimate.py` | first stage and gate, uptake, the LATE forms (§2) | 190 |
-| `cells.py` | which cells, what each does with a test, reasons, notes (§4, §6, §10) | 150 |
-| `__init__.py` | `read` | 20 |
-| **Total** | | **about 560** |
-
-Anchored on the proof: the estimates of §2 and §4.1 take 560 lines in the script of the proof, with notes and float switches. `Encouragement` itself and its checks without data are core words (`design.py`).
-
-**What the core already offers in its draft**: `Reading` (moments per metric, segment, date and arm; `values(metric)`; the units enrolled per arm), `Cell.cut(test)`, the plain estimator, selection and verdict, covariate balance as a note. `cut` suits this unit: a selected LATE is the same cell cut again.
-
-**What this unit asks of it.**
-
-- **`Cell` needs to say how the plan treats it.** Three facts the draft has no place for: a cell the plan never splits, sides or selects (`uptake`); one that is not a family member but is cut again when its `itt` cell is selected (`late`); one that takes the test's level and side but not its null (`late` of a guardrail).
-- **The verdict** must let a primary need two cells, `itt` and `late`, and a guardrail one.
-- **A second set of units per arm**: enrolled units beside each metric's kept ones, and one 0/1 column carried through the reader, the day axis and the segments.
-- **The plain estimator callable on two arms' moments**, for `itt` and for the relative uptake row.
-- **`numerics.py`**: the Welch df of two variance terms, the clamp of a cancelled variance, the exact difference of means, the additive ratio SE and its cross term.
-- **CUPED for a pair**: `theta` and the adjusted contrast must come through the core, since no unit imports another, and `cxd` must be collected beside its moments.
-- **The warehouse unit**: uptake in a window anchored on a timestamp, not on a day.
-- **A refusal** for a missing identifying assumption (in 0.1 `IdentificationError`), or the ruling that `Unsupported` serves.
-
-**Rulings to ask for**: the uptake interval on `diff` (Welch t beside a relative row, Normal otherwise: §2.2); whether a withheld LATE should block a decision (defect 5); rows by arm label (defect 3); `expm1` and a noise floor in the relative LATE (defects 1, 2); where `one_sided`, the gate, the window and the exclusion statement are written, since the API shows `uptake=` only and has no `estimands=`: a user who cannot decline LATE must declare exclusion.
-
-**Where 0.1's 2,683 lines go** (rounded, estimated): the estimates of §2 about 420 · notes and row building 560 · refusal texts and re-checks of the request 520, mostly to the core · grouping, family and reissue 400, to `plan.py` · signatures and argument passing 380 and docstrings and imports 400, gone.
-
 ## 15. Known-truth checks in 0.1 (read, not run)
 
 | Test | Truth | Check |

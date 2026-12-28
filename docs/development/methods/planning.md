@@ -390,58 +390,6 @@ Constants of this package, not published: the guard 0.5, `412` and `145` (plain 
 
 How a result prints is presentation and was not compared.
 
-## 14. A proposed clean design
-
-*The proposal from before the unit was built. The unit stands in `increment/planning.py`, `increment/closed_form.py` and `increment/pilot.py`. File names and line counts below are the proposal's.*
-
-`planning.py`, one core file, owns three declared values and one loop.
-
-```
-Baseline   kind, mean, var; rho, absorbed, uptake, eligible;
-           cluster (size, icc, cv, taking_part) or none; values (quantile) or none
-Shape      share of treatment, and n_control or n_treatment, or neither
-Point      power, lower, upper, basis            one evaluation
-Plan       n_control, n_treatment, n_total, lift, power, alpha, alternative;
-           clusters, eligible units; basis, lower, upper; reason
-```
-
-`power_at(baseline, n_t, n_c, lift, test) -> Point` holds §2.1; `sample_size` and `mde` are searches over it. Everything a unit replaces is that one function, or the whole search.
-
-| Piece | Holds | Lines (estimate) |
-|---|---|---|
-| values and their checks | §1.1, §1.4, §1.5, `Plan` | 220 |
-| `power_at`, guard, clusters | §2.1, §2.4, §3.2 | 160 |
-| the two searches | §2.2, §2.3 | 230 |
-| `from_data` | §1.3 | 140 |
-| the role's test, dispatch | §4.1, §4.2, §7.5 | 110 |
-| in `numerics.py`: noncentral t | §12.1 | 10 with SciPy's, 100 without |
-
-About **870 lines** (the proof script's parts, plus docstrings) against 7,446 in 0.1, without the quantile (200, to the quantile unit) and the enumeration. Of 0.1's `core`, about 2,260 lines are other units' searches; docstrings, comments and blank lines outside those are 1,500 across the unit; the noncentral t is 752; curves (450) become a loop over `incr.power`.
-
-**From the core** (`docs/development/core.md`): `Test` (level, side, null); `numerics` (the t quantile, `down`, exact sums); `compare.py`'s covariate slope and its small-counts rule; `reading`'s `Reading`; `errors`.
-
-**What the core lacks for this unit**
-
-1. **`solve(...)` has no signature.** Proposed: `solve(question, baseline, shape, lift, test) -> Plan`, `question` one of `size`, `power`, `effect`. Three units need their own search, because power is not monotone (counts, quantiles) or is certified (sequential); a unit with only its own power hands back `power_at`. **Settled since:** `solve(request)`, in `docs/development/core.md`.
-2. **`plan.py` must say what test a metric would be planned at, without data**: `planned_test(spec, metric) -> Test`. A secondary is planned at `fdr/m`, a level no cell is ever cut at first, so the split `plan.py` makes for `cut` does not give it. Sequential members use `min(alpha·m, fdr)/m`.
-3. **The covariate slope is needed over every arm of the pilot**, weighted by `1/n`; `docs/development/core.md` offers it for two arms.
-4. **A clustered baseline needs the spread between units**, and `Moments` of a clustered reading are over cluster totals. `needs` must be able to ask for values, or the reader must also return per arm the unit-level sums of squares and per cluster `Σy` and count; from those §1.3 step 4 follows without rows.
-5. **`Arms` counts enrolled units only.** §1.3 step 5 needs eligible units and contributing clusters beside them, per arm, and `Reading`'s sets of units need `eligible` beside enrolled and kept.
-6. **The small-counts rule must work before data**: `compare.py` applies it to counts; planning needs its probability form (§3.3), which belongs in `exact.py` beside the enumeration, so that `planning.py` asks once and never learns the cell limit.
-
-**Where `docs/development/core.md` and `docs/api.md` do not fit**
-
-- `docs/development/core.md` gives `planning.py` "the solvers' search" and no owner for `Baseline` and `Plan`. They belong here; `Baseline` must not sit in `design.py`, since `solve` units extend it.
-- `Plan.lift` is an absolute lift; 0.1's `mde_relative` is relative to the null. The new value is `A(m)` of §2.3 and the comparison converts. This also removes step 6's puzzle from the user's sight.
-- `docs/api.md` sizes by `n_control`; 0.1 derives **control from treatment**, rounding up. Equal shares agree. With unequal shares `n_control=25_000` and 0.1's rule differ by a unit; accept `n_treatment=` too, and size by treatment as in 0.1 until the comparison ends.
-- `Baseline.mean(mean, sd, rho=)` has no place for uptake, an eligible share, an absorbed factor or clusters. Proposed keywords: `uptake=`, `eligible=`, `absorbed=`, `cluster=incr.Clusters(size, icc, cv, taking_part)`, or only through `from_data` with a `design`; **needs a ruling**.
-- `from_data(df, metric)` needs `control=` or `design=` to know the control arm; "a table of past users" with no arm is the plain case and has none.
-- Reasons stay the five of §6; `Plan.reason` names one and `lift` is null.
-
-**Not carried, and what a user loses:** the companion effect beside every size and power (call `mde` at those sizes); `power_curve` with its frame and `duration_days` (a loop and a division); the full procedure constructor; `planned_enclosure`; `numerical_qualification`. The first is the only one users read; keep it if the owner wants it, at the cost of a second search per call.
-
-**Fix after the comparison ends:** defect 1 first (credit only the decision's covariate; the API has one covariate per metric, so it disappears if `from_data` ignores sensitivities), then 2, 3 and 4.
-
 ## 15. Known-truth checks in 0.1 (read, not run)
 
 | Check | What it knows independently |
