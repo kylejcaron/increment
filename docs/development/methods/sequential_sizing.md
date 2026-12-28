@@ -8,14 +8,6 @@ How many units an experiment needs when it may stop at any of its looks, what po
 
 **Where the line is drawn.** Carried: everything `required_sample_size`, `achieved_power` and `minimum_detectable_effect` do under `InferenceSpec(kind="asymptotic_mean")`. Described, not carried: `increment.power.sequential` and its functions, which are documented but not promised, and `power_curve` (§9).
 
-**Where the documents and the code disagree**
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| `maximum_power` is what "the most detectable admissible alternative reaches" (message of `unattainable`) | it is the largest upper bound the search met, and moves with the target | ran: 0.44 and 0.55 where the peak is 0.021 |
-| planned and runtime boundaries differ at intermediate looks of unequal arms (`r:619-624`) | true of 0.1; here they do not (§2.1) | derived |
-| nothing says that a plan's power is off when arms are unequal | it is, by up to 17 points (§8, 1) | simulated |
-
 ## 1. Inputs
 
 | Input | From | Used for |

@@ -10,20 +10,6 @@ Checked by recomputing the saved calls with scripts that follow this note and ne
 
 **Notation.** `c`, `t` control and treatment arm; `n_c`, `n_t` units revealed, `N = n_c + n_t` of that pair; `S` an arm's centred sum of squares or products; `r` a ratio treatment/control, `r0 = 1 + δ` with `δ` the null lift; `λ = 1/ρ²`; `α` the level of one cell; `q` the family's rate; `A` treatment arms, `L` segment values, `m` family members, `R` selected ones. `ln↓`, `ln↑` are the two ends of the enclosure of §12.1. All sums, sets and comparisons are in exact fractions unless a step says float.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| Sets can be "empty" (`g:94`, `rf:1001-1004`, `r:414-416`) | never: the observed ratio is always inside. `D(r̂) = 0`, so the quadratic is not positive there; the exact set contains the maximum-likelihood ratio | derived in §2.2; no saved call has it |
-| A saved envelope holds "a version-3 compiled plan" (`r:255-257`) | an asymptotic plan is written with `wire_version` 5; 3 and 5 are both read (`dw:345`) | ran: `state.moments_replay.envelope` |
-| Once a reader's live state holds a freeze, a parent taken before it is refused (`r:241-245`) | only by a capture on a live panel, warehouse or artifact reader (`st:891-911`). A summary reader links the same stale parent and declares its freeze again | ran: `state.stale_parent_after_freeze.link_to_earlier_parent` against `state.panel_stale_parent.stale_parent_refused` |
-| Such a parent refuses with `sequential.continuation.rewrite` (`r:241-245`) | a parent that froze the same cell at another look refuses with `sequential.freeze.dropped` (`so:1540-1544`) | ran: `directed.late_links.frozen_look_to_a_parent_frozen_earlier` |
-| Assigned records "have the same identities with or without triggered commitment" (`r:762-764`) | declaring the trigger changes `registration_id` and `prefix_id` | ran: `state.triggered_looks.same_assigned_identity` |
-| Attaching a triggered chain raises `continuation.legacy` (`r:756-760`) | from a definitions reader it raises `continuation.rewrite`, because the registrations differ first; the `legacy` branch (`so:1478-1482`) needs equal registrations | ran: `state.triggered_looks.attach_chain_to_assigned_only_parent`; the branch read |
-| Use `family=False` for uptake beside segments (`fi:325-328`, `r:643-644`) | it registers and captures, but no call can read it: each way to name the estimand is refused | ran: `segments.declarations.with_compliance_separate`, `.breakout_with_estimands`, `.with_compliance_and_exclusion` |
-| Floats bind their binary value, except `baseline_rate` and the uptake policy, which bind the typed decimal (`r:290-293`) | one more exception: the level a selected row may not pass is the typed decimal (`fam:554`), so a cell registered at the binary 0.05 is reissued at 1/20, a hair lower | ran: `auto.asymptotic_roles.all_roles` |
-| "Missing members keep their budgets" (`fi:318-319`), in the section on segments | true of asymptotic Bonferroni; under exact Bonferroni each row also names a family (`family_procedure`, `family_axes = segment`) with no size, rate or selection | ran: `segments.views_and_corrections.exact` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed). Found while proving this note:
 
 1. **A set in two pieces becomes a bare point in `result.effects` of a segment or as-of view**: no ends, no level, no reason, no `disconnected` (`int:1808-1868` finds the retained result only on a whole-window row). The readout row beside it is right. ran: `route.segments.asymptotic`.

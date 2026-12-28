@@ -6,13 +6,6 @@ What 0.1 (tag `answer-key-2026-12-25`) does with a mean metric whose values are 
 
 **Notation.** `y` a unit's value of the metric; `l`, `u` the floor and the cap, minus or plus infinity when not given.
 
-**Where the documents and the code disagree**
-
-| Document | Code | Evidence |
-|---|---|---|
-| "Results expose each arm's resolved cap and capped count" (`docs/guides/metric-types.md`, Winsorization) | Not on rows with several covariates or a category, not on looks, not on a row that has no estimate | ran: `path.mixed_cuped_with_caps`, `path.fixed_cap_sequential`, `missing.fixed_cap_no_relative` |
-| "Multiplicity roles are unaffected" (same page) | A secondary with a percentile cap fails the whole run, `family.evidence.incomplete` | ran: `option.level_split` |
-
 **Behaviour that looks like a defect**
 
 1. Moments saved under a sequential plan with a cap of 20 reopen under a cap of 25, or none, and show the cap-20 estimate without a word (`directed.sequential_replay_other_cap`). Moments of a single analysis refuse the same mismatch (`src:1257-1341`), and so does a look continued from a saved snapshot (`directed.sequential_cap_continuation`).

@@ -8,31 +8,17 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when a metric is a quantile of t
 
 **Notation.** `y_1 <= ... <= y_n` one arm's sorted values; `q` the quantile; `α` the level of the test; `t = α/2`; `Bin(n, p)` a binomial count; `z = Z(α/2)` the upper-tail Normal quantile; `c`, `t` as subscripts mark control and treatment.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| "`p_value() <= alpha` exactly when the interval at that alpha excludes zero" (`gq:91-92`) | Not at equality. The p-value is found by halving and lands up to 4e-14 above the level it approaches (§4.3) | ran: `directed.level_of_its_own_p_value`: at `alpha=0.03125` the row is significant with p = 0.031250000000000014, and a family cut at 0.03125 does not select it |
-| Sequential requests refuse with `sequential.route.unsupported`, and under explicit registration with `arm.metric.quantile_sequential` (`gq:100-103`) | Automatic `always_valid`: `definition.inference.always_valid_metric_type`, or `sequential.source.invalid` without planned shares. Registration: `sequential.route.unsupported`. The third code is reached only by a planning procedure | ran: `refuse.sequential`, `path.definitions.options`, `power.procedure` |
-| A cluster refuses with `arm.metric.quantile_cluster` (`gq:110`) | Three codes: `source.frame.cluster_capability` (one row per unit), `evidence.cluster_unavailable` (panel), the named one (definitions, artifact) | ran: `refuse.cluster` |
-| No breakouts: `readout.metric.quantile_breakout` (`gq:111`) | Also `breakout.quantile` (definitions, `asof` by segment) and, by day, `readout.metric.quantile_grain` or `frame.asof.quantile_unsupported` | ran: `refuse.breakout`, `path.definitions.options` |
-| No CUPED: `arm.metric.quantile_cuped` (`gq:112`) | A declared method refuses earlier: `frame.metric.cuped_does_apply`, or `definition.experiment.metric_declares_cuped` | ran: `refuse.cuped`, `refuse.declaration` |
-| Quantiles "do not support `window_days`" (`gq:44-45`) | Definitions accept it and give a result; a dataframe and a reopened artifact refuse, both with a dataframe code | ran: `path.definitions.options.window_days_complete` |
-| "`value_scale="absolute"` is refused outright" (`gq:117`) | So is `"relative"` | ran: `refuse.alternative` |
-| "Increment reports `n`, `q`, `level`, and the required `n_min`" (`gq:79`) | In a readout the error's own context has `metric`, `arm`, `error` (prose); the numbers are only on the hidden cause | ran: `option.quantile.feasibility_floor` |
-| "sampling floor … twenty for a quantile" (`lim:97`, `lim:178`) | A floor of planning only. A readout of six units per arm gives a median | ran: `option.quantile.feasibility_floor` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first twelve were found when the calls were saved.
 
 1. A saved baseline without its `metric_type` comes back as a plain mean's (`state.baseline.edited_file`).
 2. A window works through definitions and refuses through the artifact made from them.
 3. An absent control has two codes: `source.frame.control_missing` and `estimation.quantile.control_group_found`.
-4. A cluster has three codes, and 5. a view by day four (table above).
+4. A cluster has three codes, and 5. a view by day four.
 6. Positive data refused as non-positive: values 1 and 9, where the allowance of §3.3 takes the lower end to -1.
 7. Sizing on a pilot with zeros can refuse with a readout's code. 8. Two uncoded errors: `achieved_power(2**60, ...)` and a polars Decimal column.
-9. Sequential codes, 10. `value_scale="relative"` (table above). 11. A column of numeric text or of booleans is accepted.
+9. Sequential codes, 10. `value_scale="relative"`. 11. A column of numeric text or of booleans is accepted.
 12. A checkpoint replays with the quantile dropped from its catalog, or with its level changed.
-13. **The p-value misses an exact tie with a level** (table above). Exact ties are ordinary here: every p-value is twice a binomial tail, and at the median those are whole multiples of `2^(1-n)`.
+13. **The p-value misses an exact tie with a level**. Exact ties are ordinary here: every p-value is twice a binomial tail, and at the median those are whole multiples of `2^(1-n)`.
 14. **One bad arm stops the whole run**, also for other metrics: an arm of five units, or one with a zero at its lower end, refuses a call whose means are fine (`directed.arms_without_a_value`, `refuse.values`).
 15. **The plan can make a readable metric unreadable.** Six units per arm carry a median at 0.05; with a second primary the level is 0.025, seven are needed, and the run refuses (`directed.split_level_below_the_bracket`).
 16. **A guarded row loses its counts**, and its message speaks of "an arm mean" (`unavailable.lift_guard`).

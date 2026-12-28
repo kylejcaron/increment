@@ -8,16 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when an arm comparison is read o
 
 **Notation.** A *cell* is one (metric, segment, treatment arm, method). `alpha` the plan's level, `q` the false discovery level. `down(x)` is the largest float not above the exact value `x`, computed in fractions of the stored floats (plain §12.4). The *decision method* of a metric is the one its verdict would use; the others are *sensitivity* methods. `F(v)` is the exact rational value of a float.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| A one-row-per-unit frame cannot combine several covariates with segments, because "a unit-summary frame has no breakout dimension" (`dcap:10069-10083`) | It runs and returns rows | ran: `method.cuped_multicovariate` |
-| Segments of a retention metric under an encouragement design raise `breakout.retention.encouragement` (`dcap:5112`, `dcap:5154`, `dcap:5198`) | The design refuses a retention metric earlier, when binding: `readout.encouragement.retention` | ran: `panel.retention` (`bounded_encouragement`) |
-| A cell that cannot be estimated is left out, counted as a non-rejection, or raises `family.evidence.incomplete` (`dfi:281-295`) | Two further outcomes: an uncoded `AssertionError`, and `readout.serialization.identity_mismatch` without any family (defects 1, 2) | ran: `directed.cuped_lost_arms` |
-| Boolean labels are `true` and `false` on both frame routes, "so summary and panel sources label the same units identically" (`dcap:11541-11549`) | True of a Boolean column. A pandas `object` column of Booleans gives `True` and `False` (defect 8) | ran: `directed.segment_labels` |
-| `family_size` counts "every eligible treatment-arm/segment pair" (`dfi:286-288`) | The count decides the level, but under Bonferroni no row shows it: `family_size` is null (`be:4296-4297`) | ran: every `*.bonferroni` call |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1). 1 to 14 were found while proving this note; 15 to 24 when the calls were saved.
 
 1. **One arm with one unit can refuse the whole view.** With CUPED as the decision method and an arm of one unit in one segment, `"bh"` refuses every segment with `family.evidence.incomplete`; without CUPED the cell is left out (`few_units`). The estimator reads the arm the gate had dropped (`be:3096-3119`, `be:3770-3818`). When an unadjusted sensitivity method is requested as well, `"bonferroni"` and `"none"` refuse too, with `readout.serialization.identity_mismatch`: the unadjusted cell inherits a failure that names the CUPED method (`be:3586-3601`, `rty:573`) (`directed.cuped_lost_arms`: `one_unit_arms`, `one_unit_beside_a_live_arm`).

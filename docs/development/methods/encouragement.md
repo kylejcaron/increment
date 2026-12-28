@@ -8,16 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes for an experiment that randomise
 
 **Notation.** Arms `c` and `t`; `n` units; `d` uptake, 0 or 1; `y` outcome; `x` covariate. `fsum` is the correctly rounded sum; `F(v)` the exact rational value of a float; `rnd` one rounding to a float; `eps = 2^-52`. `z(p)` is the upper-tail Normal quantile, `T(p, v)` the Student-t one (plain §12.1). `alpha_eff` is `alpha`, or `2·alpha` for a one-sided test. `W(a, m, b, k)` is the Welch-Satterthwaite df of two variance terms: divide both by the larger, then `(a+b)²/(a²/m + b²/k)`; `m` when both are 0 (`arm:411-432`).
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| "Daily uptake is a first-stage rate" (`gen:142`, `drc:921`), read as each day's own rate | The daily view shows, per day, the uptake of everyone enrolled **by** that day through that day: the same numbers as the as-of view (`day:219-240`, `day:845-866`) | ran: `path.day_axis.*.daily_compliance` equals `.asof_compliance`; recomputed as one rule |
-| A clustered LATE uses "a `t_{K_T + K_C - 2}` working reference" (`enc:1811-1814`) | Welch-Satterthwaite over the two arms' own variance terms, for uptake and LATE (`enc:281`, `enc:485-487`) | ran: `option.cluster`; recomputed |
-| Missing compliance payload raises `source.compliance_summary.legacy_uptake_state` (`drc:1099-1100`) | A null payload is `source.compliance_summary.invalid_state`; an absent column is `evidence.operation_unavailable` | ran: `state.saved_moments.summary_removed`, `.summary_column_absent` |
-| Design-level compliance with `run(..., by=...)` refuses `readout.run.segment_unsupported` (`drc:859-860`) | `run` takes no `by`; a segmented run view refuses `kernel.scope.invalid` | ran: `option.views.summary.segmented_compliance_only` |
-| "`compliance` is unaffected" by a side, and a prior "forwards to every requested estimand" (`enc:1787-1797`) | True of the estimator called directly. `run` passes no prior to the design-level uptake row (`ro:475-484`), so it never has a posterior there; a segment's uptake row does (`brk:222-232`) | ran: `option.prior`, `directed.breakout_policy.prior` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1). Items 1 to 9 were found while proving this note; 10 to 19 when the calls were saved.
 
 1. **A certain result from rounding noise.** When every unit has the same outcome, the relative LATE row reads `lift = lb = ub = 2.2e-16` with `p_value = 1.7e-94` and `stat_sig = True`. Its standard error is about 1e-17 instead of 0, so the guard for "no sampling variance" (`enc:1515-1516`) does not fire (`missing.itt.constant_outcome`).
@@ -38,7 +28,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes for an experiment that randomise
 16. Family order changes between two publications of the same artifact data.
 17. In segment rows the uptake row is named after the outcome metric (`revenue`), not `uptake` (`brk:253-254`).
 18. Reloading saved moments with a randomized design refuses with "compliance study identity differs from cube", which does not name the cause.
-19. The two unreached documented codes in the table above.
 
 ## 1. The data
 

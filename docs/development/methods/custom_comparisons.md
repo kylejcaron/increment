@@ -22,16 +22,6 @@ What 0.1 (tag `answer-key-2026-12-25`) does with a comparison a user writes: `ru
 | comparing two arms of which neither is control | arm against arm | `control="<the other arm>"`; or `takes="units"` |
 | a data source of one's own (`EvidenceProvider`) | other storage | not this unit: a dataframe, an Ibis table or a summary (`docs/api.md`) |
 
-**Where the documents and the code disagree** (code and saved results win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| "Empty controls and treatments produce `empty_control` and `empty_arm`" (`gc`, last section) | Without control units every treatment says `empty_control`, also one with no units itself | ran: `unavailable.empty_arms_by_day` |
-| A clustered design refuses with `comparison.design_unsupported` | On a panel `evidence.cluster_unavailable`, when it is bound; the named code comes from one row per unit only | ran: `refusals.design` |
-| Retention refuses with `comparison.metric_unsupported` | On one row per unit `source.frame.constructor`, when it is bound | ran: `refusals.metric_kind` |
-| Treatments come "in allocation order, or sorted ... when no allocation is declared" (`cmp:104-119`) | A reopened unit-day artifact sorts them although an allocation is declared | ran: `ingress.parity` |
-| "Non-finite output becomes `non_finite_result`" | A whole number no float holds (`10**400`) raises `OverflowError` in the constructor, and a run refuses with `comparison.evaluate_failed` | ran: `options.result_values` |
-
 **Behaviour that looks like a defect** (each ran, unless marked):
 
 1. An infinite bound takes the whole row: a one-sided interval as SciPy gives it (`high=inf`) loses its estimate and p-value too (`options.result_values`).

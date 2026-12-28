@@ -6,15 +6,6 @@ What 0.1 (tag `answer-key-2026-12-25`) accepts as experiments written in YAML, w
 
 **Notation.** "Name" is any non-empty text. "Day" is a local day (§3.2). `n` is `n_pre_periods`.
 
-**Where the documents and the code disagree** (`docs/reference/warehouse-definitions.md`)
-
-| Document | Code | Evidence |
-|---|---|---|
-| The per-metric bindings example | It does not load: it names a metric that is nowhere defined | ran: `reference.fragments`, `metric_bindings_as_written` |
-| The cluster example | It does not load: `start` is missing | reference report |
-| "If omitted, SQL is checked against the connection's dialect" (line 75) | True when a connection is given; loading without one uses a general parser, which refuses some DuckDB-only operators | ran: `load.sql_admission.no_dialect` |
-| `as_of: static` is "asserted unchanged" (95) | A static property that does change is read at its latest row, exposure or not; nothing notices | `bld:1583-1618`; ran: `panel.breakouts` |
-
 **Behaviour that looks like a defect**
 
 1. A column a file names and the SQL does not give is found by the run, not when the files are bound; some of these end in `IbisTypeError` or `CatalogException` (ran: `bind.source_columns`).

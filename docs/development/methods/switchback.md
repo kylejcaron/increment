@@ -6,15 +6,6 @@ What 0.1 (commit a4f474f04) computes for a switchback panel, written so it can b
 
 **Notation.** U units, C cycles, K periods per cycle. A window has washout `w`, observation `o`, carryover order `k`, burn-out `b` steps. `F(x)` is the exact rational value of a float; `↓`/`↑` round an exact rational to the nearest float not above/below it ("outward" when applied to a lower/upper bound); `fsum` is the correctly rounded float sum. `t_q(tail, ν)` is the upper-tail Student-t quantile of §10.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| Reference: a two-arm design; identification names exactly one treatment (`docs/reference/switchback-inference.md:10-11,423-425`) | Several treatment arms under per-arm fixed counts or per-arm window probabilities (`sb:1098-1107`, `asg:116-124,152-168`) | saved `law.several_arms_*`, `law.window_several_arms_*` |
-| Guide: "Orders 0, 1 and 2 are supported" (`docs/guides/switchback.md:122`) | Any carryover order with `0 <= k < o` (`asg:282-292`) | ran 0.1 with k=3: accepted |
-| Reference: fewer than two units refuse unless an envelope or a shared schedule (`…inference.md:472-474`) | Also not refused under a per-window law, or when no unadjusted metric is declared, or when the only such metric is unobserved (`sb:3473-3497`) | ran 0.1: one unit, ratio only, returns a point-only row |
-| Reference lift table row 9: collinear replicates only (`…inference.md:228`) | Any two-replicate design is singular; float rounding of three sums decides between `joint_covariance_indefinite`, `zero_relative_variance` and a kept set (§4.5) | saved `doc.pilot_unequal_order` |
-
 ## 1. The data
 
 ### 1.1 Panel

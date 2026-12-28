@@ -8,16 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when a conversion or retention h
 
 **Notation.** `x_c` of `n_c` control units and `x_t` of `n_t` treatment units converted; `q` and `p` are the true rates, `R = p/q`, lift `R - 1`. `K = n_c·X_t - n_t·X_c`, observed `k`. `eps = 2^-52`. `α` is the level the row is tested at, `u` the level of one tail: `α/2` two-sided, `α` one-sided. `beta` is the nuisance budget. `z(p)` is the upper Normal quantile, except in §2.6. `up` and `down` move one float. "Float order" means the operations are done in float64 in the order written; the last digits depend on it. "Ran" means a saved call shows it on 0.1.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| A row with a set and no point fills "`set_lower`, `set_upper`, ... from `binomial_set` only" (`drf:1175`) | `lb` and `ub` are filled from the set too, while `lift` is null | ran: `docs.result_fields.missing_point`, `lb = 1.6156` |
-| `minimum_detectable_effect` on a design the test refuses raises `power.binomial_tail_level_unrepresentable` (`lim:773-774`, `pmd:272-275`) | Only under `finite_sample`. Under `auto` it is `power.minimum_detectable_effect.numerical_resolution`, "the evaluation budgets leave the far end's enclosure unresolved" | ran: `plan.refusal.tail_level`, `float_margin:auto:mde` and `solver_floor:auto` |
-| "the solver floor refuses every size" (`pmd:286`) | Under `auto` a size comes back: the first at which the counts are dense, 1,019,622 per arm at `α = 3.1e-8` | ran: `plan.refusal.tail_level`, `solver_floor:auto` |
-| "Finite-sample metric-type and CUPED refusals raise `InvalidRequestError`" (`api:2033`) | Written in a definitions file they raise `DefinitionError`, with the same code | ran: `directed.definition_file_option` |
-| A stored set refuses a null "exactly where a fresh inversion of these counts at this null and level is" (docstring, `res:447-450`) | It checks the float margin only: it answers for arms above 1e9 (0.155 at 2e9) and for a null of NaN | ran: `set.null_p_value.edges` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; all ran on 0.1):
 
 1. **The planned size depends on where its search starts** (§2.12). At treatment share 0.8 (`plan.design.allocation`) 0.1 says 223 per arm; 218 and 221 reach the target too, 224 and 227 do not. Of 59 random small plans, 7 change size when the search starts at the closed form's size.

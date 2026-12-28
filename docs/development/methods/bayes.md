@@ -8,28 +8,13 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when a user gives a prior on the
 
 **Notation.** `L`, `s` a row's log ratio and its standard error, before the near-flat update (plain §4.1); `x`, `s_r` the same on the relative scale (§2.1). A prior Normal has centre `m` and deviation `a`. `Φ`, `φ` the Normal distribution and density. `ε = 2^-52`, `ulp(v)` the spacing of floats at `v`, `F(v)` its exact rational value, `MAX` the largest float, `TINY` the smallest positive one. `tol(l, h) = 1e-9 + 1e-6·min(|l|, |h|)`, the last term 0 when 0 lies between (`conj:118-120`). `α*` is the total tail area of the interval (§4.1).
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| "Encouragement compliance and LATE can store a Normal update" (`drb:248`) | LATE does; `run` never hands the prior to the compliance row, so it has none (`renc:465-490`) | ran: `combo.encouragement` |
-| "One failed query does not erase successful queries" (`drb:85-88`) | True of the accessors. But the probability at the null is computed while the posterior is stored (§4.2), and if it fails the whole posterior is unavailable | ran: `missing.query_unavailable.student_t_loss_nu_1` |
-| "A numerical inability to construct a posterior preserves the sampling result and valid sibling metrics" (`drb:84-85`) | Only for a wrapped prior. An unwrapped one stops the run, with a code or without | ran: `directed.failure_reaches_the_run` |
-| "`run(prior=None)` clears the declaration" (`drb:348`, `dpg:195`) | Under a sequential plan binding already refused; a switchback refuses `prior=None` itself | ran: `refusal.sequential.metric_prior_cleared_at_run`, `refusal.switchback.prior_none` |
-| A declared prior is the metric's default (`drb:345-353`) | A moments file carries the priors it was exported with. Read back without `plan=`, the file's prior beats a different one declared on the metric, without a word | ran: `directed.moments_prior_precedence`, `state.moments_export` |
-| "JSON and frame replay use that state" (`drb:96`) | In a frame an unwrapped Student-t or mixture is Python text, `StudentTPrior(nu=4.0, ...)`, which no reader accepts | ran: `directed.frame_columns_read_back` |
-| The reason "distinguishes ... missing direction" (`drb:314-317`) | Segment and day rows say `favorable_direction_required` also when the metric declares a direction | ran: `ingress.summary.breakout`, `directed.segments_with_priors` |
-| "An absolute-margin null does not supply a relative `prob_favorable()` answer" (`drb:309`) | A Welch row raises an error named for clusters; an exact conversion row returns null | ran: `option.margins.absolute_margin`, `directed.conversion_edges.absolute_margin` |
-| "Observational requests refuse with `readout.observational.prior`" (`drb:243-246`) | An unwrapped Student-t or mixture does; a wrapped prior refuses with `estimation.adjust.prior.type` | ran: `combo.observational` |
-| A percentile cap is not mentioned | It runs without a prior and refuses with one | ran: `combo.winsorized_mean` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first eleven were found when the calls were saved, the others while proving this note.
 
 1. `run(prior=...)` given text, a number, a mapping or a tuple raises an uncoded `AttributeError` (`refusal.run_argument`).
 2. 28 declaration errors are plain `ValidationError` without a code (§7.1).
 3. A failed cell with a prior says "HC2/BM score statistics" are missing, for an unadjusted mean (§6).
-4. `prob_favorable()` with an absolute margin: the table above.
-5. The Python text of an unwrapped prior in frames: the table above.
+4. `prob_favorable()` with an absolute margin.
+5. The Python text of an unwrapped prior in frames.
 6. `risk_if_shipped()` can return infinity on the log scale; the table reports the same query as unavailable (`directed.saved_state_queries`).
 7. The unwrapped path does not catch its own numerical failures: uncoded `ValueError`, `RuntimeError` (§6.2).
 8. `StudentTPrior(k=200)` and `StudentTPrior(scale=inf)` are accepted and refused later, as an invalid mixture (`option.student_t_k`, `option.student_t_scale`).
@@ -37,9 +22,9 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when a user gives a prior on the
 10. Public accessors raise `_PosteriorNumericalError`, a private class.
 11. A probability that rounds to one is the integer `1` for a wrapped Student-t and `1.0` elsewhere.
 12. **One prior, three scales.** The same `Normal(0, 0.05)` is a prior on the log ratio (randomized rows, and `unadjusted` under an observational design), on the relative change (IPTW, AIPW, DML) or on the difference in the metric's own units (`value_scale="absolute"`, and the additive LATE). In `combo.encouragement` one call reads it as 5% for one row and as 0.05 revenue for the next, and pulls a LATE of 3.0 to 0.18. An observational design refuses such a mix (§7.2), an encouragement does not.
-13. **A failing null probability voids the posterior** and an **unwrapped failure stops the run**: the table above. `Normal(mu=1000, sigma=0.01)` on two ordinary metrics gives no result at all.
+13. **A failing null probability voids the posterior** and an **unwrapped failure stops the run**. `Normal(mu=1000, sigma=0.01)` on two ordinary metrics gives no result at all.
 14. **NaN for a certain loss.** On the log scale `risk_if_shipped()` returns NaN once `|centre|/deviation` passes about 1e4, because two logarithms that should be ordered round the other way (`pri:143-147`; `edge.law_extremes.se_1e-6`, `missing.relative_construction.log_scale_same_inputs`). The table calls it unavailable.
-15. **Segment and day rows store no probability at the null** (table above): the update runs before the row learns its metric's direction (`bre:2484`, `bre:2496`). Their table columns, made later, have the favourable side.
+15. **Segment and day rows store no probability at the null**: the update runs before the row learns its metric's direction (`bre:2484`, `bre:2496`). Their table columns, made later, have the favourable side.
 16. **A failed segment or day drops its posterior record** (null, no reason); the same failure on a whole-window row says `False` with a reason (`bre:4222-4228`; `directed.segments_with_priors.failing`).
 17. **A prior turns a result into a refusal** when the adjusted control mean is within four standard errors of 0: the whole call stops, where without a prior the row shows its confidence set (§7.2; `directed.adjusted_contrasts.weak_control`).
 18. **A selected one-sided secondary** opens its sampling interval at one end; its posterior keeps both, at `α* = f`, where an unselected one has `α* = 2·alpha` (§4.1; `directed.selected_secondaries.greater`).

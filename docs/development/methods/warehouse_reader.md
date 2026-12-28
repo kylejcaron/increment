@@ -6,15 +6,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when an experiment is read from 
 
 **Notation.** `e` a unit's first exposure (an instant), `E` its local day, `s` and `S` the instant and day its outcomes start (`e` and `E` without a trigger), `t` the instant of an event and `T` its local day, `k = T - S` in days, `H` the horizon (§2.2), `L_f` the last day on which fact `f` has a row, `w` a window in days, `[a, b)` a retention band, `v` an event's value.
 
-**Where the documents and the code disagree**
-
-| Document | Code | Evidence |
-|---|---|---|
-| "`n_pre_periods` supplies each metric's pre-period total" (`docs/guides/cuped.md:152`) | True, and for a yes/no metric easily misread: a conversion's or retention's own covariate is the *count* of its events before exposure, not 0 or 1; a ratio's is its numerator's | `nat:3401-3423`, `bld:1412` |
-| `count_distinct` is listed as a reduction of a mean metric without a word on what it counts (`docs/guides/metric-types.md:82`) | After exposure it counts distinct *daily totals*; before exposure, as a covariate, distinct raw values | `bld:1075-1078`; ran: `plain.aggregations` |
-| `pre_exposure` is the "latest value strictly before exposure" (`docs/reference/warehouse-definitions.md:95`) | The latest *row*, even when its value is null, so an earlier value is hidden | `bld:1583-1618`; ran: `cuped.property.missing_frame_parity` |
-| `start` and `end` are an "enrollment window in local days" (same page, 273), and take a time of day | The time of day is ignored in silence | `bld:366-389`; ran: `directed.start_and_end_at_noon` |
-
 **Behaviour that looks like a defect**
 
 1. The horizon of an experiment without `end` is the latest event of *any* declared metric, so adding a metric can move another's result (`bld:1226-1245`, `nat:2185-2235`).

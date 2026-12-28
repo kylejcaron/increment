@@ -8,17 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) does when a switchback is declared in def
 
 **Notation.** `w`, `o`, `k`, `b`: washout, observation, carryover and burn-out steps; `S = w + o + b`; `K` periods per cycle; `C` cycles; `U` units. A *key* is `(unit, cycle, period)`; a *cell* is a key and a step. `s.` stands for `source.frame.switchback.`; the word after `·` is the refusal's `reason`.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| Fact columns are integer, DECIMAL "or (for a conversion) boolean" (`gsb:1336`, `rsb:74-76`) | Only floating types are refused (`swh:423-429`). A BOOLEAN fact runs for a mean, a ratio and an adjusted mean; true counts 1 | ran: `directed.boolean_facts` |
-| Cycle, period and step columns "must have an integer type" (`gsb:1333`, `rsb:73-74`) | HUGEINT, which the database counts as an integer type, is refused as `DECIMAL(38, 0)` | ran: `metric.key_types` |
-| Fewer than two units refuse with `s.units` (`rsb:472-474`) | A run refuses with `estimation.contrast.switchback_unit_inference` (`con:1258-1259`), and only when some unadjusted pair would be estimated. `s.units` is raised for an empty roster only (`swh:945-952`) | ran: `refuse.roster`, `directed.one_unit` |
-| Live reads refuse with `source.switchback.capture_required` (`rsb:79`) | So does a HUGEINT response of 1e38 or more, with advice about TEMP privilege | ran: `directed.total_limits.HUGEINT_at_1e38`; cause in §3.2 |
-| "copies … into warehouse TEMP tables" (`gsb:1453-1455`) | One TEMP table holds all of them, one `UNION ALL` branch each (`ses:2288-2324`) | read |
-| Null units and null arms have refusals of their own (reasons `null_unit`, `null_group`: `swh:926-932`, `swh:1505-1511`) | A NULL arrives as NaN, so the tests for `None` never fire (defect 1) | ran: `directed.null_labels`, `refuse.roster.null_unit` |
-
 **The two routes differ** on the same rows. The rest agrees: 184 comparisons, floats within 8.3e-14 (reference report).
 
 | Input | Warehouse | Dataframe |

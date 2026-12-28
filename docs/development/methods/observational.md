@@ -10,16 +10,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when units chose their arm (`des
 
 **Notation.** Arm 0 is control; treatments `a = 1..J` in the order of their labels. `A_i` arm, `Y_i` outcome, `X_i` covariates, `N` units in the cohort. `S_a` the pair rows `A ∈ {0, a}`. `q_a(x)` the fitted chance of arm `a` against control on `S_a`; `p_a(x)` the marginal chance of arm `a`. `w_a = 1{A=a}/p_a`. `K` clusters. `fsum`, `F`, `rnd`, `Z`, `alpha_eff` as in plain, Notation.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| "dataframe input still rejects spanning labels" (`cm:588-589`) | A dataframe under this design takes clusters that hold several arms | ran: `cluster.spanning` |
-| In a catalog with other metrics, an unsupported ratio pairing warns and the rest returns (`cm:778-780`) | True of a sensitivity method. An adjusted *decision* on any ratio refuses the whole run at entry (`adj:650-671`) | ran: `plan.ratios` |
-| Under clustering `chance_to_beat()`, `prob_beyond()`, `prob_favorable()` refuse (`cm:559`) | They return `None` | ran: `cluster.posterior` |
-| "Zero additive variance carries `abs_se=None`" (`cm:201`) | A row with `zero_relative_variance` carries `abs_se = 0.0` and `abs_reference_kind = "normal"`, without bounds | ran: `edge.no_variance` (`constant_per_arm`) |
-| `docs/api.md` promises `Observational(seed=)` | Nothing in this unit draws and no seed exists; folds are a hash of ids (§9) | read; ran: `folds.order` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran). Items 1 to 12 come from the reference report.
 
 1. Uncoded errors: IPTW with outcomes at 1e306 or more (`ValueError`; AIPW and DML give `nonfinite_nuisance`); a published artifact whose covariate is named `x` (`IbisInputError`); decimal outcomes (`InvalidOperationError`); `prior=0.05` (`AttributeError`); `value_scale="absolute"` (`ValueError`); `Method(folds=2.5)` (`ValidationError`); a learner's own exception outside `missing="allow"`.

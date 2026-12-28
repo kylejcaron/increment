@@ -6,14 +6,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when a measured effect is scaled
 
 **Notation.** Arms `C` (control) and `i = 1..k`; `T` is the arm asked about. `n_i` enrolled units, `m_i` clusters. Columns `j`: 0 the outcome, 1 a ratio's denominator. `x_ij` an arm's mean per unit, `d_ij = x_ij - x_Cj`. `V_j` the whole site's total. `N = n_C + Σ n_i`.
 
-**Where the documents and the code disagree**
-
-| Document | Code | Evidence |
-|---|---|---|
-| "observational and encouragement designs refuse before reading data" (`docs/reference/sitewide-calculation.md`) | True; but the metric's own refusals come after the design's and before the data's, so which one a request with two faults gets is not said anywhere | `fac:246-300`; ran: `refusals.precedence` |
-| `unobserved_members` "is zero for supported triggered requests" (`est:314`) | It counts, for assigned units too, those who entered after the metric's last event (defect 1) | ran: `directed.users_after_the_last_event` |
-| Taken as fixed by its inputs | To about 1e-15: DuckDB adds in the order of its threads | reference report, defects 1 to 3 |
-
 **Behaviour that looks like a defect** (§9 says what becomes of each)
 
 1. Without snapshot evidence units that enter after the metric's last event are left out of the arms and of `N`: with purchases ending on day 3, 40 of 80 units are scaled. Definitions warn, an artifact does not. Ran: `directed.users_after_the_last_event`.

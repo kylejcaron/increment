@@ -10,26 +10,12 @@ Checked by recomputing the saved calls with a script that follows this note. **r
 
 **Notation.** `alpha`, `q` the plan's levels; `P` declared primaries; `A` treatment arms; `K` segments; `m` family members; `r` selected ones; `f` the level selected rows are cut at. `down(x)` is the largest float not above the exact `x` (`comp:300-348`); it refuses `allocation.alpha.underflow` when that is 0.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| "Choosing metrics for a read is not permission to redefine" a family (`gmul:94-95`) | `run(metrics=...)` without a store shrinks the secondary family: `m` is counted over the metrics read, so selection and intervals change. `P` is not changed | ran: `warehouse.roles_and_bindings.metrics_subset` |
-| A plan entry's margin "overrides the metric's own" (`gmt:718-721`) | only on the same scale; on the other scale it refuses `definition.metric_both_relative` (`sm:1754-1820`) | ran: `warehouse.catalog_margins.binding_other_scale` |
-| "as-of views to no correction unless segmented" (`gmul:117-118`, `rfam:261-263`) | segmented as-of views are uncorrected too unless `view_multiplicity` names Bonferroni; BH there refuses at `run` | ran: `view.asof_corrections` |
-| "The selected interval equals the one `run_breakout(correction="bh")` returns for the same cell" (`xf:382-383`) | to about 1e-14, not bit for bit: finished rows are cut from the stored log mean and error, a view from the moments | ran: `explore.matches_breakout_view` |
-| Finished rows are reissued "at `1 - R*q/m`" (`xf:379-383`) | a one-sided clustered row at `1 - R·q/(2m)`; the same row as a secondary at `1 - R·q/m` | ran: `directed.finished_one_sided_rows.clustered:greater`, `.clustered_secondaries:greater` |
-| A segment or row with zero relative variance "stays in `m` as a non-rejection" (`xf:394-397`) | it does as a secondary; a clustered finished row that still shows a lift refuses the family | ran: `directed.exploratory_rows_without_evidence.clustered_zero_variance` |
-| The zero-variance example prints a family of two with one discovery (`rfam:140-183`) | the rows do; the family's verdict is `not_evaluated` with `results.operation.unsupported` | ran: `guide.family_zero_variance_member` |
-| "In-family" absolute margins are tested on the additive scale (`rfam:267-271`) | also clustered secondaries, but their row then refuses to give its p-value, so the family's verdict is `not_evaluated` though the row says selected | ran: `directed.clustered_signs_and_families.secondary_in_units` |
-| A bad line in a log has its own code (`store.decision.schema_unsupported`, `.timestamp_invalid`) | every one reads `store.decision.log_corrupt` | ran: `state.refused_log_files` |
-
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran unless marked). Nineteen more were found when the calls were saved. They are rows of the table above and of §7, or named in the text as "ref n"; their list is not kept. Found while proving this note:
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran unless marked). Nineteen more were found when the calls were saved. They are rows of §7, or named in the text as "ref n"; their list is not kept. Found while proving this note:
 
 1. **`from_moments` ignores a plan entry's own method.** The same 12,000 units and plan give the exact test from a frame (p = 0.0276) and the large-sample one from moments (p = 0.0260) (`bld:616-625`; `directed.entry_method_on_moments`). A method on the metric itself is honoured.
 2. **A primary with a sensitivity method never has a family verdict.** The sensitivity row is a member of the primary family, is not evaluated, and holds the family back (`family.sensitivity_rows`). The program is not affected.
 3. **A margin under a one-sided plan can test for harm.** Plan `greater`, secondary `latency` (good is lower), `margin=0.02`: the null moves to +2% but the side stays `greater`, so a latency 8.8% worse is a "discovery" (direction `adverse`) (`directed.margins_under_a_one_sided_plan.greater:margin`). A two-sided plan tests that it is not more than 2% worse. Only primaries are protected (§7.2).
-4. **One-sided clustered finished rows are cut at half the level** of the same rows as secondaries (table above); the interval is too wide, never too narrow.
+4. **One-sided clustered finished rows are cut at half the level** of the same rows as secondaries; the interval is too wide, never too narrow.
 5. **A failed secondary's row** shows no `discovery`, `family_size` or `family_threshold`, although it counts in `m`; the family verdict says `discovery = False` (`family.members_without_evidence`). A clustered row with zero relative variance shows them.
 6. **Encouragement secondaries** lack `family_size` and `family_nominal_alpha` (`combine.encouragement`).
 7. **Metrics added by `run(exploratory_metrics=)`** form a family called `exploratory` in the whole-window view and `unassigned` in day views (`directed.exploratory_metrics_in_views`).

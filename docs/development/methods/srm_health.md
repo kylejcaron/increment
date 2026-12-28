@@ -8,16 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when it checks arm counts agains
 
 **Notation.** `k` arms `a`, counts `n_a`, `n = Σ n_a`; normalised target shares `π_a`; `lnΓ` the log-gamma function; `fsum` the correctly rounded sum of floats; `sf` an upper tail (survival function) and `isf` its inverse. The **accounting labels** are the texts `(unassigned)` and `(mixed assignment)` (`lab:9`, `lab:44`): entries beside the arms, never arms.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| `low_expected_count` "applies only to the fixed asymptotic test, not the always-valid e-process" (`guide:168-169`) | It is set in both modes (`dg:384`), and in a health report, whose test is the always-valid one, it alone turns the conclusion into `warning` (`hc:366-373`) | ran: `directed.health_low_expected_count`, `trigger.fires_in_one_arm` |
-| `allocation_history` on portable moments refuses with `evidence.operation_unavailable` (`cap:10854-10862`) | `evidence.assignment.identity_unavailable` when the rows carry counts (`adm:42-49`) | ran: `path.moments_of_summary` |
-| "A join that fails for one segment flags that segment" (`vr:845-846`) | The advisory sits on that segment's row, but the warning names no segment, and it is raised twice when the segment is selected (§10) | ran: `directed.balance_where_checked`, `one_segment_of_two` |
-| `health_check()` retains "an unavailable status, such as `not_checked_missing_declaration`" (`guide:89-90`) | The check's `code` is `integrity.allocation_scheme_missing`; the status word appears only inside the prose reason (`hc:281-302`). `run` does record the status | ran: `doc.run_status_without_declaration` |
-| Automatic `run()` checks "use cumulative assigned counts at randomization grain" (`guide:87-88`) | True, but on a clustered dataframe those counts leave out the unassigned units that `srm` reports on the same data (§2.8) | ran: `directed.frame_enrollment`, `clusters_and_unassigned` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1):
 
 1. **`health_check` fails with a bare `AssertionError`** on a switchback with one coin per window among several arms; `run` on the same data gives one integrity result per treated arm (`ai:218`; `directed.window_law_several_arms`).

@@ -8,17 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when it compares each arm with c
 
 **Notation.** `n` units in an arm; `c` and `t` mark control and treatment. `fsum` is the correctly rounded sum of floats in any order; `F(x)` is the exact rational value of a float; `rnd(q)` is a rational rounded once to a float (an infinity past the float range). `eps = 2^-52`, `u = 2^-53`. `T(p, v)` is the upper-tail Student-t quantile (§12.1), `Z(p)` the Normal one. `alpha` is the level a test is run at; `alpha_eff` is `alpha` for a two-sided test and `2·alpha` for a one-sided one (`fh:54-59`).
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| Without an absolute standard error "`stat_sig` is `False`" (`gmt:723-731`) | The only such unclustered cell is one where both arms are constant. It fails as a whole: `failure_code = estimation.engine.lift_guard`, and `stat_sig` and `p_value` are null (`eng:2139-2140`) | ran: `directed.guardrails_without_lift.both_constant.margin_abs` |
-| "Whole-window families refuse for any cell without evidence, including a missing control arm" (`gref:171-172`) | A cell with no uncertainty on any scale, and an arm whose values are all missing, stay in the family as sure non-rejections; only other failures refuse the run (`mult:30-46`, `fam:337-362`) | ran: `directed.secondary_with_a_failed_cell.both_constant.secondary`, `.no_value.secondary` give a result; `.one_value.secondary` refuses |
-| The missing-by-arm warning comes "when missing shares differ" (`gqs:96-97`) | Only for `missing="skip"`, unclustered, with every expected count at least 5 and a chi-square p-value below 0.001 (`fv:284`, `fv:1836-1853`, `diag:416-448`) | ran: `advisory.missing_differs_by_arm` (`a_few_in_treatment`, `zero_policy`, `clustered` are silent) |
-| "Available arm unit counts and raw means appear as `n_control`, `n_treat`, `mean_control`, and `mean_treat`" on a lift row (`drf:1174`) | A mean row whose lift is withheld because an arm mean is not positive loses all four, though both arms have them; a ratio row keeps them (`eng:2981-2991`, `eng:2142-2151`) | ran: `unavailable.nonpositive_mean`, `unavailable.ratio` |
-| The recovered-guardrail example ends with "the guardrail's test rejects" and says no more (`drf:1352-1356`) | The program verdict of that example is `not_evaluated`, because its primary declares no direction | ran: `doc.result_fields_guardrail_recovered` |
-| `level` is "the central equivalent"; a selected secondary "keeps its open side at a different `level`" (`drf:980-985`) | A selected one-sided bound is cut at the family level `f`; the row says `level = 1 - f` when unclustered and `1 - 2f` when clustered (§4.4) | ran: `directed.secondaries_reissued.greater`, `.greater_clustered` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1). The first twelve were found when the calls were saved, the others while proving this note.
 
 1. A ratio that is the same in every unit of an arm gets a standard error of about 4e-9 and a p-value of 5e-300 (`unavailable.ratio.constant_ratio_both_arms`; cause in §11). Mended in `incr`: §11 has its rule.
@@ -30,11 +19,11 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when it compares each arm with c
 7. Requests accepted that one would expect refused: `metrics=[{"name": "revenue"}]`, a one-arm allocation, `alpha="0.05"`, `intervention_grain="store"`, numeric text as an outcome, an empty-text arm label.
 8. `run(metrics="revenue")` reads the text letter by letter.
 9. `Method.unadjusted()` is called `naive` in its own fields and `unadjusted` on rows.
-10. The guide's guardrail example gives no verdict (table above).
+10. The guide's guardrail example gives no verdict.
 11. A clustered mean with a negative control reports a lift of -2.0 where the unclustered path withholds it (§6.2).
 12. A moments file that was read cannot be exported again.
 13. **The same plan means different things by entry point.** Plan `primary: revenue` with three metrics declared: a dataframe makes the other two secondaries, selected together (`dec:885-903`); definitions leave them out of the result (`dec:904-911`) unless `run(exploratory_metrics=)` names them, and then report them unadjusted (ran: `directed.metrics_left_out_of_the_plan`, `directed.metrics_added_without_a_role`).
-14. **A blocked mean row loses its counts and means** (table above); a row blocked by a constant arm or a noisy mean keeps them.
+14. **A blocked mean row loses its counts and means**; a row blocked by a constant arm or a noisy mean keeps them.
 15. **Its reference label is wrong.** Every row without a lift says `reference_kind = "normal"` with no degrees of freedom, while its decision used Welch's t, recorded in `abs_reference_kind` and `abs_reference_df` (`eng:3189-3193`; ran: `unavailable.nonpositive_mean`).
 16. **A clustered row with zero relative variance shows a lift and also a failure code** (`failure_code = evidence.p_value.unavailable`, `stat_sig` null, `lift` 0.1) (ran: `cluster.unavailable.constant_within_arms`).
 17. **A clustered guardrail with an absolute margin has a verdict and no p-value on its row** (`p_value_reason_code = estimation.results.lift.p_value_cluster_robust_null_abs`, `res:3264-3274`), while the verdict comes from the row's own interval (ran: `directed.cluster_guardrails.margin_abs_0.5`).

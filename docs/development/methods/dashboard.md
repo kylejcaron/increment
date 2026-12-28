@@ -6,14 +6,6 @@ What `increment.dashboard` of 0.1 (tag `answer-key-2026-12-25`) puts in front of
 
 **Words.** ends: the lower and upper number of an interval. null: the effect a row is tested against, 0 or a margin with its sign. A day's row: one metric, one treatment arm, one day.
 
-**Where the documents and the code disagree**
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| An adopted artifact is refused with `dashboard.unsupported_experiment` (the capability table) | With a primary declared it raises `evidence.operation_unavailable` | ran: `ingress.unit_day_artifact` |
-| A wrong treatment label is refused as `dashboard.invalid_config` | With an allocation declared, `estimation.diagnostics.expected_keys_do` comes first | ran: `refuse.config_against_experiment` |
-| A mean without an estimate loses its own row only | So does a mean. A quantile secondary whose median cannot be estimated refuses the whole preparation | ran: `missing.quantile_at_zero` |
-
 **Behaviour that looks like a defect** (section 7 says what becomes of each)
 
 1. Two segments of a metric with the same finding can show ends at different levels: the page has the segments once corrected as declared (view "segments") and once in a family of the page's own ("Overview"), with different ends for the same cell (ran: `rich.page`).

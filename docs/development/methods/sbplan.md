@@ -8,19 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when it sizes a switchback witho
 
 **Notation.** `n` replicates (units, or blocks of a shared schedule); `δ` the effect in the metric's units; `δ0` the null of the rule; `α` its level; `s = ±1` the favourable direction (§4); `F(x)` the exact rational of a float; `down`, `up` the nearest float not above, not below; `fsum` the correctly rounded sum; `t_q(tail, ν)` the upper-tail Student-t quantile; `T(ν, c)` a noncentral-t variable; `Φ` the normal cdf; `p` the chance of control first, `q = 1 - p`.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| The shared size search starts at "the first size where conditional power times the probability of realizing both orders reaches the target" (`pm:1108`) | It starts where that product reaches the target **minus 1e-9** (`sbp:1345`) | ran: `directed.shared_size_scan`; matters only when the first crossing is within 1e-9 |
-| `numerical_resolution` means, "for a runtime-binomial plan, also that the effect search would have stored more cells than the replay bound allows" (`pm:1210-1212`) | No runtime-binomial plan and no replay bound exist in these files | read |
-| `unrepresentable` means "a mathematical solution lies outside the representable planning domain" (`pm:1208-1209`) | A coin-per-window size search also returns it at an undocumented limit of 2^20 units or windows (`win:754`) | ran: saved `directed.window_size_cap` |
-| Power for a coin per window is "`B` times the normal-approximation power" (`si:755`) | The two-sided form counts one tail only: `B Φ(|δ-δ0|/se - t)`, so power at the null is about `B α/2` (`win:865-890`) | ran: saved `window.delta_and_target.delta.0.0` (0.02437 at α = 0.05) |
-| `units=` and `cycles=` refuse with `power.switchback.size` (`pm:1086-1087`) | For the smallest effect only `cycles=` exists and for the size only `units=` and `cycles=`; the power function has neither, so they raise a bare `TypeError` | ran: saved `refuse.arguments.calls` |
-| `arm=` "names one treated arm of a several-arm window baseline" (`pm:1085`) | A two-arm window baseline also accepts `arm=` when it names its own treated arm (`win:670-700`) | ran: saved `refuse.arguments.calls` |
-| The relative-bounds chance is null with `metadata_mismatch` when the rule's metric differs from the baseline's (`si:729-730`) | No public call can reach it: the plan is refused first with `metric_not_in_plan` (`rul:98-107`) | ran: saved `refuse.plans.metric_not_in_plan`; the branch itself read |
-| `unit_cycle_model_power`, `_mde`, `_required_units` are the module's functions (`si:597-598`) | They are missing from its `__all__` (`ucp:3035`) | ran: saved `surface.names` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; ran unless marked):
 
 1. **Two-sided coin-per-window power drops the far tail.** A target below `B α/2` returns the null itself as the smallest effect (saved `window.delta_and_target`). At ordinary power the dropped tail is negligible.

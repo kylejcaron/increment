@@ -8,17 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) does when it decides which arm a unit get
 
 **Notation.** A *bucket* is a draw in `0..9999`; `bps` are basis points, 10,000 to the whole. Bandit arms are `k = 1..K` in key order. For one metric, arm `k` has `n_k` results and either mean `m_k` and standard deviation `s_k`, or `y_k` successes. `B` is the bar. `N = Σ n_k`. `ε = 2^-52`. `F_k`, `S_k` are the chances that arm `k`'s true average is at or below, and above, a value; `Q_k(u)` has chance `u` below it, `Q'_k(u)` has chance `u` above it. `csum`, `psum` are the two float sums of §11.1.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| "Ten or more identical results are read as certain" (`bguide:343`) | Such an arm keeps a width: at least `1e-6` times the pooled spread of **all** arms, and at least the rounding of its own mean (`bw:135-138`) | ran: `directed.spread_floors` (gaps of 1e-4, 3e-4 and 6e-4 between two constant arms give different weights beside an arm at 1000) |
-| From ten results "an arm is judged on its own results" (`bguide:336-337`) | Two things still come from the other arms: the floor above, and the flat rule of §3.2, which replaces every arm's mean by one level | ran: `directed.spread_floors`, `directed.flat_beside_one_result` |
-| A common offset "does not cost precision" (comment, `bw:94`) | True of the average only. The allowance of §3.2 grows with the size of the means, so a large enough offset makes the metric flat | ran: `bandit.results.scale` (`plus_1e15` against `as_given`; `plus_1e9` is unchanged) |
-| The list of what `bandit.invalid_goal` means (`bguide:409-418`) | Leaves out a metric name that is not nonempty text, for the goal and for the bar (rows G2, G4) | ran: `bandit.refuse.goal` |
-| "Different weights give a different" revision (`bguide:78`) | The revision is 64 bits of a hash, so this holds only up to a collision (`ban:294`) | read |
-| "A value may be a `Decimal`" (`bguide:108`) | Also a `Fraction`, a NumPy scalar and any other registered real number, and for counts too (`ban:49-67`) | ran: `bandit.inputs.types` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1):
 
 1. **A real difference can be read as rounding.** The allowance grows with the total count up to `1e-6` of the largest mean, and it is compared with the *pooled* spread, so one odd result beside very many equal ones disappears: 10^12 results at 1.0 beside a single 0.5 give 5000/5000, a thousand give 1318/8682 (`directed.flat_beside_one_result`, `directed.allowance_size`).

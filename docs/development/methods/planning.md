@@ -8,16 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when it finds a sample size, a p
 
 **Notation.** `v` effective variance per unit, `m0` control mean, `c` compliance, `q` trigger rate, `a` treatment share; `n_t`, `n_c` assigned units; `N_t`, `N_c` analysed units; `L` a supplied lift, `L0` the null lift; `θ` a log ratio; `d` a signed log distance from the null; `S²` the variance of the log ratio. `Φ`, `z(p)` the Normal distribution and its upper-tail quantile, `T(p, ν)` the Student one (plain §12.1). `down(x/k)` is the largest float not above the exact quotient. `dec(x)` is the exact value of a float's shortest decimal text, so `dec(0.1)` is 1/10. `LMAX = ln(1.797e308)`. "Two-sided", "greater", "less" are the three sides.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| "A sensitivity-only CUPED result earns no credit for an unadjusted decision" (`gpa:240-241`) | True of a procedure the user builds. A baseline **read from a pilot** takes the credit from a sensitivity method too (`pb:216-218`), and the procedure the solvers then choose turns CUPED into the decision (`sh:134-147`) | ran: `directed.pilot_cuped_fit`: 236 per arm by default, 605 when CUPED is declared as a sensitivity |
-| Every conversion and retention variance is raised to its 80% upper bound, "so a small pilot plans for more variance than it measured" (`rpm:64-69`) | It is raised, but a rate planned from its counts never reads the variance, so the allowance has no effect there | ran: `combination.conversion_counts.declared_variance_is_not_read` |
-| An artifact published without `trigger_population` and `assignment_counts` refuses (`rpm:45-47`) | Leaving out `trigger_population` alone does not refuse: publishing the trigger measure statistics adds it back (`pub:443-452`) | ran: `ingress.trigger.artifact_without:trigger_population` |
-| The noncentral-t series omits at most 2^-53 of the tail (`nt:612-613`) | True of the terms it leaves out, not of the value: the incomplete-beta routine under it is off by 1e-12 at 3e5 degrees of freedom, 1.6e-11 at 6e6 and 9e-11 at 1e7. The integral branch is not | ran: 1,500 random requests |
-| `cuped_rho` is an absolute correlation (`core:480-482`) | Any value in (-1, 1) is accepted and the sign is ignored | ran: `options.baseline_cuped_rho` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first changes answers by a factor; it was known and is still in 0.1.
 
 1. **A pilot metric with CUPED only as a sensitivity method is sized as if CUPED were the decision** (first row above). The experiment is 2.6 times too small for the test it will run.

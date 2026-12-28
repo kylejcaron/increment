@@ -8,15 +8,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when the data has one row per un
 
 **Notation.** `d` a day, `e` a unit's exposure, `t = d - e` its *elapsed days*; the exposure day is 0. `w` a metric's window, `[a, b)` a retention band, `b` none when unbounded. A *panel* is a dataframe of unit-days; the *warehouse* is event definitions.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| Missing unit-days of a represented unit are treated as zero, on every path (`ddm:205-207`, `ddm:226-233`) | On a panel, a day on which **no** unit has a row does not exist: no daily or as-of row (§1.4) | ran: `missing.empty_day` |
-| The date column may be a number or a label such as `"d9"` (`ddm:238-243`) | Values views and the daily lift refuse both; the as-of lift works (defect 2) | ran: `directed.lift_on_label_axes` |
-| `completion_policy=True` counts a unit once its window has elapsed and its data runs through the window's end (`ddm:120-125`) | It counts from the day **after**: elapsed `>= w`. A window that closes on the last day of data is in the whole window and never in this series (defect 16) | ran: `directed.maturity_edge` |
-| An unbounded retention band "has no maturity date" (`dmt:510-518`) | The whole window gives it one: units observed for fewer than `a` days are dropped (`win:103-107`) | ran: `doc.retention_bands` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran unless marked). 1 to 15 were found when the calls were saved, 16 to 28 were found while writing this note.
 
 1. One run with a values view and a lift view on ISO text days cannot be put in one frame: bare polars `SchemaError` (`doc.api_one_capture`).

@@ -10,17 +10,6 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when a metric is adjusted for va
 
 **Notation.** `Y` outcome, `N` and `D` a ratio's numerator and denominator, `X` one covariate, `x` a row of `p` encoded columns. `M_Y`, `V_Y`, `C_YX` are an arm's mean, variance and covariance with divisor `n - 1` (plain §1.4). `A` arms, `n_a` units in arm `a`, `N_all` units in all arms fitted. `rnd`, `F`, `fsum`, `eps`, `T(p, v)`, `alpha_eff` as in plain.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| `impute-indicator` "fills those values with the pooled observed mean and adds a missingness indicator" (`rvr:956-958`) | It fills them with 0 (`enc:202-287`). The effect, its error and its degrees of freedom are the same for any fill, because the indicator absorbs it; the slope vector and its anchor are not, and two things break (defects 3 and 4) | ran: `multi.missing_indicators`, `directed.constant_covariates_with_missing_values` |
-| A changed recipe between looks refuses with `sequential.source.invalid` (`rvr:415-416`) | `sequential.continuation.rewrite` | ran: `sequence.refused_continuations` |
-| Mixed CUPED by breakouts on a summary is "source limited" (capabilities-by-entry-point.md, row "Mixed-covariate CUPED × breakouts") | It fits every segment | ran: `combo.breakouts.summary` |
-| "Fitted evidence reuses the saved QR fit" (`rvr:1261-1263`) | Replay reads neither the triangular factor nor the right-hand side; only their shapes are checked (`ct:238-304`, `ci:31-60`) | read; ran: `directed.fit_state_validation` |
-| A request without evidence refuses with `facade.analysis_config.cuped_linear_moments` for mixed CUPED (`rvr:1255-1258`) | Only when binding. The same request at `run` gives `facade.analysis_config.cuped_linear_covariates`, also when the evidence is there and only the label differs (`pas:53-67`, `cfg:365-407`) | ran: `evidence.replay_methods.format_13.mixed_other_label` |
-| The embedded plan "supplies the decision and sensitivity methods" on replay (`rvr:1287-1290`) | Not when a new plan is passed: every method is then dropped and the rows are unadjusted, without a word | ran: `evidence.replay_options.alpha_and_alternative` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed). Not listed: uncoded errors for wrong argument types, codes that do not name a bad covariate value, unprotected evidence, confusing advisories. These are the ones that touch the method.
 
 1. **A mixed ratio's degrees of freedom depend on the unit of the numerator.** The approximation adds the numerator's and denominator's parts as if both had the same variance (§3.5), so revenue in cents and in dollars give different intervals: `dof` 37.76, 36.49, 33.95 and p 0.0709, 0.0712, 0.0718 for a scale of 0.01, 1, 100. Estimate and error are unchanged (ran: `directed.ratio_screens.numerator_unit`).

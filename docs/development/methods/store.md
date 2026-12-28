@@ -4,13 +4,6 @@ What 0.1 (tag `answer-key-2026-12-25`) does when results are saved in a store, `
 
 **File keys**, in 0.1 under `increment/`: `typ` store/types.py · `pq` store/parquet.py · `wh` store/warehouse.py · `log` store/decision_log.py · `ns` _warehouse_namespace.py · `run` _run.py · `env` result_envelope.py. "Ran" names a saved call.
 
-**Where the documents and the code disagree**
-
-| Document | Code | Evidence |
-|---|---|---|
-| "a refused run writes nothing" (`docs/guides/experiment-specifications.md`) | `run(run_id=7, results_store=...)` writes the record, then refuses | ran: `refuse.run_id` |
-| An unreadable run stops every scan of its store (`docs/reference/saved-formats.md`) | Only when its file or manifest is unreadable; when only its cells are, scans for another experiment skip it | ran: `edited.unreadable_neighbour` |
-
 **Behaviour that looks like a defect** (section 8 says what becomes of each)
 
 1. `put` accepts runs that no read can open again: records in another order, no source scope (ran: `directed.saved_metadata_order`, `directed.history_without_rosters`).

@@ -8,27 +8,16 @@ What 0.1 (tag `answer-key-2026-12-25`) computes when it compares two decision po
 
 **Notation.** `n` units `i`, horizon `T`, decisions `t = 1..T`. Record `(i,t)` holds the chosen action `A_it`, its logged propensity `p_it`, the reward `Y_it`, the stored context `H_it`, the ordered candidate actions `K` and the admitted logging law `l_it(a)` over `K`. A policy `pi` gives `pi(a | H)`. `F(x)` is the exact rational value of a float. `SUM(v)` is the float64 sum of a vector as NumPy takes it (§11.1); `fsum` is the correctly rounded sum; `log`, `exp`, `sqrt` are the C library's. `t_q(tail, nu)` is the upper-tail Student-t quantile of §12.2.
 
-**Where the documents and the code disagree** (code and saved outputs win):
-
-| Document says | Code does | Evidence |
-|---|---|---|
-| A zero logging probability is allowed where both evaluated policies assign zero (`guide:66-69`, `refdoc:1137`) | A record's own propensity must be strictly below 1 (`tr:213-216`), so a law that gives one action probability 1 and the others 0 can never be admitted: its chosen action is logged at 1.0. Zero support works only when at least two candidates stay positive | ran: saved `threshold.propensity_floor_unchosen.zero` (`propensity_out_of_range`), `doc.zero_support` (three candidates, accepted) |
-| Propensities must be "the exact values recorded at decision time"; the trace "does not infer, normalize, clip, or trim them" (`refdoc:1136`, `guide:63-65`) | The logged propensity need only match the supplied law within a relative `1e-9` (`tr:44`, `tr:380-382`); the weights then use the logged value, not the law's | ran: saved `threshold.propensity_match.within_5e-10`, `directed.propensity_match_other_values` |
-| "Frame unit IDs may be strings or integers" (`refdoc:1232`) | Any value with a text form is accepted and becomes that text: floats (`"1.0"`, `"2.5"`), booleans (`"True"`), UUIDs, bytes (the text `b'a'`), integers above `2**64` (`tr:460-471`, `idn:37-67`) | ran: saved `refuse.columns.unit_id.pandas_object.float_ids`, `.bytes_ids`, `.uuid_ids`, `.true_and_one` |
-| "The records constructor continues to require string IDs" (`refdoc:1235`) | Bytes and an enumeration member whose value is text are read as text in every text field (§1.1) | ran: saved `directed.lax_field_values.unit_id` |
-| A trace instance "is always ordered ..., has exactly `horizon` closed rewards per unit" because "the model validator re-checks every structural admission rule" (`tr:399-402`) | `model_copy(update=...)` skips the validator; such a copy reaches the estimator and fails there with NumPy's `ValueError` (§6) | ran: saved `state.trace_saved_and_read_back.copy_with_shorter_horizon`, `.copy_with_fewer_records` |
-| NumPy "bool, integer, half and single float, datetime, timedelta and void scalars normalize to Python values" in a context (`pol:58-60`) | Every NumPy scalar whose `.item()` is not a NumPy scalar is replaced by that item and judged again: NumPy text becomes text, a complex scalar becomes a Python `complex` and is refused under that name | ran: saved `refuse.declarations.context.numpy_scalars`, `.numpy_complex` |
-
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1):
 
-1. **A logger that always plays one action cannot be admitted.** First row of the table above.
+1. **A logger that always plays one action cannot be admitted.**
 2. **The same missing reward gets two codes by column type.** `None` in an object column or a polars null is `open_reward`; in a pandas float column it arrives as NaN and is `reward_nonfinite` (saved `refuse.columns.cells.reward_none_object`, `.reward_none_float_column`).
 3. **A pandas frame with inferred types silently gives another trace.** A null context value arrives as NaN and is stored; nothing is refused. Nullable and Arrow-backed pandas frames refuse the same data with `context_value_unsupported` (`NAType`) (saved `frame.libraries`).
 4. **A result whose maximum weight is infinite does not survive JSON.** The dump writes `null`; reading it back refuses with `model.field.type` (saved `state.result_round_trips.infinite_weight`).
 5. **JSON of a context holding a set of text changes order with the hash seed** (reference report; not saved because it does not repeat).
 6. **A policy object without `policy_id` or `version` fails late and uncoded**: `AttributeError` when a refusal first names it, or after every gate has passed. Numeric ids pass every gate and are refused as `model.field.type` on the result (saved `refuse.unsupported.evaluated_policy`).
 7. **Uncoded errors from public input** (§7.4): a policy's own exception, a non-frame, a null candidate cell, sequence-valued unit ids, a fractional index or horizon, unparseable time text.
-8. **`model_copy(update=...)` passes admission by** (fifth row of the table above).
+8. **`model_copy(update=...)` passes admission by**.
 9. **`alpha = 5e-324` passes the alpha gate** and is refused later by the tail helper because `alpha/2` rounds to zero; the refusal says the tail was `0.0`. `numpy.float64` is accepted as alpha, `numpy.float32` refused (saved `option.alpha.accepted.smallest_float`, `option.alpha.refused.numpy_float32`).
 10. **Types are read unevenly.** A recorded law refuses `Decimal` and text values (`policy_not_normalized`) but takes `Fraction`; a policy table takes text and `Decimal` but refuses `Fraction` (`context_value_unsupported`) while a `default` row takes it; an evaluated policy may return `True` but not `numpy.bool_` (saved `edge.decimals_and_fractions`, `directed.lax_field_values.table_probability_one`, `refuse.unsupported.evaluated_policy`).
 11. **Unit ids of different types are treated three ways.** `Decimal("1")` and `1` merge into one unit; `1.0` and `1` stay two; `1` and `"1"` refuse (saved `directed.unit_ids_that_render_alike`).
