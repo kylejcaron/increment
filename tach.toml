@@ -1,4 +1,4 @@
-# The layers of the rebuilt package. A file named here is a unit, and every other file of `incr/` is
+# The layers of the package. A module named here is a unit, and every other file of `increment/` is
 # the core: a unit may import the core and itself, and the core imports no unit.
 layers = ["units", "core"]
 layers_explicit_depends_on = true

@@ -1,222 +1,131 @@
-"""Prove the installed WHEEL's public API works with only core dependencies.
+"""Use the installed wheel as a user would, from a folder outside the checkout.
 
-Run via `nox -s wheel_smoke`, from a temp directory that is NOT the
-repository checkout -- a stray sys.path entry pointing at the source
-tree would otherwise let this "pass" against a broken wheel. Exits
-nonzero listing every failing name if anything in `__all__` of `increment`,
-`increment.results` or `increment.power` fails to import, or if `power`'s
-core-only call chain fails to execute.
+With numpy, scipy, narwhals and Polars alone it analyzes a dataframe and sizes an experiment. With
+`--warehouse`, for an install of `increment[demo]`, it also analyzes a table in DuckDB and loads a
+file of definitions.
 """
 
-from __future__ import annotations
-
 import argparse
-import importlib.metadata
-import importlib.util
-import pathlib
 import sys
-import sysconfig
+import tempfile
+from importlib.metadata import version
+from importlib.util import find_spec
+from pathlib import Path
 
-import increment
+import numpy as np
+import polars as pl
 
-_REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+import increment as incr
+
+CHECKOUT = Path(__file__).resolve().parent.parent
+EXTRAS = ("ibis", "sqlglot", "duckdb", "pandas", "pyarrow", "yaml", "increment_metrics")
+DEFINITIONS = """
+fact_sources:
+  - name: payments
+    sql: SELECT *, 'paid' AS event FROM payments
+    timestamp_column: paid_at
+    entities: [user_id]
+    facts: [{name: paid, column: amount}]
+metrics:
+  - {name: spend, type: mean, entity: user_id, fact: paid, aggregation: sum, window_days: 7}
+exposures:
+  - {name: seen, sql: "SELECT user_id AS unit_id, seen_at AS ts, arm AS group_id FROM exposures"}
+experiments:
+  - name: checkout
+    exposure: seen
+    unit: user_id
+    start: 2025-03-03
+    end: 2025-03-07
+    observation_end: 2025-03-14
+    control_group: old
+    allocation: {old: 0.5, new: 0.5}
+    plan: {primary: spend}
+"""
 
 
-def _check_duckdb_memtable_from_pyarrow() -> None:
-    """Fail if sqlglot breaks Ibis DuckDB create_table from a PyArrow table.
+def check(true: object, message: str) -> None:
+    if not true:
+        raise SystemExit(f"wheel_smoke: {message}")
 
-    Needs the demo extra, which the core-only main() forbids, so it runs only under --demo-extras."""
+
+def users() -> pl.DataFrame:
+    """2,000 users, half in each arm; the new one adds 3 to a spend of 20."""
+    new = np.arange(2_000) % 2 == 1
+    spend = np.random.default_rng(7).normal(20 + 3 * new, 5)
+    return pl.DataFrame(
+        {"user_id": np.arange(2_000), "arm": np.where(new, "new", "old"), "spend": spend}
+    )
+
+
+def check_installed(expected: str | None) -> None:
+    check(incr.__file__, "increment is not installed; an empty folder of that name was imported")
+    package = Path(incr.__file__).resolve().parent
+    check(package != CHECKOUT / "increment", f"imported from the checkout: {package}")
+    check((package / "py.typed").is_file(), "py.typed is missing: type checkers ignore the package")
+    installed = version("increment")
+    check(incr.__version__ == installed, f"__version__ is {incr.__version__}, not {installed}")
+    check(expected in (None, installed), f"{installed} is installed, not {expected}")
+
+
+def check_dataframe() -> None:
+    result = incr.analyze(users(), metrics=[incr.mean("spend")], arm="arm", control="old")
+    row = result.row(metric="spend")
+    check(row.finding == "higher", f"a rise of 15% in a dataframe was read as {row.finding}")
+    check("<style>" in str(incr.dashboard.html(result)), "the page has no style")
+    plan = incr.sample_size(incr.Baseline.conversion(0.10), lift=0.10)
+    reached = incr.power(incr.Baseline.conversion(0.10), lift=0.10, n_control=plan.n_control)
+    check(reached.power >= plan.power, f"{plan.n_control} users per arm give {reached.power}")
+
+
+def check_warehouse() -> None:
     import ibis
-    import pyarrow as pa
 
     con = ibis.duckdb.connect()
-    table = pa.table({"x": [1, 2, 3]})
-    created = con.create_table("wheel_smoke_memtable", obj=table, temp=True)
-    total = created.x.sum().execute()
-    if total != 6:
-        raise SystemExit(f"unexpected memtable contents after create_table: {total}")
-    con.drop_table("wheel_smoke_memtable")
-
-
-def main(*, core_only: bool = True) -> None:
-    if any(pathlib.Path(p).resolve() == _REPO_ROOT for p in sys.path if p):
-        raise SystemExit(
-            "increment resolved with the source checkout on sys.path -- not a wheel-only run"
-        )
-    if pathlib.Path.cwd().resolve().is_relative_to(_REPO_ROOT):
-        raise SystemExit("wheel smoke must run from a directory outside the checkout")
-    site_packages = pathlib.Path(sysconfig.get_path("purelib")).resolve()
-    if not pathlib.Path(increment.__file__).resolve().is_relative_to(site_packages):
-        raise SystemExit(
-            f"increment imported from {increment.__file__!r}, not this environment's site-packages"
-        )
-    if core_only:
-        optional_modules = ("ibis", "sqlglot", "duckdb", "pandas", "coeftable")
-        present = [name for name in optional_modules if importlib.util.find_spec(name) is not None]
-        if present:
-            raise SystemExit(
-                f"core-only wheel environment unexpectedly contains optional modules: {present}"
-            )
-
-    failures: list[tuple[str, str]] = []
-    promised_tiers = ("increment", "increment.results", "increment.power")
-    for module in map(importlib.import_module, promised_tiers):
-        for name in module.__all__:
-            try:
-                getattr(module, name)
-            except Exception as exc:  # collect every failure, not just the first
-                failures.append((f"{module.__name__}.{name}", repr(exc)))
-    if failures:
-        raise SystemExit(f"promised-tier exports failed to import core-only: {failures}")
-
-    from increment.decision import FixedInference
-    from increment.estimation.arm_contract import (
-        AnalysisAxes,
-        ArmPlanningProcedure,
-        FamilyPolicy,
-        MetricCapabilities,
-        PlanningFamilyExpansion,
-        RelativeDecisionPolicy,
-    )
-    from increment.power import Baseline, PowerDesign, achieved_power, required_sample_size
-    from increment.semantics.assignment import ParallelAssignment
-    from increment.semantics.models import MethodSpec
-
-    procedure = ArmPlanningProcedure(
-        assignment=ParallelAssignment(),
-        analysis=AnalysisAxes(
-            identification="randomized",
-            view="total",
-            segmented=False,
-            completed_windows_only=True,
-            population="assigned",
-            variance_adjustment="none",
-        ),
-        dependence="iid",
-        inference=FixedInference(),
-        estimand="mean",
-        metric=MetricCapabilities(
-            metric_type="mean",
-            value_scale="relative",
-            winsorization="none",
-            outcome_window="bounded",
-            uptake_window="not_applicable",
-        ),
-        decision=RelativeDecisionPolicy(
-            alternative="two-sided",
-            null_lift=0.0,
-            family=FamilyPolicy(kind="none", axes=(), nominal_alpha=0.05),
-        ),
-        family_expansion=PlanningFamilyExpansion(family_size=1),
-        decision_method=MethodSpec(name="unadjusted", variance_reduction="none"),
-        sensitivity_methods=(),
-        prior_present=False,
-    )
-    baseline = Baseline(mean=1.0, var=1.0)
-    design = PowerDesign(power=0.8)
-    result = achieved_power(300, 0.1, baseline, procedure, design=design)
-    assert 0.0 < result.power < design.power, f"unexpected small-sample power: {result.power}"
-    sized = required_sample_size(0.1, baseline, procedure, design=design)
-    assert sized.n_per_arm > 300, "sizing did not increase the underpowered arm size"
-    reached = achieved_power(sized.n_per_arm, 0.1, baseline, procedure, design=design)
-    previous = achieved_power(sized.n_per_arm - 1, 0.1, baseline, procedure, design=design)
-    assert previous.power < design.power <= reached.power, "sizing failed the target crossing"
-
-    import pyarrow as pa
-
-    from increment import from_frame, run
-    from increment.tables import estimates_to_readout
-
-    data = pa.table(
-        {
-            "unit": list(range(200)),
-            "arm": ["control"] * 100 + ["treatment"] * 100,
-            "converted": [0] * 100 + [1] * 40 + [0] * 60,
-        }
-    )
-    experiment, resolver = from_frame(
-        data,
-        shape="summary",
-        unit="unit",
-        group="arm",
-        control="control",
-        metrics={"converted": "conversion"},
-    )
-    estimates = run(experiment, resolver).readout()
-    (row,) = estimates_to_readout(estimates)
-    lower = row["lower"]
-    assert row["lift"] is None and isinstance(lower, float) and lower > 0
-    assert row["higher"] is None and row["stat_sig"] is True
-    assert row["value_scale"] == "relative"
-    frame = estimates.to_frame(backend="pyarrow")
-    assert isinstance(frame, pa.Table)
-    (frame_row,) = frame.to_pylist()
-    assert frame_row["lift"] is None and frame_row["set_lower"] > 0
-    assert frame_row["set_upper"] is None
-
-
-def _check_readme_mean_example() -> None:
-    """Execute the README dataframe mean-analysis example with its documented inputs."""
-    from random import Random
-
-    import polars as pl
-
-    from increment import from_frame, run
-    from increment.estimation.results import LiftEstimate
-
-    rng = Random(0)
-    df = pl.DataFrame(
-        {
-            "user_id": [f"u{i}" for i in range(200)],
-            "variant": ["control"] * 100 + ["treatment"] * 100,
-            "revenue": [rng.gauss(20 + (i >= 100), 5) for i in range(200)],
-        }
-    )
-    experiment, resolver = from_frame(
-        df,
-        shape="summary",
+    con.create_table("users", users())
+    con.raw_sql("""
+        CREATE TABLE exposures AS SELECT user_id, arm, TIMESTAMP '2025-03-03' AS seen_at FROM users;
+        CREATE TABLE payments AS  -- the second one is after the 7 days, and shows they are over
+            SELECT user_id, spend AS amount, day AS paid_at
+            FROM users, (VALUES (TIMESTAMP '2025-03-04'), (TIMESTAMP '2025-03-14')) days(day);
+    """)
+    with tempfile.TemporaryDirectory() as folder:
+        Path(folder, "checkout.yaml").write_text(DEFINITIONS)
+        definitions = incr.warehouse.load(folder, con)
+        spec = definitions.spec("checkout")
+        loaded = incr.analyze(definitions.exposures("checkout"), spec).row(metric="spend")
+    written = incr.Exposures(
+        con.table("exposures"),
         unit="user_id",
-        group="variant",
-        control="control",
-        metrics={"revenue": "mean"},
-    )
-    results = run(experiment, resolver).readout()
-    if len(results) != 1:
-        raise SystemExit("README mean-analysis example did not produce one result")
-    result = results[0]
-    if not isinstance(result, LiftEstimate) or result.metric != "revenue" or result.lift is None:
-        raise SystemExit("README mean-analysis example did not produce a revenue lift")
-    print(f"README mean-analysis smoke: OK (revenue lift={result.lift.value:+.1%})")
-
-
-def _arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--expected-version")
-    modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--readme-example", action="store_true")
-    modes.add_argument("--demo-extras", action="store_true")
-    return parser.parse_args()
-
-
-def _run() -> None:
-    args = _arguments()
-    main(core_only=not args.demo_extras)
-    if args.expected_version is not None:
-        actual = importlib.metadata.version("increment")
-        if actual != args.expected_version:
-            raise SystemExit(
-                f"installed increment version {actual!r} does not match expected "
-                f"{args.expected_version!r}"
+        arm="arm",
+        exposed="seen_at",
+        start="2025-03-03",
+        end="2025-03-07",
+        observed_through="2025-03-14",
+        measures={
+            "spend": incr.measure.total(
+                incr.measure.Events(con.table("payments"), time="paid_at"), "amount", days=7
             )
-    if args.readme_example:
-        _check_readme_mean_example()
-        print(f"wheel_smoke: OK (package={increment.__file__}; cwd={pathlib.Path.cwd()})")
-    elif args.demo_extras:
-        _check_duckdb_memtable_from_pyarrow()
-        print("wheel_smoke: OK (--demo-extras: sqlglot/DuckDB memtable regression probe passed)")
+        },
+    )
+    direct = incr.analyze(written, metrics=[incr.mean("spend")], control="old").row(metric="spend")
+    check(direct.finding == "higher", f"a rise of 15% in DuckDB was read as {direct.finding}")
+    check(loaded.effect == direct.effect, "the definitions file gives another effect")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--expected-version", help="the version that has to be installed")
+    parser.add_argument("--warehouse", action="store_true", help="increment[demo] is installed")
+    options = parser.parse_args()
+    check_installed(options.expected_version)
+    if options.warehouse:
+        check_warehouse()
     else:
-        print(f"wheel_smoke: OK (package={increment.__file__}; cwd={pathlib.Path.cwd()})")
+        extras = [name for name in EXTRAS if find_spec(name)]
+        check(not extras, f"a bare install brings {extras}")
+    check_dataframe()
+    print(f"wheel_smoke: OK, increment {incr.__version__} on Python {sys.version.split()[0]}")
 
 
 if __name__ == "__main__":
-    _run()
+    main()
