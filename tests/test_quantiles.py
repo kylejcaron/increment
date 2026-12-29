@@ -1,7 +1,9 @@
 """What a user notices of `incr.quantile`: its interval, its p-value, thin or tied data, its sizing."""
 
+import json
 import math
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -56,6 +58,37 @@ def test_the_ranks_leave_half_the_level_on_each_side(n, q, level, want):
         most, (low, high) = level / 2 * (1 + 1e-12), want
         assert stats.binom.cdf(low - 1, n, q) <= most < stats.binom.cdf(low, n, q)
         assert stats.binom.sf(high - 1, n, q) <= most < stats.binom.sf(high - 2, n, q)
+
+
+PERCENTILES = json.loads((Path(__file__).parent / "references" / "percentiles.json").read_text())
+
+
+@pytest.mark.parametrize(
+    "case", PERCENTILES["cases"], ids=[case["name"] for case in PERCENTILES["cases"]]
+)
+def test_a_percentile_and_its_lift_match_r_qbinom_and_pbinom(case):
+    """The ranks that R's qbinom and pbinom give, and the percentiles, SE and lift that R's
+    quantile and the note's formulas give, frozen by validation/references/percentiles.R."""
+    inputs, expected = case["inputs"], case["expected"]
+    q, level = inputs["quantile"], inputs["level"]
+    row = analyze(
+        table(inputs["control"], inputs["treatment"]), incr.quantile("y", q), alpha=level
+    ).rows[0]
+    low_c, high_c = quantiles.ranks(len(inputs["control"]), q, level)
+    low_t, high_t = quantiles.ranks(len(inputs["treatment"]), q, level)
+    shown = {
+        "control_low_rank": low_c,
+        "control_high_rank": high_c,
+        "treatment_low_rank": low_t,
+        "treatment_high_rank": high_t,
+        "control_percentile": row.control,
+        "treatment_percentile": row.treatment,
+        "se": row.se,
+        "lift": row.lift,
+        "lift_lower": row.lift_lower,
+        "lift_upper": row.lift_upper,
+    }
+    assert shown == pytest.approx(expected, rel=1e-9, abs=0.0)
 
 
 def test_a_row_by_hand():
