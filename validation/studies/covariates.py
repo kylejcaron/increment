@@ -8,6 +8,8 @@ from validation._report import Figure, Measured, average, share, study
 
 GUIDE = "docs/guides/covariates.md"
 LIMITS = "docs/limitations.md"
+DIFFERENCES = "docs/differences.md"
+LATER = "docs/development/later.md"
 TRUE_EFFECT = 1.0
 USERS = 8_000
 FILLS = ("mean", "indicator", "zero")
@@ -18,8 +20,8 @@ def _experiment(rng: np.random.Generator) -> pl.DataFrame:
     treated = rng.random(USERS) < 0.5
     x = rng.gamma(2, 15, USERS)
     y = 30 + 0.8 * x + TRUE_EFFECT * treated + rng.normal(0, 8, USERS)
-    high = rng.random(USERS) < np.clip(x / 60, 0, 1) * 0.6
-    gap = treated & high
+    loses = rng.random(USERS) < np.clip(x / 60, 0, 1) * 0.6
+    gap = treated & loses
     return pl.DataFrame(
         {
             "arm": np.where(treated, "treatment", "control"),
@@ -91,19 +93,32 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 
 
 @study(
-    runs=2_000,
+    runs=6_000,
     figures={
         "5 against 50": Figure(
             LIMITS,
             "covariate, 5 users against 50, interval holds 0",
             "88%",
             near="a covariate, 5 users against 50",
+            also=(DIFFERENCES,),
         ),
         "10 against 100": Figure(
             LIMITS,
             "covariate, 10 users against 100, interval holds 0",
             "92%",
             near="a covariate, 10 users against 100",
+        ),
+        "5 against 50 later": Figure(
+            LATER,
+            "covariate, 5 users against 50, interval holds 0, one more digit",
+            "87.8%",
+            near="87.8% instead of 95%",
+        ),
+        "10 against 100 later": Figure(
+            LATER,
+            "covariate, 10 users against 100, interval holds 0, one more digit",
+            "92.4%",
+            near="92.4% at 10 against 100",
         ),
     },
 )
@@ -126,4 +141,5 @@ def covariate_coverage(runs: int, rng: np.random.Generator) -> dict[str, Measure
             _, low, high = _interval(rows[0])
             covered += low <= 0 <= high
         result[name] = share(covered, runs)
+        result[f"{name} later"] = result[name]
     return result
