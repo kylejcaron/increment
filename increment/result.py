@@ -211,9 +211,9 @@ class Result(Printed):
             each |= {f"decision for {arm}": one for arm, one in arms.items()}
             said = [*(code for one in each.values() for code in one.reasons), *said]
             found += [f"{name}: {self._said(one)}" for name, one in each.items()]
-        elif "incomplete_scope" not in self.decision.reasons and any(
+        elif not {"incomplete_scope", "allocation_not_checked"} & {*self.decision.reasons} and any(
             metric.kind != "custom" for metric in self.spec.metrics
-        ):  # by= and trend= never decide, and a statistic of your own takes no role
+        ):  # not where a role gives no verdict: by=, trend=, arm sizes no test can check, custom
             found.append(f"decision: {cells.NO_ROLE}")
         if self.sample_ratio.finding != "unavailable":
             found.append(f"arm sizes: {self.sample_ratio.said}")

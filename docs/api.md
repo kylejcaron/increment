@@ -326,7 +326,6 @@ incr.analyze(hours, design=schedule, metrics=[incr.mean("orders", better="higher
 metric  arm        control   effect  effect_lower  effect_upper  p_value  finding
 orders  treatment  110.6333  2.9792  0.8099        5.1485        0.0116   better
 effects are differences, in the metric's units; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 

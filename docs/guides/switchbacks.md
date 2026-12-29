@@ -48,7 +48,6 @@ incr.analyze(events, design=schedule, metrics=[incr.mean("orders", missing="zero
 metric  arm        control  effect  effect_lower  effect_upper  p_value  finding
 orders  treatment  93.3792  0.7250  -0.9808       2.4308        0.37     inconclusive
 effects are differences, in the metric's units; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
@@ -84,7 +83,6 @@ incr.analyze(con.table("steps"), design=numbered, metrics=[incr.mean("orders", m
 metric  arm        control  effect  effect_lower  effect_upper  p_value  finding
 orders  treatment  93.3792  0.7250  -0.9808       2.4308        0.37     inconclusive
 effects are differences, in the metric's units; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 

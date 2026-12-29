@@ -41,7 +41,6 @@ metric   arm       control  treatment  effect  effect_lower  effect_upper  p_val
 revenue  opted_in  31.0931  32.8688    0.0571  0.0453        0.0689        1.32e-21  higher
 renewed  opted_in  0.2381   0.3444     0.4465  0.2771        0.6287        5.43e-08  higher
 effects are lifts, relative to control; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 note: this is not an experiment: units chose their arm, and a difference is the arm's effect only if 'tenure_days', 'plan' explain every reason for the choice that also moves the outcome
 note: opted_in: its weights are worth 689 of its 993 units: some count for many, and intervals can be too narrow
 ```
