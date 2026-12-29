@@ -2,9 +2,11 @@
 matter, and each refusal with its way out."""
 
 import copy
+import json
 import math
 import pickle
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -95,6 +97,19 @@ def test_i2_has_the_ends_that_higgins_and_thompson_print(q, k, lower, upper):
     assert (round(row.i2_lower, 2), round(row.i2_upper, 2)) == (lower, upper)
     assert row.i2 == (None if k < 5 else SAME(max(0.0, 1.0 - (k - 1) / q)))
     assert row.reason is None
+
+
+REFERENCE = json.loads((Path(__file__).parent / "references" / "segments.json").read_text("utf-8"))
+
+
+@pytest.mark.parametrize("case", REFERENCE["cases"], ids=lambda case: case["name"])
+def test_the_spread_between_segments_matches_metafor(case):
+    """Cochran's Q, the spread, Hartung-Knapp's pooled effect and Higgins-Thompson's ends of I2, as
+    metafor 4.8 computes them (tests/references/segments.json)."""
+    inputs, expected = case["inputs"], case["expected"]
+    row, _ = asked(by_segment(inputs["diffs"], inputs["errors"]))
+    for name, value in expected.items():
+        assert getattr(row, name) == SAME(value, rel=1e-9, abs=0.0), name
 
 
 def test_the_numbers_of_two_unlike_segments_by_hand():
