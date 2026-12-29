@@ -137,7 +137,7 @@ The row's interval holds the true long-term effect if all four hold. A check can
 | The outcome is a straight line in the columns | 2 on the lift and under 1 on the difference, for a line through spend alone |
 | The experiment's users are like the past users, with the columns named, measured and windowed alike | 73 on the lift and 95 on the difference, where an amount added to everyone lifts control 30% above |
 
-Those are costs at one size: experiments of 16,000 users (100,000 for the line through spend) with the effects of the [simulation](#how-well-it-does), where the usual effect is 0.275 on a control mean of 8 and a change that acts outside the columns adds 0.10 more on average, or 0 on average with a spread of 0.10. The error a failed condition makes does not shrink with more users, but the interval does, so a larger experiment holds the truth less often.
+Those are costs at one size: experiments of 16,000 users (100,000 for the line through spend) with the effects of the [simulation](#how-well-it-does), where the usual effect is 0.275 on a control mean of 8 and a change that acts outside the columns adds 0.10 more on average, or 0 on average, with a spread of 0.10 between experiments in both. The error a failed condition makes does not shrink with more users, but the interval does, so a larger experiment holds the truth less often.
 
 An amount added to everyone's outcome puts the lift off and not the difference. An outcome multiplied by a factor, as by new prices or another currency, puts the difference off and not the lift.
 
@@ -302,7 +302,7 @@ incr.analyze(this_test, arm="arm", control="control", metrics=[incr.long_term(in
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
 revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.0347   reported
 effects are lifts, relative to control; 95% intervals
-note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.8% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 5 arms that have one; the interval includes none of this
+note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.8% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 5 arms that have one; this row's interval includes none of it
 ```
 
 To check an index sooner, fit and check one for an earlier outcome, such as 60 days.
@@ -480,7 +480,7 @@ incr.analyze(
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
 revenue_180d (predicted)  treatment  86.9728  91.0302    0.0512  0.0102        0.0938        0.0139   reported
 effects are lifts, relative to control; 95% intervals
-note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; the interval includes none of this
+note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; this row's interval includes none of it
 ```
 
 ## What should decide
@@ -505,7 +505,7 @@ effects are lifts, relative to control; 95% intervals
 decision: block (allocation_not_declared; primary_inconclusive: revenue_14d)
 allocation_not_declared: the design does not say which shares were planned
 primary_inconclusive: a primary is not shown to differ, or to stay within its margin
-note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; the interval includes none of this
+note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; this row's interval includes none of it
 ```
 
 With weekly looks, keep the usual [sequential](looks.md) call as it is, and ask for the long-term row in a second call at the end.
@@ -531,7 +531,7 @@ metric                    segment  arm        control  effect  effect_lower  eff
 revenue_180d (predicted)  eu       treatment  86.3233  0.0335  -0.0267       0.0973        0.282    reported
 revenue_180d (predicted)  us       treatment  87.6234  0.0600  -0.0015       0.1253        0.0559   reported
 effects are lifts, relative to control; 95% intervals
-note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; the interval includes none of this
+note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; this row's interval includes none of it
 ```
 
 `incr.heterogeneity.test(by_country)` asks whether the effect differs between segments. Its answers leave out the error of the index's weights, which the rows' own intervals hold. With few past users, under about 5,000, they are too narrow, and a note says so.
