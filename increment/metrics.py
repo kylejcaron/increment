@@ -361,10 +361,15 @@ def long_term(
     covariate: str | None = None,
     missing: str = "refuse",
     days: int | None = None,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
     **others: Never,
 ) -> Metric:
     """What an outcome is expected to be in the long term, by a surrogate index of short-term
-    columns. `days` is the short window, for a table by user and day.
+    columns. `days` is the short window, for a table by user and day. Without a `role` the row is
+    reported and decides nothing.
     """
     if not has_kind(index) or index.kind != "index":
         route = "index=incr.surrogate.fit(...) or index=incr.surrogate.scored(...)"
@@ -384,6 +389,10 @@ def long_term(
         missing=missing,
         covariate_missing="zero" if filled else "refuse",
         days=days,
+        role=role,
+        better=better,
+        margin_lift=margin_lift,
+        margin_diff=margin_diff,
     )
 
 
@@ -484,17 +493,17 @@ def _written_index(metric: Metric, change: str, other: str | None) -> str:
     return f"incr.long_term({', '.join([own, '...', *filter(None, [change])])})"
 
 
-def scored_route(metric: Metric, *, by_day: bool, beside: str = "") -> str:
+def scored_route(metric: Metric, *, by_day: bool) -> str:
     """The way to a long-term metric's column, for a call that cannot have the metric itself.
 
-    `by_day`: the call's table is by user and day. `beside` is what the mean takes after its column.
+    `by_day`: the call's table is by user and day.
     """
     column = f"{cast(Indexed, metric.index).outcome}_index"
     table = (
         "<a table with one row per user and no gaps, each column over the user's full window alone>"
     )
     route = f"data=index.score({table}) and "
-    route += f"incr.mean({column!r}{beside}) in place of {written(metric)}"
+    route += f"incr.mean({column!r}) in place of {written(metric)}"
     return route + (" without date=" if by_day else "")
 
 
@@ -659,9 +668,9 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
         )
     elif made_by == "ratio" and option in ("cap", "floor"):
         reason = "limit the numerator column before the call"
-    elif made_by in ("custom", "long_term"):
+    elif made_by == "custom":
         if option in ("role", "better", *_MARGINS):
             reason = "it is reported and never decides"
-        elif made_by == "custom":
+        else:
             reason = "do the same inside fn"
     refuse("unsupported", field=option, value=value, allowed=allowed, route=route, reason=reason)

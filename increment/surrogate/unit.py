@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
-from typing import cast
+from typing import NoReturn, cast
 
 from increment import compare
 from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema, Test
@@ -74,6 +74,24 @@ def _check_columns(metric: Metric, spec: Spec) -> None:
         route += " of a warehouse"
         reason = f"a table by day would add {metric.before[0]!r} up over the days"
         refuse("unsupported", field="date", value=spec.date, route=route, reason=reason)
+
+
+def baseline(data: object, metric: Metric, spec: Spec) -> NoReturn:
+    """No size is planned for a long-term metric, from data or from a baseline."""
+    _unsized()
+
+
+def solve(request: object) -> NoReturn:
+    _unsized()
+
+
+def _unsized() -> NoReturn:
+    reason = (
+        "the weights' share of the error depends on which inputs a change moves, which a baseline "
+        "does not say"
+    )
+    route = "a short-term metric as the primary of the plan"
+    refuse("unsupported", field="feature", value="long_term", route=route, reason=reason)
 
 
 def needs(metric: Metric, spec: Spec, schema: Schema) -> Needs:
@@ -146,7 +164,7 @@ def estimates(
     if isinstance(found, Cell):
         return found
     known, log, diff, notes = found
-    known = replace(known, method="index", reported=True)
+    known = replace(known, method="index")
     if index is None:
         return known, log, diff, notes
     pair, at = (control, treatment), keep[0] if keep else None

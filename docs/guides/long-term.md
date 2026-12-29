@@ -87,7 +87,7 @@ effects are lifts, relative to control; 95% intervals
 note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; no past experiment has shown whether that held
 ```
 
-`control` and `treatment` are each arm's mean index, and the interval of `effect` also carries the error of the weights. The finding is always `reported`: the row concludes nothing.
+`control` and `treatment` are each arm's mean index, and the interval of `effect` also carries the error of the weights. Without `role=` the finding is `reported`: the row concludes nothing. With one it decides like any metric, and the verdict says that it rests on a prediction.
 
 `incr.long_term(index, covariate="pre_revenue")` also adjusts the comparison, which usually narrows the interval. The index itself is no covariate: it is made after exposure.
 

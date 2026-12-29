@@ -4,7 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
-- **Long-term effects from a surrogate index.** `incr.surrogate.fit` predicts an outcome such as 180-day revenue from what each user did early on, `incr.long_term(index)` reads an experiment through the prediction, and `incr.surrogate.check` checks it on past experiments. See [long-term effects](../guides/long-term.md). No existing number changes.
+- **Long-term effects from a surrogate index.** `incr.surrogate.fit` predicts an outcome such as 180-day revenue from what each user did early on, `incr.long_term(index)` reads an experiment through the prediction, and `incr.surrogate.check` checks it on past experiments. Its row is `reported` unless the metric is given a role. See [long-term effects](../guides/long-term.md). No existing number changes.
 - `incr.heterogeneity.test` reads a table of estimates whose rows are experiments, under a column `experiment`.
 
 ## 0.2.0a2

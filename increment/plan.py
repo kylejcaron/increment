@@ -155,13 +155,13 @@ def _families(
     if correction != "fdr":
         return []
     # Counts alone leave a cell out; a metric with no role is never selected beside a declared one.
-    # A long-term row concludes nothing, so it takes no rejections from the other metrics either.
+    # A long-term row without a role concludes nothing, so it takes no rejections from the others.
     declared, others, long_term = [], [], []
     for cell in members:
         if cell.reason not in NEVER_MEMBER:
             metric = metrics[cell.key.metric]
-            family = others if metric.role is None else declared
-            (family if metric.index is None else long_term).append(cell)
+            apart = others if metric.index is None else long_term
+            (apart if metric.role is None else declared).append(cell)
     return [(family, rate, "segment_fdr") for family in (declared, others, long_term)]
 
 
@@ -267,10 +267,12 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
 
     `metric` is None for a row that is about none; `lost`: it was up for selection and not selected.
     """
-    better = metric and metric.better
+    better, role = metric and metric.better, metric and metric.role
+    # A long-term metric without a role is tested, and nothing is concluded from it.
+    unused = metric is not None and metric.index is not None and role is None
     if spec.trend is not None:
         finding = "monitoring"
-    elif row.own or row.reported:
+    elif row.own or (unused and row.rejected is not None):
         finding = "reported"  # nothing is concluded from it, whatever its p-value
     elif row.rejected is None:
         finding = "unavailable"
@@ -286,7 +288,6 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
     side = None if row.scale == "own" else test.side
     # Its own interval says otherwise, so the row must say why it is inconclusive.
     reason = row.reason or ("not_selected" if lost and row.rejected else None)
-    role = metric and metric.role
     return replace(row, role=role, alternative=side, finding=finding, reason=reason)
 
 

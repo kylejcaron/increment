@@ -441,7 +441,6 @@ class Row:
     alternative: str | None = None  # the side tested
     selected: bool | None = None  # None: not in a family
     finding: str | None = None  # the row's conclusion in the API page's words
-    reported: bool = False  # nothing is concluded from the row, whatever its p-value
 
 
 @dataclass(frozen=True, slots=True, eq=False)

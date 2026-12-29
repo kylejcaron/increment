@@ -19,7 +19,6 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.metrics import scored_route
 from increment.numerics import critical
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
 from increment.result import Result, ResultRow
@@ -240,9 +239,6 @@ def _opened(result: object) -> _Declared:
         refuse("unsupported", field="by", value=spec.by, route=route, reason=reason)
     better = {metric.name: metric.better for metric in spec.metrics}
     declare = dict.fromkeys(better, "better='higher' on the metric in incr.analyze(...)")
-    given = {"by_day": spec.date is not None, "beside": ", better='higher'"}
-    # A long-term metric takes no better=: its column does, once scored.
-    declare |= {m.name: scored_route(m, **given) for m in spec.metrics if m.index is not None}
     return _Declared(result.rows, better, declare, spec.alpha, result.backend)
 
 

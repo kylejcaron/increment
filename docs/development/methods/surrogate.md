@@ -67,7 +67,7 @@ The code applies the two-part rule twice (the arms, then the result with `w`), w
 
 **An arm without spread.** Whether there is an estimate, and whether a lift is withheld for it, is what `incr.mean` would say of the scored column. The weights' error widens an interval that the arms give; it does not make one. The lift is withheld where either arm's mean index is not positive, or where it is unreliable by the whole error.
 
-**Finding.** The method is `index` and the finding `reported`, checked or not. The row has a level, a side and a p-value as a mean without a role does, and no word of "higher" or "lower". Where `by=` selects rows under a false-discovery rate, long-term rows are a family of their own: they conclude nothing, so beside the other metrics they would use up rejections that no claim shows, and change what those metrics claim.
+**Finding.** The method is `index`. A row has a level, a side, a p-value and a finding as a mean of its role does, checked or not; a primary or a guardrail adds to a verdict the sentence that it rests on a prediction. Without a role the finding of a tested row is `reported`, with no word of "higher" or "lower". Where `by=` selects rows under a false-discovery rate, long-term rows without a role are a family of their own: they conclude nothing, so beside the other metrics they would use up rejections that no claim shows, and change what those metrics claim.
 
 **Full detail** adds `furthest_input` and `furthest_input_shift`: the input `j` with the largest `|m_cj − mean_j| / sd_j` against the past users' mean and standard deviation, and that ratio. It decides nothing.
 

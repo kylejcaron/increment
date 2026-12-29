@@ -647,19 +647,79 @@ def test_a_gap_in_the_covariate_of_the_row_has_a_route_that_works():
     assert "without covariate=" in refused.value.route
 
 
-def test_a_rollout_of_the_long_term_row_says_how_to_declare_the_direction():
+def test_a_long_term_metric_given_a_direction_is_rolled_out_without_a_column():
     index = incr.surrogate.fit(_past(), **FIT)
-    table = _experiment()
-    result = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS, by="place")
+    metrics = [incr.long_term(index, better="higher")]
 
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.heterogeneity.rollout(result)
+    result = incr.analyze(_experiment(), metrics=metrics, **ARMS, by="place")
 
-    assert refused.value.field == "better"
-    assert "incr.mean('y_index', better='higher')" in refused.value.route
-    metrics = [incr.mean("y_index", better="higher")]
-    scored = incr.analyze(index.score(table), metrics=metrics, **ARMS, by="place")
-    assert incr.heterogeneity.rollout(scored).rows
+    assert incr.heterogeneity.rollout(result).rows
+
+
+def _decided(*metrics, data=None, **given):
+    """A long-term call with a plan that can reach a verdict."""
+    design = incr.Randomized(allocation={"c": 1, "t": 1})
+    table = _experiment(4000) if data is None else data
+    return incr.analyze(table, metrics=list(metrics), design=design, **ARMS, **given)
+
+
+def _unwrapped(result) -> str:
+    return " ".join(str(result).split())
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {},
+        {"role": "primary", "better": "higher"},
+        {"role": "secondary", "better": "higher"},
+        {"role": "guardrail", "better": "higher", "margin_lift": 0.02},
+        {"better": "higher"},
+    ],
+)
+def test_a_long_term_row_decides_as_its_scored_column_does_and_only_with_a_role(given):
+    index = incr.surrogate.scored("s1", outcome="y")  # weights known: the column is the row
+
+    row = _decided(incr.long_term(index, **given))
+    column = _decided(incr.mean("s1", **given))
+
+    if "role" in given:
+        assert (row.rows[0].finding, row.decision.verdict) == (
+            column.rows[0].finding,
+            column.decision.verdict,
+        )
+    else:
+        assert (row.rows[0].finding, row.decision.verdict) == ("reported", "not_evaluated")
+    said = incr.explain("verdict_on_prediction")
+    assert (said in _unwrapped(row)) == (given.get("role") in ("primary", "guardrail"))
+    assert said not in _unwrapped(column)
+
+
+@pytest.mark.parametrize("given", [{}, {"role": "primary", "better": "higher"}])
+def test_a_long_term_row_that_cannot_be_tested_is_unavailable_with_its_reason(given):
+    index = incr.surrogate.scored("s1", outcome="y")
+    design = incr.Randomized(allocation={"c": 1, "t": 1, "u": 1})
+
+    result = incr.analyze(
+        _experiment(400), metrics=[incr.long_term(index, **given)], design=design, **ARMS
+    )
+
+    row = result.row(arm="u")
+    assert (row.finding, row.reason) == ("unavailable", "no_units")
+
+
+@pytest.mark.parametrize(("other", "passes"), [("s1", True), ("x", False)])
+def test_a_long_and_a_short_primary_pass_only_together(other, passes):
+    index = incr.surrogate.scored("s1", outcome="y")
+    primary = {"role": "primary", "better": "higher"}
+    long_term = incr.long_term(index, **primary)
+
+    result = _decided(long_term, incr.mean(other, name="short", **primary))
+
+    assert (result.decision.verdict == "pass") == passes
+    after = _unwrapped(result).split(incr.explain("verdict_on_prediction"), 1)[1]
+    named = after.split("arm sizes:")[0]
+    assert long_term.name in named and "short" not in named
 
 
 def _by_day(users: int = 400) -> tuple[pl.DataFrame, pl.DataFrame]:

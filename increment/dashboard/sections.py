@@ -62,6 +62,14 @@ def answer(page: Page) -> Section:
         said.append(h("p", h("strong", text), " It passes only when every arm does."))
     else:
         said = _verdict(page, decision)
+    predicted = [
+        metric.name
+        for metric in whole.spec.metrics
+        if metric.index is not None and metric.role in ("primary", "guardrail")
+    ]
+    if predicted and any(metric.role == "primary" for metric in whole.spec.metrics):
+        sentence = incr.explain("verdict_on_prediction")
+        said.append(h("p", f"{sentence} Predicted: {listing(predicted)}."))
     lead = [row for row in whole.rows if _leads(row)]
     if order:  # a result of one part of the units has no verdict by arm
         lead.sort(key=lambda row: order.index(row.arm))
