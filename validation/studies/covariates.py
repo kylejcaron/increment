@@ -19,10 +19,6 @@ def _experiment(rng: np.random.Generator) -> pl.DataFrame:
     x = rng.gamma(2, 15, USERS)
     y = 30 + 0.8 * x + TRUE_EFFECT * treated + rng.normal(0, 8, USERS)
     high = rng.random(USERS) < np.clip(x / 60, 0, 1) * 0.6
-    # The first measurement drew two more masks here and did not use them;
-    # drawing them keeps the stream in the same order.
-    rng.random(USERS)
-    rng.random(USERS)
     gap = treated & high
     return pl.DataFrame(
         {
