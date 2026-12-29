@@ -108,6 +108,7 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "look": ("reading", "spec", "previous", "freeze", "sizes"),
     "solve": ("request",),  # a planning.Request -> planning.Plan, or the unit's own result
     "baseline": ("data", "metric", "spec"),  # -> a value with a kind, which `solve` is found by
+    "unsized": ("metric",),  # refuses the sizing of a metric that no size is planned for
     # What the covariates leave of the first arm's columns: (by outcome and unit, slopes).
     "residuals": ("metric", "sums", "rows", "values"),
     "load": ("saved",),  # what `to_dict` gave, with its kind -> the value

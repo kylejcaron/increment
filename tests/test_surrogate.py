@@ -691,8 +691,32 @@ def test_a_long_term_row_decides_as_its_scored_column_does_and_only_with_a_role(
     else:
         assert (row.rows[0].finding, row.decision.verdict) == ("reported", "not_evaluated")
     said = incr.explain("verdict_on_prediction")
-    assert (said in _unwrapped(row)) == (given.get("role") in ("primary", "guardrail"))
+    assert (said in _unwrapped(row)) == (given.get("role") == "primary")  # alone, it decides
     assert said not in _unwrapped(column)
+    if "role" in given:  # every reason of a verdict is still explained
+        flat = _experiment(4000, moved=0.0)
+        row = _decided(incr.long_term(index, **given), data=flat)
+        column = _decided(incr.mean("s1", **given), data=flat)
+        for code in column.decision.reasons:
+            explained = incr.explain(code).split(".")[0][1:]
+            assert explained in _unwrapped(column)
+            assert explained in _unwrapped(row)
+
+
+def test_a_long_term_row_with_a_role_is_selected_with_the_others_of_its_call():
+    index = incr.surrogate.scored("s1", outcome="y")
+    role = {"role": "secondary", "better": "higher"}
+    table = _experiment()
+
+    def rows(metric):
+        metrics = [incr.mean("x", **role), metric]
+        found = incr.analyze(table, metrics=metrics, **ARMS, by="place").rows
+        return [
+            (row.metric, row.segment, row.finding, row.selected, row.family_size, row.confidence)
+            for row in found
+        ]
+
+    assert rows(incr.long_term(index, name="s1", **role)) == rows(incr.mean("s1", **role))
 
 
 @pytest.mark.parametrize("given", [{}, {"role": "primary", "better": "higher"}])
@@ -708,17 +732,21 @@ def test_a_long_term_row_that_cannot_be_tested_is_unavailable_with_its_reason(gi
     assert (row.finding, row.reason) == ("unavailable", "no_units")
 
 
-@pytest.mark.parametrize(("other", "passes"), [("s1", True), ("x", False)])
-def test_a_long_and_a_short_primary_pass_only_together(other, passes):
+@pytest.mark.parametrize(
+    ("role", "other", "passes"),
+    [("primary", "s1", True), ("primary", "x", False), ("guardrail", "s1", True)],
+)
+def test_a_long_and_a_short_metric_decide_together(role, other, passes):
     index = incr.surrogate.scored("s1", outcome="y")
-    primary = {"role": "primary", "better": "higher"}
-    long_term = incr.long_term(index, **primary)
+    margin = {"margin_lift": 0.02} if role == "guardrail" else {}
+    long_term = incr.long_term(index, role=role, better="higher", **margin)
+    short = incr.mean(other, name="short", role="primary", better="higher")
 
-    result = _decided(long_term, incr.mean(other, name="short", **primary))
+    result = _decided(long_term, short)
 
     assert (result.decision.verdict == "pass") == passes
     after = _unwrapped(result).split(incr.explain("verdict_on_prediction"), 1)[1]
-    named = after.split("arm sizes:")[0]
+    named = after.split("arm sizes:")[0].split("primary_")[0]
     assert long_term.name in named and "short" not in named
 
 

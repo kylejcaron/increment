@@ -211,13 +211,14 @@ class Result(Printed):
             each |= {f"decision for {arm}": one for arm, one in arms.items()}
             said = [*(code for one in each.values() for code in one.reasons), *said]
             found += [f"{name}: {self._said(one)}" for name, one in each.items()]
-            if predicted := [
+            predicted = [
                 metric.name
                 for metric in self.spec.metrics
                 if metric.index is not None and metric.role in ("primary", "guardrail")
-            ]:
-                said = words.explain("verdict_on_prediction")
-                found.append(f"{said} Predicted: {', '.join(predicted)}.")
+            ]
+            if predicted and self.decision.verdict != "not_evaluated":
+                sentence = words.explain("verdict_on_prediction")
+                found.append(f"{sentence} Predicted: {', '.join(predicted)}.")
         if self.sample_ratio.finding != "unavailable":
             found.append(f"arm sizes: {self.sample_ratio.said}")
         if self.loaded:

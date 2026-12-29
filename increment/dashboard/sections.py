@@ -67,7 +67,7 @@ def answer(page: Page) -> Section:
         for metric in whole.spec.metrics
         if metric.index is not None and metric.role in ("primary", "guardrail")
     ]
-    if predicted and any(metric.role == "primary" for metric in whole.spec.metrics):
+    if predicted and decision.verdict != "not_evaluated":
         sentence = incr.explain("verdict_on_prediction")
         said.append(h("p", f"{sentence} Predicted: {listing(predicted)}."))
     lead = [row for row in whole.rows if _leads(row)]

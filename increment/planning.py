@@ -511,6 +511,9 @@ def _asked(
         route = "spec=incr.Spec(...) or without spec="
         refuse("invalid_option", field="spec", value=spec, route=route)
     metric = None if spec is None and name is None else _metric(spec, name)
+    # Before the pilot is compared: a metric that no size is planned for has no baseline to name.
+    if metric is not None and (unsized := _units.find(metric.kind, "unsized")):
+        unsized(metric)
     pilot = getattr(baseline, "pilot", None)
     if metric is not None and pilot is not None:
         designed = pilot.clusters is not None or getattr(baseline, "uptake", 1.0) != 1.0

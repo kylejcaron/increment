@@ -77,20 +77,18 @@ def _check_columns(metric: Metric, spec: Spec) -> None:
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> NoReturn:
+    unsized(metric)
+
+
+def unsized(metric: Metric) -> NoReturn:
     """No size is planned for a long-term metric, from data or from a baseline."""
-    _unsized()
-
-
-def solve(request: object) -> NoReturn:
-    _unsized()
-
-
-def _unsized() -> NoReturn:
     reason = (
         "the weights' share of the error depends on which inputs a change moves, which a baseline "
         "does not say"
     )
-    route = "a short-term metric as the primary of the plan"
+    short = f"incr.mean({metric.measured[0]!r})"
+    route = f"incr.Baseline.from_data(<the same past users>, {short}) and {short} as the primary "
+    route += "of the plan"
     refuse("unsupported", field="feature", value="long_term", route=route, reason=reason)
 
 

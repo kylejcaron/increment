@@ -231,7 +231,7 @@ def test_a_level_is_the_chance_of_a_false_alarm(cell, made_of, ends):
                 assert effect.confidence == (1.0 - test.tail if single else both)
 
 
-@pytest.mark.parametrize("word", ["observational", "custom", "long_term"])
+@pytest.mark.parametrize("word", ["observational", "custom"])
 def test_what_no_unit_does_yet_is_refused_as_the_user_wrote_it(word):
     with pytest.raises(incr.Unsupported) as raised:
         _units.require(word, "solve")

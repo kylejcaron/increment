@@ -1363,6 +1363,7 @@ def test_uptake_is_what_the_encouragement_adds():
 # Refusals
 
 RATE = Baseline.conversion(0.8)
+LATER = incr.long_term(incr.surrogate.scored("y", outcome="later"))
 TABLE = pl.DataFrame(
     {
         "y": [1.0, 2.0, 4.0] * 4,
@@ -1458,6 +1459,13 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
             OutOfRange,
             "cluster",
             "typed",
+        ),
+        (lambda: Baseline.from_data(TABLE, LATER), Unsupported, "feature", "incr.mean('y')"),
+        (
+            lambda: size(Baseline.from_data(TABLE, incr.mean("y")), incr.Spec(metrics=[LATER])),
+            Unsupported,
+            "feature",
+            "incr.mean('y')",
         ),
     ],
 )
