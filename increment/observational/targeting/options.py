@@ -56,12 +56,16 @@ def declared(
     """The spec with the one metric asked about, refused for what needs no data to see; `ranks`
     when the units are to be ranked.
     """
-    # the metric and the date first: a long-term metric is refused with its scored route before
-    # a design the surrogate unit would refuse
-    first = {name: given[name] for name in ("metrics", "date") if name in given}
-    spec = (spec or Spec()).adding(**first)
+    listed = given.get("metrics")
+    own = []
+    if isinstance(listed, Sequence) and not isinstance(listed, str):
+        own = [one for one in listed if isinstance(one, Metric) and one.index is not None]
+    if own and (metric is None or metric in {one.name for one in own}):
+        # a long-term metric is refused with its scored route before a design it cannot take
+        date = given["date"] if "date" in given else (spec.date if spec else None)
+        _metric(Spec().adding(metrics=own, date=date), metric)
+    spec = (spec or Spec()).adding(**given)
     found = _metric(spec, metric)
-    spec = spec.adding(**{name: value for name, value in given.items() if name not in first})
     _check_spec(spec, found, recipe, ranks=ranks)
     return spec.replace(metrics=[found])
 

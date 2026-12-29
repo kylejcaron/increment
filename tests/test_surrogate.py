@@ -916,6 +916,41 @@ def test_a_validation_for_observational_arms_uses_the_scored_column_of_the_long_
     assert len(checked.groups) == 5
 
 
+@pytest.mark.parametrize(
+    "entry, extra",
+    [(incr.targeting.validate, {}), (incr.targeting.rule, {"fraction": 0.5})],
+    ids=["validate", "rule"],
+)
+@pytest.mark.parametrize(
+    "design",
+    [incr.Randomized(cluster="store"), incr.Observational(adjust=["x"])],
+    ids=["clusters", "observational"],
+)
+def test_a_design_the_spec_holds_still_gives_the_scored_route_for_a_long_term_metric(
+    entry, extra, design
+):
+    index = incr.surrogate.fit(_past(), **FIT)
+    row = pl.int_range(pl.len())
+    table = _experiment(400).with_columns(store=(row // 4) * 2 + row % 2, user=row)
+    spec = incr.Spec(design=design, unit="user")
+
+    with pytest.raises(incr.IncrementError) as refused:
+        entry(table, spec, metrics=[incr.long_term(index)], vary_by=["place"], **ARMS, **extra)
+
+    assert "incr.mean('y_index')" in refused.value.route
+
+
+def test_a_call_without_a_metric_is_refused_on_its_date_as_before():
+    row = pl.int_range(pl.len())
+    table = _experiment(400).with_columns(store=(row // 4) * 2 + row % 2)
+    call = ARMS | {"design": incr.Randomized(cluster="store"), "date": "day"}
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.targeting.fit(table, vary_by=["place"], **call)
+
+    assert refused.value.field == "date"
+
+
 def test_a_short_term_input_is_no_covariate():
     index = incr.surrogate.fit(_past(), **FIT)
 
