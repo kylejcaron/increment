@@ -16,11 +16,10 @@ from increment import compare
 from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema, Test
 from increment.errors import refuse
 from increment.metrics import Metric, scored_route, written
-from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
+from increment.moments import Moments, exact_sum, weighted
 from increment.numerics import welch_df
 from increment.spec import Spec
-from increment.surrogate.index import Index
-from increment.surrogate.record import IndexCheck
+from increment.surrogate.index import Index, adjusted_means
 
 
 def check(spec: Spec) -> None:
@@ -93,14 +92,13 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     covariate = next(iter(metric.covariates), None)
     # The inputs are the first columns of the sums, each once.
     weights = tuple(enumerate(index.weights))
-    given = {"covariate": covariate, "units": index.units}
-    given |= {"covariance": index.covariance, "means": index.means}
     found = []
     for key, control, treatment in reading.pairs(metric.name):
-        build = partial(_cell, key, control, treatment, weights, index.constant, **given)
+        pair = key, control, treatment, weights, index.constant
+        build = partial(_cell, *pair, covariate=covariate, index=index)
         found.append(_named(compare.apart(key, build), index, control))
     if found:
-        found[0] = replace(found[0], notes=(*_notes(metric.name, index), *found[0].notes))
+        found[0] = replace(found[0], notes=(*index.notes(metric.name), *found[0].notes))
     return found
 
 
@@ -114,14 +112,7 @@ def _cell(key: Key, *pair: object, **given: object) -> Cell:
 
 def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
     """The cell whose row names the input whose mean in control lies furthest from its history."""
-    name = shift = None
-    if index.means and control is not None and control.n:
-        past = zip(index.columns, index.means, index.spreads, strict=True)
-        shifts = (
-            (abs(mean(control, j) - centre) / spread, column)
-            for j, (column, centre, spread) in enumerate(past)
-        )
-        shift, name = max(shifts, key=lambda one: one[0])
+    name, shift = index.furthest(control)
     added = {"furthest_input": name, "furthest_input_shift": shift}
 
     def cut(test: Test) -> Row:
@@ -129,39 +120,6 @@ def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
         return replace(row, extra={**row.extra, **added})
 
     return replace(cell, cut=cut)
-
-
-def _notes(metric: str, index: Index) -> list[Note]:
-    """What a row of this index rests on."""
-    conditions = (
-        f"the interval holds only if the change reaches {index.outcome!r} through these columns "
-        "alone, the weights are what moving a column does, the outcome is a straight line in them "
-        "and these users are like the history's"
-    )
-    if index.check is None:
-        message = f"{conditions}; no past experiment has shown whether that held"
-        notes = [Note("not_checked", message, metric)]
-    else:
-        notes = [_checked(metric, conditions, index.check)]
-    if index.units is None:
-        message = "the error of the model that scored the column is not in the interval"
-        notes.append(Note("own_model_error_not_counted", message, metric))
-    return notes
-
-
-def _checked(metric: str, conditions: str, check: IndexCheck) -> Note:
-    """The note of an index that past experiments have checked, with what they showed."""
-    pooled = check.pooled("lift")
-    message = f"{conditions}; {check.said()}"
-    if check.outliers():
-        message += "; this row's interval includes none of it"
-    details = {
-        "experiments": pooled.experiments,
-        "gap": None if pooled.mean is None else math.expm1(pooled.mean),
-        "spread": pooled.spread,
-        "beyond": check.pooled(check._shown_scale()).beyond,  # as `outliers` counts
-    }
-    return Note("checked", message, metric, details=details)
 
 
 def estimates(
@@ -172,15 +130,12 @@ def estimates(
     constant: float = 0.0,
     *,
     covariate: str | None = None,
-    covariance: Sequence[Sequence[float]] | None = None,
-    means: Sequence[float] = (),
-    units: int | None = None,
+    index: Index | None = None,
 ) -> Cell | tuple[Row, compare.Estimate | None, compare.Estimate, tuple[Note, ...]]:
     """The row of `constant + sum(weight * column)` of the moments' columns, not yet tested.
 
-    `weights` pairs a column's place with its weight. `covariance` is that of the index at the past
-    users' `means` and of the weights, fitted on `units` of them; without it the weights are taken
-    as known.
+    `weights` pairs a column's place with its weight. With `index`, whose weights these are, their
+    error is added; without it they are taken as known.
     """
     if control is None or treatment is None or not control.n or not treatment.n:
         return compare.unavailable(key, compare.fault(key, "mean", control, treatment))
@@ -192,14 +147,19 @@ def estimates(
         return found
     known, log, diff, notes = found
     known = replace(known, method="index", reported=True)
-    if covariance is None or units is None:
+    if index is None:
         return known, log, diff, notes
-    arms = control, treatment
-    errors = _weights_error(arms, weights, constant, *(keep or (None,)), covariance, means)
+    pair, at = (control, treatment), keep[0] if keep else None
+    places = [place for place, _ in weights]
+    variance = index.weights_variance(pair, at, places=places)
+    if variance is None:
+        return known, log, diff, notes
+    log_error = 0.0 if log is None else _log_error(pair, at, weights, constant, variance)
+    errors = log_error, math.sqrt(variance[0])
     if any(errors):
         # The errors of these users alone, which segments of one index are compared by.
         users = {"_users_diff_se": diff.se, "_users_log_lift_se": log and log.se}
-        known, df = replace(known, extra=users), units - len(weights) - 1
+        known, df = replace(known, extra=users), cast(int, index.units) - len(weights) - 1
         log, diff = log and _with_error(log, errors[0], df), _with_error(diff, errors[1], df)
         if log and log.se >= compare.UNRELIABLE:
             known, log = replace(known, reason="unreliable_lift"), None
@@ -214,43 +174,24 @@ def _with_error(estimate: compare.Estimate, se: float, df: int) -> compare.Estim
     return compare.Estimate(estimate.point, math.hypot(estimate.se, se), joint)
 
 
-def _weights_error(
+def _log_error(
     arms: tuple[Moments, Moments],
+    at: int | None,
     weights: Sequence[tuple[int, float]],
     constant: float,
-    x: int | None,
-    covariance: Sequence[Sequence[float]],
-    past: Sequence[float],
-) -> tuple[float, float]:
-    """The error that the weights' own error gives the log ratio and the difference.
-
-    Both rest on each arm's input means, adjusted by the covariate at `x` as an outcome's are.
+    variance: tuple[float, float, float],
+) -> float:
+    """The error that `Index.weights_variance` gives the log ratio, at the estimated lift; 0
+    where there is no lift.
     """
-    means = [[exact_mean(arm, j) for j, _ in weights] for arm in arms]
-    if x is not None:
-        slopes = [cast(float, compare.slope(arms, x, j)) for j, _ in weights]
-        at = [exact_mean(arm, x) for arm in arms]
-        centre = (arms[0].n * at[0] + arms[1].n * at[1]) / (arms[0].n + arms[1].n)
-        means = [
-            [m - Fraction(by) * (own - centre) for m, by in zip(row, slopes, strict=True)]
-            for row, own in zip(means, at, strict=True)
-        ]
-    d = [compare.as_float(t - c) for c, t in zip(*means, strict=True)]
-    size = [
+    means = adjusted_means(arms, at, [place for place, _ in weights])
+    control, treatment = (
         Fraction(constant) + sum(Fraction(w) * m for (_, w), m in zip(weights, row, strict=True))
         for row in means
-    ]
-    log = 0.0
-    if min(size) > 0:  # else there is no lift
-        # About the past users' means, so that a column far from 0 keeps its error.
-        about = [[m - Fraction(at) for m, at in zip(row, past, strict=True)] for row in means]
-        c, t = ([1 / top, *(m / top for m in row)] for row, top in zip(about, size, strict=True))
-        g = [compare.as_float(one - other) for one, other in zip(t, c, strict=True)]
-        log = _quadratic(g, covariance)
-    return log, _quadratic(d, [row[1:] for row in covariance[1:]])
-
-
-def _quadratic(a: Sequence[float], v: Sequence[Sequence[float]]) -> float:
-    """The root of a' v a; 0 where rounding leaves less."""
-    total = exact_sum([a[i] * v[i][j] * a[j] for i in range(len(a)) for j in range(len(a))])
-    return math.sqrt(max(total, 0.0))
+    )
+    if min(control, treatment) <= 0:
+        return 0.0
+    gap, cross, base = variance
+    lift = compare.as_float(treatment / control - 1)
+    total = exact_sum([gap, 2.0 * cross * lift, base * lift * lift])
+    return math.sqrt(max(total, 0.0)) / compare.as_float(treatment)

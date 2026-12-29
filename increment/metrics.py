@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, fields, replace
 from inspect import signature
-from typing import Never, NoReturn, Protocol, cast
+from typing import TYPE_CHECKING, Never, NoReturn, Protocol, cast
 
 from increment.errors import (
     check_choice,
@@ -14,6 +14,12 @@ from increment.errors import (
     refuse,
     renamed,
 )
+
+if TYPE_CHECKING:  # only named here, so that `import increment` needs no NumPy
+    import numpy as np
+
+    from increment.cells import Note
+    from increment.moments import Moments
 
 ROLES = ("primary", "guardrail", "secondary")
 BETTER = ("higher", "lower")
@@ -43,6 +49,24 @@ class Indexed(Kinded, Protocol):
 
     @property
     def covariate(self) -> tuple[str, ...]: ...
+
+    def values(self, columns: "Mapping[str, np.ndarray]") -> "np.ndarray": ...
+
+    def weighted_pair(
+        self, pair: "tuple[Moments, Moments]", metric: "Metric"
+    ) -> "tuple[Moments, Moments]": ...
+
+    def weights_variance(
+        self,
+        pair: "tuple[Moments, Moments]",
+        at: int | None,
+        *,
+        places: Sequence[int] | None = None,
+    ) -> tuple[float, float, float] | None: ...
+
+    def furthest(self, control: "Moments | None") -> tuple[str | None, float | None]: ...
+
+    def notes(self, metric: str) -> "list[Note]": ...
 
 
 @renamed

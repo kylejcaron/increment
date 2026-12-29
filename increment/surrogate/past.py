@@ -237,16 +237,7 @@ def _arm(
         blank = [None] * 10
         return ArmGap(name, key.arm, *n, *blank, "inconclusive", "inconclusive", found)
     # What the long-term row of this arm would have been tested by, the weights' error included.
-    row = unit.estimates(
-        key,
-        control,
-        treatment,
-        _fitted(index),
-        index.constant,
-        covariance=index.covariance,
-        means=index.means,
-        units=index.units,
-    )
+    row = unit.estimates(key, control, treatment, _fitted(index), index.constant, index=index)
     _, log, diff, _ = found.outcome
     _, index_log, index_diff, _ = found.index
     test = replace(test, scale="lift" if log and row[1] else "diff")

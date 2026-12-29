@@ -3,19 +3,24 @@
 Formulas: docs/development/methods/surrogate.md.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from os import PathLike
-from typing import Any, ClassVar, NamedTuple, NoReturn
+from typing import Any, ClassVar, NamedTuple, NoReturn, cast
 
 import narwhals as nw
 import numpy as np
 from narwhals.dependencies import is_ibis_table
 
+from increment import compare
+from increment.cells import Note
 from increment.columns import open_table, read_numbers
 from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
-from increment.metrics import conflict
+from increment.metrics import Metric, conflict
+from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck
@@ -81,6 +86,94 @@ class Index(Printed):
             conflict("check", check.outcome, route, "the check is of another index")
         return replace(self, check=check)
 
+    def values(self, columns: Mapping[str, np.ndarray]) -> np.ndarray:
+        """Each unit's `constant + weights @ columns`, from the columns by name."""
+        parts = zip(self.columns, self.weights, strict=True)
+        return sum((weight * columns[name] for name, weight in parts), self.constant)
+
+    def weighted_pair(
+        self, pair: tuple[Moments, Moments], metric: Metric
+    ) -> tuple[Moments, Moments]:
+        """Each arm's sums of the index under the metric's name, then of the metric's covariate.
+
+        The index's columns are the first of the sums.
+        """
+        covariate = next(iter(metric.covariates), None)
+        keep = () if covariate is None else (pair[0].names.index(covariate),)
+        weights = tuple(enumerate(self.weights))
+        control, treatment = (
+            weighted(arm, metric.name, weights, self.constant, keep) for arm in pair
+        )
+        return control, treatment
+
+    def weights_variance(
+        self,
+        pair: tuple[Moments, Moments],
+        at: int | None,
+        *,
+        places: Sequence[int] | None = None,
+    ) -> tuple[float, float, float] | None:
+        """What the weights' error adds to the variance of `treatment - (1 + lift) * control`,
+        as `gap + 2 * cross * lift + base * lift**2`; None for an index with no error of its own.
+
+        The arms' input means are adjusted by the covariate at place `at`, if any. `places` says
+        where the inputs are in the sums: first, unless given.
+        """
+        if self.units is None or not self.covariance:
+            return None
+        places = range(len(self.weights)) if places is None else places
+        control, treatment = adjusted_means(pair, at, places)
+        # The index's level does not move a difference: 0 for the constant.
+        d = [0.0, *(compare.as_float(t - c) for c, t in zip(control, treatment, strict=True))]
+        # About the past users' means, so that a column far from 0 keeps its error.
+        past = zip(control, self.means, strict=True)
+        a = [1.0, *(compare.as_float(m - Fraction(centre)) for m, centre in past)]
+        v = self.covariance
+        gap, cross, base = _form(d, v, d), _form(d, v, a), _form(a, v, a)
+        return max(gap, 0.0), -cross, max(base, 0.0)
+
+    def furthest(self, control: Moments | None) -> tuple[str | None, float | None]:
+        """The column whose mean in control lies furthest from the past users', and how far in
+        their standard deviations; Nones where that cannot be told.
+        """
+        if not (self.means and control is not None and control.n):
+            return None, None
+        past = zip(self.columns, self.means, self.spreads, strict=True)
+        shifts = (
+            (abs(mean(control, j) - centre) / spread, column)
+            for j, (column, centre, spread) in enumerate(past)
+        )
+        shift, name = max(shifts, key=lambda one: one[0])
+        return name, shift
+
+    def notes(self, metric: str) -> list[Note]:
+        """What a row of this index rests on."""
+        conditions = (
+            f"the interval holds only if the change reaches {self.outcome!r} through these columns "
+            "alone, the weights are what moving a column does, the outcome is a straight line in "
+            "them and these users are like the history's"
+        )
+        if self.check is None:
+            message = f"{conditions}; no past experiment has shown whether that held"
+            notes = [Note("not_checked", message, metric)]
+        else:
+            pooled = self.check.pooled("lift")
+            message = f"{conditions}; {self.check.said()}"
+            if self.check.outliers():
+                message += "; this row's interval includes none of it"
+            details = {
+                "experiments": pooled.experiments,
+                "gap": None if pooled.mean is None else math.expm1(pooled.mean),
+                "spread": pooled.spread,
+                # as `outliers` counts
+                "beyond": self.check.pooled(self.check._shown_scale()).beyond,
+            }
+            notes = [Note("checked", message, metric, details=details)]
+        if self.units is None:
+            message = "the error of the model that scored the column is not in the interval"
+            notes.append(Note("own_model_error_not_counted", message, metric))
+        return notes
+
     def to_dict(self) -> dict[str, object]:
         """The index as plain data."""
         return as_plain(self)
@@ -115,9 +208,9 @@ class Index(Printed):
                     value = value.cast(nw.Int32)
                 total = total + value.cast(nw.Float64) * weight
             return frame.with_columns(total.fill_nan(None).alias(name)).to_native()
-        total = np.full(len(frame), self.constant, dtype=float)
-        for column, weight in zip(self.columns, self.weights, strict=True):
-            total += weight * _numbers(frame, column, "table", "table")
+        total = self.values(
+            {column: _numbers(frame, column, "table", "table") for column in self.columns}
+        )
         added = nw.new_series(name, total, nw.Float64, backend=frame.implementation)
         return frame.with_columns(added.fill_nan(None)).to_native()
 
@@ -161,6 +254,29 @@ class Index(Printed):
             lines.append("past users in tenths by each column: mean outcome beside mean index")
             lines.append(as_text(self.tenths, Tenth._fields))
         return lines
+
+
+def adjusted_means(
+    pair: tuple[Moments, Moments], at: int | None, places: Sequence[int]
+) -> list[list[Fraction]]:
+    """Each arm's means of the columns at `places`, adjusted by the covariate at place `at`, if
+    any, as an outcome's are.
+    """
+    means = [[exact_mean(arm, j) for j in places] for arm in pair]
+    if at is None:
+        return means
+    slopes = [cast(float, compare.slope(pair, at, j)) for j in places]
+    own = [exact_mean(arm, at) for arm in pair]
+    centre = (pair[0].n * own[0] + pair[1].n * own[1]) / (pair[0].n + pair[1].n)
+    return [
+        [m - Fraction(by) * (x - centre) for m, by in zip(row, slopes, strict=True)]
+        for row, x in zip(means, own, strict=True)
+    ]
+
+
+def _form(a: Sequence[float], v: Sequence[Sequence[float]], b: Sequence[float]) -> float:
+    """a' v b, rounded once from the products."""
+    return exact_sum([a[i] * v[i][j] * b[j] for i in range(len(a)) for j in range(len(b))])
 
 
 def fit(
