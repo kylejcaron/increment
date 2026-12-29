@@ -777,3 +777,242 @@ def test_the_print_of_the_metric_names_the_outcome_and_no_weight():
 
     assert "'y'" in shown
     assert not any(str(weight) in shown for weight in (index.constant, *index.weights))
+
+
+def test_the_gap_and_the_level_are_their_formulas():
+    index = incr.surrogate.fit(_past(), **FIT)
+    table = _experiment(400)
+    check = incr.surrogate.check(index, {"a": table}, **ARMS)
+    [arm], [gap] = check.arms, check.experiments
+
+    z = table.select(index.columns).to_numpy()
+    y = table["y"].to_numpy()
+    treated = (table["arm"] == "t").to_numpy()
+    fitted = index.constant + z @ np.asarray(index.weights)
+    residual = y - fitted
+    yc, yt, ic, it = y[~treated], y[treated], fitted[~treated], fitted[treated]
+
+    def var_of_mean(v):
+        return np.var(v, ddof=1) / len(v)
+
+    def ratio_u(outcome, predicted):
+        return outcome / outcome.mean() - predicted / predicted.mean()
+
+    uc, ut = ratio_u(yc, ic), ratio_u(yt, it)
+    assert arm.outcome_diff == pytest.approx(yt.mean() - yc.mean(), rel=1e-9)
+    assert arm.outcome_diff_se == pytest.approx(
+        math.sqrt(var_of_mean(yc) + var_of_mean(yt)), rel=1e-9
+    )
+    assert arm.index_diff == pytest.approx(it.mean() - ic.mean(), rel=1e-9)
+    gap_se = math.sqrt(var_of_mean(residual[~treated]) + var_of_mean(residual[treated]))
+    assert arm.gap_diff_se == pytest.approx(gap_se, rel=1e-9)
+    assert arm.outcome_log == pytest.approx(math.log(yt.mean() / yc.mean()), rel=1e-9)
+    assert arm.gap_log_se == pytest.approx(math.sqrt(var_of_mean(uc) + var_of_mean(ut)), rel=1e-9)
+    assert gap.diff == pytest.approx((yt.mean() - yc.mean()) - (it.mean() - ic.mean()), rel=1e-9)
+    assert gap.diff_se == pytest.approx(gap_se, rel=1e-9)
+    log_gap = math.log(yt.mean() / it.mean()) - math.log(yc.mean() / ic.mean())
+    assert gap.log == pytest.approx(log_gap, rel=1e-9)
+    level = yc.mean() / ic.mean() - 1
+    assert gap.level == pytest.approx(level, rel=1e-9)
+    assert gap.level_se == pytest.approx((1 + level) * math.sqrt(var_of_mean(uc)), rel=1e-9)
+
+
+def test_an_experiments_gap_adds_up_its_treatment_arms():
+    index = incr.surrogate.fit(_past(), **FIT)
+    table = _experiment(600)
+    two = table.with_columns(
+        arm=pl.when((pl.col("arm") == "t") & (pl.int_range(pl.len()) % 4 == 1))
+        .then(pl.lit("t1"))
+        .when(pl.col("arm") == "t")
+        .then(pl.lit("t2"))
+        .otherwise(pl.col("arm"))
+    )
+    merged = two.with_columns(
+        arm=pl.when(pl.col("arm").is_in(["t1", "t2"])).then(pl.lit("t")).otherwise(pl.col("arm"))
+    )
+
+    split = incr.surrogate.check(index, {"a": two}, **ARMS)
+    whole = incr.surrogate.check(index, {"a": merged}, **ARMS)
+
+    assert len(split.arms) == 2 and len(split.experiments) == 1
+    assert split.experiments[0].arms == 2
+    assert split.experiments[0].diff == pytest.approx(whole.experiments[0].diff, rel=1e-9)
+    assert split.experiments[0].diff_se == pytest.approx(whole.experiments[0].diff_se, rel=1e-9)
+    assert split.experiments[0].log == pytest.approx(whole.experiments[0].log, rel=1e-9)
+    assert split.experiments[0].n_treatment == whole.experiments[0].n_treatment
+
+
+def _arm_gap(outcome: str, index: str):
+    from increment.surrogate.past import ArmGap
+
+    return ArmGap("e", "t", 1, 1, *([None] * 10), outcome, index)
+
+
+def test_the_calls_are_counted_beside_what_chance_would_give():
+    from increment.surrogate.past import IndexCheck
+
+    calls = [
+        ("higher", "higher"),
+        ("higher", "higher"),
+        ("higher", "lower"),
+        ("lower", "lower"),
+        ("inconclusive", "higher"),
+        ("inconclusive", "inconclusive"),
+    ]
+    arms = tuple(_arm_gap(outcome, index) for outcome, index in calls)
+    check = IndexCheck(("s1", "s2"), 0.0, (1.0, 2.0), 0.05, "higher", arms, ())
+
+    shown = repr(check)
+
+    # agreement 4 of 6; chance is the sum of each call's share of outcome times its share of index,
+    # here (3*3 + 1*2 + 2*1) / 36
+    assert "agree on 67%" in shown and "by chance 36%" in shown
+    # precision 2 of the 3 arms the index calls higher; recall 2 of the 3 the outcome calls higher
+    assert "precision 67%, recall 67%" in shown
+
+
+def test_checks_of_one_index_add_up_and_refuse_a_mismatch():
+    index = incr.surrogate.fit(_past(), **FIT)
+    other = incr.surrogate.fit(_past(), outcome="y", short_term=["s1"], covariate=["x"])
+    one = incr.surrogate.check(index, {"a": _experiment(400)}, **ARMS)
+    two = incr.surrogate.check(index, {"b": _experiment(400, seed=3)}, **ARMS)
+    both = incr.surrogate.check(
+        index, {"a": _experiment(400), "b": _experiment(400, seed=3)}, **ARMS
+    )
+
+    assert one + two == both
+    with pytest.raises(incr.IncrementError) as refused:
+        one + one
+    assert refused.value.code == "conflicting_option"
+    with pytest.raises(incr.IncrementError) as refused:
+        one + incr.surrogate.check(other, {"c": _experiment(400)}, **ARMS)
+    assert refused.value.code == "conflicting_option"
+    with pytest.raises(incr.IncrementError) as refused:
+        other.with_check(one)
+    assert refused.value.code == "conflicting_option"
+
+
+@pytest.mark.parametrize(
+    "given, code",
+    [
+        ({"by": "place"}, "unsupported"),
+        ({"date": "day"}, "unsupported"),
+        ({"metrics": []}, "conflicting_option"),
+    ],
+)
+def test_a_check_refuses_what_it_does_not_read(given, code):
+    index = incr.surrogate.fit(_past(), **FIT)
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"a": _experiment(400)}, **ARMS, **given)
+
+    assert refused.value.code == code
+
+
+def test_a_fault_in_one_experiment_names_it():
+    index = incr.surrogate.fit(_past(), **FIT)
+    good, bad = _experiment(400), _experiment(400).drop("y")
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"good": good, "bad": bad}, **ARMS)
+
+    assert "bad" in str(refused.value)
+
+
+def test_a_past_experiment_that_is_a_summary_is_refused():
+    index = incr.surrogate.fit(_past(), **FIT)
+    summary = incr.summarize(_experiment(400), metrics=[incr.long_term(index)], **ARMS)
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"a": summary}, **ARMS)
+
+    assert refused.value.code == "unsupported"
+
+
+def test_the_pooled_gap_of_identical_experiments_is_their_gap():
+    index = incr.surrogate.fit(_past(), **FIT)
+    table = _experiment(2000)
+    named = {f"e{k}": table for k in range(4)}
+
+    check = incr.surrogate.check(index, named, **ARMS)
+    pooled = check.pooled("diff")
+    [one, *_] = check.experiments
+
+    assert pooled.experiments == 4
+    assert pooled.mean == pytest.approx(one.diff, rel=1e-6)
+    assert pooled.spread == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_check_of_one_experiment_pools_nothing():
+    index = incr.surrogate.fit(_past(), **FIT)
+
+    check = incr.surrogate.check(index, {"a": _experiment(2000)}, **ARMS)
+
+    assert check.pooled("lift").mean is None
+
+
+def _world(index, kind: str, k: int, n: int = 3000):
+    """An experiment whose outcome moves with the index, plus a direct effect unless valid."""
+    table = _experiment(n, seed=10 + k, moved=0.3)
+    treated = (table["arm"] == "t").to_numpy()
+    weight = index.weights[index.columns.index("s1")]
+    direct = {"valid": 0.0, "confounded": 0.3}.get(kind, (-1.0) ** k * 0.5)
+    shift = (weight * 0.3 + direct) * treated
+    return table.with_columns(y=pl.col("y") + pl.Series(shift))
+
+
+@pytest.mark.slow
+def test_a_check_tells_a_valid_index_from_two_that_are_not():
+    index = incr.surrogate.fit(_past(20000), **FIT)
+
+    def pooled(kind):
+        named = {f"e{k}": _world(index, kind, k) for k in range(12)}
+        return incr.surrogate.check(index, named, **ARMS).pooled("lift")
+
+    valid = pooled("valid")
+    confounded = pooled("confounded")
+    varied = pooled("varied")
+
+    assert valid.lower < 0 < valid.upper and valid.q_p_value > 0.05
+    assert confounded.lower > 0
+    assert varied.q_p_value < 0.05
+
+
+def test_a_checked_index_says_so_on_its_row():
+    index = incr.surrogate.fit(_past(), **FIT)
+    check = incr.surrogate.check(
+        index, {f"e{k}": _experiment(2000, seed=k) for k in range(12)}, **ARMS
+    )
+    table = _experiment().with_columns(
+        arm=pl.when(pl.int_range(pl.len()) % 3 == 2).then(pl.lit("u")).otherwise("arm")
+    )
+
+    result = incr.analyze(table, metrics=[incr.long_term(index.with_check(check))], **ARMS)
+
+    codes = [note.code for note in result.notes]
+    assert codes.count("checked") == 1
+    assert "not_checked" not in codes
+
+
+def test_a_checked_index_round_trips(tmp_path):
+    index = incr.surrogate.fit(_past(), **FIT)
+    check = incr.surrogate.check(index, {"a": _experiment(600)}, **ARMS)
+    checked = index.with_check(check)
+    path = tmp_path / "checked.index"
+
+    checked.save(path)
+
+    assert incr.load(path) == checked
+
+
+@pytest.mark.integration
+def test_a_past_experiment_is_read_wherever_it_lies():
+    index = incr.surrogate.fit(_past(), **FIT)
+    frame = _experiment(600)
+
+    from_frame = incr.surrogate.check(index, {"a": frame}, **ARMS).experiments[0]
+    from_table = incr.surrogate.check(index, {"a": _duckdb(frame)}, **ARMS).experiments[0]
+
+    assert from_table.diff == pytest.approx(from_frame.diff, rel=1e-9)
+    assert from_table.diff_se == pytest.approx(from_frame.diff_se, rel=1e-9)
+    assert from_table.log == pytest.approx(from_frame.log, rel=1e-9)
