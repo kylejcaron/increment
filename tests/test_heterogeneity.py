@@ -846,6 +846,18 @@ def normal_power(lift, variance, level=0.05):
     return stats.norm.sf(beyond - away) + stats.norm.sf(beyond + away)
 
 
+def test_a_pair_of_typed_baselines_is_sized_beside_a_long_term_metric():
+    """It takes a lift alone, which the metric of the plan does not change."""
+    pair = HET.Pair(MEAN, shares=HALVES)
+    long_term = incr.long_term(incr.surrogate.scored("spend", outcome="later"))
+    spec = incr.Spec(metrics=[long_term])
+    arms = {"n_control": 2000, "n_treatment": 2000}
+    for ask, given in ((incr.sample_size, {"lift": 0.05}), (incr.power, {"lift": 0.05, **arms})):
+        plan, plain = ask(pair, spec, **given), ask(pair, **given)
+        assert (plan.n_total, plan.power) == (plain.n_total, plain.power)
+    assert incr.mde(pair, spec, **arms).lift == incr.mde(pair, **arms).lift
+
+
 def test_a_pair_of_segments_is_sized_on_whole_cells():
     pair = HET.Pair({"us": MEAN, "eu": incr.Baseline.mean(10.0, 10.0)}, shares=HALVES)
 

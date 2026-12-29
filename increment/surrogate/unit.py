@@ -86,7 +86,10 @@ def unsized(metric: Metric) -> NoReturn:
         "the weights' share of the error depends on which inputs a change moves, which a baseline "
         "does not say"
     )
-    short = f"incr.mean({metric.measured[0]!r})"
+    # Without fitted weights the column is the prediction itself, which no plan should rest on.
+    fitted = cast(Index, metric.index).units is not None
+    column = metric.measured[0] if fitted else "<a short-term column>"
+    short = f"incr.mean({column!r})"
     route = f"incr.Baseline.from_data(<the same past users>, {short}) and {short} as the primary "
     route += "of the plan"
     refuse("unsupported", field="feature", value="long_term", route=route, reason=reason)

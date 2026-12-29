@@ -172,6 +172,20 @@ def test_a_verdict_on_a_long_term_metric_says_that_it_rests_on_a_prediction(role
     assert (said in page.said["answer"]) == (role == "primary")
 
 
+def test_an_arm_with_a_verdict_is_said_to_rest_on_a_prediction():
+    index = incr.surrogate.scored("spend", outcome="ltv")
+    long_term = incr.long_term(index, role="primary", better="higher")
+    data = table()
+    lone = data.filter(arm="new").head(1).with_columns(arm=pl.lit("lone"), id=pl.lit(N, pl.Int64))
+    design = incr.Randomized(allocation={"old": 200, "new": 200, "lone": 1}, scheme="independent")
+
+    page = read(pl.concat([data, lone]), spec(metrics=[long_term], design=design))
+
+    said = page.said["answer"]
+    assert "new passes the plan" in said
+    assert incr.explain("verdict_on_prediction") in said
+
+
 def test_an_open_result_is_no_harm_when_the_arm_sizes_were_not_checked():
     page = read(table(new=1.0), spec(design=incr.Randomized()))
     assert incr.explain("allocation_not_declared") in page.said["answer"]

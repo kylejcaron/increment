@@ -703,6 +703,24 @@ def test_a_long_term_row_decides_as_its_scored_column_does_and_only_with_a_role(
             assert explained in _unwrapped(row)
 
 
+@pytest.mark.parametrize("role", ["primary", "guardrail"])
+def test_one_arm_with_a_verdict_is_said_to_rest_on_a_prediction(role):
+    index = incr.surrogate.scored("s1", outcome="y")
+    margin = {"margin_lift": 0.02} if role == "guardrail" else {}
+    metrics = [incr.long_term(index, role=role, better="higher", **margin)]
+    if role == "guardrail":
+        metrics.append(incr.mean("s1", name="short", role="primary", better="higher"))
+    table = _experiment(4000)
+    lone = table.filter(arm="t").head(1).with_columns(arm=pl.lit("u"))
+    design = incr.Randomized(allocation={"c": 2000, "t": 2000, "u": 1})
+
+    result = incr.analyze(pl.concat([table, lone]), metrics=metrics, design=design, **ARMS)
+
+    assert result.decision.verdict == "not_evaluated"
+    assert result.decision.arms["t"].verdict == "pass"
+    assert incr.explain("verdict_on_prediction") in _unwrapped(result)
+
+
 def test_a_long_term_row_with_a_role_is_selected_with_the_others_of_its_call():
     index = incr.surrogate.scored("s1", outcome="y")
     role = {"role": "secondary", "better": "higher"}

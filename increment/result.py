@@ -216,7 +216,8 @@ class Result(Printed):
                 for metric in self.spec.metrics
                 if metric.index is not None and metric.role in ("primary", "guardrail")
             ]
-            if predicted and self.decision.verdict != "not_evaluated":
+            reached = any(one.verdict != "not_evaluated" for one in each.values())
+            if predicted and reached:
                 sentence = words.explain("verdict_on_prediction")
                 found.append(f"{sentence} Predicted: {', '.join(predicted)}.")
         if self.sample_ratio.finding != "unavailable":

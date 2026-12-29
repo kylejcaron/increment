@@ -1364,6 +1364,7 @@ def test_uptake_is_what_the_encouragement_adds():
 
 RATE = Baseline.conversion(0.8)
 LATER = incr.long_term(incr.surrogate.scored("y", outcome="later"))
+FITTED = {"outcome": "y", "short_term": ["g"]}
 TABLE = pl.DataFrame(
     {
         "y": [1.0, 2.0, 4.0] * 4,
@@ -1460,12 +1461,24 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
             "cluster",
             "typed",
         ),
-        (lambda: Baseline.from_data(TABLE, LATER), Unsupported, "feature", "incr.mean('y')"),
+        (
+            lambda: Baseline.from_data(TABLE, incr.long_term(incr.surrogate.fit(TABLE, **FITTED))),
+            Unsupported,
+            "feature",
+            "incr.mean('g')",
+        ),
+        # A column scored elsewhere is the prediction itself, which is no short-term metric.
+        (
+            lambda: Baseline.from_data(TABLE, LATER),
+            Unsupported,
+            "feature",
+            "incr.mean('<a short-term column>')",
+        ),
         (
             lambda: size(Baseline.from_data(TABLE, incr.mean("y")), incr.Spec(metrics=[LATER])),
             Unsupported,
             "feature",
-            "incr.mean('y')",
+            "incr.mean('<a short-term column>')",
         ),
     ],
 )
