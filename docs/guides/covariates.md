@@ -20,7 +20,7 @@ revenue_2  treatment  16.2405  17.1514    0.0648  0.0393        0.0910        4.
 effects are lifts, relative to control; 95% intervals
 ```
 
-A text column is a category; a number or true/false is a number. Cast a store number to text to make it a category. A model's prediction of the metric is a covariate like any other, if the model saw only data from before.
+A text column is a category; a number or true/false is a number. Cast a store number to text to make it a category. A model's prediction of the metric is a covariate like any other, if the model saw only data from before exposure. A [surrogate index](long-term.md) is not one: it is made of what users did after exposure, and adjusting for it would take the effect out. `incr.long_term` refuses a short-term column of its index as `covariate=`; `incr.mean` cannot know where a column came from.
 
 **Before you rely on it**
 
@@ -43,5 +43,3 @@ A text column is a category; a number or true/false is a number. Cast a store nu
 In a warehouse one number as covariate needs only totals. Several, a category or `"indicator"` [fetch a row per user](warehouse.md).
 
 Whole clusters, `trend=`, percentiles, and `method="exact"` take no covariate.
-
-A [surrogate index](long-term.md) is no covariate: it is built from data after exposure, and adjusting for it would take the effect out. `incr.long_term` refuses a short-term column of its index as `covariate=`; `incr.mean` cannot know where a column came from.

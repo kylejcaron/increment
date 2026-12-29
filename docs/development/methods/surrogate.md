@@ -14,16 +14,16 @@ With `u_ij = z_ij − z_1j`, `d_j` the mean of `u_·j`, `s_j = max_i |u_ij − d
 
 ```
 x_ij = (u_ij − d_j) / s_j            A = [1, x]
-y'_i = (y_i − y_1) / g
-b'   = (A'A)⁻¹ A'y',   V' its HC2 covariance
+ỹ_i  = (y_i − y_1) / g
+β    = (AᵀA)⁻¹ Aᵀỹ,   W its HC2 covariance
 ```
 
 A column with `s_j ≤ 1e−12 · max_i |z_ij|` is constant and becomes zeros. Columns that the ones before them already say are refused (see [cate_targeting.md](cate_targeting.md) §2.1). HC2 is as there, §2.2 (MacKinnon and White).
 
-**The way back.** With `B` the matrix with `B_00 = g`, `B_jj = g / s_j` and `B_0j = −(z_1j + d_j) · g / s_j`, and `b'` with its constant first:
+**The way back.** With `B` the matrix with `B_00 = g`, `B_jj = g / s_j` and `B_0j = −(z_1j + d_j) · g / s_j`, and `β` with its constant first:
 
 ```
-(b_0, b) = B b' + (y_1, 0, …, 0)        V = B V' B'
+(b_0, b) = B β + (y_1, 0, …, 0)        V = B W Bᵀ
 ```
 
 **Refused.** `n ≤ p + 1`; an outcome that never varies; columns that explain every value of the outcome; and a column whose weight one past user alone decides. A user with leverage `h_i ≥ 1 − 1e−8` pins a direction of the fit by itself; HC2's divisor `1 − h_i` is then 0, and its error cannot be estimated. If that direction loads a weight (not only the constant) by more than 1e−9, the column is refused.
@@ -63,7 +63,7 @@ The code applies the two-part rule twice (the arms, then the result with `w`), w
 
 **Covariate.** With `covariate=`, `m` and `d` are adjusted by the core's shared slope (`slope` in `increment/compare.py`): `m_a − θ (x̄_a − x̄)`. The adjustment is linear in the outcome, so the adjusted difference of the index is the weighted sum of the adjusted differences of its inputs, and `g_b` uses the adjusted means.
 
-**An arm without spread.** Whether there is an estimate, and whether a lift is withheld for it, is what `incr.mean` would say of the scored column. The weights' error widens an interval that the arms give; it does not make one. The lift is withheld where control's mean index is not positive, or unreliable by the whole error.
+**An arm without spread.** Whether there is an estimate, and whether a lift is withheld for it, is what `incr.mean` would say of the scored column. The weights' error widens an interval that the arms give; it does not make one. The lift is withheld where either arm's mean index is not positive, or where it is unreliable by the whole error.
 
 **Finding.** The method is `index` and the finding `reported`, checked or not. The row has a level, a side and a p-value as a mean without a role does, and no word of "higher" or "lower".
 
@@ -96,7 +96,7 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 **Over experiments**, one gap each, on each scale: the average with the Hartung and Knapp interval, the spread by DerSimonian and Laird, and Cochran's test of no spread, as the package pools segments ([heterogeneity.md](heterogeneity.md) §2 and §3; `increment/pool.py`). Arms of one experiment share a control, so pooling arms would count an experiment several times. Below three experiments nothing is pooled. A spread is stated as a size only where the test rejects; otherwise the experiments differ by no more than chance explains.
 
-**Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
+**Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
 
 **Calls.** For each arm, the outcome's own test and the test the row of §2 would have had, weights' error included: `higher`, `lower` or `inconclusive` at `α`, on the lift where both have one and else on the difference. The check prints the 3×3 table; the share that agree; the share that would agree by chance, `Σ_c p_c q_c` over the three calls, with `p` the outcome's shares and `q` the index's; and with `better=`, the precision and recall of the call to launch. A wrong weight shows only where the index moves, so the print says in how many arms it does.
 
@@ -118,5 +118,6 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 ## References
 
-- Athey, S., Chetty, R., Imbens, G. and Kang, H. The Surrogate Index. arXiv 1603.09326.
-- Zhang and others, a study of 200 A/B tests read through a surrogate index. arXiv 2311.11922.
+- Athey, S., Chetty, R., Imbens, G. and Kang, H. Estimating Treatment Effects using Multiple Surrogates: The Role of the Surrogate Score and the Surrogate Index. arXiv 1603.09326.
+- Zhang, V., Zhao, M., Dimakopoulou, M., Le, A. and Kallus, N. Evaluating the Surrogate Index as a Decision-Making Tool Using 200 A/B Tests at Netflix. arXiv 2311.11922.
+- The pooled interval, the spread and the test of no spread (Hartung and Knapp; DerSimonian and Laird; Cochran) are derived in [heterogeneity.md](heterogeneity.md) §2 and §3.
