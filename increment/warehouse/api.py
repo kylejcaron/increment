@@ -657,8 +657,9 @@ class _Exposed(_UnitStatement):
             one = self.data.measures.get(name)
             if one is None:
                 continue
-            if (name in metric.covariates) == is_outcome(one):
-                side = "before" if name in metric.covariates else "after"
+            before = name in (*metric.covariates, *metric.before)
+            if before == is_outcome(one):
+                side = "before" if before else "after"
                 route = f"a measure of what happened {side} exposure"
                 route += ", with pre_days=" if side == "before" else ", without pre_days="
                 reason = "a covariate must be known before exposure, an outcome comes after it"

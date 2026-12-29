@@ -31,6 +31,7 @@ CORRECTIONS = ("fdr", "bonferroni", "none")
 GOOD = {"greater": "higher", "less": "lower"}  # the good side a one-sided `alternative` points to
 COLUMNS = ("arm", "unit", "by", "exposed", "date")
 FORMAT = 1  # of saved files; a file with another number is refused
+UNIT_VALUES = ("prior", "index")  # the options of a metric whose values are a unit's
 VALUES = {value.kind: value for value in (Randomized, Encouragement, Observational, Sequential)}
 _UNSET: Any = None
 
@@ -299,12 +300,15 @@ def _dump_metric(metric: Metric) -> dict[str, object]:
         route, reason = f"without {written(metric)}", "a file cannot hold a function"
         refuse("unsupported", field="fn", value=metric.fn, route=route, reason=reason)
     found = as_call(metric)
-    return found | ({"prior": dump_value(metric.prior)} if metric.prior is not None else {})
+    for name in UNIT_VALUES:
+        if (value := getattr(metric, name)) is not None:
+            found[name] = dump_value(value)
+    return found
 
 
 def _load_metric(saved: Mapping[str, object]) -> Metric:
-    prior = {"prior": load_value(saved["prior"])} if "prior" in saved else {}
-    return from_call({**saved, **prior})
+    values = {name: load_value(saved[name]) for name in UNIT_VALUES if name in saved}
+    return from_call({**saved, **values})
 
 
 # The checks, in the order a spec with several faults reports them

@@ -12,11 +12,70 @@ from functools import partial
 from typing import cast
 
 from increment import compare
-from increment.cells import Cell, Key, Note, Reading, Row
-from increment.metrics import Metric
+from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema
+from increment.errors import refuse
+from increment.metrics import Metric, written
 from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
 from increment.spec import Spec
 from increment.surrogate.index import Index
+
+
+def check(spec: Spec) -> None:
+    """Refuse what the long-term row does not combine with, before any data is read."""
+    for metric in spec.metrics or ():
+        if metric.kind == "long_term":
+            _check_call(metric, spec)
+            _check_columns(metric, spec)
+
+
+def _check_call(metric: Metric, spec: Spec) -> None:
+    cluster = getattr(spec.design, "cluster", None)
+    if spec.design.kind != "randomized":
+        field, value, route = "design", spec.design.kind, "design=incr.Randomized()"
+        reason = "it compares units assigned at random, one by one"
+    elif cluster is not None:
+        field, value, route = "cluster", cluster, "without cluster="
+        reason = "it takes units for independent, and those of one cluster are not"
+    elif spec.sequential is not None:
+        field, value, route = "sequential", spec.sequential, "without sequential="
+        reason = "its interval holds for one look, at the end"
+    elif spec.trend is not None:
+        field, value, route = "trend", spec.trend, "without trend="
+        reason = "it is read once, not day by day"
+    else:
+        return
+    column = f"{cast(Index, metric.index).outcome}_index"
+    scored = f"data=index.score(table) and incr.mean({column!r}) in place of {written(metric)}"
+    route = f"{scored}, which leaves out the weights' error and the check's note; or {route}"
+    refuse("unsupported", field=field, value=value, route=route, reason=reason)
+
+
+def _check_columns(metric: Metric, spec: Spec) -> None:
+    if len(metric.covariates) > 1:
+        route = written(metric, "covariate='<one column of numbers>'")
+        value, reason = ", ".join(metric.covariates), "it takes one covariate"
+        refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
+    if spec.date is None:
+        return
+    if metric.days is None:
+        route = "incr.long_term(index, days=<the days its short-term columns cover>)"
+        reason = "in a table by day each unit's columns are added up over a short window"
+        refuse("missing_option", field="days", value=None, route=route, reason=reason)
+    if metric.before:
+        route = "data=<a table with one row per user> without date=, or an incr.Exposures"
+        route += " of a warehouse"
+        reason = f"a table by day would add {metric.before[0]!r} up over the days"
+        refuse("unsupported", field="date", value=spec.date, route=route, reason=reason)
+
+
+def needs(metric: Metric, spec: Spec, schema: Schema) -> Needs:
+    """Sums alone, so the covariate has to be numbers."""
+    for name in metric.covariates:
+        if schema.get(name) == "category":
+            route = f"{written(metric, 'covariate=<a column of numbers>')} or without covariate="
+            reason = "it is one number per unit"
+            refuse("unsupported", field="covariate", value=name, route=route, reason=reason)
+    return Needs()
 
 
 def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:

@@ -120,6 +120,7 @@ def gap_of_largest(treated: np.ndarray, control: np.ndarray) -> dict:
 
 
 MEAN = incr.mean("y")
+INDEX = incr.surrogate.fit(USERS, outcome="y", short_term=["before", "w"])
 PLAIN = [
     incr.mean("y", role="primary", better="higher"),
     incr.ratio("y", "w", role="secondary"),
@@ -181,6 +182,7 @@ SHARED = {
     "gaps skipped": {"metrics": [incr.mean("gappy", missing="skip")]},
     "gaps as zero": {"metrics": [incr.mean("gappy", missing="zero", covariate="before")]},
     "a prior": {"metrics": [incr.mean("y", prior=incr.bayes.Normal(0.0, 0.05))]},
+    "a long-term index": {"metrics": [incr.long_term(INDEX, covariate="w")]},
     "a quantile": {"metrics": [incr.quantile("y", 0.9)]},
     "a statistic of your own": {"metrics": [incr.custom("y", gap_of_largest, name="largest")]},
     "looks": {
@@ -273,7 +275,8 @@ def test_a_table_of_days_gives_what_the_same_dataframe_gives(trend, by, con):
 
 @pytest.mark.cloud
 def test_a_summary_made_in_the_warehouse_serves_every_split(con):
-    given = {"metrics": PLAIN[:4], "control": "a"}
+    metrics = [*PLAIN[:4], incr.long_term(INDEX, covariate="w")]
+    given = {"metrics": metrics, "control": "a"}
     summary = incr.summarize(con.table("users"), arm="arm", by=["plan_known", "shop"], **given)
     for by in (None, "plan_known", "shop"):
         expected = incr.analyze(USERS, arm="arm", by=by, **given)
@@ -441,6 +444,29 @@ def test_covariates_segments_and_clusters_are_read_before_exposure(logs):
         found = incr.analyze(data, metrics=metrics, **given, **more)
         expected = incr.analyze(frame, arm="arm", unit="user", metrics=skipping, **given, **more)
         assert_same(found, expected, but=OF_EVENTS)
+
+
+def test_a_log_reads_an_index_covariate_before_exposure_and_the_rest_after(logs):
+    _, events = logs
+    data = exposures(
+        logs,
+        {
+            "x": measure.total(events, days=4, **AMOUNT),
+            "before": measure.total(events, pre_days=5, **AMOUNT),
+        },
+    )
+    history = pl.DataFrame({"y": Y, "x": USERS["w"], "before": USERS["before"]})
+    fit = {"outcome": "y", "short_term": ["x"], "covariate": ["before"]}
+    metric = incr.long_term(incr.surrogate.fit(history, **fit))
+    spec = incr.Spec(metrics=[metric], control="a")
+    frame = data.units(spec, keep=["x", "before"])
+
+    found = incr.analyze(data, spec)
+
+    # As a table, a unit whose window is not over is a gap.
+    skipping = [replace(metric, missing="skip")]
+    expected = incr.analyze(frame, metrics=skipping, control="a", arm="arm", unit="user")
+    assert_same(found, expected, but=OF_EVENTS)
 
 
 @pytest.mark.cloud

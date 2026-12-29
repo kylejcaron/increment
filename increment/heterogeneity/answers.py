@@ -8,6 +8,7 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import partial
+from types import MappingProxyType
 from typing import Any, ClassVar, NamedTuple
 
 import narwhals as nw
@@ -212,6 +213,7 @@ class _Declared(NamedTuple):
     declare: str  # how to say which way is better
     alpha: float
     backend: str | None
+    indexed: Mapping[str, str] = MappingProxyType({})  # long-term metrics, with their outcomes
 
 
 def _opened(result: object) -> _Declared:
@@ -238,7 +240,8 @@ def _opened(result: object) -> _Declared:
         refuse("unsupported", field="by", value=spec.by, route=route, reason=reason)
     better = {metric.name: metric.better for metric in spec.metrics}
     declare = "better='higher' on the metric in incr.analyze(...)"
-    return _Declared(result.rows, better, declare, spec.alpha, result.backend)
+    indexed = {m.name: m.index.outcome for m in spec.metrics if m.index is not None}
+    return _Declared(result.rows, better, declare, spec.alpha, result.backend, indexed)
 
 
 def _apart(result: Result) -> bool:
@@ -877,9 +880,12 @@ def _check_direction(names: Iterable[str | None], source: _Declared) -> None:
         about = "the metric" if name is None else repr(name)
         if way is None:
             reason = f"nothing says whether a higher {about} is good"
-            refuse(
-                "missing_option", field="better", value=None, route=source.declare, reason=reason
-            )
+            route = source.declare
+            if name in source.indexed:  # which takes no better=
+                column = f"{source.indexed[name]}_index"
+                route = f"data=index.score(table) and incr.mean({column!r}, better='higher') "
+                route += "in place of incr.long_term in incr.analyze(...)"
+            refuse("missing_option", field="better", value=None, route=route, reason=reason)
         if way == "lower":
             reason = f"{about} should fall, and a rollout is priced by how much it adds"
             route = "metric='<one that should rise>'"

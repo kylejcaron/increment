@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, fields, replace
 from inspect import signature
-from typing import Never, NoReturn, Protocol
+from typing import Never, NoReturn, Protocol, cast
 
 from increment.errors import (
     check_choice,
@@ -83,10 +83,15 @@ class Metric:
             call["covariate"] = self.covariates[0]
         if self.band is not None and self.band[1] is None:
             call["band"] = self.band[0]
-        if self.name == "/".join(self.measured):
+        index = self.index
+        if self.name == ("/".join(self.measured) if index is None else _predicted(index)):
             del call["name"]
         kind, shown = call.pop("kind"), {"fn": getattr(self.fn, "__name__", self.fn)}
-        said = [repr(column) for column in self.measured]
+        if index is None:
+            said = [repr(column) for column in self.measured]
+        else:
+            said = [_named(index)]
+            del call["index"]
         said += [
             f"{name}={shown[name] if name in shown else repr(value)}"
             for name, value in call.items()
@@ -341,18 +346,31 @@ def long_term(
         route = "index=incr.surrogate.fit(...) or index=incr.surrogate.scored(...)"
         refuse("invalid_option", field="index", value=index, route=route)
     # An input that is also the covariate takes `missing`'s meaning, zero included.
-    filled = missing == "zero" and covariate in index.columns
+    one = covariate
+    if isinstance(covariate, list | tuple) and len(covariate) == 1:  # as `as_call` writes it
+        one = covariate[0]
+    filled = missing == "zero" and one in index.columns
     return _metric(
         "long_term",
         index.columns,
         others,
         index=index,
-        name=f"{index.outcome} (predicted)" if name is None else name,
+        name=_predicted(index) if name is None else name,
         covariate=covariate,
         missing=missing,
         covariate_missing="zero" if filled else "refuse",
         days=days,
     )
+
+
+def _predicted(index: Indexed) -> str:
+    """What the long-term metric is called unless it is given a name."""
+    return f"{index.outcome} (predicted)"
+
+
+def _named(index: Indexed) -> str:
+    """How a call shows an index, which is too long to print."""
+    return f"<the index of {index.outcome!r}>"
 
 
 def _metric(
@@ -390,12 +408,15 @@ def _metric(
 
 
 # The function behind each kind; retention is a conversion with a band.
-KINDS = {one.__name__: one for one in (mean, ratio, conversion, retention, quantile, custom)}
+KINDS = {
+    one.__name__: one for one in (mean, ratio, conversion, retention, quantile, custom, long_term)
+}
 
 
 def as_call(metric: Metric) -> dict[str, object]:
     """The metric as the function that makes it, under `kind`, and the keywords to give it."""
     own = ("numerator", "denominator") if metric.kind == "ratio" else ("column",)
+    own = () if metric.index is not None else own  # the index names its columns itself
     found = {"kind": metric.kind if metric.band is None else "retention"}
     found |= dict(zip(own, metric.columns, strict=False)) | {"name": metric.name}
     if metric.adjusted:
@@ -417,10 +438,27 @@ def from_call(call: Mapping[str, object]) -> Metric:
 
 def written(metric: Metric, change: str = "", *, other: str | None = None) -> str:
     """The metric's call for a route, with a change to it and a column to replace by another."""
+    if metric.index is not None:
+        return _written_index(metric, change, other)
     kind = metric.kind if metric.band is None else "retention"
     columns = metric.measured
     own = ["'<another column>'" if column == other else repr(column) for column in columns]
     return f"incr.{kind}({', '.join([*own, '...', *filter(None, [change])])})"
+
+
+def _written_index(metric: Metric, change: str, other: str | None) -> str:
+    """`written` for a long-term metric, which takes an index and no `covariate_missing=`."""
+    index = cast(Indexed, metric.index)
+    own = _named(index)
+    if other in metric.measured:
+        own = f"<an index of {index.outcome!r} without {other!r}>"
+    rule = change.removeprefix("covariate_missing=")
+    if rule != change:  # gaps are filled in the data, or the covariate is left out
+        filled = {"'mean'": "its mean", "'zero'": "0"}.get(rule)
+        if filled is None:
+            return f"incr.long_term({own}) without covariate="
+        change = f"covariate=<{metric.covariates[0]!r} with {filled} in each gap>"
+    return f"incr.long_term({', '.join([own, '...', *filter(None, [change])])})"
 
 
 def _check_words(metric: Metric) -> None:
@@ -579,7 +617,9 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
         )
     elif made_by == "ratio" and option in ("cap", "floor"):
         reason = "limit the numerator column before the call"
-    elif made_by == "custom":
-        judged = option in ("role", "better", *_MARGINS)
-        reason = "it is reported and never decides" if judged else "do the same inside fn"
+    elif made_by in ("custom", "long_term"):
+        if option in ("role", "better", *_MARGINS):
+            reason = "it is reported and never decides"
+        elif made_by == "custom":
+            reason = "do the same inside fn"
     refuse("unsupported", field=option, value=value, allowed=allowed, route=route, reason=reason)

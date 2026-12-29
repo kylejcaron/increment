@@ -455,23 +455,23 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 
 "no" is refused before any data is read, with the way around it.
 
-| | mean | ratio | conversion | retention | quantile | custom |
-|---|---|---|---|---|---|---|
-| `covariate=` | yes | yes | yes | yes | no | no |
-| `role="primary"` or `"secondary"` | yes | yes | yes | yes | yes | no |
-| `role="guardrail"` | yes | yes | yes | yes | no | no |
-| `alternative="greater"` | yes | yes | yes | yes | no | yes |
-| `cap=` | yes | no | no | no | no | no |
-| `days=` | yes | yes | yes | no | no | yes |
-| `prior=` | yes | yes | yes | yes | yes | no |
-| `by=` | yes | yes | yes | yes | no | yes |
-| `trend=` | yes | yes | yes | yes | no | yes |
-| `Randomized(cluster=)` | yes | yes | yes | yes | no | no |
-| `Sequential(method="exact")` | no | no | yes | yes | no | no |
-| `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no |
-| `Encouragement(...)` | yes | no | yes | no | no | no |
-| `Observational(...)` | yes | no | yes | yes | no | no |
-| a switchback schedule | yes | yes | yes | no | no | no |
+| | mean | ratio | conversion | retention | quantile | custom | long_term |
+|---|---|---|---|---|---|---|---|
+| `covariate=` | yes | yes | yes | yes | no | no | yes |
+| `role="primary"` or `"secondary"` | yes | yes | yes | yes | yes | no | no |
+| `role="guardrail"` | yes | yes | yes | yes | no | no | no |
+| `alternative="greater"` | yes | yes | yes | yes | no | yes | yes |
+| `cap=` | yes | no | no | no | no | no | no |
+| `days=` | yes | yes | yes | no | no | yes | yes |
+| `prior=` | yes | yes | yes | yes | yes | no | no |
+| `by=` | yes | yes | yes | yes | no | yes | yes |
+| `trend=` | yes | yes | yes | yes | no | yes | no |
+| `Randomized(cluster=)` | yes | yes | yes | yes | no | no | no |
+| `Sequential(method="exact")` | no | no | yes | yes | no | no | no |
+| `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | no |
+| `Encouragement(...)` | yes | no | yes | no | no | no | no |
+| `Observational(...)` | yes | no | yes | yes | no | no | no |
+| a switchback schedule | yes | yes | yes | no | no | no | no |
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
 

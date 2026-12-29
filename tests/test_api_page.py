@@ -259,6 +259,7 @@ def test_every_keyword_of_the_main_calls_is_in_the_reference(call):
 
 
 HALF = incr.Randomized(allocation={"control": 1, "treatment": 1})
+INDEX = incr.surrogate.scored("y_180", outcome="y")
 KINDS = {  # a column of "What combines": the metric of that kind
     "mean": lambda **given: incr.mean("y", **given),
     "ratio": lambda **given: incr.ratio("y", "w", **given),
@@ -266,6 +267,7 @@ KINDS = {  # a column of "What combines": the metric of that kind
     "retention": lambda **given: incr.retention("y", (7, 14), **given),
     "quantile": lambda **given: incr.quantile("y", 0.9, **given),
     "custom": lambda **given: incr.custom("y", max, **given),
+    "long_term": lambda **given: incr.long_term(INDEX, **given),
 }
 COMBINED = {  # a row, by how it begins: the options of the metric, and those of the call
     "`covariate=`": ({"covariate": "x"}, {}),

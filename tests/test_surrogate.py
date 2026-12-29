@@ -546,3 +546,102 @@ def test_inputs_that_cancel_leave_no_spread():
     for n in (0, 1):
         held = moments.centred({"a": np.ones(n)})
         assert moments.weighted(held, "made", [(0, 0.7)], 1.0).n == n
+
+
+def test_a_result_keeps_the_index_it_used(tmp_path):
+    index = incr.surrogate.fit(_past(), **FIT)
+    # The covariate is an input too, and its gaps count as that input's do: as 0.
+    table = _experiment(400)
+    metric = incr.long_term(index, covariate="x", missing="zero")
+    result = incr.analyze(table, metrics=[metric], **ARMS)
+
+    result.save(tmp_path / "result.json")
+    saved = incr.load(tmp_path / "result.json")
+
+    assert saved.spec.metrics[0].index == index
+    assert saved.spec.metrics[0] == metric
+    assert saved.rows == result.rows
+
+
+def test_a_result_keeps_a_row_with_no_error_of_its_own_users(tmp_path):
+    index = replace(incr.surrogate.fit(_past(), **FIT), constant=-1e6)
+    result = incr.analyze(_experiment(), metrics=[incr.long_term(index)], **ARMS)
+    assert result.rows[0].extra["_users_log_lift_se"] is None
+
+    result.save(tmp_path / "result.json")
+
+    assert incr.load(tmp_path / "result.json").rows == result.rows
+
+
+def test_a_summary_answers_any_index_over_its_columns():
+    a = incr.surrogate.fit(_past(), **FIT)
+    b = incr.surrogate.fit(_past(seed=2), **FIT)
+    table = _experiment()
+    summary = incr.summarize(table, metrics=[incr.long_term(a)], **ARMS)
+
+    found = incr.analyze(summary, metrics=[incr.long_term(b)], **ARMS).rows[0]
+
+    expected = incr.analyze(table, metrics=[incr.long_term(b)], **ARMS).rows[0]
+    assert (found.diff, found.diff_se, found.lift, found.log_lift_se) == pytest.approx(
+        (expected.diff, expected.diff_se, expected.lift, expected.log_lift_se), rel=1e-9
+    )
+    other = incr.surrogate.fit(_past(), outcome="y", short_term=["s1"], covariate=["x"])
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(summary, metrics=[incr.long_term(other)], **ARMS)
+    assert refused.value.code == "unknown_metric"
+
+
+@pytest.mark.parametrize(
+    ("fit", "code", "field"),
+    [
+        ({"outcome": "y", "short_term": ["s1", "s2"]}, "missing_option", "days"),
+        (FIT, "unsupported", "date"),
+    ],
+    ids=["no window", "a covariate of its own"],
+)
+def test_a_table_by_day_needs_the_window(fit, code, field):
+    index = incr.surrogate.fit(_past(), **fit)
+    days = None if code == "missing_option" else 7
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.Spec(metrics=[incr.long_term(index, days=days)], date="day")
+
+    assert (refused.value.code, refused.value.field) == (code, field)
+
+
+def test_statistics_of_one_column_cannot_answer_the_row():
+    stats = [{"metric": "y", "arm": arm, "n": 100, "mean": 2.0, "sd": 1.0} for arm in ("c", "t")]
+    summary = incr.Summary.from_stats(pl.DataFrame(stats), metrics=[incr.mean("y")])
+
+    with pytest.raises(incr.IncrementError) as refused:
+        metrics = [incr.long_term(incr.surrogate.fit(_past(), **FIT))]
+        incr.analyze(summary, metrics=metrics, control="c")
+
+    assert refused.value.code == "unknown_metric"
+
+
+def test_a_gap_in_the_covariate_of_the_row_has_a_route_that_works():
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment(400)
+    table = table.with_columns(pre=pl.when(pl.int_range(pl.len()) != 7).then("x"))
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(table, metrics=[incr.long_term(index, covariate="pre")], **ARMS)
+
+    assert refused.value.code == "missing_values"
+    assert "covariate_missing=" not in refused.value.route
+    assert "without covariate=" in refused.value.route
+
+
+def test_a_rollout_of_the_long_term_row_says_how_to_declare_the_direction():
+    index = incr.surrogate.fit(_past(), **FIT)
+    table = _experiment()
+    result = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS, by="place")
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.heterogeneity.rollout(result)
+
+    assert refused.value.field == "better"
+    assert "incr.mean('y_index', better='higher')" in refused.value.route
+    metrics = [incr.mean("y_index", better="higher")]
+    scored = incr.analyze(index.score(table), metrics=metrics, **ARMS, by="place")
+    assert incr.heterogeneity.rollout(scored).rows
