@@ -36,7 +36,7 @@ class ArmGap(NamedTuple):
     index_log_se: float | None
     gap_log_se: float | None  # None unless both have a lift
     outcome_call: str  # one of CALLS, at the check's alpha
-    index_call: str  # what the long-term row would have said, its weights' error included
+    index_call: str  # what the long-term row, two-sided, would say: its weights' error included
     reason: str | None = None  # why there is no estimate, or no lift, a word of REASONS
 
 
@@ -149,9 +149,10 @@ class IndexCheck(Printed):
         pooled = self.pooled("lift")
         counted = _counted(pooled.experiments, "past experiment")
         if not pooled.experiments:
-            tried = _counted(len(self.experiments), "past experiment")
+            tried = len(self.experiments)
             whole = "as a whole" if self._beyond("lift")[1] else "to show"
-            return f"{tried} checked this index, and none has a lift gap {whole}"
+            which = "it has no" if tried == 1 else "none has a"
+            return f"{_counted(tried, 'past experiment')} checked this index, and {which} lift gap {whole}"
         if pooled.mean is None:
             return f"{counted} could be compared with this index on the lift, too few for an average gap"
         mean, low, high = map(math.expm1, (pooled.mean, pooled.lower, pooled.upper))
@@ -171,14 +172,18 @@ class IndexCheck(Printed):
 
     def outliers(self) -> str:
         """In how many arms the gap is more than chance, on the lift where any arm has it."""
-        for scale in ("lift", "diff"):
-            out, arms = self._beyond(scale)
-            if arms:
-                return (
-                    f"the {scale} gap's {1.0 - self.alpha:.4g} interval leaves out zero in "
-                    f"{out} of {_of(arms)} that {'has' if arms == 1 else 'have'} one"
-                )
+        scale = self._shown_scale()
+        out, arms = self._beyond(scale)
+        if arms:
+            return (
+                f"the {scale} gap's {1.0 - self.alpha:.4g} interval leaves out zero in "
+                f"{out} of {_of(arms)} that {'has' if arms == 1 else 'have'} one"
+            )
         return ""
+
+    def _shown_scale(self) -> str:
+        """The scale that the arms are counted on."""
+        return "lift" if self._beyond("lift")[1] else "diff"
 
     def to_frame(self, backend: str | None = None) -> Any:
         """One row per experiment, with its gap on both scales, as a dataframe."""

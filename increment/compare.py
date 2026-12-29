@@ -4,8 +4,8 @@ conversion's row. Section numbers are those of docs/development/methods/plain.md
 `cells` serves a whole reading, `compare` any two arms, both with or without one numeric covariate;
 "cuped" before a section means docs/development/methods/cuped.md. The pieces other units call on their
 own moments are `mean_of`, `ratio_of`, `per_unit`, `slope`, `error_of` and `balance_note`; one
-with an estimate of its own makes the same rows by `fault`, `apart`, `unavailable`, `unit_row` and,
-where the arms' values share an error, `joint_row`.
+with an estimate of its own makes the same rows by `fault`, `apart`, `unit_estimates`,
+`unavailable`, `unit_row` and, where the arms' values share an error, `joint_row`.
 """
 
 import math

@@ -152,15 +152,16 @@ def worst(now: SampleRatio, before: Mapping[str, Any]) -> SampleRatio:
 
 
 def notes_on(
-    sizes: SampleRatio, arms: Arms, exposed: str | None, *, looks: bool = False
+    sizes: SampleRatio, arms: Arms, exposed: str | None, *, looks: bool = False, alone: bool = False
 ) -> list[Note]:
     """What to say beside the check of `arms`, whatever returns it: of a rollout in steps, which is one
     reason for a mismatch, and of the day of entry, from the column `exposed`, that no one could read.
+    `alone`: no finding of the check is returned beside the notes, so every mismatch gets one.
     """
     found = []
     if sizes.reason == "triggered" and sizes.finding == "mismatch":
         found.append(_trigger_off_plan(sizes))
-    elif sizes.finding == "mismatch" and (looks or arms.entered is not None or sizes.then):
+    elif sizes.finding == "mismatch" and (alone or looks or arms.entered is not None or sizes.then):
         found.append(_off_plan(sizes, looks=looks))
     if arms.entered == {} and sizes.log_e_value is not None:
         found.append(_undated(exposed))

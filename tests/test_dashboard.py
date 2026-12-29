@@ -375,11 +375,13 @@ def test_six_arms_have_lines_that_differ():
 
 
 def test_several_columns_are_split_each_by_itself_and_a_metric_without_segments_is_named():
-    plan = spec(metrics=[*spec().metrics, incr.quantile("spend", 0.5, name="median")])
+    long_term = incr.long_term(incr.surrogate.scored("spend", outcome="ltv"))
+    plan = spec(metrics=[*spec().metrics, incr.quantile("spend", 0.5, name="median"), long_term])
     data = table().with_columns(half=pl.col("id") < N // 2)
     page = read(data, plan, by=["country", "half"])
     assert "By country" in page.said["segments"]
     assert "By half" in page.said["segments"]
+    assert any("by an index of spend" in said for said in page.said.values())
     assert "median" not in page.said["segments"]
     assert "Effects by segment of half: median" in page.said["about"]
     assert "Effects by day, cumulative: no date= was given" in page.said["about"]

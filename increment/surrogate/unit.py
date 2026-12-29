@@ -93,7 +93,8 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     covariate = next(iter(metric.covariates), None)
     # The inputs are the first columns of the sums, each once.
     weights = tuple(enumerate(index.weights))
-    given = {"covariate": covariate, "covariance": index.covariance, "units": index.units}
+    given = {"covariate": covariate, "units": index.units}
+    given |= {"covariance": index.covariance, "means": index.means}
     found = []
     for key, control, treatment in reading.pairs(metric.name):
         build = partial(_cell, key, control, treatment, weights, index.constant, **given)
@@ -159,7 +160,7 @@ def _checked(metric: str, conditions: str, check: IndexCheck) -> Note:
         "experiments": pooled.experiments,
         "gap": None if pooled.mean is None else math.expm1(pooled.mean),
         "spread": pooled.spread,
-        "beyond": pooled.beyond,
+        "beyond": check.pooled(check._shown_scale()).beyond,  # as `outliers` counts
     }
     return Note("checked", message, metric, details=details)
 
@@ -173,12 +174,14 @@ def estimates(
     *,
     covariate: str | None = None,
     covariance: Sequence[Sequence[float]] | None = None,
+    means: Sequence[float] = (),
     units: int | None = None,
 ) -> Cell | tuple[Row, compare.Estimate | None, compare.Estimate, tuple[Note, ...]]:
     """The row of `constant + sum(weight * column)` of the moments' columns, not yet tested.
 
-    `weights` pairs a column's place with its weight. `covariance` is that of (constant, *weights),
-    fitted on `units` past users; without it the weights are taken as known.
+    `weights` pairs a column's place with its weight. `covariance` is that of the index at the past
+    users' `means` and of the weights, fitted on `units` of them; without it the weights are taken
+    as known.
     """
     if control is None or treatment is None or not control.n or not treatment.n:
         return compare.unavailable(key, compare.fault(key, "mean", control, treatment))
@@ -192,7 +195,8 @@ def estimates(
     known = replace(known, method="index", reported=True)
     if covariance is None or units is None:
         return known, log, diff, notes
-    errors = _weights_error((control, treatment), weights, constant, *(keep or (None,)), covariance)
+    arms = control, treatment
+    errors = _weights_error(arms, weights, constant, *(keep or (None,)), covariance, means)
     if any(errors):
         # The errors of these users alone, which segments of one index are compared by.
         users = {"_users_diff_se": diff.se, "_users_log_lift_se": log and log.se}
@@ -217,6 +221,7 @@ def _weights_error(
     constant: float,
     x: int | None,
     covariance: Sequence[Sequence[float]],
+    past: Sequence[float],
 ) -> tuple[float, float]:
     """The error that the weights' own error gives the log ratio and the difference.
 
@@ -238,7 +243,9 @@ def _weights_error(
     ]
     log = 0.0
     if min(size) > 0:  # else there is no lift
-        c, t = ([1 / top, *(m / top for m in row)] for row, top in zip(means, size, strict=True))
+        # About the past users' means, so that a column far from 0 keeps its error.
+        about = [[m - Fraction(at) for m, at in zip(row, past, strict=True)] for row in means]
+        c, t = ([1 / top, *(m / top for m in row)] for row, top in zip(about, size, strict=True))
         g = [compare.as_float(one - other) for one, other in zip(t, c, strict=True)]
         log = _quadratic(g, covariance)
     return log, _quadratic(d, [row[1:] for row in covariance[1:]])

@@ -155,11 +155,14 @@ def _families(
     if correction != "fdr":
         return []
     # Counts alone leave a cell out; a metric with no role is never selected beside a declared one.
-    declared, others = [], []
+    # A long-term row concludes nothing, so it takes no rejections from the other metrics either.
+    declared, others, long_term = [], [], []
     for cell in members:
         if cell.reason not in NEVER_MEMBER:
-            (others if metrics[cell.key.metric].role is None else declared).append(cell)
-    return [(declared, rate, "segment_fdr"), (others, rate, "segment_fdr")]
+            metric = metrics[cell.key.metric]
+            family = others if metric.role is None else declared
+            (family if metric.index is None else long_term).append(cell)
+    return [(family, rate, "segment_fdr") for family in (declared, others, long_term)]
 
 
 def _compared(spec: Spec, metric: Metric, row: Row, test: Test) -> float | None:

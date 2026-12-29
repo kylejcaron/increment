@@ -133,8 +133,12 @@ class Index(Printed):
         names, values = ("(constant)", *self.columns), (self.constant, *self.weights)
         none = (None,) * len(self.columns)
         means, spreads = (None, *(self.means or none)), (None, *(self.spreads or none))
+        errors = [float(np.sqrt(self.covariance[at][at])) for at in range(len(names))]
+        # The covariance's first row is of the index at the past users' means.
+        to_zero = np.array([1.0, *(-mean for mean in self.means or [0.0] * len(none))])
+        errors[0] = float(np.sqrt(max(to_zero @ np.array(self.covariance) @ to_zero, 0.0)))
         return [
-            _Weight(name, value, float(np.sqrt(self.covariance[at][at])), means[at], spreads[at])
+            _Weight(name, value, errors[at], means[at], spreads[at])
             for at, (name, value) in enumerate(zip(names, values, strict=True))
         ]
 
@@ -171,7 +175,7 @@ def fit(
 
     `history` is a dataframe with a row per user: `outcome`, the columns of `short_term` from after
     exposure, and any of `covariate` from before it. A gap refuses the call, or with
-    `missing="skip"` leaves the user out. The errors of the weights assume no equal variances.
+    `missing="skip"` leaves the user out. The errors of the weights do not assume equal variances.
     """
     check_text("outcome", outcome)
     short_term = _named("short_term", short_term)
@@ -238,7 +242,8 @@ def load(saved: Mapping[str, object]) -> Index:
         raise ValueError("the index has a column without a weight, or a weight without an error")
     if any(found.covariance[at][at] < 0.0 for at in range(size)):
         raise ValueError("the index has a weight with a negative variance")
-    if len(found.means) != len(found.spreads) or len(found.means) not in (0, size - 1):
+    fitted = 0 if found.units is None else size - 1
+    if len(found.means) != len(found.spreads) or len(found.means) != fitted:
         raise ValueError("the index has a column without a mean or a spread")
     if not all(spread > 0.0 for spread in found.spreads):
         raise ValueError("the index has a column with no spread")
@@ -342,6 +347,7 @@ def _weights(
     back[0, 1:] = -(x[0] + mean) * largest / size
     coefficients = back @ b
     spreads = size * np.linalg.norm(z[:, 1:], axis=0) / np.sqrt(n - 1)
+    back[0, 1:] = 0.0  # its error is kept at the past users' means, not at 0
     covariance = back @ v @ back.T
     return float(y[0] + coefficients[0]), coefficients[1:], covariance, x[0] + mean, spreads
 

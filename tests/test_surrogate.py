@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
+from scipy import stats
 
 import increment as incr
 from increment import moments
@@ -42,7 +43,12 @@ def test_the_weights_are_least_squares_with_errors_that_assume_no_equal_variance
     index = incr.surrogate.fit(_past(60), **FIT)
 
     assert [index.constant, *index.weights] == pytest.approx(params, rel=1e-9)
-    assert np.array(index.covariance) == pytest.approx(np.array(covariance), rel=1e-9)
+    # The file holds the constant's error at the past users' means, and prints it at 0.
+    to_means = np.eye(4)
+    to_means[0, 1:] = index.means
+    expected = to_means @ np.array(covariance) @ to_means.T
+    assert np.array(index.covariance) == pytest.approx(expected, rel=1e-9)
+    assert index.to_frame()["se"][0] == pytest.approx(math.sqrt(covariance[0][0]), rel=1e-9)
 
 
 def test_the_units_of_a_column_change_its_weight_alone():
@@ -55,6 +61,15 @@ def test_the_units_of_a_column_change_its_weight_alone():
     weights = [index.weights[0] / 1e9, *index.weights[1:]]
     assert other.weights == pytest.approx(weights, rel=1e-6)
     assert other.constant == pytest.approx(index.constant - index.weights[0] * 100.0, rel=1e-6)
+    # Nor does the origin of a column change the lift's error, however far from 0.
+    at = 2.0**30
+    rows = []
+    for shift in (0.0, at):
+        moved = pl.col("s1").round(3) + shift
+        fitted = incr.surrogate.fit(past.with_columns(s1=moved), **FIT)
+        table = _experiment(400).with_columns(s1=moved)
+        rows.append(incr.analyze(table, metrics=[incr.long_term(fitted)], **ARMS).rows[0])
+    assert rows[1].log_lift_se == pytest.approx(rows[0].log_lift_se, rel=1e-6)
 
 
 def _duckdb(frame: pl.DataFrame) -> ibis.Table:
@@ -232,6 +247,18 @@ def test_a_table_that_cannot_be_scored_is_refused(made, name, code, route):
     assert route in refused.value.route
 
 
+def test_a_long_term_call_that_cannot_be_read_says_how_it_can():
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment(400)
+
+    for data, metrics, route in [
+        (table.drop("s1"), [incr.long_term(index)], "data=<the table with a column 's1'>"),
+        (table, [index], "metrics=[incr.long_term("),
+    ]:
+        with pytest.raises(incr.IncrementError) as refused:
+            incr.analyze(data, metrics=metrics, **ARMS)
+        assert route in refused.value.route
+
+
 def test_the_tenths_show_a_line_that_does_not_fit():
     rng = np.random.default_rng(2)
     s1 = np.where(np.arange(1000) < 800, 0.0, rng.gamma(2.0, 1.0, 1000))
@@ -278,13 +305,17 @@ def _d_and_g(index, table, covariate):
         theta = top / sum(x[a].var(ddof=1) / a.sum() for a in arms)
         z = z - np.outer(x - x.mean(), theta)
     means = [z[a].mean(0) for a in arms]
-    c, t = (np.r_[1.0, m] / (index.constant + m @ np.array(index.weights)) for m in means)
+    c, t = (
+        np.r_[1.0, m - index.means] / (index.constant + m @ np.array(index.weights)) for m in means
+    )
     return means[1] - means[0], t - c
 
 
 @pytest.mark.parametrize("covariate", [None, "x"])
 def test_the_row_is_the_scored_columns_with_the_weights_error_added(covariate):
     index, table = incr.surrogate.fit(_past(), **FIT), _experiment()
+    # Arms of unequal size, which the covariate is centred by.
+    table = table.filter((pl.col("arm") == "c") | (pl.int_range(pl.len()) % 6 == 1))
     long_term = incr.long_term(index, covariate=covariate)
     mean = incr.mean("y_index", covariate=covariate)
     plain = incr.analyze(index.score(table), metrics=[mean], **ARMS).rows[0]
@@ -313,6 +344,16 @@ def test_the_row_is_tested_as_a_mean_without_a_role_is(given):
     assert [(row.confidence, row.alternative) for row in rows] == [
         (row.confidence, row.alternative) for row in scored.rows
     ]
+
+
+def test_a_long_term_row_takes_no_place_among_the_selections_of_the_others():
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment()
+    given = ARMS | {"by": "place"}
+
+    alone = incr.analyze(table, metrics=[incr.mean("x")], **given).rows
+    beside = incr.analyze(table, metrics=[incr.mean("x"), incr.long_term(index)], **given).rows
+
+    assert [row for row in beside if row.metric == "x"] == list(alone)
 
 
 def test_a_lift_is_withheld_by_its_whole_error():
@@ -541,6 +582,17 @@ def test_a_result_keeps_the_index_it_used(tmp_path):
 
     assert list(saved.spec.metrics) == metrics
     assert saved.rows == result.rows
+
+
+def test_a_saved_summary_loads_with_a_covariate_that_is_also_an_input(tmp_path):
+    index = incr.surrogate.fit(_past(), **FIT)
+    metrics = [incr.long_term(index, covariate="x")]
+    summary = incr.summarize(_experiment(400), metrics=metrics, **ARMS)
+
+    summary.save(tmp_path / "sums.json")
+    found = incr.analyze(incr.load(tmp_path / "sums.json"), metrics=metrics, **ARMS)
+
+    assert found.rows == incr.analyze(summary, metrics=metrics, **ARMS).rows
 
 
 def test_a_summary_answers_any_index_over_its_columns():
@@ -873,13 +925,19 @@ def test_checks_of_one_index_add_up():
 def test_the_index_is_called_as_its_row_would_be():
     index = incr.surrogate.fit(_past(60), **FIT)
     table = _experiment(4000, moved=0.1)  # clear of zero but for the error of the weights
+    # The outcome moves too, past the index's columns, so that the two calls differ.
+    table = table.with_columns(y=pl.col("y") + 2.0 * (pl.col("arm") == "t"))
 
     [arm] = incr.surrogate.check(index, {"a": table}, **ARMS).arms
 
     scored = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **ARMS)
     row = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS)
     assert scored.rows[0].p_value < 0.05 < row.rows[0].p_value
-    assert arm.index_call == "inconclusive"
+    assert (arm.outcome_call, arm.index_call) == ("higher", "inconclusive")
+    # The check reads both effects two-sided, whatever the spec of the experiments asks.
+    for alternative in ("less", "greater"):
+        other = incr.surrogate.check(index, {"a": table}, alternative=alternative, **ARMS)
+        assert other.arms == (arm,)
 
 
 def test_the_calls_are_counted_beside_what_chance_would_give():
@@ -891,8 +949,13 @@ def test_the_calls_are_counted_beside_what_chance_would_give():
         ("inconclusive", "inconclusive"),
         ("inconclusive", "inconclusive"),
     ]
-    arms = tuple(ArmGap("e", "t", 1, 1, *[1.0] * 10, *pair) for pair in calls)
-    check = IndexCheck("y", ("s1",), 0.0, (1.0,), 0.05, "higher", arms, ())
+    # outcome and index log ratios 1.5 errors apart in the first two arms: beyond at 0.2 alone
+    logs = [2.5, 2.5, 1.0, 1.0, 1.0, 1.0]
+    arms = tuple(
+        ArmGap("e", "t", 1, 1, *[1.0] * 5, log, 1.0, 1.0, 1.0, 1.0, *pair)
+        for log, pair in zip(logs, calls, strict=True)
+    )
+    check = IndexCheck("y", ("s1",), 0.0, (1.0,), 0.2, "higher", arms, ())
 
     lines = [line.split() for line in repr(check).splitlines()]
 
@@ -907,6 +970,8 @@ def test_the_calls_are_counted_beside_what_chance_would_give():
     assert "precision 100%, recall 67%" in shown
     # by its own call, not the outcome's
     assert "index itself is seen to move in 3 of 6 arms" in shown
+    assert "0.8 interval leaves out zero in 2 of 6 arms" in shown
+    assert "precision 100%, recall 100%" in repr(replace(check, better="lower"))
 
 
 def test_no_spread_is_reported_that_chance_explains():
@@ -939,6 +1004,10 @@ def test_the_pooled_gap_is_what_a_table_of_the_gaps_gives():
             (mean, pooled.q_p_value, pooled.spread), rel=1e-9
         )
     assert [row.scale for row in found.rows] == ["lift", "diff"]
+    # The interval is at the check's alpha: Student's t with 4 degrees of freedom.
+    wide, narrow = check.pooled(), incr.surrogate.check(index, named, alpha=0.2, **ARMS).pooled()
+    ratio = stats.t.ppf(0.9, 4) / stats.t.ppf(0.975, 4)
+    assert (narrow.upper - narrow.lower) / (wide.upper - wide.lower) == pytest.approx(ratio)
 
 
 def _world(k: int, *, unseen: float = 0.0, direct: float = 0.0, n: int = 4000) -> pl.DataFrame:
@@ -1106,14 +1175,17 @@ def test_a_check_keeps_what_reading_an_experiment_had_to_say(tmp_path):
     row = pl.int_range(pl.len())
     gone = ((pl.col("arm") == "t") & (row % 10 < 6)) | (row % 40 == 0)
     holed = _experiment(2000).with_columns(y=pl.when(~gone).then("y"))
-    given = ARMS | {"missing": "skip"}
+    even = incr.Randomized(allocation={"c": 1, "t": 1})
+    given = ARMS | {"missing": "skip", "design": even}
 
     one = incr.surrogate.check(index, {"holed": holed}, **given)
-    both = one + incr.surrogate.check(index, {"again": holed}, **given)
+    thinned = _experiment(2000).filter((pl.col("arm") == "c") | (row % 3 == 1))
+    both = one + incr.surrogate.check(index, {"again": holed, "thinned": thinned}, **given)
 
     assert [(note.code, note.details["experiment"]) for note in both.notes] == [
         ("missing_differs_by_arm", "holed"),
         ("missing_differs_by_arm", "again"),
+        ("arms_off_plan", "thinned"),
     ]
     assert "note on 'holed': values are missing more often" in repr(both)
     index.with_check(both).save(tmp_path / "noted.index")
@@ -1133,6 +1205,15 @@ def test_a_gap_with_a_difference_and_no_lift_says_why():
     with pytest.raises(incr.IncrementError) as refused:
         check.pooled("ratio")
     assert (refused.value.code, refused.value.field) == ("invalid_option", "scale")
+    # The note's number is of the differences' arms too, as its sentence is.
+    checked = index.with_check(check)
+    row = incr.analyze(_experiment(400), metrics=[incr.long_term(checked)], **ARMS)
+    [note] = [note for note in row.notes if note.code == "checked"]
+    assert note.details["beyond"] == check.pooled("diff").beyond is not None
+    # An outcome that is next to nothing beside the index still has its gap.
+    tiny = _experiment(400).with_columns(y=pl.col("y") * 1e-18)
+    [gap] = incr.surrogate.check(index, {"a": tiny}, **ARMS).experiments
+    assert gap.log is not None and gap.level == pytest.approx(-1.0)
 
 
 def test_a_fault_of_one_experiment_alone_is_checked_apart():

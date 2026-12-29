@@ -20,6 +20,7 @@ from increment.metrics import BETTER, conflict, long_term
 from increment.moments import Moments, covariance, mean, weighted
 from increment.plan import first_test
 from increment.reading import read, source_of
+from increment.sample_ratio import check_all, notes_on
 from increment.spec import Spec
 from increment.summary import Summary
 from increment.surrogate import unit
@@ -53,7 +54,9 @@ def check(
     """The index's gap to the outcome on past experiments that ran until the outcome was seen.
 
     `experiments` maps a name to a table, or an `incr.Exposures`, with the outcome and the index's
-    columns; `spec` and the keywords say how each is read, as in `incr.analyze`.
+    columns; `spec` and the keywords say how each is read, as in `incr.analyze`, but two-sided.
+    `better`, "higher" or "lower", adds the precision and recall of that call to launch. A gap
+    refuses the call, or with `missing="skip"` leaves the user out.
     """
     if not isinstance(index, Index):
         route = "index=incr.surrogate.fit(...) or index=incr.surrogate.scored(...)"
@@ -121,7 +124,9 @@ def _spec(index: Index, spec: Spec | None, missing: str, keywords: dict[str, Any
         refuse("unsupported", field="date", value=given.date, route=route, reason=reason)
     gap = replace(index, short_term=(index.outcome, *index.short_term))  # for its columns alone
     # Named by its columns, as a refusal calls it: any of them may hold the huge number.
-    return given.replace(metrics=[long_term(gap, name=", ".join(gap.columns), missing=missing)])
+    metric = long_term(gap, name=", ".join(gap.columns), missing=missing)
+    # A gap may lie on either side: the check reads both effects two-sided.
+    return given.replace(metrics=[metric], alternative="two-sided")
 
 
 def _refuse_in(name: str, table: object, fault: IncrementError) -> NoReturn:
@@ -170,9 +175,10 @@ def _experiment(
     gap = _gap(name, key, control, total, index, len(used))
     if not used:
         gap = gap._replace(reason=arms[0].reason, n_treatment=sum(arm.n_treatment for arm in arms))
+    sizes = check_all(reading.arms, reading.trigger)
+    told = [*reading.notes, *notes_on(sizes, reading.arms, spec.exposed, alone=True)]
     notes = [
-        replace(note, metric=None, details={**note.details, "experiment": name})
-        for note in reading.notes
+        replace(note, metric=None, details={**note.details, "experiment": name}) for note in told
     ]
     return arms, gap, notes
 
@@ -196,20 +202,18 @@ def _effects(
     log_se, no_lift = None, y[0].reason or fitted[0].reason
     if y[1] is not None and fitted[1] is not None:
         parts = [_level(arm, index) for arm in (control, treatment)]
-        log_se = math.hypot(*(se / (1.0 + level) for level, se in parts)) or None
+        log_se = math.hypot(*(se / ratio for ratio, se in parts)) or None
         no_lift = None if log_se else "zero_variance"
     return _Sides(y, fitted, gap, log_se, no_lift)
 
 
 def _level(arm: Moments, index: Index) -> tuple[float, float]:
-    """An arm's mean outcome over its mean index, less one, and its error; the index's mean is
-    positive.
-    """
+    """An arm's mean outcome over its mean index, and its error; the index's mean is positive."""
     y = mean(arm)
     fitted = mean(weighted(arm, "index", _fitted(index), index.constant))
     ratio = y / fitted
     residual = [(0, 1.0 / fitted), *((at, -by * ratio / fitted) for at, by in _fitted(index))]
-    return ratio - 1.0, math.sqrt(covariance(weighted(arm, "residual", residual)) / arm.n)
+    return ratio, math.sqrt(covariance(weighted(arm, "residual", residual)) / arm.n)
 
 
 def _arm(
@@ -234,6 +238,7 @@ def _arm(
         _fitted(index),
         index.constant,
         covariance=index.covariance,
+        means=index.means,
         units=index.units,
     )
     _, log, diff, _ = found.outcome
@@ -279,7 +284,8 @@ def _gap(
     level = (None, None)
     if control is not None and control.n > 1:
         if mean(weighted(control, "index", _fitted(index), index.constant)) > 0.0:
-            level = _level(control, index)
+            ratio, error = _level(control, index)
+            level = ratio - 1.0, error
     found = _effects(key, control, treatment, index)
     if isinstance(found, str):
         return ExperimentGap(name, arms, *n, None, None, None, None, *level, found)
