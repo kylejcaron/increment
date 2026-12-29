@@ -383,7 +383,7 @@ def _check_metrics(spec: Spec) -> None:
         if len(metrics) == 1 and isinstance(wrong[0], str):  # several may be a column of the data
             value = column = wrong[0]
         route = f"metrics=[incr.mean({column!r})]"
-        if has_kind(wrong[0]) and wrong[0].kind == "index":
+        if wrong and has_kind(wrong[0]) and wrong[0].kind == "index":
             route = "metrics=[incr.long_term(<the index>)]"
         reason = "a metric is a call that says its kind"
         refuse("invalid_option", field="metrics", value=value, route=route, reason=reason)

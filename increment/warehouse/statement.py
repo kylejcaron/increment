@@ -126,10 +126,16 @@ def local_day(instant: object, offset: timedelta) -> object:
     return (instant + ibis.interval(minutes=minutes)).date() if minutes else instant.date()
 
 
-def check_column(field: str, name: object, table: object, holds: str | None = None) -> None:
-    """Refuse a column the table lacks, or one that holds another `cells.Schema` word."""
+def check_column(
+    field: str, name: object, table: object, holds: str | None = None, *, indexed: bool = False
+) -> None:
+    """Refuse a column the table lacks, or one that holds another `cells.Schema` word. An index names
+    its columns, so for one of them (`indexed`) it is the table that can change.
+    """
     if not isinstance(name, str) or name not in table.columns:
         allowed, route = tuple(table.columns), f"{field}=<one of the table's columns>"
+        if indexed:
+            route = f"data=<the table with a column {name!r}>"
         refuse("unknown_column", field=field, value=name, allowed=allowed, route=route)
     kind = table[name].type()
     if holds is not None and word(kind) != holds:

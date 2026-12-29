@@ -491,7 +491,7 @@ class _LazyTable(_UnitStatement):
         check_spelling("metrics", self.named())
         for metric in self.metrics:
             for name in metric.columns:
-                check_column("metrics", name, data)
+                check_column("metrics", name, data, indexed=metric.index is not None)
             refuse_itself(metric)
         for need in self.needs.values():
             for name in {*need.columns} - {UPTAKE, TAKEN}:

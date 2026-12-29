@@ -148,7 +148,13 @@ def _refuse_in(name: str, table: object, fault: IncrementError) -> NoReturn:
             route = f"experiments[{name!r}]={route.removeprefix('data=')}"
         else:
             route = f"{route}, in experiments[{name!r}]"
-    if fault.field in ("arm", "control", "unit", "exposed"):  # `spec` and keywords say them for all
+    if fault.field in (
+        "arm",
+        "control",
+        "unit",
+        "exposed",
+        "allocation",
+    ):  # `spec` and keywords say them for all
         route += APART
     refuse(
         fault.code,

@@ -170,6 +170,13 @@ class IndexCheck(Printed):
             f"and {spread}"
         )
 
+    def said(self) -> str:
+        """All that a checked index says of its check, wherever it is shown."""
+        doubted = len({note.details["experiment"] for note in self.notes})
+        carry = "carries" if doubted == 1 else "carry"
+        more = f"{doubted} of them {carry} a note of the reading: print(index.check)"
+        return "; ".join(filter(None, (self.finding(), doubted and more, self.outliers())))
+
     def outliers(self) -> str:
         """In how many arms the gap is more than chance, on the lift where any arm has it."""
         scale = self._shown_scale()

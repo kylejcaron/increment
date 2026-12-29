@@ -1188,6 +1188,11 @@ def test_a_check_keeps_what_reading_an_experiment_had_to_say(tmp_path):
         ("arms_off_plan", "thinned"),
     ]
     assert "note on 'holed': values are missing more often" in repr(both)
+    [row] = incr.analyze(
+        _experiment(400), metrics=[incr.long_term(index.with_check(both))], **ARMS
+    ).notes
+    for shown in (row.message, repr(index.with_check(both))):
+        assert "3 of them carry a note" in shown
     index.with_check(both).save(tmp_path / "noted.index")
     assert incr.load(tmp_path / "noted.index").check == both
 

@@ -54,7 +54,8 @@ class Index(Printed):
     covariate: tuple[str, ...]  # the index's own, from before exposure
     constant: float
     weights: tuple[float, ...]  # one per column of `columns`
-    covariance: tuple[tuple[float, ...], ...]  # of (constant, *weights); zeros for a scored column
+    # Of the index at the past users' `means`, then of the weights; zeros for a scored column.
+    covariance: tuple[tuple[float, ...], ...]
     units: int | None = None  # past users fitted on; None for a scored column
     left_out: int = 0  # past users with a gap, under missing="skip"
     tenths: tuple[Tenth, ...] = ()  # of each column, in order
@@ -155,8 +156,7 @@ class Index(Printed):
         shown = tuple(_Weight.__dataclass_fields__)
         lines.append(as_text(self._weighted(), shown if self.means else shown[:3]))
         if self.check is not None:
-            said = filter(None, (self.check.finding(), self.check.outliers()))
-            lines.append("; ".join(said))
+            lines.append(self.check.said())
         if self.tenths:
             lines.append("past users in tenths by each column: mean outcome beside mean index")
             lines.append(as_text(self.tenths, Tenth._fields))
@@ -306,8 +306,8 @@ def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -
 def _weights(
     y: np.ndarray, x: np.ndarray, outcome: str, columns: tuple[str, ...], short: int
 ) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """The constant, the weights and their covariance, of which the constant is first, then each
-    column's mean and standard deviation.
+    """The constant, the weights, their covariance as `Index` holds it, and each column's mean and
+    standard deviation.
     """
     n, p = x.shape
     if n <= p + 1:
