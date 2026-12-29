@@ -29,7 +29,7 @@ Outside it nothing is computed, under one code, `out_of_range`, naming field, va
 
 - A textbook method (Welch t, delta method for ratios and relative lift, two-proportion intervals, regression adjustment, Benjamini-Hochberg) is supported once its numbers match an independent implementation (R, SciPy or statsmodels) on a few frozen cases at 1e-9. The tables in `tests/` are those cases.
 - A construction with no outside reference (the package's own sequential boundaries, the exact risk-ratio set, mixed-covariate CUPED, switchback inference) is labelled experimental until one simulation check of its error rate has been run and published.
-- Known small-sample limits are documented in the method's guide. Simulation is one on-demand file that publishes a coverage table in the docs; it gates nothing.
+- Known small-sample limits are documented in the method's guide. Simulation is one on-demand command, `python -m validation`, whose figures the docs print; it gates nothing.
 
 **6. Defaults.** The default is the usual convention of the field wherever its simulation study passes. A stricter guarantee is a named option (`finite_sample`, `exact`) documented with its measured cost in width, power or seconds.
 

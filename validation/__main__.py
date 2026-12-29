@@ -1,0 +1,118 @@
+"""`python -m validation`: measure the figures of the pages again."""
+
+import argparse
+import importlib
+import pkgutil
+import re
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import numpy as np
+
+from validation import studies as study_modules
+from validation._report import Figure, Study, verdict
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _found() -> dict[str, list[Study]]:
+    """The studies of each module of `validation.studies`, in the order they are defined."""
+    found = {}
+    for info in pkgutil.iter_modules(study_modules.__path__):
+        module = importlib.import_module(f"{study_modules.__name__}.{info.name}")
+        found[info.name] = [value for value in vars(module).values() if isinstance(value, Study)]
+    return found
+
+
+def _on_page(figure: Figure, root: Path) -> bool:
+    """Whether every page that prints the figure still shows its text as a whole number."""
+    whole = re.compile(rf"(?<![\d.,]){re.escape(figure.shown)}(?!\d|\.\d)")
+    places = [(figure.page, figure.near)]
+    places += [(one, None) if isinstance(one, str) else one for one in figure.also]
+    for page, near in places:
+        path = root / page
+        if not path.is_file():
+            return False
+        text = path.read_text(encoding="utf-8")
+        lines = [text] if near is None else [line for line in text.splitlines() if near in line]
+        if not any(whole.search(line) for line in lines):
+            return False
+    return True
+
+
+def _list(label: str, one: Study, root: Path) -> bool:
+    ok = True
+    for figure in one.figures.values():
+        missing = not _on_page(figure, root)
+        ok = ok and not missing
+        note = "  not on page" if missing else ""
+        print(f"{label}  {figure.page}  {figure.claim}  {figure.shown}{note}")
+    return ok
+
+
+def _measure(label: str, one: Study, runs: int, root: Path) -> bool:
+    """Run one study and print a line for each of its figures."""
+    result = one.simulate(runs, np.random.default_rng(one.seed))
+    if result.keys() != one.figures.keys():
+        raise ValueError(f"returned {sorted(result)} for the figures {sorted(one.figures)}")
+    if one.runs != 1 and (bare := [key for key, got in result.items() if got.error is None]):
+        raise ValueError(f"no error for {bare}; only an exact sum, with runs=1, has none")
+    ok = True
+    for key, figure in one.figures.items():
+        measured = result[key]
+        if _on_page(figure, root):
+            word = verdict(figure, measured, scale=runs / one.runs)
+        else:
+            word = "not on page"
+        ok = ok and word == "same"
+        error = "-" if measured.error is None else f"{measured.error:.2g}"
+        print(
+            f"{label}  {figure.page}  {figure.claim}  {figure.shown}  "
+            f"{measured.value:.4g}  {error}  {runs}  {word}"
+        )
+    return ok
+
+
+def _run(label: str, one: Study, runs: int, root: Path) -> bool:
+    """`_measure`, timed; a study that fails is named and costs the others nothing."""
+    start = time.perf_counter()
+    try:
+        ok = _measure(label, one, runs, root)
+    except Exception as error:
+        print(f"{label}  {type(error).__name__}: {' '.join(str(error).split())}")
+        ok = False
+    print(f"{label}  {time.perf_counter() - start:.1f} s", flush=True)
+    return ok
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    studies: Mapping[str, Sequence[Study]] | None = None,
+    root: Path = ROOT,
+) -> int:
+    parser = argparse.ArgumentParser(prog="python -m validation", description=__doc__)
+    parser.add_argument("names", nargs="*", help="the studies to run; all of them if none")
+    parser.add_argument("--list", action="store_true", help="print every figure; run nothing")
+    parser.add_argument("--runs", type=int, help="replace each study's own number of runs")
+    args = parser.parse_args(argv)
+    if studies is None:
+        studies = _found()
+    if unknown := [name for name in args.names if name not in studies]:
+        known = ", ".join(sorted(studies)) or "none"
+        print(f"no study named {', '.join(unknown)}; known: {known}", file=sys.stderr)
+        return 2
+    ok = True
+    for name in args.names or studies:
+        for one in studies[name]:
+            label = f"{name}.{one.name}"
+            if args.list:
+                ok &= _list(label, one, root)
+            else:
+                ok &= _run(label, one, one.runs if args.runs is None else args.runs, root)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

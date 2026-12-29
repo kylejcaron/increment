@@ -1,0 +1,102 @@
+"""A figure of a page, a measured value, and the rule that compares them."""
+
+import math
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Literal, NamedTuple
+
+import numpy as np
+
+Kind = Literal["about", "at most", "at least"]
+
+_NUMBER = r"[+\-−]?\d(?:[\d,]*\d)?(?:\.\d+)?"
+_SHOWN = re.compile(
+    rf"(?:(?P<low>{_NUMBER})%? to )?(?P<high>{_NUMBER})(?:(?P<percent>%)| of (?P<of>{_NUMBER}))?"
+)
+
+
+class Measured(NamedTuple):
+    value: float
+    error: float | None = None  # the simulation's standard error; None for an exact sum
+
+
+@dataclass(frozen=True)
+class Figure:
+    page: str  # "docs/guides/caps.md"
+    claim: str  # a few words
+    shown: str  # the text as the page prints it: "9.8%"
+    kind: Kind = "about"
+    near: str | None = None  # words of the figure's own line, where the page repeats the text
+    also: tuple[str | tuple[str, str], ...] = ()  # other pages that print it; (page, near)
+    value: float | None = None  # only where `shown` is no number
+    rounding: float | None = None
+
+
+def _number(text: str) -> float:
+    return float(text.replace(",", "").replace("−", "-"))
+
+
+def read(shown: str) -> tuple[float, float, float]:
+    """The low and high of a figure as printed, and half a unit of its last digit."""
+    match = _SHOWN.fullmatch(shown)
+    if match is None:
+        raise ValueError(f"{shown!r} is no number; give the figure's value= and rounding=")
+    divisor = 100.0 if match["percent"] else _number(match["of"]) if match["of"] else 1.0
+    high = match["high"]
+    low = match["low"] or high
+    half = 0.5 * 10.0 ** -len(high.partition(".")[2])
+    return _number(low) / divisor, _number(high) / divisor, half / divisor
+
+
+def share(hits: int, runs: int) -> Measured:
+    """A share of the runs, with an error that is never zero."""
+    p = (hits + 2) / (runs + 4)
+    return Measured(hits / runs, math.sqrt(p * (1 - p) / (runs + 4)))
+
+
+def average(values: Sequence[float]) -> Measured:
+    """The mean of one value per run, with its standard error."""
+    error = np.std(values, ddof=1) / math.sqrt(len(values))
+    return Measured(float(np.mean(values)), float(error))
+
+
+def verdict(figure: Figure, measured: Measured, scale: float = 1.0) -> Literal["same", "moved"]:
+    """Whether a measurement agrees with the figure; `scale` is its runs over the page's.
+
+    The page's figure is a draw too, so the difference has the error times `sqrt(1 + scale)`;
+    3.5 of those keep some hundred unchanged figures all `same` about 19 times in 20.
+    """
+    if figure.value is not None:
+        low = high = figure.value
+        rounding = figure.rounding or 0.0
+    else:
+        low, high, half = read(figure.shown)
+        if figure.rounding is not None:
+            rounding = figure.rounding
+        else:
+            rounding = half if figure.kind == "about" else 0.0  # a bound is the claim itself
+    allowed = 3.5 * (measured.error or 0.0) * math.sqrt(1 + scale) + rounding + 1e-12
+    above = figure.kind == "at most" or measured.value >= low - allowed
+    below = figure.kind == "at least" or measured.value <= high + allowed
+    return "same" if above and below else "moved"
+
+
+@dataclass(frozen=True)
+class Study:
+    name: str
+    runs: int
+    seed: int
+    figures: Mapping[str, Figure]
+    simulate: Callable[[int, np.random.Generator], Mapping[str, Measured]]
+
+
+def study(
+    *, runs: int, figures: Mapping[str, Figure], seed: int = 0
+) -> Callable[[Callable[[int, np.random.Generator], Mapping[str, Measured]]], Study]:
+    """Declare a simulation, its own size and the figures it measures."""
+
+    def declare(simulate: Callable[[int, np.random.Generator], Mapping[str, Measured]]) -> Study:
+        return Study(simulate.__name__, runs, seed, figures, simulate)  # ty: ignore[missing-attribute]
+
+    return declare

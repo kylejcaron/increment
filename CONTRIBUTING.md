@@ -117,12 +117,13 @@ A test without `integration` that opens a warehouse or a process fails and says 
   saved file that opens. Rule 12 of the engineering standard says how much.
 - **Where.** One file for each part of the package. Add to the file of the feature.
 - **Expected values** come from a closed form, another tool, or the method note, with
-  the source named in the test. Never from running the code.
+  the source named in the test. Never from running the code. A case from another tool is a
+  file in `tests/references/`, written by its generator in `validation/references/`.
 - **See it fail.** Break the code by one line, watch the test catch it, and undo it.
   For a fixed bug, run the test on the code before the fix, in a second worktree.
-- **Random tables** use a fixed seed. A study of coverage or error rates is run once;
-  what it found goes in the method note with the number of runs, and at most one small
-  case of it stays as a `slow` test.
+- **Random tables** use a fixed seed. A study of coverage or error rates is a file in
+  `validation/studies/`, and the page prints what it measures; at most one small case of it
+  stays as a `slow` test.
 - **Warehouses.** `tests/warehouse_support.py` gives DuckDB in memory, or a schema
   of its own on PostgreSQL. A test must run on both. Mark one `cloud` if it reaches SQL
   that no `cloud` test reaches yet: those also run on Snowflake and BigQuery, where
@@ -137,8 +138,8 @@ and the guides in order and compares what they print, and
 Some change moves a number, an interval or a verdict that users have seen. Make it
 alone, in its own pull request, with:
 
-1. **The reason, measured.** What was wrong, in which case, and by how much: a
-   closed form, another tool, or a simulation with its number of runs.
+1. **The reason, measured.** What was wrong, in which case, and by how much: a closed
+   form, another tool, or a study in `validation/studies/`, new or updated.
 2. **The method note.** Change the formula in the unit's note in
    [docs/development/methods/](docs/development/methods/). A derivation goes there,
    not in the code.

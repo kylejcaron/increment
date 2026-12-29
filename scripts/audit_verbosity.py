@@ -20,7 +20,16 @@ WORDS = re.compile(
     r"|eppo|statsig|optimizely|growthbook|launchdarkly|vwo|split\.io)\b",
     re.IGNORECASE,
 )
-FOLDERS = ("increment", "tests", "scripts", "integration", "docs", "examples", "noxfile.py")
+FOLDERS = (
+    "increment",
+    "tests",
+    "scripts",
+    "integration",
+    "docs",
+    "examples",
+    "validation",
+    "noxfile.py",
+)
 DIRECTIVE = re.compile(r"#!|#.*coding[:=]|#\s*(?:noqa|type:|ruff:|fmt:)")
 
 
