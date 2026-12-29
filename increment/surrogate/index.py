@@ -89,7 +89,10 @@ class Index(Printed):
             for column, weight in zip(self.columns, self.weights, strict=True):
                 if not (held[column].is_numeric() or held[column] == nw.Boolean):
                     _not_numeric("table", column, held[column])
-                total = total + nw.col(column).cast(nw.Float64) * weight
+                value = nw.col(column)
+                if held[column] == nw.Boolean:  # PostgreSQL casts one to a whole number alone
+                    value = value.cast(nw.Int32)
+                total = total + value.cast(nw.Float64) * weight
             return frame.with_columns(total.fill_nan(None).alias(name)).to_native()
         total = np.full(len(frame), self.constant)
         for column, weight in zip(self.columns, self.weights, strict=True):
@@ -259,7 +262,9 @@ def _numbers(frame: nw.DataFrame, name: str, field: str, argument: str) -> np.nd
         return read_numbers(frame[name], field)
     except InvalidData as refused:
         if "mend" in refused.details:  # numbers written badly, and how to mend them
-            raise
+            route = f"{argument}=<the table with {name!r} as numbers>"
+            given = {"field": field, "value": name, "details": refused.details}
+            refuse("not_numeric", **given, route=route)
     _not_numeric(field, name, frame[name].dtype, argument)
 
 

@@ -67,9 +67,9 @@ def _duckdb(frame: pl.DataFrame) -> ibis.Table:
     ids=["polars", "pandas", "pyarrow", "duckdb"],
 )
 def test_scoring_adds_the_index_in_every_library(made):
-    past = _past(60).with_row_index("id")
+    past = _past(60).with_columns(id=pl.int_range(60))
     index = incr.surrogate.fit(past, **FIT)
-    table = made(past)
+    table = made(past.with_columns(pl.col("s2").cast(pl.Boolean)))
 
     scored = index.score(table)
 
@@ -154,7 +154,7 @@ def _null_outcome(past: pl.DataFrame) -> pl.DataFrame:
             {},
             "not_numeric",
             "s2",
-            "as numbers",
+            "history=<the table with 's2' as numbers>",
         ),
         (
             lambda past: past.with_columns(s1=pl.lit(float("inf"))),
@@ -230,7 +230,8 @@ def test_a_user_with_a_gap_gets_no_index(made):
 @pytest.mark.parametrize(
     ("made", "name", "code", "route"),
     [
-        (lambda past: past.with_columns(s1=pl.lit("a")), None, "not_numeric", "as numbers"),
+        (lambda past: past.with_columns(s1=pl.lit("a")), None, "not_numeric", "table="),
+        (lambda past: past.with_columns(s1=pl.lit("$1,200")), None, "not_numeric", "table="),
         (lambda past: past, "s1", "conflicting_option", "name="),
     ],
 )
