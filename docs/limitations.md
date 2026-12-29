@@ -123,7 +123,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 ### Surrogate indexes
 
-The [long-term row](guides/long-term.md) holds only if four things do. A check on past experiments can show that one failed; it cannot prove that all hold. In the [simulation](guides/long-term.md#how-well-it-does), with experiments of 16,000 users (100,000 for the line through spend) and a usual effect of 0.275 on a control mean of 8, its 95% interval held the truth:
+The [long-term row](guides/long-term.md) holds only if four things do. A check on past experiments can show that one failed; it cannot prove that all hold. In a simulation, whose [main rows](guides/long-term.md#how-well-it-does) are in the guide, with experiments of 16,000 users (100,000 for the line through spend) and a usual effect of 0.275 on a control mean of 8, its 95% interval held the truth:
 
 - 47 to 66 times in 100 on the lift (46 to 65 on the difference) where a change also moved the outcome outside the index's columns, by 0.10 or by 0 on average, with a spread of 0.10 between experiments in both;
 - 63 to 83 on the lift (64 to 83 on the difference) where the weights are not what moving a column does, because a user's own habits move both;
