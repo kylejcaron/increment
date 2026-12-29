@@ -486,6 +486,16 @@ def test_a_log_of_a_past_experiment_is_checked_as_its_units_are(logs):
 
     [found] = incr.surrogate.check(index, {"e": data}, **given).experiments
 
+    # A table beside the log that names its arm otherwise is checked in a call of its own.
+    renamed = frame.rename(variant="arm")
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"log": data, "rows": renamed}, arm="variant", **given)
+    assert (refused.value.code, refused.value.field) == ("conflicting_option", "arm")
+    assert "check this one in a call of its own" in refused.value.route
+    apart = incr.surrogate.check(index, {"log": data}, **given)
+    apart += incr.surrogate.check(index, {"rows": renamed}, arm="variant", unit="user", **given)
+    assert [one.experiment for one in apart.experiments] == ["log", "rows"]
+
     bare = exposures(logs, {"x": measure.total(events, days=4, **AMOUNT)})
     with pytest.raises(incr.IncrementError) as refused:
         incr.surrogate.check(index, {"e": bare}, control="a")

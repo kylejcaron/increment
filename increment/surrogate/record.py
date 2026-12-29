@@ -159,9 +159,10 @@ class IndexCheck(Printed):
         counted = _counted(pooled.experiments, "past experiment")
         if not pooled.experiments:
             tried = _counted(len(self.experiments), "past experiment")
-            return f"{tried} checked it, with no lift gap to show"
+            whole = "as a whole" if self._beyond("lift")[1] else "to show"
+            return f"{tried} checked this index, and none has a lift gap {whole}"
         if pooled.mean is None:
-            return f"{counted} with a lift gap checked it, too few for an average gap"
+            return f"{counted} with a lift gap checked this index, too few for an average gap"
         mean, low, high = map(math.expm1, (pooled.mean, pooled.lower, pooled.upper))
         if high < 0:
             ends = f"{-high:.1%} to {-low:.1%} lower"
@@ -169,10 +170,7 @@ class IndexCheck(Printed):
             ends = f"{low:.1%} to {high:.1%} higher"
         else:
             ends = f"from {-low:.1%} lower to {high:.1%} higher"
-        spread = "the experiments differ by no more than chance explains"
-        if pooled.spread >= 5e-4:  # else it would read as 0.0%
-            spread = "beyond chance, the gap differs between experiments by about "
-            spread += f"{pooled.spread:.1%}"
+        spread = _differ(pooled, self.alpha, f"{100 * pooled.spread:.2g}%")
         return (
             f"in {counted} the outcome's treatment-to-control ratio was on average "
             f"{abs(mean):.1%} {'lower' if mean < 0 else 'higher'} than the index's ({ends}), "
@@ -185,8 +183,8 @@ class IndexCheck(Printed):
             out, arms = self._beyond(scale)
             if arms:
                 return (
-                    f"in {out} of {_of(arms)} the {scale} gap's "
-                    f"{1.0 - self.alpha:.4g} interval leaves out zero"
+                    f"in {out} of {_of(arms)} with a {scale} gap, its {1.0 - self.alpha:.4g} "
+                    "interval leaves out zero"
                 )
         return ""
 
@@ -251,12 +249,12 @@ class IndexCheck(Printed):
         """The average gap on each scale, and the arms beyond their own error."""
         lines = [self.finding()]
         if (lift := self.pooled("lift")).mean is not None:
-            lines[0] += f" ({_apart(lift.q_p_value)})"
+            lines[0] += f" (p = {lift.q_p_value:.2g})"
         if (diff := self.pooled("diff")).mean is not None:
             lines.append(
                 f"in the outcome's units the gap was {diff.mean:+.3g} on average "
-                f"({diff.lower:+.3g} to {diff.upper:+.3g}), and beyond chance it differs by about "
-                f"{diff.spread:.3g} ({_apart(diff.q_p_value)})"
+                f"({diff.lower:+.3g} to {diff.upper:+.3g}), and "
+                f"{_differ(diff, self.alpha, f'{diff.spread:.3g}')} (p = {diff.q_p_value:.2g})"
             )
         if outliers := self.outliers():
             lines.append(f"{outliers}; by chance about {self.alpha:.0%} of arms would")
@@ -283,16 +281,19 @@ class IndexCheck(Printed):
             shown = shown or "no precision, as the index never made it"
             found = found or "no recall, as the outcome never made it"
             lines.append(f"of the call to launch ({better!r}): {shown}, {found}")
-        moved = sum(one.outcome_call != "inconclusive" for one in arms)
+        moved = sum(one.index_call != "inconclusive" for one in arms)
         lines.append(
-            f"the outcome itself is seen to move in {moved} of {_of(len(arms))}; "
-            "where nothing moves, a wrong weight does not show"
+            f"the index itself moves in {moved} of {_of(len(arms))}; "
+            "where it does not, a wrong weight does not show"
         )
         return lines
 
 
-def _apart(p: float) -> str:
-    return f"with one gap for all, chance would set them this far apart with probability {p:.2g}"
+def _differ(pooled: Pooled, alpha: float, size: str) -> str:
+    """How the experiments' gaps differ: a size only where the test finds more than chance."""
+    if pooled.q_p_value >= alpha or not pooled.spread:
+        return "the experiments differ by no more than chance can explain"
+    return f"beyond chance, the gap differs between experiments by about {size}"
 
 
 def _of(arms: int) -> str:

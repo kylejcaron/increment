@@ -880,6 +880,7 @@ def test_an_arm_without_an_estimate_stays_with_its_reason(bad):
     assert (arms["lost", "t"].gap_diff_se, arms["lost", "t"].index_call) == (None, "inconclusive")
     gaps = {one.experiment: one for one in check.experiments}
     assert (gaps["lost"].reason, gaps["lost"].diff, gaps["partly"].reason) == (reason, None, None)
+    assert gaps["lost"].n_treatment == arms["lost", "t"].n_treatment
     # The lone user of arm "u" is in no figure of its experiment.
     kept = incr.surrogate.check(index, good | {"partly": table}, **given)
     assert gaps["partly"] == kept.experiments[-1] and gaps["partly"].arms == 1
@@ -923,7 +924,7 @@ def test_the_calls_are_counted_beside_what_chance_would_give():
     calls = [
         ("higher", "higher"),
         ("higher", "higher"),
-        ("higher", "lower"),
+        ("higher", "inconclusive"),
         ("lower", "lower"),
         ("inconclusive", "inconclusive"),
         ("inconclusive", "inconclusive"),
@@ -933,15 +934,33 @@ def test_the_calls_are_counted_beside_what_chance_would_give():
 
     lines = [line.split() for line in repr(check).splitlines()]
 
-    assert ["higher", "2", "1", "0"] in lines
+    assert ["higher", "2", "0", "1"] in lines
     assert ["lower", "0", "1", "0"] in lines
     assert ["inconclusive", "0", "0", "2"] in lines
-    # agreement 5 of 6; by chance (3*2 + 1*2 + 2*2) / 36, each call's share of the outcome's times
+    # agreement 5 of 6; by chance (3*2 + 1*1 + 2*3) / 36, each call's share of the outcome's times
     # its share of the index's
     shown = repr(check)
-    assert "agree on 83% of arms" in shown and "would on 33%" in shown
+    assert "agree on 83% of arms" in shown and "would on 36%" in shown
     # precision 2 of the 2 the index calls higher; recall 2 of the 3 the outcome calls higher
     assert "precision 100%, recall 67%" in shown
+    # the index's own call, not the outcome's, says where a wrong weight could show
+    assert "index itself moves in 3 of 6 arms" in shown
+
+
+def test_no_spread_is_reported_that_chance_explains():
+    index = incr.surrogate.fit(_past(), **FIT)
+    # One true gap: the outcome stands still and the index moves alike in all twelve.
+    named = {f"e{k}": _experiment(1000, seed=20 + k) for k in range(12)}
+
+    check = incr.surrogate.check(index, named, **ARMS)
+
+    for scale in ("lift", "diff"):
+        pooled = check.pooled(scale)
+        assert pooled.spread > 0 and pooled.q_p_value >= 0.05
+    result = incr.analyze(_experiment(), metrics=[incr.long_term(index.with_check(check))], **ARMS)
+    [note] = [note for note in result.notes if note.code == "checked"]
+    for shown in (repr(check), repr(index.with_check(check)), note.message):
+        assert "chance can explain" in shown and "beyond chance" not in shown
 
 
 def test_the_pooled_gap_is_what_a_table_of_the_gaps_gives():
@@ -1189,7 +1208,8 @@ def test_a_fault_of_one_experiment_alone_is_checked_apart():
     with pytest.raises(incr.IncrementError) as refused:
         incr.surrogate.check(index, {"good": good, "second": shouted}, **ARMS)
 
-    assert " + incr.surrogate.check(index, {'second': <its table>}, control=" in refused.value.route
+    assert refused.value.route.startswith("control=")
+    assert "check this one in a call of its own" in refused.value.route
     apart = incr.surrogate.check(index, {"second": shouted}, arm="arm", control="C")
     both = incr.surrogate.check(index, {"good": good}, **ARMS) + apart
     assert [one.experiment for one in both.experiments] == ["good", "second"]
@@ -1204,7 +1224,23 @@ def test_no_name_of_the_checks_own_reaches_a_refusal():
 
     assert refused.value.code == "not_representable"
     assert "gap" not in str(refused.value)
+    assert refused.value.value == "y, s1"
     assert "experiments['a']" in refused.value.route
+
+
+def test_a_refusal_of_one_experiment_keeps_the_names_and_drops_what_a_check_refuses():
+    index = incr.surrogate.scored("s1", outcome="gap")
+    bare = _experiment(40).to_pandas().assign(measures=1.0)
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"a": bare}, **ARMS)
+    assert refused.value.value == "gap"
+    assert refused.value.route == "experiments['a']=<the table with a column 'gap'>"
+
+    twice = _experiment(40).with_columns(gap=pl.col("y"), user=pl.int_range(pl.len()) // 2)
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"a": twice}, unit="user", **ARMS)
+    assert refused.value.code == "duplicate_units" and "date=" not in refused.value.route
 
 
 def test_a_past_experiment_that_is_a_summary_is_refused():

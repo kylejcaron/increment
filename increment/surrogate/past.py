@@ -18,7 +18,7 @@ from increment.errors import CODES, IncrementError, check_choice, check_text, re
 from increment.metrics import BETTER, long_term
 from increment.moments import Moments, covariance, mean, weighted
 from increment.plan import first_test
-from increment.reading import read
+from increment.reading import read, source_of
 from increment.spec import Spec
 from increment.summary import Summary
 from increment.surrogate import unit
@@ -27,6 +27,7 @@ from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
 
 GAP = "gap"  # the metric an experiment is read as
 EXPERIMENTS = "experiments={'<name>': <the experiment's table>, ...}"
+APART = "; if the other experiments are read otherwise, check this one in a call of its own and add them with +"
 
 Weights = list[tuple[int, float]]  # a column's place in the moments, and its weight
 Estimates = tuple[Any, compare.Estimate | None, compare.Estimate, Any]  # as `unit.estimates`
@@ -147,27 +148,28 @@ def _spec(index: Index, spec: Spec | None, missing: str, keywords: dict[str, Any
 
 def _refuse_in(name: str, table: object, fault: IncrementError, index: Index) -> NoReturn:
     """The refusal of one experiment's data: named, with a route that a check can follow."""
-    route, column = fault.route, fault.value
-    if column == GAP:  # the name the outcome and the inputs are read under
-        column, route = index.outcome, route.replace(repr(GAP), repr(index.outcome))
-    shared = fault.field in ("arm", "unit", "exposed")
-    code, own = fault.code, fault.field == "metrics"  # a route that would change what is read
-    if code == "unknown_control" or (code == "unknown_column" and shared):
-        alone = f"incr.surrogate.check(index, {{{name!r}: <its table>}}, {route}, ...)"
-        route = f"incr.surrogate.check(index, <the other experiments>, ...) + {alone}"
-    elif own and code == "missing_values":
+    route, column, code = fault.route, fault.value, fault.code
+    own = fault.field == "metrics"  # its route would change what the check reads
+    if column == GAP and code in ("not_representable", "impossible_moments"):
+        column = ", ".join((index.outcome, *index.columns))  # any of them may be the huge one
+        route = route.replace(f"the column {GAP!r}", f"the columns {column}")
+    if own and code == "missing_values":
         route = f"missing='skip', with a null for any infinite value of {column!r}"
     else:
-        if own and code == "unknown_column" and hasattr(table, "measures"):
+        if own and code == "unknown_column" and source_of(table) == "exposures":
             route = f"data=incr.Exposures(..., measures={{..., {column!r}: <its measure>}})"
         elif own and code == "unknown_column":
             route = f"data=<the table with a column {column!r}>"
         elif own and code == "not_numeric":
             route = f"data=<the table with {column!r} as numbers>"
+        elif code == "duplicate_units":
+            route = route.split(" or date=")[0]  # a check reads no days
         if route.startswith("data="):
             route = f"experiments[{name!r}]={route.removeprefix('data=')}"
         else:
             route = f"{route}, in experiments[{name!r}]"
+    if fault.field in ("arm", "control", "unit", "exposed"):  # `spec` and keywords say them for all
+        route += APART
     refuse(
         fault.code,
         field=fault.field,
@@ -191,7 +193,8 @@ def _experiment(
     used = [p[2] for p, arm in zip(pairs, arms, strict=True) if arm.gap_diff_se is not None]
     total = reduce(add, used) if used else None
     gap = _gap(name, key, control, total, index, len(used))
-    gap = gap if used else gap._replace(reason=arms[0].reason)
+    if not used:
+        gap = gap._replace(reason=arms[0].reason, n_treatment=sum(arm.n_treatment for arm in arms))
     notes = [
         replace(note, metric=None, details={**note.details, "experiment": name})
         for note in reading.notes

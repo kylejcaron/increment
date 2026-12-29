@@ -139,7 +139,7 @@ class Index(Printed):
         lines.append(as_text(self._weighted(), tuple(_Weight.__dataclass_fields__)))
         if self.check is not None:
             said = filter(None, (self.check.finding(), self.check.outliers()))
-            lines.append(f"checked: {'; '.join(said)}")
+            lines.append("; ".join(said))
         if self.tenths:
             lines.append("past users in tenths by each column: mean outcome beside mean index")
             lines.append(as_text(self.tenths, Tenth._fields))
