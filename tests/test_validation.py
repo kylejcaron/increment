@@ -1,7 +1,10 @@
 """The command that makes the simulated figures of the pages come out again."""
 
+import pkgutil
+
 import pytest
 
+from validation import studies as study_modules
 from validation.__main__ import main
 from validation._report import Figure, Measured, average, read, share, study, verdict
 
@@ -169,6 +172,14 @@ def test_a_figure_in_words_is_not_found_inside_another_word(tmp_path):
 
 def test_every_figure_of_the_studies_is_on_its_page():
     assert main(["--list"]) == 0
+
+
+def test_a_study_that_cannot_be_imported_is_named(monkeypatch, capsys):
+    found = list(pkgutil.iter_modules(study_modules.__path__))
+    found.append(pkgutil.ModuleInfo(None, "no_such_study", False))
+    monkeypatch.setattr(pkgutil, "iter_modules", lambda path: found)
+    assert main(["--list"]) == 1
+    assert "no_such_study  ModuleNotFoundError" in capsys.readouterr().out
 
 
 def test_a_name_that_is_no_study_runs_nothing(tmp_path, capsys):

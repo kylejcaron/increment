@@ -17,11 +17,15 @@ from validation._report import Figure, Study, verdict
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _found() -> dict[str, list[Study]]:
-    """The studies of each module of `validation.studies`, in the order they are defined."""
-    found = {}
+def _found() -> dict[str, list[Study] | Exception]:
+    """Each module's studies in the order they are defined, or why it cannot be imported."""
+    found: dict[str, list[Study] | Exception] = {}
     for info in pkgutil.iter_modules(study_modules.__path__):
-        module = importlib.import_module(f"{study_modules.__name__}.{info.name}")
+        try:
+            module = importlib.import_module(f"{study_modules.__name__}.{info.name}")
+        except Exception as error:
+            found[info.name] = error
+            continue
         found[info.name] = [value for value in vars(module).values() if isinstance(value, Study)]
     return found
 
@@ -43,6 +47,10 @@ def _lacking(figure: Figure, root: Path) -> str | None:
         if not any(whole.search(line) for line in lines):
             return page
     return None
+
+
+def _failed(label: str, error: Exception) -> None:
+    print(f"{label}  {type(error).__name__}: {' '.join(str(error).split())}")
 
 
 def _list(label: str, one: Study, root: Path) -> bool:
@@ -84,7 +92,7 @@ def _run(label: str, one: Study, runs: int, root: Path) -> bool:
     try:
         ok = _measure(label, one, runs, root)
     except Exception as error:
-        print(f"{label}  {type(error).__name__}: {' '.join(str(error).split())}")
+        _failed(label, error)
         ok = False
     print(f"{label}  {time.perf_counter() - start:.1f} s", flush=True)
     return ok
@@ -92,7 +100,7 @@ def _run(label: str, one: Study, runs: int, root: Path) -> bool:
 
 def main(
     argv: Sequence[str] | None = None,
-    studies: Mapping[str, Sequence[Study]] | None = None,
+    studies: Mapping[str, Sequence[Study] | Exception] | None = None,
     root: Path = ROOT,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m validation", description=__doc__)
@@ -108,7 +116,12 @@ def main(
         return 2
     ok = True
     for name in args.names or studies:
-        for one in studies[name]:
+        found = studies[name]
+        if isinstance(found, Exception):
+            _failed(name, found)
+            ok = False
+            continue
+        for one in found:
             label = f"{name}.{one.name}"
             if args.list:
                 ok &= _list(label, one, root)
