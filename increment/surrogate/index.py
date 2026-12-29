@@ -70,7 +70,10 @@ class Index(Printed):
         return (*self.short_term, *self.covariate)
 
     def with_check(self, check: IndexCheck) -> "Index":
-        """The index with the check of its gap on past experiments, which must be of this index."""
+        """The index with the check of its gap on past experiments, which must be of this index.
+
+        It replaces an earlier check: `index.with_check(index.check + later)` adds to one.
+        """
         if not check.is_of(self):
             route = "index.with_check(incr.surrogate.check(index, <the past experiments>, ...))"
             reason, value = "the check is of another index", check.outcome

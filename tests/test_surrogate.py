@@ -874,11 +874,18 @@ def test_an_experiments_gap_adds_up_its_treatment_arms():
     merged = two.with_columns(arm=pl.col("arm").replace({"t1": "t", "t2": "t"}))
 
     split = incr.surrogate.check(index, {"a": two}, **ARMS)
-    [whole] = incr.surrogate.check(index, {"a": merged}, **ARMS).experiments
+    one_arm = incr.surrogate.check(index, {"a": merged}, **ARMS)
+    [whole] = one_arm.experiments
 
     assert len(split.arms) == 2
     [found] = split.experiments
     _same_gap(found, whole._replace(arms=2))
+    # Arms that add up to nothing are still seen: each has a row of its own under the experiment.
+    shown = [line.split() for line in repr(split).splitlines() if line.startswith("  t")]
+    assert [row[0] for row in shown] == ["t1", "t2"]
+    lift = math.expm1(split.arms[0].outcome_log - split.arms[0].index_log)
+    assert shown[0][2] == f"{lift:+.1%}"
+    assert not [line for line in repr(one_arm).splitlines() if line.startswith("  t")]
 
 
 @pytest.mark.parametrize("bad", ["one user", "no outcome"])
@@ -1066,6 +1073,10 @@ def test_a_checked_index_says_so_on_its_row(experiments):
         }
     )
     assert ("too few" in repr(check)) == few == ("too few" in repr(checked))
+    assert ("could be compared" in note.message) == few
+    # However few the experiments, the arms beyond their own error are said.
+    assert f"; {check.outliers()}; the interval does not include that" in note.message
+    assert check.outliers() in repr(checked)
 
 
 @pytest.mark.parametrize(

@@ -146,9 +146,10 @@ def _notes(metric: str, index: Index) -> list[Note]:
 def _checked(metric: str, conditions: str, check: IndexCheck) -> Note:
     """The note of an index that past experiments have checked, with what they showed."""
     pooled = check.pooled("lift")
+    outliers = check.outliers()  # what an average hides, however few the experiments
     message = f"{conditions}; {check.finding()}"
-    if pooled.mean is not None:
-        message += "; the interval does not include that"
+    if outliers:
+        message += f"; {outliers}; the interval does not include that"
     details = {
         "experiments": pooled.experiments,
         "gap": None if pooled.mean is None else math.expm1(pooled.mean),

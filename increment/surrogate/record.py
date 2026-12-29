@@ -162,7 +162,7 @@ class IndexCheck(Printed):
             whole = "as a whole" if self._beyond("lift")[1] else "to show"
             return f"{tried} checked this index, and none has a lift gap {whole}"
         if pooled.mean is None:
-            return f"{counted} with a lift gap checked this index, too few for an average gap"
+            return f"{counted} could be compared with this index on the lift, too few for an average gap"
         mean, low, high = map(math.expm1, (pooled.mean, pooled.lower, pooled.upper))
         if high < 0:
             ends = f"{-high:.1%} to {-low:.1%} lower"
@@ -184,8 +184,8 @@ class IndexCheck(Printed):
             out, arms = self._beyond(scale)
             if arms:
                 return (
-                    f"in {out} of {_of(arms)} with a {scale} gap, its {1.0 - self.alpha:.4g} "
-                    "interval leaves out zero"
+                    f"the {scale} gap's {1.0 - self.alpha:.4g} interval leaves out zero in "
+                    f"{out} of {_of(arms)} that {'has' if arms == 1 else 'have'} one"
                 )
         return ""
 
@@ -232,19 +232,33 @@ class IndexCheck(Printed):
         head += ["diff gap", f"{level} interval", "level"]
         rows = [head]
         for one in self.experiments:
-            row = [one.experiment, str(one.n_control + one.n_treatment)]
-            if one.log is None:
-                row += ["none" if one.diff is None else REASONS[one.reason], ""]
-            else:
-                low, high = (math.expm1(one.log + side * z * one.log_se) for side in (-1, 1))
-                row += [f"{one.lift:+.1%}", f"{low:+.1%} to {high:+.1%}"]
-            if one.diff is None:
-                row += ["none", ""]
-            else:
-                half = z * one.diff_se
-                row += [f"{one.diff:+.3g}", f"{one.diff - half:+.3g} to {one.diff + half:+.3g}"]
-            rows.append([*row, "none" if one.level is None else f"{one.level:+.1%}"])
+            log, diff = (one.log, one.log_se), (one.diff, one.diff_se)
+            gaps = self._gaps(log, diff, one.reason, z)
+            level = "none" if one.level is None else f"{one.level:+.1%}"
+            rows.append([one.experiment, str(one.n_control + one.n_treatment), *gaps, level])
+            arms = [arm for arm in self.arms if arm.experiment == one.experiment]
+            for arm in arms if len(arms) > 1 else ():
+                log, diff = (None, None), (None, None)
+                if arm.gap_log_se is not None:
+                    log = arm.outcome_log - arm.index_log, arm.gap_log_se
+                if arm.gap_diff_se is not None:
+                    diff = arm.outcome_diff - arm.index_diff, arm.gap_diff_se
+                gaps = [cell if cell != "none" else "" for cell in self._gaps(log, diff, None, z)]
+                rows.append([f"  {arm.arm}", str(arm.n_control + arm.n_treatment), *gaps, ""])
         return rows
+
+    @staticmethod
+    def _gaps(log: tuple, diff: tuple, reason: str | None, z: float) -> list[str]:
+        """A gap and its interval as a lift and then as a difference, or "none"."""
+        cells = ["none" if diff[0] is None or reason is None else REASONS[reason], ""]
+        if log[0] is not None:
+            low, high = (math.expm1(log[0] + side * z * log[1]) for side in (-1, 1))
+            cells = [f"{math.expm1(log[0]):+.1%}", f"{low:+.1%} to {high:+.1%}"]
+        if diff[0] is None:
+            return [*cells, "none", ""]
+        half = z * diff[1]
+        low, high = diff[0] - half, diff[0] + half
+        return [*cells, f"{diff[0]:+.3g}", f"{low:+.3g} to {high:+.3g}"]
 
     def _averages(self) -> list[str]:
         """The average gap on each scale, and the arms beyond their own error."""
