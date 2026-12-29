@@ -37,6 +37,8 @@ class _Weight:
     column: str
     weight: float
     se: float
+    mean: float | None  # over the past users fitted on
+    spread: float | None  # their standard deviation
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -52,6 +54,9 @@ class Index(Printed):
     units: int | None = None  # past users fitted on; None for a scored column
     left_out: int = 0  # past users with a gap, under missing="skip"
     tenths: tuple[Tenth, ...] = ()  # of each column, in order
+    # Each column's mean and standard deviation over the past users; empty for a scored column.
+    means: tuple[float, ...] = ()
+    spreads: tuple[float, ...] = ()
     check: IndexCheck | None = None  # how it did on past experiments, once checked
 
     kind: ClassVar[str] = HOLDS
@@ -111,8 +116,8 @@ class Index(Printed):
         return frame.with_columns(added.fill_nan(None)).to_native()
 
     def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
-        """The constant and the weights with their errors, or with `of="tenths"` the past users in
-        tenths by each column, as a dataframe.
+        """The constant and the weights with their errors and each column's past mean and spread,
+        or with `of="tenths"` the past users in tenths by each column, as a dataframe.
         """
         check_choice("of", of, ("weights", "tenths"))
         if of == "tenths":
@@ -121,8 +126,10 @@ class Index(Printed):
 
     def _weighted(self) -> list[_Weight]:
         names, values = ("(constant)", *self.columns), (self.constant, *self.weights)
+        none = (None,) * len(self.columns)
+        means, spreads = (None, *(self.means or none)), (None, *(self.spreads or none))
         return [
-            _Weight(name, value, float(np.sqrt(self.covariance[at][at])))
+            _Weight(name, value, float(np.sqrt(self.covariance[at][at])), means[at], spreads[at])
             for at, (name, value) in enumerate(zip(names, values, strict=True))
         ]
 
@@ -195,7 +202,9 @@ def fit(
         given = {"field": roles[at], "value": name, "details": details}
         refuse("missing_values", route='missing="skip"', **given)
     y, x = values[kept, 0], values[kept, 1:]
-    constant, weights, covariance = _weights(y, x, outcome, columns, len(short_term))
+    constant, weights, covariance, means, spreads = _weights(
+        y, x, outcome, columns, len(short_term)
+    )
     return Index(
         outcome=outcome,
         short_term=short_term,
@@ -206,6 +215,8 @@ def fit(
         units=len(y),
         left_out=int((~kept).sum()),
         tenths=_tenths(columns, x, y, constant + x @ weights),
+        means=tuple(means.tolist()),
+        spreads=tuple(spreads.tolist()),
     )
 
 
@@ -227,6 +238,8 @@ def load(saved: Mapping[str, object]) -> Index:
         constant=float(found.constant),
         weights=tuple(map(float, found.weights)),
         covariance=tuple(tuple(map(float, row)) for row in found.covariance),
+        means=tuple(map(float, found.means)),
+        spreads=tuple(map(float, found.spreads)),
     )
     columns, size = found.columns, len(found.columns) + 1
     if not found.short_term or len({found.outcome, *columns}) != size:
@@ -235,6 +248,10 @@ def load(saved: Mapping[str, object]) -> Index:
         raise ValueError("the index has a column without a weight, or a weight without an error")
     if any(found.covariance[at][at] < 0.0 for at in range(size)):
         raise ValueError("the index has a weight with a negative variance")
+    if len(found.means) != len(found.spreads) or len(found.means) not in (0, size - 1):
+        raise ValueError("the index has a column without a mean or a spread")
+    if not all(spread > 0.0 for spread in found.spreads):
+        raise ValueError("the index has a column with no spread")
     if found.check is not None and not found.check.is_of(found):
         raise ValueError("the check in the index is of another index")
     return found
@@ -294,8 +311,10 @@ def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -
 
 def _weights(
     y: np.ndarray, x: np.ndarray, outcome: str, columns: tuple[str, ...], short: int
-) -> tuple[float, np.ndarray, np.ndarray]:
-    """The constant, the weights and their covariance, of which the constant is first."""
+) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The constant, the weights and their covariance, of which the constant is first, then each
+    column's mean and standard deviation.
+    """
     n, p = x.shape
     if n <= p + 1:
         reason = f"{n} past users with every value are too few for {p} columns and a constant"
@@ -333,7 +352,9 @@ def _weights(
     back = np.diag(np.concatenate([[largest], largest / size]))  # to the columns as they are
     back[0, 1:] = -(x[0] + mean) * largest / size
     coefficients = back @ b
-    return float(y[0] + coefficients[0]), coefficients[1:], back @ v @ back.T
+    spreads = size * np.linalg.norm(z[:, 1:], axis=0) / np.sqrt(n - 1)
+    covariance = back @ v @ back.T
+    return float(y[0] + coefficients[0]), coefficients[1:], covariance, x[0] + mean, spreads
 
 
 def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -> NoReturn:

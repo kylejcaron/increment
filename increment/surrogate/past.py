@@ -141,6 +141,8 @@ def _spec(index: Index, spec: Spec | None, missing: str, keywords: dict[str, Any
         weights=weights,
         covariance=(),
         tenths=(),
+        means=(),
+        spreads=(),
         check=None,
     )
     return given.replace(metrics=[long_term(gap, name=GAP, missing=missing)])

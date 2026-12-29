@@ -103,6 +103,9 @@ def test_an_index_file_reads_back_or_says_it_is_stale(tmp_path):
     path = tmp_path / "revenue.index"
     fitted = incr.surrogate.fit(_past(60), **FIT)
     checked = fitted.with_check(incr.surrogate.check(fitted, {"a": _experiment(60)}, **ARMS))
+    z = _past(60).select(fitted.columns).to_numpy()
+    assert fitted.means == pytest.approx(z.mean(0).tolist(), rel=1e-12)
+    assert fitted.spreads == pytest.approx(z.std(0, ddof=1).tolist(), rel=1e-12)
     for index in (checked, incr.surrogate.scored("s1", outcome="y")):
         index.save(path)
         assert incr.load(path) == index
@@ -113,7 +116,9 @@ def test_an_index_file_reads_back_or_says_it_is_stale(tmp_path):
     path.write_text(json.dumps(saved | {"format": saved["format"] + 1}))
     with pytest.raises(incr.StaleArtifact):
         incr.load(path)
-    for body in ({"outcome": "y"}, saved["body"] | {"weights": []}, [1]):
+    wrong = [{"weights": []}, {"means": [1.0, 2.0], "spreads": [1.0, 2.0]}]
+    wrong += [{"means": [1.0]}, {"means": [1.0], "spreads": [0.0]}]
+    for body in ({"outcome": "y"}, *(saved["body"] | one for one in wrong), [1]):
         path.write_text(json.dumps(saved | {"body": body}))
         with pytest.raises(incr.InvalidData) as refused:
             incr.load(path)
@@ -477,6 +482,26 @@ def test_a_row_of_an_unchecked_index_says_what_it_rests_on(given):
 
     assert len(result.rows) > 1
     assert [note.code for note in result.notes].count("not_checked") == 1
+
+
+def test_the_furthest_input_is_named():
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment()
+    shifted = table.with_columns(s1=pl.col("s1") * 100.0)
+    row = incr.analyze(shifted, metrics=[incr.long_term(index)], **ARMS).rows[0]
+    assert row.extra["furthest_input"] == "s1" and row.extra["furthest_input_shift"] > 10.0
+    near = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS).rows[0]
+    assert near.extra["furthest_input_shift"] < 1.0
+    scored = incr.long_term(incr.surrogate.scored("s1", outcome="y"))
+    assert incr.analyze(table, metrics=[scored], **ARMS).rows[0].extra["furthest_input"] is None
+
+    rows = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS, by="place").rows
+    z = _past().select(index.columns).to_numpy()
+    control = table.filter(arm="c").group_by("place").agg(pl.col(index.columns).mean())
+    own = {
+        place: max(np.abs(np.array(means) - z.mean(0)) / z.std(0, ddof=1))
+        for place, *means in control.iter_rows()
+    }
+    assert {one.segment: one.furthest_input_shift for one in rows} == pytest.approx(own, rel=1e-9)
 
 
 def test_an_experiment_without_an_input_is_refused():

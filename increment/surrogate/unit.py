@@ -12,7 +12,7 @@ from functools import partial
 from typing import cast
 
 from increment import compare
-from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema
+from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema, Test
 from increment.errors import refuse
 from increment.metrics import Metric, scored_route, written
 from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
@@ -91,7 +91,7 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     found = []
     for key, control, treatment in reading.pairs(metric.name):
         build = partial(_cell, key, control, treatment, weights, index.constant, **given)
-        found.append(compare.apart(key, build))
+        found.append(_named(compare.apart(key, build), index, control))
     if found:
         found[0] = replace(found[0], notes=(*_notes(metric.name, index), *found[0].notes))
     return found
@@ -103,6 +103,25 @@ def _cell(key: Key, *pair: object, **given: object) -> Cell:
         return found
     known, log, diff, notes = found
     return Cell(key, partial(compare.unit_row, known, log, diff), notes=notes)
+
+
+def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
+    """The cell whose row names the input whose mean in control lies furthest from its history."""
+    name = shift = None
+    if index.means and control is not None and control.n:
+        past = zip(index.columns, index.means, index.spreads, strict=True)
+        shifts = (
+            (abs(mean(control, j) - centre) / spread, column)
+            for j, (column, centre, spread) in enumerate(past)
+        )
+        shift, name = max(shifts, key=lambda one: one[0])
+    added = {"furthest_input": name, "furthest_input_shift": shift}
+
+    def cut(test: Test) -> Row:
+        row = cell.cut(test)
+        return replace(row, extra={**row.extra, **added})
+
+    return replace(cell, cut=cut)
 
 
 def _notes(metric: str, index: Index) -> list[Note]:

@@ -103,6 +103,11 @@ _TABLE = {
     ("windows_control", "windows_treatment"): "the windows of the arm that are compared",
     ("assigned_control", "assigned_treatment"): "the windows of the arm in the schedule",
     ("control_first", "treatment_first"): "how many of the draws began a cycle with this arm",
+    ("furthest_input",): "the column of the index whose mean in control is furthest from its mean "
+    "among the past users it was fitted on; empty for a column you scored",
+    (
+        "furthest_input_shift",
+    ): "how far that mean is from the past one, in the past users' standard deviations",
     ("run",): "the run of the store that the row is from",
     ("saved",): "when that run was saved",
     # Words that stand in the cells of a table.
