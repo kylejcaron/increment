@@ -32,14 +32,30 @@ def _interval(row) -> tuple[float, float, float]:
         "mean": Figure(GUIDE, "effect found with a mean fill", "4.2", near="found 4.2"),
         "zero": Figure(GUIDE, "effect found with a zero fill", "8", near="8, and no interval"),
         "indicator": Figure(GUIDE, "effect found with an indicator", "1.0", near="found 1.0"),
-        "indicator covered": Figure(
+        "mean held": Figure(
+            GUIDE,
+            "interval holds the truth, mean fill",
+            "no interval",
+            kind="at most",
+            value=0.0,
+            near="no interval held",
+        ),
+        "zero held": Figure(
+            GUIDE,
+            "interval holds the truth, zero fill",
+            "no interval",
+            kind="at most",
+            value=0.0,
+            near="no interval held",
+        ),
+        "indicator held": Figure(
             GUIDE, "interval holds the truth, indicator", "93%", near="93% did"
         ),
     },
 )
 def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     found: dict[str, list[float]] = {name: [] for name in MISSING}
-    covered = 0
+    covered = dict.fromkeys(MISSING, 0)
     for _ in range(runs):
         arm = np.repeat(["control", "treatment"], USERS)
         treated = arm == "treatment"
@@ -59,14 +75,16 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         ).rows
         intervals = {row.metric: _interval(row) for row in rows}
         for name in MISSING:
-            found[name].append(intervals[name][0])
-        low, high = intervals["indicator"][1], intervals["indicator"][2]
-        covered += low <= TRUE_EFFECT <= high
+            estimate, low, high = intervals[name]
+            found[name].append(estimate)
+            covered[name] += low <= TRUE_EFFECT <= high
     return {
         "mean": average(found["mean"]),
         "zero": average(found["zero"]),
         "indicator": average(found["indicator"]),
-        "indicator covered": share(covered, runs),
+        "mean held": share(covered["mean"], runs),
+        "zero held": share(covered["zero"], runs),
+        "indicator held": share(covered["indicator"], runs),
     }
 
 
