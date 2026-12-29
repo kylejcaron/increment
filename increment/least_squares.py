@@ -1,4 +1,7 @@
-"""Least squares with robust errors, by unit or by cluster."""
+"""Least squares with robust errors, by unit or by cluster.
+
+The formulas are derived in docs/development/methods/cate_targeting.md, §2.1 and §2.2.
+"""
 
 import math
 
@@ -34,7 +37,8 @@ def least_squares(
     that one unit, or cluster, alone informs, a row each; None where the columns explain every value,
     so that no error is left.
 
-    No column of `z` may be said by the others. The covariance is a sum over units, or over the
+    No column of `z` may be said by the others, and the largest value of `y` is to be about 1, as
+    that None is judged beside 1. The covariance is a sum over units, or over the
     clusters that `cluster` numbers from 0 without a gap, each made as large as it would be had it
     not drawn the fit towards itself (HC2, CR2).
     """
