@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+import zlib
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
@@ -119,10 +120,16 @@ def retained(rng: np.random.Generator, spend: np.ndarray) -> Columns:
 
 def bent(rng: np.random.Generator, spend: np.ndarray) -> Columns:
     """Revenue with a step at the first purchase and a curve after it. Holds: treatment moves it
-    through `spend`. Fails: it is no line in `spend`, the index's one input.
+    through `spend`. Fails: it is no line in `spend`, with or without `bought` beside it.
     """
     mean = 30.0 * (spend > 0) + 12.0 * np.sqrt(spend)
-    return {"y": mean * rng.gamma(0.5, 2.0, len(spend)), "spend": spend}
+    y = mean * rng.gamma(0.5, 2.0, len(spend))
+    return {"y": y, "spend": spend, "bought": (spend > 0).astype(float)}
+
+
+def revenue_mean(buyers: float, larger: float = 0.0) -> float:
+    """The mean of `bent`'s revenue: a buyer's root of spend has a closed mean."""
+    return buyers * (30.0 + 12.0 * math.sqrt(1.0 + larger) * math.exp(1.5 + 0.125))
 
 
 def retained_share(buyers: float, larger: float = 0.0) -> float:
@@ -136,8 +143,8 @@ def retained_share(buyers: float, larger: float = 0.0) -> float:
 # --- One run of one group of rows that share its draws -------------------------------------------
 
 
-def _rows(data: pl.DataFrame, metrics: list, control: str = "c") -> dict:
-    result = incr.analyze(data, metrics=metrics, arm="arm", control=control)
+def _rows(data: pl.DataFrame, metrics: list) -> dict:
+    result = incr.analyze(data, metrics=metrics, arm="arm", control="c")
     return {(row.metric, row.arm): row for row in result.rows}
 
 
@@ -148,17 +155,27 @@ def _covers(row, diff: float, lift: float) -> dict[str, float]:
 
 
 def _coverage(
-    label: str, data: pl.DataFrame, metric, truths: dict[str, tuple[float, float]], names=None
+    label: str,
+    data: pl.DataFrame,
+    metric,
+    truths: dict[str, tuple[float, float]],
+    *,
+    names: dict[str, str] | None = None,
+    waiting=None,
+    against_truth: bool = False,
 ) -> Cells:
     """The long-term row beside the truth, and beside waiting for the outcome itself."""
-    rows = _rows(data, [metric, incr.mean("y")])
+    waiting = incr.mean("y") if waiting is None else waiting
+    rows = _rows(data, [metric, waiting])
     for arm, (diff, lift) in truths.items():
-        row, waiting = rows[metric.name, arm], rows["y", arm]
+        row, waited = rows[metric.name, arm], rows[waiting.name, arm]
         seen = _covers(row, diff, lift)
-        if row.lift_lower is not None and waiting.lift_lower is not None:
+        if row.lift_lower is not None and waited.lift_lower is not None:
             seen["width"] = (row.lift_upper - row.lift_lower) / (
-                waiting.lift_upper - waiting.lift_lower
+                waited.lift_upper - waited.lift_lower
             )
+        if against_truth:
+            seen["ratio"] = row.diff / diff
         yield "coverage", label if names is None else names[arm], seen
 
 
@@ -172,10 +189,10 @@ NORMAL_DIFF = 2.0 * E1 + 1.5 * E2
 USUAL = {"t": (NORMAL_DIFF, NORMAL_DIFF / 8.0)}  # true difference and lift; control's mean is 8
 
 
-def _usual(rng: np.random.Generator, n: int = 16_000) -> pl.DataFrame:
+def _usual(rng: np.random.Generator) -> pl.DataFrame:
     """A Normal experiment of two arms with the usual effect."""
-    arm = np.arange(n) % 2
-    return table(normal(rng, n, arm=arm, e1=(0.0, E1), e2=E2))
+    arm = np.arange(16_000) % 2
+    return table(normal(rng, len(arm), arm=arm, e1=(0.0, E1), e2=E2))
 
 
 def cover_normal(rng: np.random.Generator, run: int, runs: int) -> Cells:
@@ -186,52 +203,90 @@ def cover_normal(rng: np.random.Generator, run: int, runs: int) -> Cells:
         yield from _coverage(f"Normal inputs, {n:,} past users", data, metric, USUAL)
 
 
-def cover_line(rng: np.random.Generator, run: int, runs: int, name: str, buyers: float) -> Cells:
-    past = pl.DataFrame(line(rng, spending(rng, HISTORIES[-1], buyers=buyers, sigma=1.0)))
-    arm = np.arange(100_000) % 2
-    moved = spending(rng, len(arm), buyers=buyers, sigma=1.0, arm=arm, larger=0.08)
+def cover_line(
+    rng: np.random.Generator, run: int, runs: int, name: str, sigma: float, buyers: float
+) -> Cells:
+    past = pl.DataFrame(line(rng, spending(rng, HISTORIES[-1], buyers=buyers, sigma=sigma)))
+    arm = np.arange(200_000) % 2
+    moved = spending(rng, len(arm), buyers=buyers, sigma=sigma, arm=arm, larger=0.10)
     data = table(line(rng, moved))
-    diff = 2.0 * 0.08 * buyers * math.exp(3.5)
-    truth = {"t": (diff, diff / (5.0 + 2.0 * buyers * math.exp(3.5)))}
+    spent = buyers * math.exp(3.0 + sigma**2 / 2.0)  # the mean spend without treatment
+    diff = 2.0 * 0.10 * spent
+    truth = {"t": (diff, diff / (5.0 + 2.0 * spent))}
     for n in HISTORIES:
         index = incr.surrogate.fit(past.head(n), outcome="y", short_term=["spend"])
-        label = f"{name} inputs, {n:,} past users"
+        label = f"{name} spend (lognormal sigma {sigma}, {buyers:.0%} buy), the outcome a "
+        label += f"straight line in spend, {n:,} past users"
         yield from _coverage(label, data, incr.long_term(index), truth)
+
+
+CHANGES = (
+    ("2 points more buyers", {"more_buyers": 0.02}, 0.22, 0.0),
+    ("8% larger baskets", {"larger": 0.08}, 0.2, 0.08),
+)
+
+
+def _cover_bought(
+    rng: np.random.Generator,
+    outcome: Callable[[np.random.Generator, np.ndarray], Columns],
+    truth: Callable[..., float],
+    indexes: dict[str, incr.surrogate.Index],
+) -> Cells:
+    """Each change to what users spend, under each index; `truth` is the outcome's mean."""
+    arm = np.arange(100_000) % 2
+    before = truth(0.2)
+    for what, change, buyers, larger in CHANGES:
+        moved = spending(rng, len(arm), buyers=0.2, sigma=1.0, arm=arm, **change)
+        data = table(outcome(rng, moved))
+        after = truth(buyers, larger)
+        truths = {"t": (after - before, after / before - 1.0)}
+        for label, index in indexes.items():
+            said = label.format(change=what)
+            metric = incr.long_term(index)
+            yield from _coverage(said, data, metric, truths, against_truth=True)
 
 
 def cover_retained(rng: np.random.Generator, run: int, runs: int) -> Cells:
     past = pl.DataFrame(retained(rng, spending(rng, 200_000, buyers=0.2, sigma=1.0)))
     index = incr.surrogate.fit(past, outcome="y", short_term=["spend", "bought"])
-    before = retained_share(0.2)
-    changes = (
-        ("2 points more buyers", {"more_buyers": 0.02}, retained_share(0.22)),
-        ("8% larger baskets", {"larger": 0.08}, retained_share(0.2, 0.08)),
-    )
-    arm = np.arange(100_000) % 2
-    for what, change, after in changes:
-        moved = spending(rng, len(arm), buyers=0.2, sigma=1.0, arm=arm, **change)
-        data = table(retained(rng, moved))
-        label = f"Yes/no outcome, {what} (the line is an approximation), 200,000 past users"
-        truth = {"t": (after - before, after / before - 1.0)}
-        yield from _coverage(label, data, incr.long_term(index), truth)
+    label = "Yes/no outcome, {change} (the line is an approximation), index on spend and bought, "
+    label += "200,000 past users"
+    yield from _cover_bought(rng, retained, retained_share, {label: index})
+
+
+def cover_revenue(rng: np.random.Generator, run: int, runs: int) -> Cells:
+    past = pl.DataFrame(bent(rng, spending(rng, 200_000, buyers=0.2, sigma=1.0)))
+    indexes = {}
+    for inputs in (["spend"], ["spend", "bought"]):
+        label = "Zero-heavy revenue (80% zeros), no straight line in spend, {change}, index on "
+        label += f"{' and '.join(inputs)}, 200,000 past users"
+        indexes[label] = incr.surrogate.fit(past, outcome="y", short_term=inputs)
+    yield from _cover_bought(rng, bent, revenue_mean, indexes)
+
+
+COVARIATE = "Normal inputs, adjusted for the covariate, 5,000 past users"
+THREE_ARMS = {
+    name: f"Three arms, the {word} treatment arm, 5,000 past users"
+    for name, word in (("t", "first"), ("u", "second"))
+}
+OVERLAP = "All 5,000 past users are also in the experiment, 31% of its users"
 
 
 def cover_covariate(rng: np.random.Generator, run: int, runs: int) -> Cells:
     metric = incr.long_term(_fit_normal(normal(rng, 5_000), 5_000), covariate="x")
-    label = "Normal inputs, adjusted for the covariate, 5,000 past users"
-    yield from _coverage(label, _usual(rng), metric, USUAL)
+    waiting = incr.mean("y", covariate="x")
+    yield from _coverage(COVARIATE, _usual(rng), metric, USUAL, waiting=waiting)
 
 
 def cover_three_arms(rng: np.random.Generator, run: int, runs: int) -> Cells:
     index = _fit_normal(normal(rng, 5_000), 5_000)
     arm = np.arange(24_000) % 3
     data = table(normal(rng, len(arm), arm=arm, e1=(0.0, E1, 0.25), e2=E2), arms=3)
-    truths, names = {}, {}
-    for name, step, word in (("t", E1, "first"), ("u", 0.25, "second")):
+    truths = {}
+    for name, step in (("t", E1), ("u", 0.25)):
         diff = 2.0 * step + 1.5 * E2
         truths[name] = diff, diff / 8.0
-        names[name] = f"Three arms, the {word} treatment arm, 5,000 past users"
-    yield from _coverage("", data, incr.long_term(index), truths, names)
+    yield from _coverage("", data, incr.long_term(index), truths, names=THREE_ARMS)
 
 
 def cover_overlap(rng: np.random.Generator, run: int, runs: int) -> Cells:
@@ -241,8 +296,7 @@ def cover_overlap(rng: np.random.Generator, run: int, runs: int) -> Cells:
     rng.shuffle(arm)  # the past users, who come first, fall in both arms by chance
     data = table(normal(rng, len(arm), arm=arm, e1=(0.0, E1), e2=E2, kept=past))
     data = data.with_columns(arm=pl.Series(np.array(LABELS)[arm]))
-    label = "All 5,000 past users are also in the experiment, 31% of its users"
-    yield from _coverage(label, data, incr.long_term(index), USUAL)
+    yield from _coverage(OVERLAP, data, incr.long_term(index), USUAL)
 
 
 def _excludes_zero(index: incr.surrogate.Index, data: pl.DataFrame) -> dict[str, float]:
@@ -293,7 +347,7 @@ WORLDS = {
     "direct": World("Direct effects, mean 0.10", direct=(0.10, 0.10)),
     "direct_zero": World("Direct effects, mean 0", direct=(0.0, 0.10)),
     "mostly_null": World(
-        "Confounded, 70% of past experiments leave the confounded input alone",
+        "Confounded, 70% of experiments, the new one included, leave the confounded input alone",
         confounded=True,
         moves=(0.15, 0.10),
         null=0.7,
@@ -357,7 +411,8 @@ def checked(rng: np.random.Generator, run: int, runs: int, world: str) -> Cells:
         more = {f"e{k}": _experiment(rng, world, 16_000)[0] for k in range(done, count)}
         added = incr.surrogate.check(index, more, arm="arm", control="c")
         check, done = added if check is None else check + added, count
-        yield "check", f"{name} | {count}", covers | _seen(check)
+        # The new experiment's coverage says nothing of how many were checked: one row has it.
+        yield "check", f"{name} | {count}", _seen(check) | (covers if count == 12 else {})
 
 
 def small_history(rng: np.random.Generator, run: int, runs: int) -> Cells:
@@ -376,26 +431,31 @@ def small_history(rng: np.random.Generator, run: int, runs: int) -> Cells:
 
 
 # name, what one run of it does, and whether an acceptance bar reads it
-GROUPS: list[tuple[str, Callable[..., Cells], bool]] = [
-    ("Normal inputs", cover_normal, True),
-    ("skewed inputs", partial(cover_line, name="Skewed", buyers=1.0), False),
-    ("zero-heavy inputs", partial(cover_line, name="Zero-heavy (80% zeros)", buyers=0.2), False),
-    ("yes/no outcome", cover_retained, False),
-    ("covariate", cover_covariate, False),
-    ("three arms", cover_three_arms, False),
-    ("overlap", cover_overlap, False),
-    *((f"A/A {kind}", partial(aa, kind=kind), True) for kind in ("valid", "confounded", "bent")),
-    *((f"check: {world}", partial(checked, world=world), True) for world in WORLDS),
-    ("small history", small_history, False),
-]
+GROUPS: dict[str, tuple[Callable[..., Cells], bool]] = {
+    "Normal inputs": (cover_normal, True),
+    "skewed spend": (partial(cover_line, name="Skewed", sigma=1.6, buyers=0.3), False),
+    "zero-heavy spend": (partial(cover_line, name="Zero-heavy", sigma=2.0, buyers=0.1), False),
+    "yes/no outcome": (cover_retained, False),
+    "zero-heavy revenue": (cover_revenue, False),
+    "covariate": (cover_covariate, True),
+    "three arms": (cover_three_arms, True),
+    "overlap": (cover_overlap, True),
+    **{f"A/A {kind}": (partial(aa, kind=kind), True) for kind in ("valid", "confounded", "bent")},
+    **{
+        f"check: {key}": (partial(checked, world=key), key == "valid" or key in FAILING)
+        for key in WORLDS
+    },
+    "small history": (small_history, False),
+}
 
 
-def one_run(job: tuple[int, int, int, int]) -> tuple[int, float, list]:
+def one_run(job: tuple[str, int, int, int]) -> tuple[str, float, list]:
     """What one run of a group saw; its draws depend on the seed, the group and the run alone."""
     group, run, runs, seed = job
     begun = time.perf_counter()
-    rng = np.random.default_rng(np.random.SeedSequence((seed, group, run)))
-    cells = list(GROUPS[group][1](rng, run, runs))
+    key = (seed, zlib.crc32(group.encode()), run)
+    rng = np.random.default_rng(np.random.SeedSequence(key))
+    cells = list(GROUPS[group][0](rng, run, runs))
     return group, time.perf_counter() - begun, cells
 
 
@@ -408,20 +468,39 @@ def rate(values: list[float]) -> str:
     return f"{np.mean(values):.3f} ±{se:.3f}"
 
 
-def markdown(title: str, head: list[str], rows: list[list[str]]) -> None:
+def markdown(title: str, head: list[str], rows: list[list[str]], note: str) -> None:
     print(f"\n### {title}\n")
     for row in (head, ["---"] * len(head), *rows):
         print(f"| {' | '.join(row)} |")
+    print(f"\n{note} ± is one standard error of the simulation.")
+
+
+USUAL_SAID = (
+    "The usual effect with Normal inputs moves s1 by 0.10 and s2 by 0.05, together "
+    f"{NORMAL_DIFF:.3f} in outcome units on a control mean of 8"
+)
 
 
 def tables(found: dict) -> None:
     covered = [
-        [row, rate(seen["lift"]), rate(seen["diff"]), f"{np.mean(seen['width']):.2f}"]
+        [
+            row,
+            rate(seen["lift"]),
+            rate(seen["diff"]),
+            f"{np.mean(seen['width']):.2f}" if seen["width"] else "—",
+            f"{np.mean(seen['ratio']):.2f}" if "ratio" in seen else "—",
+        ]
         for (name, row), seen in found.items()
         if name == "coverage"
     ]
     head = ["Setting", "Lift covered", "Difference covered", "Half-width over waiting's (lift)"]
-    markdown("Coverage of the true long-term effect (95% intervals)", head, covered)
+    note = (
+        "95% intervals. Users per experiment: Normal inputs 16,000 (24,000 over three arms), "
+        "skewed and zero-heavy spend 200,000, yes/no and revenue outcomes 100,000. "
+        f"{USUAL_SAID}; the three arms move s1 by 0.10 and 0.25."
+    )
+    head.append("Difference over the true one")
+    markdown("Coverage of the true long-term effect", head, covered, note)
 
     rows = [
         [*row.split(" | "), rate(seen["lift"]), rate(seen["diff"])]
@@ -429,26 +508,36 @@ def tables(found: dict) -> None:
         if name == "aa"
     ]
     head = ["Index", "Users in the experiment", "Lift interval excludes 0"]
-    markdown("A/A tests", [*head, "Difference interval excludes 0"], rows)
+    head.append("Difference interval excludes 0")
+    markdown("A/A tests", head, rows, "Treatment does nothing; 95% intervals.")
 
-    head = ["Lift covered", "Difference covered", "Average gap excludes 0"]
-    head += ['"No spread" rejected', "One or the other", "Arms beyond their own error"]
-    head += ["Calls agree", "Agreement by chance"]
+    shown = ["Average gap excludes 0", '"No spread" rejected', "One or the other"]
+    shown += ["Arms beyond their own error", "Calls agree", "Agreement by chance"]
+    covering = ["New experiment: lift covered", "New experiment: difference covered"]
     keys = ("lift", "diff", "gap", "spread", "speaks", "beyond", "agree", "chance")
-    for name, title, first in (
-        ("check", "What a check shows (200,000 past users)", ["World", "Past experiments"]),
+    for name, title, first, note in (
+        (
+            "check",
+            "What a check shows (200,000 past users)",
+            ["World", "Past experiments"],
+            "Each past and new experiment has 16,000 users. The average gap is that of the "
+            f"lifts. {USUAL_SAID}; a direct effect of mean 0.10 adds 0.10 in outcome units. A "
+            "new experiment's coverage does not depend on how many past ones were checked.",
+        ),
         (
             "small",
             "A valid index with a small history (twelve past experiments)",
             ["Past users", "Users in each experiment"],
+            f"The new experiment is as large as each past one. The average gap is that of the "
+            f"lifts. {USUAL_SAID}.",
         ),
     ):
         rows = [
-            [*row.split(" | "), *(rate(seen[key]) for key in keys)]
+            [*row.split(" | "), *(rate(seen[key]) if key in seen else "" for key in keys)]
             for (table_name, row), seen in found.items()
             if table_name == name
         ]
-        markdown(title, [*first, *head], rows)
+        markdown(title, [*first, *covering, *shown], rows, note)
 
 
 def _bar(what: str, values: list[float], level: float, *, at_least: bool = False) -> str:
@@ -456,7 +545,7 @@ def _bar(what: str, values: list[float], level: float, *, at_least: bool = False
     within = 2.0 * math.sqrt(level * (1.0 - level) / len(values))
     met = seen >= level if at_least else abs(seen - level) <= within
     wanted = "at least" if at_least else "level"
-    said = f"| {what} | {seen:.3f} | {wanted} {level:.2f} | {within:.3f} | {len(values)} | "
+    said = f"| {what} | {seen:.4f} | {wanted} {level:.4f} | {within:.4f} | {len(values)} | "
     return said + f"{'met' if met else 'missed'} |"
 
 
@@ -468,16 +557,16 @@ def bars(found: dict) -> None:
         if name == "aa":
             for scale in ("lift", "diff"):
                 print(_bar(f"1. A/A {scale}: {row.replace(' | ', ', ')} users", seen[scale], 0.05))
-    for n in HISTORIES[1:]:
-        seen = found["coverage", f"Normal inputs, {n:,} past users"]
+    # Every row where the outcome is a line in the inputs, the effect goes through them alone,
+    # and the history has 5,000 users or more.
+    held = {f"Normal inputs, {n:,} past users": "coverage" for n in HISTORIES[1:]}
+    held |= dict.fromkeys((COVARIATE, *THREE_ARMS.values(), OVERLAP), "coverage")
+    held[f"{WORLDS['valid'].name} | 12"] = "check"
+    for row, name in held.items():
+        said = f"new experiment, {WORLDS['valid'].name} world" if name == "check" else row
         for scale in ("lift", "diff"):
-            print(
-                _bar(
-                    f"2. Coverage of the {scale}: Normal inputs, {n:,} past users",
-                    seen[scale],
-                    0.95,
-                )
-            )
+            seen = found[name, row][scale]
+            print(_bar(f"2. Coverage of the {scale}: {said}", seen, 0.95))
     for world in FAILING:
         name = WORLDS[world].name
         seen = found["check", f"{name} | 12"]
@@ -504,7 +593,7 @@ def main() -> None:
     # A group that a bar reads goes on past `other` runs, and then does its bar rows alone.
     jobs = [
         (group, run, other, args.seed)
-        for group, (_, _, barred) in enumerate(GROUPS)
+        for group, (_, barred) in GROUPS.items()
         for run in range(args.runs or (BAR_RUNS if barred else OTHER_RUNS))
     ]
     found: dict = defaultdict(lambda: defaultdict(list))
@@ -518,7 +607,7 @@ def main() -> None:
             if done % max(len(jobs) // 20, 1) == 0:
                 print(f"{done} of {len(jobs)} runs", file=sys.stderr)
     for group, seconds in spent.items():
-        print(f"{GROUPS[group][0]}: {np.mean(seconds):.2f} s a run", file=sys.stderr)
+        print(f"{group}: {np.mean(seconds):.2f} s a run", file=sys.stderr)
     tables(found)
     bars(found)
     print(f"{time.perf_counter() - begun:.0f} seconds", file=sys.stderr)
