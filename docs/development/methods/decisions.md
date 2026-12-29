@@ -143,7 +143,7 @@ The first cut's p-value stays, unless the second cut used the exact test. Null a
 | segments, Bonferroni | `breakout:<metric>`, one per metric; asymptotic sequential: one `breakout` | segment, and arm when there are several |
 | switchback | none; every row says so | |
 
-In no family: rows without a role; an arm without enrolled units; under a correction, sensitivity rows. Uncorrected role families do hold the sensitivity rows (defect 2). Effects on takers of an encouragement join the primary and guardrail families and no secondary one; uptake joins none, unless a sequential plan registers it (unit `sequential`). Bonferroni is a family in name only: nothing is selected, and `family_q` is null unless asymptotic.
+With segments under BH or e-BH, long-term rows are a `breakout` family apart from the other metrics. In no family: rows without a role; an arm without enrolled units; under a correction, sensitivity rows. Uncorrected role families do hold the sensitivity rows (defect 2). Effects on takers of an encouragement join the primary and guardrail families and no secondary one; uptake joins none, unless a sequential plan registers it (unit `sequential`). Bonferroni is a family in name only: nothing is selected, and `family_q` is null unless asymptotic.
 
 ### 3.5 e-BH
 

@@ -2,7 +2,7 @@
 
 How `incr.surrogate` fits a prediction of a long-term outcome, how `incr.long_term` reads an experiment through it, and how `incr.surrogate.check` tests it on past experiments. The guide is [long-term effects](../../guides/long-term.md); what the method cannot show is in [limitations](../../limitations.md#surrogate-indexes). Code: `increment/surrogate/index.py` (fit, file, score), `unit.py` (the row), `past.py` and `record.py` (the check), `increment/pool.py` and `increment/least_squares.py`.
 
-**Notation.** A past user `i` of `n` has `p` inputs `z_i` (the short-term columns, then the index's own covariates) and a long-term outcome `y_i`. An experiment has arms `c` and `t`, of `n_c` and `n_t` users. `m_a` is arm `a`'s mean of the inputs, `b_0` and `b` the fitted constant and weights, `V` their covariance with the constant first, and `I_a = b_0 + b·m_a` the arm's mean index.
+**Notation.** A past user `i` of `n` has `p` inputs `z_i` (the short-term columns, then the index's own covariates) and a long-term outcome `y_i`. An experiment has arms `c` and `t`, of `n_c` and `n_t` users. `m_a` is arm `a`'s mean of the inputs, `z̄` the past users' mean of them, `b_0` and `b` the fitted constant and weights, and `I_a = b_0 + b·m_a` the arm's mean index. `V` is the covariance of `(b_0 + b·z̄, b)`: of the index at the past means, then of the weights.
 
 The index `b_0 + b·z` estimates `E[y | z]` (Athey, Chetty, Imbens and Kang, arXiv 1603.09326, Definition 1) when that expectation is a straight line in `z`. A scored column is an index of one input with `b_0 = 0`, `b = 1` and `V = 0`.
 
@@ -23,8 +23,10 @@ A column with `s_j ≤ 1e−12 · max_i |z_ij|` is constant and becomes zeros. C
 **The way back.** With `B` the matrix with `B_00 = g`, `B_jj = g / s_j` and `B_0j = −(z_1j + d_j) · g / s_j`, and `β` with its constant first:
 
 ```
-(b_0, b) = B β + (y_1, 0, …, 0)        V = B W Bᵀ
+(b_0, b) = B β + (y_1, 0, …, 0)        V = B̃ W B̃ᵀ
 ```
+
+`B̃` is `B` with `B̃_0j = 0`, so that the file holds the constant's error at `z̄ = z_1 + d` and not at 0. An input far from 0 would otherwise make the lift's error the difference of two huge numbers. The constant's printed error is that at 0, `√(aᵀ V a)` with `a = (1, −z̄)`.
 
 **Refused.** `n ≤ p + 1`; an outcome that never varies; columns that explain every value of the outcome; and a column whose weight one past user alone decides. A user with leverage `h_i ≥ 1 − 1e−8` pins a direction of the fit by itself; HC2's divisor `1 − h_i` is then 0, and its error cannot be estimated. If that direction loads a weight (not only the constant) by more than 1e−9, the column is refused.
 
@@ -45,7 +47,7 @@ L = log(I_t / I_c)               on the lift, shown as I_t / I_c − 1
 
 ```
 Var_w(D) = dᵀ V_bb d                          V_bb: V without the constant
-g_b      = (1, m_t) / I_t − (1, m_c) / I_c
+g_b      = (1, m_t − z̄) / I_t − (1, m_c − z̄) / I_c
 Var_w(L) = g_bᵀ V g_b
 ```
 
@@ -65,13 +67,13 @@ The code applies the two-part rule twice (the arms, then the result with `w`), w
 
 **An arm without spread.** Whether there is an estimate, and whether a lift is withheld for it, is what `incr.mean` would say of the scored column. The weights' error widens an interval that the arms give; it does not make one. The lift is withheld where either arm's mean index is not positive, or where it is unreliable by the whole error.
 
-**Finding.** The method is `index` and the finding `reported`, checked or not. The row has a level, a side and a p-value as a mean without a role does, and no word of "higher" or "lower".
+**Finding.** The method is `index` and the finding `reported`, checked or not. The row has a level, a side and a p-value as a mean without a role does, and no word of "higher" or "lower". Where `by=` selects rows under a false-discovery rate, long-term rows are a family of their own: they conclude nothing, so beside the other metrics they would use up rejections that no claim shows, and change what those metrics claim.
 
 **Full detail** adds `furthest_input` and `furthest_input_shift`: the input `j` with the largest `|m_cj − mean_j| / sd_j` against the past users' mean and standard deviation, and that ratio. It decides nothing.
 
 ## 3. The check
 
-Each past experiment is read once, as the sums of the outcome `y` and the inputs together, so that `y − I` can be formed. The index is checked as fitted: errors are those of the experiment's users, not of the weights. Setting an index beside experiments that waited is the validation Zhang and others ran over 200 tests.
+Each past experiment is read once, as the sums of the outcome `y` and the inputs together, so that `y − I` can be formed, and two-sided whatever `alternative` the spec has: a gap may lie on either side. Its arm sizes are checked as `incr.analyze` checks them, and an experiment off its plan carries the note. The index is checked as fitted: errors are those of the experiment's users, not of the weights. Setting an index beside experiments that waited is the validation Zhang and others ran over 200 tests.
 
 **The gap, per arm and per experiment** (all treatment arms added up):
 
@@ -98,7 +100,7 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 **Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
 
-**Calls.** For each arm, the outcome's own test and the test the row of §2 would have had, weights' error included: `higher`, `lower` or `inconclusive` at `α`, on the lift where both have one and else on the difference. The check prints the 3×3 table; the share that agree; the share that would agree by chance, `Σ_c p_c q_c` over the three calls, with `p` the outcome's shares and `q` the index's; and with `better=`, the precision and recall of the call to launch. A wrong weight shows only where the index's columns move; the print says in how many arms the index itself is seen to.
+**Calls.** For each arm, the outcome's own test and the test the row of §2 would have, two-sided, weights' error included: `higher`, `lower` or `inconclusive` at `α`, on the lift where both have one and else on the difference. The check prints the 3×3 table; the share that agree; the share that would agree by chance, `Σ_c p_c q_c` over the three calls, with `p` the outcome's shares and `q` the index's; and with `better=`, the precision and recall of the call to launch. A wrong weight shows only where the index's columns move; the print says in how many arms the index itself is seen to.
 
 **An arm or experiment without an estimate** (too few users, or none) keeps its reason and is left out of the average, the share and the calls. An arm without one is not added into its experiment's gap.
 
@@ -107,6 +109,8 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 ## 4. What segments and summaries answer
 
 **Segments.** The weights' error is shared by all rows of one metric and cancels in a difference of segments where they move the same inputs, so `incr.heterogeneity` compares segments by their users' errors alone. Its pooled intervals therefore leave that error out. In a simulation they covered 0.60 with 500 past users, 0.85 with 2,000, and near the level with 5,000. A note says so.
+
+**A result's full-detail frame** does not hold the errors of the users alone, so `incr.heterogeneity` on the frame compares segments by the wider errors and has no note: it is conservative where the result is not.
 
 **Summaries.** A summary holds the sums of the columns of the index, not its weights, so it answers any index over the same columns, covariate and `missing=`. `incr.Summary.from_stats` holds one column and cannot.
 

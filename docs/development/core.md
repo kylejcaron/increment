@@ -78,6 +78,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
 | `incr.mean`, `incr.ratio`, `incr.conversion` | `compare.py`; `exact.py` for `method="exact"` and small counts |
 | `covariate` | one number: `compare.py`; several, or a category: the CUPED unit |
+| `incr.long_term` | `surrogate/` |
 | `incr.quantile` (`quantiles.py`), `incr.custom` (`statistics.py`), `prior` (`bayes.py`), `Encouragement` (`encouragement.py`), `Observational` with `incr.observational.sensitivity` | their units, through the table below; the four in brackets are one file each |
 | `Sequential` and all its keywords, `previous` | the sequential unit: `look`, and `solve` for `looks` and sizing |
 | the switchback laws, `incr.switchback.draw`, `Schedule`, `unusable_chance` | the switchback unit |

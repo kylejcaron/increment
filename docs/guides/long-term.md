@@ -243,7 +243,7 @@ Read it from the top.
 - **The gap**: how much larger each experiment's lift in the outcome was than the lift the index gave. Zero means they agreed. `diff gap` is the same for the differences. An experiment with several treatment arms has a row for each, under its own; `check.arms` holds them.
 - **The level**: control's mean outcome over its mean index, less one. A level away from zero means these users turn columns into revenue differently from the past users.
 - **The average and the spread**, from three experiments on. Below three, each stands alone.
-- **The calls**: what each arm's own test of the outcome says, and what the index's row would have said. Agreement is shown beside the agreement that chance would give, since alone it misleads, and it is often below 100% even for a right index. Precision is the share of the arms the index would launch that the outcome would launch too; recall is the share of the arms the outcome would launch that the index finds.
+- **The calls**: what each arm's own test of the outcome says, and what the index's row would say. Both are two-sided, whatever `alternative=` the experiments were read with. Agreement is shown beside the agreement that chance would give, since alone it misleads, and it is often below 100% even for a right index. Precision is the share of the arms the index would launch that the outcome would launch too; recall is the share of the arms the outcome would launch that the index finds.
 - **Where a wrong weight can show**: wherever the index's columns move, even if the index stands still.
 
 ```python
