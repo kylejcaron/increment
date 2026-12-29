@@ -19,8 +19,8 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.heterogeneity.pool import pooled_mean, shrink, spread_of
 from increment.numerics import critical
+from increment.pool import FEWEST, pooled_mean, shrink, spread_of
 from increment.result import Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
@@ -28,7 +28,6 @@ from increment.tables import Piece, Printed, as_frame, as_text
 
 SCALES = ("lift", "diff")
 PRIOR = 0.30  # typical spread between segments, as a share of control's mean, before looking (§4)
-FEWEST = 3  # segments from which the pooled effect has an interval worth showing (§3)
 SURE = 0.95  # chance of a gain from which a segment is said to gain (§6)
 NOISE = 2.0  # typical errors between the mean effect and the cost past which nothing is priced (§6)
 

@@ -13,9 +13,10 @@ import numpy as np
 
 from increment.design import Observational
 from increment.errors import refuse
+from increment.least_squares import ROUNDING
 from increment.numerics import interval, welch_df
 from increment.observational.models import FittedLearner, Logistic, Ridge
-from increment.observational.targeting.model import ROUNDING, EffectModel, Recipe, fit_model
+from increment.observational.targeting.model import EffectModel, Recipe, fit_model
 from increment.observational.targeting.sample import Sample, too_few
 
 FOLDS = 5  # of the models of the choice and of the outcome

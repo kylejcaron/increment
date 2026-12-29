@@ -13,6 +13,7 @@ import numpy as np
 
 from increment.columns import as_labels, open_table
 from increment.errors import check_number, refuse
+from increment.least_squares import ROUNDING
 from increment.observational.targeting.evidence import (
     FOLDS,
     HeldGroup,
@@ -21,7 +22,7 @@ from increment.observational.targeting.evidence import (
     fit_on,
     judged,
 )
-from increment.observational.targeting.model import ROUNDING, Predictor
+from increment.observational.targeting.model import Predictor
 from increment.observational.targeting.options import declared, recipe_of
 from increment.observational.targeting.sample import Question, asked, named, scores_of
 from increment.observational.targeting.validate import Validation, checked, halves, table_of

@@ -1,6 +1,7 @@
-"""Estimates of one effect in several segments, taken together: arrays in, numbers out.
+"""Estimates of one effect in several groups, such as segments, taken together: arrays in, numbers
+out.
 
-Every function takes the segments' estimates and their variances. Section numbers are those of
+Every function takes the groups' estimates and their variances. Section numbers are those of
 docs/development/methods/heterogeneity.md.
 """
 
@@ -13,6 +14,7 @@ from scipy import special
 
 from increment.numerics import critical
 
+FEWEST = 3  # groups from which a pooled effect has an interval worth showing (§3)
 ENOUGH = 5  # segments below which the point of I2 is mostly noise (§2)
 ALIKE = 1e-8  # share of the plain variance below which the segments are equal to rounding (§3)
 DROP = 45.0  # log density below its top at which the spread's posterior is cut off
