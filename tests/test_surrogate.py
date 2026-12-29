@@ -247,11 +247,13 @@ def test_a_table_that_cannot_be_scored_is_refused(made, name, code, route):
     assert route in refused.value.route
 
 
+@pytest.mark.integration
 def test_a_long_term_call_that_cannot_be_read_says_how_it_can():
     index, table = incr.surrogate.fit(_past(), **FIT), _experiment(400)
 
     for data, metrics, route in [
         (table.drop("s1"), [incr.long_term(index)], "data=<the table with a column 's1'>"),
+        (_duckdb(table.drop("s1")), [incr.long_term(index)], "data=<the table with a column 's1'>"),
         (table, [index], "metrics=[incr.long_term("),
     ]:
         with pytest.raises(incr.IncrementError) as refused:
@@ -1149,6 +1151,11 @@ def test_a_check_is_of_an_index_and_of_experiments_by_name(given, field):
     ("made", "code", "followed"),
     [
         (lambda table: table.drop("y"), "unknown_column", None),
+        (  # the allocation is of all: with "u" in it, the first would be off its plan
+            lambda table: pl.concat([table, table[:200].with_columns(arm=pl.lit("u"))]),
+            "undeclared_arm",
+            None,
+        ),
         (
             lambda table: table.with_columns(y=pl.when(pl.int_range(pl.len()) > 0).then("y")),
             "missing_values",
@@ -1159,12 +1166,14 @@ def test_a_check_is_of_an_index_and_of_experiments_by_name(given, field):
 def test_a_fault_in_one_experiment_names_it(made, code, followed):
     index = incr.surrogate.fit(_past(), **FIT)
     named = {"good": _experiment(400), "second": made(_experiment(400))}
+    design = incr.Randomized(allocation={"c": 1, "t": 1})
 
     with pytest.raises(incr.IncrementError) as refused:
-        incr.surrogate.check(index, named, **ARMS)
+        incr.surrogate.check(index, named, design=design, **ARMS)
 
     assert refused.value.code == code
     assert "'second'" in str(refused.value)
+    assert ("in a call of its own" in refused.value.route) == (code == "undeclared_arm")
     if followed:
         assert "missing='skip'" in refused.value.route
         assert incr.surrogate.check(index, named, **ARMS, **followed)
@@ -1192,7 +1201,7 @@ def test_a_check_keeps_what_reading_an_experiment_had_to_say(tmp_path):
         _experiment(400), metrics=[incr.long_term(index.with_check(both))], **ARMS
     ).notes
     for shown in (row.message, repr(index.with_check(both))):
-        assert "3 of them carry a note" in shown
+        assert "3 of 3" in shown
     index.with_check(both).save(tmp_path / "noted.index")
     assert incr.load(tmp_path / "noted.index").check == both
 

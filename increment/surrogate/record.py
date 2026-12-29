@@ -174,7 +174,7 @@ class IndexCheck(Printed):
         """All that a checked index says of its check, wherever it is shown."""
         doubted = len({note.details["experiment"] for note in self.notes})
         carry = "carries" if doubted == 1 else "carry"
-        more = f"{doubted} of them {carry} a note of the reading: print(index.check)"
+        more = f"{doubted} of {len(self.experiments)} checked {carry} a note of the reading: print(index.check)"
         return "; ".join(filter(None, (self.finding(), doubted and more, self.outliers())))
 
     def outliers(self) -> str:
