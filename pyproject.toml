@@ -152,7 +152,7 @@ filterwarnings = [
 # `tests/test_api_page.py` checks what a type checker says of code that uses the package.
 include = ["scripts", "noxfile.py", "examples", "integration", "validation"]
 # dashboard.py: its `# /// script` lines.
-# adjustment.py: doubleml and statsmodels, which only `uv run --with` installs.
+# adjustment.py: doubleml, statsmodels and scikit-learn, which only `uv run --with` installs.
 exclude = ["examples/dashboard.py", "validation/references/adjustment.py"]
 
 [tool.vulture]
