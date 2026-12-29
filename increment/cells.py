@@ -5,7 +5,7 @@ what the plan asks of it and a Row is the answer. Arm and segment labels are tex
 """
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date as Date
 from datetime import datetime
@@ -206,8 +206,8 @@ DECISION_REASONS = {
 }
 # The decision line of a result of the whole experiment in which no metric has a role.
 NO_ROLE = (
-    "not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin "
-    "give a verdict"
+    "not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin "
+    "to what must not get worse"
 )
 
 
@@ -467,10 +467,7 @@ class Verdict:
 
     def __str__(self) -> str:
         """The verdict with its reasons, then what each of these means."""
-        means = (
-            f"{code}: {DECISION_REASONS[code]}" for code in self.reasons if code in DECISION_REASONS
-        )
-        return "\n".join((self._line(), *means))
+        return "\n".join((self._line(), *_meant(self.reasons)))
 
     def _line(self, named: Mapping[str, str] | None = None) -> str:
         """The verdict and, in brackets, each reason with its metrics, written as `named` has them."""
@@ -488,7 +485,14 @@ class Decision(Verdict):
     arms: Mapping[str, Verdict] = field(default_factory=dict)  # none by segment or by day
 
     def __str__(self) -> str:
-        """As a verdict, with the line of each arm where there are several."""
+        """As a verdict, with the line of each arm where there are several: its reasons may differ."""
         arms = self.arms if len(self.arms) > 1 else {}
         each = (f"for {arm}: {one._line()}" for arm, one in arms.items())
-        return "\n".join((Verdict.__str__(self), *each))  # slots: a bare super() fails here
+        codes = (code for one in (self, *arms.values()) for code in one.reasons)
+        return "\n".join((self._line(), *each, *_meant(codes)))
+
+
+def _meant(codes: Iterable[str]) -> list[str]:
+    """A line for each reason of a decision, once, saying what it means."""
+    known = (code for code in dict.fromkeys(codes) if code in DECISION_REASONS)
+    return [f"{code}: {DECISION_REASONS[code]}" for code in known]

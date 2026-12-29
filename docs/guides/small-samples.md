@@ -45,7 +45,7 @@ incr.analyze(
 metric   arm        control  treatment  effect   effect_lower  effect_upper  p_value  finding
 revenue  treatment  16.8324  16.5517    -0.0167  -0.0508       0.0180        0.318    inconclusive
 effects are lifts, relative to control; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 note: revenue treatment: with 30 clusters in both arms, intervals can be too narrow
 ```
 

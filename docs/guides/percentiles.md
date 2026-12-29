@@ -17,7 +17,7 @@ incr.analyze(
 metric      arm        control   treatment  effect   effect_lower  effect_upper  p_value   finding
 latency_ms  treatment  525.4805  497.1171   -0.0540  -0.0789       -0.0284       3.68e-05  better
 effects are lifts, relative to control; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
 `control` and `treatment` are the arms' own quantiles. The row is one value per user: reduce several page loads of a user to one number first, or the interval is too narrow.

@@ -4,7 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## 0.2.0a3
 
-- A result in which no metric has a role now says under its table that nothing is decided and what gives a verdict, and `print(result.decision)` says each reason in a sentence; no number changes.
+- A result in which no metric has a role now says under its table that nothing is decided, and what to give a role. `print(result.decision)` says each reason in a sentence. No number changes.
 
 ## 0.2.0a2
 

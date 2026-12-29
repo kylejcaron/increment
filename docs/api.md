@@ -72,7 +72,7 @@ revenue         treatment  16.2405  17.1514    0.0561  0.0268        0.0862     
 revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        0.416     inconclusive
 purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
 effects are lifts, relative to control; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
 One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `higher` and `lower` are conclusions too, and with `better=` on the metric they read `better` or `worse`; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is [tested exactly](guides/small-samples.md), so its `p_value` can differ from the textbook one, which is that of `incr.mean("purchased")`.
@@ -99,7 +99,7 @@ metric            arm        control  treatment  effect  effect_lower  effect_up
 revenue           treatment  16.2405  17.1514    0.0561  0.0268        0.0862        0.000139  higher
 revenue_adjusted  treatment  16.2405  17.1514    0.0648  0.0392        0.0910        4.11e-07  higher
 effects are lifts, relative to control; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
 The arm averages stay; the interval of the effect is 13% narrower, from the same users. Choose beforehand which of the two rows you will act on. A category such as `country`, or a list of columns, works too: [covariates](guides/covariates.md).
@@ -277,7 +277,7 @@ revenue         treatment  16.2405  17.1514    0.0648  0.0392        0.0910     
 revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        0.416     inconclusive
 purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
 effects are lifts, relative to control; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
 The numbers are those of questions 1 and 2. `days=14` is the day of exposure and the 13 after it; a user whose 14 days are not over by `observed_through`, the last day your events are complete, is left out and counted. [Warehouse](guides/warehouse.md) has the other measures, definitions kept in YAML, and results by day.

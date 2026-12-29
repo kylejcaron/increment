@@ -20,7 +20,17 @@ import pyarrow as pa
 import pytest
 
 import increment as incr
-from increment.cells import DECISION_REASONS, METHODS, NOTES, REASONS, Effect, Key, Row
+from increment.cells import (
+    DECISION_REASONS,
+    METHODS,
+    NOTES,
+    REASONS,
+    Decision,
+    Effect,
+    Key,
+    Row,
+    Verdict,
+)
 from increment.result import result_row
 from increment.tables import as_text
 
@@ -277,6 +287,10 @@ def test_the_table_says_which_arm_passes_and_which_margin_was_broken(tmp_path):
     for code in result.decision.reasons:
         assert f"{code}: {DECISION_REASONS[code]}" in printed
     assert "for b: pass" in printed and f"for c: {printed[0]}" in printed
+    arms = {"b": Verdict("block", ("guardrail_inconclusive",)), "c": Verdict("pass")}
+    apart = str(Decision("not_evaluated", ("guardrail_unavailable",), {}, arms)).splitlines()
+    for code in ("guardrail_unavailable", "guardrail_inconclusive"):  # an arm's own reason too
+        assert f"{code}: {DECISION_REASONS[code]}" in apart
     result.save(tmp_path / "three")
     assert incr.load(tmp_path / "three").decision == result.decision
 

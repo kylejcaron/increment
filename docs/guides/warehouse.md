@@ -61,7 +61,7 @@ metric      arm  control  treatment  effect   effect_lower  effect_upper  p_valu
 spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        2.33e-13  higher
 paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        0.982     inconclusive
 effects are lifts, relative to control; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
 | Measure | A user's value |
@@ -113,7 +113,7 @@ metric      arm  control  treatment  effect   effect_lower  effect_upper  p_valu
 spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        2.33e-13  higher
 paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        0.982     inconclusive
 effects are lifts, relative to control; 95% intervals
-decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
 A user whose days are not over is empty in that table, not zero. If there are any, give the metric `missing="skip"`, never `"zero"`; `"skip"` is what the warehouse does by itself. Written into the plan, `arm="arm"` and `missing="skip"` let the one plan read both.
