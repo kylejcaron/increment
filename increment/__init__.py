@@ -63,6 +63,7 @@ if TYPE_CHECKING:  # every public name and namespace once more, for type checker
     from increment.metrics import Metric as Metric
     from increment.metrics import conversion as conversion
     from increment.metrics import custom as custom
+    from increment.metrics import long_term as long_term
     from increment.metrics import mean as mean
     from increment.metrics import quantile as quantile
     from increment.metrics import ratio as ratio
@@ -91,7 +92,8 @@ _HOMES = {
         "design": ("Encouragement", "Observational", "Randomized", "Sequential"),
         "errors": ("IncrementError", "InvalidArgument", "InvalidData", "InvalidDefinition")
         + ("OutOfRange", "StaleArtifact", "Unsupported"),
-        "metrics": ("Metric", "conversion", "custom", "mean", "quantile", "ratio", "retention"),
+        "metrics": ("Metric", "conversion", "custom", "long_term", "mean", "quantile", "ratio")
+        + ("retention",),
         "planning": ("Baseline", "Plan", "mde", "power", "sample_size"),
         "result": ("Result", "load"),
         "spec": ("Spec",),

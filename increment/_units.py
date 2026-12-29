@@ -19,6 +19,7 @@ UNITS = {
     "exposures": "increment.warehouse.api",
     "ibis": "increment.warehouse.api",  # a table of a warehouse, which has no word of its own
     "index": "increment.surrogate.index",
+    "long_term": "increment.surrogate.unit",
     "observational": "increment.observational",
     "prior": "increment.bayes",
     "quantile": "increment.quantiles",
@@ -33,6 +34,7 @@ WRITTEN = {
     "covariate": "covariate=",
     "custom": "the metric incr.custom(...)",
     "encouragement": "design=incr.Encouragement(...)",
+    "long_term": "the metric incr.long_term(...)",
     "observational": "design=incr.Observational(...)",
     "prior": "prior=",
     "quantile": "the metric incr.quantile(...)",

@@ -57,6 +57,12 @@ SCHEDULE = incr.switchback.Schedule(
 )
 
 MOVED = incr.Encouragement(uptake="took", exclusion="it says nothing else")
+# Fitted on the table's own rows, with an outcome made of their columns.
+INDEX = incr.surrogate.fit(
+    TABLE.with_columns(later=pl.col("y") + 2 * pl.col("w") + pl.Series(RNG.normal(0.0, 1.0, 480))),
+    outcome="later",
+    short_term=["y", "w"],
+)
 
 
 class Example(NamedTuple):
@@ -112,6 +118,7 @@ EXAMPLES = {
         "several": Example(incr.mean("y", covariate=["before", "plan"])),
         "a category, a ratio": Example(incr.ratio("y", "w", covariate="plan", name="r")),
     },
+    "long_term": {"an index": Example(incr.long_term(INDEX))},
     "switchback": {
         "paired orders": Example(
             incr.mean("y"),

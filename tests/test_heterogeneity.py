@@ -504,6 +504,24 @@ def test_a_segment_of_small_counts_has_the_error_of_large_ones():
     assert found.q == SAME(apart**2 / variance)
 
 
+def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_error():
+    noise = pl.Series(np.random.default_rng(5).normal(0.0, 30.0, N))
+    past = USERS.with_columns(later=2 * pl.col("spend") + noise)
+    index = incr.surrogate.fit(past, outcome="later", short_term=["spend"])
+    wide = replace(index, covariance=tuple(map(tuple, 400 * np.array(index.covariance))))
+    long_term = analyzed(metrics=[incr.long_term(wide)])
+    scored = analyzed(wide.score(USERS), metrics=[incr.mean("later_index")])
+    wider, own = (
+        next(row.diff_se for row in result.rows if row.segment == "x")
+        for result in (long_term, scored)
+    )
+    assert wider > 2 * own
+
+    found, expected = HET.test(long_term), HET.test(scored)
+
+    assert [row.q for row in found.rows] == SAME([row.q for row in expected.rows], rel=1e-9)
+
+
 def test_too_few_segments_is_a_row_and_no_refusal():
     row, (one,) = asked(by_segment([1.0], [0.5]))
     assert (row.finding, row.reason, row.q) == ("unavailable", "too_few_segments", None)

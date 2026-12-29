@@ -328,14 +328,19 @@ def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow
 
 
 def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
-    """A segment's estimate and its variance; a lift's are those of the log ratio."""
+    """A segment's estimate and its variance; a lift's are those of the log ratio.
+
+    A row that keeps the error of its own users is compared by it: what segments share cancels.
+    """
     if scale == "diff":
-        point, se = row.diff, row.diff_se
+        point, se, own = row.diff, row.diff_se, "_users_diff_se"
     elif _by_counts(row):
         return _from_counts(row)
     else:
         point = None if row.lift is None or row.lift <= -1.0 else math.log1p(row.lift)
-        se = row.log_lift_se
+        se, own = row.log_lift_se, "_users_log_lift_se"
+    users = row.extra.get(own)
+    se = se if users is None else users
     if point is None or se is None or not sys.float_info.min <= se * se < math.inf:
         return None
     return point, se * se

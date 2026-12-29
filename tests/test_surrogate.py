@@ -1,6 +1,8 @@
 """The surrogate index: fitted on past users, scored on a table, kept in a file."""
 
 import json
+import math
+from dataclasses import replace
 
 import ibis
 import numpy as np
@@ -9,6 +11,7 @@ import polars as pl
 import pytest
 
 import increment as incr
+from increment import moments
 from tests.warehouse_support import connect
 
 
@@ -263,3 +266,217 @@ def test_a_column_that_is_mostly_ones_keeps_its_zeros_apart():
     index = incr.surrogate.fit(past, outcome="y", short_term=["s2"])
 
     assert [(one.users, one.mean) for one in index.tenths] == [(5, 0.0), (95, 1.0)]
+
+
+ARMS = {"arm": "arm", "control": "c"}
+
+
+def _experiment(n: int = 6000, seed: int = 2, moved: float = 0.3) -> pl.DataFrame:
+    past = _past(n, seed)
+    treated = np.arange(n) % 2 == 1
+    arm = pl.Series(np.where(treated, "t", "c"))
+    place = pl.when(pl.col("x") > 0).then(pl.lit("north")).otherwise(pl.lit("south"))
+    return past.with_columns(arm=arm, place=place, s1=pl.col("s1") + moved * treated)
+
+
+def _d_and_g(index, table, covariate):
+    """Each input's difference of arm means, and the gradient of the log ratio of the index's."""
+    z = table.select(index.columns).to_numpy()
+    treated = (table["arm"] == "t").to_numpy()
+    arms = (~treated, treated)
+    if covariate:
+        x = table[covariate].to_numpy()
+        top = sum(
+            (x[a] - x[a].mean()) @ (z[a] - z[a].mean(0)) / (a.sum() - 1) / a.sum() for a in arms
+        )
+        theta = top / sum(x[a].var(ddof=1) / a.sum() for a in arms)
+        z = z - np.outer(x - x.mean(), theta)
+    means = [z[a].mean(0) for a in arms]
+    c, t = (np.r_[1.0, m] / (index.constant + m @ np.array(index.weights)) for m in means)
+    return means[1] - means[0], t - c
+
+
+@pytest.mark.parametrize("covariate", [None, "x"])
+def test_the_row_is_the_scored_columns_with_the_weights_error_added(covariate):
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment()
+    long_term = incr.long_term(index, covariate=covariate)
+    mean = incr.mean("y_index", covariate=covariate)
+    plain = incr.analyze(index.score(table), metrics=[mean], **ARMS).rows[0]
+    d, g = _d_and_g(index, table, covariate)
+    v = np.array(index.covariance)
+    for data in (table, incr.summarize(table, metrics=[long_term], **ARMS)):
+        row = incr.analyze(data, metrics=[long_term], **ARMS).rows[0]
+        assert (row.lift, row.diff) == pytest.approx((plain.lift, plain.diff), rel=1e-9)
+        added = math.sqrt(d @ v[1:, 1:] @ d), math.sqrt(g @ v @ g)
+        assert row.diff_se == pytest.approx(math.hypot(plain.diff_se, added[0]), rel=1e-9)
+        assert row.log_lift_se == pytest.approx(math.hypot(plain.log_lift_se, added[1]), rel=1e-9)
+        assert (row.method, row.finding, row.role) == ("index", "reported", None)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [{"by": "place", "segment_correction": "bonferroni"}, {"alternative": "greater"}],
+    ids=["by segment", "one-sided"],
+)
+def test_the_row_is_tested_as_a_mean_without_a_role_is(given):
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment()
+
+    rows = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS, **given).rows
+    scored = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **ARMS, **given)
+
+    assert [(row.confidence, row.alternative) for row in rows] == [
+        (row.confidence, row.alternative) for row in scored.rows
+    ]
+
+
+def test_a_lift_is_withheld_by_its_whole_error():
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment()
+    g = _d_and_g(index, table, None)[1]
+    scale = 0.36 / (g @ np.array(index.covariance) @ g)  # the weights' log error alone is 0.6
+    wide = replace(index, covariance=tuple(map(tuple, scale * np.array(index.covariance))))
+    plain = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **ARMS).rows[0]
+
+    row = incr.analyze(table, metrics=[incr.long_term(wide)], **ARMS).rows[0]
+
+    assert plain.log_lift_se < 0.5
+    assert (row.lift, row.reason) == (None, "unreliable_lift")
+    assert row.diff is not None
+
+
+def test_an_index_that_is_not_positive_gives_no_lift():
+    index = replace(incr.surrogate.fit(_past(), **FIT), constant=-1e6)
+
+    row = incr.analyze(_experiment(), metrics=[incr.long_term(index)], **ARMS).rows[0]
+
+    assert (row.lift, row.reason) == (None, "nonpositive_mean")
+    assert row.diff is not None
+
+
+@pytest.mark.parametrize("noise", [1, 2**19])
+def test_the_sums_of_a_weighted_sum_are_those_of_its_column(noise):
+    rng = np.random.default_rng(3)
+
+    def mirrored(size):  # whole numbers with a mean of exactly 0, in the first 300 too
+        v = rng.integers(-size, size + 1, 500)
+        return np.concatenate([v[:150], -v[:150], v[150:], -v[150:]]).astype(float)
+
+    a, e, x = mirrored(2**18) + 7, mirrored(noise), mirrored(9)  # so every sum is exact
+    b = 2 * a + e
+
+    def made(rows):
+        held = moments.centred({"a": a[rows], "b": b[rows], "x": x[rows]})
+        return moments.weighted(held, "made", [(0, 2.0), (1, -1.0)], 0.5, keep=[2])
+
+    whole, halves = made(slice(None)), made(slice(0, 300)) + made(slice(300, None))
+    expected = moments.centred({"made": 0.5 + 2 * a - b, "x": x})
+    for found in (whole, halves):
+        assert (found.names, found.n) == (("made", "x"), 1000)
+        for i in range(2):
+            assert moments.mean(found, i) == pytest.approx(moments.mean(expected, i), rel=1e-12)
+            for j in range(2):
+                assert moments.covariance(found, i, j) == pytest.approx(
+                    moments.covariance(expected, i, j), rel=1e-12
+                )
+
+
+@pytest.mark.parametrize("missing", ["refuse", "skip", "zero"])
+def test_a_gap_in_an_input_is_the_units_own(missing):
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment(400)
+    gap = table.with_columns(s2=pl.when(pl.int_range(pl.len()) != 7).then("s2"))
+    metrics = [incr.long_term(index, missing=missing)]
+
+    if missing == "refuse":
+        with pytest.raises(incr.IncrementError) as refused:
+            incr.analyze(gap, metrics=metrics, **ARMS)
+        assert (refused.value.code, refused.value.value) == ("missing_values", "s2")
+        return
+    row = incr.analyze(gap, metrics=metrics, **ARMS).rows[0]
+
+    if missing == "skip":
+        assert row.n_control + row.n_treatment == 399
+    else:
+        filled = incr.analyze(gap.fill_null(0.0), metrics=metrics, **ARMS).rows[0]
+        assert (row.diff, row.diff_se) == pytest.approx((filled.diff, filled.diff_se), rel=1e-9)
+
+
+def test_a_covariate_that_is_also_an_input_counts_a_gap_as_zero():
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment(400)
+    gap = table.with_columns(x=pl.when(pl.int_range(pl.len()) != 7).then("x"))
+    metrics = [incr.long_term(index, covariate="x", missing="zero")]
+
+    row = incr.analyze(gap, metrics=metrics, **ARMS).rows[0]
+
+    filled = incr.analyze(gap.fill_null(0.0), metrics=metrics, **ARMS).rows[0]
+    assert (row.diff, row.diff_se) == pytest.approx((filled.diff, filled.diff_se), rel=1e-9)
+
+
+def test_a_table_by_day_counts_the_users_whose_window_is_over():
+    index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
+    rng = np.random.default_rng(4)
+    users = np.arange(400)
+    exposed = users % 10
+    user = np.repeat(users, 9)
+    day = exposed[user] + np.tile(np.arange(9), 400)  # two days past the window of seven
+    daily = pl.DataFrame(
+        {
+            "user": user,
+            "arm": np.where(user % 2, "t", "c"),
+            "exposed": exposed[user],
+            "day": day,
+            "s1": rng.gamma(2.0, 0.2, user.size) + 0.05 * (user % 2),
+            "s2": (rng.random(user.size) < 0.1).astype(float),
+        }
+    ).filter(pl.col("day") <= 11)
+    complete = (
+        daily.filter(pl.col("exposed") + 6 <= 11, pl.col("day") < pl.col("exposed") + 7)
+        .group_by("user", "arm", maintain_order=True)
+        .agg(pl.col("s1", "s2").sum())
+    )
+    metrics = [incr.long_term(index, days=7)]
+
+    days = incr.analyze(daily, metrics=metrics, unit="user", exposed="exposed", date="day", **ARMS)
+    one = incr.analyze(complete, metrics=[incr.long_term(index)], **ARMS)
+
+    row, whole = days.rows[0], one.rows[0]
+    assert (row.n_control, row.n_treatment) == (whole.n_control, whole.n_treatment)
+    assert (row.diff, row.diff_se, row.lift, row.log_lift_se) == pytest.approx(
+        (whole.diff, whole.diff_se, whole.lift, whole.log_lift_se), rel=1e-9
+    )
+    (note,) = (note for note in days.notes if note.code == "window_not_over")
+    assert sum(note.details["left_out"].values()) == 400 - complete.height
+
+
+def test_a_scored_column_is_its_mean_with_a_note():
+    table = _experiment()
+    metrics = [incr.long_term(incr.surrogate.scored("s1", outcome="y"))]
+
+    result = incr.analyze(table, metrics=metrics, **ARMS)
+
+    row = result.rows[0]
+    plain = incr.analyze(table, metrics=[incr.mean("s1")], **ARMS).rows[0]
+    assert (row.lift, row.diff, row.diff_se, row.log_lift_se) == pytest.approx(
+        (plain.lift, plain.diff, plain.diff_se, plain.log_lift_se), rel=1e-9
+    )
+    assert {note.code for note in result.notes} >= {"not_checked", "own_model_error_not_counted"}
+
+
+@pytest.mark.parametrize("given", [{}, {"by": "place"}], ids=["three arms", "by segment"])
+def test_a_row_of_an_unchecked_index_says_what_it_rests_on(given):
+    index = incr.surrogate.fit(_past(), **FIT)
+    table = _experiment().with_columns(
+        arm=pl.when(pl.int_range(pl.len()) % 3 == 2).then(pl.lit("u")).otherwise("arm")
+    )
+
+    result = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS, **given)
+
+    assert len(result.rows) > 1
+    assert [note.code for note in result.notes].count("not_checked") == 1
+
+
+def test_an_experiment_without_an_input_is_refused():
+    index = incr.surrogate.fit(_past(), **FIT)
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(_experiment().drop("s2"), metrics=[incr.long_term(index)], **ARMS)
+
+    assert (refused.value.code, refused.value.value) == ("unknown_column", "s2")

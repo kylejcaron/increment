@@ -32,16 +32,29 @@ class Kinded(Protocol):
     def kind(self) -> str: ...
 
 
+class Indexed(Kinded, Protocol):
+    """A surrogate index: the columns it is made of, and which of them are from before exposure."""
+
+    @property
+    def outcome(self) -> str: ...
+
+    @property
+    def columns(self) -> tuple[str, ...]: ...
+
+    @property
+    def covariate(self) -> tuple[str, ...]: ...
+
+
 @renamed
 @dataclass(frozen=True, slots=True)
 class Metric:
-    """One declared metric, as `mean`, `ratio`, `conversion`, `retention`, `quantile` and `custom`
-    make it. An option that does not apply to the kind keeps its default.
+    """One declared metric, as `mean`, `ratio`, `conversion`, `retention`, `quantile`, `custom` and
+    `long_term` make it. An option that does not apply to the kind keeps its default.
     """
 
     name: str
-    kind: str  # "mean", "ratio", "conversion" (retention too), "quantile" or "custom"
-    columns: tuple[str, ...]  # the outcome, a ratio's denominator, then the covariates
+    kind: str  # "mean", "ratio", "conversion" (retention too), "quantile", "custom" or "long_term"
+    columns: tuple[str, ...]  # what is measured (outcome, denominator or inputs), then covariates
     _: KW_ONLY
     role: str | None = None  # one of ROLES; None: reported, decides nothing
     better: str | None = None  # one of BETTER; None: undirected
@@ -61,6 +74,7 @@ class Metric:
     q: float | None = None  # quantile only: which one, strictly between 0 and 1
     fn: Callable | None = None  # custom only
     takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
+    index: Indexed | None = None  # long_term only
 
     def __repr__(self) -> str:
         """The call that makes it."""
@@ -92,8 +106,15 @@ class Metric:
 
     @property
     def measured(self) -> tuple[str, ...]:
-        """The outcome, and a ratio's denominator: the columns that are no covariate."""
+        """The outcome, and a ratio's denominator, or an index's inputs: what is no covariate."""
+        if self.index is not None:
+            return self.columns[: len(self.index.columns)]
         return self.columns[: 2 if self.kind == "ratio" else 1]
+
+    @property
+    def before(self) -> tuple[str, ...]:
+        """The measured columns that are from before exposure: an index's own covariates."""
+        return () if self.index is None else self.index.covariate
 
     @property
     def covariates(self) -> tuple[str, ...]:
@@ -304,6 +325,36 @@ def custom(
     )
 
 
+def long_term(
+    index: Indexed,
+    *,
+    name: str | None = None,
+    covariate: str | None = None,
+    missing: str = "refuse",
+    days: int | None = None,
+    **others: Never,
+) -> Metric:
+    """What an outcome is expected to be in the long term, by a surrogate index of short-term
+    columns. `days` is the short window, for a table by user and day.
+    """
+    if not has_kind(index) or index.kind != "index":
+        route = "index=incr.surrogate.fit(...) or index=incr.surrogate.scored(...)"
+        refuse("invalid_option", field="index", value=index, route=route)
+    # An input that is also the covariate takes `missing`'s meaning, zero included.
+    filled = missing == "zero" and covariate in index.columns
+    return _metric(
+        "long_term",
+        index.columns,
+        others,
+        index=index,
+        name=f"{index.outcome} (predicted)" if name is None else name,
+        covariate=covariate,
+        missing=missing,
+        covariate_missing="zero" if filled else "refuse",
+        days=days,
+    )
+
+
 def _metric(
     made_by: str,
     columns: tuple[str, ...],
@@ -315,8 +366,9 @@ def _metric(
 ) -> Metric:
     """The checked metric of one of the functions above; `others` are options it does not take."""
     own = ("numerator", "denominator") if made_by == "ratio" else ("column",)
-    for field, column in zip(own, columns, strict=True):
-        check_text(field, column)
+    if made_by != "long_term":  # an index has checked its own columns
+        for field, column in zip(own, columns, strict=True):
+            check_text(field, column)
     for option, value in others.items():
         _refuse_option(made_by, columns[0], option, value)
     if covariate is None or isinstance(covariate, str):
@@ -349,6 +401,8 @@ def as_call(metric: Metric) -> dict[str, object]:
     if metric.adjusted:
         found["covariate"] = list(metric.covariates)
     options = [one for one in fields(metric) if one.kw_only]
+    if metric.index is not None:  # `long_term` sets it itself
+        options = [one for one in options if one.name != "covariate_missing"]
     held = {one.name: getattr(metric, one.name) for one in options}
     return found | {one.name: held[one.name] for one in options if held[one.name] != one.default}
 
@@ -385,7 +439,7 @@ def _check_words(metric: Metric) -> None:
         route = "covariate='<column>' or without covariate_missing="
         conflict("covariate_missing", metric.covariate_missing, route)
     measured = [column for column in metric.covariates if column in metric.measured]
-    if measured:
+    if measured and metric.index is None:  # an index's input may be the covariate too
         others = [column for column in metric.covariates if column not in metric.measured]
         route = "covariate='<a column from before the experiment>' or without covariate="
         if others:

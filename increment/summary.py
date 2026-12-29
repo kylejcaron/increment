@@ -382,7 +382,7 @@ def _fits(metric: Metric, sums: Moments) -> bool:
         counted = False
     limited = (metric.floor, metric.cap) != (None, None)
     return (own, sums.successes is not None, sums.clipped is not None) == (
-        metric.columns,
+        tuple(dict.fromkeys(metric.columns)),  # an index's input may be the covariate too
         counted,
         limited,
     )

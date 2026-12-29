@@ -98,6 +98,7 @@ METHODS = {
     "regression": "a regression on several covariates or on a category",
     "order_statistic": "bounds on a quantile from the ordered values",
     "custom": "a statistic of your own",
+    "index": "a surrogate index's arm means, with the error of its weights added",
     "wald": "an encouragement's effect on takers, or its uptake",
     "asymptotic": "a boundary that holds at every look, for many units",
     "iptw": "units weighted by their chance of the arm they chose",
@@ -113,6 +114,9 @@ METHODS = {
 # The cautions a result can come with: the words of `Note.code`, beside those of REASONS, which are
 # used where a covariate is left out for one of them.
 NOTES = {
+    "not_checked": "no past experiment has checked the surrogate index behind a row",
+    "own_model_error_not_counted": "the error of the model that scored a column is not in the "
+    "interval",
     "few_clusters": "with so few clusters intervals can be too narrow",
     "imprecise_denominator": "a ratio's denominator is imprecise",
     "skewed_denominator": "a ratio's denominator is skewed for this many units",
@@ -183,7 +187,7 @@ NOTES = {
 
 # A row's conclusion: the words of `Row.finding`.
 FINDINGS = ("better", "worse", "higher", "lower", "no_worse", "inconclusive", "unavailable")
-FINDINGS += ("monitoring", "reported")  # a day's row, and a statistic of your own: no conclusion
+FINDINGS += ("monitoring", "reported")  # a day's row, and one that concludes nothing
 
 SCALES = ("lift", "diff", "own")  # of a row's effect; "own": a custom statistic's
 VERDICTS = ("pass", "block", "not_evaluated")
@@ -433,6 +437,7 @@ class Row:
     alternative: str | None = None  # the side tested
     selected: bool | None = None  # None: not in a family
     finding: str | None = None  # the row's conclusion in the API page's words
+    reported: bool = False  # nothing is concluded from the row, whatever its p-value
 
 
 @dataclass(frozen=True, slots=True, eq=False)

@@ -31,7 +31,7 @@ _TABLE = {
         "finding",
     ): "better, worse, which with a margin means beyond it; higher, lower when the metric "
     "does not say which way is good; no_worse; inconclusive; unavailable; monitoring for a row of one "
-    "day; reported for your own statistic",
+    "day; reported for your own statistic and for a long-term row",
     ("reason",): "why a number on the row is missing",
     (
         "decision",
@@ -131,7 +131,7 @@ FINDINGS = {
     "inconclusive": "the test does not settle it, which is no proof that there is no effect",
     "unavailable": "it could not be tested, which is not the same as finding no effect",
     "monitoring": "a row of one day is for watching and concludes nothing",
-    "reported": "your own statistic, shown as you gave it: nothing is concluded from it",
+    "reported": "a statistic of your own or a long-term row, shown with no conclusion drawn from it",
     "consistent": "the arm sizes are not shown to differ from the planned shares",
     "mismatch": "the arm sizes do not fit the planned shares: a gap this large is unlikely to be "
     "chance",

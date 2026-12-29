@@ -137,6 +137,48 @@ def centred(
     )
 
 
+def weighted(
+    moments: Moments,
+    name: str,
+    weights: Sequence[tuple[int, float]],
+    constant: float = 0.0,
+    keep: Sequence[int] = (),
+) -> Moments:
+    """The sums of `constant + sum(weight * column)`, under `name`, and after it the columns at
+    `keep`. `weights` pairs a column's place with its weight. Each sum is exact, then rounded once.
+    """
+    places, by = [j for j, _ in weights], [w for _, w in weights]
+    level = [(constant,), *((w, moments.ref[j]) for j, w in weights)]
+    ref = _rounded(level)
+    off = _rounded([*level, (-ref,)])  # how far the constant and the refs lie from `ref`
+    c1 = [(w, moments.c1[j]) for j, w in weights]
+    own = [
+        (a, b, moments.c2[i][j])
+        for i, a in zip(places, by, strict=True)
+        for j, b in zip(places, by, strict=True)
+    ]
+    own += [(2.0, off, *term) for term in c1] + [(float(moments.n), off, off)]
+    cross = [
+        _rounded([*((w, moments.c2[j][k]) for j, w in weights), (off, moments.c1[k])]) for k in keep
+    ]
+    kept = [(cross[at], *(moments.c2[k][other] for other in keep)) for at, k in enumerate(keep)]
+    return Moments(
+        (name, *(moments.names[k] for k in keep)),
+        moments.n,
+        (ref, *(moments.ref[k] for k in keep)),
+        (_rounded([(float(moments.n), off), *c1]), *(moments.c1[k] for k in keep)),
+        ((_rounded(own), *cross), *kept),
+    )
+
+
+def _rounded(terms: Sequence[tuple[float, ...]]) -> float:
+    """The sum of the products, rounded once; past the floats, or of a NaN, as floats give it."""
+    try:
+        return float(sum(math.prod(map(Fraction, term)) for term in terms))
+    except (ValueError, OverflowError):
+        return exact_sum([math.prod(term) for term in terms])
+
+
 def bernoulli(name: str, n: int, successes: int) -> Moments:
     """The moments of n zeros and ones from their exact counts (§3.3)."""
     ref = successes / n

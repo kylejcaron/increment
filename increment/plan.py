@@ -267,7 +267,7 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
     better = metric and metric.better
     if spec.trend is not None:
         finding = "monitoring"
-    elif row.own:
+    elif row.own or row.reported:
         finding = "reported"  # nothing is concluded from it, whatever its p-value
     elif row.rejected is None:
         finding = "unavailable"

@@ -239,6 +239,28 @@ def _over_units(
     key: Key, kind: str, control: Moments, treatment: Moments, covariate: str | None = None
 ) -> Cell:
     """The log ratio and the difference of two arms, each with its own Welch t."""
+    found = unit_estimates(key, kind, control, treatment, covariate)
+    if isinstance(found, Cell):
+        return found
+    known, log, diff, notes = found
+    return Cell(key, partial(unit_row, known, log, diff), notes=notes)
+
+
+def unit_estimates(
+    key: Key,
+    kind: str,
+    control: Moments,
+    treatment: Moments,
+    covariate: str | None = None,
+    further: tuple[float, float, float] = (0.0, 0.0, math.inf),
+) -> Cell | tuple[Row, Estimate | None, Estimate, tuple[Note, ...]]:
+    """What two arms of units are tested by, or the cell that says why there is no estimate.
+
+    The row is not yet tested; the estimates are of the log ratio, None without a lift, and of the
+    difference. `further` is an error independent of the arms' own: of the log ratio, of the
+    difference, and its degrees of freedom. Every error and reason is that of the two together.
+    """
+    log_further, diff_further, df_further = further
     if reason := fault(key, kind, control, treatment):
         return unavailable(key, reason)
     arms, notes = (control, treatment), ()
@@ -256,15 +278,15 @@ def _over_units(
     unresolved = max(errors, default=0.0) > IMPRECISE
     df = control.n - 1, treatment.n - 1
     reason = None
-    if not any((one.se, other.se, one.log_se, other.log_se)):
+    if not any((one.se, other.se, one.log_se, other.log_se, log_further, diff_further)):
         reason = "zero_variance"
     elif min(one.value, other.value) <= 0:
         reason = "nonpositive_mean"
-    elif not (one.log_se and other.log_se):
+    elif not (log_further or (one.log_se and other.log_se)):
         reason = "zero_variance"
-    elif math.hypot(one.log_se, other.log_se) >= UNRELIABLE:
+    elif math.hypot(math.hypot(one.log_se, other.log_se), log_further) >= UNRELIABLE:
         reason = "unreliable_lift"
-    if reason and (unresolved or not (one.se or other.se)):
+    if reason and (unresolved or not (one.se or other.se or diff_further)):
         return unavailable(key, reason, notes)
     known = Row(
         key=key,
@@ -279,13 +301,24 @@ def _over_units(
     log = None
     if not reason:
         log = _estimate(log_ratio(other.value / one.value), one.log_se, other.log_se, df)
+        log = _with_error(log, log_further, df_further)
     diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
-    return Cell(key, partial(unit_row, known, log, diff), notes=notes)
+    return known, log, _with_error(diff, diff_further, df_further), notes
 
 
 def _estimate(point: float, se_one: float, se_other: float, df: tuple[int, int]) -> Estimate:
     se = math.hypot(se_one, se_other)
     return Estimate(point, se, welch_df(se_one, df[0], se_other, df[1]) if se else 0.0)
+
+
+def _with_error(estimate: Estimate, se: float, df: float) -> Estimate:
+    """The estimate with an independent error added; the degrees of freedom by Satterthwaite."""
+    if not se:
+        return estimate
+    if not estimate.se:
+        return Estimate(estimate.point, se, df)
+    joint = welch_df(estimate.se, estimate.df, se, df)
+    return Estimate(estimate.point, math.hypot(estimate.se, se), joint)
 
 
 def log_ratio(ratio: Fraction) -> float:
