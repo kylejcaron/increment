@@ -149,7 +149,7 @@ def _checked(metric: str, conditions: str, check: IndexCheck) -> Note:
     outliers = check.outliers()  # what an average hides, however few the experiments
     message = f"{conditions}; {check.finding()}"
     if outliers:
-        message += f"; {outliers}; the interval does not include that"
+        message += f"; {outliers}; the interval includes none of this"
     details = {
         "experiments": pooled.experiments,
         "gap": None if pooled.mean is None else math.expm1(pooled.mean),

@@ -243,7 +243,9 @@ class IndexCheck(Printed):
                     log = arm.outcome_log - arm.index_log, arm.gap_log_se
                 if arm.gap_diff_se is not None:
                     diff = arm.outcome_diff - arm.index_diff, arm.gap_diff_se
-                gaps = [cell if cell != "none" else "" for cell in self._gaps(log, diff, None, z)]
+                gaps = [
+                    cell if cell != "none" else "" for cell in self._gaps(log, diff, arm.reason, z)
+                ]
                 rows.append([f"  {arm.arm}", str(arm.n_control + arm.n_treatment), *gaps, ""])
         return rows
 

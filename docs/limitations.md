@@ -125,7 +125,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 The [long-term row](guides/long-term.md) holds only if four things do. A check on past experiments can show that one failed; it cannot prove that all hold. In the [simulation](guides/long-term.md#how-well-it-does), with experiments of 16,000 users (100,000 for the line through spend) and a usual effect of 0.275 on a control mean of 8, its 95% interval held the truth:
 
-- 47 to 66 times in 100 on the lift (46 to 65 on the difference) where a change also moved the outcome, by about 0.10, outside the index's columns;
+- 47 to 66 times in 100 on the lift (46 to 65 on the difference) where a change also moved the outcome outside the index's columns, by 0.10 on average or by 0 on average with a spread of 0.10;
 - 63 to 83 on the lift (64 to 83 on the difference) where the weights are not what moving a column does, because a user's own habits move both;
 - 2 on the lift, under 1 on the difference, where the outcome is no straight line in the columns (a line through spend alone, revenue with a step at the first purchase);
 - 73 on the lift, 95 on the difference, where an amount added to everyone lifts the experiment's users 30% above the past ones.

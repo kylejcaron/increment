@@ -137,7 +137,7 @@ The row's interval holds the true long-term effect if all four hold. A check can
 | The outcome is a straight line in the columns | 2 on the lift and under 1 on the difference, for a line through spend alone |
 | The experiment's users are like the past users, with the columns named, measured and windowed alike | 73 on the lift and 95 on the difference, where an amount added to everyone lifts control 30% above |
 
-Those are costs at one size: experiments of 16,000 users (100,000 for the line through spend) with the effects of the [simulation](#how-well-it-does), where the usual effect is 0.275 on a control mean of 8 and a change that acts outside the columns adds about 0.10 more. The error a failed condition makes does not shrink with more users, but the interval does, so a larger experiment holds the truth less often.
+Those are costs at one size: experiments of 16,000 users (100,000 for the line through spend) with the effects of the [simulation](#how-well-it-does), where the usual effect is 0.275 on a control mean of 8 and a change that acts outside the columns adds 0.10 more on average, or 0 on average with a spread of 0.10. The error a failed condition makes does not shrink with more users, but the interval does, so a larger experiment holds the truth less often.
 
 An amount added to everyone's outcome puts the lift off and not the difference. An outcome multiplied by a factor, as by new prices or another currency, puts the difference off and not the lift.
 
@@ -197,7 +197,7 @@ from_log.units, from_log.left_out
 
 A check reads experiments that ran until the 180 days were over, so only they can check an index. Choose experiments like the ones you mean to read: the same kind of change, on the same product, recent, and not picked by how they came out. Do not check an index on an experiment it was fitted on, or on the same people: its gap would be too small.
 
-Each experiment is a table with one row per user, or an `incr.Exposures`, never a table by day. `missing=` works as it does in `incr.analyze`, for the outcome too.
+Each experiment is a table with one row per user, or an `incr.Exposures`, never a table by day. `missing="skip"` leaves out users with an empty value, in the outcome too. `missing="zero"` is refused, since an outcome not yet seen is no zero.
 
 The shop has four past experiments, with larger effects than usual. One has two treatment arms:
 
@@ -243,7 +243,7 @@ Read it from the top.
 - **The gap**: how much larger each experiment's lift in the outcome was than the lift the index gave. Zero means they agreed. `diff gap` is the same for the differences. An experiment with several treatment arms has a row for each, under its own; `check.arms` holds them.
 - **The level**: control's mean outcome over its mean index, less one. A level away from zero means these users turn columns into revenue differently from the past users.
 - **The average and the spread**, from three experiments on. Below three, each stands alone.
-- **The calls**: what each arm's own test of the outcome says, and what the index's row would have said. Agreement is shown beside the agreement that chance would give, since alone it misleads, and it stays below 100% even for a right index. Precision is the share of the arms the index would launch that the outcome would launch too; recall is the share of the arms the outcome would launch that the index finds.
+- **The calls**: what each arm's own test of the outcome says, and what the index's row would have said. Agreement is shown beside the agreement that chance would give, since alone it misleads, and it is often below 100% even for a right index. Precision is the share of the arms the index would launch that the outcome would launch too; recall is the share of the arms the outcome would launch that the index finds.
 - **Where a wrong weight can show**: wherever the index's columns move, even if the index stands still.
 
 ```python
@@ -253,9 +253,15 @@ Read it from the top.
 [('coupon', 'treatment', 'higher', 'higher'), ('paywall', 'treatment', 'lower', 'lower'), ('bundles', 'treatment', 'higher', 'higher'), ('onboarding', 'b', 'higher', 'higher'), ('onboarding', 'treatment', 'higher', 'higher')]
 ```
 
-To judge a check, set the interval of the average gap beside the effect you want to claim. If the interval is as wide as the effect, the check has not shown the index good enough for it. To a manager you can say: "In past experiments that waited, the lift in 180-day revenue differed from the index's by about this much." Do not say that the index was validated, or that it matches long-term revenue.
+To judge a check, read three things beside the effect you want to claim:
 
-The calls all agree, and no arm's gap leaves out zero. The average does: the outcome's lift was 0.6% higher than the index's (0.4% to 0.8%), so the index is a little low. A straight line is not exact for this made-up shop, whose revenue bends among buyers, and the fitted weights have their own error. A gap of this size is small beside the 5% effect of the test above; it would matter to a claim about an effect as small as the gap.
+1. The interval of the average gap. If it reaches as far as the effect, the check has not shown the index good enough for it.
+2. The spread between experiments. If they differ beyond chance, a new experiment can be off by that much either way, however small the average.
+3. The share of arms beyond their own error. Far above 5% over many arms, the index is wrong for some changes.
+
+To a manager you can say: "If the change works through what we measured in two weeks, we predict about 5% more 180-day revenue. In four past experiments that waited, it came within about 2% each time, chance included." Do not say that the index was validated.
+
+Here the calls all agree, no arm's gap leaves out zero, and the experiments do not differ. The average gap does leave out zero: 0.4% to 0.8%. That alone does not show a fault. For a right index it happens about 1 time in 20, and four gaps that happen to lie this close together make the interval narrow. In this made-up shop the index's true gap is under 0.1%. More experiments would tell; until then, a gap this small matters only to a claim about an effect as small.
 
 A wrong index looks different. Here is the line through spend alone, on the same experiments:
 
@@ -296,7 +302,7 @@ incr.analyze(this_test, arm="arm", control="control", metrics=[incr.long_term(in
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
 revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.0347   reported
 effects are lifts, relative to control; 95% intervals
-note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.8% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 5 arms that have one; the interval does not include that
+note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.8% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 5 arms that have one; the interval includes none of this
 ```
 
 To check an index sooner, fit and check one for an earlier outcome, such as 60 days.
@@ -474,7 +480,7 @@ incr.analyze(
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
 revenue_180d (predicted)  treatment  86.9728  91.0302    0.0512  0.0102        0.0938        0.0139   reported
 effects are lifts, relative to control; 95% intervals
-note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; the interval does not include that
+note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; the interval includes none of this
 ```
 
 ## What should decide
@@ -499,7 +505,7 @@ effects are lifts, relative to control; 95% intervals
 decision: block (allocation_not_declared; primary_inconclusive: revenue_14d)
 allocation_not_declared: the design does not say which shares were planned
 primary_inconclusive: a primary is not shown to differ, or to stay within its margin
-note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; the interval does not include that
+note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; the interval includes none of this
 ```
 
 With weekly looks, keep the usual [sequential](looks.md) call as it is, and ask for the long-term row in a second call at the end.
@@ -525,7 +531,7 @@ metric                    segment  arm        control  effect  effect_lower  eff
 revenue_180d (predicted)  eu       treatment  86.3233  0.0335  -0.0267       0.0973        0.282    reported
 revenue_180d (predicted)  us       treatment  87.6234  0.0600  -0.0015       0.1253        0.0559   reported
 effects are lifts, relative to control; 95% intervals
-note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; the interval does not include that
+note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; in 5 past experiments the outcome's treatment-to-control ratio was on average 0.6% higher than the index's (0.4% to 0.7% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 0 of 6 arms that have one; the interval includes none of this
 ```
 
 `incr.heterogeneity.test(by_country)` asks whether the effect differs between segments. Its answers leave out the error of the index's weights, which the rows' own intervals hold. With few past users, under about 5,000, they are too narrow, and a note says so.
