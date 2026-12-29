@@ -99,6 +99,8 @@ def test_an_index_file_reads_back_or_says_it_is_stale(tmp_path):
         assert incr.load(path) == index
 
     saved = json.loads(path.read_text())
+    path.write_text(json.dumps(saved | {"body": saved["body"] | {"constant": 1, "weights": [2]}}))
+    assert incr.load(path).score(pl.DataFrame({"s1": [3]}))["y_index"].to_list() == [7.0]
     path.write_text(json.dumps(saved | {"format": saved["format"] + 1}))
     with pytest.raises(incr.StaleArtifact):
         incr.load(path)
@@ -139,8 +141,31 @@ def _null_outcome(past: pl.DataFrame) -> pl.DataFrame:
             "short_term=",
         ),
         (lambda past: past.head(4), {}, "unusable_model", None, "history="),
+        (lambda past: past.with_columns(y=pl.lit(2.0)), {}, "unusable_model", "y", "varies"),
         (
-            lambda past: past.with_columns(s2=pl.when(pl.col("s2") > 0).then(pl.lit("yes"))),
+            lambda past: past.with_columns(s2=(pl.int_range(pl.len()) == 7).cast(pl.Int64)),
+            {},
+            "unusable_model",
+            "s2",
+            "short_term=",
+        ),
+        (
+            lambda past: past.with_columns(s2=pl.lit("$1,200")),
+            {},
+            "not_numeric",
+            "s2",
+            "as numbers",
+        ),
+        (
+            lambda past: past.with_columns(s1=pl.lit(float("inf"))),
+            {},
+            "missing_values",
+            "s1",
+            "finite value in 's1'",
+        ),
+        (None, {"short_term": ["s1", 3]}, "invalid_option", 3, "short_term=["),
+        (
+            lambda past: past.with_columns(s2=pl.when(pl.col("s2") > 0).then(pl.lit("often"))),
             {},
             "not_numeric",
             "s2",
@@ -170,6 +195,51 @@ def test_a_past_user_with_a_gap_is_left_out_when_asked():
 
     assert (index.units, index.left_out) == (59, 1)
     assert index.weights == incr.surrogate.fit(_past(60)[1:], **FIT).weights
+
+
+def test_two_past_users_with_a_value_are_enough_for_its_weight():
+    past = _past(60).with_columns(s2=pl.int_range(pl.len()).is_in([7, 8]).cast(pl.Int64))
+
+    assert incr.surrogate.fit(past, **FIT).units == 60
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        lambda frame: frame,
+        lambda frame: frame.to_pandas(),
+        lambda frame: frame.to_arrow(),
+        pytest.param(_duckdb, marks=pytest.mark.integration),
+    ],
+    ids=["polars", "pandas", "pyarrow", "duckdb"],
+)
+def test_a_user_with_a_gap_gets_no_index(made):
+    past = pl.DataFrame({"id": [0, 1, 2], "s1": [1.0, None, float("nan")]})
+
+    scored = incr.surrogate.scored("s1", outcome="y").score(made(past))
+
+    if isinstance(scored, ibis.Table):
+        scored = scored.order_by("id").to_pyarrow()
+    found = scored["y_index"]
+    if isinstance(found, pd.Series):
+        assert found.isna().tolist() == [False, True, True]
+    else:
+        assert pl.Series(found).to_list() == [1.0, None, None]
+
+
+@pytest.mark.parametrize(
+    ("made", "name", "code", "route"),
+    [
+        (lambda past: past.with_columns(s1=pl.lit("a")), None, "not_numeric", "as numbers"),
+        (lambda past: past, "s1", "conflicting_option", "name="),
+    ],
+)
+def test_a_table_that_cannot_be_scored_is_refused(made, name, code, route):
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.scored("s1", outcome="y").score(made(_past(10)), name=name)
+
+    assert refused.value.code == code
+    assert route in refused.value.route
 
 
 def test_the_tenths_show_a_line_that_does_not_fit():

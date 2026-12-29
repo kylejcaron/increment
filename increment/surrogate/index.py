@@ -1,9 +1,9 @@
 """The surrogate index: least squares of a long-term outcome on what a user did early on."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from os import PathLike
-from typing import Any, ClassVar, NamedTuple
+from typing import Any, ClassVar, NamedTuple, NoReturn
 
 import narwhals as nw
 import numpy as np
@@ -70,7 +70,8 @@ class Index(Printed):
     def score(self, table: Any, name: str | None = None) -> Any:
         """The table with the index as one more column, `<outcome>_index` unless named.
 
-        A dataframe comes back as one of the same library, with no value where a column has none.
+        A dataframe comes back as one of the same library, with no value where a column has none,
+        which pandas writes NaN.
         To an Ibis table an expression is added, and nothing is fetched.
         """
         name = f"{self.outcome}_index" if name is None else name
@@ -80,18 +81,21 @@ class Index(Printed):
         held = frame.collect_schema()
         for column in self.columns:
             _check_column(held.names(), column, "table", "table")
+        if name in held.names():
+            route, reason = "name='<another name>'", "the table already holds that column"
+            refuse("conflicting_option", field="name", value=name, route=route, reason=reason)
         if lazy:
             total = nw.lit(self.constant)
             for column, weight in zip(self.columns, self.weights, strict=True):
                 if not (held[column].is_numeric() or held[column] == nw.Boolean):
                     _not_numeric("table", column, held[column])
                 total = total + nw.col(column).cast(nw.Float64) * weight
-            return frame.with_columns(total.alias(name)).to_native()
+            return frame.with_columns(total.fill_nan(None).alias(name)).to_native()
         total = np.full(len(frame), self.constant)
         for column, weight in zip(self.columns, self.weights, strict=True):
             total += weight * _numbers(frame, column, "table", "table")
         added = nw.new_series(name, total, nw.Float64, backend=frame.implementation)
-        return frame.with_columns(added).to_native()
+        return frame.with_columns(added.fill_nan(None)).to_native()
 
     def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
         """The constant and the weights with their errors, or with `of="tenths"` the past users in
@@ -161,7 +165,8 @@ def fit(
     )
     for at, (name, role) in enumerate(zip((outcome, *columns), roles, strict=True)):
         if np.isinf(values[:, at]).any():
-            route = f"history=<the table with a finite value or an empty one in {name!r}>"
+            empty = " or an empty one" if missing == "skip" else ""
+            route = f"history=<the table with a finite value{empty} in {name!r}>"
             details = {"rows": int(np.isinf(values[:, at]).sum())}
             reason = "it holds infinite values"
             given = {"field": role, "value": name, "route": route, "details": details}
@@ -170,7 +175,7 @@ def fit(
     kept = ~gone.any(axis=1)
     if missing == "refuse" and not kept.all():
         at = int(np.flatnonzero(gone.any(axis=0))[0])
-        name, details = (outcome, *columns)[at], {"rows": int((~kept).sum())}
+        name, details = (outcome, *columns)[at], {"rows": int(gone[:, at].sum())}
         given = {"field": roles[at], "value": name, "details": details}
         refuse("missing_values", route='missing="skip"', **given)
     y, x = values[kept, 0], values[kept, 1:]
@@ -201,6 +206,12 @@ def load(saved: Mapping[str, object]) -> Index:
     if isinstance(saved, Mapping):
         saved = {name: item for name, item in saved.items() if name != "kind"}
     found = from_plain(saved, Index, "the index")
+    found = replace(  # a file may write a whole number without its ".0"
+        found,
+        constant=float(found.constant),
+        weights=tuple(map(float, found.weights)),
+        covariance=tuple(tuple(map(float, row)) for row in found.covariance),
+    )
     columns, size = found.columns, len(found.columns) + 1
     if not found.short_term or len({found.outcome, *columns}) != size:
         raise ValueError("the columns of the index are none, or one is named twice")
@@ -214,13 +225,13 @@ def load(saved: Mapping[str, object]) -> Index:
 def _named(field: str, given: object, *, empty: bool = False) -> tuple[str, ...]:
     """A list of columns' names."""
     listed = isinstance(given, Sequence) and not isinstance(given, str)
-    if not listed or not (given or empty):
+    names = tuple(given) if listed else (given,)
+    wrong = [name for name in names if not (isinstance(name, str) and name.strip())]
+    if not listed or wrong or not (names or empty):
         route = f"{field}=[<the names of columns>]"
-        value = given if isinstance(given, str) else None
+        value = wrong[0] if wrong else given if isinstance(given, str) else None
         refuse("invalid_option", field=field, value=value, allowed="a list of names", route=route)
-    for name in given:
-        check_text(field, name)
-    return tuple(given)
+    return names
 
 
 def _check_apart(outcome: str, short_term: tuple[str, ...], covariate: tuple[str, ...]) -> None:
@@ -246,13 +257,14 @@ def _numbers(frame: nw.DataFrame, name: str, field: str, argument: str) -> np.nd
     """A column as floats, NaN where missing."""
     try:
         return read_numbers(frame[name], field)
-    except InvalidData:
-        pass
+    except InvalidData as refused:
+        if "mend" in refused.details:  # numbers written badly, and how to mend them
+            raise
     _not_numeric(field, name, frame[name].dtype, argument)
 
 
-def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -> None:
-    if field == "outcome":
+def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -> NoReturn:
+    if argument == "table" or field == "outcome":  # a column the index already takes
         route = f"{argument}=<the table with {name!r} as numbers>"
     else:
         route = f"{argument}=<the table with a 0/1 column for each level of {name!r} but one>"
@@ -269,6 +281,10 @@ def _weights(
         reason = f"{n} past users with every value are too few for {p} columns and a constant"
         route = "history=<more past users>"
         refuse("unusable_model", field="history", value=None, route=route, reason=reason)
+    if (y == y[0]).all():
+        route = "history=<past users whose outcome varies> or outcome='<a column that varies>'"
+        reason = "every past user has the same outcome"
+        refuse("unusable_model", field="outcome", value=outcome, route=route, reason=reason)
     # Each column from its first value and then its mean, and about 1 at most: of a column far from
     # 0 its spread is judged and not its size, and a constant one is exactly 0.
     moved = x - x[0]
@@ -280,11 +296,8 @@ def _weights(
     z = np.column_stack([np.ones(n), spread / size])
     found = independent(z.T @ z)
     if not found.all():
-        at = int(np.flatnonzero(~found)[0]) - 1
-        field, name = "short_term" if at < short else "covariate", columns[at]
-        route = f"{field}=[<the columns without {name!r}>]"
         reason = "it is constant, or what the columns before it already say"
-        refuse("unusable_model", field=field, value=name, route=route, reason=reason)
+        _refuse_column(columns, short, int(np.flatnonzero(~found)[0]) - 1, reason)
     centred = y - y[0]
     largest = float(np.abs(centred).max()) or 1.0  # so that no square leaves the range of numbers
     fitted = least_squares(z, centred / largest)
@@ -292,11 +305,22 @@ def _weights(
         route = "short_term=[<columns that are no copy of the outcome>]"
         reason = "the columns explain every value of the outcome"
         refuse("unusable_model", field="outcome", value=outcome, route=route, reason=reason)
-    b, v, _ = fitted
+    b, v, alone = fitted
+    loads = np.abs(alone[:, 1:]).max(axis=0, initial=0.0)  # on each weight, the constant apart
+    if (loads > 1e-9).any():
+        reason = "one past user alone decides its weight, so its error cannot be estimated"
+        _refuse_column(columns, short, int(loads.argmax()), reason)
     back = np.diag(np.concatenate([[largest], largest / size]))  # to the columns as they are
     back[0, 1:] = -(x[0] + mean) * largest / size
     coefficients = back @ b
     return float(y[0] + coefficients[0]), coefficients[1:], back @ v @ back.T
+
+
+def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -> NoReturn:
+    """Refuse the column at `at`, of which the first `short` are from after exposure."""
+    field, name = "short_term" if at < short else "covariate", columns[at]
+    route = f"{field}=[<the columns without {name!r}>]"
+    refuse("unusable_model", field=field, value=name, route=route, reason=reason)
 
 
 def _tenths(
