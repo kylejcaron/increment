@@ -357,8 +357,8 @@ def _left_out(metric: str | None, rows: Iterable[ResultRow], scale: str) -> list
     if not any(ALONE[scale] in row.extra for row in rows):
         return []
     message = (
-        "the intervals here leave out the error of the index's weights, which the rows' own "
-        "intervals hold; with few past users they are too narrow"
+        "the intervals that compare or pool segments leave out the error of the index's weights, "
+        "which each row's own interval holds; with few past users they are too narrow"
     )
     return [Note("weights_error_left_out", message, metric)]
 

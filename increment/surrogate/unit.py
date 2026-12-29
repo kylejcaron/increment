@@ -87,12 +87,13 @@ def estimates(
     if isinstance(found, Cell):
         return found
     known, log, diff, notes = found
-    # The errors of these users alone, which segments of one index are compared by.
-    alone = compare.unit_estimates(key, "mean", *arms, covariate) if any(further[:2]) else found
-    # The arms alone say whether there is an estimate, so there is one here too.
-    _, log_alone, diff_alone, _ = cast(tuple, alone)
-    users = {"_users_diff_se": diff_alone.se, "_users_log_lift_se": log_alone and log_alone.se}
-    known = replace(known, method="index", reported=True, extra=users)
+    known = replace(known, method="index", reported=True)
+    if any(further[:2]):
+        # The errors of these users alone, which segments of one index are compared by. The arms
+        # alone say whether there is an estimate, so there is one here too.
+        _, own_log, own_diff, _ = cast(tuple, compare.unit_estimates(key, "mean", *arms, covariate))
+        users = {"_users_diff_se": own_diff.se, "_users_log_lift_se": own_log and own_log.se}
+        known = replace(known, extra=users)
     return known, log, diff, notes
 
 

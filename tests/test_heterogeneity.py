@@ -530,7 +530,9 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
     pair = HET.contrast(long_term, "x", "z", scale="diff")
     for answer in (found, pair):
         assert [note.code for note in answer.notes].count("weights_error_left_out") == 1
-    assert "weights_error_left_out" not in [note.code for note in expected.notes]
+    known = incr.long_term(incr.surrogate.scored("spend", outcome="later"))
+    for answer in (expected, HET.test(analyzed(users, metrics=[known]))):
+        assert "weights_error_left_out" not in [note.code for note in answer.notes]
 
 
 def test_too_few_segments_is_a_row_and_no_refusal():
