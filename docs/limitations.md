@@ -121,6 +121,29 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - With few shops it seldom confirms: 6 of 10 real rankings with 20 or 40 shops.
 - With skewed values and unequal arms the intervals of five groups hold together only 50 to 80% of the time. A note says so.
 
+### Surrogate indexes
+
+The [long-term row](guides/long-term.md) holds only if four things do. A check on past experiments can show that one failed; it cannot prove that all hold. In the [simulation](guides/long-term.md#how-well-it-does), its 95% interval held the truth:
+
+- 47 to 65 times in 100 where a change also moved the outcome by a road outside the index's columns;
+- 63 to 70 where the weights are not what moving a column does, because a user's own habits move both;
+- as few as 2 where the outcome is no straight line in the columns (a line through spend alone, revenue with a step at the first purchase);
+- 73 on the lift, 95 on the difference, where the experiment's users sit 30% above the level of the past users'.
+
+With skewed spend and 500 to 5,000 past users it held 86 to 92 times even with all four in place.
+
+An index is one value for each user, so a long-term ratio, such as revenue per order, has none. The error of a model that scored a column is not in the interval.
+
+What a check cannot show:
+
+- A weight that is off by a proportion, where most past experiments moved nothing: the gap is in proportion to the effect.
+- Effects of both signs, which cancel in the average; the spread and the share beyond their error still show them.
+- Anything about changes unlike those checked, or experiments picked for how they came out.
+- An experiment the index was fitted on, whose gap is too small.
+- A clean check of few or small experiments shows little; read the interval of the gap.
+- A failed condition apart from a small history, since the fitted weights' own error is a gap too.
+- Gaps with heavy tails, which the average's interval takes as Normal.
+
 ### Priors
 
 - A chance of being better is as good as the prior. The noise is taken as known, so with few users it is too sure of itself.

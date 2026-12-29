@@ -63,6 +63,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [looks](guides/looks.md), and [plans](guides/planning.md) for them
 - [switchbacks](guides/switchbacks.md) with few stores
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
+- [long-term effects](guides/long-term.md): a surrogate index checked on past experiments, and how often its interval holds
 
 ## With every change
 

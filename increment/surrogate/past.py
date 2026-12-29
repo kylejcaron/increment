@@ -2,6 +2,7 @@
 
 An experiment is read once, as a long-term metric whose columns are the outcome and the index's
 inputs; every effect is a weighted sum of their sums.
+Formulas: docs/development/methods/surrogate.md.
 """
 
 import math

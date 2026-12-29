@@ -1,4 +1,7 @@
-"""The surrogate index: least squares of a long-term outcome on what a user did early on."""
+"""The surrogate index: least squares of a long-term outcome on what a user did early on.
+
+Formulas: docs/development/methods/surrogate.md.
+"""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace

@@ -564,8 +564,8 @@ def bars(found: dict) -> None:
         if name == "aa":
             for scale in ("lift", "diff"):
                 print(_bar(f"1. A/A {scale}: {row.replace(' | ', ', ')} users", seen[scale], 0.05))
-    # Every row with Normal inputs where the outcome is a line in them, the effect goes through them
-    # alone, and the history has 5,000 users or more. Skewed spend needs more users than that.
+    # The acceptance rule is about Normal inputs alone: every row where the outcome is a line in
+    # them, the effect goes through them, and the history has 5,000 users or more.
     held = {f"Normal inputs, {n:,} past users": "coverage" for n in HISTORIES[1:]}
     held |= dict.fromkeys((COVARIATE, *THREE_ARMS.values(), OVERLAP), "coverage")
     held[f"{WORLDS['valid'].name} | 12"] = "check"

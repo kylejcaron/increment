@@ -1,7 +1,8 @@
 """The long-term row: the plain comparison of an index, with the error of its weights added.
 
 The weights' error joins that of the comparison by the delta method (Athey and others, "The
-surrogate index", Theorem 2), with degrees of freedom by Satterthwaite's rule.
+surrogate index", Theorem 2), with degrees of freedom by Satterthwaite's rule. Formulas:
+docs/development/methods/surrogate.md.
 """
 
 import math

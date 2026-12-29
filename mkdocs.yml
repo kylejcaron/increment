@@ -60,6 +60,7 @@ nav:
       - Small samples and clusters: guides/small-samples.md
       - Priors: guides/priors.md
       - A statistic of your own: guides/custom.md
+      - Long-term effects: guides/long-term.md
       - Totals instead of users: guides/summaries.md
       - Keep and share results: guides/store.md
   - Other designs:
