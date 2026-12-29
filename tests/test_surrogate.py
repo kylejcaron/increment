@@ -943,8 +943,8 @@ def test_the_calls_are_counted_beside_what_chance_would_give():
     assert "agree on 83% of arms" in shown and "would on 36%" in shown
     # precision 2 of the 2 the index calls higher; recall 2 of the 3 the outcome calls higher
     assert "precision 100%, recall 67%" in shown
-    # the index's own call, not the outcome's, says where a wrong weight could show
-    assert "index itself moves in 3 of 6 arms" in shown
+    # by its own call, not the outcome's
+    assert "index itself is seen to move in 3 of 6 arms" in shown
 
 
 def test_no_spread_is_reported_that_chance_explains():

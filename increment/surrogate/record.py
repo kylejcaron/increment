@@ -284,8 +284,8 @@ class IndexCheck(Printed):
             lines.append(f"of the call to launch ({better!r}): {shown}, {found}")
         moved = sum(one.index_call != "inconclusive" for one in arms)
         lines.append(
-            f"the index itself moves in {moved} of {_of(len(arms))}; "
-            "an arm in which none of its columns moves cannot show a wrong weight"
+            "a wrong weight shows only where the index's columns move; the index itself is seen "
+            f"to move in {moved} of {_of(len(arms))}"
         )
         return lines
 
