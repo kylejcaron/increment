@@ -1,9 +1,11 @@
 """What a user notices of the plain comparison: its numbers, verdicts, withheld rows and refusals."""
 
+import json
 import math
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -557,3 +559,41 @@ def test_a_lift_without_an_error_of_its_own_is_not_tested():
     row = joint_row(Row(key=KEY, method="iptw"), joint, None, Estimate(1.0, 0.1, None), Test(0.05))
     assert (row.lift.point, row.reason) == (pytest.approx(0.1), "zero_relative_variance")
     assert (row.p_value, row.rejected) == (None, None)
+
+
+REFERENCE = json.loads((Path(__file__).parent / "references" / "plain.json").read_text())
+
+
+@pytest.mark.parametrize("case", REFERENCE["cases"], ids=[c["name"] for c in REFERENCE["cases"]])
+def test_a_row_matches_r_t_test_and_the_method_note(case):
+    """Frozen by validation/references/plain.R: R's t.test for the difference, qt and pt for lift."""
+    inputs, expected = case["inputs"], case["expected"]
+    cell = compare(
+        KEY, "mean", arm(np.array(inputs["control"])), arm(np.array(inputs["treatment"]))
+    )
+    level = inputs["level"]
+    row = cell.cut(Test(level))
+    shown = [row.diff.point, row.diff.df, row.lift.point, row.lift.df]
+    names = ["difference", "difference_df", "lift", "lift_df"]
+    assert shown == pytest.approx([expected[name] for name in names], rel=1e-9, abs=0.0)
+    for side in ("two-sided", "greater", "less"):
+        found = expected[side]
+        cut = cell.cut(Test(level, side))
+        on_diff = cell.cut(Test(level, side, scale="diff"))
+        shown = [
+            cut.diff.lower,
+            cut.diff.upper,
+            cut.lift.lower,
+            cut.lift.upper,
+            on_diff.p_value,
+            cut.p_value,
+        ]
+        names = [
+            "difference_lower",
+            "difference_upper",
+            "lift_lower",
+            "lift_upper",
+            "difference_p_value",
+            "lift_p_value",
+        ]
+        assert shown == pytest.approx([found[name] for name in names], rel=1e-9, abs=0.0)
