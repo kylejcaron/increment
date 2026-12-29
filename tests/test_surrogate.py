@@ -968,7 +968,7 @@ def test_the_pooled_gap_is_what_a_table_of_the_gaps_gives():
     named = {f"e{k}": _experiment(1000, seed=k, moved=0.1 * k) for k in range(5)}
     check = incr.surrogate.check(index, named, **ARMS)
 
-    found = HET.test(check.to_frame().rename({"experiment": "segment"}))
+    found = HET.test(check.to_frame())
 
     for row in found.rows:
         pooled = check.pooled(row.scale)

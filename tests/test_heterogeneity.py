@@ -588,6 +588,27 @@ def test_a_table_needs_no_more_than_segments_estimates_and_errors():
     rates = pl.DataFrame({"segment": ["a", "b"], "lift": [0.5, 0.4], "log_lift_se": [0.1, None]})
     assert [one.reason for one in HET.test(rates).segments[:2]] == ["too_few_segments", "no_error"]
 
+    past = table.rename({"segment": "experiment"})
+    said = HET.test(past)
+    assert [row.q for row in said.rows] == [row.q for row in HET.test(table).rows]
+    assert "experiments" in str(said) and "segment" not in "\n".join(said.summary)
+    # Small and equal ones, a row without an estimate, and too few to compare.
+    # A small note counts them beyond 20, where it no longer lists them.
+    names = [f"e{k}" for k in range(22)]
+    small = pl.DataFrame({"experiment": names, "diff": [1.0] * 21 + [None], "diff_se": 1.0})
+    small = small.with_columns(
+        n_control=pl.lit(5), n_treatment=pl.lit(5), reason=pl.lit("no_units")
+    )
+    for found in (HET.test(small), HET.test(past.head(1))):
+        words = "\n".join([*found.summary, *(note.message for note in found.notes)])
+        assert "experiments" in words and "segment" not in words
+    diff = HET.test(small).rows[1]
+    assert (diff.segments, diff.lost_to_counts) == (21, 1)
+    for wrong in (past.select("experiment"), pl.concat([past, past])):
+        with pytest.raises(incr.IncrementError) as refused:
+            HET.test(wrong)
+        assert "experiment" in refused.value.route and "segment" not in str(refused.value)
+
 
 # Two segments
 
@@ -953,6 +974,18 @@ REFUSED = {
         lambda: HET.test(pl.DataFrame({"segment": ["a", "a"], "diff": 1.0, "diff_se": 1.0})),
         "ambiguous_labels",
         "segment",
+    ),
+    "segments and experiments": (
+        lambda: HET.test(
+            pl.DataFrame({"segment": ["a"], "experiment": ["e"], "diff": 1.0, "diff_se": 1.0})
+        ),
+        "conflicting_option",
+        "experiment",
+    ),
+    "an experiment without a name": (
+        lambda: HET.test(pl.DataFrame({"experiment": ["a", None], "diff": 1.0, "diff_se": 1.0})),
+        "ambiguous_labels",
+        "experiment",
     ),
     "an empty table": (
         lambda: HET.test(pl.DataFrame({"segment": [], "diff": [], "diff_se": []})),

@@ -215,6 +215,7 @@ class _Declared(NamedTuple):
     alpha: float
     backend: str | None
     indexed: Mapping[str, str] = MappingProxyType({})  # long-term metrics, each with its way
+    word: str = "segments"  # what the answer in words calls them
 
 
 def _opened(result: object) -> _Declared:
@@ -271,7 +272,18 @@ def _apart(result: Result) -> bool:
 
 
 def _from_table(frame: nw.DataFrame) -> _Declared:
-    """Estimates made elsewhere, under the names of a result's full detail."""
+    """Estimates made elsewhere, under the names of a result's full detail.
+
+    A column `experiment` names the rows where the segments are experiments.
+    """
+    given = frame.columns
+    if "segment" in given and "experiment" in given:
+        route = "result=<the table with a column segment or experiment, not both>"
+        reason = "each row is named by one of the two"
+        refuse("conflicting_option", field="experiment", value=None, route=route, reason=reason)
+    column = "experiment" if "experiment" in given else "segment"
+    if column != "segment":
+        frame = frame.rename({column: "segment"})
     held = [
         name
         for name in (*WORDS, *ENDS, *ERRORS.values(), *LEVELS, *COUNTS)
@@ -282,10 +294,10 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
         route = "a column log_lift_se: the error of the lift divided by 1 + lift"
         refuse("unknown_column", field="result", value="lift_se", route=route, reason=reason)
     if "segment" not in held or not any({*pair} <= {*held} for pair in ERRORS.items()):
-        route = "result=<a table with the columns segment, and lift and log_lift_se or diff and diff_se>"
-        refuse("unknown_column", field="result", value=None, allowed=frame.columns, route=route)
+        route = f"result=<a table with the columns {column}, and lift and log_lift_se or diff and diff_se>"
+        refuse("unknown_column", field="result", value=None, allowed=given, route=route)
     if "clusters_control" in frame.columns and not all(missing(frame["clusters_control"])):
-        reason = "only the result itself shows whether its segments share clusters"
+        reason = f"only the result itself shows whether its {column}s share clusters"
         route = "result=<what incr.analyze returned>"
         refuse("unsupported", field="result", value=None, route=route, reason=reason)
     columns = {}
@@ -301,9 +313,9 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     rows = [ResultRow(**blank | dict(zip(held, line, strict=True))) for line in cells]
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
-        reason = "each segment has one row, with its name, for each metric, estimand and arm"
-        route = "result=<the table with one row for each segment>"
-        refuse("ambiguous_labels", field="segment", value=None, route=route, reason=reason)
+        reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
+        route = f"result=<the table with one row for each {column}>"
+        refuse("ambiguous_labels", field=column, value=None, route=route, reason=reason)
     better = dict.fromkeys(row.metric for row in rows)
     if "better" in frame.columns:
         for row, way in zip(rows, frame["better"].to_list(), strict=True):
@@ -313,7 +325,8 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
                 refuse("conflicting_option", field="better", value=way, route=route, reason=reason)
             better[row.metric] = way
     declare = "a column better in the table, with 'higher' for a metric that should rise"
-    return _Declared(rows, better, declare, DEFAULTS["alpha"], str(frame.implementation))
+    backend, word = str(frame.implementation), f"{column}s"
+    return _Declared(rows, better, declare, DEFAULTS["alpha"], backend, word=word)
 
 
 def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow]]:
@@ -427,7 +440,7 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
-def _small(key: tuple, members: Iterable[ResultRow]) -> list[Note]:
+def _small(key: tuple, members: Iterable[ResultRow], word: str = "segments") -> list[Note]:
     """The result's caution about small segments, and what it means here."""
     units, clusters = {}, {}
     for row in members:
@@ -451,7 +464,7 @@ def _small(key: tuple, members: Iterable[ResultRow]) -> list[Note]:
     for code, (found, what, words) in said.items():
         if found:
             message = (
-                f"{words} in {listed(map(_plain, found), 'segments')}: errors measured on so few {what} are themselves uncertain, "
+                f"{words} in {listed(map(_plain, found), word)}: errors measured on so few {what} are themselves uncertain, "
                 "so differences are found too often"
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
@@ -482,6 +495,7 @@ def test(
     `diff_se`. `log_lift_se` is the error of log(1 + lift): if your tool gives the error of the lift
     itself, divide it by 1 + lift. `metric` and `arm` tell several apart;
     `alpha` is then 0.05, and shrunk differences need `control`, each segment's mean there.
+    Rows named by `experiment` instead of `segment` are experiments, and the answer says so.
     """
     source = _opened(result)
     groups = _groups(source, metric)
@@ -489,7 +503,7 @@ def test(
     priors = _checked_priors(prior_spread)
     rows, segments, notes, summary, shared = [], [], [], [], []
     for key, members in groups.items():
-        notes += _small(key, members)
+        notes += _small(key, members, source.word)
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
             row, equal = _difference(group, scale, alpha)
@@ -500,10 +514,10 @@ def test(
             if prior is None and row.q is not None:
                 notes.append(_no_scale(key))
             if equal:
-                message = f"on {scale}, the segments' estimates are equal to rounding"
+                message = f"on {scale}, the {source.word}' estimates are equal to rounding"
                 details = {"scale": scale}
                 notes.append(Note("equal_segments", message, key[0], key[2], details=details))
-        summary.append(f"{group.name}: {_in_words(rows[-2:])}")
+        summary.append(f"{group.name}: {_in_words(rows[-2:], source.word)}")
     notes += {note.metric: note for note in shared}.values()  # once for each metric
     if any(one.confidence not in (None, 1.0 - alpha) for one in segments):
         message = (
@@ -511,7 +525,8 @@ def test(
             f"{1.0 - alpha:.4g}: do not compare their widths"
         )
         notes.append(Note("two_levels", message, details={"shrunk": 1.0 - alpha}))
-    if any(row.finding == "inconclusive" for row in rows):
+    # `test_power` plans segments of one experiment, not experiments.
+    if source.word == "segments" and any(row.finding == "inconclusive" for row in rows):
         summary.append(
             "Few or noisy segments can hide a difference: incr.heterogeneity.test_power says how "
             "often one would be found."
@@ -634,12 +649,12 @@ def _effects(
     ]
 
 
-def _in_words(rows: Sequence[Difference]) -> str:
+def _in_words(rows: Sequence[Difference], word: str) -> str:
     """What the tests of a metric say, on both scales at once where they agree."""
     said = {
-        "differs": "the effect differs between segments",
-        "inconclusive": "no sign that the effect differs between segments",
-        "unavailable": "too few segments have an estimate to compare",
+        "differs": f"the effect differs between {word}",
+        "inconclusive": f"no sign that the effect differs between {word}",
+        "unavailable": f"too few {word} have an estimate to compare",
     }
     parts = []
     for finding, words in said.items():
