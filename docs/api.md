@@ -72,9 +72,12 @@ revenue         treatment  16.2405  17.1514    0.0561  0.0268        0.0862     
 revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        0.416     inconclusive
 purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 ```
 
-One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is [tested exactly](guides/small-samples.md), so its `p_value` can differ from the textbook one, which is that of `incr.mean("purchased")`.
+One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `higher` and `lower` are conclusions too, and with `better=` on the metric they read `better` or `worse`; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is [tested exactly](guides/small-samples.md), so its `p_value` can differ from the textbook one, which is that of `incr.mean("purchased")`.
+
+That shows what changed. To ask whether you can ship, say what has to be true on the metrics: a primary, and a guardrail with a margin ([Can we ship it?](api.md#4-can-we-ship-it)). An estimate inside a limit does not show that the limit holds. The margin tests that.
 
 ## 2. Can I get a sharper answer?
 
@@ -96,6 +99,7 @@ metric            arm        control  treatment  effect  effect_lower  effect_up
 revenue           treatment  16.2405  17.1514    0.0561  0.0268        0.0862        0.000139  higher
 revenue_adjusted  treatment  16.2405  17.1514    0.0648  0.0392        0.0910        4.11e-07  higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 ```
 
 The arm averages stay; the interval of the effect is 13% narrower, from the same users. Choose beforehand which of the two rows you will act on. A category such as `country`, or a list of columns, works too: [covariates](guides/covariates.md).
@@ -273,6 +277,7 @@ revenue         treatment  16.2405  17.1514    0.0648  0.0392        0.0910     
 revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        0.416     inconclusive
 purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 ```
 
 The numbers are those of questions 1 and 2. `days=14` is the day of exposure and the 13 after it; a user whose 14 days are not over by `observed_through`, the last day your events are complete, is left out and counted. [Warehouse](guides/warehouse.md) has the other measures, definitions kept in YAML, and results by day.
@@ -321,6 +326,7 @@ incr.analyze(hours, design=schedule, metrics=[incr.mean("orders", better="higher
 metric  arm        control   effect  effect_lower  effect_upper  p_value  finding
 orders  treatment  110.6333  2.9792  0.8099        5.1485        0.0116   better
 effects are differences, in the metric's units; 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
@@ -486,7 +492,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | `diff` | treatment minus control, in the metric's units |
 | `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end |
 | `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect. In a conversion tested exactly, 2e-09 or less means at most that |
-| `finding` | `better`, `worse`, which with a margin means beyond it; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
+| `finding` | `higher`, `lower` are conclusions given when the metric does not say which way is good, and `better`, `worse` when it does (`worse` with a margin means beyond it); `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
 | `reason` | why a number on the row is missing |
 | `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`, the `metrics` of each, and the same for each treatment arm in `arms`. A call with `by=` or `trend=` never decides |
 | arm sizes | whether the arms have the shares planned: `consistent`, `mismatch` or `unavailable`. With `exposed=` it is made at the end of every day, so a share that was raised on the way is a `mismatch` too. The check may be repeated daily and raises a false alarm once in 1,000 experiments |

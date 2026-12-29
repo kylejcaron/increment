@@ -29,9 +29,9 @@ _TABLE = {
     "effect. In a conversion tested exactly, 2e-09 or less means at most that",
     (
         "finding",
-    ): "better, worse, which with a margin means beyond it; higher, lower when the metric "
-    "does not say which way is good; no_worse; inconclusive; unavailable; monitoring for a row of one "
-    "day; reported for your own statistic",
+    ): "higher, lower are conclusions given when the metric does not say which way is good, and "
+    "better, worse when it does (worse with a margin means beyond it); no_worse; inconclusive; "
+    "unavailable; monitoring for a row of one day; reported for your own statistic",
     ("reason",): "why a number on the row is missing",
     (
         "decision",
@@ -123,10 +123,10 @@ FINDINGS = {
     "better": "the metric moved its good way, by more than chance explains",
     "worse": "the metric moved its bad way by more than chance explains, and past its margin if it "
     "has one",
-    "higher": "treatment lies above control; which way is good is not known, as the metric does not say "
-    "or the row is an interaction",
-    "lower": "treatment lies below control; which way is good is not known, as the metric does not say "
-    "or the row is an interaction",
+    "higher": "treatment lies above control by more than chance explains; whether this is good is "
+    "not known, as the metric has no better= or the row is an interaction",
+    "lower": "treatment lies below control by more than chance explains; whether this is good is "
+    "not known, as the metric has no better= or the row is an interaction",
     "no_worse": "any loss is shown to stay within the metric's margin, which proves no gain",
     "inconclusive": "the test does not settle it, which is no proof that there is no effect",
     "unavailable": "it could not be tested, which is not the same as finding no effect",

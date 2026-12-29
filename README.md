@@ -58,6 +58,7 @@ metric     arm        control  treatment  effect  effect_lower  effect_upper  p_
 revenue    treatment  11.9869  13.0894    0.0920  0.0342        0.1530        0.00152  higher
 purchased  treatment  0.2962   0.3281     0.1076  0.0628        0.1542        1.2e-06  higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 ```
 
 Revenue per user rose by 9%, and any lift from 3% to 15% fits the data. `finding` is the conclusion in one word; `inconclusive` would mean not settled, not "no effect". The [quickstart](https://getincrement.io/docs/guides/quickstart/) goes on from here to a decision to ship.
@@ -107,6 +108,7 @@ print(incr.analyze(exposures, control="control", metrics=[incr.mean("revenue")])
 metric   arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding
 revenue  treatment  44.3805  47.9295    0.0800  0.0397        0.1218        7.49e-05  higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 ```
 
 The queries are tested on DuckDB and PostgreSQL with every change, and on Snowflake and BigQuery before a release. Other warehouses that Ibis reaches are not tested.

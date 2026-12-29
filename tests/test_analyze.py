@@ -20,7 +20,7 @@ import pyarrow as pa
 import pytest
 
 import increment as incr
-from increment.cells import METHODS, NOTES, REASONS, Effect, Key, Row
+from increment.cells import DECISION_REASONS, METHODS, NOTES, REASONS, Effect, Key, Row
 from increment.result import result_row
 from increment.tables import as_text
 
@@ -214,7 +214,19 @@ def test_roles_decide_and_the_table_says_so():
         "decision: pass" in lines
         and "arm sizes: consistent with each unit drawn on its own at these shares" in lines
     )
-    assert "decision" not in repr(usual())
+
+
+def test_a_result_without_roles_says_that_nothing_is_decided():
+    """Only of the whole experiment: by segment, a role would give no verdict."""
+    lines = [line for line in repr(usual()).splitlines() if line.startswith("decision")]
+    assert len(lines) == 1 and lines[0].startswith("decision: not_evaluated")
+    assert "role=" in lines[0]
+    assert lines[0] in usual()._repr_html_().replace("&quot;", '"').replace("&#x27;", "'")
+    table = pl.DataFrame(USERS).with_columns(country=pl.lit("us"))
+    split = analyze(table, by="country")
+    assert not [line for line in repr(split).splitlines() if line.startswith("decision")]
+    own = analyze(metrics=[incr.custom("spend", lambda treatment, control: {"estimate": 1.0})])
+    assert "decision" not in repr(own)  # which takes no role
 
 
 def test_what_every_row_shares_is_said_once_and_not_in_columns():
@@ -260,6 +272,11 @@ def test_the_table_says_which_arm_passes_and_which_margin_was_broken(tmp_path):
     said = [f"decision: {why}", "decision for b: pass", f"decision for c: {why}"]
     assert [line for line in lines if line.startswith("decision")] == said
     assert result.decision.arms["b"].verdict == "pass"
+    printed = str(result.decision).splitlines()
+    assert printed[0].startswith("block (") and repr(result.decision).startswith("Decision(")
+    for code in result.decision.reasons:
+        assert f"{code}: {DECISION_REASONS[code]}" in printed
+    assert "for b: pass" in printed and f"for c: {printed[0]}" in printed
     result.save(tmp_path / "three")
     assert incr.load(tmp_path / "three").decision == result.decision
 

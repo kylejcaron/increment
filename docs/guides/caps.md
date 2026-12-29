@@ -38,6 +38,7 @@ metric          arm        control  treatment  effect  effect_lower  effect_uppe
 revenue         treatment  19.7568  21.6820    0.0974  0.0089        0.1938        0.0303   higher
 revenue_capped  treatment  19.3711  20.1672    0.0411  -0.0265       0.1135        0.24     inconclusive
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 note: revenue_capped: values above 116.44 cut to it (control 18 of 2000, 0.9%; treatment 35 of 2000, 1.75%): the effect is on the limited values
 ```
 

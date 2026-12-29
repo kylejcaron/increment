@@ -36,6 +36,7 @@ null    uptake    email  0.1147   0.3718  0.3416        0.4019        diff   2.8
 spend   itt       email  5.5610   0.1243  0.0899        0.1598        lift   1.74e-13   better
 spend   late      email  5.0543   1.8595  1.4318        2.2872        diff   1.58e-17   better
 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 ```
 
 | `estimand` | The effect of | On |

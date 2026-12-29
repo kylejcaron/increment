@@ -25,6 +25,7 @@ metric     arm        control  treatment  effect  effect_lower  effect_upper  p_
 revenue    treatment  16.2400  17.1500    0.0560  0.0267        0.0862        0.000148  higher
 purchased  treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 ```
 
 `enrolled` is how many users each arm was given, also those without a value: without it the arm sizes cannot be checked, and nothing can `pass`.

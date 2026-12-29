@@ -29,6 +29,7 @@ metric       arm        control  treatment  effect  effect_lower  effect_upper  
 orders       treatment  1.2023   1.2551     0.0440  0.0183        0.0703        lift   0.000719  higher    null
 more_orders  treatment  null     null       0.5127  null          null          own    0.00116   reported  not_stated
 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 not_stated: your statistic gives no interval, or no estimate
 ```
 

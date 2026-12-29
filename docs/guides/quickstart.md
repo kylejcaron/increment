@@ -68,6 +68,7 @@ metric     arm        control  treatment  effect  effect_lower  effect_upper  p_
 revenue    treatment  11.7224  13.4890    0.1507  0.0822        0.2236        7.46e-06  higher
 purchased  treatment  0.2947   0.3334     0.1312  0.0856        0.1786        4.2e-09   higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated, as no metric has a role; role='primary' and role='guardrail' with a margin give a verdict
 ```
 
 Revenue per user went from 11.72 to 13.49, a lift of 15%. The interval is the honest part: anything from 8% to 22% fits this data, the true 10% among it. `higher` means that chance alone hardly explains it; `inconclusive` would mean not settled yet, never "no effect".

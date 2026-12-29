@@ -18,6 +18,8 @@ incr.analyze(
 )
 ```
 
+That shows what changed. To ask whether you can ship, say what has to be true on the metrics: `role="primary"` on what the change is for, and `role="guardrail"` with a margin on what must not get worse ([how](guides/quickstart.md#3-say-what-has-to-be-true-to-ship)). An estimate inside a limit does not show that the limit holds. The margin tests that.
+
 **[Start with the quickstart](guides/quickstart.md):** five minutes from a table to a decision, with an example that runs as it stands. Python 3.12 or newer.
 
 ## What do you want to know?

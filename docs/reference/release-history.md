@@ -2,6 +2,10 @@
 
 The newest release comes first. [GitHub releases](https://github.com/kylejcaron/increment/releases) have the notes of each version.
 
+## 0.2.0a3
+
+- A result in which no metric has a role now says under its table that nothing is decided and what gives a verdict, and `print(result.decision)` says each reason in a sentence; no number changes.
+
 ## 0.2.0a2
 
 - `increment[warehouse]` works with SQLGlot from 29.0.1, not only from 30.14, so it can be installed beside packages that still ask for SQLGlot 29.

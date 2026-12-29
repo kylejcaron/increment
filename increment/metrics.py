@@ -123,7 +123,11 @@ def mean(  # noqa: PLR0913
     days: int | None = None,
     **others: Never,
 ) -> Metric:
-    """The mean of a column per unit."""
+    """The mean of a column per unit.
+
+    `role=`, `better=` and a margin (`margin_lift=`, `margin_diff=`) make it decide: see
+    "Can we ship it?" on the API page.
+    """
     return _metric(
         "mean",
         (column,),
@@ -159,7 +163,11 @@ def ratio(
     days: int | None = None,
     **others: Never,
 ) -> Metric:
-    """The mean of the numerator over the mean of the denominator."""
+    """The mean of the numerator over the mean of the denominator.
+
+    `role=`, `better=` and a margin (`margin_lift=`, `margin_diff=`) make it decide: see
+    "Can we ship it?" on the API page.
+    """
     return _metric(
         "ratio",
         (numerator, denominator),
@@ -193,7 +201,11 @@ def conversion(
     days: int | None = None,
     **others: Never,
 ) -> Metric:
-    """The share of units for which a boolean or 0/1 column is true."""
+    """The share of units for which a boolean or 0/1 column is true.
+
+    `role=`, `better=` and a margin (`margin_lift=`, `margin_diff=`) make it decide: see
+    "Can we ship it?" on the API page.
+    """
     return _metric(
         "conversion",
         (column,),
@@ -230,6 +242,9 @@ def retention(
 ) -> Metric:
     """The share of units active in a band of days after exposure, the exposure day being 0.
 
+    `role=`, `better=` and a margin (`margin_lift=`, `margin_diff=`) make it decide: see
+    "Can we ship it?" on the API page.
+
     `band=(7, 14)` is days 7 to 13; `band=7` is day 7 or any later one.
     """
     return _metric(
@@ -261,7 +276,11 @@ def quantile(
     prior: Kinded | None = None,
     **others: Never,
 ) -> Metric:
-    """A quantile of a column over units, such as the 0.9 quantile of latency."""
+    """A quantile of a column over units, such as the 0.9 quantile of latency.
+
+    `role="primary"` and `better=` make it decide; it takes no margin, so it cannot be a guardrail:
+    see "Can we ship it?" on the API page.
+    """
     return _metric(
         "quantile",
         (column,),

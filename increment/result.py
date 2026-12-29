@@ -211,6 +211,10 @@ class Result(Printed):
             each |= {f"decision for {arm}": one for arm, one in arms.items()}
             said = [*(code for one in each.values() for code in one.reasons), *said]
             found += [f"{name}: {self._said(one)}" for name, one in each.items()]
+        elif "incomplete_scope" not in self.decision.reasons and any(
+            metric.kind != "custom" for metric in self.spec.metrics
+        ):  # by= and trend= never decide, and a statistic of your own takes no role
+            found.append(f"decision: {cells.NO_ROLE}")
         if self.sample_ratio.finding != "unavailable":
             found.append(f"arm sizes: {self.sample_ratio.said}")
         if self.loaded:
@@ -240,11 +244,7 @@ class Result(Printed):
             for name in ("margin_lift", "margin_diff")
             if (margin := getattr(metric, name)) is not None
         }
-        whys = []
-        for code in decided.reasons:
-            about = ", ".join(margins.get(name, name) for name in decided.metrics.get(code, ()))
-            whys.append(f"{code}: {about}" if about else code)
-        return f"{decided.verdict} ({'; '.join(whys)})" if whys else decided.verdict
+        return decided._line(margins)
 
     def _parts(self) -> list[Piece]:
         """The default frame as a table, then the decision, the arm sizes, what each reason means and
