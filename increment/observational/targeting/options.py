@@ -8,9 +8,23 @@ from collections.abc import Mapping, Sequence
 from increment import _units
 from increment.design import Observational
 from increment.errors import hidden, refuse
-from increment.metrics import Metric, scored_route, written
+from increment.metrics import Metric, written
 from increment.observational.targeting.model import Recipe
 from increment.spec import Spec
+
+
+def _scored_route(metric: Metric, outcome: str, *, by_day: bool) -> str:
+    """The way to a long-term metric's column, for a call that cannot have the metric itself.
+
+    `by_day`: the call's table is by user and day.
+    """
+    column = f"{outcome}_index"
+    table = (
+        "<a table with one row per user and no gaps, each column over the user's full window alone>"
+    )
+    route = f"data=index.score({table}) and "
+    route += f"incr.mean({column!r}) in place of {written(metric)}"
+    return route + (" without date=" if by_day else "")
 
 
 def recipe_of(vary_by: object, adjust: object) -> Recipe:
@@ -62,7 +76,7 @@ def _metric(spec: Spec, name: str | None) -> Metric:
         refuse(code, field="metric", value=name, allowed=tuple(metrics), route=route)
     found = metrics[name]
     if found.index is not None:
-        route = scored_route(found, by_day=spec.date is not None)
+        route = _scored_route(found, found.index.outcome, by_day=spec.date is not None)
         reason = "a rule is fitted on one column of the table, which the index is once scored"
         refuse("unsupported", field="metric", value=name, route=route, reason=reason)
     if found.kind not in ("mean", "conversion"):

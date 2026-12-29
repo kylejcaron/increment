@@ -15,7 +15,7 @@ from typing import NoReturn, cast
 from increment import compare
 from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema, Test
 from increment.errors import refuse
-from increment.metrics import Metric, scored_route, written
+from increment.metrics import Metric, written
 from increment.moments import Moments, exact_sum, weighted
 from increment.numerics import welch_df
 from increment.spec import Spec
@@ -46,17 +46,21 @@ def fault_of(spec: Spec) -> tuple[str, str, str, str] | None:
     return None
 
 
+# What a long-term metric does not read yet, by the option that refuses it.
+NOT_READ = {
+    "trend": "a long-term metric is not read with trend= yet",
+    "design": "a long-term metric is not read with a design other than incr.Randomized yet",
+    "cluster": "a long-term metric is not read with cluster= yet",
+}
+
+
 def _check_call(metric: Metric, spec: Spec) -> None:
     fault = fault_of(spec)
     if fault is None or fault[0] == "sequential":  # looks add the weights' error themselves
         return
-    field, value, route, reason = fault
-    if field != "trend":
-        scored = scored_route(metric, by_day=spec.date is not None)
-        if spec.sequential is not None and spec.sequential.method == "exact":
-            scored += " and sequential=incr.Sequential(method='asymptotic', ...)"
-        route = f"{scored}; it leaves out the weights' error and the check's note; or {route}"
-    refuse("unsupported", field=field, value=value, route=route, reason=reason)
+    field, value, _, _ = fault
+    route = f"without {written(metric)}"
+    refuse("unsupported", field=field, value=value, route=route, reason=NOT_READ[field])
 
 
 def _check_columns(metric: Metric, spec: Spec) -> None:

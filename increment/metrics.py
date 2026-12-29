@@ -493,20 +493,6 @@ def _written_index(metric: Metric, change: str, other: str | None) -> str:
     return f"incr.long_term({', '.join([own, '...', *filter(None, [change])])})"
 
 
-def scored_route(metric: Metric, *, by_day: bool) -> str:
-    """The way to a long-term metric's column, for a call that cannot have the metric itself.
-
-    `by_day`: the call's table is by user and day.
-    """
-    column = f"{cast(Indexed, metric.index).outcome}_index"
-    table = (
-        "<a table with one row per user and no gaps, each column over the user's full window alone>"
-    )
-    route = f"data=index.score({table}) and "
-    route += f"incr.mean({column!r}) in place of {written(metric)}"
-    return route + (" without date=" if by_day else "")
-
-
 def _check_words(metric: Metric) -> None:
     """The names and words of a metric, each by itself."""
     for column in metric.covariates:

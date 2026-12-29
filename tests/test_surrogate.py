@@ -816,48 +816,37 @@ CLUSTERS = {"design": incr.Randomized(cluster="store")}
 
 
 @pytest.mark.parametrize(
-    ("given", "by_day"),
+    ("given", "by_day", "field"),
     [
-        (CLUSTERS, False),
-        ({"design": incr.Encouragement(uptake="took")}, False),
-        ({"design": incr.Encouragement(uptake="took")}, True),
+        (CLUSTERS, False, "cluster"),
+        ({"design": incr.Encouragement(uptake="took")}, False, "design"),
+        ({"design": incr.Encouragement(uptake="took")}, True, "design"),
+        ({"design": incr.Observational(adjust=["x"])}, False, "design"),
+        ({"trend": "cumulative"}, True, "trend"),
+        ({"trend": "cumulative", "design": incr.Encouragement(uptake="took")}, True, "trend"),
     ],
-    ids=["clusters", "encouragement", "encouragement by day"],
+    ids=[
+        "clusters",
+        "encouragement",
+        "encouragement by day",
+        "observational",
+        "trend",
+        "trend beside encouragement",
+    ],
 )
-def test_the_route_of_a_refusal_gives_the_row(given, by_day):
+def test_what_a_long_term_metric_does_not_read_yet_says_so_and_offers_no_other_way(
+    given, by_day, field
+):
     index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
-    daily, complete = _by_day()
     dated = {"date": "day", "unit": "user", "exposed": "exposed"} if by_day else {}
+    metric = incr.long_term(index, days=7 if by_day else None)
 
     with pytest.raises(incr.IncrementError) as refused:
-        metric = incr.long_term(index, days=7 if by_day else None)
         incr.Spec(metrics=[metric], **(ARMS | given | dated))
 
-    route = refused.value.route
-    assert "data=index.score(" in route and "incr.mean('y_index')" in route
-    assert ("without date=" in route) == by_day
-    # What it says: one row per user, scored, under the mean, in the same call without date=.
-    call = ARMS | given | ({"unit": "user", "exposed": "exposed"} if by_day else {})
-    result = incr.analyze(index.score(complete), metrics=[incr.mean("y_index")], **call)
-    (row,) = (r for r in result.rows if r.metric == "y_index" and r.estimand != "late")
-    assert row.effect is not None
-    if by_day:
-        metrics = [incr.long_term(index, days=7)]
-        own = incr.analyze(daily, metrics=metrics, **ARMS, **dated).rows[0]
-        assert (row.scale, row.effect) == (own.scale, pytest.approx(own.effect, rel=1e-9))
-
-
-@pytest.mark.parametrize(
-    "beside", [{}, {"design": incr.Encouragement(uptake="took")}], ids=["alone", "encouraged"]
-)
-def test_a_trend_is_refused_first_and_has_no_scored_route(beside):
-    index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
-    given = {"date": "day", "exposed": "exposed", "unit": "user", "trend": "cumulative"} | beside
-
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.Spec(metrics=[incr.long_term(index, days=7)], **ARMS, **given)
-
-    assert (refused.value.field, refused.value.route) == ("trend", "without trend=")
+    assert (refused.value.code, refused.value.field) == ("unsupported", field)
+    assert "without incr.long_term(" in refused.value.route
+    assert "score" not in refused.value.route and "incr.mean" not in refused.value.route
 
 
 def test_the_index_own_covariate_may_be_adjusted_for_by_a_design():

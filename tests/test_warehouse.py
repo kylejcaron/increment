@@ -509,38 +509,6 @@ def test_a_log_of_a_past_experiment_is_checked_as_its_units_are(logs):
         assert one == held, name
 
 
-@pytest.mark.parametrize(
-    "given",
-    [
-        {"design": incr.Randomized(cluster="shop")},
-        {
-            "design": incr.Randomized(allocation={"a": 1, "b": 1}),
-            "sequential": incr.Sequential(method="asymptotic", expected_units=200),
-        },
-    ],
-    ids=["clusters", "looks"],
-)
-def test_the_scored_route_of_an_index_holds_on_a_log_with_open_windows(given, logs):
-    _, events = logs
-    data = exposures(logs, {"x": measure.total(events, days=4, **AMOUNT)})
-    history = pl.DataFrame({"y": Y, "x": USERS["w"]})
-    index = incr.surrogate.fit(history, outcome="y", short_term=["x"])
-    # What the refusal of these says to do, by hand.
-    spec = incr.Spec(control="a", **given)
-    table = pl.from_arrow(data.units(spec, keep=["x"]).to_pyarrow())
-    scored = index.score(table.drop_nulls("x"))
-    named = {"arm": "arm", "unit": "user"} | ({"exposed": "at"} if "sequential" in given else {})
-
-    found = incr.analyze(scored, spec, metrics=[incr.mean("y_index")], **named)
-
-    # The log's own row of the index, under the plain call that has it.
-    (own,) = incr.analyze(data, metrics=[incr.long_term(index)], control="a").rows
-    (row,) = found.rows
-    assert 0 < scored.height < table.height
-    assert (row.n_control, row.n_treatment) == (own.n_control, own.n_treatment)
-    assert row.effect == pytest.approx(own.effect, rel=1e-9)
-
-
 @pytest.mark.cloud
 @pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
 def test_days_since_exposure_are_those_of_a_panel(trend, logs):
