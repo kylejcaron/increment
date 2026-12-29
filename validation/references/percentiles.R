@@ -1,21 +1,13 @@
-# Frozen numbers of a percentile and its interval: R's qbinom and pbinom for the ranks, and the
-# formulas of docs/development/methods/quantile.md for the percentile, the width and the lift.
+# Frozen numbers of a percentile and its interval. R's qbinom and pbinom give the ranks, R's
+# quantile the percentile; the width and the lift follow docs/development/methods/quantile.md.
 # Run from the repository's folder: Rscript validation/references/percentiles.R
 
 library(jsonlite)
 
 set.seed(23)
 
-# NumPy's linear rule (quantile.md 3.1) on sorted values y.
-percentile <- function(y, q) {
-  n <- length(y)
-  h <- (n - 1) * q
-  i <- floor(h)
-  g <- h - i
-  a <- y[i + 1]
-  b <- if (i + 2 <= n) y[i + 2] else a
-  if (g < 0.5) a + (b - a) * g else b - (b - a) * (1 - g)
-}
+# R's type 7 rule, the linear rule that NumPy's quantile uses by default (quantile.md 3.1).
+percentile <- function(y, q) unname(quantile(y, q, type = 7))
 
 # The ranks, from 1, that the quantile lies between, with t = level / 2 in each tail (quantile.md
 # 3.2). X counts the units below the quantile: Binomial(n, q). A is the largest rank with
@@ -23,8 +15,8 @@ percentile <- function(y, q) {
 # a first guess; the tail is then stepped, because at an exact tie the inverse is one rank off.
 ranks <- function(n, q, level) {
   t <- level / 2
-  # pbinom sums rounded terms: a tail that is exactly t can come out a few ulps above it, so
-  # "at most t" is read with the relative allowance the package's own tests use.
+  # The note's "at most" is exact (quantile.md 3.2). pbinom evaluates an incomplete beta, and at
+  # this tie it returns 1/64 one ulp high, so a relative 1e-12 absorbs its rounding.
   limit <- t * (1 + 1e-12)
   below <- function(a) pbinom(a - 1, n, q)
   above <- function(b) pbinom(b - 1, n, q, lower.tail = FALSE)

@@ -67,8 +67,8 @@ PERCENTILES = json.loads((Path(__file__).parent / "references" / "percentiles.js
     "case", PERCENTILES["cases"], ids=[case["name"] for case in PERCENTILES["cases"]]
 )
 def test_a_percentile_and_its_lift_match_r_qbinom_and_pbinom(case):
-    """The ranks, percentiles, SE and lift that R's qbinom and pbinom give, frozen by
-    validation/references/percentiles.R."""
+    """The ranks that R's qbinom and pbinom give, and the percentiles, SE and lift that R's
+    quantile and the note's formulas give, frozen by validation/references/percentiles.R."""
     inputs, expected = case["inputs"], case["expected"]
     q, level = inputs["quantile"], inputs["level"]
     row = analyze(
