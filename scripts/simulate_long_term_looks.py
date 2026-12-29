@@ -1,21 +1,25 @@
 """The long-term row at every look, and the verdicts it gives, in worlds whose truth is known.
 
     uv run python scripts/simulate_long_term_looks.py --blocks A,B,C,D,E [--runs-scale 1] [--jobs 8]
+        [--seed 0] [--out PATH]
 
-`--check-truths` compares each truth with its closed form; `--selftest` shows that two naive ways
-of reading an interval miss. Prints Markdown tables and the bars on stdout.
+`--check-truths` compares each draw with its closed form; `--selftest` shows that two naive ways
+of reading an interval miss the truth more often than the bar allows. Each block's tables go to
+stderr as it finishes; the whole document, with the seed, commit and wall time above it, goes to
+stdout and to `--out`.
 """
 
 import argparse
 import math
 import os
 import subprocess
+import sys
 import time
 import zlib
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
-from functools import cache
+from pathlib import Path
 from typing import NamedTuple
 
 os.environ.update(
@@ -59,10 +63,18 @@ def analyze_look(
 
 PASTS = (500, 2_000, 5_000, 50_000)
 WIDTH_RUNS = 50  # the first runs of block A also keep the half-width ratio
-TRUTH_SEED, REDO_SEED = 7, 1000
+TRUTH_SEED = 7
 TRUTH_USERS = 4_000_000
+REDO_OFFSET = 1_000  # a rerun takes seed + REDO_OFFSET
 BARRED = ("miss", "better", "bw", "clears")
+NOT_RATES = ("ratio", "unscored")  # per-run values that are not rates
 OUTCOME = {"normal": "y", "skewed": "y", "shop": "revenue_180d"}
+LABELS = {
+    "miss": "lift missed at any look",
+    "better": "primary `better` at any look",
+    "bw": "primary `better` or `worse` at any look",
+    "clears": "guardrail clears its margin at any look",
+}
 
 # Control's means, which the closed forms divide by.
 NORMAL_CONTROL = 8.0  # 3 + 2·1 + 1.5·2
@@ -82,6 +94,7 @@ SHOP = {
     "hidden-primary": {"more_buyers": 0.01, "direct": -0.10},
     "hidden-guardrail": {"direct": -0.10},
 }
+SHOP_ROOT = 5.0 * math.gamma(2.5) / math.gamma(2.0)  # E[√spend] for a buyer, spend Gamma(2, 25)
 
 
 class Cell(NamedTuple):
@@ -89,16 +102,16 @@ class Cell(NamedTuple):
     world: str
     inputs: str
     past: int  # users the index is fitted on
-    expected: int  # users in the experiment
+    expected: int  # users the plan expects
     looks: tuple[int, ...]  # cumulative sizes of the looks
     runs: int
 
     @property
     def label(self) -> str:
-        return (
-            f"{self.world}, {self.inputs}, {self.past:,} past, "
-            f"{self.expected:,} units, {len(self.looks)} looks"
-        )
+        looks = f"{len(self.looks)} looks"
+        if self.looks[-1] != self.expected:
+            looks += f" out to {self.looks[-1]:,} units"
+        return f"{self.world}, {self.inputs}, {self.past:,} past, {self.expected:,} units, {looks}"
 
 
 class Outcome(NamedTuple):
@@ -112,6 +125,7 @@ class Outcome(NamedTuple):
 def normal(rng: np.random.Generator, n: int, step1: float, step2: float) -> tuple[dict, np.ndarray]:
     """The outcome is linear in the inputs s1, s2 and the covariate x; the change moves the
     inputs by fixed steps. Unit-variance noise throughout."""
+    # Arms are drawn at random, as users arrive: no unit is left out to level the arms.
     treated = rng.random(n) < 0.5
     x = rng.standard_normal(n)
     s1 = 1.0 + 0.5 * x + rng.standard_normal(n) + step1 * treated
@@ -124,7 +138,7 @@ def skewed(
     rng: np.random.Generator, n: int, more_buyers: float, step: float
 ) -> tuple[dict, np.ndarray]:
     """Spend is zero for most users and Gamma(2, 25) for buyers; the noise grows with spend."""
-    treated = rng.random(n) < 0.5
+    treated = rng.random(n) < 0.5  # arms drawn at random, as in normal()
     bought = rng.random(n) < 0.3 + more_buyers * treated
     spend = np.where(bought, rng.gamma(2.0, 25.0, n), 0.0)
     visits = 10.0 + rng.standard_normal(n) + step * treated
@@ -135,7 +149,7 @@ def skewed(
 def shop(rng: np.random.Generator, n: int, more_buyers: float = 0.0, direct: float = 0.0):
     """14-day spend and purchases, a covariate, and 180-day revenue; the change may act on the
     repeat revenue, outside the inputs."""
-    treated = rng.random(n) < 0.5
+    treated = rng.random(n) < 0.5  # arms drawn at random, as in normal()
     bought = rng.random(n) < 0.2 + more_buyers * treated
     spend = bought * rng.gamma(2.0, 25.0, n)
     before = rng.gamma(2.0, 10.0, n)
@@ -160,9 +174,29 @@ def draw(rng: np.random.Generator, inputs: str, n: int, world: str) -> tuple[dic
     return skewed(rng, n, *skewed_steps)
 
 
-@cache
+def shop_lift(world: str) -> float:
+    """Expected 180-day revenue per arm: a buyer's spend (mean 50) and repeat revenue, 60 + 12·√spend
+    times a mean-one gamma and the direct change, plus a constant 50 from twice the pre-period
+    revenue and the last gamma."""
+    more, direct = SHOP[world].get("more_buyers", 0.0), SHOP[world].get("direct", 0.0)
+    repeat = 60.0 + 12.0 * SHOP_ROOT
+    treated = (0.2 + more) * (50.0 + repeat * (1.0 + direct)) + 50.0
+    control = 0.2 * (50.0 + repeat) + 50.0
+    return treated / control - 1.0
+
+
+def truth(inputs: str, world: str) -> float:
+    """The true lift in closed form: each expectation is linear in the steps."""
+    if inputs == "shop":
+        return shop_lift(world)
+    (step1, step2), (buyers, visits) = MOVES[world]
+    if inputs == "normal":
+        return (2.0 * step1 + 1.5 * step2) / NORMAL_CONTROL
+    return (100.0 * buyers + 1.5 * visits) / SKEWED_CONTROL
+
+
 def drawn_truth(inputs: str, world: str) -> tuple[float, float]:
-    """The lift and its standard error from one draw of 4,000,000 users."""
+    """The lift and its standard error from one draw of 4,000,000 users; for --check-truths."""
     rng = np.random.default_rng(
         np.random.SeedSequence([TRUTH_SEED, zlib.crc32(f"{inputs} {world}".encode())])
     )
@@ -171,22 +205,6 @@ def drawn_truth(inputs: str, world: str) -> tuple[float, float]:
     yt, yc = y[treated], y[~treated]
     se = math.sqrt(yt.var(ddof=1) / len(yt) + yc.var(ddof=1) / len(yc)) / yc.mean()
     return float(yt.mean() / yc.mean() - 1), float(se)
-
-
-def truth(inputs: str, world: str) -> float:
-    """The true lift: the closed form where the expectations are linear, else the draw."""
-    form = closed_form(inputs, world)
-    return drawn_truth(inputs, world)[0] if form is None else form
-
-
-def closed_form(inputs: str, world: str) -> float | None:
-    """The lift the arithmetic of the worlds gives; for the normal and skewed inputs only."""
-    if inputs == "shop":
-        return None
-    (step1, step2), (buyers, visits) = MOVES[world]
-    if inputs == "normal":
-        return (2.0 * step1 + 1.5 * step2) / NORMAL_CONTROL
-    return (100.0 * buyers + 1.5 * visits) / SKEWED_CONTROL
 
 
 def fit(inputs: str, history: dict):
@@ -219,6 +237,8 @@ def rows_of(result: incr.Result) -> dict[tuple[str | None, str | None], ResultRo
 
 def chain(data: pl.DataFrame, sizes: tuple[int, ...], metrics: list, expected: int) -> list:
     """Each look takes the look before as `previous=`, on the table of all units so far."""
+    if data.height < sizes[-1]:
+        raise ValueError(f"{data.height:,} units cannot fill the looks out to {sizes[-1]:,}")
     plan = incr.Sequential(method="asymptotic", expected_units=expected)
     first = analyze_look(data.head(sizes[0]), metrics, sequential=plan)
     results = [first]
@@ -227,9 +247,27 @@ def chain(data: pl.DataFrame, sizes: tuple[int, ...], metrics: list, expected: i
     return results
 
 
-def misses_lift(row, truth_lift: float) -> bool:
-    """The interval is there and does not hold the truth."""
-    return row.lift_lower is not None and not row.lift_lower <= truth_lift <= row.lift_upper
+def misses_lift(row: ResultRow, truth_lift: float) -> bool | None:
+    """Whether the interval misses the truth; None where the row has no interval. A missing
+    end is open."""
+    if row.lift_lower is None and row.lift_upper is None:
+        return None
+    low = -math.inf if row.lift_lower is None else row.lift_lower
+    high = math.inf if row.lift_upper is None else row.lift_upper
+    return not low <= truth_lift <= high
+
+
+def unscored(row: ResultRow) -> bool:
+    """The row has a reason, or no interval end at all."""
+    return row.reason is not None or (row.lift_lower is None and row.lift_upper is None)
+
+
+def coverage(rows: list[ResultRow], truth_lift: float) -> dict[str, float]:
+    """Whether any look's interval misses the truth, and how many looks' rows are unscored."""
+    return {
+        "miss": float(any(misses_lift(row, truth_lift) for row in rows)),
+        "unscored": float(sum(unscored(row) for row in rows)),
+    }
 
 
 def interval_width(row: ResultRow) -> float | None:
@@ -241,7 +279,7 @@ def interval_width(row: ResultRow) -> float | None:
 
 def looks_run(cell: Cell, rng: np.random.Generator, *, width: bool) -> dict[str, float]:
     fitted = fit(cell.inputs, draw(rng, cell.inputs, cell.past, "none")[0])
-    data = experiment(*draw(rng, cell.inputs, cell.expected, cell.world))
+    data = experiment(*draw(rng, cell.inputs, cell.looks[-1], cell.world))
     if cell.block == "D":
         guard = incr.long_term(
             fitted, name="guard", role="guardrail", better="higher", margin_lift=0.02
@@ -260,7 +298,7 @@ def looks_run(cell: Cell, rng: np.random.Generator, *, width: bool) -> dict[str,
         metrics.append(incr.mean("scored"))
     seen = [rows_of(look) for look in chain(data, cell.looks, metrics, cell.expected)]
     truth_lift = truth(cell.inputs, cell.world)
-    found = {"miss": float(any(misses_lift(one[("row", TREATMENT)], truth_lift) for one in seen))}
+    found = coverage([one[("row", TREATMENT)] for one in seen], truth_lift)
     if cell.world == "none":
         said = [one[("primary", TREATMENT)].finding for one in seen]
         found["better"] = float("better" in said)
@@ -296,21 +334,22 @@ def shop_run(cell: Cell, rng: np.random.Generator) -> dict[str, float]:
 
 
 def selftest_run(cell: Cell, rng: np.random.Generator) -> dict[str, float]:
-    """`side`: a plain interval on the scored column. `none`: a plain interval at every look."""
+    """`side`: a plain interval on the scored column of the fitted index, through the looks.
+    `none`: the long-term row's plain interval at every look, with no sequential bar."""
     fitted = fit(cell.inputs, draw(rng, cell.inputs, cell.past, "none")[0])
     truth_lift = truth(cell.inputs, cell.world)
     if cell.world == "side":
         data = experiment(*draw(rng, cell.inputs, cell.expected, "side"))
         data = fitted.score(data, name="scored")
-        mean = rows_of(analyze_look(data, [incr.mean("scored")]))
-        return {"miss": float(misses_lift(mean[("scored", TREATMENT)], truth_lift))}
-    data = experiment(*draw(rng, cell.inputs, cell.expected, "none"))
-    row = incr.long_term(fitted, name="row")
-    missed = []
-    for size in cell.looks:
-        one = rows_of(analyze_look(data.head(size), [row]))
-        missed.append(misses_lift(one[("row", TREATMENT)], truth_lift))
-    return {"miss": float(any(missed))}
+        looks = chain(data, cell.looks, [incr.mean("scored")], cell.expected)
+        rows = [rows_of(look)[("scored", TREATMENT)] for look in looks]
+    else:
+        data = experiment(*draw(rng, cell.inputs, cell.expected, "none"))
+        row = incr.long_term(fitted, name="row")
+        rows = [
+            rows_of(analyze_look(data.head(size), [row]))[("row", TREATMENT)] for size in cell.looks
+        ]
+    return {"miss": float(any(misses_lift(row, truth_lift) for row in rows))}
 
 
 def run(job: tuple[Cell, int, int]) -> tuple[Cell, float, dict[str, float]]:
@@ -376,8 +415,13 @@ def blocks() -> dict[str, list[Cell]]:
     }
 
 
+def unit_error(runs: int) -> float:
+    """The standard error of a rate of 0.05 over `runs` runs."""
+    return math.sqrt(0.05 * 0.95 / runs)
+
+
 def bar(runs: int) -> float:
-    return 0.05 + 3.0 * math.sqrt(0.05 * 0.95 / runs)
+    return 0.05 + 3.0 * unit_error(runs)
 
 
 def barred(cell: Cell) -> bool:
@@ -386,7 +430,7 @@ def barred(cell: Cell) -> bool:
 
 def rates(found: list[dict[str, float]]) -> dict[str, tuple[float, float]]:
     """Each key's mean and standard error over the runs."""
-    keys = [key for key in found[0] if key != "ratio" and all(key in one for one in found)]
+    keys = [key for key in found[0] if key not in NOT_RATES and all(key in one for one in found)]
     out = {}
     for key in keys:
         values = np.array([one[key] for one in found])
@@ -398,19 +442,27 @@ def rates(found: list[dict[str, float]]) -> dict[str, tuple[float, float]]:
 def over_bar(cell: Cell, outcome: Outcome, runs: int) -> dict[str, tuple[float, float]]:
     if not barred(cell):
         return {}
-    return {k: v for k, v in rates(outcome.found).items() if k in BARRED and v[0] > bar(runs)}
+    return {
+        key: stat
+        for key, stat in rates(outcome.found).items()
+        if key in BARRED and stat[0] > bar(runs)
+    }
 
 
 def close(cell: Cell, outcome: Outcome, runs: int) -> bool:
-    """Over its bar by less than two standard errors: one more run decides it."""
+    """Over its bar by less than two further standard errors at 0.05: one more run decides it."""
     missed = over_bar(cell, outcome, runs)
-    return bool(missed) and all(rate - bar(runs) < 2.0 * err for rate, err in missed.values())
+    return bool(missed) and all(
+        rate - bar(runs) < 2.0 * unit_error(runs) for rate, _ in missed.values()
+    )
 
 
 def text(cell: Cell, stats: dict, key: str, runs: int) -> str:
     if key not in stats:
         return "—"
     rate, err = stats[key]
+    if rate in (0.0, 1.0):  # every run agrees, so the sample has no spread: the error at 0.05
+        err = unit_error(runs)
     if not barred(cell):
         return f"{rate:.3f} ±{err:.3f}"
     return f"{rate:.3f} ±{err:.3f} {'ok' if rate <= bar(runs) else 'FAIL'}"
@@ -425,126 +477,207 @@ def ratio_column(cell: Cell, got: Outcome, runs: int) -> str:
     return f"{np.median(ratios):.2f}" if ratios else "—"
 
 
-def show(
+def unscored_column(cell: Cell, got: Outcome, runs: int) -> str:
+    return f"{sum(one['unscored'] for one in got.found):,.0f}"
+
+
+def exceeds_bar(cell: Cell, got: Outcome, runs: int) -> str:
+    rate = rates(got.found)["miss"][0]
+    return f"{'yes' if rate > bar(runs) else 'no'} (bar {bar(runs):.3f})"
+
+
+def table(
     title: str,
     cells: list[Cell],
     outcome: dict[Cell, Outcome],
     plan: dict[Cell, int],
+    redone: set[Cell],
     columns: list[tuple[str, Callable[[Cell, Outcome, int], str]]],
-) -> None:
+) -> str:
+    """A Markdown table: each cell's runs, true lift and readings."""
     if not cells:
-        return
-    print(f"\n### {title}\n")
-    print("| Cell | Runs | " + " | ".join(head for head, _ in columns) + " |")
-    print("|---|---|" + "---|" * len(columns))
+        return ""
+    heads = " | ".join(head for head, _ in columns)
+    lines = [
+        f"### {title}",
+        "",
+        f"| Cell | Runs | True lift | {heads} |",
+        "|---|---|---|" + "---|" * len(columns),
+    ]
     for cell in cells:
-        cols = [read(cell, outcome[cell], plan[cell]) for _, read in columns]
-        print(f"| {cell.block} {cell.label} | {plan[cell]:,} | " + " | ".join(cols) + " |")
+        runs = f"{plan[cell]:,}" + (" (rerun)" if cell in redone else "")
+        readings = " | ".join(read(cell, outcome[cell], plan[cell]) for _, read in columns)
+        lift = f"{truth(cell.inputs, cell.world):+.2%}"
+        lines.append(f"| {cell.label} | {runs} | {lift} | {readings} |")
+    return "\n".join(lines)
 
 
-def report(cells: list[Cell], outcome: dict[Cell, Outcome], plan: dict[Cell, int]) -> None:
-    coverage = [c for c in cells if c.block in ("A", "B", "C")]
-    show(
-        "Coverage: the long-term row misses the true lift at some look",
-        coverage,
-        outcome,
-        plan,
-        [
-            ("Lift missed at any look", key_column("miss")),
-            ("Half-width over the mean's (first 50 runs of A)", ratio_column),
-        ],
-    )
-    show(
-        "Verdicts: the primary in `none`",
-        [c for c in coverage if c.world == "none"],
-        outcome,
-        plan,
-        [
-            ("Primary `better` at any look", key_column("better")),
-            ("Primary `better` or `worse` at any look", key_column("bw")),
-        ],
-    )
-    show(
-        "Verdicts: the guardrail in the losses",
-        [c for c in cells if c.block == "D"],
-        outcome,
-        plan,
-        [("Guardrail clears its margin at any look", key_column("clears"))],
-    )
-    show(
-        "Hidden conditions: the shop (no bar)",
-        [c for c in cells if c.block == "E"],
-        outcome,
-        plan,
-        [
+def block_tables(
+    name: str,
+    cells: list[Cell],
+    outcome: dict[Cell, Outcome],
+    plan: dict[Cell, int],
+    redone: set[Cell],
+) -> list[str]:
+    if name == "E":
+        columns = [
             ("Primary `better`, one readout", key_column("readout primary better")),
             ("Guardrail clears, one readout", key_column("readout guard clears")),
             ("Primary `better`, any of five looks", key_column("looks primary better")),
             ("Guardrail clears, any of five looks", key_column("looks guard clears")),
-        ],
-    )
+        ]
+        return [table("Block E: the shop, no bar", cells, outcome, plan, redone, columns)]
+    if name == "D":
+        columns = [("Guardrail clears its margin at any look", key_column("clears"))]
+        return [
+            table("Block D: the guardrail in the losses", cells, outcome, plan, redone, columns)
+        ]
+    coverage_columns = [
+        ("Lift missed at any look", key_column("miss")),
+        ("Rows with no interval or a reason, all looks and runs", unscored_column),
+    ]
+    if name == "A":
+        coverage_columns.append(("Half-width over the mean's (first 50 runs)", ratio_column))
+    verdict_columns = [
+        ("Primary `better` at any look", key_column("better")),
+        ("Primary `better` or `worse` at any look", key_column("bw")),
+    ]
+    return [
+        table(f"Block {name}: coverage", cells, outcome, plan, redone, coverage_columns),
+        table(
+            f"Block {name}: verdicts, the primary in `none`",
+            [cell for cell in cells if cell.world == "none"],
+            outcome,
+            plan,
+            redone,
+            verdict_columns,
+        ),
+    ]
 
 
-def run_grid(cells: list[Cell], args: argparse.Namespace) -> None:
+def rerun_table(
+    cells: list[Cell],
+    first: dict[Cell, Outcome],
+    first_plan: dict[Cell, int],
+    outcome: dict[Cell, Outcome],
+    plan: dict[Cell, int],
+    seed: int,
+) -> str:
+    lines = [
+        "### Reruns: the first result, and the rerun that replaced it",
+        "",
+        "| Cell | Reading | First: rate (bar) | Rerun: runs, seed | Rerun: rate (bar) |",
+        "|---|---|---|---|---|",
+    ]
+    for cell in cells:
+        for key, (rate, _) in over_bar(cell, first[cell], first_plan[cell]).items():
+            again = rates(outcome[cell].found)[key][0]
+            lines.append(
+                f"| {cell.label} | {LABELS[key]} | {rate:.3f} ({bar(first_plan[cell]):.3f}) "
+                f"| {plan[cell]:,}, seed {seed + REDO_OFFSET} "
+                f"| {again:.3f} ({bar(plan[cell]):.3f}) |"
+            )
+    return "\n".join(lines)
+
+
+def run_block(name: str, cells: list[Cell], args: argparse.Namespace) -> list[str]:
     plan = {cell: max(1, round(cell.runs * args.runs_scale)) for cell in cells}
     outcome = execute(
         [(cell, number, args.seed) for cell in cells for number in range(plan[cell])], args.jobs
     )
     redo = [cell for cell in cells if close(cell, outcome[cell], plan[cell])]
+    first = {cell: outcome[cell] for cell in redo}
+    first_plan = {cell: plan[cell] for cell in redo}
     for cell in redo:
         plan[cell] *= 4
     if redo:
         outcome |= execute(
-            [(cell, number, REDO_SEED) for cell in redo for number in range(plan[cell])], args.jobs
+            [
+                (cell, number, args.seed + REDO_OFFSET)
+                for cell in redo
+                for number in range(plan[cell])
+            ],
+            args.jobs,
         )
-    report(cells, outcome, plan)
-    failing = [cell for cell in cells if over_bar(cell, outcome[cell], plan[cell])]
-    print(f"\nCells over their bar: {len(failing)} of {len(cells)}.")
-    for cell in failing:
-        print(f"- {cell.block} {cell.label}")
-    print(f"Cells rerun with seed {REDO_SEED} and four times the runs: {len(redo)}.")
-    for block in sorted({cell.block for cell in cells}):
-        mine = [cell for cell in cells if cell.block == block]
-        total = sum(outcome[cell].seconds for cell in mine)
-        count = sum(plan[cell] for cell in mine)
-        print(f"Block {block}: {count:,} runs, {total:,.0f} CPU s, {total / count:.2f} s per run.")
+    sections = block_tables(name, cells, outcome, plan, set(redo))
+    if redo:
+        sections.append(rerun_table(redo, first, first_plan, outcome, plan, args.seed))
+    total = sum(outcome[cell].seconds for cell in cells) + sum(first[cell].seconds for cell in redo)
+    count = sum(plan.values()) + sum(first_plan.values())
+    failing = sum(1 for cell in cells if over_bar(cell, outcome[cell], plan[cell]))
+    lines = [
+        f"Block {name}: {failing} of {len(cells)} cells over their bar; {len(redo)} rerun at "
+        f"seed {args.seed + REDO_OFFSET} with four times the runs. {count:,} runs, "
+        f"{total:,.0f} CPU s, {total / count:.2f} s per run (first runs of reruns included)."
+    ]
+    for cell in cells:
+        for key in over_bar(cell, outcome[cell], plan[cell]):
+            kind = "coverage" if key == "miss" else "verdict"
+            lines.append(f"- {kind}: {cell.label}, {LABELS[key]}")
+    sections.append("\n".join(lines))
+    return sections
 
 
-def check_truths() -> None:
-    print(
-        "| Inputs | World | Draw of 4,000,000 | Its standard error | Closed form | Draw minus form, in standard errors |"
-    )
-    print("|---|---|---|---|---|---|")
+def publish(sections: list[str], document: list[str]) -> None:
+    """Shows each section on stderr as it is ready, and keeps it for the document."""
+    for section in sections:
+        if section:
+            print(section + "\n", file=sys.stderr, flush=True)
+            document.append(section)
+
+
+def check_truths() -> str:
+    lines = [
+        "### Truths: one draw against the closed form",
+        "",
+        "| Inputs | World | Draw of 4,000,000 | Its standard error | Closed form "
+        "| Draw minus form, in standard errors |",
+        "|---|---|---|---|---|---|",
+    ]
     for inputs in ("normal", "skewed", "shop"):
         worlds = SHOP if inputs == "shop" else MOVES
         for world in worlds:
             drawn, se = drawn_truth(inputs, world)
-            form = closed_form(inputs, world)
-            tail = "— | —" if form is None else f"{form:+.4f} | {(drawn - form) / se:+.2f}"
-            print(f"| {inputs} | {world} | {drawn:+.4f} | {se:.4f} | {tail} |")
+            form = truth(inputs, world)
+            lines.append(
+                f"| {inputs} | {world} | {drawn:+.4f} | {se:.4f} | {form:+.4f} "
+                f"| {(drawn - form) / se:+.2f} |"
+            )
+    return "\n".join(lines)
 
 
-def selftest(args: argparse.Namespace) -> None:
+def selftest(args: argparse.Namespace) -> list[str]:
+    runs = max(1, round(200 * args.runs_scale))
     cells = [
-        Cell("S", world, inputs, past, 16_000, looks_of(3_200, 5), 200)
-        for world in ("side", "none")
-        for inputs in ("normal", "skewed")
-        for past in PASTS
+        Cell("S", "side", "normal", 500, 100_000, looks_of(20_000, 5), 200),
+        Cell("S", "none", "normal", 500, 16_000, looks_of(3_200, 5), 200),
     ]
-    outcome = execute([(c, n, args.seed) for c in cells for n in range(200)], args.jobs)
-    plan = dict.fromkeys(cells, 200)
-    show(
-        "Selftest: naive readings miss",
-        cells,
-        outcome,
-        plan,
-        [
-            (
-                "Scored column's plain interval (side), or plain interval at every look (none)",
-                key_column("miss"),
-            ),
-        ],
+    plan = dict.fromkeys(cells, runs)
+    outcome = execute([(cell, n, args.seed) for cell in cells for n in range(runs)], args.jobs)
+    passed = all(rates(outcome[cell].found)["miss"][0] > bar(runs) for cell in cells)
+    verdict = (
+        "Both readings exceed their bar."
+        if passed
+        else "A reading does not exceed its bar, so the bar would not catch it."
     )
+    readings = (
+        "Reading 1, `side`: `incr.mean` on the scored column of the fitted index, through the "
+        "looks. Reading 2, `none`: a plain one-readout interval of the long-term row at every look."
+    )
+    columns = [("Miss at any look", key_column("miss")), ("Above the bar", exceeds_bar)]
+    body = table("Selftest: naive readings", cells, outcome, plan, set(), columns)
+    return [readings, body, verdict]
+
+
+def header(seed: int, seconds: float) -> str:
+    commit = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    state = " (dirty)" if dirty else ""
+    return f"Seed {seed}, commit {commit}{state}. Wall time {seconds:,.0f} s."
 
 
 def main() -> None:
@@ -553,22 +686,24 @@ def main() -> None:
     parser.add_argument("--runs-scale", type=float, default=1.0)
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--out", type=Path, help="also write the document here")
     parser.add_argument("--check-truths", action="store_true")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
-    commit = subprocess.run(
-        ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    print(f"Seed {args.seed}, commit {commit}.")
     begun = time.perf_counter()
+    document: list[str] = []
     if args.check_truths:
-        check_truths()
+        publish([check_truths()], document)
     elif args.selftest:
-        selftest(args)
+        publish(selftest(args), document)
     else:
         chosen = blocks()
-        run_grid([cell for block in args.blocks.split(",") for cell in chosen[block]], args)
-    print(f"Wall time {time.perf_counter() - begun:,.0f} s.")
+        for name in args.blocks.split(","):
+            publish(run_block(name, chosen[name], args), document)
+    full = header(args.seed, time.perf_counter() - begun) + "\n\n" + "\n\n".join(document) + "\n"
+    print(full, end="")
+    if args.out is not None:
+        args.out.write_text(full)
 
 
 if __name__ == "__main__":
