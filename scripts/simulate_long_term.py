@@ -528,8 +528,8 @@ def tables(found: dict) -> None:
             "Each past and new experiment has 16,000 users. The average gap is that of the "
             f"lifts. {DRAWN}; with effects of both signs the mean on s1 is 0 and the spread 0.15, "
             "and where most leave s1 alone the others draw 0.15 and 0.10. Direct effects have a "
-            "spread of 0.10 in outcome units. A new experiment's coverage does not depend on how "
-            "many past ones were checked.",
+            "spread of 0.10 in outcome units; at a level 30% above, control's mean is 10.4. A new "
+            "experiment's coverage does not depend on how many past ones were checked.",
         ),
         (
             "small",
@@ -564,8 +564,8 @@ def bars(found: dict) -> None:
         if name == "aa":
             for scale in ("lift", "diff"):
                 print(_bar(f"1. A/A {scale}: {row.replace(' | ', ', ')} users", seen[scale], 0.05))
-    # Every row where the outcome is a line in the inputs, the effect goes through them alone,
-    # and the history has 5,000 users or more.
+    # Every row with Normal inputs where the outcome is a line in them, the effect goes through them
+    # alone, and the history has 5,000 users or more. Skewed spend needs more users than that.
     held = {f"Normal inputs, {n:,} past users": "coverage" for n in HISTORIES[1:]}
     held |= dict.fromkeys((COVARIATE, *THREE_ARMS.values(), OVERLAP), "coverage")
     held[f"{WORLDS['valid'].name} | 12"] = "check"
