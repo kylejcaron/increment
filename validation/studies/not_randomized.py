@@ -44,7 +44,7 @@ def _tables(people: int, runs: int, rng: np.random.Generator) -> list[pl.DataFra
                     "id": np.arange(people),
                     "arm": np.where(opted_in, "opted_in", "control"),
                     "x": x,
-                    "y": 10 + x + opted_in * (EFFECT + x) + rng.standard_normal(people),
+                    "y": 10 + 2 * x + opted_in * (EFFECT + x) + rng.standard_normal(people),
                 }
             )
         )
@@ -56,12 +56,14 @@ def _tables(people: int, runs: int, rng: np.random.Generator) -> list[pl.DataFra
     figures={
         "weighted": Figure(
             PAGE,
-            "coverage of the default method, 200 people",
+            "coverage where there is an interval, default, 200 people",
             "92%",
             near="at 200 people",
             also=((LIMITS, "not randomized"),),
         ),
-        "aipw": Figure(PAGE, "coverage of aipw, 200 people", "95%", near="holds 95% at 200"),
+        "aipw": Figure(
+            PAGE, "coverage where there is an interval, aipw, 200", "95%", near="holds 95% at 200"
+        ),
     },
 )
 def two_hundred_people(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -76,7 +78,10 @@ def two_hundred_people(runs: int, rng: np.random.Generator) -> dict[str, Measure
     runs=4_000,
     figures={
         "weighted": Figure(
-            PAGE, "coverage of the default method, 1,000 people", "93%", near="93% at 1,000"
+            PAGE,
+            "coverage where there is an interval, default, 1,000 people",
+            "93%",
+            near="93% at 1,000",
         )
     },
 )
