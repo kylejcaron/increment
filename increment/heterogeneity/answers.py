@@ -241,7 +241,7 @@ def _opened(result: object) -> _Declared:
         refuse("unsupported", field="by", value=spec.by, route=route, reason=reason)
     better = {metric.name: metric.better for metric in spec.metrics}
     declare = "better='higher' on the metric in incr.analyze(...)"
-    given = {"by_day": spec.date is not None, "keep": (spec.by,), "options": ("better='higher'",)}
+    given = {"by_day": spec.date is not None, "beside": ", better='higher'"}
     indexed = {m.name: scored_route(m, **given) for m in spec.metrics if m.index is not None}
     return _Declared(result.rows, better, declare, spec.alpha, result.backend, indexed)
 

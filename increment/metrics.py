@@ -452,55 +452,23 @@ def _written_index(metric: Metric, change: str, other: str | None) -> str:
     own = _named(index)
     if other in metric.measured:
         own = f"<an index of {index.outcome!r} without {other!r}>"
-    rule = change.removeprefix("covariate_missing=")
-    if rule != change:  # gaps are filled in the data, or the covariate is left out
-        filled = {"'mean'": "its mean", "'zero'": "0"}.get(rule)
-        if filled is None:
-            return f"incr.long_term({own}) without covariate="
-        change = f"covariate=<{metric.covariates[0]!r} with {filled} in each gap>"
+    if change == "covariate_missing='indicator'":
+        return f"incr.long_term({own}) without covariate="
+    fills = {"covariate_missing='mean'": "its mean", "covariate_missing='zero'": "0"}
+    if change in fills:  # the data is filled instead
+        change = f"covariate=<{metric.covariates[0]!r} with {fills[change]} in each gap>"
     return f"incr.long_term({', '.join([own, '...', *filter(None, [change])])})"
 
 
-def scored_route(
-    metric: Metric,
-    *,
-    by_day: bool,
-    keep: Sequence[str | None] = (),
-    covariate: bool = True,
-    options: Sequence[str] = (),
-) -> str:
+def scored_route(metric: Metric, *, by_day: bool, beside: str = "") -> str:
     """The way to a long-term metric's column, for a call that cannot have the metric itself.
 
-    `by_day`: the call's table is by user and day. `keep` are other columns the call names,
-    `covariate` whether it can keep the metric's, `options` what the mean takes beside.
+    `by_day`: the call's table is by user and day. `beside` is what the mean takes after its column.
     """
-    index = cast(Indexed, metric.index)
-    own = metric.covariates if covariate else ()
-    said = [repr(f"{index.outcome}_index"), *options]
-    said += [f"covariate={name!r}" for name in own]
-    if own and metric.covariate_missing != "refuse":
-        said.append(f"covariate_missing={metric.covariate_missing!r}")
-    if metric.missing == "skip":
-        said.append("missing='skip'")
-    table = "table has one row per user"
-    if by_day:
-        days = "<the days its columns cover>" if metric.days is None else metric.days
-        added = [name for name in index.columns if name not in index.covariate]
-        table += f", with {', '.join(map(repr, added))} added up over the first {days} days from "
-        table += "exposure, only for users whose days are over"
-        others = dict.fromkeys([*index.covariate, *own])
-        table += "".join(f", and {name!r} as it is" for name in others)
-    if metric.missing == "zero":
-        table += ", and each gap of the index's columns is filled with 0"
-    columns = [name for name in dict.fromkeys([*index.columns, *own, *keep]) if name is not None]
-    log = f"from a log it is exposures.units(keep={columns}).to_pyarrow()"
-    if metric.missing != "skip":
-        log += ", and the mean then takes missing='skip'"
-    without = " without date=" if by_day else ""
-    return (
-        f"data=index.score(table) and incr.mean({', '.join(said)}) in place of {written(metric)}"
-        f"{without}, where {table}; {log}"
-    )
+    column = f"{cast(Indexed, metric.index).outcome}_index"
+    route = "data=index.score(<a table with one row per user whose window is over>) and "
+    route += f"incr.mean({column!r}{beside}) in place of {written(metric)}"
+    return route + (" without date=" if by_day else "")
 
 
 def _check_words(metric: Metric) -> None:

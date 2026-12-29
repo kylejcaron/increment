@@ -62,8 +62,7 @@ def _metric(spec: Spec, name: str | None) -> Metric:
         refuse(code, field="metric", value=name, allowed=tuple(metrics), route=route)
     found = metrics[name]
     if found.index is not None:
-        keep = (getattr(spec.design, "cluster", None), *getattr(spec.design, "adjust", ()))
-        route = scored_route(found, by_day=spec.date is not None, keep=keep, covariate=False)
+        route = scored_route(found, by_day=spec.date is not None)
         reason = "a rule is fitted on one column of the table, which the index is once scored"
         refuse("unsupported", field="metric", value=name, route=route, reason=reason)
     if found.kind not in ("mean", "conversion"):

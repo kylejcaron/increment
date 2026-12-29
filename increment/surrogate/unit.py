@@ -29,8 +29,11 @@ def check(spec: Spec) -> None:
 
 
 def _check_call(metric: Metric, spec: Spec) -> None:
+    if spec.trend is not None:  # first: no other route holds with it
+        reason = "it is read once, not day by day"
+        route = "without trend="
+        refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
     cluster = getattr(spec.design, "cluster", None)
-    scored = True
     if spec.design.kind != "randomized":
         field, value, route = "design", spec.design.kind, "design=incr.Randomized()"
         reason = "it compares units assigned at random, one by one"
@@ -40,19 +43,12 @@ def _check_call(metric: Metric, spec: Spec) -> None:
     elif spec.sequential is not None:
         field, value, route = "sequential", spec.sequential, "without sequential="
         reason = "its interval holds for one look, at the end"
-    elif spec.trend is not None:
-        field, value, route, scored = "trend", spec.trend, "without trend=", False
-        reason = "it is read once, not day by day"
     else:
         return
-    if scored:
-        keep = (spec.by, cluster, getattr(spec.design, "uptake", None))
-        other = scored_route(
-            metric, by_day=spec.date is not None, keep=keep, covariate=cluster is None
-        )
-        if spec.sequential is not None and spec.sequential.method == "exact":
-            other += "; the looks of a mean are sequential=incr.Sequential(method='asymptotic')"
-        route = f"{other}; this leaves out the weights' error and the check's note; or {route}"
+    scored = scored_route(metric, by_day=spec.date is not None)
+    if spec.sequential is not None and spec.sequential.method == "exact":
+        scored += " with method='asymptotic'"
+    route = f"{scored}; it leaves out the weights' error and the check's note; or {route}"
     refuse("unsupported", field=field, value=value, route=route, reason=reason)
 
 

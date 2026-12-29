@@ -687,10 +687,9 @@ CLUSTERS = {"design": incr.Randomized(cluster="store")}
         (CLUSTERS, False),
         (LOOKS, False),
         ({"design": incr.Encouragement(uptake="took")}, False),
-        (CLUSTERS, True),
         (LOOKS, True),
     ],
-    ids=["clusters", "looks", "encouragement", "clusters by day", "looks by day"],
+    ids=["clusters", "looks", "encouragement", "looks by day"],
 )
 def test_the_route_of_a_refusal_gives_the_row(given, by_day):
     index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
@@ -702,8 +701,8 @@ def test_the_route_of_a_refusal_gives_the_row(given, by_day):
         incr.Spec(metrics=[metric], **(ARMS | given | dated))
 
     route = refused.value.route
-    assert "data=index.score(table) and incr.mean('y_index')" in route
-    assert ("added up over the first 7 days" in route, "without date=" in route) == (by_day, by_day)
+    assert "data=index.score(" in route and "incr.mean('y_index')" in route
+    assert ("without date=" in route) == by_day
     # What it says: one row per user, scored, under the mean, in the same call without date=.
     call = ARMS | given | ({"unit": "user", "exposed": "exposed"} if by_day else {})
     result = incr.analyze(index.score(complete), metrics=[incr.mean("y_index")], **call)
@@ -715,9 +714,12 @@ def test_the_route_of_a_refusal_gives_the_row(given, by_day):
         assert (row.scale, row.effect) == (own.scale, pytest.approx(own.effect, rel=1e-9))
 
 
-def test_a_trend_has_no_scored_route():
+@pytest.mark.parametrize(
+    "beside", [{}, {"design": incr.Encouragement(uptake="took")}], ids=["alone", "encouraged"]
+)
+def test_a_trend_is_refused_first_and_has_no_scored_route(beside):
     index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
-    given = {"date": "day", "exposed": "exposed", "unit": "user", "trend": "daily"}
+    given = {"date": "day", "exposed": "exposed", "unit": "user", "trend": "cumulative"} | beside
 
     with pytest.raises(incr.IncrementError) as refused:
         incr.Spec(metrics=[incr.long_term(index, days=7)], **ARMS, **given)
@@ -741,7 +743,7 @@ def test_a_rule_for_the_long_term_row_is_fitted_on_the_scored_column():
     with pytest.raises(incr.IncrementError) as refused:
         incr.targeting.fit(table, metrics=[incr.long_term(index)], vary_by=["place"], **ARMS)
 
-    assert "data=index.score(table) and incr.mean('y_index')" in refused.value.route
+    assert "incr.mean('y_index')" in refused.value.route
     metrics = [incr.mean("y_index")]
     assert incr.targeting.fit(index.score(table), metrics=metrics, vary_by=["place"], **ARMS).rows
 

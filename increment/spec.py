@@ -494,8 +494,6 @@ def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -
     """
     if getattr(spec.design, "cluster", None) is None:
         return
-    if any(metric.index is not None for metric in spec.metrics or ()):
-        return  # its unit refuses whole clusters, with a route that holds beside the rest
     given = {name: getattr(spec, name) for name in ("date", "trend")}
     faults = [(name, value, f"without {name}=") for name, value in given.items() if value]
     for metric in spec.metrics or ():
