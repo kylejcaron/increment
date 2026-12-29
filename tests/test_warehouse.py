@@ -469,6 +469,31 @@ def test_a_log_reads_an_index_covariate_before_exposure_and_the_rest_after(logs)
     assert_same(found, expected, but=OF_EVENTS)
 
 
+def test_a_log_of_a_past_experiment_is_checked_as_its_units_are(logs):
+    _, events = logs
+    data = exposures(
+        logs,
+        {
+            "y": measure.total(events, days=6, **AMOUNT),
+            "x": measure.total(events, days=4, **AMOUNT),
+            "before": measure.total(events, pre_days=5, **AMOUNT),
+        },
+    )
+    history = pl.DataFrame({"y": Y, "x": USERS["w"], "before": USERS["before"]})
+    index = incr.surrogate.fit(history, outcome="y", short_term=["x"], covariate=["before"])
+    frame = data.units(incr.Spec(metrics=[incr.mean("y")], control="a"), keep=["x", "before"])
+    given = {"control": "a", "missing": "skip"}
+
+    [found] = incr.surrogate.check(index, {"e": data}, **given).experiments
+
+    check = incr.surrogate.check(index, {"e": frame}, arm="arm", unit="user", **given)
+    [expected] = check.experiments
+    assert found.reason is None
+    for name, one, other in zip(found._fields, found, expected, strict=True):
+        held = pytest.approx(other, rel=1e-9) if isinstance(other, float) else other
+        assert one == held, name
+
+
 @pytest.mark.parametrize(
     "given",
     [

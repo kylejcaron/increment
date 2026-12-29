@@ -14,7 +14,7 @@ from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
-from increment.surrogate.past import IndexCheck
+from increment.surrogate.record import IndexCheck
 from increment.tables import Piece, Printed, as_frame, as_text
 
 HOLDS = "index"  # what a saved file says it holds
@@ -63,10 +63,10 @@ class Index(Printed):
 
     def with_check(self, check: IndexCheck) -> "Index":
         """The index with the check of its gap on past experiments, which must be of this index."""
-        same = (check.columns, check.constant, check.weights)
-        if same != (self.columns, self.constant, self.weights):
-            route = "check the index that the check is of"
-            refuse("conflicting_option", field="check", value=check.columns, route=route)
+        if not check.is_of(self):
+            route = "index.with_check(incr.surrogate.check(index, <the past experiments>, ...))"
+            reason, value = "the check is of another index", ", ".join(check.columns)
+            refuse("conflicting_option", field="check", value=value, route=route, reason=reason)
         return replace(self, check=check)
 
     def to_dict(self) -> dict[str, object]:
@@ -138,7 +138,9 @@ class Index(Printed):
             lines.append(f"fitted on {self.units} past users{left}")
         lines.append(as_text(self._weighted(), tuple(_Weight.__dataclass_fields__)))
         if self.check is not None:
-            lines.append(f"checked on {len(self.check.experiments)} past experiments")
+            beyond = self.check.pooled("lift").beyond
+            share = "" if beyond is None else f"; {beyond:.0%} of arms lie beyond their own error"
+            lines.append(f"checked: in {self.check.finding()}{share}")
         if self.tenths:
             lines.append("past users in tenths by each column: mean outcome beside mean index")
             lines.append(as_text(self.tenths, Tenth._fields))
@@ -234,6 +236,8 @@ def load(saved: Mapping[str, object]) -> Index:
         raise ValueError("the index has a column without a weight, or a weight without an error")
     if any(found.covariance[at][at] < 0.0 for at in range(size)):
         raise ValueError("the index has a weight with a negative variance")
+    if found.check is not None and not found.check.is_of(found):
+        raise ValueError("the check in the index is of another index")
     return found
 
 

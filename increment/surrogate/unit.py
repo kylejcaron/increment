@@ -18,7 +18,7 @@ from increment.metrics import Metric, scored_route, written
 from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
 from increment.spec import Spec
 from increment.surrogate.index import Index
-from increment.surrogate.past import IndexCheck
+from increment.surrogate.record import IndexCheck
 
 
 def check(spec: Spec) -> None:
@@ -126,18 +126,12 @@ def _notes(metric: str, index: Index) -> list[Note]:
 def _checked(metric: str, conditions: str, check: IndexCheck) -> Note:
     """The note of an index that past experiments have checked, with what they showed."""
     pooled = check.pooled("lift")
-    gap = None if pooled.mean is None else math.expm1(pooled.mean)
-    if gap is None:
-        found = "too few past experiments for an average gap or a spread"
-    else:
-        found = (
-            f"on average the gap is {gap:+.1%} of the lift, with spread {pooled.spread:.2g}, "
-            f"and {pooled.beyond:.0%} of arms lie beyond their own error"
-        )
-    message = f"{conditions}; {pooled.experiments} past experiments checked it: {found}"
+    message = f"{conditions}; in {check.finding()}"
+    if pooled.mean is not None:
+        message += "; the interval does not include that"
     details = {
         "experiments": pooled.experiments,
-        "gap": gap,
+        "gap": None if pooled.mean is None else math.expm1(pooled.mean),
         "spread": pooled.spread,
         "beyond": pooled.beyond,
     }

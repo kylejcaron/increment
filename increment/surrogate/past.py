@@ -1,239 +1,46 @@
-"""The check on past experiments: how far an index's gap to the outcome lies, arm by arm.
+"""The check of an index on past experiments: each effect on the outcome beside that on the index.
 
-Each arm's sums of the outcome and the index's inputs give every effect and error, with the
-weights taken as known; only the row's own call includes the weights' error (spec §5.3).
+An experiment is read once, as a long-term metric whose columns are the outcome and the index's
+inputs; every effect is a weighted sum of their sums.
 """
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import reduce
 from operator import add
-from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
+from typing import Any, NamedTuple, NoReturn
 
-import numpy as np
-
-from increment import compare, pool
+from increment import compare
 from increment.analysis import needs_of
-from increment.cells import Cell, Test
-from increment.errors import IncrementError, refuse
-from increment.metrics import long_term
-from increment.moments import Moments, covariance, weighted
-from increment.moments import mean as mean_of
-from increment.numerics import critical
+from increment.cells import Cell, Key, Test
+from increment.errors import IncrementError, check_choice, check_text, refuse
+from increment.metrics import BETTER, long_term
+from increment.moments import Moments, covariance, mean, weighted
 from increment.plan import first_test
 from increment.reading import read
-from increment.result import as_plain
 from increment.spec import Spec
 from increment.summary import Summary
-from increment.tables import Printed, as_frame
+from increment.surrogate import unit
+from increment.surrogate.index import Index
+from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
 
-if TYPE_CHECKING:  # index.py imports this module, so the index and unit load inside functions
-    from increment.surrogate.index import Index
+GAP = "gap"  # the metric an experiment is read as
+EXPERIMENTS = "experiments={'<name>': <the experiment's table>, ...}"
 
-GAP = "gap"  # the metric the experiments are read as, measuring the outcome and the inputs
-ALPHA = 0.05
-
-
-class ArmGap(NamedTuple):
-    """One treatment arm of one experiment; every error is of its users alone."""
-
-    experiment: str
-    arm: str
-    n_control: int
-    n_treatment: int
-    outcome_diff: float | None
-    outcome_diff_se: float | None
-    index_diff: float | None
-    index_diff_se: float | None
-    gap_diff_se: float | None  # of outcome_diff - index_diff
-    outcome_log: float | None  # None where a mean is not positive
-    outcome_log_se: float | None
-    index_log: float | None
-    index_log_se: float | None
-    gap_log_se: float | None
-    outcome_call: str  # "higher", "lower" or "inconclusive", at the check's alpha
-    index_call: str  # what the row would have said, its weights' error included
-    reason: str | None = None  # why there is no estimate, when there is none
+Weights = list[tuple[int, float]]  # a column's place in the moments, and its weight
+Estimates = tuple[Any, compare.Estimate | None, compare.Estimate, Any]  # as `unit.estimates`
 
 
-class ExperimentGap(NamedTuple):
-    """One experiment's gap, its treatment arms added up."""
-
-    experiment: str
-    arms: int
-    n_control: int
-    n_treatment: int
-    diff: float | None  # the gap in the outcome's units
-    diff_se: float | None
-    log: float | None  # the gap of the lifts, on the log scale
-    log_se: float | None
-    level: float | None  # control's mean outcome over its mean index, less one
-    level_se: float | None
-    reason: str | None = None
-
-    @property
-    def lift(self) -> float | None:
-        """The gap of the lifts as a relative lift."""
-        return None if self.log is None else math.expm1(self.log)
-
-    @property
-    def log_lift_se(self) -> float | None:
-        return self.log_se
-
-
-class Pooled(NamedTuple):
-    """The gaps pooled over experiments; a gap of the lifts is on the log scale."""
-
-    experiments: int
-    mean: float | None  # this and the next four: None below pool.FEWEST experiments
-    lower: float | None
-    upper: float | None
-    spread: float | None  # the standard deviation between experiments
-    q_p_value: float | None  # of "no spread"
-    beyond: float  # the share of arms whose gap lies beyond its own error
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class IndexCheck(Printed):
-    """How an index did on past experiments: each treatment arm's gap, and each experiment's."""
-
-    columns: tuple[str, ...]  # of the index checked
-    constant: float
-    weights: tuple[float, ...]
-    alpha: float
-    better: str | None
-    arms: tuple[ArmGap, ...]
-    experiments: tuple[ExperimentGap, ...]
-
-    kind: ClassVar[str] = "check"
-
-    def __add__(self, other: "IndexCheck") -> "IndexCheck":
-        """The checks of two experiment sets, of one index."""
-        if (self.columns, self.constant, self.weights, self.alpha, self.better) != (
-            other.columns,
-            other.constant,
-            other.weights,
-            other.alpha,
-            other.better,
-        ):
-            route = "check both with the same index and options"
-            refuse("conflicting_option", field="index", value=other.columns, route=route)
-        named = {one.experiment for one in self.experiments}
-        again = sorted(named & {one.experiment for one in other.experiments})
-        if again:
-            route = "give each experiment one name"
-            refuse("conflicting_option", field="experiments", value=again, route=route)
-        return replace(
-            self,
-            arms=self.arms + other.arms,
-            experiments=self.experiments + other.experiments,
-        )
-
-    def pooled(self, scale: str = "lift") -> Pooled:
-        """The gaps pooled over experiments, on the log scale for a lift; or "diff"."""
-        if scale == "lift":
-            gaps = [(one.log, one.log_se) for one in self.experiments if one.log is not None]
-            arms = [(a.outcome_log, a.index_log, a.gap_log_se) for a in self.arms]
-            arms = [(o - i, se) for o, i, se in arms if o is not None and i is not None and se]
-        else:
-            gaps = [(one.diff, one.diff_se) for one in self.experiments if one.diff is not None]
-            arms = [
-                (a.outcome_diff - a.index_diff, a.gap_diff_se)
-                for a in self.arms
-                if a.outcome_diff is not None and a.index_diff is not None and a.gap_diff_se
-            ]
-        share = (
-            sum(abs(gap) > critical(self.alpha / 2, None) * se for gap, se in arms) / len(arms)
-            if arms
-            else 0.0
-        )
-        if len(gaps) < pool.FEWEST:
-            return Pooled(len(gaps), None, None, None, None, None, share)
-        y = np.array([gap for gap, _ in gaps])
-        v = np.array([se**2 for _, se in gaps])
-        found = pool.spread_of(y, v, self.alpha)
-        mean, lower, upper, _ = pool.pooled_mean(y, v, found.tau2, self.alpha)
-        spread = math.sqrt(found.tau2)
-        return Pooled(len(gaps), mean, lower, upper, spread, found.p_value, share)
-
-    def to_frame(self, backend: str | None = None) -> Any:
-        """One row per experiment, with its lift and its gap, as a dataframe."""
-        names = (
-            "experiment",
-            "arms",
-            "n_control",
-            "n_treatment",
-            "lift",
-            "log_lift_se",
-            "diff",
-            "diff_se",
-            "level",
-            "level_se",
-        )
-        return as_frame(self.experiments, names, backend, ExperimentGap)
-
-    def to_dict(self) -> dict[str, object]:
-        """The check as plain data."""
-        return as_plain(self)
-
-    def _parts(self):
-        yield f"Checked on {len(self.experiments)} experiments, {len(self.arms)} arms."
-        for scale in ("lift", "diff"):
-            yield _pooled_line(self.pooled(scale), scale)
-        yield from _call_lines(self)
-
-
-def _pooled_line(pooled: Pooled, scale: str) -> str:
-    if pooled.mean is None:
-        return (
-            f"{pooled.experiments} experiments: too few for an average of the {scale} gap; "
-            f"{pooled.beyond:.0%} of arms lie beyond their own error."
-        )
-    shown = math.expm1(pooled.mean) if scale == "lift" else pooled.mean
-    return (
-        f"The {scale} gap on average is {shown:.3g} over {pooled.experiments} experiments, "
-        f"with spread {pooled.spread:.3g}; {pooled.beyond:.0%} of arms lie beyond their error."
-    )
-
-
-def _call_lines(check: IndexCheck) -> list[str]:
-    calls = ("higher", "lower", "inconclusive")
-    arms = check.arms
-    if not arms:
-        return []
-    agree = sum(a.outcome_call == a.index_call for a in arms) / len(arms)
-    chance = (
-        sum(
-            sum(a.outcome_call == c for a in arms) * sum(a.index_call == c for a in arms)
-            for c in calls
-        )
-        / len(arms) ** 2
-    )
-    lines = [f"Outcome and index agree on {agree:.0%} of arms; by chance {chance:.0%}."]
-    if check.better is not None:
-        lines.append(_launch_line(arms, check.better))
-    return lines
-
-
-def _launch_line(arms: Sequence[ArmGap], better: str) -> str:
-    said_index = [a for a in arms if a.index_call == better]
-    said_outcome = [a for a in arms if a.outcome_call == better]
-    precision = (
-        sum(a.outcome_call == better for a in said_index) / len(said_index) if said_index else None
-    )
-    recall = (
-        sum(a.index_call == better for a in said_outcome) / len(said_outcome)
-        if said_outcome
-        else None
-    )
-    shown = "n/a" if precision is None else f"{precision:.0%}"
-    shown_recall = "n/a" if recall is None else f"{recall:.0%}"
-    return f"Launch call {better!r}: precision {shown}, recall {shown_recall}."
+class _Effects(NamedTuple):
+    outcome: Estimates
+    index: Estimates  # with the weights taken as known
+    gap: Estimates  # of outcome - index
+    log_se: float | None  # of the gap of the lifts, where both have one
 
 
 def check(
-    index: Any,
+    index: Index,
     experiments: Mapping[str, Any],
     spec: Spec | None = None,
     *,
@@ -241,239 +48,236 @@ def check(
     missing: str = "refuse",
     **keywords: Any,
 ) -> IndexCheck:
-    """The index's gap to each experiment's outcome, arm by arm, on past experiments."""
-    from increment.surrogate import unit
+    """The index's gap to the outcome on past experiments that ran until the outcome was seen.
 
-    if spec is not None and not isinstance(spec, Spec):
-        refuse("invalid_option", field="spec", value=spec, route="spec=incr.Spec(...)")
-    for name in ("by", "date"):
-        if keywords.get(name) is not None:
-            routes = {
-                "by": "without it",
-                "date": "a table with one row per user, or a warehouse",
-            }
-            refuse("unsupported", field=name, value=keywords[name], route=routes[name])
-    if "metrics" in keywords:
-        route = "check reads the index's outcome itself"
-        refuse("conflicting_option", field="metrics", value=keywords["metrics"], route=route)
-    metric = long_term(_gap_columns(index), name=GAP, missing=missing)
-    spec = (spec or Spec()).adding(metrics=[metric], **keywords)
-    unit.check(spec)
-    alpha = spec.alpha if isinstance(spec.alpha, float) else ALPHA
+    `experiments` maps a name to a table, or an `incr.Exposures`, with the outcome and the index's
+    columns; `spec` and the keywords say how each is read, as in `incr.analyze`.
+    """
+    if not isinstance(index, Index):
+        route = "index=incr.surrogate.fit(...) or index=incr.surrogate.scored(...)"
+        value = type(index).__name__
+        refuse("invalid_option", field="index", value=value, route=route)
+    if not isinstance(experiments, Mapping) or not experiments:
+        value = type(experiments).__name__
+        refuse("invalid_option", field="experiments", value=value, route=EXPERIMENTS)
+    for name, table in experiments.items():
+        check_text("experiments", name)
+        if isinstance(table, Summary):
+            route = f"experiments[{name!r}]=<the table, or its incr.Exposures of a warehouse>"
+            reason = "a summary does not hold the outcome beside the index's columns"
+            refuse("unsupported", field="experiments", value=name, route=route, reason=reason)
+    if better is not None:
+        check_choice("better", better, BETTER)
+    spec = _spec(index, spec, missing, keywords)
+    test = first_test(spec.metrics[0], spec)
     arms: list[ArmGap] = []
     gaps: list[ExperimentGap] = []
     for name, table in experiments.items():
-        if isinstance(table, Summary):
-            route = "the table or the warehouse"
-            refuse("unsupported", field="experiments", value=name, route=route)
         try:
-            reading = read(table, spec, needs_of(table, spec))
-        except IncrementError as found:
-            reason = f"in experiment {name!r}: {found.reason or found}"
-            refuse(
-                found.code,
-                field=found.field,
-                value=found.value,
-                allowed=found.allowed,
-                route=found.route,
-                reason=reason,
-                details=found.details,
-            )
-        rows = list(reading.pairs(GAP))
-        arm_rows, gap = _experiment(name, rows, index, metric, spec, alpha)
-        arms.extend(arm_rows)
+            found, gap = _experiment(name, table, spec, index, test)
+        except IncrementError as fault:
+            _refuse_in(name, fault)
+        arms += found
         gaps.append(gap)
     return IndexCheck(
         columns=index.columns,
         constant=index.constant,
         weights=index.weights,
-        alpha=alpha,
+        alpha=spec.alpha,
         better=better,
         arms=tuple(arms),
         experiments=tuple(gaps),
     )
 
 
-def _gap_columns(index: "Index") -> "Index":
-    """The index as a long-term metric whose columns are the outcome and the index's inputs."""
-    from increment.surrogate.index import Index
-
-    short = (index.outcome, *index.short_term)
-    return Index(
-        outcome=index.outcome,
-        short_term=short,
-        covariate=index.covariate,
-        constant=0.0,
-        weights=(),
+def _spec(index: Index, spec: Spec | None, missing: str, keywords: dict[str, Any]) -> Spec:
+    """How each experiment is read; what a check cannot take is refused with its own way out."""
+    if spec is not None and not isinstance(spec, Spec):
+        refuse("invalid_option", field="spec", value=spec, route="spec=incr.Spec(...)")
+    own = "a check reads the index's outcome and columns itself"
+    if keywords.get("metrics") is not None or (spec is not None and spec.metrics is not None):
+        route, value = "without metrics=", "a list of metrics"
+        refuse("conflicting_option", field="metrics", value=value, route=route, reason=own)
+    keywords = {name: value for name, value in keywords.items() if name != "metrics"}
+    given = (spec or Spec()).adding(**keywords)
+    if given.trend is not None:
+        reason = "each experiment is read once, not day by day"
+        route = "without trend="
+        refuse("unsupported", field="trend", value=given.trend, route=route, reason=reason)
+    if given.by is not None:
+        reason = "each experiment is read whole"
+        refuse("unsupported", field="by", value=given.by, route="without by=", reason=reason)
+    if given.date is not None:
+        route = "experiments={'<name>': <a table with one row per user, or an incr.Exposures>, ...}"
+        route += " without date="
+        reason = "each experiment is read with one row per user"
+        refuse("unsupported", field="date", value=given.date, route=route, reason=reason)
+    if given.design.kind != "randomized":
+        reason = "it compares units assigned at random, one by one"
+        value, route = given.design.kind, "design=incr.Randomized()"
+        refuse("unsupported", field="design", value=value, route=route, reason=reason)
+    if (cluster := getattr(given.design, "cluster", None)) is not None:
+        route = f"experiments={{'<name>': <a table with one row per {cluster}, averaged>, ...}}"
+        route += " without cluster="
+        reason = "it takes units for independent, and those of one cluster are not"
+        refuse("unsupported", field="cluster", value=cluster, route=route, reason=reason)
+    if given.sequential is not None:
+        reason = "each experiment is read once, at its end"
+        value, route = given.sequential.method, "without sequential="
+        refuse("unsupported", field="sequential", value=value, route=route, reason=reason)
+    short_term = (index.outcome, *index.short_term)
+    weights = (1.0, *(-weight for weight in index.weights))
+    gap = replace(
+        index,
+        short_term=short_term,
+        constant=-index.constant,
+        weights=weights,
         covariance=(),
+        tenths=(),
+        check=None,
+    )
+    return given.replace(metrics=[long_term(gap, name=GAP, missing=missing)])
+
+
+def _refuse_in(name: str, fault: IncrementError) -> NoReturn:
+    """The refusal of one experiment's data: named, with a route that a check can follow."""
+    route, column = fault.route, fault.value
+    if fault.field == "metrics":  # its route would change the metric that the check reads by
+        if fault.code == "missing_values":
+            route = f"missing='skip', with a null for any infinite value of {column!r}"
+        elif fault.code == "unknown_column":
+            route = f"experiments[{name!r}]=<the table with a column {column!r}>"
+        else:
+            route = f"experiments[{name!r}]=<the table with {column!r} as numbers>"
+    reason = f"in experiment {name!r}: {str(fault).splitlines()[0].split(': ', 1)[1]}"
+    refuse(
+        fault.code,
+        field=fault.field,
+        value=column,
+        allowed=fault.allowed,
+        route=route.replace("data=", f"experiments[{name!r}]="),
+        reason=reason,
+        details=fault.details,
     )
 
 
 def _experiment(
-    name: str,
-    rows: list,
-    index: "Index",
-    metric: Any,
-    spec: Spec,
-    alpha: float,
+    name: str, table: object, spec: Spec, index: Index, test: Test
 ) -> tuple[list[ArmGap], ExperimentGap]:
-    """Each arm's gap and the experiment's, from the sums of the metric's columns."""
-    control = next((c for _, c, _ in rows if c is not None), None)
-    treated = [(key, t) for key, _, t in rows]
-    test = replace(first_test(metric, spec, max(len(treated), 1)), level=alpha)
-    arm_rows = []
-    pooled_treated = []
-    for key, treatment in treated:
-        if treatment is not None:
-            pooled_treated.append(treatment)
-        arm_rows.append(_arm(name, key, control, treatment, index, test))
-    arm_rows = [row for row in arm_rows if row is not None]
-    summed = reduce(add, pooled_treated) if pooled_treated else None
-    gap = _gap_of(name, rows[0][0] if rows else None, control, summed, index, len(treated))
-    return arm_rows, gap
+    """Each treatment arm's gap, and the experiment's with those arms added up."""
+    pairs = list(read(table, spec, needs_of(table, spec)).pairs(GAP))
+    arms = [_arm(name, key, control, one, index, test) for key, control, one in pairs]
+    key, control, _ = pairs[0]
+    treated = [one for _, _, one in pairs if one is not None]
+    total = reduce(add, treated) if treated else None
+    return arms, _gap(name, key, control, total, index, len(pairs))
 
 
-def _arm(name, key, control, treatment, index, test):
-    """One arm's row: the outcome, the index, the gap, and each call."""
-    from increment.surrogate import unit
+def _fitted(index: Index) -> Weights:
+    """The index's weights by place: its columns come after the outcome."""
+    return list(enumerate(index.weights, 1))
 
-    if control is None or treatment is None:
-        return ArmGap(
-            name,
-            key.arm,
-            0 if control is None else control.n,
-            0 if treatment is None else treatment.n,
-            *([None] * 10),
-            "inconclusive",
-            "inconclusive",
-            "no_units",
-        )
-    weights = [(j + 1, w) for j, w in enumerate(index.weights)]
-    outcome = unit.estimates(key, control, treatment, [(0, 1.0)])
-    index_point = unit.estimates(key, control, treatment, weights, index.constant)
-    index_row = unit.estimates(
+
+def _effects(
+    key: Key, control: Moments | None, treatment: Moments | None, index: Index
+) -> _Effects | str:
+    """The effects on the outcome, the index and their gap, or why there are none."""
+    outcome: Weights = [(0, 1.0)]
+    residual = [*outcome, *((at, -weight) for at, weight in _fitted(index))]
+    sums = (outcome, 0.0), (_fitted(index), index.constant), (residual, -index.constant)
+    found = [unit.estimates(key, control, treatment, *one) for one in sums]
+    if reasons := [one.reason for one in found if isinstance(one, Cell)]:
+        return str(reasons[0])
+    y, fitted, gap = found
+    log_se = None
+    if y[1] is not None and fitted[1] is not None:
+        parts = [_level(arm, index) for arm in (control, treatment)]
+        log_se = math.hypot(*(se / (1.0 + level) for level, se in parts)) or None
+    return _Effects(y, fitted, gap, log_se)
+
+
+def _level(arm: Moments, index: Index) -> tuple[float, float]:
+    """An arm's mean outcome over its mean index, less one, and its error; the index's mean is
+    positive.
+    """
+    y = mean(arm)
+    fitted = mean(weighted(arm, GAP, _fitted(index), index.constant))
+    ratio = y / fitted
+    residual = [(0, 1.0 / fitted), *((at, -by * ratio / fitted) for at, by in _fitted(index))]
+    return ratio - 1.0, math.sqrt(covariance(weighted(arm, GAP, residual)) / arm.n)
+
+
+def _arm(
+    name: str,
+    key: Key,
+    control: Moments | None,
+    treatment: Moments | None,
+    index: Index,
+    test: Test,
+) -> ArmGap:
+    """One treatment arm: both effects, the error of their gap and each one's call."""
+    n = (0 if control is None else control.n, 0 if treatment is None else treatment.n)
+    found = _effects(key, control, treatment, index)
+    if isinstance(found, str):
+        blank = [None] * 10
+        return ArmGap(name, key.arm, *n, *blank, "inconclusive", "inconclusive", found)
+    # What the long-term row of this arm would have been tested by, the weights' error included.
+    row = unit.estimates(
         key,
         control,
         treatment,
-        weights,
+        _fitted(index),
         index.constant,
         covariance=index.covariance,
         units=index.units,
     )
-    gap = unit.estimates(
-        key,
-        control,
-        treatment,
-        [(0, 1.0), *((j + 1, -w) for j, w in enumerate(index.weights))],
-        -index.constant,
-    )
-    if any(isinstance(found, Cell) for found in (outcome, index_point, gap)):
-        found = next(f for f in (outcome, index_point, gap) if isinstance(f, Cell))
-        return ArmGap(
-            name,
-            key.arm,
-            control.n,
-            treatment.n,
-            *([None] * 10),
-            "inconclusive",
-            "inconclusive",
-            found.reason,
-        )
-    o_known, o_log, o_diff, _ = outcome
-    i_known, i_log, i_diff, _ = index_point
-    _, _, g_diff, _ = gap
-    log_gap = _lift_difference(control, treatment, index)
-    lifted = o_log is not None and i_log is not None
-    scale_test = replace(test, scale="lift" if lifted else "diff")
-    outcome_call = _call(outcome, scale_test)
-    index_call = _call(index_row, scale_test) if not isinstance(index_row, Cell) else None
-    index_call = index_call or "inconclusive"
+    _, log, diff, _ = found.outcome
+    _, index_log, index_diff, _ = found.index
+    test = replace(test, scale="lift" if log and row[1] else "diff")
     return ArmGap(
         name,
         key.arm,
-        control.n,
-        treatment.n,
-        o_diff.point,
-        o_diff.se,
-        i_diff.point,
-        i_diff.se,
-        g_diff.se,
-        o_log.point if o_log else None,
-        o_log.se if o_log else None,
-        i_log.point if i_log else None,
-        i_log.se if i_log else None,
-        log_gap[1],
-        outcome_call,
-        index_call,
-        None,
-    )
-
-
-def _call(found, test: Test) -> str:
-    """The sign of an effect that the test rejects at its level, else inconclusive."""
-    if isinstance(found, Cell):
-        return "inconclusive"
-    known, log, diff, _ = found
-    row = compare.unit_row(known, log, diff, test)
-    if row.p_value is None or row.p_value >= test.level:
-        return "inconclusive"
-    return "higher" if (log or diff).point > 0 else "lower"
-
-
-def _ratio(one: Moments, index: "Index") -> tuple[float | None, float | None]:
-    """The log of the outcome's mean over the index's, and its error by the delta method."""
-    if one.n < 2:
-        return None, None
-    y = mean_of(one, 0)
-    predicted = index.constant + sum(w * mean_of(one, j + 1) for j, w in enumerate(index.weights))
-    if not (y > 0 and predicted > 0):
-        return None, None
-    weights = [(0, 1 / y), *((j + 1, -w / predicted) for j, w in enumerate(index.weights))]
-    u = weighted(one, "u", weights, -index.constant / predicted)
-    return math.log(y / predicted), math.sqrt(covariance(u, 0, 0) / one.n)
-
-
-def _lift_difference(control: Moments, treatment: Moments, index: "Index"):
-    """The gap of the lifts between two arms, and its error: the errors of each arm add."""
-    lc, sc = _ratio(control, index)
-    lt, st = _ratio(treatment, index)
-    if None in (lc, lt):
-        return None, None
-    return lt - lc, math.sqrt(sc * sc + st * st)
-
-
-def _gap_of(name, key, control, treated, index, arms) -> ExperimentGap:
-    from increment.surrogate import unit
-
-    if key is None or control is None or treated is None:
-        reason = "no_units"
-        return ExperimentGap(
-            name, arms, 0 if control is None else control.n, 0, *([None] * 8), reason
-        )
-    gap = unit.estimates(
-        key,
-        control,
-        treated,
-        [(0, 1.0), *((j + 1, -w) for j, w in enumerate(index.weights))],
-        -index.constant,
-    )
-    if isinstance(gap, Cell):
-        return ExperimentGap(name, arms, control.n, treated.n, *([None] * 8), gap.reason)
-    _, _, diff, _ = gap
-    log, log_se = _lift_difference(control, treated, index)
-    lc, sc = _ratio(control, index)
-    level = None if lc is None else math.exp(lc) - 1
-    level_se = None if lc is None else (1 + level) * sc
-    return ExperimentGap(
-        name,
-        arms,
-        control.n,
-        treated.n,
+        *n,
         diff.point,
         diff.se,
-        log,
-        log_se,
-        level,
-        level_se,
-        None,
+        index_diff.point,
+        index_diff.se,
+        found.gap[2].se,
+        log and log.point,
+        log and log.se,
+        index_log and index_log.point,
+        index_log and index_log.se,
+        found.log_se,
+        _call(found.outcome, test),
+        _call(row, test),
     )
+
+
+def _call(found: Estimates, test: Test) -> str:
+    """Which way the test says the effect goes, or "inconclusive"."""
+    known, log, diff, _ = found
+    row = compare.unit_row(known, log, diff, test)
+    return (row.rejected and row.direction) or "inconclusive"
+
+
+def _gap(
+    name: str,
+    key: Key,
+    control: Moments | None,
+    treatment: Moments | None,
+    index: Index,
+    arms: int,
+) -> ExperimentGap:
+    """The experiment's gap on both scales, and its control's level."""
+    n = (0 if control is None else control.n, 0 if treatment is None else treatment.n)
+    level: Sequence[float | None] = (None, None)
+    if control is not None and control.n > 1:
+        if mean(weighted(control, GAP, _fitted(index), index.constant)) > 0.0:
+            level = _level(control, index)
+    found = _effects(key, control, treatment, index)
+    if isinstance(found, str):
+        return ExperimentGap(name, arms, *n, None, None, None, None, *level, found)
+    diff, log, log_se = found.gap[2], None, found.log_se
+    if log_se is not None:
+        log = found.outcome[1].point - found.index[1].point
+    return ExperimentGap(name, arms, *n, diff.point, diff.se, log, log_se, *level)

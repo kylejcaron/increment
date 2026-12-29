@@ -5,7 +5,8 @@ holds a model's prediction of your own.
 """
 
 from increment.surrogate.index import Index, fit, scored
-from increment.surrogate.past import IndexCheck, check
+from increment.surrogate.past import check
+from increment.surrogate.record import IndexCheck
 
 __all__ = ["Index", "IndexCheck", "check", "fit", "scored"]
 
