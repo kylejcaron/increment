@@ -170,7 +170,8 @@ class IndexCheck(Printed):
             ends = f"{low:.1%} to {high:.1%} higher"
         else:
             ends = f"from {-low:.1%} lower to {high:.1%} higher"
-        spread = _differ(pooled, self.alpha, f"{100 * pooled.spread:.2g}%")
+        size = f"{pooled.spread:.0%}" if pooled.spread >= 0.1 else f"{100 * pooled.spread:.2g}%"
+        spread = _differ(pooled, self.alpha, size)
         return (
             f"in {counted} the outcome's treatment-to-control ratio was on average "
             f"{abs(mean):.1%} {'lower' if mean < 0 else 'higher'} than the index's ({ends}), "
@@ -284,7 +285,7 @@ class IndexCheck(Printed):
         moved = sum(one.index_call != "inconclusive" for one in arms)
         lines.append(
             f"the index itself moves in {moved} of {_of(len(arms))}; "
-            "where it does not, a wrong weight does not show"
+            "an arm in which none of its columns moves cannot show a wrong weight"
         )
         return lines
 
