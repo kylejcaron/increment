@@ -64,8 +64,9 @@ def average(values: Sequence[float]) -> Measured:
 def verdict(figure: Figure, measured: Measured, scale: float = 1.0) -> Literal["same", "moved"]:
     """Whether a measurement agrees with the figure; `scale` is its runs over the page's.
 
-    The page's figure is a draw too, so the difference has the error times `sqrt(1 + scale)`;
-    3.5 of those keep some hundred unchanged figures all `same` about 19 times in 20.
+    The page's figure is a draw too, so the difference has the error times `sqrt(1 + scale)`.
+    Why 3.5: that is five errors at the page's own size, and some hundred unchanged figures
+    then all read `same` about 19 times in 20.
     """
     if figure.value is not None:
         low = high = figure.value

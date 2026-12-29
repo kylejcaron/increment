@@ -3,7 +3,7 @@
 import pytest
 
 from validation.__main__ import main
-from validation._report import Figure, Measured, read, share, study, verdict
+from validation._report import Figure, Measured, average, read, share, study, verdict
 
 pytestmark = pytest.mark.tooling
 
@@ -77,6 +77,11 @@ def test_a_share_of_none_still_has_an_error():
     assert verdict(Figure("guide.md", "misses", "0.4%"), none) == "same"
 
 
+def test_an_average_has_the_standard_error_of_its_mean():
+    # mean 2.5; sample variance 5/3, over 4 values, gives an error of sqrt(5/12)
+    assert average([1.0, 2.0, 3.0, 4.0]) == pytest.approx((2.5, 0.6454972243679028))
+
+
 def one_study(measured):
     @study(runs=400, figures={"alarms": Figure("guide.md", "false alarms", "9.8%")})
     def alarms(runs, rng):
@@ -95,6 +100,45 @@ def test_a_figure_the_page_no_longer_shows_is_not_the_same(tmp_path):
     (tmp_path / "guide.md").write_text("false alarms came to 19.8% of experiments, not 9.9%")
     assert main(["guide"], one_study(0.098), tmp_path) == 1
     assert main(["--list"], one_study(0.098), tmp_path) == 1
+
+
+def test_a_figure_is_not_found_before_more_of_its_number(tmp_path):
+    figure = Figure("guide.md", "arms", "1")
+
+    @study(runs=1, figures={"arms": figure})
+    def arms(runs, rng):
+        return {"arms": Measured(1.0)}
+
+    (tmp_path / "guide.md").write_text("with 1, the control")
+    assert main(["--list"], {"guide": [arms]}, tmp_path) == 0
+    (tmp_path / "guide.md").write_text("with 1,000 users")
+    assert main(["--list"], {"guide": [arms]}, tmp_path) == 1
+
+
+def test_a_page_of_also_that_lacks_the_figure_is_named(tmp_path, capsys):
+    figure = Figure("guide.md", "false alarms", "9.8%", also=("other.md",))
+
+    @study(runs=400, figures={"alarms": figure})
+    def alarms(runs, rng):
+        return {"alarms": Measured(0.098, 0.003)}
+
+    (tmp_path / "guide.md").write_text("9.8%")
+    (tmp_path / "other.md").write_text("9.9%")
+    for argv in (["--list"], []):
+        assert main(argv, {"guide": [alarms]}, tmp_path) == 1
+        assert "not on page other.md" in capsys.readouterr().out
+
+
+def test_a_run_of_another_size_is_held_to_the_noise_of_the_pages(tmp_path):
+    figure = Figure("guide.md", "false alarms", "9.8%")
+
+    @study(runs=3_000, figures={"alarms": figure})
+    def alarms(runs, rng):
+        value = 0.110 if runs == 30_000 else 0.5
+        return {"alarms": Measured(value, 0.0054 * (3_000 / runs) ** 0.5)}
+
+    (tmp_path / "guide.md").write_text("9.8%")
+    assert main(["guide", "--runs", "30000"], {"guide": [alarms]}, tmp_path) == 0
 
 
 def test_a_figure_is_looked_for_on_its_own_line(tmp_path):
@@ -135,7 +179,7 @@ def test_a_name_that_is_no_study_runs_nothing(tmp_path, capsys):
 def test_a_study_that_fails_is_named_and_the_others_still_run(tmp_path, capsys):
     (tmp_path / "guide.md").write_text("9.8%")
 
-    @study(runs=10, figures={"a": Figure("guide.md", "undeclared", "9.8%")})
+    @study(runs=10, figures={"a": Figure("guide.md", "other key", "9.8%")})
     def broken(runs, rng):
         return {"b": Measured(0.1, 0.01)}
 
@@ -143,9 +187,14 @@ def test_a_study_that_fails_is_named_and_the_others_still_run(tmp_path, capsys):
     def raising(runs, rng):
         raise ValueError("boom")
 
-    @study(runs=10, figures={"a": Figure("guide.md", "no error", "9.8%")})
+    @study(runs=10, figures={"a": Figure("guide.md", "bare mean", "9.8%")})
     def errorless(runs, rng):
         return {"a": Measured(0.098)}
+
+    # Alone, so that no other study's failure stands in for this one's.
+    for one, reason in [(broken, "returned ['b']"), (raising, "boom"), (errorless, "no error for")]:
+        assert main([], {"other": [one]}, tmp_path) == 1
+        assert reason in capsys.readouterr().out
 
     failing = {"other": [broken, raising, errorless]}
     assert main([], failing | one_study(0.098), tmp_path) == 1

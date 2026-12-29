@@ -26,31 +26,31 @@ def _found() -> dict[str, list[Study]]:
     return found
 
 
-def _on_page(figure: Figure, root: Path) -> bool:
-    """Whether every page that prints the figure still shows its text as a whole number."""
+def _lacking(figure: Figure, root: Path) -> str | None:
+    """The first page of the figure that does not show its text as a whole number."""
     shown = figure.shown
     start = r"\b" if shown[0].isalpha() else r"(?<![\d.,])"
-    end = r"\b" if shown[-1].isalpha() else r"(?!\d|\.\d)"  # "half" is not in "behalf"
+    end = r"\b" if shown[-1].isalpha() else r"(?!,?\d|\.\d)"  # "half" is not in "behalf"
     whole = re.compile(f"{start}{re.escape(shown)}{end}")
     places = [(figure.page, figure.near)]
     places += [(one, None) if isinstance(one, str) else one for one in figure.also]
     for page, near in places:
         path = root / page
         if not path.is_file():
-            return False
+            return page
         text = path.read_text(encoding="utf-8")
         lines = [text] if near is None else [line for line in text.splitlines() if near in line]
         if not any(whole.search(line) for line in lines):
-            return False
-    return True
+            return page
+    return None
 
 
 def _list(label: str, one: Study, root: Path) -> bool:
     ok = True
     for figure in one.figures.values():
-        missing = not _on_page(figure, root)
-        ok = ok and not missing
-        note = "  not on page" if missing else ""
+        page = _lacking(figure, root)
+        ok = ok and page is None
+        note = "" if page is None else f"  not on page {page}"
         print(f"{label}  {figure.page}  {figure.claim}  {figure.shown}{note}")
     return ok
 
@@ -65,10 +65,10 @@ def _measure(label: str, one: Study, runs: int, root: Path) -> bool:
     ok = True
     for key, figure in one.figures.items():
         measured = result[key]
-        if _on_page(figure, root):
-            word = verdict(figure, measured, scale=runs / one.runs)
+        if page := _lacking(figure, root):
+            word = f"not on page {page}"
         else:
-            word = "not on page"
+            word = verdict(figure, measured, scale=runs / one.runs)
         ok = ok and word == "same"
         error = "-" if measured.error is None else f"{measured.error:.2g}"
         print(
