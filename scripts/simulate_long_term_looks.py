@@ -19,8 +19,9 @@ import zlib
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TextIO
 
 os.environ.update(
     {
@@ -367,13 +368,17 @@ def run(job: tuple[Cell, int, int]) -> tuple[Cell, float, dict[str, float]]:
     return cell, time.perf_counter() - begun, one
 
 
-def execute(jobs: list[tuple[Cell, int, int]], workers: int) -> dict[Cell, Outcome]:
+def warm(number: int) -> int:
+    """Sent to every worker before the first cell, so each has imported this file."""
+    return number
+
+
+def execute(jobs: list[tuple[Cell, int, int]], pool: ProcessPoolExecutor) -> dict[Cell, Outcome]:
     found: dict[Cell, list] = defaultdict(list)
     took: dict[Cell, float] = defaultdict(float)
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        for cell, seconds, one in pool.map(run, jobs, chunksize=4):
-            found[cell].append(one)
-            took[cell] += seconds
+    for cell, seconds, one in pool.map(run, jobs, chunksize=4):
+        found[cell].append(one)
+        took[cell] += seconds
     return {cell: Outcome(found[cell], took[cell]) for cell in found}
 
 
@@ -570,7 +575,9 @@ def rerun_table(
         "|---|---|---|---|---|",
     ]
     for cell in cells:
-        for key, (rate, _) in over_bar(cell, first[cell], first_plan[cell]).items():
+        for key, (rate, _) in rates(first[cell].found).items():
+            if key not in BARRED:
+                continue
             again = rates(outcome[cell].found)[key][0]
             lines.append(
                 f"| {cell.label} | {LABELS[key]} | {rate:.3f} ({bar(first_plan[cell]):.3f}) "
@@ -580,10 +587,12 @@ def rerun_table(
     return "\n".join(lines)
 
 
-def run_block(name: str, cells: list[Cell], args: argparse.Namespace) -> list[str]:
+def run_block(
+    name: str, cells: list[Cell], args: argparse.Namespace, pool: ProcessPoolExecutor
+) -> list[str]:
     plan = {cell: max(1, round(cell.runs * args.runs_scale)) for cell in cells}
     outcome = execute(
-        [(cell, number, args.seed) for cell in cells for number in range(plan[cell])], args.jobs
+        [(cell, number, args.seed) for cell in cells for number in range(plan[cell])], pool
     )
     redo = [cell for cell in cells if close(cell, outcome[cell], plan[cell])]
     first = {cell: outcome[cell] for cell in redo}
@@ -597,7 +606,7 @@ def run_block(name: str, cells: list[Cell], args: argparse.Namespace) -> list[st
                 for cell in redo
                 for number in range(plan[cell])
             ],
-            args.jobs,
+            pool,
         )
     sections = block_tables(name, cells, outcome, plan, set(redo))
     if redo:
@@ -618,12 +627,15 @@ def run_block(name: str, cells: list[Cell], args: argparse.Namespace) -> list[st
     return sections
 
 
-def publish(sections: list[str], document: list[str]) -> None:
-    """Shows each section on stderr as it is ready, and keeps it for the document."""
-    for section in sections:
-        if section:
-            print(section + "\n", file=sys.stderr, flush=True)
-            document.append(section)
+def emit(section: str, document: list[str], out: TextIO | None) -> None:
+    """Shows a section on stderr, keeps it for stdout, and writes it to `--out` as it is ready."""
+    if not section:
+        return
+    print(section + "\n", file=sys.stderr, flush=True)
+    document.append(section)
+    if out is not None:
+        out.write(section + "\n\n")
+        out.flush()
 
 
 def check_truths() -> str:
@@ -646,14 +658,14 @@ def check_truths() -> str:
     return "\n".join(lines)
 
 
-def selftest(args: argparse.Namespace) -> list[str]:
+def selftest(args: argparse.Namespace, pool: ProcessPoolExecutor) -> list[str]:
     runs = max(1, round(200 * args.runs_scale))
     cells = [
         Cell("S", "side", "normal", 500, 100_000, looks_of(20_000, 5), 200),
         Cell("S", "none", "normal", 500, 16_000, looks_of(3_200, 5), 200),
     ]
     plan = dict.fromkeys(cells, runs)
-    outcome = execute([(cell, n, args.seed) for cell in cells for n in range(runs)], args.jobs)
+    outcome = execute([(cell, n, args.seed) for cell in cells for n in range(runs)], pool)
     passed = all(rates(outcome[cell].found)["miss"][0] > bar(runs) for cell in cells)
     verdict = (
         "Both readings exceed their bar."
@@ -669,15 +681,27 @@ def selftest(args: argparse.Namespace) -> list[str]:
     return [readings, body, verdict]
 
 
-def header(seed: int, seconds: float) -> str:
+def repo_state() -> tuple[str, bool]:
+    """The short commit of HEAD, and whether the worktree differs from it."""
     commit = subprocess.run(
         ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
     ).stdout.strip()
     dirty = subprocess.run(
         ["git", "status", "--porcelain"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    state = " (dirty)" if dirty else ""
-    return f"Seed {seed}, commit {commit}{state}. Wall time {seconds:,.0f} s."
+    return commit, bool(dirty)
+
+
+def describe(state: tuple[str, bool]) -> str:
+    commit, dirty = state
+    return f"{commit} (dirty)" if dirty else commit
+
+
+def header(seed: int, state: tuple[str, bool]) -> str:
+    return (
+        f"Seed {seed}, commit {describe(state)}.\n"
+        f"Bar {bar(1_000):.4f} at 1,000 runs, {bar(500):.4f} at 500 runs."
+    )
 
 
 def main() -> None:
@@ -690,20 +714,35 @@ def main() -> None:
     parser.add_argument("--check-truths", action="store_true")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
-    begun = time.perf_counter()
-    document: list[str] = []
-    if args.check_truths:
-        publish([check_truths()], document)
-    elif args.selftest:
-        publish(selftest(args), document)
-    else:
-        chosen = blocks()
-        for name in args.blocks.split(","):
-            publish(run_block(name, chosen[name], args), document)
-    full = header(args.seed, time.perf_counter() - begun) + "\n\n" + "\n\n".join(document) + "\n"
-    print(full, end="")
     if args.out is not None:
-        args.out.write_text(full)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+    begun = time.perf_counter()
+    before = repo_state()
+    document: list[str] = []
+    with args.out.open("w") if args.out is not None else nullcontext() as out:
+        emit(header(args.seed, before), document, out)
+        with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+            list(pool.map(warm, range(args.jobs * 4)))
+            if args.check_truths:
+                emit(check_truths(), document, out)
+            elif args.selftest:
+                for section in selftest(args, pool):
+                    emit(section, document, out)
+            else:
+                chosen = blocks()
+                for name in args.blocks.split(","):
+                    for section in run_block(name, chosen[name], args, pool):
+                        emit(section, document, out)
+        after = repo_state()
+        emit(f"Wall time {time.perf_counter() - begun:,.0f} s.", document, out)
+        if after != before:
+            emit(
+                f"The worktree changed during the run: {describe(before)} -> {describe(after)}; "
+                "the workers had loaded the code before the first cell.",
+                document,
+                out,
+            )
+    print("\n\n".join(document) + "\n", end="")
 
 
 if __name__ == "__main__":
