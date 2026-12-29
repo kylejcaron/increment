@@ -5,10 +5,9 @@ Section numbers are those of docs/development/methods/heterogeneity.md.
 
 import math
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import partial
-from types import MappingProxyType
 from typing import Any, ClassVar, NamedTuple
 
 import narwhals as nw
@@ -211,10 +210,9 @@ class _Declared(NamedTuple):
 
     rows: Sequence[ResultRow]
     better: Mapping[str | None, str | None]  # by metric
-    declare: str  # how to say which way is better
+    declare: Mapping[str | None, str]  # by metric: how to say which way is better
     alpha: float
     backend: str | None
-    indexed: Mapping[str, str] = MappingProxyType({})  # long-term metrics, each with its way
     word: str = "segments"  # what the answer in words calls them
 
 
@@ -241,10 +239,11 @@ def _opened(result: object) -> _Declared:
         route += "every segment, and a metric that leaves no unit out"
         refuse("unsupported", field="by", value=spec.by, route=route, reason=reason)
     better = {metric.name: metric.better for metric in spec.metrics}
-    declare = "better='higher' on the metric in incr.analyze(...)"
+    declare = dict.fromkeys(better, "better='higher' on the metric in incr.analyze(...)")
     given = {"by_day": spec.date is not None, "beside": ", better='higher'"}
-    indexed = {m.name: scored_route(m, **given) for m in spec.metrics if m.index is not None}
-    return _Declared(result.rows, better, declare, spec.alpha, result.backend, indexed)
+    # A long-term metric takes no better=: its column does, once scored.
+    declare |= {m.name: scored_route(m, **given) for m in spec.metrics if m.index is not None}
+    return _Declared(result.rows, better, declare, spec.alpha, result.backend)
 
 
 def _apart(result: Result) -> bool:
@@ -321,9 +320,9 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
                 route, reason = "one word of better for each metric", "a metric has both"
                 refuse("conflicting_option", field="better", value=way, route=route, reason=reason)
             better[row.metric] = way
-    declare = "a column better in the table, with 'higher' for a metric that should rise"
-    backend, word = str(frame.implementation), f"{column}s"
-    return _Declared(rows, better, declare, DEFAULTS["alpha"], backend, word=word)
+    route = "a column better in the table, with 'higher' for a metric that should rise"
+    declare, backend = dict.fromkeys(better, route), str(frame.implementation)
+    return _Declared(rows, better, declare, DEFAULTS["alpha"], backend, f"{column}s")
 
 
 def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow]]:
@@ -364,18 +363,7 @@ def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
 
 def _error(row: ResultRow, scale: str) -> float | None:
     """The error a segment is compared by: that of its own users, where the row keeps it."""
-    return row.extra[ALONE[scale]] if ALONE[scale] in row.extra else getattr(row, ERRORS[scale])
-
-
-def _left_out(metric: str | None, rows: Iterable[ResultRow], scale: str) -> list[Note]:
-    """What to know where rows were compared without the error that they share."""
-    if not any(ALONE[scale] in row.extra for row in rows):
-        return []
-    message = (
-        "the intervals that compare or pool segments leave out the error of the index's weights, "
-        "which each row's own interval holds; with few past users they are too narrow"
-    )
-    return [Note("weights_error_left_out", message, metric)]
+    return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
 
 
 def _by_counts(row: ResultRow) -> bool:
@@ -437,8 +425,8 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
-def _small(key: tuple, members: Iterable[ResultRow], word: str = "segments") -> list[Note]:
-    """The result's caution about small segments, and what it means here."""
+def _small(key: tuple, members: Collection[ResultRow], word: str = "segments") -> list[Note]:
+    """The cautions about a group: small segments, and an error that its rows share."""
     units, clusters = {}, {}
     for row in members:
         n = [row.n_control, row.n_treatment]
@@ -465,6 +453,12 @@ def _small(key: tuple, members: Iterable[ResultRow], word: str = "segments") -> 
                 "so differences are found too often"
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
+    if any(ALONE["diff"] in row.extra for row in members):
+        message = (
+            "the intervals that compare or pool segments leave out the error of the index's "
+            "weights, which each row's own interval holds; with few past users they are too narrow"
+        )
+        notes.append(Note("weights_error_left_out", message, key[0]))
     return notes
 
 
@@ -498,14 +492,13 @@ def test(
     groups = _groups(source, metric)
     alpha = check_alpha(source.alpha if alpha is None else alpha)
     priors = _checked_priors(prior_spread)
-    rows, segments, notes, summary, shared = [], [], [], [], []
+    rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
-        notes += _small(key, members, source.word)
+        notes += [note for note in _small(key, members, source.word) if note not in notes]
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
             row, equal = _difference(group, scale, alpha)
             rows.append(row)
-            shared += _left_out(key[0], group.used, scale)
             prior = _prior(group, scale, priors)
             segments += _effects(group, scale, alpha, prior)
             if prior is None and row.q is not None:
@@ -515,7 +508,6 @@ def test(
                 details = {"scale": scale}
                 notes.append(Note("equal_segments", message, key[0], key[2], details=details))
         summary.append(f"{group.name}: {_in_words(rows[-2:], source.word)}")
-    notes += {note.metric: note for note in shared}.values()  # once for each metric
     if any(one.confidence not in (None, 1.0 - alpha) for one in segments):
         message = (
             "the intervals of effect hold at `confidence`, as analysed, and those of shrunk at "
@@ -765,7 +757,6 @@ def contrast(
     if lost:
         route = "alpha=<a larger level>, or the metric in larger units"
         refuse(lost, field="alpha", value=alpha, route=route, reason=ROW_REASONS[lost])
-    pair_rows = rows[label(segment)], rows[label(against)]
     return Contrast(
         **dict(zip(KEYS, key, strict=True)),
         segment=label(segment),
@@ -775,7 +766,7 @@ def contrast(
         effect_lower=lower,
         effect_upper=upper,
         confidence=1.0 - alpha,
-        notes=(*_small(key, pair_rows), *_left_out(key[0], pair_rows, scale)),
+        notes=tuple(_small(key, (rows[label(segment)], rows[label(against)]))),
     )
 
 
@@ -826,9 +817,9 @@ def rollout(
     _check_direction(names, source)
     costs = _costs({"lift": cost_lift, "diff": cost_diff}, names)
     priors = _checked_priors(prior_spread)
-    rows, segments, notes, summary, shared = [], [], [], [], []
+    rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
-        notes += _small(key, members, source.word)
+        notes += [note for note in _small(key, members, source.word) if note not in notes]
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
@@ -836,11 +827,9 @@ def rollout(
         if row.reason == "no_scale":
             notes.append(_no_scale(key))
         rows.append(row)
-        shared += _left_out(key[0], group.used, scale)
         segments += ones
         size = _control_size(_Siblings.of(key, members, "diff"))
         summary.append(f"{group.name}{_at_cost(scale, cost, size)}: {_advice(row, chances)}")
-    notes += {note.metric: note for note in shared}.values()
     return Answer(tuple(rows), tuple(segments), tuple(summary), tuple(notes), source.backend)
 
 
@@ -894,8 +883,7 @@ def _check_direction(names: Iterable[str | None], source: _Declared) -> None:
         about = "the metric" if name is None else repr(name)
         if way is None:
             reason = f"nothing says whether a higher {about} is good"
-            route = source.declare
-            route = source.indexed.get(name, route)  # a long-term metric takes no better=
+            route = source.declare[name]
             refuse("missing_option", field="better", value=None, route=route, reason=reason)
         if way == "lower":
             reason = f"{about} should fall, and a rollout is priced by how much it adds"

@@ -17,6 +17,7 @@ from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema, Test
 from increment.errors import refuse
 from increment.metrics import Metric, scored_route, written
 from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
+from increment.numerics import welch_df
 from increment.spec import Spec
 from increment.surrogate.index import Index
 from increment.surrogate.record import IndexCheck
@@ -30,27 +31,31 @@ def check(spec: Spec) -> None:
             _check_columns(metric, spec)
 
 
-def _check_call(metric: Metric, spec: Spec) -> None:
+def fault_of(spec: Spec) -> tuple[str, str, str, str] | None:
+    """The option that no index is read beside: its name and value, the way without it, and why."""
     if spec.trend is not None:  # first: no other route holds with it
-        reason = "it is read once, not day by day"
-        route = "without trend="
-        refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
-    cluster = getattr(spec.design, "cluster", None)
+        return "trend", spec.trend, "without trend=", "it is read once, not day by day"
     if spec.design.kind != "randomized":
-        field, value, route = "design", spec.design.kind, "design=incr.Randomized()"
         reason = "it compares units assigned at random, one by one"
-    elif cluster is not None:
-        field, value, route = "cluster", cluster, "without cluster="
+        return "design", spec.design.kind, "design=incr.Randomized()", reason
+    if (cluster := getattr(spec.design, "cluster", None)) is not None:
         reason = "it takes units for independent, and those of one cluster are not"
-    elif spec.sequential is not None:
-        field, value, route = "sequential", spec.sequential, "without sequential="
+        return "cluster", cluster, "without cluster=", reason
+    if spec.sequential is not None:
         reason = "its interval holds for one look, at the end"
-    else:
+        return "sequential", spec.sequential.method, "without sequential=", reason
+    return None
+
+
+def _check_call(metric: Metric, spec: Spec) -> None:
+    if (fault := fault_of(spec)) is None:
         return
-    scored = scored_route(metric, by_day=spec.date is not None)
-    if spec.sequential is not None and spec.sequential.method == "exact":
-        scored += " and sequential=incr.Sequential(method='asymptotic', ...)"
-    route = f"{scored}; it leaves out the weights' error and the check's note; or {route}"
+    field, value, route, reason = fault
+    if field != "trend":
+        scored = scored_route(metric, by_day=spec.date is not None)
+        if spec.sequential is not None and spec.sequential.method == "exact":
+            scored += " and sequential=incr.Sequential(method='asymptotic', ...)"
+        route = f"{scored}; it leaves out the weights' error and the check's note; or {route}"
     refuse("unsupported", field=field, value=value, route=route, reason=reason)
 
 
@@ -180,23 +185,30 @@ def estimates(
     name = cast(str, key.metric)
     keep = () if covariate is None else (control.names.index(covariate),)
     arms = tuple(weighted(one, name, weights, constant, keep) for one in (control, treatment))
-    further = 0.0, 0.0, math.inf
-    if covariance is not None and units is not None and not compare.fault(key, "mean", *arms):
-        at = None if covariate is None else keep[0]
-        errors = _weights_error((control, treatment), weights, constant, at, covariance)
-        further = *errors, units - len(weights) - 1
-    found = compare.unit_estimates(key, "mean", *arms, covariate, further)
+    found = compare.unit_estimates(key, "mean", *arms, covariate)
     if isinstance(found, Cell):
         return found
     known, log, diff, notes = found
     known = replace(known, method="index", reported=True)
-    if any(further[:2]):
-        # The errors of these users alone, which segments of one index are compared by. The arms
-        # alone say whether there is an estimate, so there is one here too.
-        _, own_log, own_diff, _ = cast(tuple, compare.unit_estimates(key, "mean", *arms, covariate))
-        users = {"_users_diff_se": own_diff.se, "_users_log_lift_se": own_log and own_log.se}
-        known = replace(known, extra=users)
+    if covariance is None or units is None:
+        return known, log, diff, notes
+    errors = _weights_error((control, treatment), weights, constant, *(keep or (None,)), covariance)
+    if any(errors):
+        # The errors of these users alone, which segments of one index are compared by.
+        users = {"_users_diff_se": diff.se, "_users_log_lift_se": log and log.se}
+        known, df = replace(known, extra=users), units - len(weights) - 1
+        log, diff = log and _with_error(log, errors[0], df), _with_error(diff, errors[1], df)
+        if log and log.se >= compare.UNRELIABLE:
+            known, log = replace(known, reason="unreliable_lift"), None
     return known, log, diff, notes
+
+
+def _with_error(estimate: compare.Estimate, se: float, df: int) -> compare.Estimate:
+    """The estimate with the weights' error added to its own, if it has one."""
+    if not (se and estimate.se):
+        return estimate
+    joint = welch_df(estimate.se, estimate.df, se, df)
+    return compare.Estimate(estimate.point, math.hypot(estimate.se, se), joint)
 
 
 def _weights_error(
@@ -209,15 +221,10 @@ def _weights_error(
     """The error that the weights' own error gives the log ratio and the difference.
 
     Both rest on each arm's input means, adjusted by the covariate at `x` as an outcome's are.
-    Zeros where there is no estimate to put an error on.
     """
     means = [[exact_mean(arm, j) for j, _ in weights] for arm in arms]
     if x is not None:
-        if any(math.isnan(mean(arm, x)) for arm in arms):
-            return 0.0, 0.0
-        slopes = [compare.slope(arms, x, j) for j, _ in weights]
-        if None in slopes or not all(map(math.isfinite, slopes)):
-            return 0.0, 0.0
+        slopes = [cast(float, compare.slope(arms, x, j)) for j, _ in weights]
         at = [exact_mean(arm, x) for arm in arms]
         centre = (arms[0].n * at[0] + arms[1].n * at[1]) / (arms[0].n + arms[1].n)
         means = [

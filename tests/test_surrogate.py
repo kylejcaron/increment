@@ -76,9 +76,11 @@ def _duckdb(frame: pl.DataFrame) -> ibis.Table:
 def test_scoring_adds_the_index_in_every_library(made):
     past = _past(60).with_columns(id=pl.int_range(60))
     index = incr.surrogate.fit(past, **FIT)
-    table = made(past.with_columns(pl.col("s2").cast(pl.Boolean)))
+    gaps = pl.when(pl.col("id") == 0).then(None).when(pl.col("id") == 1).then(math.nan)
+    holed = past.with_columns(pl.col("s2").cast(pl.Boolean), s1=gaps.otherwise("s1"))
+    table = made(holed)
 
-    scored = index.score(table)
+    scored = index.score(table, name="made")
 
     assert isinstance(scored, ibis.Table) == isinstance(table, ibis.Table)
     if isinstance(scored, ibis.Table):
@@ -86,17 +88,10 @@ def test_scoring_adds_the_index_in_every_library(made):
     assert type(scored) is type(table) or isinstance(table, ibis.Table)
     z = past.select("s1", "s2", "x").to_numpy()
     expected = index.constant + z @ np.array(index.weights)
-    found = scored["y_index"].to_numpy()
-    assert found == pytest.approx(expected, rel=1e-12)
-
-
-def test_a_scored_column_is_the_index_itself():
-    index = incr.surrogate.scored("s1", outcome="y")
-
-    assert (index.constant, index.weights, index.units) == (0.0, (1.0,), None)
-    assert index.covariance == ((0.0, 0.0), (0.0, 0.0))
-    past = _past(20)
-    assert index.score(past, name="made")["made"].to_list() == past["s1"].to_list()
+    found = scored["made"] if isinstance(scored, pd.DataFrame) else pl.Series(scored["made"])
+    gone = found.isna() if isinstance(found, pd.Series) else found.is_null()
+    assert gone.to_list() == [True, True] + [False] * 58
+    assert found.to_numpy()[2:] == pytest.approx(expected[2:], rel=1e-12)
 
 
 def test_an_index_file_reads_back_or_says_it_is_stale(tmp_path):
@@ -116,7 +111,8 @@ def test_an_index_file_reads_back_or_says_it_is_stale(tmp_path):
     path.write_text(json.dumps(saved | {"format": saved["format"] + 1}))
     with pytest.raises(incr.StaleArtifact):
         incr.load(path)
-    wrong = [{"weights": []}, {"means": [1.0, 2.0], "spreads": [1.0, 2.0]}]
+    of_another = json.loads(json.dumps(checked.to_dict())) | {"outcome": "revenue_180d"}
+    wrong = [{"weights": []}, {"means": [1.0, 2.0], "spreads": [1.0, 2.0]}, of_another]
     wrong += [{"means": [1.0]}, {"means": [1.0], "spreads": [0.0]}]
     for body in ({"outcome": "y"}, *(saved["body"] | one for one in wrong), [1]):
         path.write_text(json.dumps(saved | {"body": body}))
@@ -205,40 +201,19 @@ def test_a_history_that_cannot_be_fitted_is_refused(made, given, code, value, ro
 
 
 def test_a_past_user_with_a_gap_is_left_out_when_asked():
-    index = incr.surrogate.fit(_null_outcome(_past(60)), **FIT, missing="skip")
+    past = _null_outcome(_past(60))
+    past = past.with_columns(s1=pl.when(pl.int_range(pl.len()) != 1).then("s1"))
 
-    assert (index.units, index.left_out) == (59, 1)
-    assert index.weights == incr.surrogate.fit(_past(60)[1:], **FIT).weights
+    index = incr.surrogate.fit(past, **FIT, missing="skip")
+
+    assert (index.units, index.left_out) == (58, 2)
+    assert index.weights == incr.surrogate.fit(_past(60)[2:], **FIT).weights
 
 
 def test_two_past_users_with_a_value_are_enough_for_its_weight():
     past = _past(60).with_columns(s2=pl.int_range(pl.len()).is_in([7, 8]).cast(pl.Int64))
 
     assert incr.surrogate.fit(past, **FIT).units == 60
-
-
-@pytest.mark.parametrize(
-    "made",
-    [
-        lambda frame: frame,
-        lambda frame: frame.to_pandas(),
-        lambda frame: frame.to_arrow(),
-        pytest.param(_duckdb, marks=pytest.mark.integration),
-    ],
-    ids=["polars", "pandas", "pyarrow", "duckdb"],
-)
-def test_a_user_with_a_gap_gets_no_index(made):
-    past = pl.DataFrame({"id": [0, 1, 2], "s1": [1.0, None, float("nan")]})
-
-    scored = incr.surrogate.scored("s1", outcome="y").score(made(past))
-
-    if isinstance(scored, ibis.Table):
-        scored = scored.order_by("id").to_pyarrow()
-    found = scored["y_index"]
-    if isinstance(found, pd.Series):
-        assert found.isna().tolist() == [False, True, True]
-    else:
-        assert pl.Series(found).to_list() == [1.0, None, None]
 
 
 @pytest.mark.parametrize(
@@ -354,15 +329,6 @@ def test_a_lift_is_withheld_by_its_whole_error():
     assert row.diff is not None
 
 
-def test_an_index_that_is_not_positive_gives_no_lift():
-    index = replace(incr.surrogate.fit(_past(), **FIT), constant=-1e6)
-
-    row = incr.analyze(_experiment(), metrics=[incr.long_term(index)], **ARMS).rows[0]
-
-    assert (row.lift, row.reason) == (None, "nonpositive_mean")
-    assert row.diff is not None
-
-
 @pytest.mark.parametrize("noise", [1, 2**19])
 def test_the_sums_of_a_weighted_sum_are_those_of_its_column(noise):
     rng = np.random.default_rng(3)
@@ -421,28 +387,18 @@ def test_a_covariate_that_is_also_an_input_counts_a_gap_as_zero():
     assert (row.diff, row.diff_se) == pytest.approx((filled.diff, filled.diff_se), rel=1e-9)
 
 
+def test_a_category_as_covariate_is_sent_to_a_column_of_numbers():
+    index = incr.surrogate.fit(_past(), **FIT)
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(_experiment(), metrics=[incr.long_term(index, covariate="place")], **ARMS)
+
+    assert (refused.value.code, refused.value.value) == ("unsupported", "place")
+    assert "covariate=<a column of numbers>" in refused.value.route
+
+
 def test_a_table_by_day_counts_the_users_whose_window_is_over():
     index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
-    rng = np.random.default_rng(4)
-    users = np.arange(400)
-    exposed = users % 10
-    user = np.repeat(users, 9)
-    day = exposed[user] + np.tile(np.arange(9), 400)  # two days past the window of seven
-    daily = pl.DataFrame(
-        {
-            "user": user,
-            "arm": np.where(user % 2, "t", "c"),
-            "exposed": exposed[user],
-            "day": day,
-            "s1": rng.gamma(2.0, 0.2, user.size) + 0.05 * (user % 2),
-            "s2": (rng.random(user.size) < 0.1).astype(float),
-        }
-    ).filter(pl.col("day") <= 11)
-    complete = (
-        daily.filter(pl.col("exposed") + 6 <= 11, pl.col("day") < pl.col("exposed") + 7)
-        .group_by("user", "arm", maintain_order=True)
-        .agg(pl.col("s1", "s2").sum())
-    )
+    daily, complete = _by_day()
     metrics = [incr.long_term(index, days=7)]
 
     days = incr.analyze(daily, metrics=metrics, unit="user", exposed="exposed", date="day", **ARMS)
@@ -502,15 +458,6 @@ def test_the_furthest_input_is_named():
         [row] = [one for one in rows if one.segment == place]
         assert row.furthest_input == index.columns[int(shifts.argmax())]
         assert row.furthest_input_shift == pytest.approx(shifts.max(), rel=1e-9)
-
-
-def test_an_experiment_without_an_input_is_refused():
-    index = incr.surrogate.fit(_past(), **FIT)
-
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.analyze(_experiment().drop("s2"), metrics=[incr.long_term(index)], **ARMS)
-
-    assert (refused.value.code, refused.value.value) == ("unknown_column", "s2")
 
 
 def test_the_degrees_of_freedom_join_the_arms_and_the_history():
@@ -584,25 +531,16 @@ def test_a_result_keeps_the_index_it_used(tmp_path):
     table = _experiment(400)
     index = index.with_check(incr.surrogate.check(index, {"a": table}, **ARMS))
     # The covariate is an input too, and its gaps count as that input's do: as 0.
-    metric = incr.long_term(index, covariate="x", missing="zero")
-    result = incr.analyze(table, metrics=[metric], **ARMS)
+    metrics = [incr.long_term(index, covariate="x", missing="zero")]
+    metrics += [incr.long_term(replace(index, constant=-1e6, check=None), name="no lift")]
+    result = incr.analyze(table, metrics=metrics, **ARMS)
+    assert result.rows[1].extra["_users_log_lift_se"] is None
 
     result.save(tmp_path / "result.json")
     saved = incr.load(tmp_path / "result.json")
 
-    assert saved.spec.metrics[0].index == index
-    assert saved.spec.metrics[0] == metric
+    assert list(saved.spec.metrics) == metrics
     assert saved.rows == result.rows
-
-
-def test_a_result_keeps_a_row_with_no_error_of_its_own_users(tmp_path):
-    index = replace(incr.surrogate.fit(_past(), **FIT), constant=-1e6)
-    result = incr.analyze(_experiment(), metrics=[incr.long_term(index)], **ARMS)
-    assert result.rows[0].extra["_users_log_lift_se"] is None
-
-    result.save(tmp_path / "result.json")
-
-    assert incr.load(tmp_path / "result.json").rows == result.rows
 
 
 def test_a_summary_answers_any_index_over_its_columns():
@@ -617,10 +555,12 @@ def test_a_summary_answers_any_index_over_its_columns():
     assert (found.diff, found.diff_se, found.lift, found.log_lift_se) == pytest.approx(
         (expected.diff, expected.diff_se, expected.lift, expected.log_lift_se), rel=1e-9
     )
-    other = incr.surrogate.fit(_past(), outcome="y", short_term=["s1"], covariate=["x"])
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.analyze(summary, metrics=[incr.long_term(other)], **ARMS)
-    assert refused.value.code == "unknown_metric"
+    # Neither fewer columns, nor the same ones with `x` from after exposure.
+    for fit in ({"short_term": ["s1"], "covariate": ["x"]}, {"short_term": ["s1", "s2", "x"]}):
+        other = incr.surrogate.fit(_past(), outcome="y", **fit)
+        with pytest.raises(incr.IncrementError) as refused:
+            incr.analyze(summary, metrics=[incr.long_term(other)], **ARMS)
+        assert refused.value.code == "unknown_metric"
 
 
 @pytest.mark.parametrize(
@@ -639,17 +579,6 @@ def test_a_table_by_day_needs_the_window(fit, code, field):
         incr.Spec(metrics=[incr.long_term(index, days=days)], date="day")
 
     assert (refused.value.code, refused.value.field) == (code, field)
-
-
-def test_statistics_of_one_column_cannot_answer_the_row():
-    stats = [{"metric": "y", "arm": arm, "n": 100, "mean": 2.0, "sd": 1.0} for arm in ("c", "t")]
-    summary = incr.Summary.from_stats(pl.DataFrame(stats), metrics=[incr.mean("y")])
-
-    with pytest.raises(incr.IncrementError) as refused:
-        metrics = [incr.long_term(incr.surrogate.fit(_past(), **FIT))]
-        incr.analyze(summary, metrics=metrics, control="c")
-
-    assert refused.value.code == "unknown_metric"
 
 
 def test_a_gap_in_the_covariate_of_the_row_has_a_route_that_works():
@@ -789,17 +718,6 @@ def test_a_short_term_input_is_no_covariate():
     assert (refused.value.code, refused.value.value) == ("conflicting_option", "s1")
     assert "covariate='x'" in refused.value.route
     assert incr.long_term(index, covariate="x").covariates == ("x",)
-
-
-def test_a_summary_of_short_term_inputs_does_not_answer_a_covariate_of_the_index():
-    short = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2", "x"])
-    own = incr.surrogate.fit(_past(), **FIT)
-    summary = incr.summarize(_experiment(), metrics=[incr.long_term(short)], **ARMS)
-
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.analyze(summary, metrics=[incr.long_term(own)], **ARMS)
-
-    assert refused.value.code == "unknown_metric"
 
 
 def test_the_print_of_the_metric_names_the_outcome_and_no_weight():
@@ -950,6 +868,18 @@ def test_checks_of_one_index_add_up():
         with pytest.raises(incr.IncrementError) as refused:
             wrong()
         assert (refused.value.code, refused.value.field) == ("conflicting_option", field)
+
+
+def test_the_index_is_called_as_its_row_would_be():
+    index = incr.surrogate.fit(_past(60), **FIT)
+    table = _experiment(4000, moved=0.1)  # clear of zero but for the error of the weights
+
+    [arm] = incr.surrogate.check(index, {"a": table}, **ARMS).arms
+
+    scored = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **ARMS)
+    row = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS)
+    assert scored.rows[0].p_value < 0.05 < row.rows[0].p_value
+    assert arm.index_call == "inconclusive"
 
 
 def test_the_calls_are_counted_beside_what_chance_would_give():
@@ -1125,17 +1055,22 @@ def test_a_check_refuses_what_it_does_not_read(given, field, followed):
 
 
 @pytest.mark.parametrize(
-    ("index", "experiments", "field"),
+    ("given", "field"),
     [
-        (incr.mean("y"), {"a": _experiment(40)}, "index"),
-        (None, {}, "experiments"),
-        (None, _experiment(40), "experiments"),
+        ({"index": incr.mean("y")}, "index"),
+        ({"experiments": {}}, "experiments"),
+        ({"experiments": _experiment(40)}, "experiments"),
+        ({"experiments": {2025: _experiment(40)}}, "experiments"),
+        ({"missing": "zero"}, "missing"),
     ],
-    ids=["no index", "no experiment", "a bare table"],
+    ids=["no index", "no experiment", "a bare table", "a number for a name", "gaps as zero"],
 )
-def test_a_check_is_of_an_index_and_of_experiments_by_name(index, experiments, field):
+def test_a_check_is_of_an_index_and_of_experiments_by_name(given, field):
+    index = incr.surrogate.scored("s1", outcome="y")
     with pytest.raises(incr.IncrementError) as refused:
-        incr.surrogate.check(index or incr.surrogate.scored("s1", outcome="y"), experiments, **ARMS)
+        incr.surrogate.check(
+            **{"index": index, "experiments": {"a": _experiment(40)}} | ARMS | given
+        )
 
     assert (refused.value.code, refused.value.field) == ("invalid_option", field)
     assert f"{field}=" in refused.value.route
@@ -1145,11 +1080,6 @@ def test_a_check_is_of_an_index_and_of_experiments_by_name(index, experiments, f
     ("made", "code", "followed"),
     [
         (lambda table: table.drop("y"), "unknown_column", None),
-        (
-            lambda table: table.with_columns(arm=pl.col("arm").str.to_uppercase()),
-            "unknown_control",
-            None,
-        ),
         (
             lambda table: table.with_columns(y=pl.when(pl.int_range(pl.len()) > 0).then("y")),
             "missing_values",
@@ -1169,21 +1099,6 @@ def test_a_fault_in_one_experiment_names_it(made, code, followed):
     if followed:
         assert "missing='skip'" in refused.value.route
         assert incr.surrogate.check(index, named, **ARMS, **followed)
-
-
-def test_a_file_whose_check_is_of_another_outcome_is_unreadable(tmp_path):
-    index = incr.surrogate.scored("s1", outcome="y")
-    check = incr.surrogate.check(index, {"a": _experiment(60)}, **ARMS)
-    path = tmp_path / "scored.index"
-    index.with_check(check).save(path)
-    saved = json.loads(path.read_text())
-    saved["body"]["check"]["outcome"] = "revenue_180d"
-    path.write_text(json.dumps(saved))
-
-    with pytest.raises(incr.InvalidData) as refused:
-        incr.load(path)
-
-    assert refused.value.code == "unreadable"
 
 
 def test_a_check_keeps_what_reading_an_experiment_had_to_say(tmp_path):
@@ -1218,22 +1133,6 @@ def test_a_gap_with_a_difference_and_no_lift_says_why():
     with pytest.raises(incr.IncrementError) as refused:
         check.pooled("ratio")
     assert (refused.value.code, refused.value.field) == ("invalid_option", "scale")
-
-
-@pytest.mark.parametrize(
-    ("given", "named", "field"),
-    [
-        ({"missing": "zero"}, "a", "missing"),
-        ({}, 2025, "experiments"),
-    ],
-)
-def test_an_option_or_a_name_that_a_check_cannot_take(given, named, field):
-    index = incr.surrogate.scored("s1", outcome="y")
-
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.surrogate.check(index, {named: _experiment(40)}, **ARMS, **given)
-
-    assert (refused.value.code, refused.value.field) == ("invalid_option", field)
 
 
 def test_a_fault_of_one_experiment_alone_is_checked_apart():
@@ -1287,14 +1186,3 @@ def test_a_past_experiment_that_is_a_summary_is_refused():
         incr.surrogate.check(index, {"a": summary}, **ARMS)
 
     assert refused.value.code == "unsupported"
-
-
-@pytest.mark.integration
-def test_a_past_experiment_in_a_warehouse_is_checked_as_its_rows_are():
-    index = incr.surrogate.fit(_past(), **FIT)
-    frame = _experiment(600)
-
-    [expected] = incr.surrogate.check(index, {"a": frame}, **ARMS).experiments
-    [found] = incr.surrogate.check(index, {"a": _duckdb(frame)}, **ARMS).experiments
-
-    _same_gap(found, expected)

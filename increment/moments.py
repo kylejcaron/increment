@@ -149,22 +149,16 @@ def weighted(
     it lies from the columns' own are rounded; each sum is then exact from those held, and rounded
     once. Where `spread` leaves no variance, as where the columns cancel, the new column has none.
     """
-    places, by = [j for j, _ in weights], [w for _, w in weights]
     level = [(constant,), *((w, moments.ref[j]) for j, w in weights)]
     ref = _rounded(level)
     off = _rounded([*level, (-ref,)])  # how far the constant and the refs lie from `ref`
     c1 = [(w, moments.c1[j]) for j, w in weights]
-    own = [
-        (a, b, moments.c2[i][j])
-        for i, a in zip(places, by, strict=True)
-        for j, b in zip(places, by, strict=True)
-    ]
-    own += [(2.0, off, *term) for term in c1] + [(float(moments.n), off, off)]
+    own = [(a, b, moments.c2[i][j]) for i, a in weights for j, b in weights]
+    total = _rounded([*own, *((2.0, off, *term) for term in c1), (moments.n, off, off)])
     cross = [
         _rounded([*((w, moments.c2[j][k]) for j, w in weights), (off, moments.c1[k])]) for k in keep
     ]
-    total = _rounded(own)
-    about = _rounded([(float(moments.n), off), *c1])
+    about = _rounded([(moments.n, off), *c1])
     exact = [(j, Fraction(w)) for j, w in weights]
     if moments.n > 1 and math.isfinite(total) and not spread(moments, exact):
         size = math.sqrt(moments.n)  # as `covariance` takes the means out, so that 0 is left

@@ -15,6 +15,7 @@ from narwhals.dependencies import is_ibis_table
 from increment.columns import open_table, read_numbers
 from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
+from increment.metrics import conflict
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck
@@ -76,8 +77,7 @@ class Index(Printed):
         """
         if not check.is_of(self):
             route = "index.with_check(incr.surrogate.check(index, <the past experiments>, ...))"
-            reason, value = "the check is of another index", check.outcome
-            refuse("conflicting_option", field="check", value=value, route=route, reason=reason)
+            conflict("check", check.outcome, route, "the check is of another index")
         return replace(self, check=check)
 
     def to_dict(self) -> dict[str, object]:
@@ -103,8 +103,7 @@ class Index(Printed):
         for column in self.columns:
             _check_column(held.names(), column, "table", "table")
         if name in held.names():
-            route, reason = "name='<another name>'", "the table already holds that column"
-            refuse("conflicting_option", field="name", value=name, route=route, reason=reason)
+            conflict("name", name, "name='<another name>'", "the table already holds that column")
         if lazy:
             total = nw.lit(self.constant)
             for column, weight in zip(self.columns, self.weights, strict=True):
@@ -115,7 +114,7 @@ class Index(Printed):
                     value = value.cast(nw.Int32)
                 total = total + value.cast(nw.Float64) * weight
             return frame.with_columns(total.fill_nan(None).alias(name)).to_native()
-        total = np.full(len(frame), self.constant)
+        total = np.full(len(frame), self.constant, dtype=float)
         for column, weight in zip(self.columns, self.weights, strict=True):
             total += weight * _numbers(frame, column, "table", "table")
         added = nw.new_series(name, total, nw.Float64, backend=frame.implementation)
@@ -184,30 +183,22 @@ def fit(
         route, reason = "history=<the table>.to_pyarrow()", "the index is fitted on rows in memory"
         refuse("unsupported", field="history", value="an Ibis table", route=route, reason=reason)
     frame = open_table(history, "history")
-    roles = ("outcome", *["short_term"] * len(short_term), *["covariate"] * len(covariate))
-    for name, role in zip((outcome, *columns), roles, strict=True):
+    named = [(outcome, "outcome"), *((name, "short_term") for name in short_term)]
+    named += [(name, "covariate") for name in covariate]
+    for name, role in named:
         _check_column(frame.columns, name, role, "history")
-    values = np.column_stack(
-        [
-            _numbers(frame, name, role, "history")
-            for name, role in zip((outcome, *columns), roles, strict=True)
-        ]
-    )
-    for at, (name, role) in enumerate(zip((outcome, *columns), roles, strict=True)):
-        if np.isinf(values[:, at]).any():
-            empty = " or an empty one" if missing == "skip" else ""
-            route = f"history=<the table with a finite value{empty} in {name!r}>"
-            details = {"rows": int(np.isinf(values[:, at]).sum())}
-            reason = "it holds infinite values"
-            given = {"field": role, "value": name, "route": route, "details": details}
-            refuse("missing_values", **given, reason=reason)
-    gone = np.isnan(values)
+    values = np.column_stack([_numbers(frame, *one, "history") for one in named])
+    gone, infinite = np.isnan(values), np.isinf(values)
     kept = ~gone.any(axis=1)
-    if missing == "refuse" and not kept.all():
-        at = int(np.flatnonzero(gone.any(axis=0))[0])
-        name, details = (outcome, *columns)[at], {"rows": int(gone[:, at].sum())}
-        given = {"field": roles[at], "value": name, "details": details}
-        refuse("missing_values", route='missing="skip"', **given)
+    for wrong, refused in ((infinite, True), (gone, missing == "refuse")):
+        if refused and wrong.any():
+            at = int(np.flatnonzero(wrong.any(axis=0))[0])
+            (name, role), route = named[at], 'missing="skip"'
+            if wrong is infinite:
+                empty = " or an empty one" if missing == "skip" else ""
+                route = f"history=<the table with a finite value{empty} in {name!r}>"
+            details = {"rows": int(wrong[:, at].sum())}
+            refuse("missing_values", field=role, value=name, route=route, details=details)
     y, x = values[kept, 0], values[kept, 1:]
     constant, weights, covariance, means, spreads = _weights(
         y, x, outcome, columns, len(short_term)
@@ -240,14 +231,6 @@ def load(saved: Mapping[str, object]) -> Index:
     if isinstance(saved, Mapping):
         saved = {name: item for name, item in saved.items() if name != "kind"}
     found = from_plain(saved, Index, "the index")
-    found = replace(  # a file may write a whole number without its ".0"
-        found,
-        constant=float(found.constant),
-        weights=tuple(map(float, found.weights)),
-        covariance=tuple(tuple(map(float, row)) for row in found.covariance),
-        means=tuple(map(float, found.means)),
-        spreads=tuple(map(float, found.spreads)),
-    )
     columns, size = found.columns, len(found.columns) + 1
     if not found.short_term or len({found.outcome, *columns}) != size:
         raise ValueError("the columns of the index are none, or one is named twice")
@@ -284,8 +267,7 @@ def _check_apart(outcome: str, short_term: tuple[str, ...], covariate: tuple[str
             if name in seen:
                 route = f"{field}=[<columns other than the outcome, each named once>]"
                 reason = "it is the outcome" if name == outcome else "it is named twice"
-                given = {"field": field, "value": name, "route": route, "reason": reason}
-                refuse("conflicting_option", **given)
+                conflict(field, name, route, reason)
             seen.add(name)
 
 

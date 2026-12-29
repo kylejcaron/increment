@@ -252,16 +252,12 @@ def unit_estimates(
     control: Moments,
     treatment: Moments,
     covariate: str | None = None,
-    further: tuple[float, float, float] = (0.0, 0.0, math.inf),
 ) -> Cell | tuple[Row, Estimate | None, Estimate, tuple[Note, ...]]:
     """What two arms of units are tested by, or the cell that says why there is no estimate.
 
     The row is not yet tested; the estimates are of the log ratio, None without a lift, and of the
-    difference. `further` is an error independent of the arms' own: of the log ratio, of the
-    difference, and its degrees of freedom. It widens an error that the arms have, and counts for
-    `unreliable_lift`; whether there is an estimate is for the arms alone to say.
+    difference.
     """
-    log_further, diff_further, df_further = further
     if reason := fault(key, kind, control, treatment):
         return unavailable(key, reason)
     arms, notes = (control, treatment), ()
@@ -285,7 +281,7 @@ def unit_estimates(
         reason = "nonpositive_mean"
     elif not (one.log_se and other.log_se):
         reason = "zero_variance"
-    elif math.hypot(math.hypot(one.log_se, other.log_se), log_further) >= UNRELIABLE:
+    elif math.hypot(one.log_se, other.log_se) >= UNRELIABLE:
         reason = "unreliable_lift"
     if reason and (unresolved or not (one.se or other.se)):
         return unavailable(key, reason, notes)
@@ -302,24 +298,13 @@ def unit_estimates(
     log = None
     if not reason:
         log = _estimate(log_ratio(other.value / one.value), one.log_se, other.log_se, df)
-        log = _with_error(log, log_further, df_further)
     diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
-    return known, log, _with_error(diff, diff_further, df_further), notes
+    return known, log, diff, notes
 
 
 def _estimate(point: float, se_one: float, se_other: float, df: tuple[int, int]) -> Estimate:
     se = math.hypot(se_one, se_other)
     return Estimate(point, se, welch_df(se_one, df[0], se_other, df[1]) if se else 0.0)
-
-
-def _with_error(estimate: Estimate, se: float, df: float) -> Estimate:
-    """The estimate with an independent error added to its own, if it has one; the degrees of
-    freedom by Satterthwaite.
-    """
-    if not (se and estimate.se):
-        return estimate
-    joint = welch_df(estimate.se, estimate.df, se, df)
-    return Estimate(estimate.point, math.hypot(estimate.se, se), joint)
 
 
 def log_ratio(ratio: Fraction) -> float:

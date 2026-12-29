@@ -9,7 +9,8 @@ import numpy as np
 
 from increment import pool
 from increment.cells import REASONS, Note
-from increment.errors import check_choice, refuse
+from increment.errors import check_choice
+from increment.metrics import conflict
 from increment.numerics import critical
 from increment.result import as_plain
 from increment.tables import Piece, Printed, as_frame
@@ -49,7 +50,7 @@ class ExperimentGap(NamedTuple):
     diff: float | None  # the gap in the outcome's units
     diff_se: float | None
     log: float | None  # the gap of the lifts, on the log scale
-    log_se: float | None
+    log_lift_se: float | None  # of the gap on the log scale
     level: float | None  # control's mean outcome over its mean index, less one
     level_se: float | None
     reason: str | None = None
@@ -58,11 +59,6 @@ class ExperimentGap(NamedTuple):
     def lift(self) -> float | None:
         """How much larger the outcome's treatment-to-control ratio was than the index's."""
         return None if self.log is None else math.expm1(self.log)
-
-    @property
-    def log_lift_se(self) -> float | None:
-        """The error of log(1 + lift)."""
-        return self.log_se
 
 
 class Pooled(NamedTuple):
@@ -106,22 +102,17 @@ class IndexCheck(Printed):
         """The checks of two sets of experiments, of one index at one alpha and `better`."""
         again = "incr.surrogate.check(<this check's index>, <the other experiments>, ...)"
         if not self.is_of(other):
-            reason = "the other check is of another index"
-            value = other.outcome
-            refuse("conflicting_option", field="index", value=value, route=again, reason=reason)
+            conflict("index", other.outcome, again, "the other check is of another index")
         for name in ("alpha", "better"):
             if getattr(self, name) != getattr(other, name):
                 value, reason = getattr(other, name), "the two checks were made with different ones"
                 route = f"{again[:-1]}, {name}={getattr(self, name)!r})"
-                refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
+                conflict(name, value, route, reason)
         named = {one.experiment for one in self.experiments}
         if twice := sorted(named & {one.experiment for one in other.experiments}):
             route = "incr.surrogate.check(index, {'<another name>': <the experiment's table>}, ...)"
             reason = "both checks hold an experiment of this name"
-            value = ", ".join(twice)
-            refuse(
-                "conflicting_option", field="experiments", value=value, route=route, reason=reason
-            )
+            conflict("experiments", ", ".join(twice), route, reason)
         both = self.experiments + other.experiments
         arms, notes = self.arms + other.arms, self.notes + other.notes
         return replace(self, arms=arms, experiments=both, notes=notes)
@@ -129,7 +120,7 @@ class IndexCheck(Printed):
     def pooled(self, scale: str = "lift") -> Pooled:
         """The gaps pooled over experiments: `"lift"`, on the log scale, or `"diff"`."""
         check_choice("scale", scale, ("lift", "diff"))
-        of = ("log", "log_se") if scale == "lift" else ("diff", "diff_se")
+        of = ("log", "log_lift_se") if scale == "lift" else ("diff", "diff_se")
         gaps = [(getattr(one, of[0]), getattr(one, of[1])) for one in self.experiments]
         gaps = [(gap, se) for gap, se in gaps if gap is not None]
         out, arms = self._beyond(scale)
@@ -202,7 +193,11 @@ class IndexCheck(Printed):
     def _parts(self) -> list[Piece]:
         head = f"checked on {_counted(len(self.experiments), 'past experiment')}, "
         lines: list[Piece] = [head + _counted(len(self.arms), "treatment arm")]
-        lines += self._left_out()
+        lines += [
+            f"{one.experiment!r}, arm {one.arm!r}, is left out of what follows: {REASONS[one.reason]}"
+            for one in self.arms
+            if one.gap_diff_se is None
+        ]
         lines += [f"note on {one.details['experiment']!r}: {one.message}" for one in self.notes]
         lines += ["", self._table()]
         lines.append(
@@ -213,18 +208,6 @@ class IndexCheck(Printed):
         lines += ["", *self._averages()]
         return lines + self._calls()
 
-    def _left_out(self) -> list[str]:
-        """The experiments and arms without an estimate, and why."""
-        lost = [(f"{one.experiment!r}", one.reason) for one in self.experiments if one.diff is None]
-        counted = _counted(len(lost), "experiment")
-        arms = [one for one in self.arms if one.gap_diff_se is None]
-        lost += [(f"{one.experiment!r}, arm {one.arm!r}", one.reason) for one in arms]
-        if not lost:
-            return []
-        counted += f", {_counted(len(arms), 'treatment arm')}"
-        head = f"without an estimate, and left out of what follows: {counted}"
-        return [head, *(f"  {who}: {REASONS[why]}" for who, why in lost)]
-
     def _table(self) -> list[list[str]]:
         z = critical(self.alpha / 2.0, None)
         level = f"{1.0 - self.alpha:.4g}"
@@ -232,7 +215,7 @@ class IndexCheck(Printed):
         head += ["diff gap", f"{level} interval", "level"]
         rows = [head]
         for one in self.experiments:
-            log, diff = (one.log, one.log_se), (one.diff, one.diff_se)
+            log, diff = (one.log, one.log_lift_se), (one.diff, one.diff_se)
             gaps = self._gaps(log, diff, one.reason, z)
             level = "none" if one.level is None else f"{one.level:+.1%}"
             rows.append([one.experiment, str(one.n_control + one.n_treatment), *gaps, level])

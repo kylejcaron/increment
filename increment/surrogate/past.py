@@ -16,7 +16,7 @@ from increment import compare
 from increment.analysis import needs_of
 from increment.cells import Cell, Key, Note, Test
 from increment.errors import CODES, IncrementError, check_choice, check_text, refuse
-from increment.metrics import BETTER, long_term
+from increment.metrics import BETTER, conflict, long_term
 from increment.moments import Moments, covariance, mean, weighted
 from increment.plan import first_test
 from increment.reading import read, source_of
@@ -26,7 +26,6 @@ from increment.surrogate import unit
 from increment.surrogate.index import MISSING, Index
 from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
 
-GAP = "gap"  # the metric an experiment is read as
 EXPERIMENTS = "experiments={'<name>': <the experiment's table>, ...}"
 APART = "; if the other experiments are read otherwise, check this one in a call of its own and add them with +"
 
@@ -34,7 +33,7 @@ Weights = list[tuple[int, float]]  # a column's place in the moments, and its we
 Estimates = tuple[Any, compare.Estimate | None, compare.Estimate, Any]  # as `unit.estimates`
 
 
-class _Effects(NamedTuple):
+class _Sides(NamedTuple):
     outcome: Estimates
     index: Estimates  # with the weights taken as known
     gap: Estimates  # of outcome - index
@@ -81,7 +80,7 @@ def check(
         try:
             found, gap, told = _experiment(name, table, spec, index, test)
         except IncrementError as fault:
-            _refuse_in(name, table, fault, index)
+            _refuse_in(name, table, fault)
         arms += found
         gaps.append(gap)
         notes += told
@@ -104,14 +103,14 @@ def _spec(index: Index, spec: Spec | None, missing: str, keywords: dict[str, Any
         refuse("invalid_option", field="spec", value=spec, route="spec=incr.Spec(...)")
     own = "a check reads the index's outcome and columns itself"
     if keywords.get("metrics") is not None or (spec is not None and spec.metrics is not None):
-        route, value = "without metrics=", "a list of metrics"
-        refuse("conflicting_option", field="metrics", value=value, route=route, reason=own)
-    keywords = {name: value for name, value in keywords.items() if name != "metrics"}
+        conflict("metrics", "a list of metrics", "without metrics=", own)
     given = (spec or Spec()).adding(**keywords)
-    if given.trend is not None:
-        reason = "each experiment is read once, not day by day"
-        route = "without trend="
-        refuse("unsupported", field="trend", value=given.trend, route=route, reason=reason)
+    if fault := unit.fault_of(given):
+        field, value, route, reason = fault
+        if field == "cluster":
+            rows = f"<a table with one row per {value}, averaged>"
+            route = f"experiments={{'<name>': {rows}, ...}} {route}"
+        refuse("unsupported", field=field, value=value, route=route, reason=reason)
     if given.by is not None:
         reason = "each experiment is read whole"
         refuse("unsupported", field="by", value=given.by, route="without by=", reason=reason)
@@ -120,42 +119,15 @@ def _spec(index: Index, spec: Spec | None, missing: str, keywords: dict[str, Any
         route += " without date="
         reason = "each experiment is read with one row per user"
         refuse("unsupported", field="date", value=given.date, route=route, reason=reason)
-    if given.design.kind != "randomized":
-        reason = "it compares units assigned at random, one by one"
-        value, route = given.design.kind, "design=incr.Randomized()"
-        refuse("unsupported", field="design", value=value, route=route, reason=reason)
-    if (cluster := getattr(given.design, "cluster", None)) is not None:
-        route = f"experiments={{'<name>': <a table with one row per {cluster}, averaged>, ...}}"
-        route += " without cluster="
-        reason = "it takes units for independent, and those of one cluster are not"
-        refuse("unsupported", field="cluster", value=cluster, route=route, reason=reason)
-    if given.sequential is not None:
-        reason = "each experiment is read once, at its end"
-        value, route = given.sequential.method, "without sequential="
-        refuse("unsupported", field="sequential", value=value, route=route, reason=reason)
-    short_term = (index.outcome, *index.short_term)
-    weights = (1.0, *(-weight for weight in index.weights))
-    gap = replace(
-        index,
-        short_term=short_term,
-        constant=-index.constant,
-        weights=weights,
-        covariance=(),
-        tenths=(),
-        means=(),
-        spreads=(),
-        check=None,
-    )
-    return given.replace(metrics=[long_term(gap, name=GAP, missing=missing)])
+    gap = replace(index, short_term=(index.outcome, *index.short_term))  # for its columns alone
+    # Named by its columns, as a refusal calls it: any of them may hold the huge number.
+    return given.replace(metrics=[long_term(gap, name=", ".join(gap.columns), missing=missing)])
 
 
-def _refuse_in(name: str, table: object, fault: IncrementError, index: Index) -> NoReturn:
+def _refuse_in(name: str, table: object, fault: IncrementError) -> NoReturn:
     """The refusal of one experiment's data: named, with a route that a check can follow."""
     route, column, code = fault.route, fault.value, fault.code
     own = fault.field == "metrics"  # its route would change what the check reads
-    if column == GAP and code in ("not_representable", "impossible_moments"):
-        column = ", ".join((index.outcome, *index.columns))  # any of them may be the huge one
-        route = route.replace(f"the column {GAP!r}", f"the columns {column}")
     if own and code == "missing_values":
         route = f"missing='skip', with a null for any infinite value of {column!r}"
     else:
@@ -189,7 +161,7 @@ def _experiment(
 ) -> tuple[list[ArmGap], ExperimentGap, list[Note]]:
     """Each treatment arm's gap, the experiment's, and what the reader left out or doubts."""
     reading = read(table, spec, needs_of(table, spec))
-    pairs = list(reading.pairs(GAP))
+    pairs = list(reading.pairs(reading.metrics[0].name))
     arms = [_arm(name, key, control, one, index, test) for key, control, one in pairs]
     key, control, _ = pairs[0]
     # An arm without an estimate is not added in: a lone user's value would move the whole.
@@ -212,7 +184,7 @@ def _fitted(index: Index) -> Weights:
 
 def _effects(
     key: Key, control: Moments | None, treatment: Moments | None, index: Index
-) -> _Effects | str:
+) -> _Sides | str:
     """The effects on the outcome, the index and their gap, or why there are none."""
     outcome: Weights = [(0, 1.0)]
     residual = [*outcome, *((at, -weight) for at, weight in _fitted(index))]
@@ -226,7 +198,7 @@ def _effects(
         parts = [_level(arm, index) for arm in (control, treatment)]
         log_se = math.hypot(*(se / (1.0 + level) for level, se in parts)) or None
         no_lift = None if log_se else "zero_variance"
-    return _Effects(y, fitted, gap, log_se, no_lift)
+    return _Sides(y, fitted, gap, log_se, no_lift)
 
 
 def _level(arm: Moments, index: Index) -> tuple[float, float]:
@@ -234,10 +206,10 @@ def _level(arm: Moments, index: Index) -> tuple[float, float]:
     positive.
     """
     y = mean(arm)
-    fitted = mean(weighted(arm, GAP, _fitted(index), index.constant))
+    fitted = mean(weighted(arm, "index", _fitted(index), index.constant))
     ratio = y / fitted
     residual = [(0, 1.0 / fitted), *((at, -by * ratio / fitted) for at, by in _fitted(index))]
-    return ratio - 1.0, math.sqrt(covariance(weighted(arm, GAP, residual)) / arm.n)
+    return ratio - 1.0, math.sqrt(covariance(weighted(arm, "residual", residual)) / arm.n)
 
 
 def _arm(
@@ -306,7 +278,7 @@ def _gap(
     n = (0 if control is None else control.n, 0 if treatment is None else treatment.n)
     level = (None, None)
     if control is not None and control.n > 1:
-        if mean(weighted(control, GAP, _fitted(index), index.constant)) > 0.0:
+        if mean(weighted(control, "index", _fitted(index), index.constant)) > 0.0:
             level = _level(control, index)
     found = _effects(key, control, treatment, index)
     if isinstance(found, str):
