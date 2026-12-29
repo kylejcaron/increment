@@ -18,6 +18,7 @@ UNITS = {
     "encouragement": "increment.encouragement",
     "exposures": "increment.warehouse.api",
     "ibis": "increment.warehouse.api",  # a table of a warehouse, which has no word of its own
+    "index": "increment.surrogate.index",
     "observational": "increment.observational",
     "prior": "increment.bayes",
     "quantile": "increment.quantiles",
@@ -48,6 +49,7 @@ NAMESPACES = {
     "logged_policy": "increment.logged_policy",
     "overlap": "increment.overlap",
     "sitewide": "increment.sitewide",
+    "surrogate": "increment.surrogate",
     "observational": "increment.observational",
     "heterogeneity": "increment.heterogeneity",
     "measure": "increment.warehouse.measure",

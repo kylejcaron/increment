@@ -85,7 +85,8 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `sample_size`, `power`, `mde`, `Baseline`, `Plan` | `planning.py`; its formulas in `closed_form.py`, conversions tested exactly in `exact_power.py`; and a unit's `solve` and `baseline` |
 | `incr.load`; a result's `to_frame`, `row`, `save` | `result.py`, and a unit's `load` |
 | a metric's `name`; `Spec.replace`, `Spec.from_dict` and saving | `metrics.py`; `spec.py`, and a unit's `load` |
-| `incr.health`, `heterogeneity`, `targeting`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |
+| `incr.health`, `heterogeneity`, `targeting`, `surrogate`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |
+| a surrogate index, fitted or scored, and its file | the surrogate unit, `increment/surrogate/` |
 
 ## How a unit attaches
 

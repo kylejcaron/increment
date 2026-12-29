@@ -1,0 +1,314 @@
+"""The surrogate index: least squares of a long-term outcome on what a user did early on."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from os import PathLike
+from typing import Any, ClassVar, NamedTuple
+
+import narwhals as nw
+import numpy as np
+from narwhals.dependencies import is_ibis_table
+
+from increment.columns import open_table, read_numbers
+from increment.errors import InvalidData, check_choice, check_text, refuse
+from increment.least_squares import ROUNDING, independent, least_squares
+from increment.result import as_plain, from_plain
+from increment.spec import write_file
+from increment.tables import Piece, Printed, as_frame, as_text
+
+HOLDS = "index"  # what a saved file says it holds
+MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
+TENTHS = 10
+
+
+class Tenth(NamedTuple):
+    """Past users alike in one column: about a tenth of them, more where many share a value."""
+
+    column: str
+    users: int
+    mean: float  # of the column
+    outcome: float  # their mean outcome
+    index: float  # their mean index
+
+
+@dataclass(frozen=True, slots=True)
+class _Weight:
+    column: str
+    weight: float
+    se: float
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Index(Printed):
+    """An outcome as a constant and a weighted sum of columns: `constant + weights @ columns`."""
+
+    outcome: str
+    short_term: tuple[str, ...]  # columns from after exposure
+    covariate: tuple[str, ...]  # the index's own, from before exposure
+    constant: float
+    weights: tuple[float, ...]  # one per column of `columns`
+    covariance: tuple[tuple[float, ...], ...]  # of (constant, *weights); zeros for a scored column
+    units: int | None = None  # past users fitted on; None for a scored column
+    left_out: int = 0  # past users with a gap, under missing="skip"
+    tenths: tuple[Tenth, ...] = ()  # of each column, in order
+
+    kind: ClassVar[str] = HOLDS
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        """The columns the index is made of, those from after exposure first."""
+        return (*self.short_term, *self.covariate)
+
+    def to_dict(self) -> dict[str, object]:
+        """The index as plain data."""
+        return as_plain(self)
+
+    def save(self, path: str | PathLike) -> None:
+        """Write the index to a file that `incr.load` reads."""
+        write_file(path, HOLDS, self.to_dict())
+
+    def score(self, table: Any, name: str | None = None) -> Any:
+        """The table with the index as one more column, `<outcome>_index` unless named.
+
+        A dataframe comes back as one of the same library, with no value where a column has none.
+        To an Ibis table an expression is added, and nothing is fetched.
+        """
+        name = f"{self.outcome}_index" if name is None else name
+        check_text("name", name)
+        lazy = is_ibis_table(table)
+        frame = nw.from_native(table) if lazy else open_table(table, "table")
+        held = frame.collect_schema()
+        for column in self.columns:
+            _check_column(held.names(), column, "table", "table")
+        if lazy:
+            total = nw.lit(self.constant)
+            for column, weight in zip(self.columns, self.weights, strict=True):
+                if not (held[column].is_numeric() or held[column] == nw.Boolean):
+                    _not_numeric("table", column, held[column])
+                total = total + nw.col(column).cast(nw.Float64) * weight
+            return frame.with_columns(total.alias(name)).to_native()
+        total = np.full(len(frame), self.constant)
+        for column, weight in zip(self.columns, self.weights, strict=True):
+            total += weight * _numbers(frame, column, "table", "table")
+        added = nw.new_series(name, total, nw.Float64, backend=frame.implementation)
+        return frame.with_columns(added).to_native()
+
+    def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
+        """The constant and the weights with their errors, or with `of="tenths"` the past users in
+        tenths by each column, as a dataframe.
+        """
+        check_choice("of", of, ("weights", "tenths"))
+        if of == "tenths":
+            return as_frame(self.tenths, Tenth._fields, backend, Tenth)
+        return as_frame(self._weighted(), tuple(_Weight.__dataclass_fields__), backend)
+
+    def _weighted(self) -> list[_Weight]:
+        names, values = ("(constant)", *self.columns), (self.constant, *self.weights)
+        return [
+            _Weight(name, value, float(np.sqrt(self.covariance[at][at])))
+            for at, (name, value) in enumerate(zip(names, values, strict=True))
+        ]
+
+    def _parts(self) -> list[Piece]:
+        made = ", ".join(map(repr, self.short_term))
+        if self.covariate:
+            made += f", and from before exposure {', '.join(map(repr, self.covariate))}"
+        lines: list[Piece] = [f"surrogate index of {self.outcome!r} from {made}"]
+        if self.units is None:
+            lines.append("a column you scored, taken as it is")
+        else:
+            left = f"; {self.left_out} left out for an empty value" if self.left_out else ""
+            lines.append(f"fitted on {self.units} past users{left}")
+        lines.append(as_text(self._weighted(), tuple(_Weight.__dataclass_fields__)))
+        if self.tenths:
+            lines.append("past users in tenths by each column: mean outcome beside mean index")
+            lines.append(as_text(self.tenths, Tenth._fields))
+        return lines
+
+
+def fit(
+    history: Any,
+    *,
+    outcome: str,
+    short_term: Sequence[str],
+    covariate: Sequence[str] | None = None,
+    missing: str = "refuse",
+) -> Index:
+    """An index fitted on past users whose long-term outcome is known, by least squares.
+
+    `history` is a dataframe with a row per user: `outcome`, the columns of `short_term` from after
+    exposure, and any of `covariate` from before it. A gap refuses the call, or with
+    `missing="skip"` leaves the user out. The errors of the weights assume no equal variances.
+    """
+    check_text("outcome", outcome)
+    short_term = _named("short_term", short_term)
+    covariate = () if covariate is None else _named("covariate", covariate, empty=True)
+    columns = (*short_term, *covariate)
+    _check_apart(outcome, short_term, covariate)
+    check_choice("missing", missing, MISSING)
+    if is_ibis_table(history):
+        route, reason = "history=<the table>.to_pyarrow()", "the index is fitted on rows in memory"
+        refuse("unsupported", field="history", value="an Ibis table", route=route, reason=reason)
+    frame = open_table(history, "history")
+    roles = ("outcome", *["short_term"] * len(short_term), *["covariate"] * len(covariate))
+    for name, role in zip((outcome, *columns), roles, strict=True):
+        _check_column(frame.columns, name, role, "history")
+    values = np.column_stack(
+        [
+            _numbers(frame, name, role, "history")
+            for name, role in zip((outcome, *columns), roles, strict=True)
+        ]
+    )
+    for at, (name, role) in enumerate(zip((outcome, *columns), roles, strict=True)):
+        if np.isinf(values[:, at]).any():
+            route = f"history=<the table with a finite value or an empty one in {name!r}>"
+            details = {"rows": int(np.isinf(values[:, at]).sum())}
+            reason = "it holds infinite values"
+            given = {"field": role, "value": name, "route": route, "details": details}
+            refuse("missing_values", **given, reason=reason)
+    gone = np.isnan(values)
+    kept = ~gone.any(axis=1)
+    if missing == "refuse" and not kept.all():
+        at = int(np.flatnonzero(gone.any(axis=0))[0])
+        name, details = (outcome, *columns)[at], {"rows": int((~kept).sum())}
+        given = {"field": roles[at], "value": name, "details": details}
+        refuse("missing_values", route='missing="skip"', **given)
+    y, x = values[kept, 0], values[kept, 1:]
+    constant, weights, covariance = _weights(y, x, outcome, columns, len(short_term))
+    return Index(
+        outcome=outcome,
+        short_term=short_term,
+        covariate=covariate,
+        constant=constant,
+        weights=tuple(weights.tolist()),
+        covariance=tuple(map(tuple, covariance.tolist())),
+        units=len(y),
+        left_out=int((~kept).sum()),
+        tenths=_tenths(columns, x, y, constant + x @ weights),
+    )
+
+
+def scored(column: str, *, outcome: str) -> Index:
+    """The index that is a column you scored, such as a model's prediction of `outcome`."""
+    check_text("column", column)
+    check_text("outcome", outcome)
+    _check_apart(outcome, (column,), ())
+    return Index(outcome, (column,), (), 0.0, (1.0,), ((0.0, 0.0), (0.0, 0.0)))
+
+
+def load(saved: Mapping[str, object]) -> Index:
+    """The index in the body of a saved file or spec; ValueError when it is not one."""
+    if isinstance(saved, Mapping):
+        saved = {name: item for name, item in saved.items() if name != "kind"}
+    found = from_plain(saved, Index, "the index")
+    columns, size = found.columns, len(found.columns) + 1
+    if not found.short_term or len({found.outcome, *columns}) != size:
+        raise ValueError("the columns of the index are none, or one is named twice")
+    if len(found.weights) != size - 1 or [*map(len, found.covariance)] != [size] * size:
+        raise ValueError("the index has a column without a weight, or a weight without an error")
+    if any(found.covariance[at][at] < 0.0 for at in range(size)):
+        raise ValueError("the index has a weight with a negative variance")
+    return found
+
+
+def _named(field: str, given: object, *, empty: bool = False) -> tuple[str, ...]:
+    """A list of columns' names."""
+    listed = isinstance(given, Sequence) and not isinstance(given, str)
+    if not listed or not (given or empty):
+        route = f"{field}=[<the names of columns>]"
+        value = given if isinstance(given, str) else None
+        refuse("invalid_option", field=field, value=value, allowed="a list of names", route=route)
+    for name in given:
+        check_text(field, name)
+    return tuple(given)
+
+
+def _check_apart(outcome: str, short_term: tuple[str, ...], covariate: tuple[str, ...]) -> None:
+    """Refuse a column that is named twice, or the outcome among them."""
+    seen = {outcome}
+    for field, names in (("short_term", short_term), ("covariate", covariate)):
+        for name in names:
+            if name in seen:
+                route = f"{field}=[<columns other than the outcome, each named once>]"
+                reason = "it is the outcome" if name == outcome else "it is named twice"
+                given = {"field": field, "value": name, "route": route, "reason": reason}
+                refuse("conflicting_option", **given)
+            seen.add(name)
+
+
+def _check_column(held: Sequence[str], name: str, field: str, argument: str) -> None:
+    if name not in held:
+        route = f"{argument}=<the table with a column {name!r}>"
+        refuse("unknown_column", field=field, value=name, allowed=tuple(held), route=route)
+
+
+def _numbers(frame: nw.DataFrame, name: str, field: str, argument: str) -> np.ndarray:
+    """A column as floats, NaN where missing."""
+    try:
+        return read_numbers(frame[name], field)
+    except InvalidData:
+        pass
+    _not_numeric(field, name, frame[name].dtype, argument)
+
+
+def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -> None:
+    if field == "outcome":
+        route = f"{argument}=<the table with {name!r} as numbers>"
+    else:
+        route = f"{argument}=<the table with a 0/1 column for each level of {name!r} but one>"
+    details = {"type": str(kind)}
+    refuse("not_numeric", field=field, value=name, route=route, details=details)
+
+
+def _weights(
+    y: np.ndarray, x: np.ndarray, outcome: str, columns: tuple[str, ...], short: int
+) -> tuple[float, np.ndarray, np.ndarray]:
+    """The constant, the weights and their covariance, of which the constant is first."""
+    n, p = x.shape
+    if n <= p + 1:
+        reason = f"{n} past users with every value are too few for {p} columns and a constant"
+        route = "history=<more past users>"
+        refuse("unusable_model", field="history", value=None, route=route, reason=reason)
+    # Each column from its first value and then its mean, and about 1 at most: of a column far from
+    # 0 its spread is judged and not its size, and a constant one is exactly 0.
+    moved = x - x[0]
+    mean = moved.mean(axis=0)
+    spread = moved - mean
+    size = np.abs(spread).max(axis=0)
+    constant = size <= ROUNDING * np.abs(x).max(axis=0)
+    spread[:, constant], size[constant] = 0.0, 1.0
+    z = np.column_stack([np.ones(n), spread / size])
+    found = independent(z.T @ z)
+    if not found.all():
+        at = int(np.flatnonzero(~found)[0]) - 1
+        field, name = "short_term" if at < short else "covariate", columns[at]
+        route = f"{field}=[<the columns without {name!r}>]"
+        reason = "it is constant, or what the columns before it already say"
+        refuse("unusable_model", field=field, value=name, route=route, reason=reason)
+    centred = y - y[0]
+    largest = float(np.abs(centred).max()) or 1.0  # so that no square leaves the range of numbers
+    fitted = least_squares(z, centred / largest)
+    if fitted is None:
+        route = "short_term=[<columns that are no copy of the outcome>]"
+        reason = "the columns explain every value of the outcome"
+        refuse("unusable_model", field="outcome", value=outcome, route=route, reason=reason)
+    b, v, _ = fitted
+    back = np.diag(np.concatenate([[largest], largest / size]))  # to the columns as they are
+    back[0, 1:] = -(x[0] + mean) * largest / size
+    coefficients = back @ b
+    return float(y[0] + coefficients[0]), coefficients[1:], back @ v @ back.T
+
+
+def _tenths(
+    columns: tuple[str, ...], x: np.ndarray, y: np.ndarray, index: np.ndarray
+) -> tuple[Tenth, ...]:
+    """Each column's past users in ten groups by its order, equal values by their middle rank."""
+    found = []
+    for name, column in zip(columns, x.T, strict=True):
+        ordered = np.sort(column)
+        twice = np.searchsorted(ordered, column) + np.searchsorted(ordered, column, "right")
+        group = np.unique(TENTHS * twice // (2 * len(column)), return_inverse=True)[1]
+        users = np.bincount(group)
+        means = [(np.bincount(group, of) / users).tolist() for of in (column, y, index)]
+        found += [Tenth(name, *row) for row in zip(users.tolist(), *means, strict=True)]
+    return tuple(found)

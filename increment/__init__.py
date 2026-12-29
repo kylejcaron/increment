@@ -43,6 +43,7 @@ if TYPE_CHECKING:  # every public name and namespace once more, for type checker
     from increment import observational as observational
     from increment import overlap as overlap
     from increment import sitewide as sitewide
+    from increment import surrogate as surrogate
     from increment import switchback as switchback
     from increment import warehouse as warehouse
     from increment.analysis import analyze as analyze

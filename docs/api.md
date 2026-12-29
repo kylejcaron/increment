@@ -388,6 +388,8 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | **Beyond one result** | | |
 | Does the effect differ, and where does it pay? | `incr.heterogeneity.test(by_country)`, `incr.heterogeneity.rollout(by_country, cost_diff=0.60)` | [segments](guides/segments.md) |
 | Whom should we treat? | `incr.targeting.rule(df, spec, metric="revenue", vary_by=["pre_revenue"], fraction=0.4)` | [targeting](guides/targeting.md) |
+| What will users be worth later, from what they did early on? | `incr.surrogate.fit(past, outcome="revenue_180d", short_term=["revenue_14d", "bought_14d"])`, on past users; `print` it to see where a straight line fits them badly, `.score(df)` adds it as a column, `.save(path)` keeps it | |
+| I already have a model that predicts it | `incr.surrogate.scored("predicted_ltv", outcome="revenue_180d")` | |
 | What is it worth for the whole site? | `incr.sitewide.impact(result, metric="revenue", site_total=5_000_000)` | [sitewide](guides/sitewide.md) |
 | Do two experiments disturb each other? | `incr.overlap.analyze(df, arms=["checkout", "banner"], controls=["off", "off"], metrics=[...])` | [overlap](guides/overlap.md) |
 | Would another policy have earned more? | `incr.logged_policy.compare(trace, target=new, reference=old)` | [logged policies](guides/logged-policies.md) |
