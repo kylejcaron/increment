@@ -588,6 +588,8 @@ def test_a_table_needs_no_more_than_segments_estimates_and_errors():
     rates = pl.DataFrame({"segment": ["a", "b"], "lift": [0.5, 0.4], "log_lift_se": [0.1, None]})
     assert [one.reason for one in HET.test(rates).segments[:2]] == ["too_few_segments", "no_error"]
 
+    # The segments of one experiment stay segments beside its name.
+    assert HET.test(table.with_columns(experiment=pl.lit("e"))) == HET.test(table)
     past = table.rename({"segment": "experiment"})
     said = HET.test(past)
     assert [row.q for row in said.rows] == [row.q for row in HET.test(table).rows]
@@ -974,13 +976,6 @@ REFUSED = {
         lambda: HET.test(pl.DataFrame({"segment": ["a", "a"], "diff": 1.0, "diff_se": 1.0})),
         "ambiguous_labels",
         "segment",
-    ),
-    "segments and experiments": (
-        lambda: HET.test(
-            pl.DataFrame({"segment": ["a"], "experiment": ["e"], "diff": 1.0, "diff_se": 1.0})
-        ),
-        "conflicting_option",
-        "experiment",
     ),
     "an experiment without a name": (
         lambda: HET.test(pl.DataFrame({"experiment": ["a", None], "diff": 1.0, "diff_se": 1.0})),

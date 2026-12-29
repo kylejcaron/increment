@@ -274,16 +274,11 @@ def _apart(result: Result) -> bool:
 def _from_table(frame: nw.DataFrame) -> _Declared:
     """Estimates made elsewhere, under the names of a result's full detail.
 
-    A column `experiment` names the rows where the segments are experiments.
+    Without a column `segment`, a column `experiment` names the rows, and they are experiments.
     """
     given = frame.columns
-    if "segment" in given and "experiment" in given:
-        route = "result=<the table with a column segment or experiment, not both>"
-        reason = "each row is named by one of the two"
-        refuse("conflicting_option", field="experiment", value=None, route=route, reason=reason)
-    column = "experiment" if "experiment" in given else "segment"
-    if column != "segment":
-        frame = frame.rename({column: "segment"})
+    column = "experiment" if "experiment" in given and "segment" not in given else "segment"
+    frame = frame.rename({column: "segment"})
     held = [
         name
         for name in (*WORDS, *ENDS, *ERRORS.values(), *LEVELS, *COUNTS)
@@ -294,7 +289,8 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
         route = "a column log_lift_se: the error of the lift divided by 1 + lift"
         refuse("unknown_column", field="result", value="lift_se", route=route, reason=reason)
     if "segment" not in held or not any({*pair} <= {*held} for pair in ERRORS.items()):
-        route = f"result=<a table with the columns {column}, and lift and log_lift_se or diff and diff_se>"
+        named = column if column in given else "segment or experiment"
+        route = f"result=<a table with the columns {named}, and lift and log_lift_se or diff and diff_se>"
         refuse("unknown_column", field="result", value=None, allowed=given, route=route)
     if "clusters_control" in frame.columns and not all(missing(frame["clusters_control"])):
         reason = f"only the result itself shows whether its {column}s share clusters"
@@ -831,7 +827,7 @@ def rollout(
     priors = _checked_priors(prior_spread)
     rows, segments, notes, summary, shared = [], [], [], [], []
     for key, members in groups.items():
-        notes += _small(key, members)
+        notes += _small(key, members, source.word)
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
