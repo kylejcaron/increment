@@ -18,6 +18,7 @@ from increment.metrics import Metric, scored_route, written
 from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
 from increment.spec import Spec
 from increment.surrogate.index import Index
+from increment.surrogate.past import IndexCheck
 
 
 def check(spec: Spec) -> None:
@@ -106,16 +107,41 @@ def _cell(key: Key, *pair: object, **given: object) -> Cell:
 
 def _notes(metric: str, index: Index) -> list[Note]:
     """What a row of this index rests on."""
-    message = (
+    conditions = (
         f"the interval holds only if the change reaches {index.outcome!r} through these columns "
         "alone, the weights are what moving a column does, the outcome is a straight line in them "
-        "and these users are like the history's; no past experiment has shown whether that held"
+        "and these users are like the history's"
     )
-    notes = [Note("not_checked", message, metric)]
+    if index.check is None:
+        message = f"{conditions}; no past experiment has shown whether that held"
+        notes = [Note("not_checked", message, metric)]
+    else:
+        notes = [_checked(metric, conditions, index.check)]
     if index.units is None:
         message = "the error of the model that scored the column is not in the interval"
         notes.append(Note("own_model_error_not_counted", message, metric))
     return notes
+
+
+def _checked(metric: str, conditions: str, check: IndexCheck) -> Note:
+    """The note of an index that past experiments have checked, with what they showed."""
+    pooled = check.pooled("lift")
+    gap = None if pooled.mean is None else math.expm1(pooled.mean)
+    if gap is None:
+        found = "too few past experiments for an average gap or a spread"
+    else:
+        found = (
+            f"on average the gap is {gap:+.1%} of the lift, with spread {pooled.spread:.2g}, "
+            f"and {pooled.beyond:.0%} of arms lie beyond their own error"
+        )
+    message = f"{conditions}; {pooled.experiments} past experiments checked it: {found}"
+    details = {
+        "experiments": pooled.experiments,
+        "gap": gap,
+        "spread": pooled.spread,
+        "beyond": pooled.beyond,
+    }
+    return Note("checked", message, metric, details=details)
 
 
 def estimates(

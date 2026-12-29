@@ -115,6 +115,8 @@ METHODS = {
 # used where a covariate is left out for one of them.
 NOTES = {
     "not_checked": "no past experiment has checked the surrogate index behind a row",
+    "checked": "past experiments have checked the surrogate index behind a row, with its gap "
+    "and its spread",
     "own_model_error_not_counted": "the error of the model that scored a column is not in the "
     "interval",
     "weights_error_left_out": "the intervals that compare segments leave out the error of a "

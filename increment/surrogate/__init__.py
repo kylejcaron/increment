@@ -5,8 +5,9 @@ holds a model's prediction of your own.
 """
 
 from increment.surrogate.index import Index, fit, scored
+from increment.surrogate.past import IndexCheck, check
 
-__all__ = ["Index", "fit", "scored"]
+__all__ = ["Index", "IndexCheck", "check", "fit", "scored"]
 
 
 def __dir__() -> list[str]:

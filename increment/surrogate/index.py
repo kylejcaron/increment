@@ -14,6 +14,7 @@ from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
+from increment.surrogate.past import IndexCheck
 from increment.tables import Piece, Printed, as_frame, as_text
 
 HOLDS = "index"  # what a saved file says it holds
@@ -51,6 +52,7 @@ class Index(Printed):
     units: int | None = None  # past users fitted on; None for a scored column
     left_out: int = 0  # past users with a gap, under missing="skip"
     tenths: tuple[Tenth, ...] = ()  # of each column, in order
+    check: IndexCheck | None = None  # how it did on past experiments, once checked
 
     kind: ClassVar[str] = HOLDS
 
@@ -58,6 +60,14 @@ class Index(Printed):
     def columns(self) -> tuple[str, ...]:
         """The columns the index is made of, those from after exposure first."""
         return (*self.short_term, *self.covariate)
+
+    def with_check(self, check: IndexCheck) -> "Index":
+        """The index with the check of its gap on past experiments, which must be of this index."""
+        same = (check.columns, check.constant, check.weights)
+        if same != (self.columns, self.constant, self.weights):
+            route = "check the index that the check is of"
+            refuse("conflicting_option", field="check", value=check.columns, route=route)
+        return replace(self, check=check)
 
     def to_dict(self) -> dict[str, object]:
         """The index as plain data."""
@@ -127,6 +137,8 @@ class Index(Printed):
             left = f"; {self.left_out} left out for an empty value" if self.left_out else ""
             lines.append(f"fitted on {self.units} past users{left}")
         lines.append(as_text(self._weighted(), tuple(_Weight.__dataclass_fields__)))
+        if self.check is not None:
+            lines.append(f"checked on {len(self.check.experiments)} past experiments")
         if self.tenths:
             lines.append("past users in tenths by each column: mean outcome beside mean index")
             lines.append(as_text(self.tenths, Tenth._fields))
