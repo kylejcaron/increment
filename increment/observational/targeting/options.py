@@ -56,8 +56,12 @@ def declared(
     """The spec with the one metric asked about, refused for what needs no data to see; `ranks`
     when the units are to be ranked.
     """
-    spec = (spec or Spec()).adding(**given)
+    # the metric and the date first: a long-term metric is refused with its scored route before
+    # a design the surrogate unit would refuse
+    first = {name: given[name] for name in ("metrics", "date") if name in given}
+    spec = (spec or Spec()).adding(**first)
     found = _metric(spec, metric)
+    spec = spec.adding(**{name: value for name, value in given.items() if name not in first})
     _check_spec(spec, found, recipe, ranks=ranks)
     return spec.replace(metrics=[found])
 

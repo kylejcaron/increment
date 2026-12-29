@@ -58,8 +58,9 @@ def _check_call(metric: Metric, spec: Spec) -> None:
     fault = fault_of(spec)
     if fault is None or fault[0] == "sequential":  # looks add the weights' error themselves
         return
-    field, value, _, _ = fault
-    route = f"without {written(metric)}"
+    field, value, option_route, _ = fault
+    # without trend= the long-term row stays; the other options drop the metric
+    route = option_route if field == "trend" else f"without {written(metric)}"
     refuse("unsupported", field=field, value=value, route=route, reason=NOT_READ[field])
 
 
