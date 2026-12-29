@@ -71,8 +71,8 @@ def _check_columns(metric: Metric, spec: Spec) -> None:
         reason = "in a table by day each unit's columns are added up over a short window"
         refuse("missing_option", field="days", value=None, route=route, reason=reason)
     if metric.before:
-        route = "data=<a table with one row per user> without date=, or an incr.Exposures"
-        route += " of a warehouse"
+        route = "data=<a table with one row per user> without date= and days=, or an"
+        route += " incr.Exposures of a warehouse"
         reason = f"a table by day would add {metric.before[0]!r} up over the days"
         refuse("unsupported", field="date", value=spec.date, route=route, reason=reason)
 

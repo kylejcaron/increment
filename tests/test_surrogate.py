@@ -642,10 +642,10 @@ def test_a_table_by_day_needs_the_window(fit, code, field):
             incr.Spec(metrics=[incr.long_term(index, days=days)], date="day", **given)
 
         assert (refused.value.code, refused.value.field) == (code, field)
-    if code == "unsupported":  # the route: one row per user, without date=
-        assert "without date=" in refused.value.route
-        metrics = [incr.long_term(index)]
-        assert incr.analyze(_arrivals(400), metrics=metrics, **ARMS, **LOOKS).rows[0].effect
+    if code == "unsupported":  # the route: one row per user, without date= and days=
+        assert "without date= and days=" in refused.value.route
+        metrics, table = [incr.long_term(index)], _arrivals(400)
+        assert incr.analyze(table, metrics=metrics, **ARMS, **LOOKS).rows[0].effect
 
 
 def test_a_gap_in_the_covariate_of_the_row_has_a_route_that_works():
@@ -933,41 +933,83 @@ def test_a_scored_index_at_a_look_is_its_column_at_a_look(given, made):
     assert row.finding == (column.finding if given else "reported")
 
 
-def _set_by_hand(index, table, *, expected, level):
+def _set_by_hand(index, table, *, expected, level, covariate=None):
     """The lifts a look cannot rule out: the roots of (T - (1 + x) C)^2 = K (users(x) + weights(x)).
 
-    Every unit of `table` is compared: its arms are equal, so that none is left out of the larger.
+    Every unit of `table` is compared. With a covariate, each arm's means are taken at the mean of
+    both, by one slope for both arms.
     """
     treated = (table["arm"] == "t").to_numpy()
+    arms = (~treated, treated)
     z = table.select(index.columns).to_numpy()
     y = index.constant + z @ np.array(index.weights)
-    c, t = y[~treated].mean(), y[treated].mean()
-    vc, vt = y[~treated].var() / (~treated).sum(), y[treated].var() / treated.sum()
-    d = np.r_[0.0, z[treated].mean(0) - z[~treated].mean(0)]
-    a = np.r_[1.0, z[~treated].mean(0) - np.array(index.means)]
+    x = np.zeros(len(table)) if covariate is None else table[covariate].to_numpy()
+    n = [arm.sum() for arm in arms]
+    moved = [x[arm] - x[arm].mean() for arm in arms]
+    spread = sum(m @ m / units**2 for m, units in zip(moved, n, strict=True))
+    slopes = np.zeros(z.shape[1])
+    if covariate is not None:
+        parts = zip(arms, moved, n, strict=True)
+        slopes = sum(m @ (z[arm] - z[arm].mean(0)) / units**2 for arm, m, units in parts) / spread
+    by = slopes @ np.array(index.weights)
+    zc, zt = (z[arm].mean(0) - slopes * (x[arm].mean() - x.mean()) for arm in arms)
+    c, t = (index.constant + means @ np.array(index.weights) for means in (zc, zt))
+    d = np.r_[0.0, zt - zc]
+    a = np.r_[1.0, zc - np.array(index.means)]
     v = np.array(index.covariance)
     k = float(Boundary.tuned(level, expected, len(table)).square(level))
-    roots = np.roots(
-        [
-            c * c - k * (vc + a @ v @ a),
-            -2.0 * ((t - c) * c + k * (vc - d @ v @ a)),
-            (t - c) ** 2 - k * (vt + vc + d @ v @ d),
-        ]
-    )
-    return tuple(sorted(roots.real))
+
+    def outside(lift):
+        r = 1.0 + lift
+        pull = by * (n[0] + r * n[1]) / len(table)  # the common mean moves with both arms
+        users = (y[treated] - pull * x[treated]).var() / n[1]
+        users += (r * y[~treated] - pull * x[~treated]).var() / n[0]
+        weights = (d - lift * a) @ v @ (d - lift * a)
+        return (t - r * c) ** 2 - k * (users + weights)
+
+    at = (-1.0, 0.0, 1.0)
+    return tuple(sorted(np.roots(np.polyfit(at, [outside(lift) for lift in at], 2)).real))
 
 
-def test_a_look_adds_the_weights_error_to_its_set():
-    index, table = incr.surrogate.fit(_past(), **FIT), _arrivals(400)
+def _spread_evenly(table, taken: int):
+    """The table with `taken` of the treated, evenly over their arrival: those whose place times the
+    golden ratio, less its whole part, is smallest.
+    """
+    treated = np.flatnonzero((table["arm"] == "t").to_numpy())
+    ranks = np.arange(len(treated)) * (math.sqrt(5.0) - 1.0) / 2.0 % 1.0
+    left_out = treated[np.argsort(ranks)[taken:]]
+    return table.filter(~pl.Series(np.isin(np.arange(len(table)), left_out)))
 
-    row = incr.analyze(table, metrics=[incr.long_term(index)], **PLAN).rows[0]
-    plain = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **PLAN).rows[0]
 
+@pytest.mark.parametrize("case", ["equal arms", "a covariate", "unequal arms"])
+def test_a_look_adds_the_weights_error_to_its_set(case):
+    index, table, plan, covariate = incr.surrogate.fit(_past(), **FIT), _arrivals(400), PLAN, None
+    if case == "a covariate":  # it explains an input and is off balance; a small past
+        index = incr.surrogate.fit(_past(300), outcome="y", short_term=["s1", "s2"])
+        x = pl.col("x") + 0.3 * (pl.col("arm") == "t")
+        table, covariate = table.with_columns(x=x, s1=pl.col("s1") + 2.0 * x), "x"
+    if case == "unequal arms":
+        past, table = _skewed(300, past=True), _skewed(1200)
+        index = incr.surrogate.fit(past, outcome="y", short_term=["s1", "s2"])
+        plan = {**PLAN, "design": incr.Randomized(allocation={"c": 1, "t": 3})}
+    long_term = incr.long_term(index, covariate=covariate)
+    mean = incr.mean("y_index", covariate=covariate)
+
+    result = incr.analyze(table, metrics=[long_term], **plan)
+    row = result.rows[0]
+    plain = incr.analyze(index.score(table), metrics=[mean], **plan).rows[0]
+
+    compared = table
+    if case == "unequal arms":
+        taken = _note(result, "skewed_for_looks").details["units_compared"]
+        assert taken < (table["arm"] == "t").sum()
+        compared = _spread_evenly(table, taken)
     # The set written out a second time, first without the weights' part.
+    given = {"expected": 400, "level": 0.05, "covariate": covariate}
     exact = replace(index, covariance=tuple((0.0,) * len(one) for one in index.covariance))
-    ends = _set_by_hand(exact, table, expected=400, level=0.05)
+    ends = _set_by_hand(exact, compared, **given)
     assert (plain.effect_lower, plain.effect_upper) == pytest.approx(ends, rel=1e-6)
-    ends = _set_by_hand(index, table, expected=400, level=0.05)
+    ends = _set_by_hand(index, compared, **given)
     assert (row.effect_lower, row.effect_upper) == pytest.approx(ends, rel=1e-6)
     assert row.effect_upper - row.effect_lower > plain.effect_upper - plain.effect_lower
 

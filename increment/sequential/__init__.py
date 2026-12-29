@@ -267,8 +267,8 @@ def _final(
     reading: Reading, arms: Sequence[str], segments: Sequence[str | None]
 ) -> tuple[list[str], np.ndarray, dict[str, dict[str, np.ndarray]], np.ndarray]:
     """The units with a value of every outcome, a ratio's denominator and an index's every input,
-    which on a table of days are those whose windows are all over: their ids, a number for the arm and segment of each, each metric's columns, and when
-    they entered.
+    which on a table of days are those whose windows are all over: their ids, a number for the arm
+    and segment of each, each metric's columns, and when they entered.
     """
     columns = {metric.name: reading.values(metric, None) for metric in reading.metrics}
     group = among(reading.units.arm, arms)
