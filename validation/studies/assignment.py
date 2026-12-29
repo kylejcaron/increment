@@ -11,7 +11,7 @@ LIMITS = ("docs/limitations.md",)
 
 @study(
     runs=500,
-    seed=6,
+    seed=6,  # the seed of the first measurement
     figures={
         "said": Figure(GUIDE, "chance of the arm picked, 12 results", "0.65", also=LIMITS),
         "right": Figure(
@@ -20,7 +20,7 @@ LIMITS = ("docs/limitations.md",)
             "half of the time",
             also=LIMITS,
             value=0.5,
-            rounding=0.05,
+            rounding=0.005,  # as fine as the "0.65" beside it, so the two cannot agree
         ),
     },
 )
