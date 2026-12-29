@@ -5,7 +5,7 @@ inputs; every effect is a weighted sum of their sums.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import replace
 from functools import reduce
 from operator import add
@@ -13,8 +13,8 @@ from typing import Any, NamedTuple, NoReturn
 
 from increment import compare
 from increment.analysis import needs_of
-from increment.cells import Cell, Key, Test
-from increment.errors import IncrementError, check_choice, check_text, refuse
+from increment.cells import Cell, Key, Note, Test
+from increment.errors import CODES, IncrementError, check_choice, check_text, refuse
 from increment.metrics import BETTER, long_term
 from increment.moments import Moments, covariance, mean, weighted
 from increment.plan import first_test
@@ -22,7 +22,7 @@ from increment.reading import read
 from increment.spec import Spec
 from increment.summary import Summary
 from increment.surrogate import unit
-from increment.surrogate.index import Index
+from increment.surrogate.index import MISSING, Index
 from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
 
 GAP = "gap"  # the metric an experiment is read as
@@ -37,6 +37,7 @@ class _Effects(NamedTuple):
     index: Estimates  # with the weights taken as known
     gap: Estimates  # of outcome - index
     log_se: float | None  # of the gap of the lifts, where both have one
+    no_lift: str | None  # why not, else
 
 
 def check(
@@ -61,25 +62,29 @@ def check(
         value = type(experiments).__name__
         refuse("invalid_option", field="experiments", value=value, route=EXPERIMENTS)
     for name, table in experiments.items():
-        check_text("experiments", name)
+        check_text("experiments", name, "an experiment's name")
         if isinstance(table, Summary):
             route = f"experiments[{name!r}]=<the table, or its incr.Exposures of a warehouse>"
             reason = "a summary does not hold the outcome beside the index's columns"
             refuse("unsupported", field="experiments", value=name, route=route, reason=reason)
     if better is not None:
         check_choice("better", better, BETTER)
+    check_choice("missing", missing, MISSING)  # as `fit`: an outcome not yet seen is no zero
     spec = _spec(index, spec, missing, keywords)
     test = first_test(spec.metrics[0], spec)
     arms: list[ArmGap] = []
     gaps: list[ExperimentGap] = []
+    notes: list[Note] = []
     for name, table in experiments.items():
         try:
-            found, gap = _experiment(name, table, spec, index, test)
+            found, gap, told = _experiment(name, table, spec, index, test)
         except IncrementError as fault:
-            _refuse_in(name, fault)
+            _refuse_in(name, table, fault, index)
         arms += found
         gaps.append(gap)
+        notes += told
     return IndexCheck(
+        outcome=index.outcome,
         columns=index.columns,
         constant=index.constant,
         weights=index.weights,
@@ -87,6 +92,7 @@ def check(
         better=better,
         arms=tuple(arms),
         experiments=tuple(gaps),
+        notes=tuple(notes),
     )
 
 
@@ -139,38 +145,58 @@ def _spec(index: Index, spec: Spec | None, missing: str, keywords: dict[str, Any
     return given.replace(metrics=[long_term(gap, name=GAP, missing=missing)])
 
 
-def _refuse_in(name: str, fault: IncrementError) -> NoReturn:
+def _refuse_in(name: str, table: object, fault: IncrementError, index: Index) -> NoReturn:
     """The refusal of one experiment's data: named, with a route that a check can follow."""
     route, column = fault.route, fault.value
-    if fault.field == "metrics":  # its route would change the metric that the check reads by
-        if fault.code == "missing_values":
-            route = f"missing='skip', with a null for any infinite value of {column!r}"
-        elif fault.code == "unknown_column":
-            route = f"experiments[{name!r}]=<the table with a column {column!r}>"
+    if column == GAP:  # the name the outcome and the inputs are read under
+        column, route = index.outcome, route.replace(repr(GAP), repr(index.outcome))
+    shared = fault.field in ("arm", "unit", "exposed")
+    code, own = fault.code, fault.field == "metrics"  # a route that would change what is read
+    if code == "unknown_control" or (code == "unknown_column" and shared):
+        alone = f"incr.surrogate.check(index, {{{name!r}: <its table>}}, {route}, ...)"
+        route = f"incr.surrogate.check(index, <the other experiments>, ...) + {alone}"
+    elif own and code == "missing_values":
+        route = f"missing='skip', with a null for any infinite value of {column!r}"
+    else:
+        if own and code == "unknown_column" and hasattr(table, "measures"):
+            route = f"data=incr.Exposures(..., measures={{..., {column!r}: <its measure>}})"
+        elif own and code == "unknown_column":
+            route = f"data=<the table with a column {column!r}>"
+        elif own and code == "not_numeric":
+            route = f"data=<the table with {column!r} as numbers>"
+        if route.startswith("data="):
+            route = f"experiments[{name!r}]={route.removeprefix('data=')}"
         else:
-            route = f"experiments[{name!r}]=<the table with {column!r} as numbers>"
-    reason = f"in experiment {name!r}: {str(fault).splitlines()[0].split(': ', 1)[1]}"
+            route = f"{route}, in experiments[{name!r}]"
     refuse(
         fault.code,
         field=fault.field,
         value=column,
         allowed=fault.allowed,
-        route=route.replace("data=", f"experiments[{name!r}]="),
-        reason=reason,
+        route=route,
+        reason=f"in experiment {name!r}: {fault.reason or CODES[fault.code][1]}",
         details=fault.details,
     )
 
 
 def _experiment(
     name: str, table: object, spec: Spec, index: Index, test: Test
-) -> tuple[list[ArmGap], ExperimentGap]:
-    """Each treatment arm's gap, and the experiment's with those arms added up."""
-    pairs = list(read(table, spec, needs_of(table, spec)).pairs(GAP))
+) -> tuple[list[ArmGap], ExperimentGap, list[Note]]:
+    """Each treatment arm's gap, the experiment's, and what the reader left out or doubts."""
+    reading = read(table, spec, needs_of(table, spec))
+    pairs = list(reading.pairs(GAP))
     arms = [_arm(name, key, control, one, index, test) for key, control, one in pairs]
     key, control, _ = pairs[0]
-    treated = [one for _, _, one in pairs if one is not None]
-    total = reduce(add, treated) if treated else None
-    return arms, _gap(name, key, control, total, index, len(pairs))
+    # An arm without an estimate is not added in: a lone user's value would move the whole.
+    used = [p[2] for p, arm in zip(pairs, arms, strict=True) if arm.gap_diff_se is not None]
+    total = reduce(add, used) if used else None
+    gap = _gap(name, key, control, total, index, len(used))
+    gap = gap if used else gap._replace(reason=arms[0].reason)
+    notes = [
+        replace(note, metric=None, details={**note.details, "experiment": name})
+        for note in reading.notes
+    ]
+    return arms, gap, notes
 
 
 def _fitted(index: Index) -> Weights:
@@ -189,11 +215,12 @@ def _effects(
     if reasons := [one.reason for one in found if isinstance(one, Cell)]:
         return str(reasons[0])
     y, fitted, gap = found
-    log_se = None
+    log_se, no_lift = None, y[0].reason or fitted[0].reason
     if y[1] is not None and fitted[1] is not None:
         parts = [_level(arm, index) for arm in (control, treatment)]
         log_se = math.hypot(*(se / (1.0 + level) for level, se in parts)) or None
-    return _Effects(y, fitted, gap, log_se)
+        no_lift = None if log_se else "zero_variance"
+    return _Effects(y, fitted, gap, log_se, no_lift)
 
 
 def _level(arm: Moments, index: Index) -> tuple[float, float]:
@@ -250,6 +277,7 @@ def _arm(
         found.log_se,
         _call(found.outcome, test),
         _call(row, test),
+        found.no_lift,
     )
 
 
@@ -270,7 +298,7 @@ def _gap(
 ) -> ExperimentGap:
     """The experiment's gap on both scales, and its control's level."""
     n = (0 if control is None else control.n, 0 if treatment is None else treatment.n)
-    level: Sequence[float | None] = (None, None)
+    level = (None, None)
     if control is not None and control.n > 1:
         if mean(weighted(control, GAP, _fitted(index), index.constant)) > 0.0:
             level = _level(control, index)
@@ -280,4 +308,4 @@ def _gap(
     diff, log, log_se = found.gap[2], None, found.log_se
     if log_se is not None:
         log = found.outcome[1].point - found.index[1].point
-    return ExperimentGap(name, arms, *n, diff.point, diff.se, log, log_se, *level)
+    return ExperimentGap(name, arms, *n, diff.point, diff.se, log, log_se, *level, found.no_lift)

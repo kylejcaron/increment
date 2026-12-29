@@ -126,7 +126,7 @@ def _notes(metric: str, index: Index) -> list[Note]:
 def _checked(metric: str, conditions: str, check: IndexCheck) -> Note:
     """The note of an index that past experiments have checked, with what they showed."""
     pooled = check.pooled("lift")
-    message = f"{conditions}; in {check.finding()}"
+    message = f"{conditions}; {check.finding()}"
     if pooled.mean is not None:
         message += "; the interval does not include that"
     details = {

@@ -12,6 +12,7 @@ import pytest
 
 import increment as incr
 from increment import moments
+from increment.cells import REASONS
 from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
 from tests.warehouse_support import connect
 
@@ -868,7 +869,7 @@ def test_an_arm_without_an_estimate_stays_with_its_reason(bad):
         reason = "no_values"
     good = {f"e{k}": _experiment(400, seed=k) for k in range(3)}
     given = ARMS | {"missing": "skip", "better": "higher"}
-    third = treated.head(1).with_columns(arm=pl.lit("u"))
+    third = treated.head(1).with_columns(arm=pl.lit("u"), y=pl.lit(1e5))
     named = good | {"lost": lost, "partly": pl.concat([table, third])}
 
     check = incr.surrogate.check(index, named, **given)
@@ -879,7 +880,9 @@ def test_an_arm_without_an_estimate_stays_with_its_reason(bad):
     assert (arms["lost", "t"].gap_diff_se, arms["lost", "t"].index_call) == (None, "inconclusive")
     gaps = {one.experiment: one for one in check.experiments}
     assert (gaps["lost"].reason, gaps["lost"].diff, gaps["partly"].reason) == (reason, None, None)
-    kept = incr.surrogate.check(index, good | {"partly": named["partly"]}, **given)
+    # The lone user of arm "u" is in no figure of its experiment.
+    kept = incr.surrogate.check(index, good | {"partly": table}, **given)
+    assert gaps["partly"] == kept.experiments[-1] and gaps["partly"].arms == 1
     for scale in ("lift", "diff"):
         assert check.pooled(scale) == kept.pooled(scale)
     shown = repr(check)
@@ -899,7 +902,13 @@ def test_checks_of_one_index_add_up():
     assert near.with_check(one).check == one
     assert incr.surrogate.check(near, {"b": b}, **ARMS) + one
     far = replace(index, weights=(index.weights[0] * (1 + 1e-6), *index.weights[1:]))
+    # Every scored column has the constant and weight of another: the outcome tells them apart.
+    scored = incr.surrogate.scored("s1", outcome="y")
+    later = incr.surrogate.scored("s1", outcome="x")
+    of_y = incr.surrogate.check(scored, {"a": a}, **ARMS)
     for wrong, field in [
+        (lambda: of_y + incr.surrogate.check(later, {"c": a}, **ARMS), "index"),
+        (lambda: later.with_check(of_y), "check"),
         (lambda: one + incr.surrogate.check(other, {"c": a}, **ARMS), "index"),
         (lambda: one + incr.surrogate.check(index, {"c": a}, alpha=0.1, **ARMS), "alpha"),
         (lambda: one + one, "experiments"),
@@ -920,7 +929,7 @@ def test_the_calls_are_counted_beside_what_chance_would_give():
         ("inconclusive", "inconclusive"),
     ]
     arms = tuple(ArmGap("e", "t", 1, 1, *[1.0] * 10, *pair) for pair in calls)
-    check = IndexCheck(("s1",), 0.0, (1.0,), 0.05, "higher", arms, ())
+    check = IndexCheck("y", ("s1",), 0.0, (1.0,), 0.05, "higher", arms, ())
 
     lines = [line.split() for line in repr(check).splitlines()]
 
@@ -1105,6 +1114,97 @@ def test_a_fault_in_one_experiment_names_it(made, code, followed):
     if followed:
         assert "missing='skip'" in refused.value.route
         assert incr.surrogate.check(index, named, **ARMS, **followed)
+
+
+def test_a_file_whose_check_is_of_another_outcome_is_unreadable(tmp_path):
+    index = incr.surrogate.scored("s1", outcome="y")
+    check = incr.surrogate.check(index, {"a": _experiment(60)}, **ARMS)
+    path = tmp_path / "scored.index"
+    index.with_check(check).save(path)
+    saved = json.loads(path.read_text())
+    saved["body"]["check"]["outcome"] = "revenue_180d"
+    path.write_text(json.dumps(saved))
+
+    with pytest.raises(incr.InvalidData) as refused:
+        incr.load(path)
+
+    assert refused.value.code == "unreadable"
+
+
+def test_a_check_keeps_what_reading_an_experiment_had_to_say(tmp_path):
+    index = incr.surrogate.fit(_past(), **FIT)
+    row = pl.int_range(pl.len())
+    gone = ((pl.col("arm") == "t") & (row % 10 < 6)) | (row % 40 == 0)
+    holed = _experiment(2000).with_columns(y=pl.when(~gone).then("y"))
+    given = ARMS | {"missing": "skip"}
+
+    one = incr.surrogate.check(index, {"holed": holed}, **given)
+    both = one + incr.surrogate.check(index, {"again": holed}, **given)
+
+    assert [(note.code, note.details["experiment"]) for note in both.notes] == [
+        ("missing_differs_by_arm", "holed"),
+        ("missing_differs_by_arm", "again"),
+    ]
+    assert "note on 'holed': values are missing more often" in repr(both)
+    index.with_check(both).save(tmp_path / "noted.index")
+    assert incr.load(tmp_path / "noted.index").check == both
+
+
+def test_a_gap_with_a_difference_and_no_lift_says_why():
+    index = incr.surrogate.fit(_past(), **FIT)
+    table = _experiment(400).with_columns(y=pl.col("y") - 100.0)
+
+    check = incr.surrogate.check(index, {"a": table}, **ARMS)
+
+    [arm], [gap] = check.arms, check.experiments
+    assert (arm.reason, gap.reason, gap.log) == ("nonpositive_mean", "nonpositive_mean", None)
+    assert gap.diff is not None and check.pooled("diff").experiments == 1
+    assert REASONS["nonpositive_mean"] in repr(check)
+    with pytest.raises(incr.IncrementError) as refused:
+        check.pooled("ratio")
+    assert (refused.value.code, refused.value.field) == ("invalid_option", "scale")
+
+
+@pytest.mark.parametrize(
+    ("given", "named", "field"),
+    [
+        ({"missing": "zero"}, "a", "missing"),
+        ({}, 2025, "experiments"),
+    ],
+)
+def test_an_option_or_a_name_that_a_check_cannot_take(given, named, field):
+    index = incr.surrogate.scored("s1", outcome="y")
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {named: _experiment(40)}, **ARMS, **given)
+
+    assert (refused.value.code, refused.value.field) == ("invalid_option", field)
+
+
+def test_a_fault_of_one_experiment_alone_is_checked_apart():
+    index = incr.surrogate.fit(_past(), **FIT)
+    good = _experiment(400)
+    shouted = good.with_columns(arm=pl.col("arm").str.to_uppercase())
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"good": good, "second": shouted}, **ARMS)
+
+    assert " + incr.surrogate.check(index, {'second': <its table>}, control=" in refused.value.route
+    apart = incr.surrogate.check(index, {"second": shouted}, arm="arm", control="C")
+    both = incr.surrogate.check(index, {"good": good}, **ARMS) + apart
+    assert [one.experiment for one in both.experiments] == ["good", "second"]
+
+
+def test_no_name_of_the_checks_own_reaches_a_refusal():
+    index = incr.surrogate.scored("s1", outcome="y")
+    huge = _experiment(40).with_columns(y=pl.col("y") * 1e200)
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"a": huge}, **ARMS)
+
+    assert refused.value.code == "not_representable"
+    assert "gap" not in str(refused.value)
+    assert "experiments['a']" in refused.value.route
 
 
 def test_a_past_experiment_that_is_a_summary_is_refused():

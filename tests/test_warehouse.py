@@ -486,6 +486,11 @@ def test_a_log_of_a_past_experiment_is_checked_as_its_units_are(logs):
 
     [found] = incr.surrogate.check(index, {"e": data}, **given).experiments
 
+    bare = exposures(logs, {"x": measure.total(events, days=4, **AMOUNT)})
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"e": bare}, control="a")
+    assert refused.value.code == "unknown_column" and "measures={" in refused.value.route
+
     check = incr.surrogate.check(index, {"e": frame}, arm="arm", unit="user", **given)
     [expected] = check.experiments
     assert found.reason is None

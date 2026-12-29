@@ -1,33 +1,20 @@
 """What a check of an index against past experiments found, and how it prints."""
 
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from typing import Any, NamedTuple, Protocol
+from collections import Counter
+from dataclasses import dataclass, field, replace
+from typing import Any, NamedTuple
 
 import numpy as np
 
 from increment import pool
-from increment.cells import REASONS
-from increment.errors import refuse
+from increment.cells import REASONS, Note
+from increment.errors import check_choice, refuse
 from increment.numerics import critical
 from increment.result import as_plain
 from increment.tables import Piece, Printed, as_frame
 
 CALLS = ("higher", "lower", "inconclusive")
-
-
-class Fitted(Protocol):
-    """What says which index is meant: its columns, constant and weights."""
-
-    @property
-    def columns(self) -> tuple[str, ...]: ...
-
-    @property
-    def constant(self) -> float: ...
-
-    @property
-    def weights(self) -> tuple[float, ...]: ...
 
 
 class ArmGap(NamedTuple):
@@ -49,14 +36,14 @@ class ArmGap(NamedTuple):
     gap_log_se: float | None  # None unless both have a lift
     outcome_call: str  # one of CALLS, at the check's alpha
     index_call: str  # what the long-term row would have said, its weights' error included
-    reason: str | None = None  # why there is no estimate, a word of REASONS
+    reason: str | None = None  # why there is no estimate, or no lift, a word of REASONS
 
 
 class ExperimentGap(NamedTuple):
-    """One experiment's gap, its treatment arms added up."""
+    """One experiment's gap, its treatment arms with an estimate added up."""
 
     experiment: str
-    arms: int
+    arms: int  # those added up
     n_control: int
     n_treatment: int
     diff: float | None  # the gap in the outcome's units
@@ -94,17 +81,20 @@ class Pooled(NamedTuple):
 class IndexCheck(Printed):
     """How an index did on past experiments: each treatment arm's gap, and each experiment's."""
 
-    columns: tuple[str, ...]  # of the index checked
+    outcome: str  # this and the next three: of the index checked
+    columns: tuple[str, ...]
     constant: float
     weights: tuple[float, ...]
     alpha: float
     better: str | None
     arms: tuple[ArmGap, ...]
     experiments: tuple[ExperimentGap, ...]
+    # What reading the experiments had to say, each with its experiment in `details`.
+    notes: tuple[Note, ...] = field(default=(), hash=False)
 
-    def is_of(self, index: Fitted) -> bool:
-        """Whether this is a check of that index: its columns, and its numbers to nine digits."""
-        if self.columns != index.columns:
+    def is_of(self, index: Any) -> bool:  # an Index, or another check of one
+        """Whether this is a check of that index: its names, and its numbers to nine digits."""
+        if (self.outcome, self.columns) != (index.outcome, index.columns):
             return False
         own, other = (self.constant, *self.weights), (index.constant, *index.weights)
         return all(
@@ -117,7 +107,7 @@ class IndexCheck(Printed):
         again = "incr.surrogate.check(<this check's index>, <the other experiments>, ...)"
         if not self.is_of(other):
             reason = "the other check is of another index"
-            value = ", ".join(other.columns)
+            value = other.outcome
             refuse("conflicting_option", field="index", value=value, route=again, reason=reason)
         for name in ("alpha", "better"):
             if getattr(self, name) != getattr(other, name):
@@ -133,26 +123,17 @@ class IndexCheck(Printed):
                 "conflicting_option", field="experiments", value=value, route=route, reason=reason
             )
         both = self.experiments + other.experiments
-        return replace(self, arms=self.arms + other.arms, experiments=both)
+        arms, notes = self.arms + other.arms, self.notes + other.notes
+        return replace(self, arms=arms, experiments=both, notes=notes)
 
     def pooled(self, scale: str = "lift") -> Pooled:
         """The gaps pooled over experiments: `"lift"`, on the log scale, or `"diff"`."""
-        if scale == "lift":
-            gaps = [(one.log, one.log_se) for one in self.experiments if one.log is not None]
-            arms = [
-                (one.outcome_log - one.index_log, one.gap_log_se)
-                for one in self.arms
-                if one.gap_log_se is not None
-            ]
-        else:
-            gaps = [(one.diff, one.diff_se) for one in self.experiments if one.diff is not None]
-            arms = [
-                (one.outcome_diff - one.index_diff, one.gap_diff_se)
-                for one in self.arms
-                if one.reason is None
-            ]
-        z = critical(self.alpha / 2.0, None)
-        beyond = sum(abs(gap) > z * se for gap, se in arms) / len(arms) if arms else None
+        check_choice("scale", scale, ("lift", "diff"))
+        of = ("log", "log_se") if scale == "lift" else ("diff", "diff_se")
+        gaps = [(getattr(one, of[0]), getattr(one, of[1])) for one in self.experiments]
+        gaps = [(gap, se) for gap, se in gaps if gap is not None]
+        out, arms = self._beyond(scale)
+        beyond = out / arms if arms else None
         if len(gaps) < pool.FEWEST:
             return Pooled(len(gaps), None, None, None, None, None, beyond)
         y = np.array([gap for gap, _ in gaps])
@@ -162,20 +143,52 @@ class IndexCheck(Printed):
         spread = math.sqrt(found.tau2)
         return Pooled(len(gaps), mean, lower, upper, spread, found.p_value, beyond)
 
+    def _beyond(self, scale: str) -> tuple[int, int]:
+        """The arms whose gap's interval leaves out zero, and those that have a gap."""
+        names = ("outcome_log", "index_log", "gap_log_se")
+        if scale == "diff":
+            names = ("outcome_diff", "index_diff", "gap_diff_se")
+        arms = [[getattr(one, name) for name in names] for one in self.arms]
+        z = critical(self.alpha / 2.0, None)
+        out = [abs(seen - said) > z * se for seen, said, se in arms if se is not None]
+        return sum(out), len(out)
+
     def finding(self) -> str:
-        """What the lifts' gaps showed, in words that follow "in"."""
+        """What the lifts' gaps showed, as a sentence without its period."""
         pooled = self.pooled("lift")
+        counted = _counted(pooled.experiments, "past experiment")
+        if not pooled.experiments:
+            tried = _counted(len(self.experiments), "past experiment")
+            return f"{tried} checked it, with no lift gap to show"
         if pooled.mean is None:
-            return (
-                f"{pooled.experiments} past experiments with a lift gap, too few for an average "
-                "gap or a spread"
-            )
-        gap = math.expm1(pooled.mean)
+            return f"{counted} with a lift gap checked it, too few for an average gap"
+        mean, low, high = map(math.expm1, (pooled.mean, pooled.lower, pooled.upper))
+        if high < 0:
+            ends = f"{-high:.1%} to {-low:.1%} lower"
+        elif low > 0:
+            ends = f"{low:.1%} to {high:.1%} higher"
+        else:
+            ends = f"from {-low:.1%} lower to {high:.1%} higher"
+        spread = "the experiments differ by no more than chance explains"
+        if pooled.spread >= 5e-4:  # else it would read as 0.0%
+            spread = "beyond chance, the gap differs between experiments by about "
+            spread += f"{pooled.spread:.1%}"
         return (
-            f"{pooled.experiments} past experiments the outcome's treatment-to-control ratio was "
-            f"on average {abs(gap):.1%} {'lower' if gap < 0 else 'higher'} than the index's, and "
-            f"differed between experiments by {pooled.spread:.1%}"
+            f"in {counted} the outcome's treatment-to-control ratio was on average "
+            f"{abs(mean):.1%} {'lower' if mean < 0 else 'higher'} than the index's ({ends}), "
+            f"and {spread}"
         )
+
+    def outliers(self) -> str:
+        """In how many arms the gap is more than chance, on the lift where any arm has it."""
+        for scale in ("lift", "diff"):
+            out, arms = self._beyond(scale)
+            if arms:
+                return (
+                    f"in {out} of {_of(arms)} the {scale} gap's "
+                    f"{1.0 - self.alpha:.4g} interval leaves out zero"
+                )
+        return ""
 
     def to_frame(self, backend: str | None = None) -> Any:
         """One row per experiment, with its gap on both scales, as a dataframe."""
@@ -188,25 +201,30 @@ class IndexCheck(Printed):
         return as_plain(self)
 
     def _parts(self) -> list[Piece]:
-        lines: list[Piece] = [
-            f"checked on {len(self.experiments)} past experiments, {len(self.arms)} treatment arms"
-        ]
+        head = f"checked on {_counted(len(self.experiments), 'past experiment')}, "
+        lines: list[Piece] = [head + _counted(len(self.arms), "treatment arm")]
         lines += self._left_out()
-        lines += ["", self._table(), "gap: the outcome's effect beside the index's; level: "]
-        lines[-1] += "control's mean outcome over its mean index, less one"
+        lines += [f"note on {one.details['experiment']!r}: {one.message}" for one in self.notes]
+        lines += ["", self._table()]
+        lines.append(
+            "lift gap: how much larger the outcome's treatment-to-control ratio was than the "
+            "index's; diff gap: the same of the differences"
+        )
+        lines.append("level: control's mean outcome over its mean index, less one")
         lines += ["", *self._averages()]
-        lines += self._calls()
-        return lines
+        return lines + self._calls()
 
     def _left_out(self) -> list[str]:
         """The experiments and arms without an estimate, and why."""
-        lost = [(f"{one.experiment!r}", one.reason) for one in self.experiments if one.reason]
-        lost += [(f"{one.experiment!r}, arm {one.arm!r}", one.reason) for one in self.arms]
-        said = [f"  {who}: {REASONS[why]}" for who, why in lost if why]
-        experiments = sum(one.reason is not None for one in self.experiments)
-        arms = sum(one.reason is not None for one in self.arms)
-        head = f"without an estimate, and left out of what follows: {experiments} experiments, "
-        return [head + f"{arms} treatment arms", *said] if said else []
+        lost = [(f"{one.experiment!r}", one.reason) for one in self.experiments if one.diff is None]
+        counted = _counted(len(lost), "experiment")
+        arms = [one for one in self.arms if one.gap_diff_se is None]
+        lost += [(f"{one.experiment!r}, arm {one.arm!r}", one.reason) for one in arms]
+        if not lost:
+            return []
+        counted += f", {_counted(len(arms), 'treatment arm')}"
+        head = f"without an estimate, and left out of what follows: {counted}"
+        return [head, *(f"  {who}: {REASONS[why]}" for who, why in lost)]
 
     def _table(self) -> list[list[str]]:
         z = critical(self.alpha / 2.0, None)
@@ -217,7 +235,7 @@ class IndexCheck(Printed):
         for one in self.experiments:
             row = [one.experiment, str(one.n_control + one.n_treatment)]
             if one.log is None:
-                row += ["none", ""]
+                row += ["none" if one.diff is None else REASONS[one.reason], ""]
             else:
                 low, high = (math.expm1(one.log + side * z * one.log_se) for side in (-1, 1))
                 row += [f"{one.lift:+.1%}", f"{low:+.1%} to {high:+.1%}"]
@@ -231,66 +249,56 @@ class IndexCheck(Printed):
 
     def _averages(self) -> list[str]:
         """The average gap on each scale, and the arms beyond their own error."""
-        lines = []
-        for scale in ("lift", "diff"):
-            pooled = self.pooled(scale)
-            if pooled.mean is None:
-                lines.append(
-                    f"{scale}: {pooled.experiments} experiments with a gap are too few for an "
-                    "average, so each stands alone above"
-                )
-                continue
-            ends = (pooled.mean, pooled.lower, pooled.upper)
-            if scale == "lift":
-                mean, lower, upper = (f"{math.expm1(end):+.1%}" for end in ends)
-                spread = f"{pooled.spread:.1%}"
-            else:
-                mean, lower, upper = (f"{end:+.3g}" for end in ends)
-                spread = f"{pooled.spread:.3g}"
+        lines = [self.finding()]
+        if (lift := self.pooled("lift")).mean is not None:
+            lines[0] += f" ({_apart(lift.q_p_value)})"
+        if (diff := self.pooled("diff")).mean is not None:
             lines.append(
-                f"{scale}: average gap {mean} ({lower} to {upper}) over {pooled.experiments} "
-                f"experiments; they differ by {spread}; p of no spread {pooled.q_p_value:.3g}"
+                f"in the outcome's units the gap was {diff.mean:+.3g} on average "
+                f"({diff.lower:+.3g} to {diff.upper:+.3g}), and beyond chance it differs by about "
+                f"{diff.spread:.3g} ({_apart(diff.q_p_value)})"
             )
-        for scale in ("lift", "diff"):
-            if (beyond := self.pooled(scale).beyond) is not None:
-                lines.append(
-                    f"{beyond:.0%} of arms have a {scale} gap beyond its own error; about "
-                    f"{self.alpha:.0%} would by chance"
-                )
-                break
+        if outliers := self.outliers():
+            lines.append(f"{outliers}; by chance about {self.alpha:.0%} of arms would")
         return lines
 
     def _calls(self) -> list[Piece]:
         """The calls of the outcome against those of the index, and how often they agree."""
-        arms = [one for one in self.arms if one.reason is None]
+        arms = [one for one in self.arms if one.gap_diff_se is not None]
         if not arms:
             return []
-        count = {(row, column): 0 for row in CALLS for column in CALLS}
-        for one in arms:
-            count[one.outcome_call, one.index_call] += 1
+        count = Counter((one.outcome_call, one.index_call) for one in arms)
         table = [["outcome's call \\ index's", *CALLS]]
         table += [[row, *(str(count[row, column]) for column in CALLS)] for row in CALLS]
+        seen = Counter(one.outcome_call for one in arms)
+        said = Counter(one.index_call for one in arms)
         agree = sum(count[call, call] for call in CALLS) / len(arms)
-        chance = (
-            sum(
-                sum(count[call, other] for other in CALLS)
-                * sum(count[other, call] for other in CALLS)
-                for call in CALLS
-            )
-            / len(arms) ** 2
-        )
+        chance = sum(seen[call] * said[call] for call in CALLS) / len(arms) ** 2
         lines: list[Piece] = ["", table]
         lines.append(f"they agree on {agree:.0%} of arms; by chance they would on {chance:.0%}")
-        if self.better is not None:
-            lines.append(_launch(arms, self.better))
+        if (better := self.better) is not None:
+            both = count[better, better]
+            shown = f"precision {both / said[better]:.0%}" if said[better] else None
+            found = f"recall {both / seen[better]:.0%}" if seen[better] else None
+            shown = shown or "no precision, as the index never made it"
+            found = found or "no recall, as the outcome never made it"
+            lines.append(f"of the call to launch ({better!r}): {shown}, {found}")
+        moved = sum(one.outcome_call != "inconclusive" for one in arms)
+        lines.append(
+            f"the outcome itself is seen to move in {moved} of {_of(len(arms))}; "
+            "where nothing moves, a wrong weight does not show"
+        )
         return lines
 
 
-def _launch(arms: Sequence[ArmGap], better: str) -> str:
-    """The precision and recall of the index's call to launch."""
-    both = sum(one.index_call == one.outcome_call == better for one in arms)
-    shown = []
-    for name, calls in (("precision", "index_call"), ("recall", "outcome_call")):
-        said = sum(getattr(one, calls) == better for one in arms)
-        shown.append(f"{name} {f'{both / said:.0%}' if said else 'none to take it of'}")
-    return f"of the call to launch ({better!r}): {', '.join(shown)}"
+def _apart(p: float) -> str:
+    return f"with one gap for all, chance would set them this far apart with probability {p:.2g}"
+
+
+def _of(arms: int) -> str:
+    return f"{arms} arm{'' if arms == 1 else 's'}"
+
+
+def _counted(n: int, what: str) -> str:
+    """A number of things, as a sentence says it."""
+    return f"{ {0: 'no', 1: 'one'}.get(n, n) } {what}{'' if n <= 1 else 's'}"

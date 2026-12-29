@@ -65,7 +65,7 @@ class Index(Printed):
         """The index with the check of its gap on past experiments, which must be of this index."""
         if not check.is_of(self):
             route = "index.with_check(incr.surrogate.check(index, <the past experiments>, ...))"
-            reason, value = "the check is of another index", ", ".join(check.columns)
+            reason, value = "the check is of another index", check.outcome
             refuse("conflicting_option", field="check", value=value, route=route, reason=reason)
         return replace(self, check=check)
 
@@ -138,9 +138,8 @@ class Index(Printed):
             lines.append(f"fitted on {self.units} past users{left}")
         lines.append(as_text(self._weighted(), tuple(_Weight.__dataclass_fields__)))
         if self.check is not None:
-            beyond = self.check.pooled("lift").beyond
-            share = "" if beyond is None else f"; {beyond:.0%} of arms lie beyond their own error"
-            lines.append(f"checked: in {self.check.finding()}{share}")
+            said = filter(None, (self.check.finding(), self.check.outliers()))
+            lines.append(f"checked: {'; '.join(said)}")
         if self.tenths:
             lines.append("past users in tenths by each column: mean outcome beside mean index")
             lines.append(as_text(self.tenths, Tenth._fields))
