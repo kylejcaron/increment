@@ -509,8 +509,11 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
     past = USERS.with_columns(later=2 * pl.col("spend") + noise)
     index = incr.surrogate.fit(past, outcome="later", short_term=["spend"])
     wide = replace(index, covariance=tuple(map(tuple, 400 * np.array(index.covariance))))
-    long_term = analyzed(metrics=[incr.long_term(wide)])
-    scored = analyzed(wide.score(USERS), metrics=[incr.mean("later_index")])
+    users = USERS.with_columns(  # one segment in which nobody differs
+        spend=pl.when(pl.col("place") == "y").then(5.0).otherwise("spend")
+    )
+    long_term = analyzed(users, metrics=[incr.long_term(wide)])
+    scored = analyzed(wide.score(users), metrics=[incr.mean("later_index")])
     wider, own = (
         next(row.diff_se for row in result.rows if row.segment == "x")
         for result in (long_term, scored)
@@ -520,6 +523,14 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
     found, expected = HET.test(long_term), HET.test(scored)
 
     assert [row.q for row in found.rows] == SAME([row.q for row in expected.rows], rel=1e-9)
+    lost = [(row.lost_to_counts, row.lost_to_outcomes) for row in expected.rows]
+    assert [(row.lost_to_counts, row.lost_to_outcomes) for row in found.rows] == lost
+    reasons = [one.reason for one in expected.segments]
+    assert [one.reason for one in found.segments] == reasons
+    pair = HET.contrast(long_term, "x", "z", scale="diff")
+    for answer in (found, pair):
+        assert [note.code for note in answer.notes].count("weights_error_left_out") == 1
+    assert "weights_error_left_out" not in [note.code for note in expected.notes]
 
 
 def test_too_few_segments_is_a_row_and_no_refusal():

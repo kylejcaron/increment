@@ -480,3 +480,69 @@ def test_an_experiment_without_an_input_is_refused():
         incr.analyze(_experiment().drop("s2"), metrics=[incr.long_term(index)], **ARMS)
 
     assert (refused.value.code, refused.value.value) == ("unknown_column", "s2")
+
+
+def test_the_degrees_of_freedom_join_the_arms_and_the_history():
+    index, table = incr.surrogate.fit(_past(60), **FIT), _experiment(200)
+    z = table.select(index.columns).to_numpy()
+    arms = [z[(table["arm"] == arm).to_numpy()] for arm in ("c", "t")]
+    scores = [index.constant + one @ np.array(index.weights) for one in arms]
+    d, g = _d_and_g(index, table, None)
+    v = np.array(index.covariance)
+    history = 60 - 3 - 1
+
+    # Far below zero there is no lift, and the row's `df` is that of the difference.
+    for held, scale in ((index, "lift"), (replace(index, constant=-1e6), "diff")):
+        row = incr.analyze(table, metrics=[incr.long_term(held)], **ARMS).rows[0]
+
+        share = [s.mean() if scale == "lift" else 1.0 for s in scores]
+        parts = [
+            (s.var(ddof=1) / len(s) / by**2, len(s) - 1)
+            for s, by in zip(scores, share, strict=True)
+        ]
+        parts.append((g @ v @ g if scale == "lift" else d @ v[1:, 1:] @ d, history))
+        df = sum(var for var, _ in parts) ** 2 / sum(var**2 / free for var, free in parts)
+        assert (row.scale, row.df) == (scale, pytest.approx(df, rel=1e-9))
+
+
+def test_a_row_is_named_as_its_covariate_without_losing_it():
+    index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
+    table = _experiment()
+    named, plain = (
+        incr.analyze(table, metrics=[incr.long_term(index, name=name, covariate="x")], **ARMS).rows[
+            0
+        ]
+        for name in ("x", None)
+    )
+
+    assert (named.lift, named.diff, named.diff_se) == (plain.lift, plain.diff, plain.diff_se)
+
+
+@pytest.mark.parametrize("arms", [("c",), ("c", "t")], ids=["control", "both arms"])
+def test_an_arm_without_spread_is_judged_as_the_scored_columns_is(arms):
+    index = incr.surrogate.fit(_past(), **FIT)
+    flat = pl.col("arm").is_in(arms)
+    table = _experiment(400).with_columns(
+        s1=pl.when(flat).then(1.0 + (pl.col("arm") == "t")).otherwise("s1"),
+        s2=pl.when(flat).then(0.0).otherwise("s2"),
+        x=pl.when(flat).then(0.0).otherwise("x"),
+    )
+
+    row = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS).rows[0]
+    plain = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **ARMS).rows[0]
+
+    assert (row.reason, row.lift, row.diff is None) == (plain.reason, None, plain.diff is None)
+    assert plain.lift is None and plain.reason == "zero_variance"
+
+
+def test_inputs_that_cancel_leave_no_spread():
+    for seed in range(50):
+        a = np.random.default_rng(seed).normal(3.0, 2.0, 100)
+        held = moments.centred({"a": a, "b": 10.0 - a})
+
+        made = moments.weighted(held, "made", [(0, 0.7), (1, 0.7)], 1.0)
+
+        assert moments.covariance(made) == 0.0
+    for n in (0, 1):
+        held = moments.centred({"a": np.ones(n)})
+        assert moments.weighted(held, "made", [(0, 0.7)], 1.0).n == n

@@ -145,7 +145,9 @@ def weighted(
     keep: Sequence[int] = (),
 ) -> Moments:
     """The sums of `constant + sum(weight * column)`, under `name`, and after it the columns at
-    `keep`. `weights` pairs a column's place with its weight. Each sum is exact, then rounded once.
+    `keep`. `weights` pairs a column's place with its weight. The new column's centre and how far
+    it lies from the columns' own are rounded; each sum is then exact from those held, and rounded
+    once. Where `spread` leaves no variance, as where the columns cancel, the new column has none.
     """
     places, by = [j for j, _ in weights], [w for _, w in weights]
     level = [(constant,), *((w, moments.ref[j]) for j, w in weights)]
@@ -161,13 +163,20 @@ def weighted(
     cross = [
         _rounded([*((w, moments.c2[j][k]) for j, w in weights), (off, moments.c1[k])]) for k in keep
     ]
+    total = _rounded(own)
+    about = _rounded([(float(moments.n), off), *c1])
+    exact = [(j, Fraction(w)) for j, w in weights]
+    if moments.n > 1 and math.isfinite(total) and not spread(moments, exact):
+        size = math.sqrt(moments.n)  # as `covariance` takes the means out, so that 0 is left
+        total = (about / size) ** 2
+        cross = [(about / size) * (moments.c1[k] / size) for k in keep]
     kept = [(cross[at], *(moments.c2[k][other] for other in keep)) for at, k in enumerate(keep)]
     return Moments(
         (name, *(moments.names[k] for k in keep)),
         moments.n,
         (ref, *(moments.ref[k] for k in keep)),
-        (_rounded([(float(moments.n), off), *c1]), *(moments.c1[k] for k in keep)),
-        ((_rounded(own), *cross), *kept),
+        (about, *(moments.c1[k] for k in keep)),
+        ((total, *cross), *kept),
     )
 
 

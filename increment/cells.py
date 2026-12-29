@@ -117,6 +117,8 @@ NOTES = {
     "not_checked": "no past experiment has checked the surrogate index behind a row",
     "own_model_error_not_counted": "the error of the model that scored a column is not in the "
     "interval",
+    "weights_error_left_out": "the intervals that compare segments leave out the error of a "
+    "surrogate index's weights",
     "few_clusters": "with so few clusters intervals can be too narrow",
     "imprecise_denominator": "a ratio's denominator is imprecise",
     "skewed_denominator": "a ratio's denominator is skewed for this many units",

@@ -197,6 +197,8 @@ WORDS = (*KEYS, "segment", "method", "reason")
 # The notes of a result that say that a metric left units out.
 LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
+# Where a row keeps the error of its own users, apart from one that all its metric's rows share.
+ALONE = {"lift": "_users_log_lift_se", "diff": "_users_diff_se"}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
@@ -330,20 +332,35 @@ def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow
 def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
     """A segment's estimate and its variance; a lift's are those of the log ratio.
 
-    A row that keeps the error of its own users is compared by it: what segments share cancels.
+    A row that keeps the error of its own users is compared by it: what the segments share cancels
+    in their differences where they move the same inputs.
     """
     if scale == "diff":
-        point, se, own = row.diff, row.diff_se, "_users_diff_se"
+        point = row.diff
     elif _by_counts(row):
         return _from_counts(row)
     else:
         point = None if row.lift is None or row.lift <= -1.0 else math.log1p(row.lift)
-        se, own = row.log_lift_se, "_users_log_lift_se"
-    users = row.extra.get(own)
-    se = se if users is None else users
+    se = _error(row, scale)
     if point is None or se is None or not sys.float_info.min <= se * se < math.inf:
         return None
     return point, se * se
+
+
+def _error(row: ResultRow, scale: str) -> float | None:
+    """The error a segment is compared by: that of its own users, where the row keeps it."""
+    return row.extra[ALONE[scale]] if ALONE[scale] in row.extra else getattr(row, ERRORS[scale])
+
+
+def _left_out(metric: str | None, rows: Iterable[ResultRow], scale: str) -> list[Note]:
+    """What to know where rows were compared without the error that they share."""
+    if not any(ALONE[scale] in row.extra for row in rows):
+        return []
+    message = (
+        "the intervals here leave out the error of the index's weights, which the rows' own "
+        "intervals hold; with few past users they are too narrow"
+    )
+    return [Note("weights_error_left_out", message, metric)]
 
 
 def _by_counts(row: ResultRow) -> bool:
@@ -400,7 +417,7 @@ def _about(key: Iterable[str | None]) -> str:
 
 def _why_lost(row: ResultRow, scale: str) -> str:
     """Why a segment does not take part."""
-    if getattr(row, scale) is not None and getattr(row, ERRORS[scale]):
+    if getattr(row, scale) is not None and _error(row, scale):
         return "not_representable"  # it has an error, whose square no float holds
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
@@ -465,13 +482,14 @@ def test(
     groups = _groups(source, metric)
     alpha = check_alpha(source.alpha if alpha is None else alpha)
     priors = _checked_priors(prior_spread)
-    rows, segments, notes, summary = [], [], [], []
+    rows, segments, notes, summary, shared = [], [], [], [], []
     for key, members in groups.items():
         notes += _small(key, members)
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
             row, equal = _difference(group, scale, alpha)
             rows.append(row)
+            shared += _left_out(key[0], group.used, scale)
             prior = _prior(group, scale, priors)
             segments += _effects(group, scale, alpha, prior)
             if prior is None and row.q is not None:
@@ -481,6 +499,7 @@ def test(
                 details = {"scale": scale}
                 notes.append(Note("equal_segments", message, key[0], key[2], details=details))
         summary.append(f"{group.name}: {_in_words(rows[-2:])}")
+    notes += {note.metric: note for note in shared}.values()  # once for each metric
     if any(one.confidence not in (None, 1.0 - alpha) for one in segments):
         message = (
             "the intervals of effect hold at `confidence`, as analysed, and those of shrunk at "
@@ -729,6 +748,7 @@ def contrast(
     if lost:
         route = "alpha=<a larger level>, or the metric in larger units"
         refuse(lost, field="alpha", value=alpha, route=route, reason=ROW_REASONS[lost])
+    pair_rows = rows[label(segment)], rows[label(against)]
     return Contrast(
         **dict(zip(KEYS, key, strict=True)),
         segment=label(segment),
@@ -738,7 +758,7 @@ def contrast(
         effect_lower=lower,
         effect_upper=upper,
         confidence=1.0 - alpha,
-        notes=tuple(_small(key, (rows[label(segment)], rows[label(against)]))),
+        notes=(*_small(key, pair_rows), *_left_out(key[0], pair_rows, scale)),
     )
 
 
@@ -789,7 +809,7 @@ def rollout(
     _check_direction(names, source)
     costs = _costs({"lift": cost_lift, "diff": cost_diff}, names)
     priors = _checked_priors(prior_spread)
-    rows, segments, notes, summary = [], [], [], []
+    rows, segments, notes, summary, shared = [], [], [], [], []
     for key, members in groups.items():
         notes += _small(key, members)
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
@@ -799,9 +819,11 @@ def rollout(
         if row.reason == "no_scale":
             notes.append(_no_scale(key))
         rows.append(row)
+        shared += _left_out(key[0], group.used, scale)
         segments += ones
         size = _control_size(_Siblings.of(key, members, "diff"))
         summary.append(f"{group.name}{_at_cost(scale, cost, size)}: {_advice(row, chances)}")
+    notes += {note.metric: note for note in shared}.values()
     return Answer(tuple(rows), tuple(segments), tuple(summary), tuple(notes), source.backend)
 
 
