@@ -4,10 +4,12 @@ One number is checked against the delta method with numerical derivatives, sever
 against the dense matrices of the weighted regression.
 """
 
+import json
 import math
 import re
 from dataclasses import replace
 from itertools import product
+from pathlib import Path
 
 import numpy as np
 import polars as pl
@@ -130,6 +132,34 @@ def test_a_covariate_that_varies_in_one_arm_only_still_adjusts():
     point, se, df = by_derivatives(CONTRASTS["diff"], columns, "a")
     half = stats.t.isf(0.025, df) * se
     assert [row.diff, row.diff_lower] == close([point, point - half])
+
+
+REFERENCE = json.loads((Path(__file__).parent / "references" / "covariate.json").read_text())
+
+
+@pytest.mark.parametrize("case", REFERENCE["cases"], ids=[c["name"] for c in REFERENCE["cases"]])
+def test_one_number_matches_r_t_test_of_the_outcome_less_the_slope_times_it(case):
+    """Frozen by validation/references/covariate.R: R's cov and var, then t.test."""
+    inputs, expected = case["inputs"], case["expected"]
+    arms = [("c", inputs["control_y"], inputs["control_x"])]
+    arms += [("a", inputs["treatment_y"], inputs["treatment_x"])]
+    data = pl.DataFrame(
+        {
+            "arm": [name for name, y, _ in arms for _ in y],
+            "y": [one for _, y, _ in arms for one in y],
+            "x": [one for _, _, x in arms for one in x],
+        },
+        schema_overrides={"y": pl.Float64, "x": pl.Float64},
+    )
+    given = {"data": data, "alpha": inputs["alpha"]}
+    (row,) = analyze(incr.mean("y", covariate="x"), **given).rows
+    shown = [row.diff, row.diff_lower, row.diff_upper]
+    names = ["difference", "lower", "upper"]
+    assert shown == pytest.approx([expected[name] for name in names], rel=1e-9, abs=0.0)
+    # `df` is the difference's only where the difference is tested, as under a margin on it.
+    metric = incr.mean("y", covariate="x", better="higher", margin_diff=1.0)
+    (row,) = analyze(metric, **given).rows
+    assert row.df == pytest.approx(expected["df"], rel=1e-9, abs=0.0)
 
 
 # Several numbers, and categories
