@@ -469,7 +469,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `trend=` | yes | yes | yes | yes | no | yes | no |
 | `Randomized(cluster=)` | yes | yes | yes | yes | no | no | no |
 | `Sequential(method="exact")` | no | no | yes | yes | no | no | no |
-| `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | no |
+| `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
 | `Encouragement(...)` | yes | no | yes | no | no | no | no |
 | `Observational(...)` | yes | no | yes | yes | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |

@@ -214,7 +214,7 @@ def contrast(
     means = [[exact_mean(arm, j) for j in range(own)] for arm in arms]
     slopes, x = [Fraction(0)] * own, None
     if covariate is not None:
-        x = names.index(covariate)
+        x = names.index(covariate, 1)  # the first column is the outcome, whatever named
         varying = [arm for arm in arms if arm.n > 1]
         found = [slope(varying, x, y) for y in range(own)]
         if found[0] is None:

@@ -14,6 +14,7 @@ from scipy import stats
 import increment as incr
 from increment import moments
 from increment.cells import REASONS
+from increment.sequential.boundary import Boundary
 from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
 from tests.warehouse_support import connect
 
@@ -439,18 +440,23 @@ def test_a_category_as_covariate_is_sent_to_a_column_of_numbers():
     assert "covariate=<a column of numbers>" in refused.value.route
 
 
-def test_a_table_by_day_counts_the_users_whose_window_is_over():
+@pytest.mark.parametrize("looks", [False, True], ids=["once", "at a look"])
+def test_a_table_by_day_counts_the_users_whose_window_is_over(looks):
+    given = ARMS | (LOOKS if looks else {"unit": "user", "exposed": "exposed"})
     index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
     daily, complete = _by_day()
     metrics = [incr.long_term(index, days=7)]
 
-    days = incr.analyze(daily, metrics=metrics, unit="user", exposed="exposed", date="day", **ARMS)
-    one = incr.analyze(complete, metrics=[incr.long_term(index)], **ARMS)
+    days = incr.analyze(daily, metrics=metrics, date="day", **given)
+    one = incr.analyze(complete, metrics=[incr.long_term(index)], **given)
 
     row, whole = days.rows[0], one.rows[0]
     assert (row.n_control, row.n_treatment) == (whole.n_control, whole.n_treatment)
-    assert (row.diff, row.diff_se, row.lift, row.log_lift_se) == pytest.approx(
-        (whole.diff, whole.diff_se, whole.lift, whole.log_lift_se), rel=1e-9
+    shown = ("diff", "diff_se", "lift", "log_lift_se")
+    if looks:  # a look shows its set, not standard errors
+        shown = ("effect", "effect_lower", "effect_upper")
+    assert [getattr(row, name) for name in shown] == pytest.approx(
+        [getattr(whole, name) for name in shown], rel=1e-9
     )
     (note,) = (note for note in days.notes if note.code == "window_not_over")
     assert sum(note.details["left_out"].values()) == 400 - complete.height
@@ -526,13 +532,15 @@ def test_the_degrees_of_freedom_join_the_arms_and_the_history():
         assert (row.scale, row.df) == (scale, pytest.approx(df, rel=1e-9))
 
 
-def test_a_row_is_named_as_its_covariate_without_losing_it():
+@pytest.mark.parametrize("looks", [False, True], ids=["once", "at a look"])
+def test_a_row_is_named_as_its_covariate_without_losing_it(looks):
     index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
-    table = _experiment()
+    table = _arrivals(6000)
+    given = ARMS | (LOOKS if looks else {})
     named, plain = (
-        incr.analyze(table, metrics=[incr.long_term(index, name=name, covariate="x")], **ARMS).rows[
-            0
-        ]
+        incr.analyze(
+            table, metrics=[incr.long_term(index, name=name, covariate="x")], **given
+        ).rows[0]
         for name in ("x", None)
     )
 
@@ -629,10 +637,15 @@ def test_a_table_by_day_needs_the_window(fit, code, field):
     index = incr.surrogate.fit(_past(), **fit)
     days = None if code == "missing_option" else 7
 
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.Spec(metrics=[incr.long_term(index, days=days)], date="day")
+    for given in ({}, ARMS | LOOKS):
+        with pytest.raises(incr.IncrementError) as refused:
+            incr.Spec(metrics=[incr.long_term(index, days=days)], date="day", **given)
 
-    assert (refused.value.code, refused.value.field) == (code, field)
+        assert (refused.value.code, refused.value.field) == (code, field)
+    if code == "unsupported":  # the route: one row per user, without date=
+        assert "without date=" in refused.value.route
+        metrics = [incr.long_term(index)]
+        assert incr.analyze(_arrivals(400), metrics=metrics, **ARMS, **LOOKS).rows[0].effect
 
 
 def test_a_gap_in_the_covariate_of_the_row_has_a_route_that_works():
@@ -806,11 +819,10 @@ CLUSTERS = {"design": incr.Randomized(cluster="store")}
     ("given", "by_day"),
     [
         (CLUSTERS, False),
-        (LOOKS, False),
         ({"design": incr.Encouragement(uptake="took")}, False),
-        (LOOKS, True),
+        ({"design": incr.Encouragement(uptake="took")}, True),
     ],
-    ids=["clusters", "looks", "encouragement", "looks by day"],
+    ids=["clusters", "encouragement", "encouragement by day"],
 )
 def test_the_route_of_a_refusal_gives_the_row(given, by_day):
     index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
@@ -887,6 +899,177 @@ def test_the_print_of_the_metric_names_the_outcome_and_no_weight():
 
     assert "'y'" in shown
     assert not any(str(weight) in shown for weight in (index.constant, *index.weights))
+
+
+def _note(result, code):
+    (note,) = (note for note in result.notes if note.code == code)
+    return note
+
+
+PLAN = {**ARMS, **LOOKS}
+
+
+def _arrivals(n: int) -> pl.DataFrame:
+    """Users in the order they arrived, control and treatment in turn."""
+    return _experiment(n).with_columns(user=pl.int_range(n), exposed=pl.int_range(n))
+
+
+@pytest.mark.parametrize(
+    "made",
+    [lambda table: table, pytest.param(_duckdb, marks=pytest.mark.integration)],
+    ids=["table", "warehouse"],
+)
+@pytest.mark.parametrize("given", [{}, {"role": "primary", "better": "higher"}])
+def test_a_scored_index_at_a_look_is_its_column_at_a_look(given, made):
+    table = _arrivals(400)
+    scored = incr.long_term(incr.surrogate.scored("s1", outcome="y"), **given)
+
+    row = incr.analyze(made(table), metrics=[scored], **PLAN).rows[0]
+    column = incr.analyze(table, metrics=[incr.mean("s1", **given)], **PLAN).rows[0]
+
+    assert (row.effect, row.effect_lower, row.effect_upper) == pytest.approx(
+        (column.effect, column.effect_lower, column.effect_upper), rel=1e-12
+    )
+    assert row.finding == (column.finding if given else "reported")
+
+
+def _set_by_hand(index, table, *, expected, level):
+    """The lifts a look cannot rule out: the roots of (T - (1 + x) C)^2 = K (users(x) + weights(x)).
+
+    Every unit of `table` is compared: its arms are equal, so that none is left out of the larger.
+    """
+    treated = (table["arm"] == "t").to_numpy()
+    z = table.select(index.columns).to_numpy()
+    y = index.constant + z @ np.array(index.weights)
+    c, t = y[~treated].mean(), y[treated].mean()
+    vc, vt = y[~treated].var() / (~treated).sum(), y[treated].var() / treated.sum()
+    d = np.r_[0.0, z[treated].mean(0) - z[~treated].mean(0)]
+    a = np.r_[1.0, z[~treated].mean(0) - np.array(index.means)]
+    v = np.array(index.covariance)
+    k = float(Boundary.tuned(level, expected, len(table)).square(level))
+    roots = np.roots(
+        [
+            c * c - k * (vc + a @ v @ a),
+            -2.0 * ((t - c) * c + k * (vc - d @ v @ a)),
+            (t - c) ** 2 - k * (vt + vc + d @ v @ d),
+        ]
+    )
+    return tuple(sorted(roots.real))
+
+
+def test_a_look_adds_the_weights_error_to_its_set():
+    index, table = incr.surrogate.fit(_past(), **FIT), _arrivals(400)
+
+    row = incr.analyze(table, metrics=[incr.long_term(index)], **PLAN).rows[0]
+    plain = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **PLAN).rows[0]
+
+    # The set written out a second time, first without the weights' part.
+    exact = replace(index, covariance=tuple((0.0,) * len(one) for one in index.covariance))
+    ends = _set_by_hand(exact, table, expected=400, level=0.05)
+    assert (plain.effect_lower, plain.effect_upper) == pytest.approx(ends, rel=1e-6)
+    ends = _set_by_hand(index, table, expected=400, level=0.05)
+    assert (row.effect_lower, row.effect_upper) == pytest.approx(ends, rel=1e-6)
+    assert row.effect_upper - row.effect_lower > plain.effect_upper - plain.effect_lower
+
+
+def _skewed(n: int, *, past: bool = False) -> pl.DataFrame:
+    """A symmetric input and a heavily skewed one with a large weight; arms of 1 to 3."""
+    rng = np.random.default_rng(6 if past else 7)
+    s1, s2 = rng.normal(0.0, 1.0, n), rng.lognormal(0.0, 1.0, n)
+    inputs = {"s1": s1, "s2": s2}
+    if past:
+        return pl.DataFrame({"y": s1 + 5.0 * s2 + rng.normal(0.0, 1.0, n), **inputs})
+    users = np.arange(n)
+    arm = np.where(users % 4 == 0, "c", "t")
+    return pl.DataFrame({"user": users, "exposed": users, "arm": arm, **inputs})
+
+
+def test_unequal_arms_are_levelled_by_the_skewness_of_the_index_and_not_of_its_first_input():
+    table = _skewed(1200)
+    index = incr.surrogate.fit(_skewed(5000, past=True), outcome="y", short_term=["s1", "s2"])
+    plan = {**PLAN, "design": incr.Randomized(allocation={"c": 1, "t": 3})}
+
+    result = incr.analyze(table, metrics=[incr.long_term(index)], **plan)
+    held = _note(result, "skewed_for_looks")
+    scored = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **plan)
+    column = _note(scored, "skewed_for_looks")
+
+    assert held.details["units_compared"] == column.details["units_compared"]
+    assert held.details["skewness"] == pytest.approx(column.details["skewness"], rel=1e-9)
+
+
+def test_an_index_that_died_in_one_arm_is_told_at_the_first_look():
+    index = incr.surrogate.fit(_past(), **FIT)
+    index = replace(index, constant=-index.weights[0])  # 0 at s1 = 1 and no s2, not at s1 = 0
+    dead = pl.col("arm") == "t"
+    table = _arrivals(400).with_columns(
+        s1=pl.when(dead).then(1.0).otherwise(1.0 + pl.col("s1") ** 3),  # skewed
+        s2=pl.when(dead).then(0.0).otherwise("s2"),
+        x=pl.lit(0.0),
+    )
+
+    result = incr.analyze(table, metrics=[incr.long_term(index)], **PLAN)
+    scored = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **PLAN)
+
+    _note(result, "no_spread")
+    row, plain = result.rows[0], scored.rows[0]
+    assert (row.reason, plain.reason) == (None, None)
+    assert row.effect == pytest.approx(plain.effect, rel=1e-9) == pytest.approx(-1.0)
+
+
+def test_a_look_says_what_its_row_rests_on():
+    index = incr.surrogate.fit(_past(), **FIT)
+    table = _arrivals(400).with_columns(s1=pl.col("s1") * 100.0)
+    places = {"place": ["north", "south"]}
+    looks = incr.Sequential(method="asymptotic", expected_units=400, segments=places)
+
+    result = incr.analyze(
+        table, metrics=[incr.long_term(index)], by="place", **PLAN | {"sequential": looks}
+    )
+
+    assert [note.code for note in result.notes].count("not_checked") == 1
+    for row in result.rows:
+        once = incr.analyze(table, metrics=[incr.long_term(index)], by="place", **ARMS)
+        near = once.row(segment=row.segment)
+        assert row.furthest_input == near.furthest_input == "s1"
+        assert row.furthest_input_shift == pytest.approx(near.furthest_input_shift, rel=1e-9)
+
+
+def test_a_look_with_no_unit_whose_inputs_are_all_known_says_so_on_every_row():
+    index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
+    daily = _by_day()[0].filter(pl.col("day") <= 5)  # no window of 7 days is over
+    metrics = [incr.long_term(index, days=7), incr.mean("s1", days=7)]
+
+    result = incr.analyze(daily, metrics=metrics, date="day", **PLAN)
+
+    assert [(row.finding, row.reason) for row in result.rows] == [
+        ("unavailable", "too_few_units")
+    ] * 2
+
+
+def test_a_look_at_an_index_below_zero_reads_the_difference():
+    index = incr.surrogate.fit(_past().with_columns(y=pl.col("y") - 100.0), **FIT)
+    table = _arrivals(400)
+
+    row = incr.analyze(table, metrics=[incr.long_term(index)], **PLAN).rows[0]
+    plain = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **PLAN).rows[0]
+
+    assert (row.scale, plain.scale) == ("diff", "diff")
+    assert row.effect == pytest.approx(plain.effect, rel=1e-9)
+    assert row.effect_lower < plain.effect_lower < plain.effect_upper < row.effect_upper
+
+
+def test_a_look_is_continued_with_the_index_it_was_planned_with():
+    index, table = incr.surrogate.fit(_past(), **FIT), _arrivals(400)
+    first = incr.analyze(table.head(200), metrics=[incr.long_term(index)], **PLAN)
+    whole = incr.analyze(table, metrics=[incr.long_term(index)], **PLAN)
+    other = incr.long_term(incr.surrogate.fit(_past(seed=3), **FIT))
+    changed = replace(first, spec=replace(first.spec, metrics=(other,)))
+
+    assert incr.analyze(table, previous=first).rows == whole.rows
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(table, previous=changed)
+    assert (refused.value.code, refused.value.field) == ("changed_look", "previous")
 
 
 def test_the_gap_and_the_level_are_their_formulas():

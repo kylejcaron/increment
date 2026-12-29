@@ -63,7 +63,7 @@ def check(spec: Spec) -> None:
 
 def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
     own = written(metric)
-    if metric.kind not in ("mean", "ratio", "conversion"):
+    if metric.kind not in ("mean", "ratio", "conversion", "long_term"):
         reason = "it is read once, at the end"
         _refuse("metrics", metric.name, f"without {own}", reason)
     if exact and metric.kind != "conversion":
@@ -233,6 +233,9 @@ def look(
     metrics = {metric.name: metric for metric in reading.metrics}
     encouraged = spec.design.kind == "encouragement"
     cells, notes = [], []
+    for metric in reading.metrics:
+        if metric.index is not None:
+            notes += metric.index.notes(metric.name)
     for name, held in sums.items():
         estimand = ("uptake" if name is None else "itt") if encouraged else None
         test = Test(spec.alpha) if name is None else tests[name]
@@ -263,8 +266,8 @@ def look(
 def _final(
     reading: Reading, arms: Sequence[str], segments: Sequence[str | None]
 ) -> tuple[list[str], np.ndarray, dict[str, dict[str, np.ndarray]], np.ndarray]:
-    """The units with a value of every outcome, which on a table of days are those whose windows are
-    all over: their ids, a number for the arm and segment of each, each metric's columns, and when
+    """The units with a value of every outcome, a ratio's denominator and an index's every input,
+    which on a table of days are those whose windows are all over: their ids, a number for the arm and segment of each, each metric's columns, and when
     they entered.
     """
     columns = {metric.name: reading.values(metric, None) for metric in reading.metrics}
@@ -272,7 +275,7 @@ def _final(
     if segments != (None,):  # units of a segment the plan does not name are read, and in no row
         group += len(arms) * among(reading.units.segment, segments)
     needed = {
-        (metric.name, name) for metric in reading.metrics for name in (metric.outcome, UPTAKE)
+        (metric.name, name) for metric in reading.metrics for name in (*metric.measured, UPTAKE)
     }
     gone = np.zeros(len(group), dtype=bool)
     for metric, name in needed:
@@ -339,13 +342,39 @@ def _cell(
     else:
         boundary = Boundary.tuned(test.level, plan.expected_units, pair[0].n + pair[1].n)
         covariate = next(iter(metric.covariates), None)
-        found = contrast(metric.kind, pair, covariate, boundary, spec.alpha, test.level)
+        if metric.index is None:
+            found = contrast(metric.kind, pair, covariate, boundary, spec.alpha, test.level)
+        else:
+            found = _predicted(metric, pair, covariate, boundary, spec.alpha, test.level)
         if isinstance(found, str):
             cell.reason = found
         else:
             cell.estimate = found
     cell.row = _row(cell, test)
     return cell
+
+
+def _predicted(
+    metric: Metric,
+    pair: tuple[Moments, Moments],
+    covariate: str | None,
+    boundary: Boundary,
+    alpha: float,
+    level: float,
+) -> JointArms | str:
+    """A long-term metric's comparison: that of its index as a mean, whose variance the error of the
+    index's weights adds to.
+    """
+    index = metric.index
+    found = contrast("mean", index.weighted_pair(pair, metric), covariate, boundary, alpha, level)
+    if isinstance(found, str) or found.variance is None:
+        return found
+    at = None if covariate is None else pair[0].names.index(covariate)
+    added = index.weights_variance(pair, at)
+    if added is None:  # a scored column has no weights of its own
+        return found
+    parts = zip(found.variance, added, strict=True)
+    return replace(found, variance=tuple(own + Fraction(more) for own, more in parts))
 
 
 def _select(spec: Spec, cells: Sequence[_PlannedCell], rate: float | None) -> None:
@@ -394,6 +423,9 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     if len(found.pieces) > 1:
         (_, below), (above, _) = found.pieces
         extra["lift_pieces"] = f"up to {below!r}, and from {above!r}"
+    if cell.metric is not None and cell.metric.index is not None:
+        name, shift = cell.metric.index.furthest(control)
+        extra |= {"furthest_input": name, "furthest_input_shift": shift}
     counted = cell.metric is None or cell.metric.kind == "conversion"
     return Row(
         key=cell.key,
@@ -495,7 +527,8 @@ def _lend_spread(
     that are mostly 0, the few that matter have not come yet. It waits until they are symmetric.
     """
     estimate, metric, flat = cell.estimate, cell.metric, cell.estimate.flat
-    own, others = (columns[metric.outcome][: len(one)][one] for one in (pair[flat], pair[1 - flat]))
+    values = _values(metric, columns)
+    own, others = (values[: len(one)][one] for one in (pair[flat], pair[1 - flat]))
     died = not own.any() and (others.min() >= 0 or others.max() <= 0)
     if not died and metric.kind != "conversion":
         alone = _skewness(metric, columns, estimate, pair, arms=[1 - flat])
@@ -561,6 +594,11 @@ def _held_note(
     return note_on(cell.key, "skewed_for_looks", message, **details)
 
 
+def _values(metric: Metric, columns: Mapping[str, np.ndarray]) -> np.ndarray:
+    """What a look tests of each unit: the outcome, or a long-term metric's index."""
+    return columns[metric.outcome] if metric.index is None else metric.index.values(columns)
+
+
 def _skewness(
     metric: Metric,
     columns: Mapping[str, np.ndarray],
@@ -572,16 +610,17 @@ def _skewness(
     denominator, less what the covariate explains of it. Each arm of the pair, a mask of its units,
     is taken around its own mean, so that an effect does not count as skewness; `arms` picks one.
     """
-    parts = []
+    outcome, parts = _values(metric, columns), []
     for arm in arms:
         mine, value = pair[arm], (estimate.control, estimate.treatment)[arm]
         by, *below = estimate.slopes
-        weights = {metric.outcome: 1.0}
+        weights = {}
         if metric.denominator is not None:
             weights[metric.denominator] = -float(value)
             by -= value * below[0]
         weights |= dict.fromkeys(metric.covariates, -float(by))
-        away = sum(weight * columns[name][: len(mine)][mine] for name, weight in weights.items())
+        rest = (weight * columns[name][: len(mine)][mine] for name, weight in weights.items())
+        away = sum(rest, outcome[: len(mine)][mine])
         parts.append(away - away.mean())
     away = np.concatenate(parts)
     away = away / np.abs(away).max()  # a cube of large values passes the floats

@@ -47,7 +47,8 @@ def fault_of(spec: Spec) -> tuple[str, str, str, str] | None:
 
 
 def _check_call(metric: Metric, spec: Spec) -> None:
-    if (fault := fault_of(spec)) is None:
+    fault = fault_of(spec)
+    if fault is None or fault[0] == "sequential":  # looks add the weights' error themselves
         return
     field, value, route, reason = fault
     if field != "trend":
