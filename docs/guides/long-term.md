@@ -142,7 +142,6 @@ of the call to launch ('higher'): precision 100%, recall 100%
 
 - **The gap**: how much larger the outcome's lift was than the index's; `diff gap` the same for differences. Several treatment arms get a row each.
 - **The level**: control's mean outcome over its mean index, less one.
-
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds.
 
 To judge a check, set three things beside the effect you want to claim:
@@ -154,7 +153,6 @@ To judge a check, set three things beside the effect you want to claim:
 Here the gap reaches 1.1% at most, small beside the 4.7% predicted, and the experiments do not differ. One arm in four beyond its error proves little. Gaps of both signs can average to nothing, so never read the average alone. Averages and spread start at three experiments.
 
 To a manager: "If the change works through what we measured in two weeks, we predict this much more 180-day revenue. Past experiments that waited came within that much of it." Do not say that the index was validated.
-
 
 ## Save it and add to the check
 
@@ -270,9 +268,9 @@ In a simulation where the true effect is known, the 95% interval of the lift hel
 | A line through spend alone, where revenue is no line | 200,000 | 100,000 | 0.015 ±0.006 |
 | Users 30% above the past users' level | 200,000 | 16,000 | 0.725 ±0.022 |
 
-With Normal inputs the interval was about three quarters as wide as waiting's. Skew asks for more past users. A failed condition's error stays as users are added while the interval shrinks, so a larger experiment holds the truth less often. With no effect, a valid index's interval excluded zero in 0.064 of runs, 0.048 ±0.002 in a larger run.
+With Normal inputs the interval was about three quarters as wide as waiting's. Skew asks for more past users. A failed condition's error stays as users are added while the interval shrinks, so a larger experiment holds the truth less often. With no effect, the interval left out zero in about 0.05 of runs in six cases, as it should; the furthest, 0.064, came to 0.048 ±0.002 in a larger run.
 
-In six worlds with a wrong index, with 16,000 users in each past experiment, twelve experiments showed the fault, in the average gap or the spread, in 79% of checks or more; three in 37% to 74%. These faults mattered beside an effect of 0.275 on a control mean of 8. Smaller faults, noisier outcomes or smaller experiments are seen less often.
+In six worlds with a wrong index, with 16,000 users in each past experiment, twelve experiments showed the fault, in the average gap or the spread, in 79% of checks or more; three in 37% to 74%. For scale, one of the faults added 0.10 on average to an outcome with a mean of 8. Smaller faults, noisier outcomes or smaller experiments are seen less often.
 
 A valid index can fail a check, its fitted weights being off. It checked clean from 5,000 past users with experiments of 20,000, and from 50,000 with experiments of 200,000.
 
