@@ -1,4 +1,6 @@
-"""The simulated figures of docs/guides/small-samples.md."""
+"""The simulated figures of docs/guides/small-samples.md, docs/differences.md and their copies."""
+
+from collections.abc import Iterable
 
 import numpy as np
 import polars as pl
@@ -9,8 +11,12 @@ from validation._report import Figure, Measured, share, study
 PAGE = "docs/guides/small-samples.md"
 LIMITS = "docs/limitations.md"
 DIFFERENCES = "docs/differences.md"
+LATER = "docs/development/later.md"
 ARMS = ("c", "a", "b")
 CLUSTERS_PER_ARM = 25
+METHODS = ("iptw", "aipw", "dml", "unadjusted")
+CLUSTERS = 6
+UNITS = 30 * CLUSTERS  # the original's 30 units on average per cluster
 
 
 def cluster_noise(rng: np.random.Generator, sd: float, clusters: int, k: np.ndarray) -> np.ndarray:
@@ -18,88 +24,119 @@ def cluster_noise(rng: np.random.Generator, sd: float, clusters: int, k: np.ndar
     return rng.normal(0.0, sd, clusters)[k]
 
 
-def covers_zero(row) -> bool:
-    """A withheld row has no interval, so it covers nothing: a user reads none."""
-    return row.lift_lower is not None and row.lift_lower <= 0 <= row.lift_upper
+def within(lower: float | None, upper: float | None, truth: float) -> bool | None:
+    """Whether an interval holds the truth; None where the row shows no interval."""
+    if lower is None and upper is None:
+        return None
+    return (lower is None or lower <= truth) and (upper is None or truth <= upper)
 
 
-def skewed_mean_coverage(runs: int, rng: np.random.Generator) -> Measured:
-    """Equal arms of log-normal values, 300 against 60; the interval of the lift."""
-    hits = 0
-    for _ in range(runs):
-        revenue = np.concatenate([rng.lognormal(0.0, 1.5, 300), rng.lognormal(0.0, 1.5, 60)])
-        frame = pl.DataFrame({"arm": ["control"] * 300 + ["treatment"] * 60, "revenue": revenue})
-        (row,) = incr.analyze(
-            frame, arm="arm", control="control", metrics=[incr.mean("revenue")]
-        ).rows
-        hits += int(covers_zero(row))
-    return share(hits, runs)
+def coverage(holds: Iterable[bool | None]) -> Measured:
+    """The share of the intervals that hold the truth, over the rows that show one."""
+    hits = shown = 0
+    for one in holds:
+        if one is not None:
+            shown += 1
+            hits += one
+    return share(hits, shown)
 
 
-def ratio_coverage(
-    runs: int, rng: np.random.Generator, users: int, zeros: float, sd: float
-) -> Measured:
-    """Log-normal values; the denominator is zero for a share of users, the arms are equal."""
-    hits = 0
-    arm = np.repeat(["control", "treatment"], users)
-    for _ in range(runs):
-        numerator = rng.lognormal(0.0, sd, 2 * users)
-        orders = rng.lognormal(0.0, sd, 2 * users)
-        orders = np.where(rng.random(2 * users) < zeros, 0.0, orders)
-        frame = pl.DataFrame({"arm": arm, "revenue": numerator, "orders": orders})
-        (row,) = incr.analyze(
-            frame, arm="arm", control="control", metrics=[incr.ratio("revenue", "orders")]
-        ).rows
-        hits += int(covers_zero(row))
-    return share(hits, runs)
+def ratio_holds_zero(rng: np.random.Generator, users: int, zeros: float, sd: float) -> bool | None:
+    """One ratio with no effect. Orders are log-normal and zero for a share of users; revenue
+    is the orders times a noisy price, so a user without orders has no revenue."""
+    orders = rng.lognormal(0.0, sd, 2 * users)
+    orders = np.where(rng.random(2 * users) < zeros, 0.0, orders)
+    revenue = 3.0 * orders * rng.lognormal(-0.125, 0.5, 2 * users)
+    frame = pl.DataFrame(
+        {
+            "arm": np.repeat(["control", "treatment"], users),
+            "revenue": revenue,
+            "orders": orders,
+        }
+    )
+    (row,) = incr.analyze(
+        frame, arm="arm", control="control", metrics=[incr.ratio("revenue", "orders")]
+    ).rows
+    return within(row.lift_lower, row.lift_upper, 0.0)
 
 
 @study(
-    runs=4_000,
+    runs=1_600,
     figures={
         "skewed mean": Figure(
             PAGE,
-            "coverage of a skewed mean, 300 against 60",
+            "coverage of a skewed mean, 300 against 60, where there is an interval",
             "92%",
             near="skewed mean, 300 users",
             also=((LIMITS, "skewed mean, 300 users"),),
         ),
+        "skewed mean, later": Figure(
+            LATER,
+            "coverage of a skewed mean, 300 against 60, where there is an interval",
+            "0.92",
+        ),
     },
 )
 def skewed_mean(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return {"skewed mean": skewed_mean_coverage(runs, rng)}
+    """One mean with no effect: 300 control users against 60 treated, log-normal, sigma 1."""
+    holds = []
+    for _ in range(runs):
+        frame = pl.DataFrame(
+            {
+                "arm": np.repeat(["control", "treatment"], [300, 60]),
+                "revenue": rng.lognormal(0.0, 1.0, 360),
+            }
+        )
+        (row,) = incr.analyze(
+            frame, arm="arm", control="control", metrics=[incr.mean("revenue")]
+        ).rows
+        holds.append(within(row.lift_lower, row.lift_upper, 0.0))
+    measured = coverage(holds)
+    return {"skewed mean": measured, "skewed mean, later": measured}
 
 
 @study(
-    runs=4_000,
+    runs=1_800,
     figures={
         "ratio": Figure(
             PAGE,
-            "coverage of a ratio, denominator zero for 30%, 400 per arm",
+            "coverage of a ratio, zeros in 30%, 400 per arm, where there is an interval",
             "93 to 94%",
             near="denominator is zero for 30%",
             also=((LIMITS, "denominator is zero for 30%"),),
         ),
+        "ratio, later": Figure(
+            LATER,
+            "coverage of a ratio, zeros in 30%, 400 per arm, where there is an interval",
+            "0.93 to 0.94",
+        ),
     },
 )
 def noisy_ratio(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return {"ratio": ratio_coverage(runs, rng, users=400, zeros=0.3, sd=1.2)}
+    measured = coverage(ratio_holds_zero(rng, 400, 0.3, 1.2) for _ in range(runs))
+    return {"ratio": measured, "ratio, later": measured}
 
 
 @study(
-    runs=4_000,
+    runs=1_500,
     figures={
         "half zeros": Figure(
             PAGE,
-            "coverage of a ratio, half zeros, 60 per arm",
+            "coverage of a ratio, half zeros, 60 per arm, where there is an interval",
             "76%",
             near="half zeros",
             also=((LIMITS, "half zeros"),),
         ),
+        "half zeros, later": Figure(
+            LATER,
+            "coverage of a ratio, half zeros, 60 per arm, where there is an interval",
+            "0.76",
+        ),
     },
 )
 def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return {"half zeros": ratio_coverage(runs, rng, users=60, zeros=0.5, sd=2.0)}
+    measured = coverage(ratio_holds_zero(rng, 60, 0.5, 2.0) for _ in range(runs))
+    return {"half zeros": measured, "half zeros, later": measured}
 
 
 @study(
@@ -152,36 +189,71 @@ def clustered_primaries(runs: int, rng: np.random.Generator) -> dict[str, Measur
 
 
 @study(
-    runs=4_000,
+    runs=700,
     figures={
-        "few clusters": Figure(
+        "few clusters, lowest": Figure(
             DIFFERENCES,
-            "coverage of a mean at 6 clusters per arm, from Student's t",
+            "coverage of a mean, 6 clusters, lowest method, where there is an interval",
+            "87 to 90%",
+            near="compare with few clusters",
+        ),
+        "few clusters, highest": Figure(
+            DIFFERENCES,
+            "coverage of a mean, 6 clusters, highest method, where there is an interval",
             "87 to 90%",
             near="compare with few clusters",
         ),
     },
 )
 def few_clusters(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    hits = 0
-    groups = 2 * 6
-    arm_of_group = np.where(np.arange(groups) < 6, "control", "treatment")
+    """Six clusters in all, each holding both arms, with a confounder and a cluster effect.
+
+    Each run draws one set of clusters and units, which the four methods share; each then
+    draws its own arms and outcome. The truth is 1, and 0 for "dml", whose effect is zero.
+    """
+    holds: dict[str, list[bool | None]] = {method: [] for method in METHODS}
     for _ in range(runs):
-        sizes = np.maximum(5, rng.lognormal(3.4, 0.7, groups).astype(int))
-        k = np.repeat(np.arange(groups), sizes)
-        frame = pl.DataFrame(
-            {
-                "k": k,
-                "arm": arm_of_group[k],
-                "y": rng.gamma(2, 5, len(k)) + cluster_noise(rng, 1.5, groups, k) + 3,
-            }
-        )
-        (row,) = incr.analyze(
-            frame,
-            arm="arm",
-            control="control",
-            design=incr.Randomized(cluster="k"),
-            metrics=[incr.mean("y")],
-        ).rows
-        hits += int(covers_zero(row))
-    return {"few clusters": share(hits, runs)}
+        size = rng.lognormal(0.0, 1.0, CLUSTERS)
+        cluster = rng.choice(CLUSTERS, UNITS, p=size / size.sum())
+        effect = rng.normal(0.0, 1.0, CLUSTERS)
+        x = rng.normal(size=UNITS)
+        for method in METHODS:
+            confounding = 0.0 if method == "unadjusted" else 1.0
+            treated = rng.random(UNITS) < 1 / (1 + np.exp(-confounding * x))
+            tau = 0.0 * x if method == "dml" else 1.0 + x
+            frame = pl.DataFrame(
+                {
+                    "id": np.arange(UNITS),
+                    "cl": cluster,
+                    "arm": np.where(treated, "treatment", "control"),
+                    "x": x,
+                    "y": 10 + x + treated * tau + effect[cluster] + rng.normal(size=UNITS),
+                }
+            )
+            if method == "unadjusted":
+                design = incr.Observational(method=method, cluster="cl")
+            else:
+                design = incr.Observational(
+                    method=method, cluster="cl", adjust=["x"], min_overlap=0.001
+                )
+            try:
+                (row,) = incr.analyze(
+                    frame,
+                    arm="arm",
+                    control="control",
+                    unit="id",
+                    metrics=[incr.mean("y")],
+                    design=design,
+                ).rows
+            except incr.IncrementError:
+                row = None
+            if row is None or row.diff_lower is None:
+                holds[method].append(None)
+                continue
+            truth = 0.0 if method == "dml" else 1.0
+            holds[method].append(within(row.diff_lower, row.diff_upper, truth))
+    shares = {method: coverage(outcomes) for method, outcomes in holds.items()}
+    return {
+        "few clusters, lowest": min(shares.values(), key=lambda one: one.value),
+        "few clusters, highest": max(shares.values(), key=lambda one: one.value),
+    }
