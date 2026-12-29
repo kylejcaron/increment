@@ -28,7 +28,10 @@ def _found() -> dict[str, list[Study]]:
 
 def _on_page(figure: Figure, root: Path) -> bool:
     """Whether every page that prints the figure still shows its text as a whole number."""
-    whole = re.compile(rf"(?<![\d.,]){re.escape(figure.shown)}(?!\d|\.\d)")
+    shown = figure.shown
+    start = r"\b" if shown[0].isalpha() else r"(?<![\d.,])"
+    end = r"\b" if shown[-1].isalpha() else r"(?!\d|\.\d)"  # "half" is not in "behalf"
+    whole = re.compile(f"{start}{re.escape(shown)}{end}")
     places = [(figure.page, figure.near)]
     places += [(one, None) if isinstance(one, str) else one for one in figure.also]
     for page, near in places:

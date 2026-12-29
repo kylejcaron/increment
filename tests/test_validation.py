@@ -110,6 +110,19 @@ def test_a_figure_is_looked_for_on_its_own_line(tmp_path):
     assert main(["--list"], {"guide": [covered]}, tmp_path) == 1
 
 
+def test_a_figure_in_words_is_not_found_inside_another_word(tmp_path):
+    figure = Figure("guide.md", "right", "half", value=0.5, rounding=0.1)
+
+    @study(runs=400, figures={"right": figure})
+    def right(runs, rng):
+        return {"right": Measured(0.5, 0.03)}
+
+    (tmp_path / "guide.md").write_text("it is right half of the time")
+    assert main(["--list"], {"guide": [right]}, tmp_path) == 0
+    (tmp_path / "guide.md").write_text("on behalf of those who stop halfway")
+    assert main(["--list"], {"guide": [right]}, tmp_path) == 1
+
+
 def test_every_figure_of_the_studies_is_on_its_page():
     assert main(["--list"]) == 0
 
