@@ -47,7 +47,7 @@ def _check_call(metric: Metric, spec: Spec) -> None:
         return
     scored = scored_route(metric, by_day=spec.date is not None)
     if spec.sequential is not None and spec.sequential.method == "exact":
-        scored += " with method='asymptotic'"
+        scored += " and sequential=incr.Sequential(method='asymptotic', ...)"
     route = f"{scored}; it leaves out the weights' error and the check's note; or {route}"
     refuse("unsupported", field=field, value=value, route=route, reason=reason)
 

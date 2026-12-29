@@ -466,7 +466,10 @@ def scored_route(metric: Metric, *, by_day: bool, beside: str = "") -> str:
     `by_day`: the call's table is by user and day. `beside` is what the mean takes after its column.
     """
     column = f"{cast(Indexed, metric.index).outcome}_index"
-    route = "data=index.score(<a table with one row per user whose window is over>) and "
+    table = (
+        "<a table with one row per user and no gaps, each column over the user's full window alone>"
+    )
+    route = f"data=index.score({table}) and "
     route += f"incr.mean({column!r}{beside}) in place of {written(metric)}"
     return route + (" without date=" if by_day else "")
 
