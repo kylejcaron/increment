@@ -278,7 +278,8 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     """
     given = frame.columns
     column = "experiment" if "experiment" in given and "segment" not in given else "segment"
-    frame = frame.rename({column: "segment"})
+    if column in given:
+        frame = frame.rename({column: "segment"})
     held = [
         name
         for name in (*WORDS, *ENDS, *ERRORS.values(), *LEVELS, *COUNTS)
