@@ -45,6 +45,22 @@ def _names(field: str, given: object) -> tuple[str, ...]:
     return tuple(dict.fromkeys(given))
 
 
+def _listed(given: object) -> list[Metric]:
+    """The metrics a call or spec gives: one metric, or a list of them."""
+    if isinstance(given, Metric):
+        return [given]
+    if isinstance(given, Sequence) and not isinstance(given, str):
+        return [one for one in given if isinstance(one, Metric)]
+    return []
+
+
+def _asked(listed: list[Metric], metric: str | None) -> Metric | None:
+    """The one metric asked about: the one `metric` names, or the only one listed."""
+    if metric is None:
+        return listed[0] if len(listed) == 1 else None
+    return {one.name: one for one in listed}.get(metric)
+
+
 def declared(
     spec: Spec | None,
     metric: str | None,
@@ -57,13 +73,15 @@ def declared(
     when the units are to be ranked.
     """
     listed = given.get("metrics")
-    own = []
-    if isinstance(listed, Sequence) and not isinstance(listed, str):
-        own = [one for one in listed if isinstance(one, Metric) and one.index is not None]
-    if own and (metric is None or metric in {one.name for one in own}):
+    if listed is None and spec is not None:
+        listed = spec.metrics
+    asked = _asked(_listed(listed), metric)
+    if asked is not None and asked.index is not None:
         # a long-term metric is refused with its scored route before a design it cannot take
-        date = given["date"] if "date" in given else (spec.date if spec else None)
-        _metric(Spec().adding(metrics=own, date=date), metric)
+        date = given.get("date")
+        if date is None and spec is not None:
+            date = spec.date
+        _metric(Spec().adding(metrics=[asked], date=date), asked.name)
     spec = (spec or Spec()).adding(**given)
     found = _metric(spec, metric)
     _check_spec(spec, found, recipe, ranks=ranks)

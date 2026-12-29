@@ -886,14 +886,18 @@ def test_the_index_own_covariate_may_be_adjusted_for_by_a_design():
     [{}, {"design": incr.Randomized(cluster="store")}],
     ids=["randomized", "clusters"],
 )
-def test_a_rule_for_the_long_term_row_is_fitted_on_the_scored_column(given):
+@pytest.mark.parametrize("shape", ["list", "bare"])
+def test_a_rule_for_the_long_term_row_is_fitted_on_the_scored_column(given, shape):
     index = incr.surrogate.fit(_past(), **FIT)
     row = pl.int_range(pl.len())
     table = _experiment(400).with_columns(store=(row // 4) * 2 + row % 2)  # arms alternate by row
     call = ARMS | given
+    long = incr.long_term(index)
 
     with pytest.raises(incr.IncrementError) as refused:
-        incr.targeting.fit(table, metrics=[incr.long_term(index)], vary_by=["place"], **call)
+        incr.targeting.fit(
+            table, metrics=[long] if shape == "list" else long, vary_by=["place"], **call
+        )
 
     assert "incr.mean('y_index')" in refused.value.route
     metrics = [incr.mean("y_index")]
@@ -949,6 +953,44 @@ def test_a_call_without_a_metric_is_refused_on_its_date_as_before():
         incr.targeting.fit(table, vary_by=["place"], **call)
 
     assert refused.value.field == "date"
+
+
+@pytest.mark.parametrize(
+    "entry, extra",
+    [(incr.targeting.validate, {}), (incr.targeting.rule, {"fraction": 0.5})],
+    ids=["validate", "rule"],
+)
+@pytest.mark.parametrize(
+    "design",
+    [incr.Randomized(cluster="store"), incr.Observational(adjust=["x"])],
+    ids=["clusters", "observational"],
+)
+@pytest.mark.parametrize("shape", ["list", "bare"])
+def test_a_long_term_metric_the_spec_holds_gets_the_scored_route_when_the_call_gives_the_design(
+    entry, extra, design, shape
+):
+    index = incr.surrogate.fit(_past(), **FIT)
+    row = pl.int_range(pl.len())
+    table = _experiment(400).with_columns(store=(row // 4) * 2 + row % 2, user=row)
+    long = incr.long_term(index)
+    spec = incr.Spec(metrics=[long] if shape == "list" else long, unit="user")
+
+    with pytest.raises(incr.IncrementError) as refused:
+        entry(table, spec, design=design, vary_by=["place"], **ARMS, **extra)
+
+    assert "incr.mean('y_index')" in refused.value.route
+
+
+def test_a_mean_beside_a_long_term_metric_is_asked_which_one_is_meant():
+    index = incr.surrogate.fit(_past(), **FIT)
+    table = _experiment(400)
+    metrics = [incr.mean("s1"), incr.long_term(index)]
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.targeting.fit(table, metrics=metrics, vary_by=["place"], **ARMS)
+
+    assert (refused.value.code, refused.value.field) == ("missing_option", "metric")
+    assert incr.targeting.fit(table, metrics=metrics, metric="s1", vary_by=["place"], **ARMS).rows
 
 
 def test_a_short_term_input_is_no_covariate():
