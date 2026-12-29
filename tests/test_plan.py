@@ -1,10 +1,12 @@
 """What a user notices of the plan: levels, selection, findings, the verdict and the arm-size check."""
 
 import itertools
+import json
 import math
 import sys
 from dataclasses import replace
 from fractions import Fraction
+from pathlib import Path
 from types import ModuleType
 
 import pytest
@@ -161,6 +163,16 @@ def test_the_step_up_by_hand(p_values, rate, chosen, cut):
     assert won == [i < chosen for i in range(len(p_values))]
     assert found == (None if cut is None else close(cut))
     assert select(p_values[::-1], rate) == (won[::-1], found)
+
+
+REFERENCES = json.loads((Path(__file__).parent / "references" / "selection.json").read_text())
+
+
+@pytest.mark.parametrize("case", REFERENCES["cases"], ids=lambda case: case["name"])
+def test_the_selection_is_the_one_of_r_p_adjust_bh(case):
+    """Benjamini and Hochberg's selection, as R's p.adjust(method = "BH") gives it."""
+    won, _ = select(case["inputs"]["p_values"], case["inputs"]["q"])
+    assert won == case["expected"]["selected"]
 
 
 FOUR = [mean(name, role="secondary", better="higher") for name in "abcd"]

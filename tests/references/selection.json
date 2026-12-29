@@ -1,0 +1,234 @@
+{
+  "tool": "R 4.4.2, p.adjust BH",
+  "generator": "validation/references/selection.R",
+  "cases": [
+    {
+      "name": "fifteen p-values, q = 0.01",
+      "inputs": {
+        "p_values": [0.0001, 0.0004, 0.0019, 0.0095, 0.0201, 0.0201, 0.0298, 0.0344, 0.0459, 0.2, 0.2, 0.4262, 0.6528, 0.759, 1],
+        "q": 0.01
+      },
+      "expected": {
+        "selected": [
+          true,
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "name": "fifteen p-values, q = 0.05",
+      "inputs": {
+        "p_values": [0.0001, 0.0004, 0.0019, 0.0095, 0.0201, 0.0201, 0.0298, 0.0344, 0.0459, 0.2, 0.2, 0.4262, 0.6528, 0.759, 1],
+        "q": 0.05
+      },
+      "expected": {
+        "selected": [
+          true,
+          true,
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "name": "fifteen p-values, q = 0.1",
+      "inputs": {
+        "p_values": [0.0001, 0.0004, 0.0019, 0.0095, 0.0201, 0.0201, 0.0298, 0.0344, 0.0459, 0.2, 0.2, 0.4262, 0.6528, 0.759, 1],
+        "q": 0.1
+      },
+      "expected": {
+        "selected": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "name": "two p-values, q = 0.01",
+      "inputs": {
+        "p_values": [0.02, 0.04],
+        "q": 0.01
+      },
+      "expected": {
+        "selected": [
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "name": "two p-values, q = 0.05",
+      "inputs": {
+        "p_values": [0.02, 0.04],
+        "q": 0.05
+      },
+      "expected": {
+        "selected": [
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "name": "two p-values, q = 0.1",
+      "inputs": {
+        "p_values": [0.02, 0.04],
+        "q": 0.1
+      },
+      "expected": {
+        "selected": [
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "name": "ties p-values, q = 0.01",
+      "inputs": {
+        "p_values": [0.004, 0.03, 0.03, 0.03, 0.6, 0.6],
+        "q": 0.01
+      },
+      "expected": {
+        "selected": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "name": "ties p-values, q = 0.05",
+      "inputs": {
+        "p_values": [0.004, 0.03, 0.03, 0.03, 0.6, 0.6],
+        "q": 0.05
+      },
+      "expected": {
+        "selected": [
+          true,
+          true,
+          true,
+          true,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "name": "ties p-values, q = 0.1",
+      "inputs": {
+        "p_values": [0.004, 0.03, 0.03, 0.03, 0.6, 0.6],
+        "q": 0.1
+      },
+      "expected": {
+        "selected": [
+          true,
+          true,
+          true,
+          true,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "name": "nine p-values, q = 0.01",
+      "inputs": {
+        "p_values": [0.0035, 0.012, 0.047, 0.048, 0.2, 0.31, 0.5, 0.5, 0.9],
+        "q": 0.01
+      },
+      "expected": {
+        "selected": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "name": "nine p-values, q = 0.05",
+      "inputs": {
+        "p_values": [0.0035, 0.012, 0.047, 0.048, 0.2, 0.31, 0.5, 0.5, 0.9],
+        "q": 0.05
+      },
+      "expected": {
+        "selected": [
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "name": "nine p-values, q = 0.1",
+      "inputs": {
+        "p_values": [0.0035, 0.012, 0.047, 0.048, 0.2, 0.31, 0.5, 0.5, 0.9],
+        "q": 0.1
+      },
+      "expected": {
+        "selected": [
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    }
+  ]
+}
