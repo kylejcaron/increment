@@ -128,7 +128,7 @@ The [long-term row](guides/long-term.md) holds only if four things do. A check o
 - 47 to 66 times in 100 on the lift (46 to 65 on the difference) where a change also moved the outcome outside the index's columns, by 0.10 or by 0 on average, with a spread of 0.10 between experiments in both;
 - 63 to 83 on the lift (64 to 83 on the difference) where the weights are not what moving a column does, because a user's own habits move both;
 - 2 on the lift, under 1 on the difference, where the outcome is no straight line in the columns (a line through spend alone, revenue with a step at the first purchase);
-- 73 on the lift, 95 on the difference, where an amount added to everyone lifts the experiment's users 30% above the past ones.
+- 73 on the lift, 95 on the difference, where an amount added to everyone lifts the experiment's users 30% above the past ones. An outcome multiplied by a factor, as by new prices, puts the difference off and not the lift.
 
 These are no constants: the error a failed condition makes does not shrink with more users, but the interval does, so a larger experiment holds the truth less often. With skewed spend and 500 to 5,000 past users it held 86 to 92 times even with all four in place.
 

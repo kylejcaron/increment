@@ -120,6 +120,119 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 - The error of a model that scored a column, for a scored index.
 - The result of a check: the check never moves or widens a row.
 
+## 6. Simulation
+
+A simulation draws worlds where the true effect is known, and counts how often each 95% interval holds it. `±` is one standard error of the simulation. Seed 0, run at commit `eb1007e08`; the larger run of the false alarms is seed 1000 with 20,000 runs. The script is [simulate_long_term.py at a30927fff](https://github.com/kylejcaron/increment/blob/a30927fffee4f82f41deba1673d2fa527739cad8/scripts/simulate_long_term.py).
+
+### Coverage of the long-term effect
+
+Users per experiment: Normal inputs 16,000 (24,000 over three arms), skewed and zero-heavy spend 200,000, yes/no and revenue outcomes 100,000. In the settings below the four conditions hold. Width is the row's half-width over that of waiting (lift). Numbers in brackets are past users.
+
+| Setting | Lift covered | Difference covered | Width over waiting's |
+|---|---|---|---|
+| Normal inputs [500] | 0.955 ±0.010 | 0.963 ±0.010 | 0.78 |
+| Normal inputs [5,000] | 0.956 ±0.005 | 0.956 ±0.005 | 0.75 |
+| Normal inputs [200,000] | 0.954 ±0.005 | 0.954 ±0.005 | 0.75 |
+| Skewed spend, 30% buy [500] | 0.882 ±0.016 | 0.863 ±0.017 | 0.98 |
+| Skewed spend, 30% buy [5,000] | 0.915 ±0.014 | 0.915 ±0.014 | 0.96 |
+| Skewed spend, 30% buy [200,000] | 0.930 ±0.013 | 0.930 ±0.013 | 0.85 |
+| Zero-heavy spend, 10% buy [500] | 0.905 ±0.015 | 0.875 ±0.017 | 0.88 |
+| Zero-heavy spend, 10% buy [5,000] | 0.920 ±0.014 | 0.882 ±0.016 | 0.88 |
+| Zero-heavy spend, 10% buy [200,000] | 0.940 ±0.012 | 0.943 ±0.012 | 0.87 |
+| Normal, adjusted for the covariate [5,000] | 0.953 ±0.005 | 0.952 ±0.005 | 0.65 |
+| Three arms, the first treatment arm [5,000] | 0.950 ±0.005 | 0.951 ±0.005 | 0.75 |
+| Three arms, the second treatment arm [5,000] | 0.955 ±0.005 | 0.953 ±0.005 | 0.76 |
+| Past users also in the experiment, 31% of it [5,000] | 0.953 ±0.005 | 0.955 ±0.005 | 0.75 |
+
+With 5,000 past users or more and Normal inputs, the row holds 95 of 100, adjusted or not, with three arms, and with past users also in the experiment. With skewed or zero-heavy spend and 500 to 5,000 past users it covered 0.86 to 0.92: skew asks for more past users.
+
+In the next table the straight line is only an approximation, or wrong. All use 200,000 past users. "Index over truth" is the index's effect divided by the true one.
+
+| Setting | Lift covered | Difference covered | Width over waiting's | Index over truth |
+|---|---|---|---|---|
+| Yes/no outcome, more buyers, index on spend and bought | 0.970 ±0.009 | 0.973 ±0.008 | 0.54 | 0.991 ±0.007 |
+| Yes/no outcome, larger baskets, index on spend and bought | 0.835 ±0.019 | 0.833 ±0.019 | 0.53 | 0.541 ±0.024 |
+| Revenue, more buyers, index on spend | 0.015 ±0.006 | 0.005 ±0.004 | 0.43 | 0.501 ±0.006 |
+| Revenue, more buyers, index on spend and bought | 0.975 ±0.008 | 0.973 ±0.008 | 0.54 | 1.013 ±0.007 |
+| Revenue, larger baskets, index on spend | 0.800 ±0.020 | 0.800 ±0.020 | 0.45 | 1.498 ±0.022 |
+| Revenue, larger baskets, index on spend and bought | 0.930 ±0.013 | 0.930 ±0.013 | 0.54 | 0.781 ±0.027 |
+
+A line through spend alone misses revenue that has a step and a curve. A 0/1 column mends the change that makes more people buy, and not the one that makes baskets larger.
+
+### False alarms with no effect
+
+How often the 95% interval excludes zero when treatment does nothing. A right interval does so 5 times in 100.
+
+| Index | Users | Lift interval excludes 0 | Difference interval excludes 0 |
+|---|---|---|---|
+| Valid, 20,000 past users | 16,000 | 0.064 ±0.005 | 0.064 ±0.005 |
+| Valid, 20,000 past users | 160,000 | 0.051 ±0.005 | 0.051 ±0.005 |
+| Confounded, 20,000 past users | 16,000 | 0.050 ±0.005 | 0.050 ±0.005 |
+| Confounded, 20,000 past users | 160,000 | 0.051 ±0.005 | 0.051 ±0.005 |
+| Bent (a line through zero-heavy revenue), 200,000 past users | 16,000 | 0.049 ±0.005 | 0.048 ±0.005 |
+| Bent (a line through zero-heavy revenue), 200,000 past users | 160,000 | 0.051 ±0.005 | 0.050 ±0.005 |
+
+The false alarms stay near 0.05 even for a confounded or a bent index: an index moves only where treatment moves its columns. The row for the valid index with 16,000 users gave 0.064; the same row with another seed and 20,000 runs gave 0.048 ±0.002.
+
+### What a check shows
+
+With 200,000 past users and past experiments of 16,000 users each. `New` is the coverage of the row in a new experiment of the same world. The other columns are how often the check showed something, or the shares it printed. "No spread rejected" is how often the test that all experiments have the same gap said otherwise. A valid world has it, and "Average gap excludes 0", at 0.05.
+
+The worlds: the index is **valid**; its weights are **confounded** and past effects go one way, or both ways; a change also moves the outcome **directly** (by 0.10 on average, or by 0 on average with a spread); the weights are confounded and **70%** of experiments leave the confounded column alone; an amount added to everyone puts them at a **level** 30% above the history's (control's mean is 10.4, not 8, in those rows).
+
+| World | Past | New: lift | New: difference | Average gap excludes 0 | No spread rejected | Arms beyond error | Calls agree | By chance |
+|---|---|---|---|---|---|---|---|---|
+| Valid | 3 |  |  | 0.035 ±0.009 | 0.075 ±0.013 | 0.062 ±0.007 | 0.927 ±0.008 | 0.863 ±0.010 |
+| Valid | 12 | 0.956 ±0.005 | 0.956 ±0.005 | 0.045 ±0.005 | 0.051 ±0.005 | 0.050 ±0.001 | 0.917 ±0.002 | 0.822 ±0.003 |
+| Confounded, one way | 3 |  |  | 0.253 ±0.022 | 0.180 ±0.019 | 0.425 ±0.014 | 0.813 ±0.011 | 0.743 ±0.012 |
+| Confounded, one way | 12 | 0.703 ±0.010 | 0.695 ±0.010 | 0.985 ±0.003 | 0.373 ±0.011 | 0.424 ±0.003 | 0.843 ±0.002 | 0.739 ±0.003 |
+| Confounded, both ways | 3 |  |  | 0.062 ±0.012 | 0.675 ±0.023 | 0.472 ±0.014 | 0.831 ±0.010 | 0.510 ±0.009 |
+| Confounded, both ways | 12 | 0.634 ±0.011 | 0.636 ±0.011 | 0.048 ±0.005 | 0.997 ±0.001 | 0.480 ±0.003 | 0.816 ±0.002 | 0.373 ±0.001 |
+| Direct, mean 0.10 | 3 |  |  | 0.145 ±0.018 | 0.600 ±0.025 | 0.552 ±0.014 | 0.923 ±0.007 | 0.892 ±0.009 |
+| Direct, mean 0.10 | 12 | 0.473 ±0.011 | 0.464 ±0.011 | 0.797 ±0.009 | 0.984 ±0.003 | 0.556 ±0.003 | 0.924 ±0.002 | 0.875 ±0.002 |
+| Direct, mean 0 | 3 |  |  | 0.058 ±0.012 | 0.565 ±0.025 | 0.389 ±0.014 | 0.831 ±0.011 | 0.783 ±0.011 |
+| Direct, mean 0 | 12 | 0.656 ±0.011 | 0.650 ±0.011 | 0.054 ±0.005 | 0.975 ±0.004 | 0.390 ±0.003 | 0.835 ±0.002 | 0.768 ±0.003 |
+| Confounded, 70% still | 3 |  |  | 0.030 ±0.009 | 0.340 ±0.024 | 0.223 ±0.012 | 0.887 ±0.009 | 0.638 ±0.009 |
+| Confounded, 70% still | 12 | 0.833 ±0.019 | 0.828 ±0.019 | 0.195 ±0.020 | 0.760 ±0.021 | 0.217 ±0.006 | 0.880 ±0.005 | 0.552 ±0.004 |
+| Level 30% above | 3 |  |  | 0.330 ±0.024 | 0.085 ±0.014 | 0.363 ±0.014 | 0.915 ±0.008 | 0.848 ±0.010 |
+| Level 30% above | 12 | 0.725 ±0.022 | 0.950 ±0.011 | 0.993 ±0.004 | 0.170 ±0.019 | 0.380 ±0.007 | 0.923 ±0.004 | 0.826 ±0.006 |
+| Valid | 30 |  |  | 0.050 ±0.011 | 0.040 ±0.010 | 0.050 ±0.002 | 0.923 ±0.002 | 0.822 ±0.004 |
+| Valid | 100 |  |  | 0.052 ±0.011 | 0.055 ±0.011 | 0.050 ±0.001 | 0.922 ±0.001 | 0.820 ±0.002 |
+| Confounded, one way | 30 |  |  | 1.000 ±0.000 | 0.642 ±0.024 | 0.424 ±0.005 | 0.838 ±0.004 | 0.735 ±0.004 |
+| Confounded, one way | 100 |  |  | 1.000 ±0.000 | 0.985 ±0.006 | 0.419 ±0.002 | 0.841 ±0.002 | 0.725 ±0.002 |
+| Confounded, both ways | 30 |  |  | 0.052 ±0.011 | 1.000 ±0.000 | 0.475 ±0.005 | 0.816 ±0.004 | 0.351 ±0.002 |
+| Confounded, both ways | 100 |  |  | 0.050 ±0.011 | 1.000 ±0.000 | 0.478 ±0.002 | 0.813 ±0.002 | 0.338 ±0.001 |
+| Direct, mean 0.10 | 30 |  |  | 0.993 ±0.004 | 1.000 ±0.000 | 0.559 ±0.005 | 0.926 ±0.002 | 0.879 ±0.003 |
+| Direct, mean 0.10 | 100 |  |  | 1.000 ±0.000 | 1.000 ±0.000 | 0.555 ±0.002 | 0.924 ±0.001 | 0.874 ±0.002 |
+| Direct, mean 0 | 30 |  |  | 0.043 ±0.010 | 1.000 ±0.000 | 0.393 ±0.004 | 0.837 ±0.003 | 0.767 ±0.004 |
+| Direct, mean 0 | 100 |  |  | 0.045 ±0.010 | 1.000 ±0.000 | 0.395 ±0.002 | 0.837 ±0.002 | 0.766 ±0.002 |
+| Confounded, 70% still | 30 |  |  | 0.637 ±0.024 | 0.965 ±0.009 | 0.220 ±0.004 | 0.879 ±0.003 | 0.539 ±0.002 |
+| Confounded, 70% still | 100 |  |  | 0.998 ±0.003 | 1.000 ±0.000 | 0.218 ±0.002 | 0.880 ±0.002 | 0.533 ±0.001 |
+| Level 30% above | 30 |  |  | 1.000 ±0.000 | 0.280 ±0.022 | 0.388 ±0.004 | 0.924 ±0.002 | 0.825 ±0.004 |
+| Level 30% above | 100 |  |  | 1.000 ±0.000 | 0.620 ±0.024 | 0.387 ±0.002 | 0.922 ±0.001 | 0.821 ±0.002 |
+
+- **Three experiments show little.** In the failing worlds either the average gap or the spread was seen in 37% to 74% of checks. A quiet check of three experiments is weak evidence.
+- **Twelve show most failures.** Either signal was seen in 79% of checks or more.
+- **Direct effects that average 0** do not move the average; the spread shows them.
+- **Read the share of arms beyond their own error.** It is near 0.05 for a valid index with many past users for the size of the experiments, and far above it in the failing worlds. With 500 past users and experiments of 200,000 it was 0.22 for a valid one. With few arms, one beyond its error proves little.
+- **Agreement misleads.** In the world with direct effects of 0.10, calls agree in 92% of arms and the row covers 0.47.
+- **An amount added to everyone moves the lift and not the difference**: the lift is held 0.73 of the time, the difference 0.95.
+
+### A valid index with a small history
+
+Twelve past experiments, all with a valid index.
+
+| Past users | Each experiment | New: lift | New: difference | Average gap excludes 0 | No spread rejected | Arms beyond error | Calls agree | By chance |
+|---|---|---|---|---|---|---|---|---|
+| 500 | 20,000 | 0.968 ±0.009 | 0.968 ±0.009 | 0.172 ±0.019 | 0.068 ±0.013 | 0.072 ±0.004 | 0.940 ±0.003 | 0.866 ±0.005 |
+| 500 | 200,000 | 0.960 ±0.010 | 0.958 ±0.010 | 0.593 ±0.025 | 0.158 ±0.018 | 0.215 ±0.011 | 0.998 ±0.001 | 0.983 ±0.003 |
+| 5,000 | 20,000 | 0.975 ±0.008 | 0.973 ±0.008 | 0.052 ±0.011 | 0.060 ±0.012 | 0.053 ±0.003 | 0.938 ±0.003 | 0.868 ±0.005 |
+| 5,000 | 200,000 | 0.978 ±0.007 | 0.970 ±0.009 | 0.172 ±0.019 | 0.043 ±0.010 | 0.070 ±0.004 | 0.997 ±0.001 | 0.984 ±0.002 |
+| 50,000 | 20,000 | 0.975 ±0.008 | 0.975 ±0.008 | 0.033 ±0.009 | 0.058 ±0.012 | 0.055 ±0.003 | 0.937 ±0.003 | 0.869 ±0.005 |
+| 50,000 | 200,000 | 0.978 ±0.007 | 0.978 ±0.007 | 0.070 ±0.013 | 0.030 ±0.009 | 0.048 ±0.003 | 0.997 ±0.001 | 0.984 ±0.002 |
+
+A valid index can fail a check because its fitted weights are off: the check reads that as a gap. It checks clean from 50,000 past users with experiments of 200,000, and from 5,000 with experiments of 20,000. With 500, the larger the experiments, the more often the average gap excludes 0.
+
 ## References
 
 - Athey, S., Chetty, R., Imbens, G. and Kang, H. Estimating Treatment Effects using Multiple Surrogates: The Role of the Surrogate Score and the Surrogate Index. arXiv 1603.09326.
