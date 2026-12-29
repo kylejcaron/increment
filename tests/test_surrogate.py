@@ -497,11 +497,11 @@ def test_the_furthest_input_is_named():
     rows = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS, by="place").rows
     z = _past().select(index.columns).to_numpy()
     control = table.filter(arm="c").group_by("place").agg(pl.col(index.columns).mean())
-    own = {
-        place: max(np.abs(np.array(means) - z.mean(0)) / z.std(0, ddof=1))
-        for place, *means in control.iter_rows()
-    }
-    assert {one.segment: one.furthest_input_shift for one in rows} == pytest.approx(own, rel=1e-9)
+    for place, *means in control.iter_rows():
+        shifts = np.abs(np.array(means) - z.mean(0)) / z.std(0, ddof=1)
+        [row] = [one for one in rows if one.segment == place]
+        assert row.furthest_input == index.columns[int(shifts.argmax())]
+        assert row.furthest_input_shift == pytest.approx(shifts.max(), rel=1e-9)
 
 
 def test_an_experiment_without_an_input_is_refused():

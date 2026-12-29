@@ -107,7 +107,8 @@ _TABLE = {
     "among the past users it was fitted on; empty for a column you scored",
     (
         "furthest_input_shift",
-    ): "how far that mean is from the past one, in the past users' standard deviations",
+    ): "how far control's mean of furthest_input is from the past users' mean of it, in their "
+    "standard deviations",
     ("run",): "the run of the store that the row is from",
     ("saved",): "when that run was saved",
     # Words that stand in the cells of a table.

@@ -143,7 +143,8 @@ class Index(Printed):
         else:
             left = f"; {self.left_out} left out for an empty value" if self.left_out else ""
             lines.append(f"fitted on {self.units} past users{left}")
-        lines.append(as_text(self._weighted(), tuple(_Weight.__dataclass_fields__)))
+        shown = tuple(_Weight.__dataclass_fields__)
+        lines.append(as_text(self._weighted(), shown if self.means else shown[:3]))
         if self.check is not None:
             said = filter(None, (self.check.finding(), self.check.outliers()))
             lines.append("; ".join(said))
