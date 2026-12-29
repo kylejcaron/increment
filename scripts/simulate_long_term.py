@@ -479,6 +479,10 @@ USUAL_SAID = (
     "The usual effect with Normal inputs moves s1 by 0.10 and s2 by 0.05, together "
     f"{NORMAL_DIFF:.3f} in outcome units on a control mean of 8"
 )
+DRAWN = (
+    "Each experiment draws its effect on s1 with mean 0.10 and spread 0.05, where 0.10 is worth "
+    "0.20 in outcome units on a control mean of 8, and moves s2 by 0.05"
+)
 
 
 def tables(found: dict) -> None:
@@ -488,7 +492,7 @@ def tables(found: dict) -> None:
             rate(seen["lift"]),
             rate(seen["diff"]),
             f"{np.mean(seen['width']):.2f}" if seen["width"] else "—",
-            f"{np.mean(seen['ratio']):.2f}" if "ratio" in seen else "—",
+            rate(seen["ratio"]) if "ratio" in seen else "—",
         ]
         for (name, row), seen in found.items()
         if name == "coverage"
@@ -497,7 +501,8 @@ def tables(found: dict) -> None:
     note = (
         "95% intervals. Users per experiment: Normal inputs 16,000 (24,000 over three arms), "
         "skewed and zero-heavy spend 200,000, yes/no and revenue outcomes 100,000. "
-        f"{USUAL_SAID}; the three arms move s1 by 0.10 and 0.25."
+        f"{USUAL_SAID}; of the three arms the two treatment arms move s1 by 0.10 and 0.25. "
+        "Waiting is adjusted for the covariate where the row is."
     )
     head.append("Difference over the true one")
     markdown("Coverage of the true long-term effect", head, covered, note)
@@ -521,15 +526,17 @@ def tables(found: dict) -> None:
             "What a check shows (200,000 past users)",
             ["World", "Past experiments"],
             "Each past and new experiment has 16,000 users. The average gap is that of the "
-            f"lifts. {USUAL_SAID}; a direct effect of mean 0.10 adds 0.10 in outcome units. A "
-            "new experiment's coverage does not depend on how many past ones were checked.",
+            f"lifts. {DRAWN}; with effects of both signs the mean on s1 is 0 and the spread 0.15, "
+            "and where most leave s1 alone the others draw 0.15 and 0.10. Direct effects have a "
+            "spread of 0.10 in outcome units. A new experiment's coverage does not depend on how "
+            "many past ones were checked.",
         ),
         (
             "small",
             "A valid index with a small history (twelve past experiments)",
             ["Past users", "Users in each experiment"],
             f"The new experiment is as large as each past one. The average gap is that of the "
-            f"lifts. {USUAL_SAID}.",
+            f"lifts. {DRAWN}.",
         ),
     ):
         rows = [
