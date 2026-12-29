@@ -284,10 +284,11 @@ shape: (4, 5)
 ```
 
 ```python
-wrong.pooled("lift")
+pooled = wrong.pooled("lift")
+f"mean {pooled.mean:.4f}, spread {pooled.spread:.4f}, q_p_value {pooled.q_p_value:.4f}, beyond {pooled.beyond:.2f}"
 ```
 ```text
-Pooled(experiments=4, mean=0.00026064005466887335, lower=-0.031806076367544046, upper=0.03232735647688179, spread=0.018676915281851402, q_p_value=0.0001089643065658615, beyond=0.8)
+'mean 0.0003, spread 0.0187, q_p_value 0.0001, beyond 0.80'
 ```
 
 The gaps go both ways, so their average (`mean`) is near 0. The spread is not: the experiments differ by more than chance (`q_p_value`), and most arms lie beyond their own error (`beyond`). Read the spread and the share, not only the average.
@@ -336,10 +337,11 @@ later = incr.surrogate.check(
 )
 index = index.with_check(check + later)
 index.save("revenue_180d.index")
-(check + later).pooled("lift")
+pooled = (check + later).pooled("lift")
+f"{pooled.experiments} experiments: mean {pooled.mean:.4f}, from {pooled.lower:.4f} to {pooled.upper:.4f}"
 ```
 ```text
-Pooled(experiments=5, mean=0.00570327523944446, lower=0.004359308329602741, upper=0.0070472421492861785, spread=0.0, q_p_value=0.9960125186183415, beyond=0.0)
+'5 experiments: mean 0.0057, from 0.0044 to 0.0070'
 ```
 
 Two checks of one index add: same outcome and columns, and weights equal to nine digits. `pooled("lift")` is on the log scale, which for small values reads as a share.
