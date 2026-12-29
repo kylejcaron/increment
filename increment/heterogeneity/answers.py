@@ -20,6 +20,7 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
+from increment.metrics import scored_route
 from increment.numerics import critical
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
 from increment.result import Result, ResultRow
@@ -213,7 +214,7 @@ class _Declared(NamedTuple):
     declare: str  # how to say which way is better
     alpha: float
     backend: str | None
-    indexed: Mapping[str, str] = MappingProxyType({})  # long-term metrics, with their outcomes
+    indexed: Mapping[str, str] = MappingProxyType({})  # long-term metrics, each with its way
 
 
 def _opened(result: object) -> _Declared:
@@ -240,7 +241,8 @@ def _opened(result: object) -> _Declared:
         refuse("unsupported", field="by", value=spec.by, route=route, reason=reason)
     better = {metric.name: metric.better for metric in spec.metrics}
     declare = "better='higher' on the metric in incr.analyze(...)"
-    indexed = {m.name: m.index.outcome for m in spec.metrics if m.index is not None}
+    given = {"by_day": spec.date is not None, "keep": (spec.by,), "options": ("better='higher'",)}
+    indexed = {m.name: scored_route(m, **given) for m in spec.metrics if m.index is not None}
     return _Declared(result.rows, better, declare, spec.alpha, result.backend, indexed)
 
 
@@ -881,10 +883,7 @@ def _check_direction(names: Iterable[str | None], source: _Declared) -> None:
         if way is None:
             reason = f"nothing says whether a higher {about} is good"
             route = source.declare
-            if name in source.indexed:  # which takes no better=
-                column = f"{source.indexed[name]}_index"
-                route = f"data=index.score(table) and incr.mean({column!r}, better='higher') "
-                route += "in place of incr.long_term in incr.analyze(...)"
+            route = source.indexed.get(name, route)  # a long-term metric takes no better=
             refuse("missing_option", field="better", value=None, route=route, reason=reason)
         if way == "lower":
             reason = f"{about} should fall, and a rollout is priced by how much it adds"

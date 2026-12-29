@@ -282,7 +282,7 @@ def summed_as(metric: Metric) -> dict[str, object]:
     """The options of a metric that its sums depend on: of an index its columns, not its weights."""
     found = {name: value for name, value in as_call(metric).items() if name not in JUDGED}
     if metric.index is not None:
-        found["index"] = metric.measured
+        found["index"] = metric.measured, metric.before  # before exposure: not added up by day
     return found
 
 

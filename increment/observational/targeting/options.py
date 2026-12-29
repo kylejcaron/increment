@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from increment import _units
 from increment.design import Observational
 from increment.errors import hidden, refuse
-from increment.metrics import Metric, written
+from increment.metrics import Metric, scored_route, written
 from increment.observational.targeting.model import Recipe
 from increment.spec import Spec
 
@@ -61,6 +61,11 @@ def _metric(spec: Spec, name: str | None) -> Metric:
         route = f"metric=<one of {', '.join(map(repr, metrics))}>"
         refuse(code, field="metric", value=name, allowed=tuple(metrics), route=route)
     found = metrics[name]
+    if found.index is not None:
+        keep = (getattr(spec.design, "cluster", None), *getattr(spec.design, "adjust", ()))
+        route = scored_route(found, by_day=spec.date is not None, keep=keep, covariate=False)
+        reason = "a rule is fitted on one column of the table, which the index is once scored"
+        refuse("unsupported", field="metric", value=name, route=route, reason=reason)
     if found.kind not in ("mean", "conversion"):
         route = " and ".join(f"incr.mean({column!r})" for column in found.measured)
         route += ", each in a call of its own" if found.kind == "ratio" else ""

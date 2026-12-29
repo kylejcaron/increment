@@ -120,7 +120,7 @@ def gap_of_largest(treated: np.ndarray, control: np.ndarray) -> dict:
 
 
 MEAN = incr.mean("y")
-INDEX = incr.surrogate.fit(USERS, outcome="y", short_term=["before", "w"])
+INDEX = incr.surrogate.fit(USERS, outcome="y", short_term=["w", "often"], covariate=["before"])
 PLAIN = [
     incr.mean("y", role="primary", better="higher"),
     incr.ratio("y", "w", role="secondary"),
@@ -182,7 +182,7 @@ SHARED = {
     "gaps skipped": {"metrics": [incr.mean("gappy", missing="skip")]},
     "gaps as zero": {"metrics": [incr.mean("gappy", missing="zero", covariate="before")]},
     "a prior": {"metrics": [incr.mean("y", prior=incr.bayes.Normal(0.0, 0.05))]},
-    "a long-term index": {"metrics": [incr.long_term(INDEX, covariate="w")]},
+    "a long-term index": {"metrics": [incr.long_term(INDEX, covariate="before")]},
     "a quantile": {"metrics": [incr.quantile("y", 0.9)]},
     "a statistic of your own": {"metrics": [incr.custom("y", gap_of_largest, name="largest")]},
     "looks": {
@@ -275,7 +275,7 @@ def test_a_table_of_days_gives_what_the_same_dataframe_gives(trend, by, con):
 
 @pytest.mark.cloud
 def test_a_summary_made_in_the_warehouse_serves_every_split(con):
-    metrics = [*PLAIN[:4], incr.long_term(INDEX, covariate="w")]
+    metrics = [*PLAIN[:4], incr.long_term(INDEX, covariate="before")]
     given = {"metrics": metrics, "control": "a"}
     summary = incr.summarize(con.table("users"), arm="arm", by=["plan_known", "shop"], **given)
     for by in (None, "plan_known", "shop"):

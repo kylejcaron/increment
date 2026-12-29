@@ -645,3 +645,133 @@ def test_a_rollout_of_the_long_term_row_says_how_to_declare_the_direction():
     metrics = [incr.mean("y_index", better="higher")]
     scored = incr.analyze(index.score(table), metrics=metrics, **ARMS, by="place")
     assert incr.heterogeneity.rollout(scored).rows
+
+
+def _by_day(users: int = 400) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Users by day for two days past a window of 7, and by user those whose window is over."""
+    rng = np.random.default_rng(4)
+    user = np.repeat(np.arange(users), 9)
+    exposed = user % 10
+    daily = pl.DataFrame(
+        {
+            "user": user,
+            "arm": np.where(user % 2, "t", "c"),
+            "store": user // 10 * 2 + user % 2,
+            "took": (user % 2 == 1) & (user % 3 > 0),
+            "exposed": exposed,
+            "day": exposed + np.tile(np.arange(9), users),
+            "s1": rng.gamma(2.0, 0.2, user.size) + 0.05 * (user % 2),
+            "s2": (rng.random(user.size) < 0.1).astype(float),
+        }
+    ).filter(pl.col("day") <= 11)
+    complete = (
+        daily.filter(pl.col("exposed") + 6 <= 11, pl.col("day") < pl.col("exposed") + 7)
+        .group_by("user", "arm", "store", "took", "exposed", maintain_order=True)
+        .agg(pl.col("s1", "s2").sum())
+    )
+    return daily, complete
+
+
+LOOKS = {
+    "design": incr.Randomized(allocation={"c": 1, "t": 1}),
+    "sequential": incr.Sequential(method="asymptotic", expected_units=400),
+    "unit": "user",
+    "exposed": "exposed",
+}
+CLUSTERS = {"design": incr.Randomized(cluster="store")}
+
+
+@pytest.mark.parametrize(
+    ("given", "by_day"),
+    [
+        (CLUSTERS, False),
+        (LOOKS, False),
+        ({"design": incr.Encouragement(uptake="took")}, False),
+        (CLUSTERS, True),
+        (LOOKS, True),
+    ],
+    ids=["clusters", "looks", "encouragement", "clusters by day", "looks by day"],
+)
+def test_the_route_of_a_refusal_gives_the_row(given, by_day):
+    index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
+    daily, complete = _by_day()
+    dated = {"date": "day", "unit": "user", "exposed": "exposed"} if by_day else {}
+
+    with pytest.raises(incr.IncrementError) as refused:
+        metric = incr.long_term(index, days=7 if by_day else None)
+        incr.Spec(metrics=[metric], **(ARMS | given | dated))
+
+    route = refused.value.route
+    assert "data=index.score(table) and incr.mean('y_index')" in route
+    assert ("added up over the first 7 days" in route, "without date=" in route) == (by_day, by_day)
+    # What it says: one row per user, scored, under the mean, in the same call without date=.
+    call = ARMS | given | ({"unit": "user", "exposed": "exposed"} if by_day else {})
+    result = incr.analyze(index.score(complete), metrics=[incr.mean("y_index")], **call)
+    (row,) = (r for r in result.rows if r.metric == "y_index" and r.estimand != "late")
+    assert row.effect is not None
+    if by_day:
+        metrics = [incr.long_term(index, days=7)]
+        own = incr.analyze(daily, metrics=metrics, **ARMS, **dated).rows[0]
+        assert (row.scale, row.effect) == (own.scale, pytest.approx(own.effect, rel=1e-9))
+
+
+def test_a_trend_has_no_scored_route():
+    index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
+    given = {"date": "day", "exposed": "exposed", "unit": "user", "trend": "daily"}
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.Spec(metrics=[incr.long_term(index, days=7)], **ARMS, **given)
+
+    assert (refused.value.field, refused.value.route) == ("trend", "without trend=")
+
+
+def test_the_index_own_covariate_may_be_adjusted_for_by_a_design():
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment(400)
+    design = incr.Observational(adjust=["x"])
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(table, metrics=[incr.long_term(index)], design=design, **ARMS)
+
+    assert (refused.value.code, refused.value.field) == ("unsupported", "design")
+
+
+def test_a_rule_for_the_long_term_row_is_fitted_on_the_scored_column():
+    index, table = incr.surrogate.fit(_past(), **FIT), _experiment(400)
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.targeting.fit(table, metrics=[incr.long_term(index)], vary_by=["place"], **ARMS)
+
+    assert "data=index.score(table) and incr.mean('y_index')" in refused.value.route
+    metrics = [incr.mean("y_index")]
+    assert incr.targeting.fit(index.score(table), metrics=metrics, vary_by=["place"], **ARMS).rows
+
+
+def test_a_short_term_input_is_no_covariate():
+    index = incr.surrogate.fit(_past(), **FIT)
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.long_term(index, covariate="s1")
+
+    assert (refused.value.code, refused.value.value) == ("conflicting_option", "s1")
+    assert "covariate='x'" in refused.value.route
+    assert incr.long_term(index, covariate="x").covariates == ("x",)
+
+
+def test_a_summary_of_short_term_inputs_does_not_answer_a_covariate_of_the_index():
+    short = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2", "x"])
+    own = incr.surrogate.fit(_past(), **FIT)
+    summary = incr.summarize(_experiment(), metrics=[incr.long_term(short)], **ARMS)
+
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(summary, metrics=[incr.long_term(own)], **ARMS)
+
+    assert refused.value.code == "unknown_metric"
+
+
+def test_the_print_of_the_metric_names_the_outcome_and_no_weight():
+    index = incr.surrogate.fit(_past(), **FIT)
+
+    shown = repr(incr.long_term(index))
+
+    assert "'y'" in shown
+    assert not any(str(weight) in shown for weight in (index.constant, *index.weights))

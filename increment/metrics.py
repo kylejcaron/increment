@@ -345,11 +345,11 @@ def long_term(
     if not has_kind(index) or index.kind != "index":
         route = "index=incr.surrogate.fit(...) or index=incr.surrogate.scored(...)"
         refuse("invalid_option", field="index", value=index, route=route)
-    # An input that is also the covariate takes `missing`'s meaning, zero included.
+    # The index's own covariate, given here too, takes `missing`'s meaning, zero included.
     one = covariate
     if isinstance(covariate, list | tuple) and len(covariate) == 1:  # as `as_call` writes it
         one = covariate[0]
-    filled = missing == "zero" and one in index.columns
+    filled = missing == "zero" and one in index.covariate
     return _metric(
         "long_term",
         index.columns,
@@ -461,6 +461,48 @@ def _written_index(metric: Metric, change: str, other: str | None) -> str:
     return f"incr.long_term({', '.join([own, '...', *filter(None, [change])])})"
 
 
+def scored_route(
+    metric: Metric,
+    *,
+    by_day: bool,
+    keep: Sequence[str | None] = (),
+    covariate: bool = True,
+    options: Sequence[str] = (),
+) -> str:
+    """The way to a long-term metric's column, for a call that cannot have the metric itself.
+
+    `by_day`: the call's table is by user and day. `keep` are other columns the call names,
+    `covariate` whether it can keep the metric's, `options` what the mean takes beside.
+    """
+    index = cast(Indexed, metric.index)
+    own = metric.covariates if covariate else ()
+    said = [repr(f"{index.outcome}_index"), *options]
+    said += [f"covariate={name!r}" for name in own]
+    if own and metric.covariate_missing != "refuse":
+        said.append(f"covariate_missing={metric.covariate_missing!r}")
+    if metric.missing == "skip":
+        said.append("missing='skip'")
+    table = "table has one row per user"
+    if by_day:
+        days = "<the days its columns cover>" if metric.days is None else metric.days
+        added = [name for name in index.columns if name not in index.covariate]
+        table += f", with {', '.join(map(repr, added))} added up over the first {days} days from "
+        table += "exposure, only for users whose days are over"
+        others = dict.fromkeys([*index.covariate, *own])
+        table += "".join(f", and {name!r} as it is" for name in others)
+    if metric.missing == "zero":
+        table += ", and each gap of the index's columns is filled with 0"
+    columns = [name for name in dict.fromkeys([*index.columns, *own, *keep]) if name is not None]
+    log = f"from a log it is exposures.units(keep={columns}).to_pyarrow()"
+    if metric.missing != "skip":
+        log += ", and the mean then takes missing='skip'"
+    without = " without date=" if by_day else ""
+    return (
+        f"data=index.score(table) and incr.mean({', '.join(said)}) in place of {written(metric)}"
+        f"{without}, where {table}; {log}"
+    )
+
+
 def _check_words(metric: Metric) -> None:
     """The names and words of a metric, each by itself."""
     for column in metric.covariates:
@@ -476,13 +518,18 @@ def _check_words(metric: Metric) -> None:
     if metric.covariate_missing != "refuse" and not metric.adjusted:
         route = "covariate='<column>' or without covariate_missing="
         conflict("covariate_missing", metric.covariate_missing, route)
-    measured = [column for column in metric.covariates if column in metric.measured]
-    if measured and metric.index is None:  # an index's input may be the covariate too
-        others = [column for column in metric.covariates if column not in metric.measured]
+    after = [name for name in metric.measured if name not in metric.before]
+    measured = [column for column in metric.covariates if column in after]
+    if measured:
+        others = [column for column in metric.covariates if column not in after]
         route = "covariate='<a column from before the experiment>' or without covariate="
+        reason = "it is what the metric measures"
         if others:
             route = f"covariate={others!r}"
-        conflict("covariate", measured[0], route, "it is what the metric measures")
+        elif metric.index is not None:  # one of its own covariates serves too
+            route = "".join(f"covariate={name!r} or " for name in metric.before[:1]) + route
+            reason = "it is from after exposure, and adjusting by it takes the effect out"
+        conflict("covariate", measured[0], route, reason)
 
 
 def _check_limits(metric: Metric) -> dict[str, object]:

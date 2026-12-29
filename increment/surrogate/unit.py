@@ -14,7 +14,7 @@ from typing import cast
 from increment import compare
 from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema
 from increment.errors import refuse
-from increment.metrics import Metric, written
+from increment.metrics import Metric, scored_route, written
 from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
 from increment.spec import Spec
 from increment.surrogate.index import Index
@@ -30,6 +30,7 @@ def check(spec: Spec) -> None:
 
 def _check_call(metric: Metric, spec: Spec) -> None:
     cluster = getattr(spec.design, "cluster", None)
+    scored = True
     if spec.design.kind != "randomized":
         field, value, route = "design", spec.design.kind, "design=incr.Randomized()"
         reason = "it compares units assigned at random, one by one"
@@ -40,13 +41,18 @@ def _check_call(metric: Metric, spec: Spec) -> None:
         field, value, route = "sequential", spec.sequential, "without sequential="
         reason = "its interval holds for one look, at the end"
     elif spec.trend is not None:
-        field, value, route = "trend", spec.trend, "without trend="
+        field, value, route, scored = "trend", spec.trend, "without trend=", False
         reason = "it is read once, not day by day"
     else:
         return
-    column = f"{cast(Index, metric.index).outcome}_index"
-    scored = f"data=index.score(table) and incr.mean({column!r}) in place of {written(metric)}"
-    route = f"{scored}, which leaves out the weights' error and the check's note; or {route}"
+    if scored:
+        keep = (spec.by, cluster, getattr(spec.design, "uptake", None))
+        other = scored_route(
+            metric, by_day=spec.date is not None, keep=keep, covariate=cluster is None
+        )
+        if spec.sequential is not None and spec.sequential.method == "exact":
+            other += "; the looks of a mean are sequential=incr.Sequential(method='asymptotic')"
+        route = f"{other}; this leaves out the weights' error and the check's note; or {route}"
     refuse("unsupported", field=field, value=value, route=route, reason=reason)
 
 
