@@ -151,7 +151,7 @@ filterwarnings = [
 # Not yet the package itself (2,324 complaints, none of which a user's own code shows) nor its tests.
 # `tests/test_api_page.py` checks what a type checker says of code that uses the package.
 include = ["scripts", "noxfile.py", "examples", "integration", "validation"]
-exclude = ["examples/dashboard.py"]  # its `# /// script` lines make ty leave this environment aside
+exclude = ["examples/dashboard.py", "validation/references/adjustment.py"]  # its `# /// script` lines make ty leave this environment aside
 
 [tool.vulture]
 paths = ["increment"]
