@@ -9,14 +9,28 @@ from validation._report import Figure, Measured, average, share, study
 GUIDE = "docs/guides/covariates.md"
 LIMITS = "docs/limitations.md"
 TRUE_EFFECT = 1.0
-USERS = 1_000  # per arm
-MISSING = ("mean", "zero", "indicator")
+USERS = 8_000
+FILLS = ("mean", "indicator", "zero")
 
 
-def _gaps(rng: np.random.Generator, y: np.ndarray, treated: np.ndarray) -> np.ndarray:
-    """Only treated users lose their covariate, big spenders most often."""
-    big = y > np.median(y[treated])
-    return treated & (rng.random(len(y)) < np.where(big, 0.4, 0.1))
+def _experiment(rng: np.random.Generator) -> pl.DataFrame:
+    """One table as first measured: treated users lose x, high spenders most often."""
+    treated = rng.random(USERS) < 0.5
+    x = rng.gamma(2, 15, USERS)
+    y = 30 + 0.8 * x + TRUE_EFFECT * treated + rng.normal(0, 8, USERS)
+    high = rng.random(USERS) < np.clip(x / 60, 0, 1) * 0.6
+    # The first measurement drew two more masks here and did not use them;
+    # drawing them keeps the stream in the same order.
+    rng.random(USERS)
+    rng.random(USERS)
+    gap = treated & high
+    return pl.DataFrame(
+        {
+            "arm": np.where(treated, "treatment", "control"),
+            "y": y,
+            "x": pl.Series(np.where(gap, np.nan, x), nan_to_null=True),
+        }
+    )
 
 
 def _interval(row) -> tuple[float, float, float]:
@@ -54,27 +68,19 @@ def _interval(row) -> tuple[float, float, float]:
     },
 )
 def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    found: dict[str, list[float]] = {name: [] for name in MISSING}
-    covered = dict.fromkeys(MISSING, 0)
+    found: dict[str, list[float]] = {name: [] for name in FILLS}
+    covered = dict.fromkeys(FILLS, 0)
     for _ in range(runs):
-        arm = np.repeat(["control", "treatment"], USERS)
-        treated = arm == "treatment"
-        x = rng.normal(size=2 * USERS)
-        y = 20 + 0.7 * x + rng.normal(size=2 * USERS) + TRUE_EFFECT * treated
-        gap = _gaps(rng, y, treated)
-        data = pl.DataFrame(
-            {"arm": arm, "x": pl.Series(np.where(gap, np.nan, x), nan_to_null=True), "y": y}
-        )
         rows = incr.analyze(
-            data,
+            _experiment(rng),
             arm="arm",
             control="control",
             metrics=[
-                incr.mean("y", covariate="x", covariate_missing=name, name=name) for name in MISSING
+                incr.mean("y", covariate="x", covariate_missing=name, name=name) for name in FILLS
             ],
         ).rows
         intervals = {row.metric: _interval(row) for row in rows}
-        for name in MISSING:
+        for name in FILLS:
             estimate, low, high = intervals[name]
             found[name].append(estimate)
             covered[name] += low <= TRUE_EFFECT <= high
