@@ -1,4 +1,4 @@
-"""The simulated figures of docs/guides/covariates.md and docs/limitations.md."""
+"""The simulated figures of docs/guides/covariates.md, docs/limitations.md and the pages that repeat them."""
 
 import numpy as np
 import polars as pl
@@ -120,6 +120,22 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "92.4%",
             near="92.4% at 10 against 100",
         ),
+        "5 against 50 plain": Figure(
+            LATER,
+            "plain interval, 5 users against 50, holds 0",
+            "94.2",
+            value=0.942,
+            rounding=0.0005,
+            near="plain interval covers 94.2",
+        ),
+        "10 against 100 plain": Figure(
+            LATER,
+            "plain interval, 10 users against 100, holds 0",
+            "94.8",
+            value=0.948,
+            rounding=0.0005,
+            near="and 94.8%",
+        ),
     },
 )
 def covariate_coverage(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -127,7 +143,7 @@ def covariate_coverage(runs: int, rng: np.random.Generator) -> dict[str, Measure
     result: dict[str, Measured] = {}
     for name, (treated_n, control_n) in sizes.items():
         arm = np.array(["control"] * control_n + ["treatment"] * treated_n)
-        covered = 0
+        covered = {"one": 0, "plain": 0}
         for _ in range(runs):
             x = rng.normal(size=len(arm))
             y = 20 + 0.7 * x + rng.normal(size=len(arm))
@@ -136,10 +152,16 @@ def covariate_coverage(runs: int, rng: np.random.Generator) -> dict[str, Measure
                 data,
                 arm="arm",
                 control="control",
-                metrics=[incr.mean("y", covariate="x", name="one")],
+                metrics=[
+                    incr.mean("y", covariate="x", name="one"),
+                    incr.mean("y", name="plain"),
+                ],
             ).rows
-            _, low, high = _interval(rows[0])
-            covered += low <= 0 <= high
-        result[name] = share(covered, runs)
+            intervals = {row.metric: _interval(row) for row in rows}
+            for metric in covered:
+                _, low, high = intervals[metric]
+                covered[metric] += low <= 0 <= high
+        result[name] = share(covered["one"], runs)
         result[f"{name} later"] = result[name]
+        result[f"{name} plain"] = share(covered["plain"], runs)
     return result
