@@ -1,6 +1,6 @@
 """The exact conversion test, summed over every table of two arms.
 
-For docs/guides/small-samples.md and docs/validation.md.
+For docs/guides/small-samples.md, docs/validation.md and the pages that repeat them.
 """
 
 import bisect
@@ -132,7 +132,7 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
             "93%",
             kind="at least",
             near="Few conversions",
-            also=((LIMITS, "control almost never converts"),),
+            also=((PAGE, "The interval can hold less"), (LIMITS, "control almost never converts")),
         ),
         "miss by difference": Figure(
             PAGE,
@@ -205,18 +205,25 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             PAGE,
             "largest chance a bad change passes the margin, "
             "up to 999 rates from 0.001 to 0.999, lift and difference",
-            "5%",
+            "passes the margin in at most 5%",
+            value=0.05,
             kind="at most",
             near="a margin alike",
-            also=(("docs/differences.md", "the exact test, at most 5%"),),
+        ),
+        "margin, differences": Figure(
+            "docs/differences.md",
+            "largest chance a bad change passes the margin",
+            "5%",
+            kind="at most",
+            near="the exact test, at most 5%",
         ),
         "margin checked": Figure(CHECKED, "largest chance a bad change passes the margin", "4.93%"),
     },
 )
 def margins(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
     """The worst chance over the margins of the page; the true effect is on the margin."""
-    chance = max(_margin_chance(n, m, kind, margin) for n, m, kind, margin in MARGINS)
-    return {"margin": Measured(chance), "margin checked": Measured(chance)}
+    chance = Measured(max(_margin_chance(n, m, kind, margin) for n, m, kind, margin in MARGINS))
+    return {"margin": chance, "margin, differences": chance, "margin checked": chance}
 
 
 @study(

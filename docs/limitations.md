@@ -33,7 +33,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | few conversions where control almost never converts, 30 an arm | 93% | no |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
-Conversions with few events are tested exactly, so the verdict keeps its promise at every size. The interval does not where control almost never converts.
+Conversions with few events are tested exactly, so the verdict keeps its promise at every size. The interval can hold less where control almost never converts.
 
 [Small samples](guides/small-samples.md) says what to do in each case. Equal arms and more users help everywhere.
 
@@ -43,7 +43,7 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 
 - They rest on averages being close to normal. A few huge values break that, most of all in arms of unequal size. A [cap](guides/caps.md) from earlier data helps, and then the answer is about capped values.
 - A lift needs a control average above zero. At or below zero the row shows the difference.
-- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At stricter levels 50 fall a little short: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 5.2% of experiments without an effect, not 5%, and no note says so.
+- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At a stricter level 50 fell a little short: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 5.2% of experiments without an effect, not 5%, and no note says so.
 
 ### Conversions
 
