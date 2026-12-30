@@ -92,9 +92,9 @@ Both scales are answered, because equal ratios are not equal differences when se
 
 ## 3. The pooled effect
 
-Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± hypot(t(alpha/2, K−1) √V, t_s(alpha/2) h)`, where `h = Σ (u_k/Σu) s_k`, and `t_s` has the least `df` among the rows with `s_k > 0` (Normal if none has a `df`). No floor on `V`.
+Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± hypot(t(alpha/2, K−1) √V, t_s(alpha/2) h)`, where `h = Σ (u_k/Σu) s_k`, and `t_s` has the least `_shared_df` among the rows with `s_k > 0` (Normal if none has one). No floor on `V`.
 `s_k` is the shared error of row `k`: the part of its error that its users' error leaves out, `√(own² − users²)`, zero when either is missing. The rows of one metric share it through the weights, so it is in each row's own interval but not in the comparison of §5.
-The shared part is not estimated from the `K` segments, so it keeps the reference of its own rows and not `K−1`.
+`_shared_df` is the index's residual df, its units less its weights less 1: the shared part is that index's error, not estimated from the `K` segments, so it keeps that df and not `K−1`. The df of a row's joint error with its users' error is not used.
 
 If `V < 1e-8 / Σu`, the segments are the same to rounding: the first term is `z(alpha/2)/√Σu`, with a warning. On the relative scale the point and both ends are shown as `e^x − 1`.
 

@@ -407,7 +407,11 @@ class _Siblings:
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
         shared = np.array([_shared(row, scale) for row, _ in used], dtype=float)
-        dfs = [row.df for (row, _), s in zip(used, shared, strict=True) if s > 0 and row.df]
+        dfs = [
+            row.extra["_shared_df"]
+            for (row, _), s in zip(used, shared, strict=True)
+            if s > 0 and "_shared_df" in row.extra
+        ]
         shared_df = min(dfs, default=None)
         few = sum(one is None and row.reason in NEVER_MEMBER for row, one in found)
         lost = {"lost_to_counts": few, "lost_to_outcomes": len(rows) - len(used) - few}

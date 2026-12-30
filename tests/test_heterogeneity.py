@@ -216,15 +216,40 @@ def test_a_pooled_effect_holds_the_error_its_segments_share():
     assert (row.pooled_upper - row.pooled_lower) / 2 == SAME(math.hypot(half, z * shared), rel=1e-9)
 
 
-def test_a_pooled_effect_takes_the_shared_error_by_the_smallest_df_of_its_rows():
+def test_a_pooled_effect_takes_the_shared_error_by_the_least_index_df_of_its_rows():
     diffs, errors, users = [1.0, 2.0, 4.0], [0.5, 0.5, 0.5], [0.3, 0.3, 0.3]
     shared = math.sqrt(0.5**2 - 0.3**2)  # 0.4 for every segment
-    frame = {"_users_diff_se": users, "df": [12.0, 9.0, 20.0]}
+    frame = {"_users_diff_se": users, "_shared_df": [12.0, 9.0, 20.0]}
     row, _ = asked(by_segment(diffs, errors, row=frame))
     plain, _ = asked(by_segment(diffs, users))
     half = (plain.pooled_upper - plain.pooled_lower) / 2
-    t = stats.t.isf(0.025, 9)  # the smallest of 12, 9 and 20
+    t = stats.t.isf(0.025, 9)  # the least of 12, 9 and 20
     assert (row.pooled_upper - row.pooled_lower) / 2 == SAME(math.hypot(half, t * shared), rel=1e-9)
+
+
+def test_a_pooled_effect_of_a_few_past_users_takes_the_index_t_on_its_residual_df():
+    rng = np.random.default_rng(3)
+    names = ("s1", "s2", "s3")
+    past = pl.DataFrame({name: rng.gamma(2.0, 1.0, 30) for name in names})
+    later = past["s1"] + 2 * past["s2"] - past["s3"] + rng.normal(0.0, 3.0, 30)
+    index = incr.surrogate.fit(past.with_columns(later=later), outcome="later", short_term=names)
+    base = pl.DataFrame(
+        {"arm": np.tile(["c", "t"], 150), **{name: rng.gamma(2.0, 1.0, 300) for name in names}}
+    )
+    # Three copies of the same users, so the segments agree and the pooled error is closed form.
+    users = pl.concat([base.with_columns(place=pl.lit(place)) for place in ("a", "b", "c")])
+    result = incr.analyze(
+        users, arm="arm", control="c", by="place", metrics=[incr.long_term(index)]
+    )
+    row, _ = asked(result)
+    segment = next(one for one in result.rows if one.segment == "a")
+    users_se = segment.extra["_users_diff_se"]
+    shared = math.sqrt(segment.diff_se**2 - users_se**2)
+    assert segment.extra["_shared_df"] == index.units - len(names) - 1 == 26
+    half = math.hypot(
+        stats.norm.isf(0.025) * users_se / math.sqrt(3), stats.t.isf(0.025, 26) * shared
+    )
+    assert (row.pooled_upper - row.pooled_lower) / 2 == SAME(half, rel=1e-9)
 
 
 @pytest.mark.parametrize(("y", "errors", "prior"), SETS)
