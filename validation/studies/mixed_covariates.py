@@ -14,6 +14,9 @@ ALPHA = 0.05
 LEVELS = np.array(["a", "b", "c"])
 CHANCES = [0.5, 0.3, 0.2]
 EFFECTS = np.array([0.0, 1.5, -1.0])  # what each category does to the outcome
+# x and the noise have mean 0, so control's true mean is 10 + 0.3 * 1.5 - 0.2 * 1 = 10.25.
+CONTROL_MEAN = 10 + float(np.dot(CHANCES, EFFECTS))
+TRUE_LIFT = LIFT / CONTROL_MEAN  # the lift interval is relative to control
 SIZES = (50, 500)  # users per arm
 NOISES = ("normal", "lognormal")
 
@@ -41,8 +44,10 @@ def _experiment(rng: np.random.Generator, size: int, kind: str, lift: float) -> 
     )
 
 
-def _shown(rng: np.random.Generator, runs: int, size: int, kind: str, lift: float) -> list:
-    """Lower, upper and p-value of each experiment whose row shows them."""
+def _shown(
+    rng: np.random.Generator, runs: int, size: int, kind: str, lift: float
+) -> list[tuple[float, float, float]]:
+    """Lift lower, lift upper and p-value of each experiment whose row shows them."""
     shown = []
     for _ in range(runs):
         [row] = incr.analyze(
@@ -51,9 +56,9 @@ def _shown(rng: np.random.Generator, runs: int, size: int, kind: str, lift: floa
             control="control",
             metrics=[incr.mean("y", covariate=["x", "g"])],
         ).rows
-        if row.diff_lower is None or row.diff_upper is None or row.p_value is None:
+        if row.lift_lower is None or row.lift_upper is None or row.p_value is None:
             continue
-        shown.append((row.diff_lower, row.diff_upper, row.p_value))
+        shown.append((row.lift_lower, row.lift_upper, row.p_value))
     return shown
 
 
@@ -66,26 +71,42 @@ def _withheld(label: str, count: int, runs: int) -> None:
     runs=4_000,
     figures={
         "50 normal held": Figure(
-            PAGE, "95% interval holds the lift, 50 per arm, normal noise", "95.1%"
+            PAGE,
+            "lift interval holds the lift, where there is an interval, 50 per arm, normal noise",
+            "95.2%",
         ),
         "50 normal alarms": Figure(PAGE, "false alarms, no lift, 50 per arm, normal noise", "4.3%"),
         "50 lognormal held": Figure(
-            PAGE, "95% interval holds the lift, 50 per arm, skewed noise", "95.9%"
+            PAGE,
+            "lift interval holds the lift, where there is an interval, 50 per arm, skewed noise",
+            "95.6%",
         ),
         "50 lognormal alarms": Figure(
-            PAGE, "false alarms, no lift, 50 per arm, skewed noise", "5.0%"
+            PAGE,
+            "false alarms, no lift, 50 per arm, skewed noise",
+            "4.3% and 5.0% with 50",
+            value=0.05,
+            rounding=0.0005,
         ),
         "500 normal held": Figure(
-            PAGE, "95% interval holds the lift, 500 per arm, normal noise", "94.8%"
+            PAGE,
+            "lift interval holds the lift, where there is an interval, 500 per arm, normal noise",
+            "94.9%",
         ),
         "500 normal alarms": Figure(
             PAGE, "false alarms, no lift, 500 per arm, normal noise", "5.3%"
         ),
         "500 lognormal held": Figure(
-            PAGE, "95% interval holds the lift, 500 per arm, skewed noise", "95.3%"
+            PAGE,
+            "lift interval holds the lift, where there is an interval, 500 per arm, skewed noise",
+            "95.1%",
         ),
         "500 lognormal alarms": Figure(
-            PAGE, "false alarms, no lift, 500 per arm, skewed noise", "5.0%"
+            PAGE,
+            "false alarms, no lift, 500 per arm, skewed noise",
+            "5.3% and 5.0% with 500",
+            value=0.05,
+            rounding=0.0005,
         ),
     },
 )
@@ -95,7 +116,7 @@ def mixed_adjustment(runs: int, rng: np.random.Generator) -> dict[str, Measured]
         for kind in NOISES:
             label = f"{size} {kind}"
             lifted = _shown(rng, runs, size, kind, LIFT)
-            held = sum(low <= LIFT <= high for low, high, _ in lifted)
+            held = sum(low <= TRUE_LIFT <= high for low, high, _ in lifted)
             _withheld(f"{label} held", runs - len(lifted), runs)
             result[f"{label} held"] = share(held, len(lifted))
             unlifted = _shown(rng, runs, size, kind, 0.0)
