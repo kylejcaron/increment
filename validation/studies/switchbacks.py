@@ -362,14 +362,14 @@ def _zeros_case(*, shared: bool):
 ZERO_CLAIM = Figure(
     GUIDE,
     "90% zeros, 4 of 5 treated, power the plan says, own schedules",
-    "0.86 to 0.89",
+    "0.86",
     near="90% zeros and 4 of 5",
     also=((LATER, ZEROS),),
 )
 
 
 @study(
-    runs=80,
+    runs=10_000,
     figures={
         "own": ZERO_CLAIM,
         "shared": replace(
