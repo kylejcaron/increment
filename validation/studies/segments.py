@@ -1,6 +1,6 @@
 """The simulated figures of docs/guides/segments.md and the pages that repeat them."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import numpy as np
 import polars as pl
@@ -222,10 +222,18 @@ def role_families(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return {name: share(hits, runs) for name, hits in reported.items()}
 
 
-def _differs(result: incr.Result, scale: str) -> bool:
-    """Whether the test says the effect differs between segments, on one scale."""
-    rows = incr.heterogeneity.test(result).to_frame(backend="polars")
-    return rows.filter(scale=scale)["finding"].item() == "differs"
+def _claimed(
+    runs: int, control: int, treatment: int, scale: str, draw: Callable[[int], np.ndarray]
+) -> dict[str, Measured]:
+    """How often the test says that the effect differs between ten segments where none does."""
+    columns = _layout(10, control, treatment)
+    differs = 0
+    for _ in range(runs):
+        columns["y"] = draw(len(columns["arm"]))
+        test = incr.heterogeneity.test(_analyze(columns, [incr.mean("y")]))
+        rows = test.to_frame(backend="polars").filter(scale=scale)
+        differs += rows["finding"].item() == "differs"
+    return {"differs": share(differs, runs)}
 
 
 @study(
@@ -240,12 +248,8 @@ def _differs(result: incr.Result, scale: str) -> bool:
     },
 )
 def skewed_difference(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    columns = _layout(10, 180, 20)
-    differs = 0
-    for _ in range(runs):
-        columns["revenue"] = rng.lognormal(0, 1, len(columns["arm"]))
-        differs += _differs(_analyze(columns, [incr.mean("revenue")]), "lift")
-    return {"differs": share(differs, runs)}
+    # Sigma 1, as first measured: milder than the 1.5 of the table's skewed values.
+    return _claimed(runs, 180, 20, "lift", lambda users: rng.lognormal(0, 1, users))
 
 
 @study(
@@ -261,12 +265,7 @@ def skewed_difference(runs: int, rng: np.random.Generator) -> dict[str, Measured
     },
 )
 def small_segment_difference(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    columns = _layout(10, 5, 5)
-    differs = 0
-    for _ in range(runs):
-        columns["y"] = rng.standard_normal(len(columns["arm"]))
-        differs += _differs(_analyze(columns, [incr.mean("y")]), "diff")
-    return {"differs": share(differs, runs)}
+    return _claimed(runs, 5, 5, "diff", rng.standard_normal)
 
 
 @study(
@@ -315,6 +314,7 @@ def shrunk_intervals(runs: int, rng: np.random.Generator) -> dict[str, Measured]
             "verdict expected_gain with no effect",
             "about half",
             value=0.5,
+            rounding=0.05,
             near="Act on `gains`",
         ),
     },

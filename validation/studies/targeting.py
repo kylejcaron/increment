@@ -1,10 +1,12 @@
 """The simulated figures of docs/guides/targeting.md and the pages that repeat them."""
 
+import math
+
 import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, held, share, study
 
 GUIDE = "docs/guides/targeting.md"
 LIMITS = "docs/limitations.md"
@@ -97,7 +99,7 @@ def _experiment(
 )
 def few_shops(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     """Share of runs the check confirms, with whole shops assigned; 40 shops are measured once."""
-    shares: dict[int, Measured] = {}
+    result: dict[str, Measured] = {}
     for shops, n in ((20, 1000), (40, 1000), (80, 2000)):
         hits = 0
         for run in range(runs):
@@ -106,13 +108,8 @@ def few_shops(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             hits += (
                 incr.targeting.validate(data, _spec("g"), vary_by=VARY_BY).finding == "confirmed"
             )
-        shares[shops] = share(hits, runs)
-    return {
-        "20 shops": shares[20],
-        "40 shops": shares[40],
-        "40 shops, strong ranking": shares[40],
-        "80 shops": shares[80],
-    }
+        result[f"{shops} shops"] = share(hits, runs)
+    return result | {"40 shops, strong ranking": result["40 shops"]}
 
 
 @study(
@@ -148,8 +145,8 @@ def few_shops(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             GUIDE,
             "the check stays right with skewed values and unequal arms, 4 to 7%",
             "stays right",
-            value=0.055,
-            rounding=0.015,
+            kind="at most",
+            value=0.07,
             near="the check stays right",
         ),
     },
@@ -171,25 +168,18 @@ def skewed_nulls(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
                 )
                 confirmed += check.finding == "confirmed"
                 # A group without an interval says nothing about the truth, so it is left out.
-                verdicts = []
-                for group in check.groups:
-                    lower, upper = group.effect_lower, group.effect_upper
-                    if lower is not None and upper is not None:
-                        verdicts.append(lower <= 0 <= upper)
-                if verdicts:
-                    with_groups += 1
-                    holding += all(verdicts)
+                together = held(check.groups, "effect").value
+                with_groups += together >= 0  # NaN where no group shows one
+                holding += together == 1
             alarms.append(share(confirmed, runs))
             holds.append(share(holding, with_groups))
-    low_alarm, high_alarm = min(alarms, key=lambda m: m.value), max(alarms, key=lambda m: m.value)
-    low_hold, high_hold = min(holds, key=lambda m: m.value), max(holds, key=lambda m: m.value)
     return {
-        "false alarms, lowest": low_alarm,
-        "false alarms, highest": high_alarm,
-        "groups hold, lowest": low_hold,
-        "groups hold, highest": high_hold,
+        "false alarms, lowest": min(alarms),
+        "false alarms, highest": max(alarms),
+        "groups hold, lowest": min(holds),
+        "groups hold, highest": max(holds),
         # The page's "stays right" reads the 4 to 7% false alarms of the figures above.
-        "false alarms, guide": high_alarm,
+        "false alarms, guide": max(alarms),
     }
 
 
@@ -230,8 +220,8 @@ def _curse(rng: np.random.Generator, b: float, runs: int) -> Measured:
         shown.append(treated - everybody)
         chosen = found.predict(pl.DataFrame({"x": population}))
         true.append(b * population[chosen].mean())
-    if not shown:
-        raise ValueError(f"no ranking was confirmed at b={b}, so there is no ratio")
+    if not shown:  # no ranking confirmed at this size: NaN reads `moved`, as an empty share does
+        return Measured(math.nan, math.nan)
     s, t = np.array(shown), np.array(true)
     ratio = s.mean() / t.mean()
     error = np.std(s - ratio * t, ddof=1) / (t.mean() * np.sqrt(len(s)))

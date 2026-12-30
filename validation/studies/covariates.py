@@ -1,10 +1,11 @@
-"""The simulated figures of docs/guides/covariates.md, docs/limitations.md and the pages that repeat them."""
+"""The simulated figures of docs/guides/covariates.md, docs/limitations.md and the pages that
+repeat them."""
 
 import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, average, share, study
+from validation._report import Figure, Measured, average, held, study
 
 GUIDE = "docs/guides/covariates.md"
 LIMITS = "docs/limitations.md"
@@ -29,13 +30,6 @@ def _experiment(rng: np.random.Generator) -> pl.DataFrame:
             "x": pl.Series(np.where(gap, np.nan, x), nan_to_null=True),
         }
     )
-
-
-def _interval(row) -> tuple[float, float, float]:
-    """The difference and its 95% interval; a row without one is a broken design here."""
-    if row.diff is None or row.diff_lower is None or row.diff_upper is None:
-        raise ValueError(f"{row.metric} gave no estimate")
-    return row.diff, row.diff_lower, row.diff_upper
 
 
 @study(
@@ -66,30 +60,15 @@ def _interval(row) -> tuple[float, float, float]:
     },
 )
 def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    found: dict[str, list[float]] = {name: [] for name in FILLS}
-    covered = dict.fromkeys(FILLS, 0)
+    metrics = [incr.mean("y", covariate="x", covariate_missing=name, name=name) for name in FILLS]
+    rows: dict[str, list] = {name: [] for name in FILLS}
     for _ in range(runs):
-        rows = incr.analyze(
-            _experiment(rng),
-            arm="arm",
-            control="control",
-            metrics=[
-                incr.mean("y", covariate="x", covariate_missing=name, name=name) for name in FILLS
-            ],
-        ).rows
-        intervals = {row.metric: _interval(row) for row in rows}
-        for name in FILLS:
-            estimate, low, high = intervals[name]
-            found[name].append(estimate)
-            covered[name] += low <= TRUE_EFFECT <= high
-    return {
-        "mean": average(found["mean"]),
-        "zero": average(found["zero"]),
-        "indicator": average(found["indicator"]),
-        "mean held": share(covered["mean"], runs),
-        "zero held": share(covered["zero"], runs),
-        "indicator held": share(covered["indicator"], runs),
-    }
+        data = _experiment(rng)
+        found = incr.analyze(data, arm="arm", control="control", metrics=metrics).rows
+        for got, row in zip(rows.values(), found, strict=True):  # rows come as the metrics do
+            got.append(row)
+    result = {name: average([row.diff for row in got]) for name, got in rows.items()}
+    return result | {f"{name} held": held(got, "diff", TRUE_EFFECT) for name, got in rows.items()}
 
 
 @study(
@@ -131,37 +110,24 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         "10 against 100 plain": Figure(
             LATER,
             "plain interval, 10 users against 100, holds 0",
-            "94.8",
-            value=0.948,
-            rounding=0.0005,
+            "94.8%",
             near="and 94.8%",
         ),
     },
 )
 def covariate_coverage(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    sizes = {"5 against 50": (5, 50), "10 against 100": (10, 100)}
+    metrics = [incr.mean("y", covariate="x", name="one"), incr.mean("y", name="plain")]
     result: dict[str, Measured] = {}
-    for name, (treated_n, control_n) in sizes.items():
+    for name, treated_n, control_n in (("5 against 50", 5, 50), ("10 against 100", 10, 100)):
         arm = np.array(["control"] * control_n + ["treatment"] * treated_n)
-        covered = {"one": 0, "plain": 0}
+        adjusted, plain = [], []
         for _ in range(runs):
             x = rng.normal(size=len(arm))
             y = 20 + 0.7 * x + rng.normal(size=len(arm))
             data = pl.DataFrame({"arm": arm, "x": x, "y": y})
-            rows = incr.analyze(
-                data,
-                arm="arm",
-                control="control",
-                metrics=[
-                    incr.mean("y", covariate="x", name="one"),
-                    incr.mean("y", name="plain"),
-                ],
-            ).rows
-            intervals = {row.metric: _interval(row) for row in rows}
-            for metric in covered:
-                _, low, high = intervals[metric]
-                covered[metric] += low <= 0 <= high
-        result[name] = share(covered["one"], runs)
-        result[f"{name} later"] = result[name]
-        result[f"{name} plain"] = share(covered["plain"], runs)
+            one, other = incr.analyze(data, arm="arm", control="control", metrics=metrics).rows
+            adjusted.append(one)
+            plain.append(other)
+        result[name] = result[f"{name} later"] = held(adjusted, "diff")
+        result[f"{name} plain"] = held(plain, "diff")
     return result

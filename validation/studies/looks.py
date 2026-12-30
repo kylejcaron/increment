@@ -16,6 +16,7 @@ DIFFERENCES = "docs/differences.md"
 LATER = "docs/development/later.md"
 USERS = 5_000  # where no look has told a change or raised an alarm by then, none has
 ALPHA = 0.05
+CHANGE = ("better", "worse")
 # Of the plain gap's square over its boundary: below it, no look is analyzed. Chosen from the
 # runs whose alarm is lost in a separate simulation of 20,000 paths, before these studies ran:
 # 0 of 897 with normal values, 3 of 1,025 in the one-sided case. It cannot hide a package that
@@ -59,9 +60,9 @@ def _grid(users: int, least: int) -> list[int]:
     """Looks from 40 users on, `least` apart and, later, a fiftieth of the users so far.
 
     Used where a look after every user costs too much or the screen below does not serve. It can
-    only lose alarms: in separate simulations of 10,000 paths, 3.60% read 3.21% (exponential values,
-    10% treated), 0.47% read 0.45% (90% zeros, 5%), the median of 1,036 users read 1,045, and 6.6%
-    of canaries told read 6.3%.
+    only lose alarms: for false alarms in separate simulations of 10,000 paths, 3.60% read 3.21%
+    (exponential values, 10% treated) and 0.47% read 0.45% (90% zeros, 5%); the median of 1,036
+    users read 1,045, and 6.6% of canaries told read 6.3%.
     """
     looks, at = [], 40
     while at < users:
@@ -105,12 +106,12 @@ def _first_look(
     data: pl.DataFrame,
     plan: incr.Spec,
     looks: Iterable[int],
-    says: Callable[[str | None], bool],
+    words: tuple[str, ...] = CHANGE,
 ) -> tuple[int, int] | None:
-    """The first look whose finding `says` so, and the look before it."""
+    """The first look whose finding is one of `words`, and the look before it."""
     before = 0
     for users in looks:
-        if says(incr.analyze(data.head(users), plan).row().finding):
+        if incr.analyze(data.head(users), plan).row().finding in words:
             return before, users
         before = users
     return None
@@ -118,17 +119,13 @@ def _first_look(
 
 def _told(data: pl.DataFrame, plan: incr.Spec, looks: list[int]) -> int:
     """The users at which the metric was first called worse; twice the run's where never."""
-
-    def worse(finding: str | None) -> bool:
-        return finding == "worse"
-
-    found = _first_look(data, plan, looks, worse)
+    found = _first_look(data, plan, looks, ("worse",))
     if found is None:
         return 2 * USERS
     before, at = found
     while at - before > 1:  # back to the user at which it began, between the two looks
         middle = (before + at) // 2
-        if worse(incr.analyze(data.head(middle), plan).row().finding):
+        if incr.analyze(data.head(middle), plan).row().finding == "worse":
             at = middle
         else:
             before = middle
@@ -242,25 +239,31 @@ def told(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     }
 
 
-def _skewed_alarms(
+def _normal(rng: np.random.Generator) -> np.ndarray:
+    return rng.normal(10.0, 10.0, USERS)
+
+
+def _alarms(
     runs: int,
     rng: np.random.Generator,
     treated_share: float,
     draw: Callable[[np.random.Generator], np.ndarray],
+    looks_at: Callable[[np.ndarray, np.ndarray], list[int]],
 ) -> Measured:
-    """Skewed values in unequal arms, where the package leaves part of the larger arm out."""
-    plan, looks, day = _plan(treated_share, 200), _grid(USERS, 1), np.arange(USERS) // 200
+    """How often a run without an effect is called changed at a look; the plan is for 200 users."""
+    plan, day = _plan(treated_share, 200), np.arange(USERS) // 200
     alarms = 0
     for _ in range(runs):
-        data = _users(rng.random(USERS) < treated_share, draw(rng), day)
-        alarms += _first_look(data, plan, looks, lambda f: f in ("better", "worse")) is not None
+        treated, y = rng.random(USERS) < treated_share, draw(rng)
+        looks = looks_at(treated, y)
+        alarms += _first_look(_users(treated, y, day), plan, looks) is not None
     return share(alarms, runs)
 
 
 _FALSE_ALARMS = {
     "normal": "normal values, 35% treated",
-    "exponential": "exponential values, 10% treated",
-    "revenue": "90% zeros, 5% treated",
+    "exponential": "exponential values, 10% treated (a tenth of the runs)",
+    "revenue": "90% zeros, 5% treated (a tenth of the runs)",
 }
 
 
@@ -288,17 +291,11 @@ def false_alarms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     Normal values with 35% treated, the highest; exponential with 10% and 90% zeros with 5%,
     each on a tenth of the runs. Comparing whole arms, the last gives a third false alarms.
     """
-    plan, day = _plan(0.35, 200), np.arange(USERS) // 200
-    alarms = 0
-    for _ in range(runs):
-        treated, y = rng.random(USERS) < 0.35, rng.normal(10.0, 10.0, USERS)
-        looks = _screened(treated, y, 200)
-        data = _users(treated, y, day)
-        alarms += _first_look(data, plan, looks, lambda f: f in ("better", "worse")) is not None
+    fewer, grid = max(runs // 10, 1), _grid(USERS, 1)
     cases = {
-        "normal": share(alarms, runs),
-        "exponential": _skewed_alarms(max(runs // 10, 1), rng, 0.10, _exponential),
-        "revenue": _skewed_alarms(max(runs // 10, 1), rng, 0.05, _revenue),
+        "normal": _alarms(runs, rng, 0.35, _normal, lambda treated, y: _screened(treated, y, 200)),
+        "exponential": _alarms(fewer, rng, 0.10, _exponential, lambda treated, y: grid),
+        "revenue": _alarms(fewer, rng, 0.05, _revenue, lambda treated, y: grid),
     }
     return {
         f"{page}, {case}": measured
@@ -336,7 +333,7 @@ def other_shares(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         treated, y = rng.random(users) < 0.3, rng.exponential(10.0, users) * rise
         looks = _screened(treated, y, 500, lower_only=True)
         data = _users(treated, y, day)
-        alarms += _first_look(data, plan, looks, lambda f: f == "better") is not None
+        alarms += _first_look(data, plan, looks, ("better",)) is not None
     return {"worst": share(alarms, runs)}
 
 
@@ -363,13 +360,13 @@ def rollouts(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     called = 0
     for _ in range(runs):
         data = _users(rng.random(users) < chance, rise * rng.normal(10.0, 5.0, users), day)
-        called += _first_look(data, plan, looks, lambda f: f in ("better", "worse")) is not None
+        called += _first_look(data, plan, looks) is not None
     return {"rollouts": share(called, runs)}
 
 
-def _unseen(data: pl.DataFrame, plan: incr.Spec) -> bool:
-    """Whether the check of the arm sizes, run at the end of every day, never failed."""
-    return "allocation_mismatch" not in incr.analyze(data, plan).decision.reasons
+def _mismatch(data: pl.DataFrame, plan: incr.Spec) -> bool:
+    """Whether the check of the arm sizes, run at the end of every day, ever failed."""
+    return "allocation_mismatch" in incr.analyze(data, plan).decision.reasons
 
 
 @study(
@@ -392,7 +389,7 @@ def late_change(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     seen = 0
     for _ in range(runs):
         data = _users(rng.random(len(day)) < treated_by_day, rng.normal(10.0, 5.0, len(day)), day)
-        seen += not _unseen(data, plan)
+        seen += _mismatch(data, plan)
     return {"late": share(seen, runs)}
 
 
@@ -420,13 +417,13 @@ def small_change(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     week = week / week.sum()
     treated_by_day = np.where(np.arange(28) < np.searchsorted(week.cumsum(), 0.5), 0.08, 0.12)
     plan = _plan(0.10, 5_000)
-    unseen = 0
+    seen = 0
     for _ in range(runs):
         day = np.repeat(np.arange(28), rng.poisson(5_000 * week))
         treated = rng.random(len(day)) < treated_by_day[day]
         data = _users(treated, rng.normal(10.0, 5.0, len(day)), day)
-        unseen += _unseen(data, plan)
-    return {"seen": share(runs - unseen, runs), "unseen": share(unseen, runs)}
+        seen += _mismatch(data, plan)
+    return {"seen": share(seen, runs), "unseen": share(runs - seen, runs)}
 
 
 @study(
@@ -450,5 +447,5 @@ def weekend_job(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         monday = day + 7 - day % 7
         late = treated & (day % 7 >= 5) & (monday < days)  # the last weekend has no Monday
         data = _users(treated, rng.normal(10.0, 5.0, len(day)), np.where(late, monday, day))
-        blocked += not _unseen(data, plan)
+        blocked += _mismatch(data, plan)
     return {"weekend": share(blocked, runs)}

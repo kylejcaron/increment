@@ -3,11 +3,12 @@
 # slope times the covariate.
 # Run from the repository's folder: Rscript validation/references/covariate.R
 
-library(jsonlite)
+source("validation/references/_write.R")
 
 set.seed(21)
 
-# The slope both arms share: each arm weighs by 1 / n, and one with a constant covariate is left out.
+# The slope both arms share: each arm weighs by 1 / n, and one with a constant covariate
+# is left out.
 slope <- function(y_control, x_control, y_treatment, x_treatment) {
   arms <- list(list(y = y_control, x = x_control), list(y = y_treatment, x = x_treatment))
   arms <- Filter(function(arm) var(arm$x) > 0, arms)
@@ -54,12 +55,4 @@ out_cases <- lapply(cases, function(one) {
   one
 })
 
-out <- list(
-  tool = paste0("R ", getRversion(), ", cov, var and t.test from stats"),
-  generator = "validation/references/covariate.R",
-  cases = out_cases
-)
-dir.create("tests/references", recursive = TRUE, showWarnings = FALSE)
-writeLines(
-  toJSON(out, digits = NA, auto_unbox = TRUE, pretty = TRUE), "tests/references/covariate.json"
-)
+write_cases("covariate", "cov, var and t.test from stats", out_cases)

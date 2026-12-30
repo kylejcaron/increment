@@ -1,8 +1,8 @@
-# Frozen numbers of a percentile and its interval. R's qbinom and pbinom give the ranks, R's
+# Frozen numbers of a percentile and its interval. R's pbinom gives the ranks, R's
 # quantile the percentile; the width and the lift follow docs/development/methods/quantile.md.
 # Run from the repository's folder: Rscript validation/references/percentiles.R
 
-library(jsonlite)
+source("validation/references/_write.R")
 
 set.seed(23)
 
@@ -11,36 +11,25 @@ percentile <- function(y, q) unname(quantile(y, q, type = 7))
 
 # The ranks, from 1, that the quantile lies between, with t = level / 2 in each tail (quantile.md
 # 3.2). X counts the units below the quantile: Binomial(n, q). A is the largest rank with
-# P(X <= A - 1) at most t; B the smallest with P(X >= B) at most t, read with q itself. qbinom gives
-# a first guess; the tail is then stepped, because at an exact tie the inverse is one rank off.
+# P(X <= A - 1) at most t; B the smallest with P(X >= B) at most t. R's inverse, qbinom, is one
+# rank off at an exact tie, so the ranks that keep to t are counted.
 ranks <- function(n, q, level) {
   t <- level / 2
   # The note's "at most" is exact (quantile.md 3.2). pbinom evaluates an incomplete beta, and at
-  # this tie it returns 1/64 one ulp high, so a relative 1e-12 absorbs its rounding.
+  # the median of six units it returns 1/64 one ulp high, so a relative 1e-12 absorbs its rounding.
   limit <- t * (1 + 1e-12)
-  below <- function(a) pbinom(a - 1, n, q)
-  above <- function(b) pbinom(b - 1, n, q, lower.tail = FALSE)
-  a <- qbinom(t, n, q) + 1
-  while (a >= 1 && below(a) > limit) a <- a - 1
-  while (a < n && below(a + 1) <= limit) a <- a + 1
-  b <- qbinom(1 - t, n, q) + 1
-  while (b > 1 && above(b - 1) <= limit) b <- b - 1
-  while (b <= n && above(b) > limit) b <- b + 1
-  if (a < 1 || b > n) NULL else c(a, b)
+  a <- sum(pbinom(0:(n - 1), n, q) <= limit)
+  b <- n + 1 - sum(pbinom(0:(n - 1), n, q, lower.tail = FALSE) <= limit)
+  stopifnot(a >= 1, b <= n)
+  c(a, b)
 }
 
 # One arm: its percentile, the ranks at the level, the ends of the bracket and half its log width.
 bracket <- function(y, q, level) {
   y <- sort(y)
   found <- ranks(length(y), q, level)
-  stopifnot(!is.null(found))
   inside <- y[found[1]:found[2]]
   stopifnot(!anyDuplicated(inside)) # the width below takes distinct values in the bracket
-  naive <- qbinom(level / 2, length(y), q)
-  cat(sprintf("n=%d q=%g: ranks %d-%d, ends %s and %s, percentile %s; naive inverse lower rank %d\n",
-              length(y), q, found[1], found[2], format(inside[1], digits = 17),
-              format(inside[length(inside)], digits = 17), format(percentile(y, q), digits = 17),
-              naive))
   list(
     point = percentile(y, q),
     low_rank = found[1],
@@ -104,11 +93,4 @@ out_cases <- lapply(cases, function(one) {
   )
 })
 
-out <- list(
-  tool = paste0("R ", getRversion(), ", qbinom and pbinom from stats"),
-  generator = "validation/references/percentiles.R",
-  cases = out_cases
-)
-dir.create("tests/references", recursive = TRUE, showWarnings = FALSE)
-writeLines(toJSON(out, digits = NA, auto_unbox = TRUE, pretty = TRUE),
-           "tests/references/percentiles.json")
+write_cases("percentiles", "pbinom and quantile from stats", out_cases)

@@ -2,7 +2,7 @@
 # the DerSimonian-Laird spread, the Hartung-Knapp pooled effect, I^2 and the Higgins-Thompson
 # ends of I^2. Run from the repository's folder: Rscript validation/references/segments.R
 
-library(jsonlite)
+source("validation/references/_write.R")
 library(metafor)
 
 set.seed(20261229)
@@ -39,21 +39,10 @@ run_case <- function(case) {
     pooled_upper = hartung$ci.ub
   )
   # The package shows no point I^2 below five segments; its ends are shown from three on.
-  if (case$segments >= 5) {
-    expected$i2 <- fit$I2 / 100
-  } else {
-    message(sprintf("%s: I^2 left out, the package shows none; metafor gives %.17g",
-                    case$name, fit$I2 / 100))
-  }
+  if (case$segments >= 5) expected$i2 <- fit$I2 / 100
   expected$i2_lower <- unname(ends[["ci.lb"]])
   expected$i2_upper <- unname(ends[["ci.ub"]])
   list(name = case$name, inputs = inputs, expected = expected)
 }
 
-output <- list(
-  tool = sprintf("R %s, metafor %s", getRversion(), packageVersion("metafor")),
-  generator = "validation/references/segments.R",
-  cases = lapply(cases, run_case)
-)
-writeLines(toJSON(output, digits = NA, auto_unbox = TRUE, pretty = TRUE),
-           "tests/references/segments.json")
+write_cases("segments", paste("metafor", packageVersion("metafor")), lapply(cases, run_case))

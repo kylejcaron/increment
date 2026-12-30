@@ -1,11 +1,9 @@
 """What a user notices of the plain comparison: its numbers, verdicts, withheld rows and refusals."""
 
-import json
 import math
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -16,6 +14,8 @@ from increment.cells import SIZE, Arms, Key, Reading, Row, Slice, Test
 from increment.compare import Estimate, balance_note, cells, compare, joint_row, slope
 from increment.errors import IncrementError
 from increment.moments import Moments, bernoulli, centred
+
+from .references import cases
 
 KEY = Key("m", "t")
 
@@ -561,10 +561,7 @@ def test_a_lift_without_an_error_of_its_own_is_not_tested():
     assert (row.p_value, row.rejected) == (None, None)
 
 
-REFERENCE = json.loads((Path(__file__).parent / "references" / "plain.json").read_text())
-
-
-@pytest.mark.parametrize("case", REFERENCE["cases"], ids=[c["name"] for c in REFERENCE["cases"]])
+@pytest.mark.parametrize("case", cases("plain"))
 def test_a_row_matches_r_t_test_and_the_method_note(case):
     """Frozen by validation/references/plain.R: R's t.test for the difference, qt and pt for lift."""
     inputs, expected = case["inputs"], case["expected"]
@@ -573,27 +570,21 @@ def test_a_row_matches_r_t_test_and_the_method_note(case):
     )
     level = inputs["level"]
     row = cell.cut(Test(level))
-    shown = [row.diff.point, row.diff.df, row.lift.point, row.lift.df]
-    names = ["difference", "difference_df", "lift", "lift_df"]
-    assert shown == pytest.approx([expected[name] for name in names], rel=1e-9, abs=0.0)
+    shown = {
+        "difference": row.diff.point,
+        "difference_df": row.diff.df,
+        "lift": row.lift.point,
+        "lift_df": row.lift.df,
+    }
+    assert shown == pytest.approx({name: expected[name] for name in shown}, rel=1e-9, abs=0.0)
     for side in ("two-sided", "greater", "less"):
-        found = expected[side]
         cut = cell.cut(Test(level, side))
-        on_diff = cell.cut(Test(level, side, scale="diff"))
-        shown = [
-            cut.diff.lower,
-            cut.diff.upper,
-            cut.lift.lower,
-            cut.lift.upper,
-            on_diff.p_value,
-            cut.p_value,
-        ]
-        names = [
-            "difference_lower",
-            "difference_upper",
-            "lift_lower",
-            "lift_upper",
-            "difference_p_value",
-            "lift_p_value",
-        ]
-        assert shown == pytest.approx([found[name] for name in names], rel=1e-9, abs=0.0)
+        shown = {
+            "difference_lower": cut.diff.lower,
+            "difference_upper": cut.diff.upper,
+            "difference_p_value": cell.cut(Test(level, side, scale="diff")).p_value,
+            "lift_lower": cut.lift.lower,
+            "lift_upper": cut.lift.upper,
+            "lift_p_value": cut.p_value,
+        }
+        assert shown == pytest.approx(expected[side], rel=1e-9, abs=0.0)

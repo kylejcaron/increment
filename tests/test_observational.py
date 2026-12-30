@@ -2,10 +2,8 @@
 compared, what is said, and what is refused.
 """
 
-import json
 import math
 from itertools import permutations
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -15,6 +13,8 @@ from scipy import stats
 from scipy.special import expit
 
 import increment as incr
+
+from .references import cases
 
 RNG = np.random.default_rng(5)
 N = 900
@@ -157,16 +157,8 @@ class Linear:
         return np.column_stack([np.ones(len(x)), x]) @ self.b
 
 
-CASES = json.loads((Path(__file__).parent / "references" / "adjustment.json").read_text())["cases"]
-FIELD = {"diff": "diff", "diff_se": "diff_se", "lower": "diff_lower", "upper": "diff_upper"}
-ADJUSTED = [
-    pytest.param(case, method, id=f"{case['name']} / {method}")
-    for case in CASES
-    for method in case["expected"]
-]
-
-
-@pytest.mark.parametrize(("case", "method"), ADJUSTED)
+@pytest.mark.parametrize("method", ["dml", "aipw", "iptw"])
+@pytest.mark.parametrize("case", cases("adjustment"))
 def test_the_adjusted_results_are_doubleml_and_statsmodels_on_the_same_folds(case, method):
     """Frozen by validation/references/adjustment.py: DoubleML's partially linear model (dml) and
     its interactive model with the ATE score (aipw), and statsmodels' weighted least squares with
@@ -187,7 +179,7 @@ def test_the_adjusted_results_are_doubleml_and_statsmodels_on_the_same_folds(cas
         **crossfit,
     ).row()
     for name, value in case["expected"][method].items():
-        assert getattr(row, FIELD[name]) == pytest.approx(value, rel=1e-9, abs=0.0)
+        assert getattr(row, name) == pytest.approx(value, rel=1e-9, abs=0.0), name
 
 
 def test_what_happens_in_one_shared_cluster_moves_the_difference_by_its_shares():

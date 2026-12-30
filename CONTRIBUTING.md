@@ -117,8 +117,8 @@ A test without `integration` that opens a warehouse or a process fails and says 
   saved file that opens. Rule 12 of the engineering standard says how much.
 - **Where.** One file for each part of the package. Add to the file of the feature.
 - **Expected values** come from a closed form, another tool, or the method note, with
-  the source named in the test. Never from running the code. A case from another tool is a
-  file in `tests/references/`, written by its generator in `validation/references/`.
+  the source named in the test. Never from running the code. Numbers from a tool the tests
+  cannot run are a file in `tests/references/`, written by its generator in `validation/references/`.
 - **See it fail.** Break the code by one line, watch the test catch it, and undo it.
   For a fixed bug, run the test on the code before the fix, in a second worktree.
 - **Random tables** use a fixed seed. A study of coverage or error rates is a file in
