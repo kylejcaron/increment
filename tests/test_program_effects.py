@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from functools import cache
-from math import isfinite
+from math import isfinite, sqrt
 from pathlib import Path
 
 import pytest
@@ -59,6 +59,35 @@ def test_a_weighted_total_matches_a_dense_grid(name):
     assert (got.lower, got.upper) == pytest.approx(
         (expected["lower"], expected["upper"]), abs=3e-3 * width
     )
+
+
+def test_with_nothing_monitored_the_average_is_the_plain_mean():
+    case = _ORACLE["mixed_sizes"]
+    k = len(case["y"])
+    estimate, se, lower, upper = _oracle_fit("mixed_sizes").average_with_monitored([False] * k)
+    assert estimate == pytest.approx(sum(case["y"]) / k, rel=1e-12)
+    assert se == pytest.approx(sqrt(sum(s * s for s in case["se"])) / k, rel=1e-12)
+    assert (lower, upper) == pytest.approx(
+        (estimate - 1.959963984540054 * se, estimate + 1.959963984540054 * se), rel=1e-12
+    )
+
+
+def test_unmonitored_experiments_enter_at_their_estimates():
+    # Permuted input: the fixture is already sorted by se, so its sort order is the identity.
+    case = _ORACLE["mixed_sizes"]
+    perm = [3, 7, 0, 5, 1, 6, 2, 4]
+    y = [case["y"][i] for i in perm]
+    se_in = [case["se"][i] for i in perm]
+    k = len(y)
+    flags = [i % 2 == 0 for i in range(k)]
+    fit = _fit(y, se_in)
+    estimate, se, _, _ = fit.average_with_monitored(flags)
+    unmonitored = [i for i in range(k) if not flags[i]]
+    measured = sum(y[i] for i in unmonitored) / k
+    monitored = fit.weighted_total([float(f) for f in flags]).total / k
+    assert estimate == pytest.approx(measured + monitored, rel=1e-9)
+    # The unmonitored sampling variance is part of the total's variance.
+    assert se >= sqrt(sum(se_in[i] ** 2 for i in unmonitored)) / k
 
 
 def test_a_weighted_total_is_unchanged_by_rerun_and_sums_its_effects():
