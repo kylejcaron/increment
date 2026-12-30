@@ -557,6 +557,20 @@ def test_a_one_sided_row_of_the_large_sample_method_reads_both_ends_at_twice_alp
         assert row.confidence == pytest.approx(0.90)
 
 
+def test_a_one_sided_secondary_that_was_not_selected_reads_one_minus_its_level():
+    """Two secondaries share fdr, so each is cut at 0.02 and, being in the family, not at twice it."""
+    rng = np.random.default_rng(8)
+    flat = [pl.Series(name, rng.normal(10.0, 1.0, N)) for name in ("x", "y")]
+    metrics = [SPEND] + [incr.mean(name, role="secondary") for name in ("x", "y")]
+    given = {"alternative": "greater", "fdr": 0.04}
+    found = look(TABLE.with_columns(flat), metrics, ROUGH, **given)
+    for name in ("x", "y"):
+        row = found.row(metric=name)
+        assert row.selected is False and row.reason is None
+        assert None not in (row.lift_lower, row.lift_upper)
+        assert row.confidence == pytest.approx(0.98)
+
+
 def test_a_loss_beyond_its_margin_is_worse_at_a_look_too():
     """As are clicks if fewer are better: they rise threefold, against a margin of a half."""
     guard = incr.conversion("click", role="guardrail", better="lower", margin_lift=0.5)

@@ -385,7 +385,7 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     if isinstance(estimate, JointArms) and (lift is None or test.scale == "diff"):
         shown = found.difference
         gap = nearest(estimate.treatment - estimate.control)
-        difference = _effect(gap, shown, test.level, spent)
+        difference = _effect(gap, shown, spent)
     if reason is None and point is None:
         reason = "nonpositive_mean" if lift is None else "not_representable"
     if reason is None and None in shown:
@@ -404,7 +404,7 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         n_control=control.n if control else 0,
         n_treatment=treatment.n if treatment else 0,
         successes=(control.successes, treatment.successes) if counted and estimate else None,
-        lift=_effect(point, (lower, upper), test.level, spent),
+        lift=_effect(point, (lower, upper), spent),
         diff=difference,
         scale="lift" if difference is None else "diff",
         rejected=found.rejected,
@@ -414,11 +414,9 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     )
 
 
-def _effect(point: float | None, ends: Ends, level: float, spent: float) -> Effect:
+def _effect(point: float | None, ends: Ends, spent: float) -> Effect:
     lower, upper = ends
-    confidence = None
-    if lower is not None or upper is not None:
-        confidence = 1.0 - (level if None in ends else spent)
+    confidence = None if lower is None and upper is None else 1.0 - spent
     return Effect(point, lower=lower, upper=upper, confidence=confidence)
 
 
