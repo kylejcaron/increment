@@ -309,17 +309,14 @@ class UnitSteps:
             return {f"low_{name}": value.min(where=fits)}
         if measure.kind == "max":
             return {f"high_{name}": value.max(where=fits)}
-        return {f"sum_{name}": self._sum_of(value, fits, measure)}
+        return {f"sum_{name}": self._sum_of(value, fits)}
 
-    def _sum_of(self, values: object, where: object, measure: Measure) -> object:
+    def _sum_of(self, values: object, where: object) -> object:
         """A unit's sum: in the order of its values where a row per unit is fetched, so that a later
-        look reads the same bits (§3.5). Integers and truth values add up exactly in any order, and
-        elsewhere the SQL stays as it was.
+        look reads the same bits (§3.5). Elsewhere the SQL stays as it was.
         """
-        kind = measure.events.table[measure.column].type()
-        if self.fetched and not (kind.is_integer() or kind.is_boolean()):
-            return self.query.unit_total(values, where)
-        return self.query.total(values, where)
+        add = self.query.unit_total if self.fetched else self.query.total
+        return add(values, where)
 
     def _units(self) -> object:
         """Every enrolled unit with its values over whole windows (§2.4)."""
@@ -378,7 +375,7 @@ class UnitSteps:
                     continue
                 held = days[f"{state}_{name}"]
                 if state == "sum" and one.kind != "distinct":
-                    total = self._sum_of(held, inside, one)
+                    total = self._sum_of(held, inside)
                 else:
                     total = getattr(held, add)(where=inside)
                 found[f"{state}_{name}"] = total
