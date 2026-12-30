@@ -1,7 +1,9 @@
 """`incr.program.record`: a programme's track record over saved experiment results."""
 
+import json
 import math
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import polars as pl
@@ -110,12 +112,7 @@ def test_a_record_averages_its_experiments_as_differences(tmp_path):
     half = Z * 0.263523138347365
     assert averaged(line) == pytest.approx((0.8, 0.8 - half, 0.8 + half), rel=1e-12)
     assert (line.experiments, line.included, line.reason) == (6, 6, None)
-    assert (line.chance_above_zero, line.next_lower, line.next_upper, line.measured) == (
-        None,
-        None,
-        None,
-        None,
-    )
+    assert line.measured is None
     assert found.metric == "y"
     assert found.shipped.reason == "no_launches"
 
@@ -142,6 +139,68 @@ def test_a_record_averages_its_experiments_as_corrected_lifts(tmp_path):
         (math.expm1(0.09), math.hypot(0.05, 0.06)), rel=1e-12
     )
     assert first.corrected is None
+
+
+def test_a_record_forecasts_the_next_experiment_as_a_dense_grid_does(tmp_path):
+    fixture = Path(__file__).parent / "program_effects.json"
+    case = json.loads(fixture.read_text())["cases"]["ten"]
+    line = lines(recorded(tmp_path, differences(case["y"], case["se"])))["diff"]
+    expected = case["next_effect"]
+    width = expected["upper"] - expected["lower"]
+    assert line.chance_above_zero == pytest.approx(expected["probability_increase"], abs=3e-4)
+    assert (line.next_lower, line.next_upper) == pytest.approx(
+        (expected["lower"], expected["upper"]), abs=1e-3 * width
+    )
+
+
+QUIET = [0.1, -0.2, 0.3, 0.0, -0.1, 0.2, -0.3, 0.1]
+STOPPED = [2.0, 2.5, 3.0]  # the differences of the experiments with looks
+
+
+def with_looks(quiet):
+    """`quiet` experiments without looks, and three with looks and far larger estimates."""
+    out = differences(QUIET[:quiet], [0.5] * quiet)
+    for k, d in enumerate(STOPPED, quiet + 1):
+        stopped = saved_row(treatment=10.0 + d, diff=d, lift=d / 10)
+        out[f"e{k}"] = result([stopped], sequential=incr.Sequential(method="asymptotic"))
+    return out
+
+
+@pytest.mark.parametrize(("quiet", "corrected"), [(8, True), (7, True), (6, False)])
+def test_monitored_experiments_are_corrected_from_ten_on(tmp_path, quiet, corrected):
+    found = recorded(tmp_path, with_looks(quiet))
+    line = lines(found)["diff"]
+    plain = (sum(QUIET[:quiet]) + sum(STOPPED)) / (quiet + 3)
+    stopped = [f"e{k}" for k in range(quiet + 1, quiet + 4)]
+    if corrected:
+        assert line.measured == pytest.approx(plain, rel=1e-12)
+        assert sum(QUIET[:quiet]) / quiet < line.average < line.measured
+        assert line.average_lower < line.average < line.average_upper
+        assert lines(found)["lift"].measured is not None
+        assert noted(found)["monitored_corrected"] == stopped
+        assert "monitored" not in noted(found)
+    else:
+        assert line.measured is None
+        assert line.average == pytest.approx(plain, rel=1e-12)
+        assert noted(found)["monitored"] == stopped
+        assert "monitored_corrected" not in noted(found)
+
+
+def test_a_model_that_cannot_integrate_costs_only_its_own_fields(tmp_path, monkeypatch):
+    def unresolved(y, se):
+        raise ArithmeticError("Cannot resolve requested quantile in effect units")
+
+    monkeypatch.setattr("increment.program.effects.fit", unresolved)
+    found = recorded(tmp_path, with_looks(8))
+    line = lines(found)["diff"]
+    plain = (sum(QUIET) + sum(STOPPED)) / 11
+    assert line.average == pytest.approx(plain, rel=1e-12)
+    assert line.average_lower < plain < line.average_upper
+    assert line.reason == "model_not_integrated"
+    assert (line.chance_above_zero, line.next_lower, line.next_upper) == (None, None, None)
+    assert line.measured is None
+    assert "monitored_corrected" not in noted(found)
+    assert noted(found)["monitored"] == ["e9", "e10", "e11"]
 
 
 def unusable(kind):
@@ -268,6 +327,20 @@ def test_a_records_estimates_pool_as_a_table_of_them_does(tmp_path):
     assert got["lift"] == pytest.approx(pooled(typed.head(3))["lift"], rel=1e-12)
 
     frame = record.to_frame(backend="polars")
+    assert frame.columns == [
+        "experiment",
+        "diff",
+        "diff_se",
+        "lift",
+        "log_lift_se",
+        "finding",
+        "monitored",
+        "plain",
+        "launched",
+        "units",
+        "corrected",
+        "reason",
+    ]
     assert frame["experiment"].to_list() == list(results)
     assert frame["reason"].to_list() == [None, None, None, None, "sample_ratio_mismatch", None]
     assert frame.filter(pl.col("monitored"))["experiment"].to_list() == ["looked"]

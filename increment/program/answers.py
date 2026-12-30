@@ -2,7 +2,7 @@
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
@@ -12,15 +12,16 @@ from increment.columns import missing, open_table
 from increment.design import label
 from increment.errors import IncrementError, check_text, refuse
 from increment.numerics import lift_interval
-from increment.program import averages, reading
+from increment.program import averages, effects, reading
 from increment.tables import Piece, Printed, as_frame, as_text
 
-FEW = 10  # fewer experiments than this on a scale are noted
+FEW = 10  # fewer on a scale: noted, and monitored experiments enter as measured
 SHOWN, NOTED = 0.05, 0.15  # leftover lean of lifts: range shown, shown with a note, or withheld
 FINDINGS = ("better", "worse", "no_worse", "inconclusive")  # the findings that judge an experiment
 NOTES = {
     "few_experiments": "there are fewer than ten experiments, so the average is noisy",
     "skewed_lifts": "the arms are skewed enough that a range of the average lift may hold less often than stated",
+    "monitored_corrected": "these experiments had looks, so they enter the average by the model's estimate of their effects, not as measured",
     "lifts_uncorrected": "the result keeps no arm errors, so its lift is averaged without a correction for skew",
     "no_lift": "there is no lift, so the experiment counts on differences alone",
 }
@@ -31,8 +32,24 @@ REASONS = (
     | {
         "no_run": "the store holds no run of this experiment, or none before the day asked",
         "too_few_experiments": "fewer than two experiments have an estimate on this scale",
+        "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
         "no_launches": "the table has no launched experiment with units, so there is no total",
     }
+)
+# What `to_frame()` gives
+COLUMNS = (
+    "experiment",
+    "diff",
+    "diff_se",
+    "lift",
+    "log_lift_se",
+    "finding",
+    "monitored",
+    "plain",
+    "launched",
+    "units",
+    "corrected",
+    "reason",
 )
 # What `estimates()` gives, under the names that `incr.heterogeneity.test` reads.
 ESTIMATES = (
@@ -114,8 +131,7 @@ class TrackRecord(Printed):
 
     def to_frame(self, backend: str | None = None) -> Any:
         """One row per experiment of the table, as a dataframe."""
-        names = [one.name for one in fields(ExperimentLine)]
-        return as_frame(self.experiments, names, backend, ExperimentLine)
+        return as_frame(self.experiments, COLUMNS, backend, ExperimentLine)
 
     def estimates(self, backend: str | None = None) -> Any:
         """The experiments that may be pooled, as the table `incr.heterogeneity.test` reads.
@@ -137,6 +153,7 @@ class TrackRecord(Printed):
         names = ["scale", "average", "average_lower", "average_upper"]
         names += ["wins", "losses", "judged", "reason"]
         parts: list[Piece] = [f"metric {self.metric!r}: {counted}", "", as_text(self.lines, names)]
+        parts += [_forecast(line) for line in self.lines if line.chance_above_zero is not None]
         parts += [
             f"{line.scale}: {REASONS[line.reason]}"
             for line in self.lines
@@ -177,7 +194,7 @@ def record(
         lines=tuple(line for line, _ in scales),
         experiments=found,
         shipped=Shipped(reason="no_launches"),
-        notes=_notes(found, reads, [skewed for _, skewed in scales]),
+        notes=_notes(found, reads, [made for _, made in scales]),
     )
 
 
@@ -250,8 +267,8 @@ def _line(name: str, read: reading.Read | None) -> ExperimentLine:
 
 def _scale(
     scale: str, names: Sequence[str], reads: Mapping[str, reading.Read]
-) -> tuple[RecordLine, list[str]]:
-    """The line of one scale, and the experiments to note where its lifts lean."""
+) -> tuple[RecordLine, dict[str, list[str]]]:
+    """The line of one scale, and by note the experiments that it gives cause to name."""
     used = {
         name: (read.row, read.estimates[scale])
         for name, read in reads.items()
@@ -266,37 +283,110 @@ def _scale(
         "losses": findings.count("worse"),
         "judged": sum(one in FINDINGS for one in findings),
     }
-    if len(used) < 2:
-        return RecordLine(**counts, reason="too_few_experiments"), []
     estimates = [one for _, one in used.values()]
-    v, df = [one.v for one in estimates], [one.df for one in estimates]
-    if scale == "diff":
-        mean, _, lower, upper = averages.plain_mean([one.y for one in estimates], v, df)
-        line = RecordLine(**counts, average=mean, average_lower=lower, average_upper=upper)
-        return line, []
+    flags = [one.monitored for one in estimates]
+    monitored = [name for name, flag in zip(used, flags, strict=True) if flag]
+    if len(used) < 2:
+        return RecordLine(**counts, reason="too_few_experiments"), {"monitored": monitored}
+    y, v, df = (
+        [one.y for one in estimates],
+        [one.v for one in estimates],
+        [one.df for one in estimates],
+    )
+    armed = {}
+    if scale == "lift":
+        armed = {
+            name: (averages.corrected(one.y, one.q_control, one.q_treatment), one)
+            for name, (_, one) in used.items()
+            if one.q_control is not None and one.q_treatment is not None
+        }
+        y = [armed[name][0] if name in armed else one.y for name, (_, one) in used.items()]
+    correct = bool(monitored) and len(used) >= FEW
+    forecast, model, unresolved = _model(y, v, flags if correct else None)
 
-    armed = {
-        name: (averages.corrected(one.y, one.q_control, one.q_treatment), one)
-        for name, (_, one) in used.items()
-        if one.q_control is not None and one.q_treatment is not None
+    mean, _, lower, upper = averages.plain_mean(y, v, df)
+    error, degrees, measured = None, averages.reference(v, df), None
+    if model is not None:
+        measured, (mean, error, lower, upper) = mean, model
+        degrees = None
+    made = {"monitored_corrected": monitored} if model is not None else {"monitored": monitored}
+    reason = "model_not_integrated" if unresolved else None
+    if scale == "lift":
+        lifts = [lift for lift, _ in armed.values()]
+        q = [(one.q_control, one.q_treatment) for _, one in armed.values()]
+        if error is None:
+            error = averages.average_error(lifts, q, v)
+        else:
+            error = math.hypot(error, math.sqrt(averages.excess(lifts, q) / len(y)))
+        lean = averages.leftover(lifts, error, q)
+        mean, lower, upper = lift_interval(mean, error, degrees, 0.025)
+        measured = None if measured is None else math.expm1(measured)
+        if lean > NOTED:
+            lower = upper = None
+            reason = "skewed_lifts"
+        elif lean > SHOWN:
+            made["skewed_lifts"] = list(armed)
+    line = RecordLine(
+        **counts,
+        average=mean,
+        average_lower=lower,
+        average_upper=upper,
+        measured=measured,
+        reason=reason,
+        **_next(scale, forecast),
+    )
+    return line, made
+
+
+def _model(
+    y: Sequence[float], v: Sequence[float], monitored: Sequence[bool] | None
+) -> tuple[effects.NextEffect | None, tuple[float, float, float, float] | None, bool]:
+    """The forecast, the average corrected for `monitored` where given, and whether the model
+    failed to integrate either."""
+    try:
+        fit = effects.fit(y, [math.sqrt(one) for one in v])
+    except ArithmeticError:
+        return None, None, True
+    forecast = average = None
+    unresolved = False
+    try:
+        forecast = fit.next_effect()
+    except ArithmeticError:
+        unresolved = True
+    if monitored is not None:
+        try:
+            average = fit.average_with_monitored(monitored)
+        except ArithmeticError:
+            unresolved = True
+    return forecast, average, unresolved
+
+
+def _next(scale: str, forecast: effects.NextEffect | None) -> dict[str, float]:
+    """The forecast's fields of a line, turned back into lifts on "lift"."""
+    if forecast is None:
+        return {}
+    ends = (forecast.lower, forecast.upper)
+    lower, upper = map(math.expm1, ends) if scale == "lift" else ends
+    return {
+        "chance_above_zero": forecast.chance_above_zero,
+        "next_lower": lower,
+        "next_upper": upper,
     }
-    y = [armed[name][0] if name in armed else one.y for name, (_, one) in used.items()]
-    lifts = [lift for lift, _ in armed.values()]
-    q = [(one.q_control, one.q_treatment) for _, one in armed.values()]
-    error = averages.average_error(lifts, q, v)
-    lean = averages.leftover(lifts, error, q)
-    mean = math.fsum(y) / len(y)
-    average, lower, upper = lift_interval(mean, error, averages.reference(v, df), 0.025)
-    if lean > NOTED:
-        return RecordLine(**counts, average=average, reason="skewed_lifts"), []
-    line = RecordLine(**counts, average=average, average_lower=lower, average_upper=upper)
-    return line, list(armed) if lean > SHOWN else []
+
+
+def _forecast(line: RecordLine) -> str:
+    form = "+.1%" if line.scale == "lift" else "+.3g"
+    return (
+        f"{line.scale}: the next experiment's effect is above zero with a chance of "
+        f"{min(99, math.floor(100 * line.chance_above_zero))}%, and is expected between "
+        f"{line.next_lower:{form}} and {line.next_upper:{form}}"
+    )
 
 
 def _notes(
     lines: Sequence[ExperimentLine],
     reads: Mapping[str, reading.Read],
-    skewed: Sequence[list[str]],
+    scales: Sequence[Mapping[str, list[str]]],
 ) -> tuple[Note, ...]:
     named: dict[str, list[str]] = {code: [] for code in (*NOTES, *reading.NOTES)}
     included = {scale: [] for scale in reading.SCALES}
@@ -310,7 +400,8 @@ def _notes(
             if one.y is not None:
                 included[scale].append(name)
         for code in dict.fromkeys((*lift.notes, *diff.notes)):
-            named[code].append(name)
+            if code != "monitored":  # each scale says whether it was corrected
+                named[code].append(name)
         if lift.y is not None and (lift.q_control is None or lift.q_treatment is None):
             named["lifts_uncorrected"].append(name)
         if lift.y is None and diff.y is not None:
@@ -318,7 +409,9 @@ def _notes(
             reasons[name] = lift.reason
     few = {name for names in included.values() if 2 <= len(names) < FEW for name in names}
     named["few_experiments"] = [line.experiment for line in lines if line.experiment in few]
-    named["skewed_lifts"] = [name for names in skewed for name in names]
+    for code in ("monitored", "monitored_corrected", "skewed_lifts"):
+        held = {name for made in scales for name in made.get(code, ())}
+        named[code] = [line.experiment for line in lines if line.experiment in held]
     notes = []
     for code, names in named.items():
         if not names:

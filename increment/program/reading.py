@@ -8,7 +8,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from increment import pool
-from increment.cells import REASONS as CORE
 from increment.numerics import welch_df
 from increment.result import Result, ResultRow
 
@@ -22,7 +21,6 @@ REASONS = {
     "other_definition": "the experiment measured this metric another way: its kind, cap, floor, q, band or days differ from most others",
     "no_plain_estimate": "the result keeps no arm averages, arm errors or counts, or an arm has under two units",
     "no_error_on_scale": "the result has no error on this scale, so no estimate is possible",
-    "nonpositive_mean": CORE["nonpositive_mean"],
 }
 NOTES = {
     "monitored": "the experiment had looks, and it is read by its arms' plain averages and errors, which do not allow for stopping at a look",
