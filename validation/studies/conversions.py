@@ -125,6 +125,7 @@ def _power() -> float:
     # Control counts outside 58 to 146 are left out: they hold 2.6e-6 of the chance, so the sum
     # is that far below the exact power at most. The least treatment count that reads a rise is
     # found by bisection, which assumes the verdict turns to a rise once as the count grows.
+    # That was checked by a full scan at control counts 60, 100 and 145, not at every count.
     for x in range(58, 147):
         least = bisect.bisect_left(range(1001), True, key=partial(_found_higher, x))
         power += control[x] * treatment[least:].sum()
