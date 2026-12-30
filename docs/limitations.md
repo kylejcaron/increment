@@ -177,6 +177,21 @@ What a check cannot show:
 
 - A saved plan holds when it was written, and a result says whether it was made with one. The files say so; they do not prove it. Anyone who can write the folder can change them.
 
+### Track record
+
+- Launched changes are assumed to add up without overlap, each unit counted once over the metric's window and nothing later. The total depends on it.
+- Under ten experiments the forecast and the total lean on the model's assumptions. The note `few_experiments` says so.
+- The total's 95% range held 85% to 89% of the time in three of six simulated settings where a few experiments had effects many times larger than the rest, with the truth above the range. So the total understates a rare, very large winner. In the other settings it held 94% to 99%.
+- With 100 experiments, one arm of 1,000 units against 9,000 and a skewed metric, the forecast of the next difference held 90.5% of the time, and every miss lay above the range, so it leans low. The note `small_arms` names each such experiment.
+- A pooled effect has no correction for experiments stopped at a look, so `record.estimates()` leaves them out.
+- A long-term metric and an encouragement design are not read; they are left out with `shared_index` and `no_row`.
+- A record as of a day cannot use a run saved after that day, so an experiment saved again later is missing from records of earlier days.
+- A lift is left out where an arm's average is too close to zero for its noise (`unreliable_lift`). That holds for an experiment estimated with a covariate too, even where its own lift looks precise.
+- When the experiments' standard errors differ by more than a few hundred times, there is no forecast and no total (`model_not_integrated`). A programme close to that limit can take about ten seconds.
+- The simulation covered a skewed mean only: not ratios, clustered users or several treatment arms.
+
+The [guide](guides/track-record.md) shows the calls, and [what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) in the method note gives the simulation's settings and counts.
+
 ## What it does not do yet
 
 What can be combined is in [one table](api.md#what-combines); "no" there is refused before any data is read, with the way around it. Beside that:

@@ -136,7 +136,7 @@ Shipped(total=183862.8165557371, lower=153144.93006935733, upper=214604.11005111
 - `total`: the model's sum of units times each experiment's effect, with `lower` and `upper` as its 95% range. Here it is below `measured`, because the launched experiments were chosen for doing well, so their measured effects run high, and the model allows for that.
 - `measured`: the plain sum of units times the measured difference. Use it to check `total` against your own count.
 - `launched` and `counted`: how many changes shipped, and how many of them have units and a difference.
-- `days`: the number of days of outcome each unit's effect covers, where the saved results say one. It is set only when the included results agree on one number. It is empty here, because the metric has no `days=`. Experiments that measured another window were already left out as `other_definition`.
+- `days`: the number of days of outcome each unit's effect covers, where the saved results say one. It is the one number the included results say, and a result that does not say its days does not change it. It is empty here, because the metric has no `days=`. Experiments that measured another window were already left out as `other_definition`.
 - `reason`: why there is no total, such as `no_launches`. When the total is missing for want of experiments or of the model, `measured` and the counts are still given.
 
 How many units a change reached is yours to count: the users who got it in the period you report. For 40,000 new users a week over 13 weeks, `units = 40_000 * 13`.
@@ -176,7 +176,7 @@ The twelve experiments of the example are different changes, so the test finds t
 
 ## How often the ranges hold
 
-The simulation ran 200 programmes at each of 14 settings, through `incr.analyze`, `incr.Store` and `incr.program.record`. Each experiment had 10,000 units. Its true effect was either alike across experiments, or in the "a few very large" settings drawn from a much wider spread for 5% of experiments.
+The simulation ran 200 programmes at each of 14 settings, through `incr.analyze`, `incr.Store` and `incr.program.record`. Each experiment had 10,000 units. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives the full settings and counts. Its true effect was either alike across experiments, or in the "a few very large" settings drawn from a much wider spread for 5% of experiments.
 
 A range held when it contained the truth. The average's range held 92% to 98% of the time, and the forecast's 90.5% to 99%, against 95% stated. The total's range held 95% to 99% when effects were alike. With a few very large effects it held 85% to 98%. At uneven arms, almost all of its misses lay above the range: the model pulls a rare, very large winner towards the others, so the total understates it.
 

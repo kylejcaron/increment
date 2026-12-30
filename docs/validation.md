@@ -65,6 +65,8 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 - [long-term effects](guides/long-term.md): a surrogate index checked on past experiments, and how often its interval holds
 
+The track record was simulated on 200 programmes at each of 14 settings, each through `incr.analyze` and `incr.program.record` ([what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured)). The average's range held 92% to 98% of the time and the forecast's 90.5% to 99%, against 95% stated. The total's range held 85% to 98%, below 90% in three of the six settings with a few very large effects, where its misses lay above the range.
+
 ## With every change
 
 The fast tests run on every change to the code. They hold results to SciPy, to formulas written a second time in the test, and to the same data through another route. The code examples in the README, on the API page and in the guides are run, and what they print has to be what the page shows. The warehouse queries run in DuckDB and in a real PostgreSQL. Before a release, the tests that reach each part of the SQL also run on Snowflake and BigQuery, where they have to give what a dataframe or plain Python gives. Other warehouses that Ibis reaches are not tested.
@@ -77,6 +79,8 @@ The fast tests run on every change to the code. They hold results to SciPy, to f
 - **A strong covariate from before.** In the public sets the best one takes little off the error, or is not balanced.
 - **Percentiles, cross-fitted adjustment, shrunken segments and priors** have only 0.1, a bootstrap or simulations beside them. Agreement with 0.1 is weak evidence, as 0.2 was written to give its numbers.
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
+- **The track record beyond a skewed mean.** Its simulations used a skewed mean only. Ratios, clustered users and several treatment arms were not simulated.
+
 
 ## Tell us about a number that is wrong
 
