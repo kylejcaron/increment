@@ -368,17 +368,23 @@ def _next(scale: str, forecast: effects.NextEffect | None) -> dict[str, float]:
     ends = (forecast.lower, forecast.upper)
     lower, upper = map(math.expm1, ends) if scale == "lift" else ends
     return {
-        "chance_above_zero": forecast.chance_above_zero,
+        "chance_above_zero": min(max(forecast.chance_above_zero, 0.0), 1.0),
         "next_lower": lower,
         "next_upper": upper,
     }
+
+
+def _percent(chance: float) -> str:
+    """A chance in whole percent, never 0% or 100%."""
+    share = math.floor(100 * chance)
+    return "under 1%" if share < 1 else f"{min(99, share)}%"
 
 
 def _forecast(line: RecordLine) -> str:
     form = "+.1%" if line.scale == "lift" else "+.3g"
     return (
         f"{line.scale}: the next experiment's effect is above zero with a chance of "
-        f"{min(99, math.floor(100 * line.chance_above_zero))}%, and is expected between "
+        f"{_percent(line.chance_above_zero)}, and is expected between "
         f"{line.next_lower:{form}} and {line.next_upper:{form}}"
     )
 
@@ -419,6 +425,10 @@ def _notes(
         details: dict[str, object] = {"experiments": names}
         if code == "no_lift":
             details["reasons"] = reasons
+        if code in ("monitored", "monitored_corrected"):  # each scale is corrected on its own
+            details["scales"] = [
+                scale for scale, made in zip(reading.SCALES, scales, strict=True) if made.get(code)
+            ]
         notes.append(Note(code, REASONS[code], details=details))
     return tuple(notes)
 
@@ -427,7 +437,9 @@ def _named(details: Mapping[str, Any]) -> str:
     """A note's experiments, each with why it has no lift where that is what the note says."""
     why = details.get("reasons", {})
     said = cells.REASONS | REASONS
-    return ", ".join(
+    named = ", ".join(
         f"{name!r} ({said[why[name]]})" if name in why else repr(name)
         for name in details["experiments"]
     )
+    scales = details.get("scales", ())
+    return f"{named} (on {scales[0]} alone)" if len(scales) == 1 else named

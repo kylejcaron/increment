@@ -186,6 +186,24 @@ def test_monitored_experiments_are_corrected_from_ten_on(tmp_path, quiet, correc
         assert "monitored_corrected" not in noted(found)
 
 
+def test_a_note_on_looks_says_which_scale_it_is_of(tmp_path):
+    results = with_looks(8)
+    for name in ("e1", "e2"):  # a control average of zero has no lift: nine lifts, eleven diffs
+        no_lift = saved_row(
+            control=0.0, lift=None, log_lift_se=None, reason="nonpositive_mean", extra={}
+        )
+        results[name] = result([no_lift])
+    found = recorded(tmp_path, results)
+    scales = {note.code: note.details.get("scales") for note in found.notes}
+    assert (scales["monitored_corrected"], scales["monitored"]) == (["diff"], ["lift"])
+
+
+def test_a_chance_near_zero_is_not_printed_as_none(tmp_path):
+    found = recorded(tmp_path, differences([-10.0] * 10, [1.0] * 10))
+    assert 0.0 <= lines(found)["diff"].chance_above_zero < 0.01
+    assert "chance of under 1%" in str(found)
+
+
 def test_a_model_that_cannot_integrate_costs_only_its_own_fields(tmp_path, monkeypatch):
     def unresolved(y, se):
         raise ArithmeticError("Cannot resolve requested quantile in effect units")
