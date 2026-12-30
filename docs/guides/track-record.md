@@ -24,34 +24,25 @@ for name in names:
         arm="variant",
         control="control",
         unit="user_id",
+        design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
         metrics=[incr.mean("revenue", better="higher")],
     )
     _ = store.save(result, name)
 ```
 
-Next is a table of the experiments. `launched` says whether the change shipped, and `units` says how many units it reached. `checkout 13` is in the table, but it has no saved run.
+Next is a table of the experiments. `units` says how many units each change reached, and it is empty for a change that did not ship. Without a `launched` column, an experiment with units is launched. A `launched` column of true and false can say it instead, and then a launched experiment without units is named in a note. `checkout 13` is in the table, but it has no saved run.
 
 ```python
+launched_units = {
+    "checkout 01": 40_000,
+    "checkout 03": 25_000,
+    "checkout 05": 60_000,
+    "checkout 08": 30_000,
+    "checkout 11": 15_000,
+}
+experiments = names + ["checkout 13"]
 table = pl.DataFrame(
-    {
-        "experiment": names + ["checkout 13"],
-        "launched": [
-            True,
-            False,
-            True,
-            False,
-            True,
-            False,
-            False,
-            True,
-            False,
-            False,
-            True,
-            False,
-            False,
-        ],
-        "units": [40_000, 0, 25_000, 0, 60_000, 0, 0, 30_000, 0, 0, 15_000, 0, 0],
-    }
+    {"experiment": experiments, "units": [launched_units.get(name) for name in experiments]}
 )
 record = incr.program.record(store, table, "revenue")
 record
@@ -65,38 +56,40 @@ lift   0.0277   0.0223         0.0331         6     1       12
 diff   0.5820   0.4752         0.6889         6     1       12
 lift: the next experiment's effect is above zero with a chance of 68%, and is expected between -7.2% and +12.2%
 diff: the next experiment's effect is above zero with a chance of 68%, and is expected between -1.54 and +2.38
-shipped: the launched experiments added +1.84e+05 in all, between +1.53e+05 and +2.15e+05; the plain sum is +1.89e+05, with 5 of 5 launched experiments counted
-note: the sample ratio was not checked, so the split is taken as planned: 'checkout 01', 'checkout 02', 'checkout 03', 'checkout 04', 'checkout 05', 'checkout 06', 'checkout 07', 'checkout 08', 'checkout 09', 'checkout 10', 'checkout 11', 'checkout 12'
+shipped: the launched experiments added +184,000 in all, between +153,000 and +215,000; the plain sum is +189,000, with 5 of 5 launched experiments counted
 ```
 
 ## What each line says
 
 The record has one line per scale. `lift` is the relative change: `0.0277` is about 2.8% more revenue per user. `diff` is the change in the metric's own units, here dollars per user.
 
-`average` is the mean effect of the experiments that were read, with equal weight for each. Losses are included. `average_lower` and `average_upper` give the range the mean is expected to fall in. This is the mean effect of these experiments. It is not a forecast of the next one.
+`average` is the mean effect of the experiments that were read, with equal weight for each. Losses are included. `average_lower` and `average_upper` are a 95% range for the mean true effect of these experiments. It is not a forecast of the next one.
 
-`wins` counts the experiments with the finding `better`, and `losses` those with `worse`. `judged` counts experiments with any of the four findings. A metric with no `better=` has no finding, so nothing is judged. Here six experiments won, one lost, and twelve were judged. The other five were `no_worse` or `inconclusive`.
+`wins` counts the experiments whose finding is `better`, and `losses` those whose finding is `worse`. Only an experiment whose saved metric has a direction (`better=`) is judged, and `judged` counts those. An experiment whose metric has no direction counts in none of the three. Its findings are `higher`, `lower` or `inconclusive`, and they are not wins or losses. Here six experiments won, one lost, and twelve were judged. The other five were `no_worse` or `inconclusive`.
 
-The forecast reads: the next experiment's effect is above zero with a chance of 68%, and is expected between -7.2% and +12.2%. The chance comes from the model fitted to these experiments. The range is where the next effect should fall. Twelve experiments is a small base for a forecast, so read it as a rough guide.
+The forecast reads: the next experiment's effect is above zero with a chance of 68%, and is expected between -7.2% and +12.2%. The chance comes from the model fitted to these experiments. The two ends are a 95% range for the next experiment's true effect.
 
-Each line is a `RecordLine`. Its fields are `scale`, `experiments`, `included`, `average`, `average_lower`, `average_upper`, `measured`, `chance_above_zero`, `next_lower`, `next_upper`, `wins`, `losses`, `judged` and `reason`. `measured` is the plain mean, and it is set only when some experiments with looks were corrected. `reason` says why a number is missing, such as `too_few_experiments`.
+Each scale is a `RecordLine` in `record.lines`. `measured` is the plain mean, set only when some experiments with looks were corrected. `reason` says why a number is missing, such as `too_few_experiments`.
 
 ## Which experiments count
 
-`record.to_frame()` has one line per experiment in the table, with the reason it counts or does not. An experiment is left out of the averages when its result cannot give a plain estimate.
+The table lists what can happen to an experiment. `record.to_frame()` gives the reason where an experiment has no estimate at all.
 
 | What happened | Does it count? | The reason or note you will see |
 |---|---|---|
 | No saved run, or none before `before=` | No | `no_run` |
 | The arms were not split as planned | No | `sample_ratio_mismatch` |
-| The result shares the error of an index, as a long-term metric does | No | `shared_index` |
-| No single row for this metric and arm, as with an encouragement design | No | `no_row` |
+| A long-term metric, whose experiments share the error of the index's weights | No | `shared_index` |
+| No single row for this metric and arm | No | `no_row` |
 | The metric was measured another way: kind, cap, floor, q, band or days differ | No | `other_definition` |
 | The result keeps no arm averages, arm errors or counts, or an arm has under two units | No | `no_plain_estimate` |
 | The result has no error on this scale | No | `no_error_on_scale` |
+| The result's own row has no estimate | No | the result's own reason |
 | The sample ratio was not checked | Yes, taken as planned | note `ratio_unchecked` |
-| The experiment had looks | Yes | note `monitored` or `monitored_corrected` |
+| The experiment had looks | Yes, read by its arms' plain averages | note `monitored` or `monitored_corrected` |
+| A covariate, and the smaller arm under 45% of the units | Yes, read by its arms' plain averages and errors | note `read_plain` |
 | One arm has under 2,000 units | Yes | note `small_arms` |
+| A lift too noisy to report | Yes, on its difference alone | note `no_lift`, reason `unreliable_lift` |
 
 `checkout 13` has no saved run, so its reason is `no_run`. The last two lines of `to_frame()` show it:
 
@@ -111,22 +104,24 @@ shape: (2, 12)
 │ ---         ┆ ---      ┆ ---      ┆ ---      ┆   ┆ ---      ┆ ---   ┆ ---       ┆ ---    │
 │ str         ┆ f64      ┆ f64      ┆ f64      ┆   ┆ bool     ┆ f64   ┆ f64       ┆ str    │
 ╞═════════════╪══════════╪══════════╪══════════╪═══╪══════════╪═══════╪═══════════╪════════╡
-│ checkout 12 ┆ 0.903272 ┆ 0.188743 ┆ 0.045509 ┆ … ┆ false    ┆ 0.0   ┆ null      ┆ null   │
-│ checkout 13 ┆ null     ┆ null     ┆ null     ┆ … ┆ false    ┆ 0.0   ┆ null      ┆ no_run │
+│ checkout 12 ┆ 0.903272 ┆ 0.188743 ┆ 0.045509 ┆ … ┆ false    ┆ null  ┆ null      ┆ null   │
+│ checkout 13 ┆ null     ┆ null     ┆ null     ┆ … ┆ false    ┆ null  ┆ null      ┆ no_run │
 └─────────────┴──────────┴──────────┴──────────┴───┴──────────┴───────┴───────────┴────────┘
 ```
 
 ## Experiments with looks
 
-A look is a check of the results before the experiment ends. With fewer than ten experiments on a scale, an experiment with looks enters as measured: `average` is then the plain mean, and `measured` is empty. The note `monitored` says so, and the note `few_experiments` says the average is noisy. From ten experiments on, it enters by the model's estimate of its effect instead, and the note `monitored_corrected` says so. `average` is then the corrected estimate, and `measured` holds the plain mean beside it.
+A look is a check of the results before the experiment ends. With fewer than ten experiments on a scale, an experiment with looks enters as measured. The note `monitored` says so, and `few_experiments` says the average is noisy. From ten on, it enters by the model's estimate instead, with the note `monitored_corrected`, and `measured` holds the plain mean beside it.
 
 ## Lifts
 
-A lift is left out when its error is too large to report. The experiment then counts on its difference alone. The note `no_lift` names those experiments, and their reason is `unreliable_lift`. Three more notes concern lifts. `skewed_lifts` says a range of the average lift may hold less often than stated. `lifts_uncorrected` says the result kept no arm errors, so its lift is averaged without a correction for skew. On the lift line, the reason `lifts_too_skewed` means no range is given for the average lift.
+Lifts are averaged on the scale of their logarithm. Each lift first loses the small lean that a ratio of two noisy averages has, and the lean is larger when the arms are uneven.
+
+A lift is left out when the standard error of its logarithm is 0.5 or more on that scale. It is also left out when its arms' plain averages are that noisy, or when an arm's plain average is at or below zero. The experiment then counts on its difference alone. The note `no_lift` names those experiments, and their reason is `unreliable_lift`. Three more notes concern lifts. `skewed_lifts` says the lean is large enough that a range of the average lift may hold less often than stated. `lifts_uncorrected` says the result kept no arm errors, so its lift has no correction for the lean. When the lean is larger still, no range is given for the average lift, and the lift line gives the reason `lifts_too_skewed`.
 
 ## What the launched experiments added up to
 
-`launched` says whether the change shipped. `units` is how many units it reached in the period you report, and it is `0` where nothing shipped. A launched experiment with no units adds nothing to the total, and the note `launched_without_units` says so. A launched experiment with units but no difference adds nothing either, and the note `launched_left_out` says so.
+`launched` says whether the change shipped, and `units` is how many units it reached in the period you report. A launched experiment with no units adds nothing to the total, and the note `launched_without_units` says so. A launched experiment with units but no difference adds nothing either, and the note `launched_left_out` says so.
 
 ```python
 record.shipped
@@ -138,15 +133,13 @@ Shipped(total=183862.8165557371, lower=153144.93006935733, upper=214604.11005111
 
 `record.shipped` has these fields:
 
-- `total`: the model's sum of units times each experiment's effect, with `lower` and `upper` as its range.
+- `total`: the model's sum of units times each experiment's effect, with `lower` and `upper` as its 95% range. Here it is below `measured`, because the launched experiments were chosen for doing well, so their measured effects run high, and the model allows for that.
 - `measured`: the plain sum of units times the measured difference. Use it to check `total` against your own count.
 - `launched` and `counted`: how many changes shipped, and how many of them have units and a difference.
-- `days`: the window of the metric in days, when every experiment on the difference shares one. It is empty here, because the metric has no `days=`, and it is also empty when the experiments disagree.
-- `reason`: why there is no total, such as `no_launches`.
+- `days`: the number of days of outcome each unit's effect covers, where the saved results say one. It is set only when the included results agree on one number. It is empty here, because the metric has no `days=`. Experiments that measured another window were already left out as `other_definition`.
+- `reason`: why there is no total, such as `no_launches`. When the total is missing for want of experiments or of the model, `measured` and the counts are still given.
 
-The total assumes that the launched changes add up, so their effects do not overlap. It also assumes that each unit is counted once, over the window of the metric and nothing after it.
-
-How many units a change reached is yours to say. Count the users who got it in the period you report. For example, a change that reached 40,000 new users a week, reported for 13 weeks, with the metric counted over each user's first 7 days: `units = 40_000 * 13`. Each week brings new users, and each is counted once.
+How many units a change reached is yours to count: the users who got it in the period you report. For 40,000 new users a week over 13 weeks, `units = 40_000 * 13`.
 
 ## As of a day
 
@@ -163,7 +156,7 @@ as_of.lines[0].included
 
 ## One effect over runs of the same change
 
-`record.estimates()` gives one row for each experiment that has an estimate. Its columns are `experiment`, `diff`, `diff_se`, `lift`, `log_lift_se`, `n_control`, `n_treatment` and `control`. It leaves out monitored experiments and those with no estimate, so `checkout 13` is not in it. Pass the table to `incr.heterogeneity.test` to ask whether the experiments share one effect:
+Use this when several experiments tested the same change, and you want the one effect they share and whether they do share one. `record.estimates()` gives one row for each experiment that has an estimate. Its columns are `experiment`, `diff`, `diff_se`, `lift`, `log_lift_se`, `n_control`, `n_treatment` and `control`. It leaves out monitored experiments and those with no estimate, so `checkout 13` is not in it. Pass the table to `incr.heterogeneity.test` to ask whether the experiments share one effect:
 
 ```python
 incr.heterogeneity.test(record.estimates())
@@ -179,8 +172,14 @@ null    null  diff   12        differs  1.18e-72  1.0796  0.5820  -0.1105       
 ...
 ```
 
-Here the effects differ, because the simulation gave each experiment its own effect. The test weighs each experiment by how much it knows, and it asks whether they share one effect. The record counts each experiment once and assumes nothing about how effects vary. Here the averages agree, but the test's range is wider, because it allows for how much the effects vary. With unequal errors the averages can differ too, since the test weighs each experiment by how much it knows.
+The twelve experiments of the example are different changes, so the test finds that their effects differ. The record counts each experiment once and assumes nothing about how effects vary. Here the averages agree, but the test's range is wider, because it allows for how much the effects vary.
+
+## How often the ranges hold
+
+The simulation ran 200 programmes at each of 14 settings, through `incr.analyze`, `incr.Store` and `incr.program.record`. Each experiment had 10,000 units. Its true effect was either alike across experiments, or in the "a few very large" settings drawn from a much wider spread for 5% of experiments.
+
+A range held when it contained the truth. The average's range held 92% to 98% of the time, and the forecast's 90.5% to 99%, against 95% stated. The total's range held 95% to 99% when effects were alike. With a few very large effects it held 85% to 98%. At uneven arms, almost all of its misses lay above the range: the model pulls a rare, very large winner towards the others, so the total understates it.
 
 ## What the record cannot do
 
-The record assumes that launched changes add up without overlap. The forecast and the total come from a model fitted to the experiments, so they are rough when there are few experiments. It cannot use a run saved after the day in `before=`. It withholds a lift whose arm average is too close to zero for its noise. When the experiments' errors differ too much for the model to be fitted, the record gives no forecast and no total, and both carry the reason `model_not_integrated`. Long-term metrics and encouragement designs are not read. The full list is on [the limitations page](../limitations.md).
+The forecast and the total come from a model fitted to the experiments, so read them with care when there are few. When the model cannot be integrated to the precision it needs, the forecast and the total are missing, with the reason `model_not_integrated`, and the plain average and its range stay. A lift is also left out when its arms are too noisy to give one, as the section on lifts says. The full list is on [the limitations page](../limitations.md).
