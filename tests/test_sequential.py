@@ -1237,6 +1237,25 @@ def test_a_long_term_look_averages_the_predicted_outcome_and_keeps_its_errors():
     assert row.extra["treatment_se"] == pytest.approx(2 * math.sqrt(4 / 59), rel=1e-9)
 
 
+def test_a_fitted_long_term_look_shows_the_averages_but_no_arm_errors():
+    # The same table and index, as if the index were fitted on past users: its weights add an
+    # error that the arms' plain errors leave out, so the row keeps none.
+    n = 60
+    data = pl.DataFrame(
+        {
+            "id": np.arange(2 * n),
+            "arm": np.repeat(["a", "b"], n),
+            "day": np.zeros(2 * n, dtype=int),
+            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
+        }
+    )
+    scored = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
+    index = replace(scored, units=5, means=(10.0,), spreads=(1.0,))
+    row = look(data, [incr.long_term(index)], ROUGH).row()
+    assert (row.control, row.treatment) == pytest.approx((25.0, 25.0), abs=1e-9)
+    assert "control_se" not in row.extra and "treatment_se" not in row.extra
+
+
 def test_a_covariate_out_of_balance_is_noted():
     def notes(shift):
         moved = TABLE.with_columns(pre=pl.col("pre") + shift * (pl.col("arm") == "b"))
