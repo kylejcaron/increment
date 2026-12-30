@@ -6,13 +6,17 @@ docs/development/methods/heterogeneity.md.
 """
 
 import math
+import sys
 from collections.abc import Callable, Sequence
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from scipy import special
 
 from increment.numerics import critical
+
+if TYPE_CHECKING:
+    from increment.result import ResultRow
 
 FEWEST = 3  # groups from which a pooled effect has an interval worth showing (§3)
 ENOUGH = 5  # segments below which the point of I2 is mostly noise (§2)
@@ -20,6 +24,7 @@ ALIKE = 1e-8  # share of the plain variance below which the segments are equal t
 UNEVEN = 0.45  # a smaller arm's share of all units below which rows are weighted by units (§3)
 DROP = 45.0  # log density below its top at which the spread's posterior is cut off
 MOST_STEPS = 8192
+ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}  # the error a row keeps on each scale
 
 
 class Spread(NamedTuple):
@@ -60,6 +65,43 @@ def _i2_ends(q: float, k: int, z: float) -> tuple[float | None, float | None]:
     # 1 - 1 / H^2, with H at least 1.
     lower, upper = (-math.expm1(-2.0 * max(0.0, log_h + side * z * error)) for side in (-1, 1))
     return lower, upper
+
+
+def estimate(row: "ResultRow", scale: str, se: float | None = None) -> tuple[float, float] | None:
+    """A row's estimate and its variance on a scale; a lift's are those of the log ratio.
+
+    `se` is the error to use where the caller has one, else the row's own. A row the exact test
+    decided has no error, so its estimate comes from the counts.
+    """
+    if scale == "diff":
+        point = row.diff
+    elif _by_counts(row):
+        return _from_counts(row)
+    else:
+        point = None if row.lift is None or row.lift <= -1.0 else math.log1p(row.lift)
+    if se is None:
+        se = getattr(row, ERRORS[scale])
+    if point is None or se is None or not sys.float_info.min <= se * se < math.inf:
+        return None
+    return point, se * se
+
+
+def _by_counts(row: "ResultRow") -> bool:
+    """Whether the exact test gave the row, so that its lift has no error."""
+    return row.log_lift_se is None and row.method == "exact"
+
+
+def _from_counts(row: "ResultRow") -> tuple[float, float] | None:
+    """The exact test gives no error, so that of large counts stands in for it here."""
+    x_c, n_c, x_t, n_t = (
+        *(row.successes_control, row.n_control),
+        *(row.successes_treatment, row.n_treatment),
+    )
+    if not (x_c and n_c and x_t and n_t):
+        return None
+    log = math.fsum((math.log(x_t), -math.log(n_t), -math.log(x_c), math.log(n_c)))
+    variance = math.fsum((1.0 / x_t, -1.0 / n_t, 1.0 / x_c, -1.0 / n_c))
+    return (log, variance) if variance > 0.0 else None
 
 
 def unit_weights(

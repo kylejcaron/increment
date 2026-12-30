@@ -4,7 +4,6 @@ Section numbers are those of docs/development/methods/heterogeneity.md.
 """
 
 import math
-import sys
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import partial
@@ -20,7 +19,16 @@ from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
 from increment.numerics import critical
-from increment.pool import FEWEST, UNEVEN, pooled_mean, shrink, spread_of, unit_weights
+from increment.pool import (
+    ERRORS,
+    FEWEST,
+    UNEVEN,
+    estimate,
+    pooled_mean,
+    shrink,
+    spread_of,
+    unit_weights,
+)
 from increment.result import Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
@@ -196,7 +204,6 @@ KEYS = ("metric", "estimand", "arm")  # of a group of segments
 WORDS = (*KEYS, "segment", "method", "reason")
 # The notes of a result that say that a metric left units out.
 LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
-ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
 ALONE = {"lift": "_users_log_lift_se", "diff": "_users_diff_se"}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
@@ -339,45 +346,9 @@ def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow
     return found
 
 
-def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
-    """A segment's estimate and its variance; a lift's are those of the log ratio.
-
-    A row that keeps the error of its own users is compared by it: what the segments share cancels
-    in their differences where they move the same inputs.
-    """
-    if scale == "diff":
-        point = row.diff
-    elif _by_counts(row):
-        return _from_counts(row)
-    else:
-        point = None if row.lift is None or row.lift <= -1.0 else math.log1p(row.lift)
-    se = _error(row, scale)
-    if point is None or se is None or not sys.float_info.min <= se * se < math.inf:
-        return None
-    return point, se * se
-
-
 def _error(row: ResultRow, scale: str) -> float | None:
     """The error a segment is compared by: that of its own users, where the row keeps it."""
     return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
-
-
-def _by_counts(row: ResultRow) -> bool:
-    """Whether the exact test gave the row, so that its lift has no error."""
-    return row.log_lift_se is None and row.method == "exact"
-
-
-def _from_counts(row: ResultRow) -> tuple[float, float] | None:
-    """The exact test gives no error, so that of large counts stands in for it here."""
-    x_c, n_c, x_t, n_t = (
-        *(row.successes_control, row.n_control),
-        *(row.successes_treatment, row.n_treatment),
-    )
-    if not (x_c and n_c and x_t and n_t):
-        return None
-    log = math.fsum((math.log(x_t), -math.log(n_t), -math.log(x_c), math.log(n_c)))
-    variance = math.fsum((1.0 / x_t, -1.0 / n_t, 1.0 / x_c, -1.0 / n_c))
-    return (log, variance) if variance > 0.0 else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,7 +364,7 @@ class _Siblings:
 
     @classmethod
     def of(cls, key: tuple, rows: list[ResultRow], scale: str) -> "_Siblings":
-        found = [(row, _estimate(row, scale)) for row in rows]
+        found = [(row, estimate(row, scale, _error(row, scale))) for row in rows]
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
         few = sum(one is None and row.reason in NEVER_MEMBER for row, one in found)
@@ -758,12 +729,12 @@ def contrast(
             allowed = list(rows) if len(rows) <= SHOWN else None
             route = one_of(name, list(rows))
             refuse("invalid_option", field=name, value=value, allowed=allowed, route=route)
-        one = _estimate(found, scale)
+        one = estimate(found, scale, _error(found, scale))
         if one is None:
             why = _why_lost(found, scale)
             reason = {**ROW_REASONS, **REASONS}.get(why)
             route = f"{name}=<a segment with an estimate>"
-            if scale == "lift" and _estimate(found, "diff"):
+            if scale == "lift" and estimate(found, "diff", _error(found, "diff")):
                 route = "scale='diff'"
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
         pair.append(one)
@@ -856,7 +827,7 @@ def rollout(
 
 def _scale(members: Iterable[ResultRow]) -> str:
     """The scale to weigh effects on that cost nothing."""
-    return "lift" if any(_estimate(row, "lift") for row in members) else "diff"
+    return "lift" if any(estimate(row, "lift", _error(row, "lift")) for row in members) else "diff"
 
 
 def _costs(given: Mapping[str, object], names: set[str | None]) -> dict[str | None, tuple]:
