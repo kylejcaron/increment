@@ -161,18 +161,19 @@ def test_the_answer_comes_first_in_plain_words(data, changes, said):
         assert one in page.said["answer"], page.said["answer"]
 
 
-@pytest.mark.parametrize("role", ["primary", "secondary", None])
+@pytest.mark.parametrize("role", ["primary", "guardrail", "secondary", None])
 def test_a_verdict_on_a_long_term_metric_says_that_it_rests_on_a_prediction(role):
     index = incr.surrogate.scored("spend", outcome="ltv")
-    long_term = incr.long_term(index, role=role, better="higher")
+    margin = {"margin_lift": 0.05} if role == "guardrail" else {}
+    long_term = incr.long_term(index, role=role, better="higher", **margin)
     metrics = [*spec().metrics, long_term]
     sentence = incr.explain("verdict_on_prediction")
 
     page = read(table(), spec(metrics=metrics))
     printed = " ".join(str(incr.analyze(table(), spec(metrics=metrics))).split())
 
-    assert (sentence in page.said["answer"]) is (role == "primary")
-    assert (sentence in printed) is (role == "primary")
+    assert (sentence in page.said["answer"]) is (role in ("primary", "guardrail"))
+    assert (sentence in printed) is (role in ("primary", "guardrail"))
 
 
 def test_an_open_result_is_no_harm_when_the_arm_sizes_were_not_checked():
