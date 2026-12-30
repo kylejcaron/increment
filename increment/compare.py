@@ -502,7 +502,7 @@ def _exact_row(
     x_c, n_c, x_t, n_t = counts
     on_diff = test.scale == "diff"  # the request decides the scale, so the interval keeps its level
     spent = test.spent(tested=on_diff)
-    ends = None if test.side == "less" else test.tail, None if test.side == "greater" else test.tail
+    ends = test.shown(test.tail, test.tail)
     both = spent / 2.0, spent / 2.0
     scale = "diff" if on_diff else "lift"
     found = finite.compare(counts, scale, test.side, test.null, both if on_diff else ends)

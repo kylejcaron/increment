@@ -352,9 +352,9 @@ def test_a_control_without_a_conversion_is_tested_and_shown_on_the_lift(side, us
     assert margin.diff.lower < 0.045 < margin.diff.upper and margin.p_value > 0.5
 
 
-def test_a_decrease_alone_on_a_control_without_a_conversion_has_no_lift_end():
+def test_a_selected_decrease_alone_on_a_control_without_a_conversion_has_no_lift_end():
     cell = compare(KEY, "conversion", rate(0, 200), rate(9, 200))
-    row = cell.cut(Test(0.05, "less"))
+    row = cell.cut(Test(0.05, "less", use="selected"))
     assert (row.scale, row.reason) == ("lift", "nonpositive_mean")
     assert (row.lift.point, row.lift.lower, row.lift.upper) == (None, None, None)
     assert (row.rejected, row.p_value) == (False, 1.0)
@@ -368,18 +368,44 @@ def test_a_conversion_with_small_counts_shows_both_scales():
     assert (row.control, row.treatment, row.successes) == (close(0.1), close(0.19), (20, 38))
     assert (row.lift.point, row.diff.point) == close((0.9, 0.09))
     assert (row.rejected, row.direction) == (row.p_value < 0.05, "higher")
-    bound = cell.cut(Test(0.05, "greater"))
+    bound = cell.cut(Test(0.05, "greater", use="selected"))
     assert (bound.lift.upper, bound.reason, bound.lift.confidence) == (
         None,
         "one_sided",
         close(0.95),
     )
-    bound = cell.cut(Test(0.05, "less"))  # not -1, which reads as a bound that was found
+    # not -1, which reads as a bound that was found
+    bound = cell.cut(Test(0.05, "less", use="selected"))
     assert (bound.lift.lower, bound.reason) == (None, "one_sided")
     margin = cell.cut(Test(0.05, "less", 0.2, "diff"))
     assert (margin.scale, margin.rejected, margin.direction) == ("diff", True, "lower")
     assert margin.p_value < 0.05
-    assert (margin.diff.lower is None, margin.lift.lower, margin.reason) == (False, None, None)
+    # an unselected row shows both ends of the lift
+    shown = margin.lift.lower is not None and margin.lift.upper is not None
+    assert (margin.diff.lower is None, shown, margin.reason) == (False, True, None)
+
+
+@pytest.mark.parametrize(
+    ("x_c", "x_t", "side", "null", "scale"),
+    [
+        (20, 38, "greater", 0.0, "lift"),
+        (38, 20, "greater", 0.0, "lift"),
+        (0, 9, "less", 0.0, "lift"),
+        (20, 38, "less", 0.3, "lift"),
+        (38, 20, "greater", -0.3, "lift"),
+        (20, 38, "less", 0.02, "diff"),
+    ],
+)
+def test_a_one_sided_row_of_few_conversions_has_the_two_sided_ends_at_twice_its_level(
+    x_c, x_t, side, null, scale
+):
+    """A one-sided test at a level is half the two-sided test at twice that level, and the row says so."""
+    cell = compare(KEY, "conversion", rate(x_c, 200), rate(x_t, 200))
+    one = cell.cut(Test(0.05, side, null, scale))
+    two = cell.cut(Test(0.10, "two-sided", null, scale))
+    shown, both = (one.lift, two.lift) if scale == "lift" else (one.diff, two.diff)
+    assert (shown.lower, shown.upper, shown.confidence) == (both.lower, both.upper, both.confidence)
+    assert one.reason == two.reason
 
 
 @pytest.mark.parametrize(
