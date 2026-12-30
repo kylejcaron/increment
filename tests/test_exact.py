@@ -18,6 +18,8 @@ from increment.cells import SIZE, Key, Test
 from increment.exact import Counts, compare, interval, p_value
 from increment.moments import bernoulli, centred
 
+from .references import cases
+
 BOTH = (0.025, 0.025)
 TABLES = [
     Counts(12, 200, 25, 200),
@@ -423,3 +425,34 @@ def test_a_large_row_is_tested_at_its_own_level_too(source, scale, null, side, u
             assert row.rejected == (row.p_value < test.level), z
         seen.add(row.rejected)
     assert seen <= {False, True} and (len(seen) == 2 or not seen)
+
+
+@pytest.mark.parametrize("case", cases("conversion_exact"))
+def test_the_p_value_of_no_effect_agrees_with_r_exact2x2(case):
+    """Every table of 30 against 30: the p-value's side of each level, and on the tables that are
+    their own mirror image a p-value at least R's and at most 1% above it. Not at 1e-9: the package
+    raises its largest chance by 0.4% and tries only rates the data allow, which exact2x2 does not."""
+    inputs, expected = case["inputs"], case["expected"]
+    n, m = inputs["n_control"], inputs["n_treatment"]
+    theirs = np.array(expected["p_values"])
+    ours = np.array(
+        [
+            [p_value(Counts(x, n, y, m), "lift", "two-sided", 0.0) for y in range(m + 1)]
+            for x in range(n + 1)
+        ]
+    )
+    for level in inputs["levels"]:
+        differ = [
+            (x, y, ours[x, y], theirs[x, y])
+            for x, y in np.argwhere((ours < level) != (theirs < level)).tolist()
+        ]
+        assert not differ, (level, differ)
+    # exact2x2 breaks the tie between a table and its mirror image by rounding, so only x + y = n,
+    # where there is no tie, is held to 1%; below 1e-6 its rounding is too large to compare.
+    off = [
+        (x, n - x, ours[x, n - x], theirs[x, n - x])
+        for x in range(n + 1)
+        if theirs[x, n - x] >= 1e-6
+        and not theirs[x, n - x] <= ours[x, n - x] <= 1.01 * theirs[x, n - x]
+    ]
+    assert not off, off
