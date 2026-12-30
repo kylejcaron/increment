@@ -1,12 +1,16 @@
-"""How often the pooled interval of a long-term metric's segments holds the true lift.
+"""How often the pooled interval of a long-term metric's segments holds the true effect.
 
-Normal inputs; an index fitted on 500, 2,000 or 5,000 past users; an experiment of 20,000 users in
-four segments that share one true lift. Prints the rates of holding the truth for the pooled
-interval of `incr.heterogeneity.test` and for each segment's own interval, with one standard error
-of the simulation, and the median width of the pooled interval.
+Worlds: `usual` has Normal inputs, a weak change on two inputs and 20,000 users in four segments of
+one true lift. `same` and `mixed` have a strong change, a 0.6 difference in every segment, 40,000
+users in four equal segments with arms equal within each: `same` moves s1 everywhere, `mixed` moves
+s1 in two segments and s2 in the other two. Each history is an index fitted on 500, 2,000 or 5,000
+past users. Prints, per world and history, how often the pooled interval holds the lift and the
+difference, how often the shrunken and the own segment intervals hold the difference, the median
+width of the pooled lift interval and how often no pooled interval exists, with one standard error
+of the simulation.
 
 `uv run python scripts/simulate_pooled_segments.py [--runs 5000] [--seed 0] [--jobs 6]`
-Progress goes to stderr; the table to stdout.
+`[--worlds usual,same,mixed]`. Progress goes to stderr; the table to stdout.
 """
 
 import argparse
@@ -16,6 +20,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
+from typing import NamedTuple
 
 os.environ.update(
     dict.fromkeys(
@@ -29,24 +34,52 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from increment.heterogeneity.answers import Difference
+from increment.heterogeneity.answers import Difference, SegmentEffect
 
 HISTORIES = (500, 2_000, 5_000)
-USERS, SEGMENTS = 20_000, 4
-E1, E2 = 0.10, 0.05  # what treatment does to the two inputs
-TRUE_LIFT = (2.0 * E1 + 1.5 * E2) / 8.0  # the outcome's difference over control's mean, 8
+WORLDS = ("usual", "same", "mixed")
+USUAL_USERS, STRONG_USERS, SEGMENTS = 20_000, 40_000, 4
+E1, E2 = 0.10, 0.05  # usual: what treatment does to the two inputs
+STEP = 0.3  # strong worlds: what treatment does to an input; the outcome has slope 2 in each
+DIFF_USUAL = 2.0 * E1 + 1.5 * E2  # the outcome's difference; control's mean outcome is 8
+DIFF_STRONG = 2.0 * STEP  # the outcome's difference; control's mean outcome is 21
+TRUTH = {  # world: (true difference, true lift)
+    "usual": (DIFF_USUAL, DIFF_USUAL / 8.0),
+    "same": (DIFF_STRONG, DIFF_STRONG / 21.0),
+    "mixed": (DIFF_STRONG, DIFF_STRONG / 21.0),
+}
 
-Cell = tuple[int, int | None, list[int], float]  # history, pooled hit, segment hits, width
+
+class Cell(NamedTuple):
+    """What one run saw at one history."""
+
+    lift: int | None  # the pooled lift interval holds the true lift
+    diff: int | None  # the pooled difference interval holds the true difference
+    shrunk: list[int]  # each segment's shrunken difference interval holds it
+    own: list[int]  # each segment's own difference interval holds it
+    width: float  # the pooled lift interval's width; nan without one
 
 
 class Tally:
-    """What the runs at one history have seen so far."""
+    """What the runs at one world and history have seen so far."""
 
     def __init__(self) -> None:
-        self.holds: list[int] = []
+        self.lift: list[int] = []
+        self.diff: list[int] = []
+        self.shrunk: list[int] = []
         self.own: list[int] = []
         self.width: list[float] = []
         self.missing = 0
+
+    def add(self, cell: Cell) -> None:
+        self.shrunk.extend(cell.shrunk)
+        self.own.extend(cell.own)
+        if cell.lift is None or cell.diff is None:
+            self.missing += 1
+            return
+        self.lift.append(cell.lift)
+        self.diff.append(cell.diff)
+        self.width.append(cell.width)
 
 
 def _users(rng: np.random.Generator, n: int, treated: np.ndarray) -> pl.DataFrame:
@@ -59,51 +92,108 @@ def _users(rng: np.random.Generator, n: int, treated: np.ndarray) -> pl.DataFram
     return pl.DataFrame({"y": y, "s1": s1, "s2": s2, "x": x})
 
 
-def _holds(lower: float | None, upper: float | None) -> int | None:
-    """Whether an interval holds the true lift; None when it has no bounds."""
+def _strong(rng: np.random.Generator, n: int, move1: np.ndarray, move2: np.ndarray) -> pl.DataFrame:
+    """Inputs s1 and s2 ~ N(5, 1), moved by the given steps, and an outcome with slope 2 in each."""
+    s1 = 5.0 + rng.standard_normal(n) + move1
+    s2 = 5.0 + rng.standard_normal(n) + move2
+    y = 1.0 + 2.0 * s1 + 2.0 * s2 + 6.0 * rng.standard_normal(n)
+    return pl.DataFrame({"y": y, "s1": s1, "s2": s2})
+
+
+def _simulate(world: str, rng: np.random.Generator) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """The past users, then the experiment, with its arm and segment columns."""
+    past_n = HISTORIES[-1]
+    if world == "usual":
+        past = _users(rng, past_n, np.zeros(past_n))
+        treated = (np.arange(USUAL_USERS) % 2).astype(float)
+        data = _users(rng, USUAL_USERS, treated)
+        users = np.arange(USUAL_USERS)
+    else:
+        past = _strong(rng, past_n, np.zeros(past_n), np.zeros(past_n))
+        users = np.arange(STRONG_USERS)
+        treated = (users % 2).astype(float)
+        moved = treated * STEP
+        segment = (users // 2) % SEGMENTS
+        if world == "same":
+            move1, move2 = moved, np.zeros(STRONG_USERS)
+        else:
+            move1, move2 = moved * (segment < 2), moved * (segment >= 2)
+        data = _strong(rng, STRONG_USERS, move1, move2)
+    segment = (users // 2) % SEGMENTS
+    names = np.array([f"s{k}" for k in range(SEGMENTS)])[segment]
+    data = data.with_columns(
+        arm=pl.Series(np.where(treated > 0, "t", "c")), segment=pl.Series(names)
+    )
+    return past, data
+
+
+def _holds(lower: float | None, upper: float | None, truth: float) -> int | None:
+    """Whether an interval holds the true effect; None when it has no bounds."""
     if lower is None or upper is None:
         return None
-    return int(lower <= TRUE_LIFT <= upper)
+    return int(lower <= truth <= upper)
 
 
-def one_run(job: tuple[int, int]) -> tuple[float, list[Cell]]:
-    """What one run saw at each history: the pooled hit, the segments' hits, the pooled width."""
-    run, seed = job
-    begun = time.perf_counter()
-    rng = np.random.default_rng(np.random.SeedSequence((seed, run)))
-    past = _users(rng, HISTORIES[-1], np.zeros(HISTORIES[-1]))
-    treated = (np.arange(USERS) % 2).astype(float)
-    data = _users(rng, USERS, treated).with_columns(
-        arm=pl.Series(np.where(treated > 0, "t", "c")),
-        segment=pl.Series(
-            np.array([f"s{k}" for k in range(SEGMENTS)])[(np.arange(USERS) // 2) % SEGMENTS]
-        ),
+def _cell(world: str, past: pl.DataFrame, data: pl.DataFrame, n: int) -> Cell:
+    """The intervals of one world at one history, and whether each holds its truth."""
+    covariate = ["x"] if world == "usual" else None
+    index = incr.surrogate.fit(
+        past.head(n), outcome="y", short_term=["s1", "s2"], covariate=covariate
     )
-    cells: list[Cell] = []
-    for n in HISTORIES:
-        index = incr.surrogate.fit(
-            past.head(n), outcome="y", short_term=["s1", "s2"], covariate=["x"]
-        )
-        result = incr.analyze(
-            data, arm="arm", control="c", by="segment", metrics=[incr.long_term(index)]
-        )
-        rows = incr.heterogeneity.test(result).rows
-        pooled = next(row for row in rows if isinstance(row, Difference) and row.scale == "lift")
-        own = [
-            hit
-            for row in result.rows
-            if row.arm == "t" and (hit := _holds(row.lift_lower, row.lift_upper)) is not None
-        ]
-        if pooled.pooled_lower is None or pooled.pooled_upper is None:
-            cells.append((n, None, own, math.nan))
-        else:
-            width = pooled.pooled_upper - pooled.pooled_lower
-            cells.append((n, _holds(pooled.pooled_lower, pooled.pooled_upper), own, width))
-    return time.perf_counter() - begun, cells
+    correction = None if world == "usual" else "none"
+    result = incr.analyze(
+        data,
+        arm="arm",
+        control="c",
+        by="segment",
+        metrics=[incr.long_term(index)],
+        segment_correction=correction,
+    )
+    answer = incr.heterogeneity.test(result)
+    pooled = {row.scale: row for row in answer.rows if isinstance(row, Difference)}
+    true_diff, true_lift = TRUTH[world]
+    lift, diff = pooled["lift"], pooled["diff"]
+    shrunk = [
+        hit
+        for row in answer.segments
+        if isinstance(row, SegmentEffect)
+        and row.arm == "t"
+        and row.scale == "diff"
+        and (hit := _holds(row.shrunk_lower, row.shrunk_upper, true_diff)) is not None
+    ]
+    own = [
+        hit
+        for row in result.rows
+        if row.arm == "t" and (hit := _holds(row.diff_lower, row.diff_upper, true_diff)) is not None
+    ]
+    width = math.nan
+    if lift.pooled_lower is not None and lift.pooled_upper is not None:
+        width = lift.pooled_upper - lift.pooled_lower
+    return Cell(
+        lift=_holds(lift.pooled_lower, lift.pooled_upper, true_lift),
+        diff=_holds(diff.pooled_lower, diff.pooled_upper, true_diff),
+        shrunk=shrunk,
+        own=own,
+        width=width,
+    )
+
+
+def one_run(job: tuple[int, int, str]) -> tuple[float, str, list[tuple[int, Cell]]]:
+    """What one run saw at each history, in its world."""
+    run, seed, world = job
+    begun = time.perf_counter()
+    # The usual world keeps the stream it had before the other worlds were added.
+    stream = (seed, run) if world == "usual" else (seed, run, WORLDS.index(world))
+    rng = np.random.default_rng(np.random.SeedSequence(stream))
+    past, data = _simulate(world, rng)
+    cells = [(n, _cell(world, past.head(n), data, n)) for n in HISTORIES]
+    return time.perf_counter() - begun, world, cells
 
 
 def rate(values: list[int]) -> str:
-    """A rate and one standard error of the simulation."""
+    """A rate and one standard error of the simulation; a dash without values."""
+    if not values:
+        return "–"
     se = float(np.std(values, ddof=1)) / math.sqrt(len(values)) if len(values) > 1 else 0.0
     return f"{np.mean(values):.3f} ±{se:.3f}"
 
@@ -115,32 +205,39 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--worlds", default=",".join(WORLDS))
     args = parser.parse_args()
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    worlds = args.worlds.split(",")
+    unknown = [world for world in worlds if world not in WORLDS]
+    if unknown:
+        parser.error(f"unknown world {unknown[0]!r}; choose from {', '.join(WORLDS)}")
+    package = os.path.dirname(incr.__file__)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=package, capture_output=True, text=True
+    ).stdout
     print(f"increment {incr.__file__} at {commit.strip()}, seed {args.seed}", file=sys.stderr)
     begun = time.perf_counter()
     spent: list[float] = []
-    found = {n: Tally() for n in HISTORIES}
-    jobs = [(run, args.seed) for run in range(args.runs)]
+    found = {(world, n): Tally() for world in worlds for n in HISTORIES}
+    jobs = [(run, args.seed, world) for world in worlds for run in range(args.runs)]
     with ProcessPoolExecutor(args.jobs) as pool:
-        for done, (seconds, cells) in enumerate(pool.map(one_run, jobs), 1):
+        for done, (seconds, world, cells) in enumerate(pool.map(one_run, jobs), 1):
             spent.append(seconds)
-            for n, holds, own, width in cells:
-                tally = found[n]
-                tally.own.extend(own)
-                if holds is None:
-                    tally.missing += 1
-                else:
-                    tally.holds.append(holds)
-                    tally.width.append(width)
+            for n, cell in cells:
+                found[(world, n)].add(cell)
             if done % max(len(jobs) // 20, 1) == 0:
                 print(f"{done} of {len(jobs)} runs", file=sys.stderr)
-    print("| past users | pooled holds | own rows hold | median pooled width (pp) | no pooled |")
-    print("|---|---|---|---|---|")
-    for n, tally in found.items():
+    print(
+        "| world | past users | runs | pooled holds, lift | pooled holds, difference "
+        "| shrunken effects hold, difference | own rows hold, difference "
+        "| median pooled width, lift (pp) | no pooled |"
+    )
+    print("|---|---|---|---|---|---|---|---|---|")
+    for (world, n), tally in found.items():
         width = 100.0 * float(np.median(tally.width)) if tally.width else math.nan
         print(
-            f"| {n:,} | {rate(tally.holds)} | {rate(tally.own)} | {width:.2f} | {tally.missing} |"
+            f"| {world} | {n:,} | {args.runs} | {rate(tally.lift)} | {rate(tally.diff)} "
+            f"| {rate(tally.shrunk)} | {rate(tally.own)} | {width:.2f} | {tally.missing} |"
         )
     print(
         f"{np.mean(spent):.2f} s a run; {time.perf_counter() - begun:.0f} s in all", file=sys.stderr
