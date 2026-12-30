@@ -157,33 +157,37 @@ class Linear:
         return np.column_stack([np.ones(len(x)), x]) @ self.b
 
 
-ADJUSTMENT = json.loads((Path(__file__).parent / "references" / "adjustment.json").read_text())[
-    "cases"
-][0]
+CASES = json.loads((Path(__file__).parent / "references" / "adjustment.json").read_text())["cases"]
+FIELD = {"diff": "diff", "diff_se": "diff_se", "lower": "diff_lower", "upper": "diff_upper"}
+ADJUSTED = [
+    pytest.param(case, method, id=f"{case['name']} / {method}")
+    for case in CASES
+    for method in case["expected"]
+]
 
 
-@pytest.mark.parametrize(
-    ("method", "checks_error"), [("dml", True), ("iptw", True), ("aipw", False)]
-)
-def test_the_adjusted_estimate_is_doubleml_and_statsmodels_on_the_same_folds(method, checks_error):
+@pytest.mark.parametrize(("case", "method"), ADJUSTED)
+def test_the_adjusted_results_are_doubleml_and_statsmodels_on_the_same_folds(case, method):
     """Frozen by validation/references/adjustment.py: DoubleML's partially linear model (dml) and
     its interactive model with the ATE score (aipw), and statsmodels' weighted least squares with
-    HC0 errors (iptw), all on the same five folds. The aipw error is not compared: its residual
-    is normalised by its own weights, so it differs from DoubleML's.
+    HC0 errors (iptw), all on the same folds. The aipw error is not compared: both sides normalise
+    the weights, but the package also centres the residual in the influence (section 2.2 of the
+    method note), which DoubleML does not.
     """
-    given = {} if method == "iptw" else {"outcome": Linear}
+    inputs = case["inputs"]
+    table = pl.DataFrame({name: values for name, values in inputs.items() if name != "alpha"})
+    crossfit = {} if method == "iptw" else {"outcome": Linear, "folds": case["folds"]}
     row = analyze(
-        pl.DataFrame(ADJUSTMENT["inputs"]),
+        table,
         metrics=[incr.mean("y")],
+        given={"alpha": inputs["alpha"]},
         method=method,
-        adjust=["chance", "age", "past"],
+        adjust=case["adjust"],
         propensity=First,
-        **given,
+        **crossfit,
     ).row()
-    expected = ADJUSTMENT["expected"][method]
-    assert row.diff == pytest.approx(expected["diff"], rel=1e-9, abs=0.0)
-    if checks_error:
-        assert row.diff_se == pytest.approx(expected["diff_se"], rel=1e-9, abs=0.0)
+    for name, value in case["expected"][method].items():
+        assert getattr(row, FIELD[name]) == pytest.approx(value, rel=1e-9, abs=0.0)
 
 
 def test_what_happens_in_one_shared_cluster_moves_the_difference_by_its_shares():
