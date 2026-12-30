@@ -5,7 +5,15 @@ from collections.abc import Mapping, Sequence
 import increment as incr
 from increment.dashboard.charts import Line, over_days
 from increment.dashboard.effects import definition
-from increment.dashboard.layout import Page, Section, csv_link, legend, misfit, straddled
+from increment.dashboard.layout import (
+    Page,
+    Section,
+    csv_link,
+    legend,
+    misfit,
+    plan_saved,
+    straddled,
+)
 from increment.dashboard.markup import Html, facts, folded, h, joined, listed, table
 from increment.dashboard.text import (
     PERCENT,
@@ -163,10 +171,6 @@ def about(page: Page) -> Section:
     ]
     metrics = [(name, definition(metric)) for name, metric in page.words.metrics.items()]
     made = {"Release": "release", "Made (UTC)": "created", "Data": "source"}
-    saved = page.views.saved or result.provenance.get("plan_saved")
-    saved = (
-        f"{saved}; its file says so, which is no proof" if saved else "This page does not show it"
-    )
     lacking = [
         joined([h("strong", f"{one.view}: "), f"{one.why}. ", h("code", one.route)])
         for one in page.views.missing
@@ -179,7 +183,7 @@ def about(page: Page) -> Section:
         facts(
             [
                 *((name, result.provenance.get(key)) for name, key in made.items()),
-                ("Plan saved", saved),
+                ("Plan saved", plan_saved(page.views, result)),
             ]
         ),
         joined([h("h3", "Not on this page"), listed(lacking)]) if lacking else None,

@@ -104,13 +104,20 @@ class _EffectText(Estimate):
 
 @dataclass(frozen=True)
 class _Plot(Forest):
-    """The forest, each bar coloured by what its row found rather than by its position."""
+    """The forest: a bar's colour says what its row found, and so does its label for a pointer or
+    a screen reader. A row without a bar says it in words.
+    """
 
     tones: tuple[str, ...] = ()
+    found: tuple[str, ...] = ()
+    drawn: tuple[bool, ...] = ()
 
     def cell(self, ctx: Cell) -> str:
-        role = self.tones[ctx.index]
-        return super().cell(replace(ctx, color_rule=lambda *_: role))
+        role, found = self.tones[ctx.index], self.found[ctx.index]
+        if not self.drawn[ctx.index]:
+            return h("span", found, style=f"color:{getattr(ctx.theme, role)}")
+        bar = Html(super().cell(replace(ctx, color_rule=lambda *_: role)))
+        return h("div", bar, role="img", aria_label=found, title=found)
 
 
 class _KeyedTable(CoefTable):
@@ -128,9 +135,11 @@ def _table(words: Words, result: incr.Result, *, page: bool) -> CoefTable:
     scales = {row.scale for row in rows if row.scale}
     label = "Relative lift" if scales == {"lift"} else "Effect"
     split = _split(rows)
+    # Lifts share one axis. Without any, each row has an axis of its own, in its metric's units.
+    own = "lift" not in scales
     records: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
-        lift = row.scale == "lift"
+        fits = own or row.scale == "lift"
         records.append(
             {
                 "row": str(index),
@@ -138,12 +147,12 @@ def _table(words: Words, result: incr.Result, *, page: bool) -> CoefTable:
                 "metric": _metric(words, row, muted, page=page),
                 "arm": h("span", row.arm),
                 "split": h("span", split[1](row)) if split else None,
-                "bar": row.effect if lift else None,
-                "low": row.effect_lower if lift else None,
-                "high": row.effect_upper if lift else None,
+                "bar": row.effect if fits else None,
+                "low": row.effect_lower if fits else None,
+                "high": row.effect_upper if fits else None,
                 "null": words.null(row) if row.role == "guardrail" else None,
-                "result": _result(words, row, muted),
-                "text": _effect(words, row),
+                "found": outcome(words, row),
+                "text": _effect(words, row, muted),
                 "tone": ROLE.get(words.tone(row), "neutral"),
             }
         )
@@ -153,9 +162,7 @@ def _table(words: Words, result: incr.Result, *, page: bool) -> CoefTable:
         columns.append(Passthrough(split[0], "split"))
     texts = tuple(str(text) for text in frame["text"])
     columns.append(_EffectText(label, "bar", ("low", "high"), texts=texts))
-    if frame["bar"].notna().any():
-        columns.append(_forest(label, frame, words))
-    columns.append(Passthrough("Result", "result"))
+    columns.append(_forest(label, frame, words, own=own))
     groups = "group" if grouped else None
     return _KeyedTable(
         frame,
@@ -176,26 +183,29 @@ def _split(rows: list["ResultRow"]) -> tuple[str, Any] | None:
     return None
 
 
-def _forest(label: str, frame: Any, words: Words) -> _Plot:
+def _forest(label: str, frame: Any, words: Words, *, own: bool) -> _Plot:
     guard = Rule(at="null", axis="x", color=LIGHT["guardrail"], width=1.5, dash="dashed")
     return _Plot(
         label="Effect interval",
         of=label,
         ref=0.0,
-        scale="table",
+        scale="row" if own else "table",
         symmetric=True,
-        width=300,
+        width=420,
         height=42,
+        show_axis=not own,
         axis_fmt=lambda value: words.effect_format(None, "lift").text(value, signed=True),
         annotations=(guard,),
         tones=tuple(frame["tone"]),
+        found=tuple(frame["found"]),
+        drawn=tuple(frame["bar"].notna()),
     )
 
 
 def _metric(words: Words, row: "ResultRow", muted: str, *, page: bool) -> Html:
     name = row.metric or "uptake"
-    if page:
-        button = h("button", title(name), type="button", class_="metric", data_metric=row.metric)
+    if page and row.metric is not None:
+        button = h("button", title(name), type="button", class_="metric", data_metric=name)
     else:
         button = h("span", title(name))
     code = h("small", name, class_="code", style=f"color:{muted}")
@@ -228,12 +238,11 @@ def brackets(words: Words, row: "ResultRow") -> str:
     return f"{low}, {high}"
 
 
-def _effect(words: Words, row: "ResultRow") -> Html:
+def _effect(words: Words, row: "ResultRow", muted: str) -> Html:
+    """The effect over its interval, or why there is none."""
     head = h("strong", words.effect(row), style="font-size:14px;font-weight:600")
-    return joined([h("div", head), h("div", brackets(words, row), class_="interval")])
-
-
-def _result(words: Words, row: "ResultRow", muted: str) -> Html:
-    reason = words.reason(row) if row.effect is None else None
-    line = h("div", reason, style=f"color:{muted};font-size:0.85em") if reason else None
-    return joined([h("span", outcome(words, row)), line])
+    if row.effect is None and row.reason:
+        beneath = h("div", words.reason(row), style=f"color:{muted};font-size:0.85em")
+    else:
+        beneath = h("div", brackets(words, row), class_="interval")
+    return joined([h("div", head), beneath])

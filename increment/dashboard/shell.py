@@ -8,7 +8,7 @@ from increment.dashboard import panel, readout, tables, views
 from increment.dashboard.layout import straddled
 from increment.dashboard.markup import Html, h
 from increment.dashboard.tables import outcome, title
-from increment.dashboard.text import Words, confidence
+from increment.dashboard.text import HARM, Words, confidence
 from increment.result import ResultRow
 
 STYLE = Path(__file__).with_name("tabs.css")
@@ -19,8 +19,6 @@ ALLOCATION = {
     "mismatch": ("Allocation mismatch", "bad"),
 }
 ALLOCATION_OPEN = ("Allocation not checked", "open")
-# the codes that make a plan unfavorable rather than merely not passed
-UNFAVORABLE = {"primary_worse", "guardrail_worse", "allocation_mismatch", "trigger_mismatch"}
 
 
 def draw(
@@ -160,7 +158,7 @@ def _plan(result: incr.Result) -> tuple[str, str] | None:
         text = "Plan passed" if decision.verdict == "pass" else "Plan not passed"
     if decision.verdict == "pass":
         return text, "good"
-    return text, "bad" if UNFAVORABLE & set(decision.reasons) else "inconclusive"
+    return text, "bad" if HARM & {*decision.reasons} else "inconclusive"
 
 
 def _primary(row: ResultRow, result: incr.Result, words: Words, *, many: bool) -> Html:

@@ -23,6 +23,8 @@ LABELS = {
     "reported": "Reported",
 }
 TONES = {"better": "good", "no_worse": "good", "worse": "bad", "higher": "found", "lower": "found"}
+# Reasons that make a plan harmful, not merely unsettled.
+HARM = {"primary_worse", "guardrail_worse", "allocation_mismatch", "trigger_mismatch"}
 NO_MARGIN = ("uptake", "late")  # a margin is about the effect of assignment
 ESTIMANDS = {
     "itt": "effect of the encouragement",

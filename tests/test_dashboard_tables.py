@@ -46,10 +46,25 @@ def analysed(spend: str = "spend") -> tuple[incr.Result, Words]:
     return result, Words({m.name: m for m in spec.metrics or ()}, {})
 
 
+def seen(page: str) -> str:
+    """The text of a table, with what its bars say to a pointer or a screen reader."""
+    labelled = re.sub(r'<div role="img" aria-label="([^"]*)"[^>]*>', r"\1 ", page)
+    shown = re.sub(r"<style.*?</style>|<svg.*?</svg>|<[^>]+>", " ", labelled, flags=re.S)
+    return " ".join(shown.split())
+
+
+def test_a_row_off_the_shared_axis_says_what_it_found():
+    result, words = analysed()
+    lift, off = result.rows[0], replace(result.rows[1], scale="diff")
+    beside = tables.results(words, replace(result, rows=(lift, off)))
+    assert "Guardrail passed" in seen(beside)
+    assert 'aria-label="Guardrail passed"' not in beside
+    assert 'aria-label="Guardrail passed"' in tables.results(words, replace(result, rows=(off,)))
+
+
 def test_a_reader_sees_each_group_with_its_effects_findings_and_the_guardrails_margin():
     result, words = analysed()
-    shown = re.sub(r"<style.*?</style>|<[^>]+>", " ", tables.results(words, result), flags=re.S)
-    said = " ".join(shown.split())
+    said = seen(tables.results(words, result))
     found = ["PRIMARY", "Spend", "+10.0%", "Improvement detected", "GUARDRAILS", "Refunded"]
     at = [said.index(one) for one in found]
     assert at == sorted(at)
@@ -70,9 +85,10 @@ def test_open_end_and_unavailable_row():
     )
     assert tables.brackets(words, replace(row, effect_lower=None, effect_upper=None)) == "–"
     assert tables.outcome(words, replace(row, finding="unavailable")) == "Unavailable"
-    missing = replace(row, effect=None, effect_lower=None, effect_upper=None, reason="no data")
-    assert "no data" in str(tables._result(words, missing, "#000"))
-    assert "no data" not in str(tables._result(words, row, "#000"))
+    ends = {"effect": None, "effect_lower": None, "effect_upper": None}
+    missing = replace(row, **ends, finding="unavailable", reason="no data")
+    said = seen(tables.results(words, replace(result, rows=(missing, result.rows[1]))))
+    assert "no data Unavailable" in said
 
 
 def test_metric_name_is_escaped():

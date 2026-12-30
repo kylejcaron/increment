@@ -1,37 +1,21 @@
-"""The Readout tab: the results table, what to look into first, and the folds that explain it."""
+"""The Readout tab: the results table, what to look into first, and one fold with the rest."""
 
 from collections.abc import Mapping
 
 import increment as incr
 from increment.dashboard import checks, tables, views
-from increment.dashboard.layout import note
+from increment.dashboard.layout import note, plan_saved
 from increment.dashboard.markup import Html, facts, h, joined, listed
 from increment.dashboard.panel import reading
 from increment.dashboard.text import Words
 
 
 def tab(result: incr.Result, words: Words, found: views.Views, about: Mapping[str, str]) -> Html:
-    cautions = listed([note(one) for one in result.notes])
     return h(
         "section",
         h("div", h("h2", "Experiment results"), class_="section-head"),
         _look(result, found),
         h("div", tables.results(words, result), class_="card"),
-        h("p", "Select a metric for its details.", class_="readout-help"),
-        h(
-            "details",
-            h("summary", f"Cautions ({len(result.notes)})"),
-            cautions,
-            class_="readout-details",
-        )
-        if result.notes
-        else None,
-        h(
-            "details",
-            h("summary", "How to read these intervals"),
-            listed(reading(result.rows)),
-            class_="readout-details",
-        ),
         _about(result, found, about),
         id="readout",
     )
@@ -53,10 +37,17 @@ def _about(result: incr.Result, found: views.Views, about: Mapping[str, str]) ->
         joined([h("strong", f"{one.view}: "), f"{one.why}. ", h("code", one.route)])
         for one in found.missing
     ]
+    noted, many = len(result.notes), "" if len(result.notes) == 1 else "s"
+    saved = plan_saved(found, result)
+    parts = {
+        "Cautions": listed(map(note, result.notes)),
+        "Plan": facts([*about.items(), ("Planned shares", planned), ("Plan saved", saved)]),
+        "How to read the intervals": listed(reading(result.rows)),
+        "Not on this page": listed(lacking),
+    }
     return h(
         "details",
-        h("summary", "About this experiment"),
-        facts([*about.items(), ("Planned shares", planned), ("Plan saved", found.saved)]),
-        joined([h("h3", "Not on this page"), listed(lacking)]) if lacking else None,
+        h("summary", "About this experiment", f" · {noted} caution{many}" if noted else None),
+        *(joined([h("h3", name), inside]) for name, inside in parts.items() if inside),
         class_="readout-details",
     )

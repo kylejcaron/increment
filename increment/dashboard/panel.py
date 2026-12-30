@@ -121,7 +121,6 @@ def reading(rows: Sequence["ResultRow"]) -> list[str]:
         said.append("A lift is relative to control: +5% means 5% more than control's value.")
     if any(row.role == "guardrail" for row in rows):
         said.append(
-            "A guardrail is judged against its margin, the dashed line: within it when the "
-            "whole interval stays on the good side, worse when all of it lies beyond."
+            "A guardrail passes when its whole interval stays on the good side of its margin."
         )
     return said

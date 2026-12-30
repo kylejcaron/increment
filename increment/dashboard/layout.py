@@ -67,6 +67,14 @@ def misfit(sizes: object) -> str:
     return incr.explain("mismatch") + when
 
 
+def plan_saved(views: Views, result: incr.Result) -> str:
+    """When the plan was saved, as far as anything shows it."""
+    saved = views.saved or result.provenance.get("plan_saved")
+    return (
+        f"{saved}; its file says so, which is no proof" if saved else "This page does not show it"
+    )
+
+
 def note(note: object) -> Html:
     """A caution, and what it is about."""
     where = [note.metric, note.segment and segment_name(note.segment), note.date, note.arm]
