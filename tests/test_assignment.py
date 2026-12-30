@@ -767,12 +767,15 @@ def test_saved_totals_without_a_spread_are_refused_as_sums_without_one_are():
     assert (caught.value.code, caught.value.field) == ("missing_values", "arms.b.cost.sd")
 
 
-@pytest.mark.parametrize(("given", "field"), [({"spec": incr.Spec()}, "spec"), (SAID, "metrics")])
+@pytest.mark.parametrize(
+    ("given", "field"),
+    [({"spec": incr.Spec()}, "spec"), ({"metrics": SAID["metrics"]}, "metrics")],
+)
 def test_a_mapping_takes_nothing_that_says_how_to_read_a_table(given, field, mapping):
     with pytest.raises(incr.IncrementError) as caught:
         bandit_weights(mapping, **GOAL, **given)
-    assert caught.value.code == "conflicting_option" and caught.value.route
-    assert caught.value.field in (field, *given)
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", field)
+    assert caught.value.route
 
 
 def test_values_left_out_are_said_as_an_analysis_says_them():
@@ -828,3 +831,23 @@ def test_a_table_of_one_arm_gives_weights_once_the_design_names_a_second():
     design = incr.Randomized(allocation={"haiku": 1, "new": 1})  # an arm without a row yet
     found = bandit_weights(TASKS.filter(model="haiku"), design=design, **SAID, **GOAL)
     assert [arm["key"] for arm in found.arms] == ["haiku", "new"]
+
+
+def test_a_bar_no_share_can_meet_is_refused_before_a_table_is_read():
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(Unread(), **said(require={"clean": {"at_least": 90}}))
+    assert (caught.value.code, caught.value.field) == ("out_of_range", "require.clean.at_least")
+
+
+def test_a_summary_says_nothing_about_a_metric_the_bandit_does_not_use():
+    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    notes = tuple(Note("values_skipped", "left out", metric=name) for name in ("cost", "clean"))
+    found = bandit_weights(dataclasses.replace(summary, notes=notes), maximize="clean")
+    assert [note.metric for note in found.notes] == ["clean"]
+
+
+def test_rows_by_day_give_weights_once_they_are_summarized():
+    days = pl.concat([TASKS.with_columns(day=pl.lit(day)) for day in (1, 2)])
+    summary = incr.summarize(days, **SAID, date="day", control="haiku")
+    found = bandit_weights(summary, **GOAL)
+    assert found.units == 36 and len(found.arms) == 3

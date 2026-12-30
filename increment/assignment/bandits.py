@@ -18,13 +18,13 @@ import numpy as np
 from scipy import special
 
 from increment.assignment import FULL, _is_text
-from increment.cells import Note, Slice
+from increment.cells import Arms, Note, Slice
 from increment.columns import spelling_route
 from increment.errors import one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
 from increment.moments import mean as mean_of
-from increment.reading import check_summary, summary_notes, summary_of
+from increment.reading import check_summary, source_of, summary_notes, summary_of
 from increment.spec import Spec, Unsplit, check_names
 from increment.summary import Summary
 from increment.table_checks import as_spelled
@@ -51,7 +51,7 @@ class BanditWeights:
     steered: list[dict[str, object]]  # `key` and `weight_bps` from the chances alone (§2.4)
     expected: dict[str, float | None]  # by arm: the centre of the goal; None without results
     notes: tuple[Note, ...]  # cautions about a table's values; none from a mapping
-    units: int | None = None  # the units of the table or `Summary`; None from a mapping
+    units: int | None = None  # the units behind the sums; None from a mapping
 
     def to_dict(self) -> dict[str, object]:
         """The published record, written out field by field in this order."""
@@ -136,11 +136,10 @@ def bandit_weights(
                 refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
         keys, on_goal, on_bar = _results(arms, named)
     else:
-        keys, on_goal, on_bar, units, notes = _table(arms, spec, given, named)
+        keys, on_goal, on_bar, units, notes = _table(arms, spec, given, named, bar)
     side, at = bar[1:] if bar else (None, None)
-    if on_bar and isinstance(on_bar[0], _Rate) and not 0 < at < 1:
-        route = "a bar above 0 and below 1, the share that says yes"
-        refuse("out_of_range", field=f"require.{bar[0]}.{side}", value=at, route=route)
+    if on_bar and isinstance(on_bar[0], _Rate):
+        _check_share(bar)
     right, clears = _chances(on_goal, lower, on_bar, side == "at_least", at)
     weights = [
         {"key": key, "weight_bps": weight}
@@ -312,16 +311,22 @@ def _steered(shares: list[float]) -> list[int]:
 
 
 def _table(
-    data: object, spec: object, given: Mapping[str, object], named: list[tuple[str, str]]
+    data: object,
+    spec: object,
+    given: Mapping[str, object],
+    named: list[tuple[str, str]],
+    bar: tuple[str, str, float] | None,
 ) -> tuple[list[str], list[_Rate | _Number], list[_Rate | _Number] | None, int, tuple[Note, ...]]:
     """As `_results`, from a table or a `Summary`, with its units and the notes on its values."""
     if spec is not None and not isinstance(spec, Spec):
         route = "spec=incr.Spec(...) or each option by its keyword"
         refuse("invalid_option", field="spec", value=spec, route=route)
     spec = (spec or Spec()).adding(**given)
-    _check_options(spec)
+    _check_options(spec, data)
     allocation = spec.design.allocation
     used = None if spec.metrics is None else _metrics(spec.metrics, named)
+    if bar and used and not isinstance(data, Summary) and used[1].kind == "conversion":
+        _check_share(bar)  # nothing in the data could change it
     if isinstance(data, Summary):
         summary = data
         _check_by_unit(summary)
@@ -332,8 +337,11 @@ def _table(
     used = used or _metrics(summary.metrics, named)
     # The allocation is read from the call's own spec: the reader's has none.
     keys = _arms(summary, allocation)
-    _check_sums(summary, used, keys)
+    counted = (summary.trigger or summary).arms  # whose units the sums are of
+    _check_sums(summary, used, keys, counted)
+    about = {None, *(metric.name for metric in used)}
     notes = summary_notes(summary, spec, used, summary.arms, summary.moments)
+    notes = tuple(note for note in notes if note.metric in about)
     read = [
         _results_of(
             keys,
@@ -342,22 +350,31 @@ def _table(
         )
         for metric in used
     ]
-    units = sum(summary.arms.units.values())
+    units = sum(counted.units.values())
     return keys, read[0], read[1] if len(read) > 1 else None, units, notes
 
 
-def _check_options(spec: Spec) -> None:
+def _check_options(spec: Spec, data: object) -> None:
     """Refuse, before data is read, what says to read more than one total per arm."""
     for name in ("by", "trend", "sequential", "date"):
         if (value := getattr(spec, name)) is not None:
             value = value.method if name == "sequential" else value
             reason = "a bandit reads one total per arm"
-            route = f"without {name}="
+            route = _without_days(data) if name == "date" else f"without {name}="
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
     if spec.design.kind != "randomized":
         _refuse_design(spec.design.kind, "without design=")
     if spec.design.cluster is not None:
         _refuse_clusters(spec.design.cluster, "without cluster=")
+
+
+def _without_days(data: object) -> str:
+    """The way on from rows per unit and day, which `date=` alone would only be refused without."""
+    if isinstance(data, Summary):
+        return "without date="
+    if source_of(data):  # no summary of days is made in a warehouse
+        return "arms=<a table with one row for each unit>"
+    return "arms=incr.summarize(<the table>, ..., date=..., control=<any arm>)"
 
 
 def _refuse_design(kind: str, route: str) -> None:
@@ -444,14 +461,16 @@ def _arms(summary: Summary, allocation: Mapping[str, float] | None) -> list[str]
     return _keys(found, count=few if len(found) < 2 else many, label=label)
 
 
-def _check_sums(summary: Summary, used: Sequence[Metric], arms: Sequence[str]) -> None:
+def _check_sums(
+    summary: Summary, used: Sequence[Metric], arms: Sequence[str], counted: Arms
+) -> None:
     """Refuse an arm with units and no sums of a metric, and statistics of your own with no `sd`
     where one is needed, which `from_stats` holds as NaN.
     """
     for metric in used:
         for arm in arms:
             sums = summary.moments.get(Slice(metric.name, arm))
-            if sums is None and summary.arms.units.get(arm):
+            if sums is None and counted.units.get(arm):
                 route = f"stats=<the table with a row of {metric.name!r} for {arm!r}, "
                 route += "with n=0 if it has none>"
                 refuse("missing_values", field=f"arms.{arm}", value=metric.name, route=route)
@@ -505,6 +524,14 @@ def _goal(
     if side not in ("at_least", "at_most"):
         refuse("invalid_option", field=where, value=bar, route=route)
     return lower, metric, (named, side, _number(bar[side], f"{where}.{side}"))
+
+
+def _check_share(bar: tuple[str, str, float]) -> None:
+    """Refuse a bar on a yes or no metric that is no share between none and all."""
+    metric, side, at = bar
+    if not 0 < at < 1:
+        route = "a bar above 0 and below 1, the share that says yes"
+        refuse("out_of_range", field=f"require.{metric}.{side}", value=at, route=route)
 
 
 def _keys(

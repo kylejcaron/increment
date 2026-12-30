@@ -7,6 +7,7 @@ table to compare with: a user may be seen twice, and a row without a user is nob
 
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import cache
 from itertools import product
@@ -212,6 +213,16 @@ def test_a_bandit_reads_a_table_in_a_warehouse_as_it_reads_a_dataframe(con):
     assert found.chance_right_pick == pytest.approx(wanted.chance_right_pick, abs=1e-4)
     assert found.chance_clears_bar == pytest.approx(wanted.chance_clears_bar, abs=1e-4)
     assert found.expected == pytest.approx(wanted.expected)
+
+
+@pytest.mark.integration
+def test_a_bandit_counts_the_units_a_trigger_picked(con):
+    said = {"metrics": [incr.mean("y"), incr.conversion("hit")], "maximize": "y"}
+    log = _log(con, "none", SOUND)
+    events = incr.measure.Events(con.table("events"), time="at")
+    fired = replace(log, trigger=incr.measure.occurred(events, where=ibis._.user < 90))
+    found = incr.assignment.bandit_weights(fired, **said)
+    assert found.units == 90  # users 0 to 89 of the 160 assigned
 
 
 @cache

@@ -76,7 +76,7 @@ weights.units
 40
 ```
 
-The table is a dataframe, a table in a warehouse or a saved `Summary`, and the keywords are those of `incr.summarize`; a bandit needs no control. The goal and the bar are each an `incr.mean` or an `incr.conversion`; `missing=` works on both, `cap=` and `floor=` on a mean, and `by=`, `days=`, `covariate=`, `sequential=` and whole clusters are refused. An arm with no rows yet gets weight if the allocation of `design=incr.Randomized(...)` names it.
+The table is a dataframe, a table in a warehouse or a saved `Summary`, and the keywords are those of `incr.summarize`; a bandit compares no arm with another, so it needs no control. To save totals for one, `incr.summarize` still asks for a `control=`: name any arm. The goal and the bar are each an `incr.mean` or an `incr.conversion`; `missing=` works on both, `cap=` and `floor=` on a mean, and `by=`, `days=`, `covariate=`, `sequential=` and whole clusters are refused. An arm with no rows yet gets weight if the allocation of `design=incr.Randomized(...)` names it.
 
 From sums you already have, pass each arm's results instead.
 
@@ -97,6 +97,6 @@ weights.chance_right_pick
 {'haiku': 0.9049, 'opus': 0.0951}
 ```
 
-A tenth of the traffic is always split evenly. The weights steer traffic; they do not measure how much better an arm is, and data collected while they change are not an ordinary experiment. With few or mostly-zero results `chance_right_pick` is too sure: with 12 results in simulations it said 0.65 and was right half of the time. New weights also move some returning users to another arm.
+A tenth of the traffic is always split evenly. The weights steer traffic; they do not measure how much better an arm is, and data collected while they change are not an ordinary experiment. `expected` is what the rule believes each arm's average to be: a belief for steering, and no effect. `notes` holds the reader's cautions about a table, such as costs missing more often in one arm than another, and is worth printing. With few or mostly-zero results `chance_right_pick` is too sure: with 12 results in simulations it said 0.65 and was right half of the time. New weights also move some returning users to another arm.
 
 If you draw the arms yourself, draw the even tenth first: with chance `even_bps` / 10000 pick one arm at random, each arm equally likely; otherwise pick from `steered`. Save which of the two you did for each unit, so that the evenly split traffic can be read apart from the steered traffic later. `steered` gives every arm at least 1 basis point, taken from the largest arm. Over both draws together, each arm's share is its `arms` weight to within two basis points; the largest arms can be lower by about 0.9 more for each arm lifted this way.

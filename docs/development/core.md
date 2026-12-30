@@ -99,6 +99,8 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 - A value that belongs to a unit, such as a schedule or a prior, carries a `kind` word. The core stores the word and never imports the class.
 - A saved result carries the names and types of its extra columns, so it reads back without the unit.
 
+A unit that reads sums and compares no arm calls `reading.summary_of`, then `reading.check_summary` and `reading.summary_notes`, the two functions `read_summary` shares. `increment/assignment/bandits.py` is the example.
+
 **Why a table in the core and not a registry units add themselves to.** With a registry a spec's meaning, and a saved spec's, would depend on what had been imported before. Letting the schedule or the prior carry its own methods removes some rows of the table, but cannot rebuild a saved spec in a new process or serve an option that is a plain word. The cost is one line in a core file per unit.
 
 ## Who may import what
