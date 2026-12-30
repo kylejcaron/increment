@@ -453,4 +453,4 @@ Both answers can be defended; the new one was chosen for the reason given.
 | theme classes of the dashboard | `css=` | checked colours |
 | adding a metric, or changing between assigned and triggered users, in the live dashboard | name the metrics without a role; a page for each group of users | doing it in one page |
 | functions that draw one section | `print(result)`, `to_frame()`, `incr.dashboard.table(result)` for the effects | the drawing of the other sections |
-| the page of overlapping experiments, with sets of three to five of them | `interactions=incr.overlap.scan(...)`, which compares every pair | comparing three or more at once |
+| the page of overlapping experiments, with sets of three to five of them | `interactions=incr.overlap.scan(...)`, which compares every pair; `print(incr.overlap.analyze(...))` for two to five at once | a drawing of three or more at once |
