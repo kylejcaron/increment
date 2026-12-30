@@ -169,6 +169,69 @@ def test_a_conversion_tested_exactly_keeps_each_arms_plain_error():
     assert row.extra["treatment_se"] == pytest.approx(math.sqrt(6 / 12 * 6 / 12 / 11), rel=1e-9)
 
 
+def with_extras():
+    """USERS of arms a and b, with a pre-period covariate and a cluster that never crosses an arm."""
+    draw = np.random.default_rng(9)
+    kept = pl.DataFrame(USERS).filter(pl.col("variant") != "c")
+    land = [f"{arm}{user // 150}" for user, arm in zip(kept["user"], kept["variant"], strict=True)]
+    enrolled = [date(2025, 3, 1 + day) for day in draw.integers(0, 10, size=kept.height)]
+    return kept.with_columns(
+        pre=pl.Series(draw.normal(size=kept.height)),
+        land=pl.Series(land),
+        enrolled=pl.Series(enrolled),
+    )
+
+
+def _sd_error(y, d):
+    """The standard deviation of an arm's units over the square root of their number."""
+    return y.std(ddof=1) / math.sqrt(len(y))
+
+
+@pytest.mark.parametrize(
+    ("given", "metric", "over", "error"),
+    [
+        (
+            {"design": incr.Randomized(cluster="land"), "metrics": [incr.mean("spend")]},
+            "spend",
+            None,
+            None,
+        ),
+        (
+            {"metrics": [incr.ratio("spend", "orders", covariate="pre")]},
+            "spend/orders",
+            "orders",
+            _ratio_error,
+        ),
+        (
+            {
+                "metrics": [incr.mean("spend", covariate="pre")],
+                "design": HALVES,
+                "unit": "user",
+                "exposed": "enrolled",
+                "sequential": incr.Sequential(method="asymptotic", expected_units=20_000),
+            },
+            "spend",
+            None,
+            _sd_error,
+        ),
+    ],
+    ids=["clustered", "ratio_with_covariate", "look_with_covariate"],
+)
+def test_a_clustered_ratio_or_look_row_has_the_arm_errors_its_kind_gives(
+    given, metric, over, error
+):
+    data = with_extras()
+    row = analyze(data, **given).row(metric=metric, arm="b")
+    if error is None:
+        assert "control_se" not in row.extra and "treatment_se" not in row.extra
+        return
+    for arm, key in (("a", "control_se"), ("b", "treatment_se")):
+        units = data.filter(pl.col("variant") == arm)
+        y = units["spend"].cast(pl.Float64).to_numpy()
+        d = np.ones(len(y)) if over is None else units[over].cast(pl.Float64).to_numpy()
+        assert row.extra[key] == pytest.approx(error(y, d), rel=1e-9)
+
+
 def test_the_effect_is_the_trio_its_scale_names():
     result = decided()
     for name, scale in (("spend", "lift"), ("refund", "diff")):
