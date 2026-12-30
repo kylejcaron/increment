@@ -8,7 +8,7 @@ A track record answers three questions about a programme's past experiments: how
 - **A table with one row per experiment.** It needs an `experiment` column, whose values are the names given to `store.save`. Optional: `launched`, true for a launched experiment, and `units`, how many units the launch reached. Without `launched`, an experiment counts as launched when `units` is above zero.
 - **The metric's name**, the same in every result. A name that no result has is refused, and the message lists the names there are.
 - **`arm=`**, when results have several treatment arms. Without it, such a result has no single row and is left out.
-- **One name per experiment.** The record reads each name's latest run and counts each name once. A second run of the same change needs a name of its own, such as `free shipping, run 2`. Saved under the same name, it would replace the first run.
+- **One name per experiment.** The record reads each name's latest run and counts each name once. A second run of the same change needs a name of its own, such as `free shipping, run 2`. Saved under the same name, it would replace the first run. The record counts each run as an experiment of its own, so three runs of one change weigh three times in its average, its forecast and its counts. Keep one run in the table to count the change once.
 - **`before=`**, for the record as of a day. See [As of a day](#as-of-a-day).
 
 ## A complete example
@@ -104,7 +104,7 @@ left out: the store holds no run of this experiment, or none before the day aske
 
 **The first line** gives how many experiments are included, of how many. An experiment is included on a scale when it has an estimate there. Here 12 of 13 are included on each scale.
 
-**The table** has one row per scale. A lift is a fraction: `0.0426` is 4.3%. The average is a compound average, the mean of the log lifts turned back into a lift. The `diff` scale is in the metric's own unit. Here the metric is revenue per user, so `0.9465` is 95 cents. Each average's two ends are a 95% range. `wins` counts `better` findings, `losses` counts `worse`, and `judged` counts the included experiments with a finding. "No losses" does not mean nothing hurt. An experiment that measured below zero without a `worse` finding is not a loss.
+**The table** has one row per scale. A lift is a fraction: `0.0426` is 4.3%. The average is a compound average, the mean of the log lifts turned back into a lift. The `diff` scale is in the metric's own unit. Here the metric is revenue per user, so `0.9465` is 95 cents. Each average's two ends are a 95% range. `wins` counts `better` findings, `losses` counts `worse`, and `judged` counts the included experiments with a finding. A finding counts only for a metric with a `better=` direction; for any other metric all three are 0. "No losses" does not mean nothing hurt. An experiment that measured below zero without a `worse` finding is not a loss.
 
 **The forecast** gives the chance that the next experiment's true effect is above zero, and a range that holds it with a chance of 95%. It forecasts the effect the change really has, not what the next experiment will measure. That measurement scatters more than this range, because each experiment's own noise sits on top.
 
@@ -191,6 +191,9 @@ shape: (1, 2)
 | `no_row` | The result has several treatment arms and `arm=` is not given, or the metric's name is wrong. | Pass `arm=`, or check the name. |
 | `other_definition` | The metric is measured another way: its kind, cap, floor, quantile, band or days differ from most others. A warehouse measure counts over its own days. | Measure it the same way, or leave it out. |
 | `shared_index` | The experiments share the error of the index's weights, which an average does not shrink. | Leave it out of the record. |
+| `no_plain_estimate` | The result keeps no arm averages, arm errors or counts, or an arm has under two units. | Analyse it again and save a new run, or leave it out. |
+| `no_error_on_scale` | The result has no error on this scale, so no estimate is possible. | Analyse it again, or leave it out. |
+| any other | The result gave no point on this scale, and its own reason is shown. | Read the result's own reason. |
 
 A few notes do not remove an experiment. `small_arms` says one arm has fewer than 2,000 units. `ratio_unchecked` says the sample ratio was not checked, so the split is taken as planned. `read_plain` says the smaller arm holds under 45% of the units, so the plain averages are read.
 
@@ -297,14 +300,14 @@ The pooled effect differs from the record's average in its centre as well as its
 
 ## How often the ranges hold
 
-We simulated 19 settings, with 200 programmes at each, through `incr.analyze`, `incr.Store` and `incr.program.record`. The metric was heavily skewed. In most settings the true effects were alike. In the "a few very large" settings, 5% of experiments had effects drawn from a much wider spread. The settings varied the number of experiments, the arms, the sizes, looks and a covariate. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives them all.
+We simulated 19 settings, with 200 programmes at each. In most settings the true effects were alike. In the "a few very large" settings, 5% of experiments had effects drawn from a much wider spread. The settings varied the number of experiments, the arms, the sizes, looks and a covariate. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives them all.
 
 Not simulated: other metrics such as conversions or ratios, clustered users, and several treatment arms.
 
-A range held when it contained the truth. Where effects were alike, the average's range held 91.5% to 97.5% of the time, the forecast's 90.5% to 100%, and the total's 94.3% to 99.2%, against 95% stated. With a few very large effects, the total's range held 85.3% to 97.5%, and below 90% in four settings. The lowest range for a next difference held 90.5%, in one setting of 100 experiments with effects alike.
+A range held when it contained the truth. Where effects were alike, the average's range held 91.5% to 97.5% of the time, the forecast's 90.5% to 100%, and the total's 94.3% to 99.2%, against 95% stated. With a few very large effects, the total's range held 85.3% to 97.5%, and below 90% in four settings.
 
-At uneven arms with a few very large effects, the truth lay above the total's range in 46 of 47 misses. With even arms the misses fell on both sides. A likely cause, not tested, is that the model pulls a rare, very large winner towards the others, so the total understates it.
+At uneven arms with a few very large effects, the truth lay above the total's range in 46 of 47 misses. With even arms the misses fell on both sides.
 
 ## What the record cannot do
 
-The forecast and the total come from a model fitted to the experiments, so read them with care when there are few. When the model of the differences cannot be integrated, the difference forecast and the total are withheld, with the reason `model_not_integrated`. The averages and the plain sum stay. A lift forecast that fails alone leaves the total in place. The limits of the record are in [the limitations](../limitations.md#track-record).
+The forecast and the total come from a model fitted to the experiments, so read them with care when there are few. When the model cannot be fitted, the difference forecast and the total are withheld, with the reason `model_not_integrated`. The averages and the plain sum stay. A forecast that cannot be integrated on its own is withheld, and the total stays. The total is withheld with the same reason when the model cannot give it. The limits of the record are in [the limitations](../limitations.md#track-record).
