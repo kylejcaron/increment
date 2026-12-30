@@ -71,3 +71,47 @@ def test_first_picks_that_are_not_two_counts_are_refused(picks):
         incr.Interleaved(first_picks=picks)
     assert (raised.value.code, raised.value.field) == ("invalid_option", "first_picks")
     assert "first_picks={" in raised.value.route
+
+
+def codes(result):
+    return {note.code for note in result.notes}
+
+
+@pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
+def test_a_yes_or_no_is_compared_like_a_count_of_nought_or_one(side):
+    row = analyze(metrics=[incr.conversion("any")], alternative=side).row(metric="any")
+    new, current = (NEW > 0).astype(float), (CURRENT > 0).astype(float)
+    assert row.p_value == close(stats.ttest_rel(new, current, alternative=side).pvalue)
+    assert (row.control, row.treatment) == close((current.mean(), new.mean()))
+    assert (row.successes_control, row.successes_treatment) == (current.sum(), new.sum())
+    assert row.lift == close(new.mean() / current.mean() - 1)
+
+
+def test_a_yes_or_no_on_which_few_users_differ_is_noted():
+    few = analyze(metrics=[incr.conversion("any")])  # 9 of the 80 users differ
+    assert "approximate_t" in codes(few)
+    many = table(new=np.where(np.arange(N) < 30, 1 - (CURRENT > 0), NEW))  # 30 or more differ
+    assert "approximate_t" not in codes(analyze(many, metrics=[incr.conversion("any")]))
+
+
+@pytest.mark.parametrize("side", ["greater", "less"])
+def test_one_side_of_a_count_is_tested_when_asked(side):
+    row = analyze(alternative=side).row(metric="clicks")
+    assert row.p_value == close(stats.ttest_rel(NEW, CURRENT, alternative=side).pvalue)
+
+
+def test_a_control_that_earned_nothing_has_no_lift_and_is_tested_on_the_difference():
+    row = analyze(table(current=np.zeros(N, dtype=int))).row(metric="clicks")
+    assert (row.lift, row.reason) == (None, "nonpositive_mean")
+    assert (row.diff, row.p_value) == close((NEW.mean(), stats.ttest_1samp(NEW, 0).pvalue))
+
+
+def test_one_user_is_too_few():
+    assert analyze(table(CURRENT[:1], NEW[:1])).row(metric="clicks").reason == "too_few_units"
+
+
+def test_users_who_all_differ_by_the_same_amount_leave_nothing_to_test():
+    current = np.array([1, 0, 2, 1, 3])
+    row = analyze(table(current, current + 1)).row(metric="clicks")
+    assert (row.diff, row.lift) == close((1.0, 1 / 1.4))
+    assert (row.p_value, row.reason, row.finding) == (None, "zero_relative_variance", "unavailable")
