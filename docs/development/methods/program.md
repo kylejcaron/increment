@@ -25,7 +25,7 @@ v = 1/x_t - 1/n_t + 1/x_c - 1/n_c
 
 A zero count gives no estimate.
 
-**Plain.** `diff` is `treatment - control`, with `v = se_c² + se_t²`. `lift` is `log(treatment / control)`, with `v = q_c + q_t` and `q = (se / average)²` per arm. The plain reading applies to a row with looks, since a look's interval is not an estimate with an error, and to a covariate estimate whose smaller arm holds under 45% of the units (`UNEVEN = 0.45` in `increment/pool.py`). The same limit picks the pooled method for rows (`heterogeneity.md` §3); the record uses it too, so that one experiment is read one way in both places.
+**Plain.** `diff` is `treatment - control`, with `v = se_c² + se_t²`. `lift` is `log(treatment / control)`, with `v = q_c + q_t` and `q = (se / average)²` per arm. The plain reading applies to a row with looks, since a look's interval is not an estimate with an error, and to a covariate estimate whose smaller arm holds under 45% of the units (`UNEVEN = 0.45` in `increment/pool.py`). The same limit picks the pooled method for rows (`heterogeneity.md` §3); the record uses the same 45% limit, so both switch away from the covariate's error at the same share of units.
 
 The code applies these rules in order:
 

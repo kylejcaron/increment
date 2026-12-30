@@ -86,7 +86,7 @@ Each scale is a `RecordLine` in `record.lines`. `measured` holds the plain mean 
 | The result has no error on this scale | No | `no_error_on_scale` |
 | The result's own row has no estimate | No | the result's own reason |
 | The sample ratio was not checked | Yes, taken as planned | note `ratio_unchecked` |
-| The experiment had looks | Yes: under ten experiments on a scale by its arms' plain averages, from ten on by the model's estimate | note `monitored` or `monitored_corrected` |
+| The experiment had looks | Yes: under ten experiments on a scale by its arms' plain averages, from ten on by the model's estimate, or by the plain averages if the model cannot be integrated | note `monitored` or `monitored_corrected` |
 | A covariate, and the smaller arm under 45% of the units | Yes, read by its arms' plain averages and errors | note `read_plain` |
 | One arm has under 2,000 units | Yes | note `small_arms` |
 | A lift too noisy to report | Yes, on its difference alone | note `no_lift`, reason `unreliable_lift` or `nonpositive_mean` |
@@ -191,4 +191,4 @@ At uneven arms with a few very large effects, the truth lay above the total's ra
 
 ## What the record cannot do
 
-The forecast and the total come from a model fitted to the experiments, so read them with care when there are few. When the model cannot be integrated to the precision it needs, they are missing, with the reason `model_not_integrated`, and the plain average and its range stay. The limits of the record are in [the limitations](../limitations.md#track-record).
+The forecast and the total come from a model fitted to the experiments, so read them with care when there are few. When the model cannot be fitted to the precision it needs, the forecast and the total are missing, with the reason `model_not_integrated`, and the plain average and its range stay. A forecast that fails alone leaves the total. The limits of the record are in [the limitations](../limitations.md#track-record).
