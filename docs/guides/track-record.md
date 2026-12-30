@@ -118,7 +118,7 @@ shape: (2, 12)
 
 ## Experiments with looks
 
-A look is a check of the results before the experiment ends. With fewer than ten experiments on a scale, an experiment with looks enters as measured. The note `monitored` says so, and the note `few_experiments` says the average is noisy. From ten experiments on, it enters by the model's estimate of its effect instead, and the note `monitored_corrected` says so. The `measured` field keeps the plain mean either way.
+A look is a check of the results before the experiment ends. With fewer than ten experiments on a scale, an experiment with looks enters as measured: `average` is then the plain mean, and `measured` is empty. The note `monitored` says so, and the note `few_experiments` says the average is noisy. From ten experiments on, it enters by the model's estimate of its effect instead, and the note `monitored_corrected` says so. `average` is then the corrected estimate, and `measured` holds the plain mean beside it.
 
 ## Lifts
 
@@ -141,7 +141,7 @@ Shipped(total=183862.8165557371, lower=153144.93006935733, upper=214604.11005111
 - `total`: the model's sum of units times each experiment's effect, with `lower` and `upper` as its range.
 - `measured`: the plain sum of units times the measured difference. Use it to check `total` against your own count.
 - `launched` and `counted`: how many changes shipped, and how many of them have units and a difference.
-- `days`: the window of the metric in days, if the counted results give one. It is empty here, because the metric has no `days=`.
+- `days`: the window of the metric in days, when every experiment on the difference shares one. It is empty here, because the metric has no `days=`, and it is also empty when the experiments disagree.
 - `reason`: why there is no total, such as `no_launches`.
 
 The total assumes that the launched changes add up, so their effects do not overlap. It also assumes that each unit is counted once, over the window of the metric and nothing after it.
@@ -179,8 +179,8 @@ null    null  diff   12        differs  1.18e-72  1.0796  0.5820  -0.1105       
 ...
 ```
 
-Here the effects differ, because the simulation gave each experiment its own effect. The test weighs each experiment by how much it knows, and it asks whether they share one effect. The record counts each experiment once and assumes nothing about how effects vary, so their averages differ.
+Here the effects differ, because the simulation gave each experiment its own effect. The test weighs each experiment by how much it knows, and it asks whether they share one effect. The record counts each experiment once and assumes nothing about how effects vary. Here the averages agree, but the test's range is wider, because it allows for how much the effects vary. With unequal errors the averages can differ too, since the test weighs each experiment by how much it knows.
 
 ## What the record cannot do
 
-The limits of the record are on [the limitations page](../limitations.md).
+The record assumes that launched changes add up without overlap, and with fewer than ten experiments it leans on the model. It cannot use a run saved after the day in `before=`. It withholds a lift whose arm average is too close to zero for its noise, and it gives no forecast and no total when the arms' errors differ by more than a few hundred times. Long-term metrics and encouragement designs are not read. The full list is on [the limitations page](../limitations.md).
