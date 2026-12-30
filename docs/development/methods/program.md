@@ -48,12 +48,14 @@ The code applies the rules in this order.
    `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms
    is read plain. Otherwise the row is read as estimated.
 
-A plain read that lacks its inputs gives the row's own reason where it has one, else the reason the
-read gives (`no_plain_estimate`, or `nonpositive_mean` where an arm's average is at or below zero).
+On the uneven-covariate path, a plain read that lacks its inputs gives the row's own reason where it
+has one, else `no_plain_estimate`, or `nonpositive_mean` where an arm's average is at or below zero.
+On a row with looks, the plain read gives its own reason, and the row's is not used.
 
-**Degrees of freedom.** On the scale the row shows, `df` is the row's own. On the other scale it is
-Welch's, from the arms' errors and counts (for a lift, from the relative errors) where the row has
-them. Otherwise it is the row's own `df`.
+**Degrees of freedom.** A row read as estimated has the row's own `df` on the scale it shows. On the
+other scale it is Welch's, from the arms' errors and counts (for a lift, from the relative errors)
+where the row has them, else the row's own `df`. A plain read, monitored or with uneven covariate
+arms, takes Welch's `df` from the arms on both scales.
 
 **The limit on a lift.** The lift is left out (`unreliable_lift`, and the difference is kept) where
 the error of its logarithm is 0.5 or more, `sqrt(v) >= 0.5` (`UNRELIABLE = 0.5` in `compare.py`), or
@@ -127,7 +129,7 @@ mean is still given.
 What is derived and what is not: the Lajeunesse correction is from the paper. `V`, `S` and the
 widened error are the formulas `averages.py` computes; this note does not derive them. The bands 0.05
 and 0.15 are chosen, not derived. The ends of a lift average are Student's t on the Satterthwaite
-degrees of freedom; from ten monitored experiments on, they are Normal (section 6).
+degrees of freedom; from ten experiments on, where any had looks, they are Normal (section 6).
 
 ## 5. The model
 
@@ -199,8 +201,11 @@ The total assumes that effects add up without overlap, and that each unit is cou
 metric's window.
 
 Three reasons can stand in for the total: `no_launches` (no launched experiment is counted),
-`too_few_experiments` (fewer than two experiments on the scale), and `model_not_integrated`, where
-the average is the plain mean and `measured` is not given. Two notes name experiments that launched
+`too_few_experiments` (fewer than two experiments on the scale), and `model_not_integrated`. On the
+total, the last withholds `total`, `lower` and `upper` and still gives `measured`. On a scale's line
+it means the average is the plain mean and `measured` is not given. The two can differ: a fit that
+integrates but whose forecast fails gives the line `model_not_integrated` and may still give a total.
+Two notes name experiments that launched
 but do not count: `launched_without_units` (no units, or none above zero) and `launched_left_out`
 (units, but no difference).
 
@@ -244,8 +249,8 @@ The codes come from `increment/program/reading.py` (`REASONS`, `NOTES`) and
 
 **Refusals**, raised before any estimate when the table is read:
 
-- `invalid_option`: a store that is not a store, a metric or an arm that is not text, or a `launched`
-  that is not true, false or missing.
+- `invalid_option`: a store that is not a store, a metric or an arm that is not text, a `launched`
+  that is not true, false or missing, or a unit that is not a number (a boolean included).
 - `out_of_range`: a unit that is negative or not finite.
 - `unknown_column`: a table with no `experiment` column.
 - `ambiguous_labels`: an experiment name that is missing or repeated.
@@ -285,9 +290,10 @@ units each. "With a covariate": a pre-period value correlated 0.7 on the log sca
 
 A range held when it contained the truth: for the average, the mean true effect of the experiments
 included; for the next experiment, a fresh draw of a true effect; for the total, the sum of units
-times true difference over the experiments counted. With 200 programmes a share near 95% is known to
-about 1.5 points either way. The total's share is over fewer programmes (last column), since a
-programme without a launched experiment has no total. No call raised, and no range was withheld
+times true difference over the experiments counted. With 200 programmes, a share near 95% has a
+standard error of about 1.5 points, so shares from 92% to 98% are consistent with 95%. The total's
+share rests on fewer programmes (last column), since a programme without a launched experiment has
+no total, so it is less precise. No call raised, and no range was withheld
 except the total's for lack of a launch.
 
 | Experiments | True effects | Arms | Average lift | Average difference | Next lift | Next difference | Total | Programmes with a total |
