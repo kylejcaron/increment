@@ -300,7 +300,7 @@ The pooled effect differs from the record's average in its centre as well as its
 
 ## How often the ranges hold
 
-We simulated 19 settings, with 200 programmes at each. In most settings the true effects were alike. In the "a few very large" settings, 5% of experiments had effects drawn from a much wider spread. The settings varied the number of experiments, the arms, the sizes, looks and a covariate. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives them all.
+We simulated 19 settings, with 200 programmes at each. The metric was a heavily skewed mean. In most settings the true effects were alike. In the "a few very large" settings, 5% of experiments had effects drawn from a much wider spread. The settings varied the number of experiments, the arms, the sizes, looks and a covariate. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives them all.
 
 Not simulated: other metrics such as conversions or ratios, clustered users, and several treatment arms.
 
