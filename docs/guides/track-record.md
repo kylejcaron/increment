@@ -89,7 +89,7 @@ The table lists what can happen to an experiment. `record.to_frame()` gives the 
 | The experiment had looks | Yes, read by its arms' plain averages | note `monitored` or `monitored_corrected` |
 | A covariate, and the smaller arm under 45% of the units | Yes, read by its arms' plain averages and errors | note `read_plain` |
 | One arm has under 2,000 units | Yes | note `small_arms` |
-| A lift too noisy to report | Yes, on its difference alone | note `no_lift`, reason `unreliable_lift` |
+| A lift too noisy to report | Yes, on its difference alone | note `no_lift`, reason `unreliable_lift` or `nonpositive_mean` |
 
 `checkout 13` has no saved run, so its reason is `no_run`. The last two lines of `to_frame()` show it:
 
@@ -117,7 +117,7 @@ A look is a check of the results before the experiment ends. With fewer than ten
 
 Lifts are averaged on the scale of their logarithm. Each lift first loses the small lean that a ratio of two noisy averages has, and the lean is larger when the arms are uneven.
 
-A lift is left out when the standard error of its logarithm is 0.5 or more on that scale. It is also left out when its arms' plain averages are that noisy, or when an arm's plain average is at or below zero. The experiment then counts on its difference alone. The note `no_lift` names those experiments, and their reason is `unreliable_lift`. Three more notes concern lifts. `skewed_lifts` says the lean is large enough that a range of the average lift may hold less often than stated. `lifts_uncorrected` says the result kept no arm errors, so its lift has no correction for the lean. When the lean is larger still, no range is given for the average lift, and the lift line gives the reason `lifts_too_skewed`.
+A lift is left out when the standard error of its logarithm is 0.5 or more on that scale. It is also left out when its arms' plain averages are that noisy, or when an arm's plain average is at or below zero. The experiment then counts on its difference alone. The note `no_lift` names those experiments. Their reason is `unreliable_lift`, or `nonpositive_mean` when an arm's plain average is at or below zero. Three more notes concern lifts. `skewed_lifts` says the lean is large enough that a range of the average lift may hold less often than stated. `lifts_uncorrected` says the result kept no arm errors, so its lift has no correction for the lean. When the lean is larger still, no range is given for the average lift, and the lift line gives the reason `lifts_too_skewed`.
 
 ## What the launched experiments added up to
 
@@ -182,4 +182,4 @@ A range held when it contained the truth. The average's range held 92% to 98% of
 
 ## What the record cannot do
 
-The forecast and the total come from a model fitted to the experiments, so read them with care when there are few. When the model cannot be integrated to the precision it needs, the forecast and the total are missing, with the reason `model_not_integrated`, and the plain average and its range stay. A lift is also left out when its arms are too noisy to give one, as the section on lifts says. The full list is on [the limitations page](../limitations.md).
+The forecast and the total come from a model fitted to the experiments, so read them with care when there are few. When the model cannot be integrated to the precision it needs, the forecast and the total are missing, with the reason `model_not_integrated`, and the plain average and its range stay. The total sums units times each launched experiment's effect, so it assumes the launched changes add up. A lift is also left out when its arms are too noisy to give one, as the section on lifts says.
