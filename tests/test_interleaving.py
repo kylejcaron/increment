@@ -115,3 +115,132 @@ def test_users_who_all_differ_by_the_same_amount_leave_nothing_to_test():
     row = analyze(table(current, current + 1)).row(metric="clicks")
     assert (row.diff, row.lift) == close((1.0, 1 / 1.4))
     assert (row.p_value, row.reason, row.finding) == (None, "zero_relative_variance", "unavailable")
+
+
+FAIR = incr.Interleaved(first_picks={"current": 500, "new": 500})
+PRIMARY = incr.mean("clicks", role="primary", better="higher")
+
+
+def test_a_user_without_a_row_for_one_ranker_earned_nothing_from_it():
+    lost = (pl.col("ranker") == "new") & (pl.col("user") == "u0")
+    row = analyze(table().filter(~lost)).row(metric="clicks")
+    new = np.where(np.arange(N) == 0, 0, NEW)
+    assert (row.n_treatment, row.treatment) == (N, close(new.mean()))
+    assert row.p_value == close(stats.ttest_rel(new, CURRENT).pvalue)
+
+
+def gap(data):
+    return data.with_columns(clicks=pl.when(pl.col("user") == "u2").then(None).otherwise("clicks"))
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (lambda t: pl.concat([t, t.head(1)]), "duplicate_units"),
+        (lambda t: t.filter(pl.col("ranker") == "current"), "too_few_arms"),
+        (lambda t: pl.concat([t, t.head(1).with_columns(ranker=pl.lit("third"))]), "unsupported"),
+        (gap, "missing_values"),
+        (
+            lambda t: t.with_columns(
+                user=pl.when(pl.col("user") == "u3").then(None).otherwise("user")
+            ),
+            "missing_values",
+        ),
+    ],
+)
+def test_data_that_is_not_one_row_per_user_and_ranker_is_refused(change, code):
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(change(table()))
+    assert raised.value.code == code and raised.value.route
+
+
+@pytest.mark.parametrize(
+    ("given", "code"),
+    [
+        ({"control": "old"}, "unknown_control"),
+        ({"unit": None}, "missing_option"),
+        ({"metrics": [incr.conversion("clicks")]}, "not_binary"),
+    ],
+)
+def test_a_call_that_does_not_fit_the_table_is_refused(given, code):
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(**given)
+    assert raised.value.code == code and raised.value.route
+
+
+def test_saved_totals_are_refused_with_the_table_to_pass():
+    totals = incr.summarize(table(), arm="ranker", control="current", metrics=[incr.mean("clicks")])
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(totals)
+    assert raised.value.route
+
+
+def test_a_gap_counts_as_nothing_when_the_metric_says_so():
+    row = analyze(gap(table()), metrics=[incr.mean("clicks", missing="zero")]).row(metric="clicks")
+    new, current = (np.where(np.arange(N) == 2, 0, one) for one in (NEW, CURRENT))
+    assert row.p_value == close(stats.ttest_rel(new, current).pvalue)
+
+
+def test_an_amount_gets_no_numbers_and_costs_the_other_rows_nothing():
+    money = table().with_columns(value=pl.col("clicks") * 1.5)
+    result = analyze(money, metrics=[incr.mean("clicks"), incr.mean("value")])
+    row = result.row(metric="value")
+    assert (row.reason, row.lift, row.p_value) == ("not_a_count", None, None)
+    assert result.row(metric="clicks").p_value == close(stats.ttest_rel(NEW, CURRENT).pvalue)
+
+
+def test_a_cap_limits_each_users_value_for_each_ranker():
+    result = analyze(metrics=[incr.mean("clicks", cap=3.0)])
+    new, current = np.minimum(NEW, 3), np.minimum(CURRENT, 3)
+    row = result.row(metric="clicks")
+    assert row.diff == close((new - current).mean())
+    assert row.p_value == close(stats.ttest_rel(new, current).pvalue)
+    assert "values_limited" in codes(result)
+
+
+@pytest.mark.parametrize(
+    ("design", "finding", "verdict", "reason"),
+    [
+        (FAIR, "consistent", "pass", None),
+        (
+            incr.Interleaved(first_picks={"current": 400, "new": 600}),
+            "mismatch",
+            "block",
+            "allocation_mismatch",
+        ),
+        (incr.Interleaved(), "unavailable", "not_evaluated", "allocation_not_checked"),
+    ],
+)
+def test_the_first_picks_decide_whether_there_is_a_verdict(design, finding, verdict, reason):
+    strong = table(new=CURRENT + 1 + np.arange(N) % 2)  # one or two clicks more, user by user
+    result = analyze(strong, metrics=[PRIMARY], design=design)
+    assert result.sample_ratio.finding == finding
+    assert result.decision.verdict == verdict
+    assert reason is None or reason in result.decision.reasons
+    assert result.row(metric="clicks").diff == close(1.5)
+    assert {"merged_lists", "first_picks"} <= codes(result)
+
+
+def test_first_picks_of_other_rankers_are_refused():
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(design=incr.Interleaved(first_picks={"current": 5, "other": 5}))
+    assert raised.value.code == "undeclared_arm"
+
+
+def test_rankers_named_by_numbers_are_read_as_any_label():
+    numbered = table().with_columns(ranker=(pl.col("ranker") == "new").cast(pl.Int64))
+    design = incr.Interleaved(first_picks={0: 500, 1: 500})
+    result = analyze(numbered, design=design, control=0)
+    assert result.sample_ratio.finding == "consistent"
+    assert result.row(metric="clicks").p_value == close(stats.ttest_rel(NEW, CURRENT).pvalue)
+
+
+def test_few_users_are_noted():
+    assert "approximate_t" in codes(analyze(table(CURRENT[:12], NEW[:12])))
+    assert "approximate_t" not in codes(analyze())
+
+
+def test_a_result_is_saved_and_read_back(tmp_path):
+    result = analyze(design=FAIR)
+    result.save(tmp_path / "saved")
+    assert incr.load(tmp_path / "saved") == result

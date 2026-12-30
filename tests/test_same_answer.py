@@ -271,3 +271,25 @@ def test_a_ratio_of_a_column_to_itself_has_one_answer_wherever_it_is(con):
 @pytest.mark.parametrize("name", FAULTS)
 def test_a_bad_table_has_one_answer_under_every_design(name, con):
     assert not differences(con, name, OTHERS)
+
+
+def test_an_interleaved_table_in_a_warehouse_gives_the_rows_of_a_dataframe(con):
+    users = [f"u{i}" for i in range(40)]
+    clicks = np.random.default_rng(8).poisson(2.0, 80)
+    credit = pl.DataFrame(
+        {"user": users * 2, "ranker": ["current"] * 40 + ["new"] * 40, "clicks": clicks, "spare": 0}
+    )
+    call = {
+        "unit": "user",
+        "arm": "ranker",
+        "control": "current",
+        "design": incr.Interleaved(first_picks={"current": 90, "new": 110}),
+        "metrics": [incr.mean("clicks", cap=4.0)],
+    }
+    stored = con.create_table("interleaved_credit", credit.to_arrow())
+    assert incr.analyze(stored, **call).rows == incr.analyze(credit, **call).rows
+    sent = incr.warehouse.sql(
+        stored, incr.Spec(**call)
+    ).lower()  # the statement that fetches the rows
+    assert all(name in sent for name in ("user", "ranker", "clicks")) and "spare" not in sent
+    assert "group by" not in sent
