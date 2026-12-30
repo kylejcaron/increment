@@ -48,9 +48,10 @@ The code applies the rules in this order.
    `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms
    is read plain. Otherwise the row is read as estimated.
 
-On the uneven-covariate path, a plain read that lacks its inputs gives the row's own reason where it
-has one, else `no_plain_estimate`, or `nonpositive_mean` where an arm's average is at or below zero.
-On a row with looks, the plain read gives its own reason, and the row's is not used.
+On the uneven-covariate path, a plain read that cannot be made gives its own reason: `no_plain_estimate`
+(an arm's average, error or count is missing), `nonpositive_mean` (a lift's arm average is at or below
+zero), or `no_error_on_scale` (the arms' errors give no usable variance). On a row with looks, the row's
+own reason is kept only where it has no point on either scale; otherwise the plain read's reason is given.
 
 **Degrees of freedom.** A row read as estimated has the row's own `df` on the scale it shows. On the
 other scale it is Welch's, from the arms' errors and counts (for a lift, from the relative errors)
@@ -203,8 +204,8 @@ metric's window.
 Three reasons can stand in for the total: `no_launches` (no launched experiment is counted),
 `too_few_experiments` (fewer than two experiments on the scale), and `model_not_integrated`. On the
 total, the last withholds `total`, `lower` and `upper` and still gives `measured`. On a scale's line
-it means the average is the plain mean and `measured` is not given. The two can differ: a fit that
-integrates but whose forecast fails gives the line `model_not_integrated` and may still give a total.
+the average is the plain mean and `measured` is not given, unless the look-corrected average was
+made. A failed forecast also leaves the next-experiment fields out.
 Two notes name experiments that launched
 but do not count: `launched_without_units` (no units, or none above zero) and `launched_left_out`
 (units, but no difference).
@@ -238,7 +239,7 @@ number.
 | `launched_left_out` | note, experiments | launched with units, but with no difference to count |
 | `too_few_experiments` | scale line, or the total | fewer than two experiments have an estimate on the scale |
 | `lifts_too_skewed` | lift line | the lean is above 0.15; the range is withheld and the mean kept |
-| `model_not_integrated` | scale line, or the total | the model could not be integrated; the plain figure stays |
+| `model_not_integrated` | scale line, or the total | the model could not be integrated; the average is the plain mean unless a look-corrected one was made |
 | `no_launches` | the total | no launched experiment is counted |
 
 The codes come from `increment/program/reading.py` (`REASONS`, `NOTES`) and
