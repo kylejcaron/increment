@@ -407,13 +407,17 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         extra |= {"furthest_input": name, "furthest_input_shift": shift}
     counted = cell.metric is None or cell.metric.kind == "conversion"
     ratio = cell.metric is not None and cell.metric.kind == "ratio"
-    plain = (
-        [(None, None)] * 2
-        if ratio
-        else [_plain(arm, counted=counted) for arm in (control, treatment)]
-    )
+    # An index's arms are its input columns; the plain averages are of the predicted outcome.
+    index = None if cell.metric is None else cell.metric.index
+    plain_arms: tuple[Moments | None, Moments | None] = (control, treatment)
+    if cell.metric is not None and index is not None and None not in plain_arms:
+        covariate = next(iter(cell.metric.covariates), None)
+        plain_arms = index.weighted_pair(plain_arms, covariate)
+    plain = [(None, None)] * 2 if ratio else [_plain(arm, counted=counted) for arm in plain_arms]
+    # A fitted index's own error in its weights is not in an arm's plain error.
+    plain_errors = index is None or index.units is None
     for side, (_, error) in zip(("control", "treatment"), plain, strict=True):
-        if error is not None:
+        if error is not None and plain_errors:
             extra[f"{side}_se"] = error
     return Row(
         key=cell.key,

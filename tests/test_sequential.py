@@ -1218,6 +1218,25 @@ def test_a_look_shows_the_arms_averages_and_keeps_their_errors():
     )
 
 
+def test_a_long_term_look_averages_the_predicted_outcome_and_keeps_its_errors():
+    # The predicted outcome is 5 + 2 * y, on the table above: each arm averages 25, and each
+    # error is twice that of y.
+    n = 60
+    data = pl.DataFrame(
+        {
+            "id": np.arange(2 * n),
+            "arm": np.repeat(["a", "b"], n),
+            "day": np.zeros(2 * n, dtype=int),
+            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
+        }
+    )
+    index = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
+    row = look(data, [incr.long_term(index)], ROUGH).row()
+    assert (row.control, row.treatment) == pytest.approx((25.0, 25.0), abs=1e-9)
+    assert row.extra["control_se"] == pytest.approx(2 * math.sqrt(1 / 59), rel=1e-9)
+    assert row.extra["treatment_se"] == pytest.approx(2 * math.sqrt(4 / 59), rel=1e-9)
+
+
 def test_a_covariate_out_of_balance_is_noted():
     def notes(shift):
         moved = TABLE.with_columns(pre=pl.col("pre") + shift * (pl.col("arm") == "b"))
