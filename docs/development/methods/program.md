@@ -59,6 +59,8 @@ The rule rests on one derivation. An arm's average adjusted at the pooled covari
 
 Pooled results must share one definition: the kind, the cap, the floor, a percentile's `q`, the band and the days. Days come from the metric where it gives them; otherwise a dated result gives `all`, and a warehouse result gives its days in `provenance["measures"]`, which may be a band `(first, after)`. A result that does not say its days is not compared on days; one whose known days differ from the kept value is left out.
 
+A warehouse result also keeps, for each measured column, its kind and its window in `provenance["measures"]`. These are compared column by column, in the metric's order: a total of 7 days is not averaged with a daily average of 7 days, and a ratio whose denominator counts 3 days is not averaged with one counting 7. A column with no saved entry is unknown and is not compared. The days are kept only where every measured column says the same.
+
 Each result with an estimate on either scale votes field by field. The value most results share is kept; a tie goes to the result made last. A result that measured the metric another way is left out (`other_definition`).
 
 ## 4. The average
@@ -148,8 +150,10 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 |---|---|---|
 | `no_row` | experiment | no single whole-experiment row for this metric and arm (no segment, date or estimand); encouragement designs give this |
 | `allocation_mismatch` | experiment | the arms were not split as designed |
+| `trigger_mismatch` | experiment | the arms were not split as designed, and a trigger picked users unevenly |
 | `shared_index` | experiment | a long-term metric: its error shares the index's weights |
-| `other_definition` | experiment | kind, cap, floor, `q`, band or days differ from most results |
+| `other_definition` | experiment | kind, cap, floor, `q`, band, days, or a warehouse column's kind or window differ from most results |
+| `not_randomized` | experiment | an observational design: no arm split was randomised, so nothing is read |
 | `no_plain_estimate` | experiment | a plain read lacks an arm's average, error or count, or an arm has under two units |
 | `no_error_on_scale` | experiment | no usable error on this scale |
 | `no_run` | experiment | no run in the store, or none before the day asked |
@@ -177,12 +181,13 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 ## 10. How it combines
 
 - Covariates: even arms are read as estimated; uneven arms plain. The lift limit applies to both.
-- Ratios: the same rules.
+- Ratios: the same rules, with each measured column compared.
 - Clusters: no cluster rule. Without arm errors the lift is not corrected (`lifts_uncorrected`); read plain, it gets `no_plain_estimate`.
 - Segments: the row with no segment is read; a result whose rows all have a segment gives `no_row`.
 - Looks: section 6. Monitored experiments are corrected only from ten on.
 - Caps and floors: part of the definition (`other_definition`). Percentiles and retention: the same rules, with `q` and the band compared.
 - Long-term metrics (`shared_index`) and encouragement designs (`no_row`) are left out.
+- Observational designs are left out (`not_randomized`) before any other rule.
 - Several arms: `arm=` names the treatment arm; without it, several treatment arms give `no_row`.
 - A warehouse: the same saved result; its measured days are in `provenance["measures"]`.
 
