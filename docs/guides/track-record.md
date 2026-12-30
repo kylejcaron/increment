@@ -140,7 +140,7 @@ Shipped(total=183862.8165557371, lower=153144.93006935733, upper=214604.11005111
 - `measured`: the plain sum of units times the measured difference. Use it to check `total` against your own count.
 - `launched` and `counted`: how many changes shipped, and how many have units and a difference.
 - `days`: the days of outcome each unit's effect covers, where the results say them. It is empty here, because the metric has no `days=`. Results that measured another window are left out as `other_definition`.
-- `reason`: why there is no total. With too few experiments or a model that cannot be fitted, `measured` and the counts are still given; with `no_launches`, only `launched` is.
+- `reason`: why there is no total. `measured` and the counts are still given, except with `no_launches`, which gives only `launched`.
 
 Count units yourself: for 40,000 new users a week over 13 weeks, `units = 40_000 * 13`.
 
