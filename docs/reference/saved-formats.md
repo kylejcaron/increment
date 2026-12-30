@@ -20,4 +20,4 @@ Each measure has `kind`, the name of its function in `incr.measure`, and at most
 |`band`|rows from a later day on|`[first, after]`: the first day read and the first left out, or `null` for no end|
 |`pre_days`|rows before exposure|the number of days, or `null` for no limit, as in `latest`|
 
-`latest(..., ever=True)` reads the whole table and has `kind` alone. Table names, columns and `where=` are not saved. A result of a dataframe or a table has no `measures` key.
+`latest(..., ever=True)` reads the whole table and has `kind` alone. Table names, columns and `where=` are not saved. A result of a dataframe or a table, and one analysed from `incr.summarize(<an Exposures>)`, has no `measures` key.

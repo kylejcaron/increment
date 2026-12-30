@@ -1256,6 +1256,61 @@ def test_a_fitted_long_term_look_shows_the_averages_but_no_arm_errors():
     assert "control_se" not in row.extra and "treatment_se" not in row.extra
 
 
+def test_a_look_of_a_ratio_shows_the_arms_ratios_and_their_errors():
+    # The delta-method error of sum(y) / sum(d) is stdev(y - r d) / (mean(d) sqrt(n)).
+    n = 60
+    rng = np.random.default_rng(7)
+    arm = np.repeat(["a", "b"], n)
+    y, d = rng.gamma(2.0, 3.0, 2 * n), rng.uniform(1.0, 4.0, 2 * n)
+    data = pl.DataFrame(
+        {"id": np.arange(2 * n), "arm": arm, "day": np.zeros(2 * n, dtype=int), "y": y, "d": d}
+    )
+    row = look(data, [incr.ratio("y", "d", role="primary", better="higher")], ROUGH).row()
+    for name, side in (("control", "a"), ("treatment", "b")):
+        yy, dd = y[arm == side], d[arm == side]
+        r = yy.sum() / dd.sum()
+        se = np.std(yy - r * dd, ddof=1) / (dd.mean() * math.sqrt(n))
+        assert getattr(row, name) == pytest.approx(r, rel=1e-9)
+        assert row.extra[f"{name}_se"] == pytest.approx(se, rel=1e-9)
+
+
+def test_a_look_of_a_ratio_with_no_denominator_in_an_arm_shows_no_averages():
+    n = 60
+    data = pl.DataFrame(
+        {
+            "id": np.arange(2 * n),
+            "arm": np.repeat(["a", "b"], n),
+            "day": np.zeros(2 * n, dtype=int),
+            "y": np.arange(2 * n, dtype=float) + 1.0,
+            "d": np.where(np.repeat(["a", "b"], n) == "b", 0.0, 2.0),
+        }
+    )
+    row = look(data, [incr.ratio("y", "d", role="primary", better="higher")], ROUGH).row()
+    assert (row.control, row.treatment) == (None, None)
+    assert row.reason is not None
+    assert "control_se" not in row.extra and "treatment_se" not in row.extra
+
+
+@pytest.mark.parametrize("arm", ["a", "b"])
+@pytest.mark.parametrize("fitted", [False, True], ids=["scored", "fitted"])
+def test_a_long_term_look_without_one_arm_shows_no_averages_or_errors(arm, fitted):
+    n = 60
+    data = pl.DataFrame(
+        {
+            "id": np.arange(2 * n),
+            "arm": np.repeat(["a", "b"], n),
+            "day": np.zeros(2 * n, dtype=int),
+            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
+        }
+    )
+    index = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
+    if fitted:
+        index = replace(index, units=5, means=(10.0,), spreads=(1.0,))
+    row = look(data.filter(pl.col("arm") == arm), [incr.long_term(index)], ROUGH).row()
+    assert (row.control, row.treatment) == (None, None)
+    assert "control_se" not in row.extra and "treatment_se" not in row.extra
+
+
 def test_a_covariate_out_of_balance_is_noted():
     def notes(shift):
         moved = TABLE.with_columns(pre=pl.col("pre") + shift * (pl.col("arm") == "b"))

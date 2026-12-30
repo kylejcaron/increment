@@ -14,11 +14,12 @@ from functools import partial
 
 import numpy as np
 
+from increment import compare
 from increment.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
 from increment.columns import among
 from increment.errors import listed, one_of, refuse
 from increment.metrics import Metric, written
-from increment.moments import Moments, bernoulli, covariance, exact_mean
+from increment.moments import Moments, bernoulli, covariance, exact_mean, mean
 from increment.numerics import Ends, down, gap_skewness, nearest
 from increment.plan import beyond_margin, finished, first_test, select
 from increment.sample_ratio import SampleRatio, worst
@@ -406,14 +407,8 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         name, shift = cell.metric.index.furthest(control)
         extra |= {"furthest_input": name, "furthest_input_shift": shift}
     counted = cell.metric is None or cell.metric.kind == "conversion"
-    ratio = cell.metric is not None and cell.metric.kind == "ratio"
-    # An index's arms are its input columns; the plain averages are of the predicted outcome.
     index = None if cell.metric is None else cell.metric.index
-    plain_arms: tuple[Moments | None, Moments | None] = (control, treatment)
-    if cell.metric is not None and index is not None and None not in plain_arms:
-        covariate = next(iter(cell.metric.covariates), None)
-        plain_arms = index.weighted_pair(plain_arms, covariate)
-    plain = [(None, None)] * 2 if ratio else [_plain(arm, counted=counted) for arm in plain_arms]
+    plain = _plain_arms(cell, counted=counted)
     # A fitted index's own error in its weights is not in an arm's plain error.
     plain_errors = index is None or index.units is None
     for side, (_, error) in zip(("control", "treatment"), plain, strict=True):
@@ -437,16 +432,40 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     )
 
 
-def _plain(arm: Moments | None, *, counted: bool) -> tuple[float | None, float | None]:
-    """An arm's plain average and its standard error; the error is none for one unit."""
+def _plain_arms(cell: _PlannedCell, *, counted: bool) -> list[tuple[float | None, float | None]]:
+    """Each arm's plain average and its standard error, as a look shows them.
+
+    A ratio's average is its sum over the sum of its denominator, which needs a positive
+    denominator in both arms. A long-term index's arms are its inputs, so its averages are of the
+    predicted outcome, which needs both arms.
+    """
+    control, treatment = cell.arms
+    metric = cell.metric
+    if metric is not None and metric.kind == "ratio":
+        if any(arm is None or not arm.n or mean(arm, 1) <= 0 for arm in (control, treatment)):
+            return [(None, None)] * 2
+        return [_plain(arm, counted=False, ratio=True) for arm in (control, treatment)]
+    if metric is not None and metric.index is not None:
+        if control is None or treatment is None:
+            return [(None, None)] * 2
+        covariate = next(iter(metric.covariates), None)
+        control, treatment = metric.index.weighted_pair((control, treatment), covariate)
+    return [_plain(arm, counted=counted, ratio=False) for arm in (control, treatment)]
+
+
+def _plain(arm: Moments | None, *, counted: bool, ratio: bool) -> tuple[float | None, float | None]:
+    """An arm's plain average and its standard error, the error none for one unit. A ratio is the
+    arm's sum of its first column over its sum of its second; the error is the delta method's.
+    """
     if arm is None or not arm.n:
         return None, None
     if counted:
         arm = bernoulli("", arm.n, arm.successes)
-    value = float(exact_mean(arm))
     if arm.n < 2:
-        return value, None
-    return value, math.sqrt(covariance(arm, 0, 0) / arm.n)
+        value = exact_mean(arm, 0) / exact_mean(arm, 1) if ratio else exact_mean(arm)
+        return float(value), None
+    found = compare.ratio_of(arm) if ratio else compare.mean_of(arm)
+    return float(found.value), found.se
 
 
 def _effect(point: float | None, ends: Ends, test: Test) -> Effect:

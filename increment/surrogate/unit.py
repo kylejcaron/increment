@@ -170,6 +170,9 @@ def estimates(
     known = replace(known, method="index")
     if index is None:
         return known, log, diff, notes
+    # A fitted index's weights add error that the arms' plain errors leave out.
+    if index.units is not None:
+        known = replace(known, extra={})
     gap, cross, base = index.weights_variance(pair, covariate)
     errors = 0.0, math.sqrt(gap)
     if log:  # at the estimated lift

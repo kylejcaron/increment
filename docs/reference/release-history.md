@@ -5,7 +5,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 ## Unreleased
 
 - A row now keeps each arm's standard error, `control_se` and `treatment_se` in full detail, for a row tested once by Welch or exactly, with or without covariates, unless its users are clustered. No number changes.
-- A look now shows each arm's plain average, `control` and `treatment`, for a mean or a conversion, with its standard error in full detail. A long-term look shows the averages of its predicted outcome, and their errors only when its index scores a column. No number changes.
+- A look now shows each arm's plain average, `control` and `treatment`, for a mean, a conversion or a ratio, with its standard error in full detail. A long-term look shows the averages of its predicted outcome, and their errors only when its index scores a column; with an arm missing it shows neither. No number changes.
 - A result read from an `incr.Exposures` now keeps what each measure counts, its kind and window, in `provenance["measures"]` ([its format](saved-formats.md#what-a-warehouse-result-keeps-of-its-measures)). No number changes.
 
 - A result in which no metric has a role now says under its table that nothing is decided, and what to give a role. `print(result.decision)` says each reason in a sentence. No number changes.
