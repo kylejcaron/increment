@@ -24,8 +24,10 @@ def _coverage(method: str, tables: list[pl.DataFrame]) -> Measured:
         except incr.IncrementError as error:
             if error.code != "no_overlap":  # a user with these people gets no interval
                 raise
-        else:
-            rows.append(result.row())
+            continue
+        row = result.row()
+        assert row.diff_lower is not None and row.diff_upper is not None  # both arms hold people
+        rows.append(row)
     return held(rows, "diff", EFFECT)
 
 

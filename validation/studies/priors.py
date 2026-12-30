@@ -19,7 +19,10 @@ def _covered(users: int, runs: int, rng: np.random.Generator) -> Measured:
     for _ in range(runs):
         df = pl.DataFrame({"arm": ["a"] * users + ["b"] * users, "y": rng.normal(0, 1, 2 * users)})
         result = incr.analyze(df, arm="arm", control="a", metrics=[incr.mean("y", prior=NOTHING)])
-        rows.append(result.row())
+        row = result.row()
+        if row.posterior_lower is None or row.posterior_upper is None:
+            raise ValueError(f"no posterior with {users} users an arm")
+        rows.append(row)
     return held(rows, "posterior")
 
 
