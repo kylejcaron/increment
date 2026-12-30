@@ -294,7 +294,7 @@ A direct request for a layered experiment is T2 because serving it would bypass 
 | A11 | `….sd` | `n >= 2` and not such a number, or negative: `must be a finite number that is 0, or from 1e-100 through 1e100` | `ban:167-172` | input | `bandit.refuse.results` |
 | G9 | `require.{metric}.{side}` | yes or no metric and bar not strictly inside 0..1: `must be above 0 and below 1 for a yes or no metric` | `ban:270-274` | valid | `bandit.bar.values` |
 
-**Not coded.** A goal passed by position is taken as `spec`, and the call is refused with `missing_option` on `minimize`. Only a missing `arms` is still Python's `TypeError` (`bandit.inputs.types`, `evaluator.object`). The saved calls hold no other uncoded error from these functions' arguments.
+**Not coded.** A goal passed by position is taken as `spec`, and the call is refused with `missing_option` on `minimize`. A missing `arms`, or more than two arguments by position, is still Python's `TypeError` (`bandit.inputs.types`, `evaluator.object`). The saved calls hold no other uncoded error from these functions' arguments.
 
 ### 7.4 Two faults, and the error itself
 
