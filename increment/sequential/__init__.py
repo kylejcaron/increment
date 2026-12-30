@@ -379,14 +379,17 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     point = None if lift is None else nearest(lift)
     lower, upper = found.pieces[0] if len(found.pieces) == 1 else (None, None)
     reason = found.reason
+    # One side alone is cut on a boundary with two tails, at twice its level (boundary.cut).
+    spent = test.spent() if isinstance(estimate, JointArms) and test.use == "alone" else test.level
     difference, shown = None, (lower, upper)
     if isinstance(estimate, JointArms) and (lift is None or test.scale == "diff"):
         shown = found.difference
-        difference = _effect(nearest(estimate.treatment - estimate.control), shown, test)
+        gap = nearest(estimate.treatment - estimate.control)
+        difference = _effect(gap, shown, test.level, spent)
     if reason is None and point is None:
         reason = "nonpositive_mean" if lift is None else "not_representable"
     if reason is None and None in shown:
-        one_end = test.side != "two-sided" and shown != (None, None)
+        one_end = test.opens and shown != (None, None)
         reason = "one_sided" if one_end else "disconnected_interval"
     extra = {}
     if isinstance(estimate, SeenCounts) and math.isfinite(evidence := estimate.log_e(test)):
@@ -401,7 +404,7 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         n_control=control.n if control else 0,
         n_treatment=treatment.n if treatment else 0,
         successes=(control.successes, treatment.successes) if counted and estimate else None,
-        lift=_effect(point, (lower, upper), test),
+        lift=_effect(point, (lower, upper), test.level, spent),
         diff=difference,
         scale="lift" if difference is None else "diff",
         rejected=found.rejected,
@@ -411,9 +414,11 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     )
 
 
-def _effect(point: float | None, ends: Ends, test: Test) -> Effect:
+def _effect(point: float | None, ends: Ends, level: float, spent: float) -> Effect:
     lower, upper = ends
-    confidence = None if lower is None and upper is None else 1.0 - test.level
+    confidence = None
+    if lower is not None or upper is not None:
+        confidence = 1.0 - (level if None in ends else spent)
     return Effect(point, lower=lower, upper=upper, confidence=confidence)
 
 

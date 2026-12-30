@@ -146,8 +146,9 @@ class JointArms:
         gap, variance = self._gap(test) if self.variance else (0, 0)
         if variance <= 0:
             return LiftBounds(reason="zero_variance")
-        pieces = self._lifts(k, test.side) if self.control > 0 else OPEN
-        difference = self._differences(k, test.side) if self._on_difference(test) else OPEN[0]
+        side = test.side if test.opens else "two-sided"  # only a selected row opens an end
+        pieces = self._lifts(k, side) if self.control > 0 else OPEN
+        difference = self._differences(k, side) if self._on_difference(test) else OPEN[0]
         if test.null and test.scale == "lift" and self.control <= 0:
             return LiftBounds(reason="nonpositive_mean", difference=difference)
         rejected = gap * gap > k * variance

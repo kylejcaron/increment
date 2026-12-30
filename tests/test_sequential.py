@@ -129,10 +129,6 @@ def test_the_set_is_every_lift_within_the_boundary(kind, covariate):
     assert float(made.lift) == pytest.approx(treatment / control - 1, rel=1e-12)
     evidence = (square(0.1) * x / (1 + x) - math.log(1 + x)) / 2
     assert made.log_e(Test(alpha, null=0.1)) == pytest.approx(evidence, rel=1e-6)
-    for test in (Test(alpha, "greater"), Test(alpha, "less")):  # one tail of twice the level
-        ends = made.cut(Test(2 * alpha)).pieces[0]
-        kept = (ends[0], None) if test.side == "greater" else (None, ends[1])
-        assert made.cut(test).pieces == (kept,)
 
 
 FAIR = Boundary.tuned(0.05, 60, 60)
@@ -191,13 +187,29 @@ def test_where_control_may_be_negative_only_some_margins_say_which_way_it_moved(
     assert [way.direction for way in ways] == ["higher", "higher", None]
 
 
-def test_one_end_of_a_difference_stays_on_its_side_where_control_is_below_zero():
-    made = contrast(
-        "mean", pair(np.arange(30.0) - 90, np.arange(30.0) - 50), None, FAIR, 0.05, 0.05
-    )
-    both = made.cut(Test(0.1)).difference  # the difference from control that is not ruled out
-    assert made.cut(Test(0.05, "greater")).difference == (both[0], None)
-    assert made.cut(Test(0.05, "less")).difference == (None, both[1])
+@pytest.mark.parametrize(
+    "values",
+    [
+        pair(np.arange(30.0) + 5, np.arange(30.0) + 12),  # a lift
+        pair(np.arange(30.0) - 90, np.arange(30.0) - 50),  # control below zero: the difference
+    ],
+)
+def test_a_one_sided_cut_shows_both_ends_unless_it_was_selected(values):
+    made = contrast("mean", values, None, FAIR, 0.05, 0.05)
+    two = made.cut(Test(0.05))
+    for side in ("greater", "less"):
+        for one_sided, both in (
+            (Test(0.05, side), Test(0.10)),  # one side alone is cut at twice its level
+            (Test(0.05, side, use="member"), Test(0.05, use="member")),
+        ):
+            cut, same = made.cut(one_sided), made.cut(both)
+            assert (cut.pieces, cut.difference) == (same.pieces, same.difference)
+        kept = [
+            (lower, None) if side == "greater" else (None, upper)
+            for lower, upper in (two.pieces[0], two.difference)
+        ]
+        cut = made.cut(Test(0.05, side, use="selected"))
+        assert [cut.pieces[0], cut.difference] == kept
 
 
 def test_a_negative_control_has_no_lift_but_a_difference_that_says_which_way_it_moved():
@@ -421,8 +433,8 @@ def test_an_end_is_the_last_lift_the_evidence_does_not_rule_out():
         assert (
             pair.log_e(Test(0.05, side, end)) >= needed > pair.log_e(Test(0.05, side, end + inward))
         )
-    assert pair.cut(Test(0.05, "greater")).pieces == ((lower, None),)
-    assert pair.cut(Test(0.05, "less")).pieces == ((None, upper),)
+    assert pair.cut(Test(0.05, "greater", use="selected")).pieces == ((lower, None),)
+    assert pair.cut(Test(0.05, "less", use="selected")).pieces == ((None, upper),)
     kept = SeenCounts((300, 1000), (285, 1000), None).cut(Test(0.05, "greater", null=-0.5))
     assert (kept.rejected, kept.direction) == (
         True,
@@ -431,6 +443,14 @@ def test_an_end_is_the_last_lift_the_evidence_does_not_rule_out():
     assert SeenCounts((0, 20), (5, 20), None).cut(Test(0.05)).pieces[0][1] is None
     assert SeenCounts((1, 5), (2, 5), None).cut(Test(1e-9)).pieces[0][1] > 1e9
     assert SeenCounts((5, 20), (0, 20), None).cut(Test(0.05)).pieces[0][0] == -1.0
+
+
+def test_an_exact_one_sided_cut_has_the_two_sided_ends():
+    counts = SeenCounts((20, 200), (38, 200), None)
+    two = counts.cut(Test(0.05)).pieces
+    for side in ("greater", "less"):
+        assert counts.cut(Test(0.05, side)).pieces == two
+    assert counts.cut(Test(0.05, "greater", use="selected")).pieces == ((two[0][0], None),)
 
 
 # The plan
@@ -519,10 +539,22 @@ def test_a_result_reads_as_any_other_and_says_what_it_lacks():
     assert found.decision.verdict == "pass"
     assert found.row(metric="click").finding == "no_worse"
     assert not {"p_value", "control", "treatment"} & set(found.to_frame().columns)
-    one_sided = look(alternative="greater").row()
-    assert (one_sided.lift_upper, one_sided.reason) == (None, "one_sided")
-    other = look(alternative="less", metrics=[incr.conversion("bought")]).row()
-    assert (other.lift_lower, other.reason) == (None, "one_sided") and other.lift_upper > other.lift
+    other = [incr.conversion("bought")]
+    for side, metrics in (("greater", [BOUGHT]), ("less", other)):
+        one_sided, both = look(alternative=side, metrics=metrics).row(), look(metrics=metrics).row()
+        assert (one_sided.lift_lower, one_sided.lift_upper) == (both.lift_lower, both.lift_upper)
+        assert (one_sided.reason, one_sided.confidence) == (None, both.confidence)
+
+
+def test_a_one_sided_row_of_the_large_sample_method_reads_both_ends_at_twice_alpha():
+    guard = incr.mean("spend", role="guardrail", better="higher", margin_lift=0.3)
+    rows = (
+        look(sequential=ROUGH, metrics=[SPEND], alternative="greater").row(),
+        look(sequential=ROUGH, metrics=[BOUGHT, guard]).row(metric="spend"),
+    )
+    for row in rows:
+        assert None not in (row.lift_lower, row.lift_upper) and row.reason is None
+        assert row.confidence == pytest.approx(0.90)
 
 
 def test_a_loss_beyond_its_margin_is_worse_at_a_look_too():
@@ -1161,7 +1193,7 @@ def test_a_margin_on_the_difference_shows_the_lift_too_and_matches_its_boundary(
     half = math.sqrt(FAIR.square(0.10) * (1 + 4) / 60)
     for margin, rejected in ((half * 1.001, True), (half * 0.999, False)):
         cut = made.cut(Test(0.05, "greater", -margin, "diff"))
-        assert cut.rejected == rejected and cut.difference == (pytest.approx(-half), None)
+        assert cut.rejected == rejected and cut.difference == pytest.approx((-half, half))
         assert cut.pieces == made.cut(Test(0.05, "greater")).pieces
         evidence = made.log_e(Test(0.05, "greater", -margin, "diff"))
         assert (evidence > math.log(1 / 0.10)) == rejected
