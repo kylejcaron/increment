@@ -1,17 +1,15 @@
 """The command that makes the simulated figures of the pages come out again."""
 
-import math
 import pkgutil
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 
 import increment as incr
 from validation import studies as study_modules
 from validation.__main__ import main
 from validation._report import Figure, Measured, average, read, share, study, verdict
-from validation.studies.targeting import _curse
+from validation.studies import targeting
 
 pytestmark = pytest.mark.tooling
 
@@ -208,11 +206,11 @@ def test_a_topic_is_named_as_its_guide_is(tmp_path):
     assert main(["my-guide"], {"my_guide": declared(alarms())["guide"]}, tmp_path) == 0
 
 
-def test_a_ranking_nobody_confirms_measures_nothing(monkeypatch):
+def test_a_ranking_nobody_confirms_measures_nothing(monkeypatch, capsys):
     class Unconfirmed:
         validation = SimpleNamespace(finding="not confirmed")
 
     monkeypatch.setattr(incr.targeting, "rule", lambda *args, **kwargs: Unconfirmed())
-    got = _curse(np.random.default_rng(0), 0.05, 3)
-    assert math.isnan(got.value) and math.isnan(got.error)
-    assert verdict(alarms(), got) == "moved"
+    assert main(["targeting", "--runs", "2"], {"targeting": [targeting.curse]}) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert sum(line.endswith("moved") for line in lines) == 2

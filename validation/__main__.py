@@ -23,7 +23,10 @@ def _topic(text: str) -> str:
 
 
 def _runs(text: str) -> int:
-    runs = int(text)
+    try:
+        runs = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("a whole number of runs, at least 2") from None
     if runs < 2:
         raise argparse.ArgumentTypeError("a simulated study needs at least 2 runs for an error")
     return runs
