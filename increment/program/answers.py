@@ -116,10 +116,10 @@ class ExperimentLine:
 class Shipped:
     """What the launched experiments added in all."""
 
-    total: float | None = None
+    total: float | None = None  # sum of units times the model's effect, differences only
     lower: float | None = None
     upper: float | None = None
-    measured: float | None = None
+    measured: float | None = None  # sum of units times the measured difference
     launched: int = 0  # the experiments that launched
     counted: int = 0  # those launched with units above zero, included on diff
     days: int | None = None  # the days the included results say, where they say one
@@ -248,6 +248,14 @@ def _table(experiments: object) -> _Inputs:
     return _Inputs(names=names, units=units, launched=launched)
 
 
+def _unit(value: Any) -> float:
+    """A unit as a float; an integer too large for one is infinite, and so refused."""
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf if value > 0 else -math.inf
+
+
 def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     """The units each experiment launched, None where missing; refused, all at once, where one is
     not a number, or is negative or not finite."""
@@ -267,14 +275,14 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
             route="experiments=<the table with units as numbers at least 0, or missing>",
             details={"rows": text},
         )
-    units = [None if absent else float(value) for value, absent in zip(values, gone, strict=True)]
+    units = [None if absent else _unit(value) for value, absent in zip(values, gone, strict=True)]
     bad = [
         row
         for row, value in enumerate(units, 1)
         if value is not None and not (math.isfinite(value) and value >= 0)
     ]
     if bad:
-        said = "; ".join(f"{names[row - 1]!r} has {values[row - 1]:g}" for row in bad)
+        said = "; ".join(f"{names[row - 1]!r} has {units[row - 1]:g}" for row in bad)
         refuse(
             "out_of_range",
             field="units",

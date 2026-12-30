@@ -711,9 +711,10 @@ class Untouched:
         raise AssertionError("the store was read")
 
 
-def test_bad_units_are_refused_together_before_the_store_is_read(tmp_path):
+@pytest.mark.parametrize("third", [np.inf, 10**400], ids=["infinite", "too_large_for_a_float"])
+def test_bad_units_are_refused_together_before_the_store_is_read(tmp_path, third):
     results = differences(DIFFS[:3], ERRORS[:3])
-    units = pd.Series([-1.0, 10.0, np.inf], dtype=object)
+    units = pd.Series([-1.0, 10.0, third], dtype=object)
     frame = pd.DataFrame({"experiment": list(results), "units": units})
     with pytest.raises(IncrementError) as refused:
         incr.program.record(Untouched(), frame, "y")
