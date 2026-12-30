@@ -79,7 +79,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - The shares of the arms must stay the same. In 1,000 simulated rollouts from 2% to 25% treated, without an effect but with a metric that grew, every one was called different. A clear change of shares blocks; a small one goes unseen.
 - Earlier values must not change. A look is refused when they did.
-- A look from a warehouse can be refused though no value changed. A sum of raw float amounts was refused at every later look in 10 runs at 4,000 users, through `incr.Exposures` too; sums of whole cents, or of amounts rounded to two decimals, passed every time. Sum amounts in whole cents if looks from the warehouse matter.
+- A later look from a warehouse log can be refused as `changed_look` though no user changed. The warehouse adds a user's rows in another order from one query to the next, so a total of amounts with long fractions, or an average, can differ in its last digit. Totals of whole numbers, such as cents, and of amounts with two decimals are not affected: where looks read a log, keep amounts in cents and use totals.
 - `"exact"` holds at every look. `"asymptotic"` does not have that proof: it kept to 5% in the simulated cases from 20 users an arm, and to 5.5% where the arms lie otherwise than planned. It takes one treatment arm.
 - With skewed values in unequal arms it leaves users of the larger arm out, so it is slow. A revenue that is zero for 90% of users, halved in a 5% canary, was seen within 5,000 users in 7 of 100 runs.
 - There is no guard for a job that writes one arm more than a day late.
