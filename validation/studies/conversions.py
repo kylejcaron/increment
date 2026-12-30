@@ -57,7 +57,8 @@ def _weights(units: int, rates: np.ndarray) -> np.ndarray:
 
 
 def _sums(n: int, m: int) -> tuple[np.ndarray, np.ndarray]:
-    """Over every pair of rates (control, treatment): the chance of a finding, and of a held interval."""
+    """Over every pair of rates (control, treatment): the chance of a finding, and of a held
+    interval."""
     rows = _rows(n, m, METRIC)
     found = _grid(rows, lambda row: row.finding in ("higher", "lower")).astype(float)
     low = _grid(rows, lambda row: np.nan if row.effect_lower is None else row.effect_lower)
@@ -101,7 +102,9 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
             PAGE,
             "largest chance of a finding with equal rates, "
             "over 202 rates from 0.0002 to 0.995, lift and difference",
-            "5%",
+            "rejected in at most 5%",
+            value=0.05,
+            rounding=0.005,
             kind="at most",
             near="true null is rejected",
         ),
@@ -109,7 +112,9 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
             PAGE,
             "largest chance that the interval misses the truth, "
             "over 202 rates from 0.0002 to 0.995, lift and difference",
-            "5%",
+            "missed in at most 5%",
+            value=0.05,
+            rounding=0.005,
             kind="at most",
             near="true effect missed",
         ),
@@ -181,7 +186,7 @@ def found_power(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
     # Control counts outside 58 to 146 are left out: they hold 2.6e-6 of the chance, so the sum
     # is that far below the exact power at most. The least treatment count that reads a rise is
     # found by bisection, which assumes the verdict turns to a rise once as the count grows.
-    # That was checked by a full scan at control counts 60, 100 and 145, not at every count.
+    # That was checked at all 89 control counts from 58 to 146; no count broke it.
     for x in range(58, 147):
         least = bisect.bisect_left(
             range(1001),

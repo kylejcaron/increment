@@ -313,6 +313,7 @@ def shrunk_intervals(runs: int, rng: np.random.Generator) -> dict[str, Measured]
             "verdict expected_gain with no effect",
             "about half",
             value=0.5,
+            rounding=0.05,
             near="Act on `gains`",
         ),
     },

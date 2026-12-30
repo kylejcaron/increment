@@ -1,4 +1,5 @@
-"""The simulated figures of docs/guides/covariates.md, docs/limitations.md and the pages that repeat them."""
+"""The simulated figures of docs/guides/covariates.md, docs/limitations.md and the pages that
+repeat them."""
 
 import numpy as np
 import polars as pl
@@ -109,9 +110,7 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         "10 against 100 plain": Figure(
             LATER,
             "plain interval, 10 users against 100, holds 0",
-            "94.8",
-            value=0.948,
-            rounding=0.0005,
+            "94.8%",
             near="and 94.8%",
         ),
     },

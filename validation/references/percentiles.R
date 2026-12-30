@@ -16,7 +16,7 @@ percentile <- function(y, q) unname(quantile(y, q, type = 7))
 ranks <- function(n, q, level) {
   t <- level / 2
   # The note's "at most" is exact (quantile.md 3.2). pbinom evaluates an incomplete beta, and at
-  # this tie it returns 1/64 one ulp high, so a relative 1e-12 absorbs its rounding.
+  # the median of six units it returns 1/64 one ulp high, so a relative 1e-12 absorbs its rounding.
   limit <- t * (1 + 1e-12)
   a <- sum(pbinom(0:(n - 1), n, q) <= limit)
   b <- n + 1 - sum(pbinom(0:(n - 1), n, q, lower.tail = FALSE) <= limit)

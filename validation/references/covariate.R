@@ -7,7 +7,8 @@ source("validation/references/_write.R")
 
 set.seed(21)
 
-# The slope both arms share: each arm weighs by 1 / n, and one with a constant covariate is left out.
+# The slope both arms share: each arm weighs by 1 / n, and one with a constant covariate
+# is left out.
 slope <- function(y_control, x_control, y_treatment, x_treatment) {
   arms <- list(list(y = y_control, x = x_control), list(y = y_treatment, x = x_treatment))
   arms <- Filter(function(arm) var(arm$x) > 0, arms)

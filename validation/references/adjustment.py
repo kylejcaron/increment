@@ -48,7 +48,8 @@ CASES = [
 
 
 def draw(seed: int, n: int, arm: list[str] | None) -> dict[str, np.ndarray]:
-    """Covariates, a known chance, an arm drawn from it and an outcome, all rounded first."""
+    """Covariates, a known chance, an arm drawn from it unless one is given, and an outcome,
+    all rounded first."""
     rng = np.random.default_rng(seed)
     age = np.round(rng.normal(40.0, 9.0, n), 2)
     past = np.round(rng.normal(0.0, 1.0, n), 2)

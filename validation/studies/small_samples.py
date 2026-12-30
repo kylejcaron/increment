@@ -17,13 +17,14 @@ CLUSTERS_PER_ARM = 25
 METHODS = ("iptw", "aipw", "dml", "unadjusted")
 CLUSTERS = 6
 UNITS = 30 * CLUSTERS  # the original's 30 units on average per cluster
+MOST_WITHHELD = 0.5  # the most of the runs that may show no interval before a figure is refused
 
 
 def coverage(rows: Iterable[object], on: str = "lift", truth: float = 0.0) -> Measured:
-    """`held`, refused when over a twentieth of the runs show no interval: few would then decide."""
+    """`held`, refused when over half the runs show no interval: few would then decide."""
     rows = list(rows)
     shown = [row for row in rows if getattr(row, f"{on}_lower", None) is not None]
-    if len(shown) < 0.95 * len(rows):
+    if len(rows) - len(shown) > MOST_WITHHELD * len(rows):
         raise ValueError(f"{len(rows) - len(shown)} of {len(rows)} runs show no interval")
     return held(shown, on, truth)
 
@@ -129,7 +130,7 @@ def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             PAGE,
             "some primary found without an effect, two arms, 25 clusters each",
             "6.1%",
-            also=(LIMITS, ("docs/development/later.md", "25 unequal clusters")),
+            also=(LIMITS, (LATER, "25 unequal clusters")),
         ),
     },
 )

@@ -1,4 +1,5 @@
-"""The simulated figures of switchback intervals and plans: docs/guides/switchbacks.md and repeats."""
+"""The simulated figures of switchback intervals and plans: docs/guides/switchbacks.md and
+repeats."""
 
 import math
 from dataclasses import replace
@@ -78,7 +79,8 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     figures={
         "held": Figure(
             GUIDE,
-            "coin at 0.2, event in 1 of 20 windows, interval holds the truth, where there is an interval",
+            "coin at 0.2, event in 1 of 20 windows, interval holds the truth, "
+            "where there is an interval",
             "92% of the 95% intervals",
             value=0.92,
             rounding=0.005,

@@ -20,12 +20,13 @@ LIMITS = ("docs/limitations.md",)
             "half of the time",
             also=LIMITS,
             value=0.5,
-            rounding=0.005,  # as fine as the "0.65" beside it, so the two cannot agree
+            rounding=0.005,  # half a unit of the last digit, as in the "0.65" beside it
         ),
     },
 )
 def picks_with_few_results(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    """Three arms whose true averages differ little beside the noise of a unit."""
+    """Three arms whose true averages differ little. The spread of 1.5 and the noise of 10
+    are not on the page."""
     said = []
     right = 0
     for _ in range(runs):

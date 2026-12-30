@@ -60,9 +60,9 @@ def _grid(users: int, least: int) -> list[int]:
     """Looks from 40 users on, `least` apart and, later, a fiftieth of the users so far.
 
     Used where a look after every user costs too much or the screen below does not serve. It can
-    only lose alarms: in separate simulations of 10,000 paths, 3.60% read 3.21% (exponential values,
-    10% treated), 0.47% read 0.45% (90% zeros, 5%), the median of 1,036 users read 1,045, and 6.6%
-    of canaries told read 6.3%.
+    only lose alarms: for false alarms in separate simulations of 10,000 paths, 3.60% read 3.21%
+    (exponential values, 10% treated) and 0.47% read 0.45% (90% zeros, 5%); the median of 1,036
+    users read 1,045, and 6.6% of canaries told read 6.3%.
     """
     looks, at = [], 40
     while at < users:
@@ -262,8 +262,8 @@ def _alarms(
 
 _FALSE_ALARMS = {
     "normal": "normal values, 35% treated",
-    "exponential": "exponential values, 10% treated",
-    "revenue": "90% zeros, 5% treated",
+    "exponential": "exponential values, 10% treated (a tenth of the runs)",
+    "revenue": "90% zeros, 5% treated (a tenth of the runs)",
 }
 
 
