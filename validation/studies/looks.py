@@ -52,8 +52,8 @@ def _grid(users: int, least: int) -> list[int]:
     """Looks from 40 users on, `least` apart and, later, a fiftieth of the users so far.
 
     A look after every user, as first measured, is about 5,000 analyses a run. This grid can only
-    miss a finding that lasted less than a step, so a share of false alarms comes out low: by 0.7
-    points in an independent simulation of each of the two cases below (3.9 to 3.2%, 5.5 to 4.7%).
+    miss a finding that lasted less than a step, so a share of false alarms comes out low: by 0.7 to
+    0.8 points in an independent simulation of the two cases below (3.9 to 3.2%, 5.5 to 4.7%).
     """
     looks, at = [], 40
     while at < users:
