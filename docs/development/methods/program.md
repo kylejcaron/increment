@@ -206,7 +206,8 @@ Three reasons can stand in for the total: `no_launches` (no launched experiment 
 total, the last withholds `total`, `lower` and `upper` and still gives `measured`. On a scale's line
 the average is the plain mean and `measured` is not given, unless the look-corrected average was
 made. A failed forecast also leaves the next-experiment fields out. The line's reason does not withhold
-the total: a fit that integrates still gives one, even when its forecast or the look correction fails.
+the total: a fit that integrates goes on to the total even when its forecast or the look correction fails,
+unless the total itself cannot be integrated.
 Two notes name experiments that launched
 but do not count: `launched_without_units` (no units, or none above zero) and `launched_left_out`
 (units, but no difference).
