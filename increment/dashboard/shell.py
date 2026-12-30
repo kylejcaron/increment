@@ -66,7 +66,7 @@ def show(
 
     `parts` names the tabs to show, all of them if left out: "readout", "explore" (by segment, over
     time and interactions), "health" (of the data) and "report" (to send or print). They keep that
-    order, and what makes the results doubtful is said whichever you name.
+    order; arm sizes that do not fit and checks to look into are named on top whichever you choose.
     `interactions` is the scan of `incr.overlap`, which the explore tab then shows.
 
     `symbols` says what a metric's numbers are in: `{"revenue": "$", "latency": "ms", "share": "%"}`.
@@ -78,7 +78,7 @@ def show(
     if interactions is not None and not isinstance(interactions, incr.overlap.Overlap):
         given, route = type(interactions).__name__, "interactions=incr.overlap.scan(...)"
         refuse("invalid_option", field="interactions", value=given, route=route)
-    found = _views(data, spec, by, trend if "explore" in named else ())
+    found = _views(data, spec, by, trend, explore="explore" in named)
     words = Words(found.metrics, views.check_symbols(symbols, found))
     head = [
         h("meta", charset="utf-8"),
@@ -134,7 +134,12 @@ def html(
 
 
 def _views(
-    data: object, spec: incr.Spec | None, by: str | Sequence[str], trend: Sequence[str]
+    data: object,
+    spec: incr.Spec | None,
+    by: str | Sequence[str],
+    trend: Sequence[str],
+    *,
+    explore: bool,
 ) -> views.Views:
     if isinstance(data, incr.Result):
         data = [data]
@@ -148,7 +153,8 @@ def _views(
                     "conflicting_option", field=name, value=str(value), route=route, reason=reason
                 )
         return views.of_results(held)
-    return views.of_data(data, spec, (by,) if isinstance(by, str) else by, trend)
+    columns = (by,) if isinstance(by, str) else by
+    return views.of_data(data, spec, columns, trend, explore=explore)
 
 
 def _parts(

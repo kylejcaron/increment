@@ -95,7 +95,7 @@ h1, h2, h3 { font-family: var(--heading); font-weight: 400; }
 .found { --tone: var(--accent); --tone-line: var(--rule); }
 .open { --tone: var(--muted); --tone-line: var(--rule); }
 .inconclusive { --tone: var(--inconclusive); --tone-bg: var(--inconclusive-bg); --tone-line: var(--inconclusive); }
-.look { font-size: 13px; line-height: 1.5; color: var(--inconclusive); margin: 0 0 14px; }
+.look { font-size: 13px; line-height: 1.5; color: var(--inconclusive); margin: 10px 0 0; }
 button.badge { font-family: inherit; cursor: pointer; }
 .about-line { display: flex; align-items: flex-start; gap: 18px; }
 .about-line .readout-details { flex: 1 1 auto; min-width: 0; }

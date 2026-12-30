@@ -59,9 +59,10 @@ def _status(sizes: Any) -> Html:
     return h("p", h("strong", label), f" {note}" if note else None, class_=f"health-status {tone}")
 
 
-def flagged(page: Page) -> list[str]:
-    """The checks that make the results doubtful, by name; the arms' sizes among them."""
-    rows = [one for one in getattr(page.views.checks, "rows", ()) if one.finding == "mismatch"]
+def flagged(page: Page, *also: str) -> list[str]:
+    """The checks that make the results doubtful, by name; those with the findings `also` too."""
+    asked = getattr(page.views.checks, "rows", ())
+    rows = [one for one in asked if one.finding in ("mismatch", *also)]
     named = [check_name(one) for one in rows]
     sizes = [CHECKS["arm_sizes"]] if page.first.sample_ratio.finding == "mismatch" else []
     return list(dict.fromkeys(named + sizes))

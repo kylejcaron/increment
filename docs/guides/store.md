@@ -104,6 +104,6 @@ The file opens anywhere and loads nothing from the network. It has four tabs, in
 - **Health**: arm sizes against the plan, shares by day, and the other data checks.
 - **Report**: the whole experiment on one sheet to print, with its CSV of every column. Each chart in Explore has its own CSV.
 
-`by=` and `trend=` need `explore` among the parts. Cautions and an arm-size mismatch are said whichever tabs you name. `incr.dashboard.show(df, spec)` puts the same page in a notebook.
+`by=` and `trend=` need `explore` among the parts. Arm sizes that do not fit the plan and checks to look into are named on top, whichever tabs you choose. `incr.dashboard.show(df, spec)` puts the same page in a notebook.
 
 `trend=` picks the days to show: `cumulative` (everything up to each day), `daily` (each day alone) and `completed` (only units whose metric's window is over). All three are shown unless you name fewer. In `symbols`, `$` goes before a number, `ms` after it, and `%` shows a share as a percentage. In place of data and spec, both take a finished result or a list of them, such as a look and the same call with `by=`; the page then names what it lacks, and the call that brings it.

@@ -343,7 +343,8 @@ def test_a_warehouse_gives_the_page_its_table_would():
     assert "50.0%" in picked and picked == every
     assert "Effects by day, completed: back" in left.held["readout"]
     unnamed = table().with_columns(arm=pl.when(pl.col("id") > 2).then("arm"))
-    warned = read(logged(unnamed, conflicting="skip"), plan)
+    warned = read(logged(unnamed, conflicting="skip"), plan, parts=["explore", "health"])
+    assert "Look into: Units without an arm" in warned.said["header"]
     assert "Units without an arm Look into it 3 units" in warned.held["health"]
 
 
@@ -400,6 +401,17 @@ def test_a_notebook_shows_the_table_of_any_reading():
     # A row for each metric, in its own units.
     assert [name[0] for name in rows(days)[0]] == ["Spend", "Waited"]
     assert days.count("<polyline") == 2
+    moved = moved_table(("new",)).join(
+        pl.DataFrame({"day": [START + timedelta(days=n) for n in range(4, 8)]}), how="cross"
+    )
+    plan = spec(design=replace(MOVED, uptake_days=None), metrics=[incr.mean("spend")], date="day")
+    effects = incr.dashboard.table(incr.analyze(moved, plan, trend="cumulative"))._repr_html_()
+    assert [name[1] for name in rows(effects)[0]] == [
+        "All units", "All units, effect of the encouragement", "All units, effect on those it moved",
+    ]  # fmt: skip
+    with pytest.raises(incr.InvalidArgument) as refused:
+        incr.dashboard.table(incr.analyze(table(), spec()), symbols={"sales": "$"})
+    assert refused.value.field == "symbols"
 
 
 def test_the_page_fetches_nothing(tmp_path):
@@ -471,6 +483,20 @@ def test_only_the_tabs_that_are_named_are_shown_and_arm_sizes_that_do_not_fit_ar
     shown = read(uneven, plan, parts=["readout"])
     assert "Allocation mismatch" in shown.said["header"]
     assert not [given for _, given in shown.tags if "tab:health" in given.get("data-set", "")]
+
+
+def test_nothing_is_read_by_segment_or_day_for_a_page_that_does_not_show_it(monkeypatch):
+    asked, analyze = [], incr.analyze
+
+    def counted(data: object, plan: incr.Spec) -> incr.Result:
+        asked.append((plan.by, plan.trend))
+        return analyze(data, plan)
+
+    frame, plan = panel()
+    monkeypatch.setattr(incr, "analyze", counted)
+    page = read(frame, plan.replace(by="country", trend="daily"), parts=["readout", "report"])
+    assert asked == [(None, None)]
+    assert "Effects by" not in page.held["readout"]
 
 
 @pytest.mark.parametrize(

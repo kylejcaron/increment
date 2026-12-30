@@ -87,7 +87,7 @@ def _(mo):
       checked twice, among everyone assigned and among those who got there. Had the
       treatment changed who gets there, the page would not let the plan pass.
 
-    ## Two experiments on the same accounts
+    ## Experiments that overlap
 
     Four experiments run at once on the same accounts. `interactions=` takes the scan of
     `incr.overlap.scan`, and the Explore tab then shows which other experiment changes this

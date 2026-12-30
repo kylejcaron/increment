@@ -1,7 +1,7 @@
-"""The Readout tab: the results table, what to look into first, and one fold with the rest."""
+"""The Readout tab: the results table, and one fold with the rest."""
 
 import increment as incr
-from increment.dashboard import health, tables
+from increment.dashboard import tables
 from increment.dashboard.layout import Page, jump, note
 from increment.dashboard.markup import Html, facts, h, joined, listed
 from increment.dashboard.panel import reading
@@ -11,11 +11,9 @@ def tab(page: Page) -> Html | None:
     whole = page.views.whole
     if whole is None:
         return None
-    doubts = health.flagged(page)
     return h(
         "section",
         h("div", h("h2", "Experiment results"), class_="section-head"),
-        h("p", f"Look into: {', '.join(doubts)}", class_="look") if doubts else None,
         h("div", tables.results(page.words, whole), class_="card"),
         _about(page, whole),
         id="readout",

@@ -91,14 +91,24 @@ class Views:
         )
 
 
-def of_data(data: object, spec: incr.Spec | None, by: Sequence[str], trend: Sequence[str]) -> Views:
-    """Every reading the data allows. The one without segments and days must succeed."""
+def of_data(
+    data: object,
+    spec: incr.Spec | None,
+    by: Sequence[str],
+    trend: Sequence[str],
+    *,
+    explore: bool = True,
+) -> Views:
+    """Every reading the data allows. The one without segments and days must succeed, and is the only
+    one when the page does not `explore`.
+    """
     spec = spec or incr.Spec()
-    columns = dict.fromkeys([*filter(None, [spec.by]), *by])
+    columns = dict.fromkeys(filter(None, [spec.by, *by])) if explore else {}
     plan = spec.replace(by=None, trend=None)
     # How segments are corrected says nothing of rows for all units, where it can be refused.
     by_day = plan.replace(segment_correction=None, segment_fdr=None)
     trends = [spec.trend] if spec.trend else [incr.Spec(trend=one).trend for one in trend]
+    trends = trends if explore else []
     source, summed = _read_once(data, by_day, list(columns), trends)
     views = Views(whole=incr.analyze(source, plan), saved=spec.saved)
     for column in columns:
@@ -114,7 +124,7 @@ def of_data(data: object, spec: incr.Spec | None, by: Sequence[str], trend: Sequ
                 shown.append(found)
     views.checks = views.ask("Checks of the data", lambda: incr.health.check(source, plan))
     views.shares = views.ask(SHARES, lambda: incr.health.by_day(data, plan))
-    if not columns:
+    if explore and not columns:
         views.missing.append(Missing((SEGMENTS,), "no column was named", "by='<column>'"))
     return views
 

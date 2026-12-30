@@ -3,8 +3,8 @@
 from typing import Any
 
 import increment as incr
+from increment.dashboard import health, tables
 from increment.dashboard import interactions as interaction_view
-from increment.dashboard import tables
 from increment.dashboard.layout import Page, jump, straddled
 from increment.dashboard.markup import Html, h
 from increment.dashboard.text import (
@@ -20,12 +20,15 @@ from increment.words import explain
 
 
 def hero(page: Page, title: str, description: str, interactions: Any) -> Html:
+    # The badge says it of the arms' sizes.
+    doubts = [one for one in health.flagged(page, "warning") if one != health.CHECKS["arm_sizes"]]
     about = h(
         "div",
         h("p", "Experiment", class_="kicker"),
         h("div", h("h1", title), *_badges(page, interactions), class_="hero-titleline"),
         h("p", description, class_="said") if description else None,
         h("p", meta(page.first, page.views.shares), class_="meta"),
+        h("p", f"Look into: {', '.join(doubts)}", class_="look") if doubts else None,
     )
     cards = page.views.whole and primary(page.words, page.views.whole, "primary-cards")
     return h("header", about, cards, class_="experiment-hero")

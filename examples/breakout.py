@@ -201,8 +201,8 @@ def _(mo):
     The effect starts high and comes down. The single days are noisier, and they show the
     fading better, because "everything so far" still carries the good first days.
 
-    Every one of these rows reads `monitoring`. They are for watching and conclude nothing:
-    with a verdict every day, some day would look good by chance.
+    The days are for watching and conclude nothing: with a verdict every day, some day would
+    look good by chance.
 
     To see the metric itself, draw the two averages instead of the lift:
     """)
