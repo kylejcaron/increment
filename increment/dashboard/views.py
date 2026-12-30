@@ -9,6 +9,7 @@ import increment as incr
 
 WHOLE, SEGMENTS, DAYS = "Results", "Effects by segment", "Effects by day"
 SHARES = "Arm sizes by day"
+SPLIT_DAYS = "Effects by segment and day"
 GIVEN = "only results were given, and this needs the data"
 
 
@@ -39,6 +40,7 @@ class Views:
     whole: incr.Result | None = None
     splits: list[SegmentEffects] = field(default_factory=list)
     days: list[incr.Result] = field(default_factory=list)
+    split_days: list[incr.Result] = field(default_factory=list)
     checks: object = None  # `incr.health.check`
     shares: object = None  # `incr.health.by_day`
     missing: list[Missing] = field(default_factory=list)
@@ -47,7 +49,12 @@ class Views:
     @property
     def results(self) -> list[incr.Result]:
         """Every result, the one without segments and days first."""
-        return [*filter(None, [self.whole]), *(one.result for one in self.splits), *self.days]
+        return [
+            *filter(None, [self.whole]),
+            *(one.result for one in self.splits),
+            *self.split_days,
+            *self.days,
+        ]
 
     @property
     def metrics(self) -> dict[str, incr.Metric]:
@@ -67,7 +74,9 @@ class Views:
         why = refused.reason or incr.explain(refused.code)
         if refused.code == "missing_option":
             why = f"no {refused.field}= was given" + (f" ({why})" if refused.reason else "")
-        self.missing.append(Missing(view, why.rstrip("."), refused.route))
+        line = Missing(view, why.rstrip("."), refused.route)
+        if line not in self.missing:  # one view asked for each segment is one line
+            self.missing.append(line)
 
     def split(self, result: incr.Result) -> None:
         """Take in a result by segment, and ask whether its segments differ."""
@@ -98,6 +107,12 @@ def of_data(data: object, spec: incr.Spec | None, by: Sequence[str], trend: Sequ
             views.days.append(found)
         elif len(views.missing) > 1 and views.missing[-1][1:] == views.missing[-2][1:]:
             views.missing.pop()  # refused as the trend before it, such as for want of a date
+    for one in trends:
+        held = source if one == summed else data
+        for column in columns:
+            found = _most(views, f"{SPLIT_DAYS}, {one}", held, by_day, by=column, trend=one)
+            if found is not None:
+                views.split_days.append(found)
     views.checks = views.ask("Checks of the data", lambda: incr.health.check(source, plan))
     views.shares = views.ask(SHARES, lambda: incr.health.by_day(data, plan))
     if not columns:
@@ -119,7 +134,9 @@ def of_results(results: Sequence[incr.Result]) -> Views:
         if not same or (spec.arm, spec.control) != (first.arm, first.control):
             reason = "the results do not share their metrics, arms and control"
             _refuse(reason, "the results of one experiment, or a page for each")
-        if spec.trend:
+        if spec.by and spec.trend:
+            views.split_days.append(result)
+        elif spec.trend:
             views.days.append(result)
         elif spec.by:
             views.split(result)
@@ -129,6 +146,10 @@ def of_results(results: Sequence[incr.Result]) -> Views:
         WHOLE: (views.whole, "incr.analyze(data, spec) among the results"),
         SEGMENTS: (views.splits, "incr.analyze(data, spec, by='<column>') among the results"),
         DAYS: (views.days, "incr.analyze(data, spec, trend='cumulative') among the results"),
+        SPLIT_DAYS: (
+            views.split_days,
+            "incr.analyze(data, spec, by='<column>', trend='cumulative') among the results",
+        ),
         SHARES: (None, "incr.dashboard.html(data, spec) in place of the results"),
     }
     views.missing += [
@@ -211,6 +232,12 @@ def check_symbols(symbols: Mapping[str, str] | None, views: Views) -> dict[str, 
             reason = "it maps a metric's name to what its numbers are in"
             _refuse(reason, route, field="symbols", value=str(name), allowed=tuple(names))
     return dict(symbols or {})
+
+
+def refuse_empty(views: Views) -> NoReturn:
+    """Refuse a page on which nothing would stand, with the way to fill it."""
+    lack = next(iter(views.missing), Missing(DAYS, "nothing was asked for", "by='<column>'"))
+    _refuse(f"the parts named have nothing to show: {lack.why}", lack.route, "parts")
 
 
 def _refuse(reason: str, route: str, field: str = "data", **about: object) -> NoReturn:

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 import increment as incr
 from increment.dashboard import checks, tables, views
-from increment.dashboard.layout import note, plan_saved
+from increment.dashboard.layout import plan_saved
 from increment.dashboard.markup import Html, facts, h, joined, listed
 from increment.dashboard.panel import reading
 from increment.dashboard.text import Words
@@ -37,17 +37,31 @@ def _about(result: incr.Result, found: views.Views, about: Mapping[str, str]) ->
         joined([h("strong", f"{one.view}: "), f"{one.why}. ", h("code", one.route)])
         for one in found.missing
     ]
-    noted, many = len(result.notes), "" if len(result.notes) == 1 else "s"
     saved = plan_saved(found, result)
     parts = {
-        "Cautions": listed(map(note, result.notes)),
         "Plan": facts([*about.items(), ("Planned shares", planned), ("Plan saved", saved)]),
         "How to read the intervals": listed(reading(result.rows)),
         "Not on this page": listed(lacking),
     }
-    return h(
+    details = h(
         "details",
-        h("summary", "About this experiment", f" · {noted} caution{many}" if noted else None),
+        h("summary", "About this experiment"),
         *(joined([h("h3", name), inside]) for name, inside in parts.items() if inside),
         class_="readout-details",
+    )
+    return h("div", details, _cautions(result), class_="about-line")
+
+
+def _cautions(result: incr.Result) -> Html | None:
+    """The count of cautions, linking to the checks on Health."""
+    noted = len(result.notes)
+    if not noted:
+        return None
+    many = "" if noted == 1 else "s"
+    return h(
+        "button",
+        f"{noted} caution{many}",
+        type="button",
+        class_="caution-link",
+        data_set="tab:health",
     )

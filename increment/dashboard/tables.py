@@ -1,22 +1,25 @@
 """The Readout's table: each metric's effect, its interval, and what the test found."""
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import increment as incr
+from increment.dashboard.layout import segment_name
 from increment.dashboard.markup import Html, h, joined
-from increment.dashboard.text import Words
+from increment.dashboard.text import Words, p_text
 
 if TYPE_CHECKING:
+    from increment.dashboard.views import SegmentEffects
     from increment.result import ResultRow
 
 try:
     import pandas as pd
     from coeftable import CoefTable, Estimate, Forest, Passthrough, Rule, Theme
     from coeftable.spec import Cell
-    from great_tables import GT, loc, style
+    from great_tables import GT, loc
+    from great_tables import style as gt_style
 except ModuleNotFoundError as absent:
     if absent.name not in ("coeftable", "pandas"):
         raise
@@ -24,7 +27,7 @@ except ModuleNotFoundError as absent:
     message = f"incr.dashboard needs {absent.name!r}, which is not installed: {route}"
     raise ModuleNotFoundError(message, name=absent.name) from None
 
-__all__ = ["brackets", "outcome", "results", "table", "title"]
+__all__ = ["brackets", "outcome", "overview", "results", "table", "title"]
 
 ORDER = ("primary", "secondary", "guardrail", None)
 GROUP = {"primary": "PRIMARY", "secondary": "SECONDARIES", "guardrail": "GUARDRAILS", None: "OTHER"}
@@ -34,7 +37,7 @@ LIGHT = {
     "text": "#1b2a43", "muted": "#586b84", "panel": "#ffffff",
     "rule": "#dbe3ef", "column": "#e7edf7", "band": "#f8fafe", "header": "#dbe5f3",
     "header-text": "#244060", "favorable": "#087f52", "unfavorable": "#be3547",
-    "guardrail": "#E17C05", "accent": "#386ba8",
+    "guardrail": "#E17C05", "control": "#8170b1", "treatment": "#3776b9", "accent": "#386ba8",
 }  # fmt: skip
 
 
@@ -71,15 +74,87 @@ def table(result: incr.Result, *, symbols: Mapping[str, str] | None = None) -> C
     return _table(words, result, page=False)
 
 
-def results(words: Words, result: incr.Result) -> Html:
+def results(words: Words, result: incr.Result, *, width: int = 420) -> Html:
     """The same table as an HTML fragment for the page, its groups folding."""
-    html = _table(words, result, page=True).as_raw_html()
-    return Html(_HEX.sub(lambda m: f"var(--{_VARIABLE[m.group(0).lower()]}, {m.group(0)})", html))
+    return fragment(_table(words, result, page=True, width=width))
+
+
+def overview(words: Words, whole: incr.Result | None, split: "SegmentEffects") -> Html:
+    """Each metric's effect in the whole experiment, then in each segment of one column.
+
+    A metric's name is on its first row only, and a difference between its segments is said under it.
+    """
+    rows = [
+        row
+        for row in (*(whole.rows if whole is not None else ()), *split.result.rows)
+        if row.role in ORDER
+    ]
+    first = {name: index for index, name in enumerate(dict.fromkeys(row.metric for row in rows))}
+    rows.sort(key=lambda row: (ORDER.index(row.role), first[row.metric]))
+    shown = {(row.metric, row.estimand): row.scale for row in rows}
+    several = len({row.arm for row in rows}) > 1
+    # What incr.heterogeneity.test says of the segments; None where it refused.
+    answer: Any = split.differences
+    notes: dict[str | None, list[Html]] = {}
+    for one in answer.rows if answer is not None else ():
+        if one.finding == "differs" and one.scale == shown.get((one.metric, one.estimand)):
+            p = f" (p = {p_text(one.p_value)})" if one.p_value is not None else ""
+            arm = h("strong", f"{one.arm}: ") if several else None
+            text = h(
+                "small",
+                joined([arm, f"Differs by {split.column}{p}."]),
+                style=f"color:{LIGHT['muted']}",
+            )
+            notes.setdefault(one.metric, []).append(text)
+    lead: list[tuple[str, Callable[[ResultRow], object]]] = [
+        (
+            "Segment",
+            lambda row: "Whole experiment" if row.segment is None else segment_name(row.segment),
+        ),
+    ]
+    if several:
+        lead.append(("Arm", lambda row: row.arm))
+    frame = _frame(
+        words, rows, page=True, width=420, autoscale="robust", grouped=any(row.role for row in rows),
+        lead=lead, notes=notes,
+    )  # fmt: skip
+    return fragment(frame)
+
+
+def fragment(table: CoefTable) -> Html:
+    """The table as an HTML fragment for the page, without its own style; `style()` holds that."""
+    html = _WRAPPER.sub(r'<div class="gt" id="\1"', _GT_STYLE.sub("", table.as_raw_html()), count=1)
+    return Html(_swap(html))
+
+
+_html = fragment  # interactions.py imports this name
+
+
+def style() -> str:
+    """The stylesheet every fragment's table shares, scoped to the `gt` class; the page holds it once.
+
+    The class is doubled: the per-table id this replaces won over the page's `.card` overrides, and one class would tie with them.
+    """
+    frame = pd.DataFrame({"row": ["0", "1"], "group": ["a", "b"], "name": ["x", "y"]})
+    shape = _KeyedTable(
+        frame, rows="row", groups="group", columns=[Passthrough("Name", "name")],
+        theme=_theme(), collapsible_groups=True,
+    )  # fmt: skip
+    (block,) = _GT_STYLE.findall(shape.as_raw_html())
+    return _swap(re.sub(r"#[a-z0-9]{10}\b", ".gt.gt", block))[len("<style>") : -len("</style>")]
+
+
+def _swap(text: str) -> str:
+    """Each colour as the page's variable for it, with the colour as the fallback."""
+    return _HEX.sub(lambda m: f"var(--{_VARIABLE[m.group(0).lower()]}, {m.group(0)})", text)
 
 
 # great_tables rejects var() as a colour, so the page's variables go in after it renders.
 _VARIABLE = {value.lower(): name for name, value in LIGHT.items()}
 _HEX = re.compile("|".join(map(re.escape, _VARIABLE)), re.IGNORECASE)
+# The great_tables block is the same in every table, so the page holds it once; the wrapper id is kept for folding.
+_GT_STYLE = re.compile(r"<style>\n#[a-z0-9]+ table \{.*?</style>", re.S)
+_WRAPPER = re.compile(r'<div id="([a-z0-9]+)"')
 
 
 def _theme() -> Theme:
@@ -125,49 +200,79 @@ class _KeyedTable(CoefTable):
 
     def gt(self) -> GT:
         table = super().gt().cols_hide(columns="row")
-        return table.tab_style(style=style.text(align="left"), locations=loc.body(columns="Metric"))
+        return table.tab_style(
+            style=gt_style.text(align="left"), locations=loc.body(columns=self.columns[0].label)
+        )
 
 
-def _table(words: Words, result: incr.Result, *, page: bool) -> CoefTable:
-    muted = LIGHT["muted"]
+def _table(words: Words, result: incr.Result, *, page: bool, width: int = 420) -> CoefTable:
     grouped = any(metric.role for metric in result.spec.metrics or ())
     rows = [row for role in ORDER for row in result.rows if row.role == role]
+    split = _split(rows)
+    lead: list[tuple[str, Callable[[ResultRow], object]]] = [("Arm", lambda row: row.arm)]
+    if split:
+        lead.append(split)
+    return _frame(
+        words, rows, page=page, width=width, autoscale="tight", grouped=grouped, lead=lead
+    )
+
+
+def _frame(
+    words: Words,
+    rows: list["ResultRow"],
+    *,
+    page: bool,
+    width: int,
+    autoscale: Literal["tight", "robust"],
+    grouped: bool,
+    lead: Sequence[tuple[str, Callable[["ResultRow"], object]]],
+    notes: Mapping[str | None, list[Html]] | None = None,
+) -> CoefTable:
+    """The metric, then the `lead` columns, then the effect and its interval.
+
+    With `notes`, a metric's name and its notes are on its first row only.
+    """
+    muted = LIGHT["muted"]
     scales = {row.scale for row in rows if row.scale}
     label = "Relative lift" if scales == {"lift"} else "Effect"
-    split = _split(rows)
     # Lifts share one axis. Without any, each row has an axis of its own, in its metric's units.
     own = "lift" not in scales
+    named: set[str | None] = set()
     records: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
         fits = own or row.scale == "lift"
-        records.append(
-            {
-                "row": str(index),
-                "group": GROUP[row.role] if grouped else None,
-                "metric": _metric(words, row, muted, page=page),
-                "arm": h("span", row.arm),
-                "split": h("span", split[1](row)) if split else None,
-                "bar": row.effect if fits else None,
-                "low": row.effect_lower if fits else None,
-                "high": row.effect_upper if fits else None,
-                "null": words.null(row) if row.role == "guardrail" else None,
-                "found": outcome(words, row),
-                "text": _effect(words, row, muted),
-                "tone": ROLE.get(words.tone(row), "neutral"),
-            }
+        hides = notes is not None and row.metric in named
+        named.add(row.metric)
+        metric = (
+            ""
+            if hides
+            else joined([_metric(words, row, muted, page=page), *(notes or {}).get(row.metric, ())])
         )
+        record: dict[str, Any] = {
+            "row": str(index),
+            "group": GROUP[row.role] if grouped else None,
+            "metric": metric,
+            "bar": row.effect if fits else None,
+            "low": row.effect_lower if fits else None,
+            "high": row.effect_upper if fits else None,
+            "null": words.null(row) if row.role == "guardrail" else None,
+            "found": outcome(words, row),
+            "text": _effect(words, row, muted),
+            "tone": ROLE.get(words.tone(row), "neutral"),
+        }
+        for number, (_, value) in enumerate(lead):
+            record[f"lead{number}"] = h("span", value(row))
+        records.append(record)
     frame = pd.DataFrame(records)
-    columns: list[Any] = [Passthrough("Metric", "metric"), Passthrough("Arm", "arm")]
-    if split:
-        columns.append(Passthrough(split[0], "split"))
+    columns: list[Any] = [Passthrough("Metric", "metric")]
+    columns += [Passthrough(name, f"lead{number}") for number, (name, _) in enumerate(lead)]
     texts = tuple(str(text) for text in frame["text"])
     columns.append(_EffectText(label, "bar", ("low", "high"), texts=texts))
-    columns.append(_forest(label, frame, words, own=own))
-    groups = "group" if grouped else None
+    columns.append(_forest(label, frame, words, own=own, width=width, autoscale=autoscale))
     return _KeyedTable(
         frame,
         rows="row",
-        groups=groups,
+        groups="group" if grouped else None,
         columns=columns,
         theme=_theme(),
         collapsible_groups=page,
@@ -183,7 +288,15 @@ def _split(rows: list["ResultRow"]) -> tuple[str, Any] | None:
     return None
 
 
-def _forest(label: str, frame: Any, words: Words, *, own: bool) -> _Plot:
+def _forest(
+    label: str,
+    frame: Any,
+    words: Words,
+    *,
+    own: bool,
+    width: int,
+    autoscale: Literal["tight", "robust"],
+) -> _Plot:
     guard = Rule(at="null", axis="x", color=LIGHT["guardrail"], width=1.5, dash="dashed")
     return _Plot(
         label="Effect interval",
@@ -191,8 +304,9 @@ def _forest(label: str, frame: Any, words: Words, *, own: bool) -> _Plot:
         ref=0.0,
         scale="row" if own else "table",
         symmetric=True,
-        width=420,
+        width=width,
         height=42,
+        autoscale=autoscale,
         show_axis=not own,
         axis_fmt=lambda value: words.effect_format(None, "lift").text(value, signed=True),
         annotations=(guard,),

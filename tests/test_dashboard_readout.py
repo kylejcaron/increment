@@ -6,6 +6,7 @@ from html import escape
 from html.parser import HTMLParser
 
 import polars as pl
+import pytest
 
 import increment as incr
 from increment.dashboard import shell, tables, text, views
@@ -81,9 +82,40 @@ def test_each_primary_metric_has_a_card_naming_its_arm():
             incr.conversion("refunded", name="refund rate", role="primary", better="lower"),
         ],
     )
-    labels = re.findall(r'class="primary-label">([^<]*)<', shell.draw(frame(), plan))
+    hero = shell.draw(frame(), plan).split("<main", 1)[0]
+    labels = re.findall(r'class="primary-label">([^<]*)<', hero)
     assert len(labels) == 2
     assert all(" · new · " in label for label in labels)
+
+
+def test_the_plan_pill_says_why_in_its_title():
+    page = shell.draw(frame(), spec())
+    assert re.search(r'<span class="badge [a-z]+" title="[^"]+">Plan not passed</span>', page)
+
+
+def test_parts_keeps_the_tabs_it_names():
+    page = shell.draw(frame(), spec(), parts=["readout", "report"])
+    assert re.findall(r'role="tab"[^>]*>(\w+)<', page) == ["Readout", "Report"]
+
+
+@pytest.mark.parametrize(
+    ("given", "code"),
+    [
+        ({"parts": "answr"}, "invalid_option"),
+        ({"parts": "readout", "by": "arm"}, "conflicting_option"),
+        ({"parts": "readout", "trend": ("daily",)}, "conflicting_option"),
+    ],
+)
+def test_parts_that_cannot_be_honoured_are_refused(given, code):
+    with pytest.raises(incr.InvalidArgument) as refused:
+        shell.draw(frame(), spec(), **given)
+    assert refused.value.code == code
+
+
+def test_interactions_must_come_from_the_overlap_scan():
+    with pytest.raises(incr.InvalidArgument) as refused:
+        shell.draw(frame(), spec(), interactions="not a scan")
+    assert refused.value.code == "invalid_option"
 
 
 def test_the_page_has_no_web_address_outside_namespaces():

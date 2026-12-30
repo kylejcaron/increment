@@ -82,6 +82,12 @@ def note(note: object) -> Html:
     return joined([h("strong", f"{about}: ") if about else None, f"{note.message}."])
 
 
+def pick(label: object, key: str, value: object, *, on: bool = False) -> Html:
+    """A button that chooses what the page shows; see `data-when` in the script."""
+    given = {"type": "button", "data_set": f"{key}:{value}", "aria_pressed": str(on).lower()}
+    return h("button", label, **given)
+
+
 def segment_name(name: str | None) -> str:
     return {None: "All units", "__null__": "(missing)"}.get(name, name)
 

@@ -1,0 +1,162 @@
+"""One metric over days: a trajectory for each segment and arm, with its interval."""
+
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
+
+import pandas as pd
+from coeftable import DateAxis, Passthrough, Rule, Sparkline
+from coeftable.spec import Cell
+
+from increment.dashboard.layout import segment_name
+from increment.dashboard.markup import Html, h, joined
+from increment.dashboard.tables import LIGHT, ROLE, _KeyedTable, _theme, fragment
+from increment.dashboard.text import Words
+
+if TYPE_CHECKING:
+    from increment.result import ResultRow
+
+CONTROL = "#8170b1"
+ARMS = ("#3776b9", "#2a9d8f", "#d1495b", "#b08d1e", "#6d597a")
+Pick = Callable[["ResultRow"], tuple[object, object, object]]
+
+
+@dataclass(frozen=True)
+class _Trend(Sparkline):
+    """A trajectory coloured by the tone of its row's last estimate, which the row's words name."""
+
+    tones: tuple[str, ...] = ()
+
+    def cell(self, ctx: Cell) -> str:
+        return super().cell(replace(ctx, color_rule=lambda *_: self.tones[ctx.index]))
+
+
+def draw(words: Words, rows: Sequence["ResultRow"], *, absolute: bool) -> Html | None:
+    """Each arm's effect over days, or with `absolute` each arm's own value beside control."""
+    return _values(words, rows) if absolute else _effects(words, rows)
+
+
+def _effects(words: Words, rows: Sequence["ResultRow"]) -> Html | None:
+    found = Counter(row.scale for row in rows if row.effect is not None).most_common(1)
+    if not found:
+        return None
+    # A day with another scale may still have an effect; the drawing keeps to one.
+    scale = found[0][0] or "lift"
+    drawn = [row for row in rows if row.scale == scale]
+    dates = list(dict.fromkeys(row.date for row in drawn))
+    form = words.effect_format(drawn[0].metric, scale)
+    main: list[dict[str, object]] = []
+    tones: list[str] = []
+    trend: list[dict[str, object]] = []
+    for n, ((segment, arm), group) in enumerate(_by(drawn, "segment", "arm").items()):
+        key = str(n)
+        last = next((row for row in reversed(group) if row.effect is not None), None)
+        tones.append(ROLE.get(_tone(words, last), "neutral") if last is not None else "neutral")
+        guard = last is not None and last.role == "guardrail"
+        null = words.null(last) if guard else None
+        main.append(_cells(key, segment, arm, null))
+        trend += _points(key, "effect", dates, {row.date: row for row in group}, _effect)
+    guardrail = Rule(at="null", axis="y", color=LIGHT["guardrail"], width=1.5, dash="dashed")
+    column = _Trend(
+        label="Trajectory", value="y", ci=("lo", "hi"), x="date", data=pd.DataFrame(trend),
+        tones=tuple(tones), annotations=(guardrail,), width=560, height=156, show_y_axis=True,
+        autoscale="robust", scale="table", axis_fmt=DateAxis(),
+        y_axis_fmt=lambda v: form.text(v, signed=True),
+    )  # fmt: skip
+    return _figure(_table(main, column), trend, len(dates))
+
+
+def _values(words: Words, rows: Sequence["ResultRow"]) -> Html | None:
+    if not any(row.control is not None or row.treatment is not None for row in rows):
+        return None
+    dates = list(dict.fromkeys(row.date for row in rows))
+    form = words.value_format(rows[0].metric)
+    control = rows[0].control_arm
+    arms = list(dict.fromkeys(row.arm for row in rows))
+    colours = {control: CONTROL, **{arm: ARMS[k % len(ARMS)] for k, arm in enumerate(arms)}}
+    main: list[dict[str, object]] = []
+    trend: list[dict[str, object]] = []
+    for n, ((segment,), group) in enumerate(_by(rows, "segment").items()):
+        key = str(n)
+        main.append(_cells(key, segment, None, None))
+        lines = [(control, "control", group)]
+        lines += [(arm, "treatment", [row for row in group if row.arm == arm]) for arm in arms]
+        for side, field, held in lines:
+            at = {row.date: row for row in held}
+            trend += _points(key, side, dates, at, _value(field))
+    column = Sparkline(
+        label="Trajectory", value="y", ci=("lo", "hi"), x="date", data=pd.DataFrame(trend),
+        series="side", series_colors=colours, ref=None, show_ribbon=True, width=560, height=156,
+        show_y_axis=True, autoscale="robust", scale="table", axis_fmt=DateAxis(),
+        y_axis_fmt=lambda v: form.text(v),
+    )  # fmt: skip
+    return _figure(_table(main, column), trend, len(dates))
+
+
+def _cells(key: str, segment: str | None, arm: str | None, null: object) -> dict[str, object]:
+    """One row's cells. Names are escaped here, since a table cell shows its text verbatim."""
+    cells = {"row": key, "series": joined([segment_name(segment)])}
+    if arm is not None:
+        cells["arm"] = joined([arm])
+    return {**cells, "null": null}
+
+
+def _table(main: list[dict[str, object]], column: Sparkline) -> _KeyedTable:
+    columns = [Passthrough("Series", "series")]
+    if any("arm" in cells for cells in main):
+        columns.append(Passthrough("Arm", "arm"))
+    return _KeyedTable(pd.DataFrame(main), rows="row", columns=[*columns, column], theme=_theme())
+
+
+def _effect(row: "ResultRow") -> tuple[object, object, object]:
+    return row.effect, row.effect_lower, row.effect_upper
+
+
+def _value(field: str) -> Pick:
+    """An arm's own value and its interval, as the result carries them."""
+
+    def pick(row: "ResultRow") -> tuple[object, object, object]:
+        return getattr(row, field), row.extra.get(f"{field}_lower"), row.extra.get(f"{field}_upper")
+
+    return pick
+
+
+def _points(
+    key: str, side: str | None, dates: list[Any], at: Mapping[Any, "ResultRow"], pick: Pick
+) -> list[dict[str, object]]:
+    """One record a day. A day without a value is None, which the line leaves as a gap."""
+    records: list[dict[str, object]] = []
+    for day in dates:
+        y, lo, hi = pick(at[day]) if day in at else (None, None, None)
+        records.append(
+            {"row": key, "side": side, "date": pd.Timestamp(day), "y": y, "lo": lo, "hi": hi}
+        )
+    return records
+
+
+def _figure(table: _KeyedTable, trend: list[dict[str, object]], total: int) -> Html:
+    """The table, and how many days have no value under it."""
+    days = {record["date"] for record in trend if record["y"] is None}
+    parts = [fragment(table)]
+    if days:
+        parts.append(h("p", f"{len(days)} of {total} days have no value.", class_="series-note"))
+    return h("div", *parts, class_="series")
+
+
+def _by(rows: Sequence["ResultRow"], *keys: str) -> dict[tuple, list["ResultRow"]]:
+    """Rows grouped by their attributes, in the order they first appear."""
+    groups: dict[tuple, list] = {}
+    for row in rows:
+        groups.setdefault(tuple(getattr(row, key) for key in keys), []).append(row)
+    return groups
+
+
+def _tone(words: Words, row: "ResultRow") -> str:
+    """Where the interval lies: a day's row is for watching, so no test says it."""
+    metric, null = words.metrics.get(row.metric), words.null(row)
+    above = row.effect_lower is not None and row.effect_lower > null
+    below = row.effect_upper is not None and row.effect_upper < null
+    if metric is None or metric.better is None or not (above or below):
+        return "found" if above or below else "open"
+    return "good" if above == (metric.better == "higher") else "bad"
