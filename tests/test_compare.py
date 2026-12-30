@@ -358,8 +358,8 @@ def test_a_selected_decrease_alone_on_a_control_without_a_conversion_has_no_lift
     assert (row.scale, row.reason) == ("lift", "nonpositive_mean")
     assert (row.lift.point, row.lift.lower, row.lift.upper) == (None, None, None)
     assert (row.rejected, row.p_value) == (False, 1.0)
-    # Nothing is found on the tested side, but the far end is found: the difference keeps it.
-    assert row.diff.point == close(0.045) and row.diff.lower > 0.0 and row.diff.upper > 0.045
+    # Nothing is found, so the difference is widened to hold no effect, and no further.
+    assert row.diff.point == close(0.045) and row.diff.lower == 0.0 and row.diff.upper > 0.045
 
 
 def test_a_conversion_with_small_counts_shows_both_scales():
@@ -386,21 +386,22 @@ def test_a_conversion_with_small_counts_shows_both_scales():
 
 
 @pytest.mark.parametrize(
-    ("x_c", "x_t", "side", "null", "scale"),
+    ("x_c", "x_t", "n", "side", "null", "scale"),
     [
-        (20, 38, "greater", 0.0, "lift"),
-        (38, 20, "greater", 0.0, "lift"),
-        (0, 9, "less", 0.0, "lift"),
-        (20, 38, "less", 0.3, "lift"),
-        (38, 20, "greater", -0.3, "lift"),
-        (20, 38, "less", 0.02, "diff"),
+        (20, 38, 200, "greater", 0.0, "lift"),
+        (38, 20, 200, "greater", 0.0, "lift"),
+        (0, 9, 200, "less", 0.0, "lift"),
+        (20, 38, 200, "less", 0.3, "lift"),
+        (38, 20, 200, "greater", -0.3, "lift"),
+        (20, 38, 200, "less", 0.02, "diff"),
+        (13, 7, 20, "greater", 0.0, "lift"),
     ],
 )
 def test_a_one_sided_row_of_few_conversions_has_the_two_sided_ends_at_twice_its_level(
-    x_c, x_t, side, null, scale
+    x_c, x_t, n, side, null, scale
 ):
     """A one-sided test at a level shows on both scales what the two-sided test at twice it shows."""
-    cell = compare(KEY, "conversion", rate(x_c, 200), rate(x_t, 200))
+    cell = compare(KEY, "conversion", rate(x_c, n), rate(x_t, n))
     one = cell.cut(Test(0.05, side, null, scale))
     two = cell.cut(Test(0.10, "two-sided", null, scale))
     for name in ("lift", "diff"):

@@ -111,7 +111,12 @@ def compare(
     beyond = lower > null if way == "greater" else upper is not None and upper < null
     if p < level and beyond:
         return Tested(p, "higher" if way == "greater" else "lower", lower, upper)
-    held = widened(counts, scale, side, null, tails, lower, upper)
+    held = holding(null, lower, upper)
+    far = tails[way == "greater"]
+    if side != "two-sided" and far is not None:
+        other = "less" if side == "greater" else "greater"
+        if p_value(counts, scale, other, null) < far:  # the far end is a bound of its own
+            held = (held[0], upper) if side == "greater" else (lower, held[1])
     return Tested(max(p, math.nextafter(level, 1.0)), None, *held)
 
 
@@ -121,26 +126,6 @@ def holding(
     """The interval, widened to hold the null."""
     lower = None if lower is None else min(lower, null)
     return lower, None if upper is None else max(upper, null)
-
-
-def widened(
-    counts: Counts,
-    scale: str,
-    side: str,
-    null: float,
-    tails: tuple[float | None, float | None],
-    lower: float | None,
-    upper: float | None,
-) -> tuple[float | None, float | None]:
-    """The interval widened to hold the null; a one-sided far end stays where its test finds."""
-    held = holding(null, lower, upper)
-    far = tails[side == "greater"]
-    if side == "two-sided" or far is None:
-        return held
-    other = "less" if side == "greater" else "greater"
-    if p_value(counts, scale, other, null) < far:  # the far end is a bound of its own
-        return (held[0], upper) if side == "greater" else (lower, held[1])
-    return held
 
 
 def interval(
