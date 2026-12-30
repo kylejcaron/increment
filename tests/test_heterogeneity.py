@@ -205,6 +205,14 @@ def test_neither_order_nor_unit_nor_offset_matters(y, errors, prior):
     )
 
 
+def shared_given_spread(v, shared, k, spread):
+    """Segment k's shared error at a spread: its own part, and the others' share of it (§4)."""
+    v, shared = np.array(v), np.array(shared)
+    u = 1.0 / (v + spread**2)
+    keep = spread**2 / (v[k] + spread**2)
+    return keep * shared[k] + (1.0 - keep) * (u / u.sum()) @ shared
+
+
 def test_a_pooled_effect_holds_the_error_its_segments_share():
     diffs, errors, users = [1.0, 2.0, 4.0], [0.5, 0.5, 0.5], [0.3, 0.3, 0.3]
     shared = math.sqrt(0.5**2 - 0.3**2)  # 0.4 for every segment
@@ -214,6 +222,20 @@ def test_a_pooled_effect_holds_the_error_its_segments_share():
     half = (plain.pooled_upper - plain.pooled_lower) / 2
     z = stats.norm.isf(0.025)  # the rows have no df, so the shared error is Normal
     assert (row.pooled_upper - row.pooled_lower) / 2 == SAME(math.hypot(half, z * shared), rel=1e-9)
+
+
+def test_a_pooled_lift_holds_the_log_error_its_segments_share():
+    logs, users = [0.2, 0.5, 0.8], [0.1, 0.1, 0.1]
+    shared = math.sqrt(0.3**2 - 0.1**2)  # the own log errors are 0.3
+    lifts = np.expm1(logs).tolist()
+    row, _ = asked(
+        by_segment(lifts=lifts, errors=[0.3] * 3, row={"_users_log_lift_se": users}), "lift"
+    )
+    plain, _ = asked(by_segment(lifts=lifts, errors=users), "lift")
+    half = (math.log1p(plain.pooled_upper) - math.log1p(plain.pooled_lower)) / 2  # log scale
+    z = stats.norm.isf(0.025)  # the rows have no df, so the shared error is Normal
+    row_half = (math.log1p(row.pooled_upper) - math.log1p(row.pooled_lower)) / 2
+    assert row_half == SAME(math.hypot(half, z * shared), rel=1e-9)
 
 
 def test_a_pooled_effect_takes_the_shared_error_by_the_least_index_df_of_its_rows():
@@ -271,12 +293,10 @@ def test_each_shrunk_shared_error_is_the_root_mean_square_over_the_spread():
     y, v = np.array([0.0, 0.5, 1.5]), np.array([0.04, 0.25, 0.09])
     shared, prior = np.array([0.0, 0.8, 0.1]), 0.3
 
-    def h(tau, k):
-        u = 1 / (v + tau**2)
-        lam = tau**2 / (v[k] + tau**2)
-        return lam * shared[k] + (1 - lam) * (u / u.sum()) @ shared
-
-    expected = [math.sqrt(averaged(y, v, prior, lambda s, k=k: h(s, k) ** 2)) for k in range(3)]
+    expected = [
+        math.sqrt(averaged(y, v, prior, lambda s, k=k: shared_given_spread(v, shared, k, s) ** 2))
+        for k in range(3)
+    ]
     found = pool.shrink(y, v, prior, shared=shared)
     assert found.shared == SAME(expected, rel=1e-6)
 
@@ -631,9 +651,28 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
     pair = HET.contrast(long_term, "x", "z", scale="diff")
     for answer in (found, pair):
         assert [note.code for note in answer.notes].count("weights_error_left_out") == 1
+    same = by_segment([1.0, 2.0, 4.0], [0.5] * 3, row={"_users_diff_se": [0.3] * 3})
+    assert "weights_error_left_out" in [note.code for note in HET.test(same).notes]
+    rolled = HET.rollout(same, prior_spread={"diff": 0.3})
+    assert "weights_error_left_out" not in [note.code for note in rolled.notes]
     known = incr.long_term(incr.surrogate.scored("spend", outcome="later"))
     for answer in (expected, HET.test(analyzed(users, metrics=[known]))):
         assert "weights_error_left_out" not in [note.code for note in answer.notes]
+
+
+def index_table(users):
+    """Three index rows of one metric, with the users' errors when `users` is set."""
+    row = {"_users_diff_se": [0.3] * 3} if users else None
+    result = by_segment([0.0, 1.0, 2.0], [0.5] * 3, row=row)
+    return replace(result, rows=tuple(replace(one, method="index") for one in result.rows))
+
+
+def test_a_table_without_the_users_errors_says_the_shared_error_is_unknown():
+    kept, bare = index_table(True), index_table(False)
+    for answer in (HET.test(bare), HET.rollout(bare), HET.contrast(bare, "a", "b", scale="diff")):
+        assert "shared_error_unknown" in [note.code for note in answer.notes]
+    for answer in (HET.test(kept), HET.rollout(kept), HET.contrast(kept, "a", "b", scale="diff")):
+        assert "shared_error_unknown" not in [note.code for note in answer.notes]
 
 
 def test_too_few_segments_is_a_row_and_no_refusal():
@@ -833,6 +872,70 @@ def test_the_chance_of_a_gain_by_segment():
 
     chances = [averaged(y, v, 0.3, lambda s, k=k: gains(s, k)) for k in range(3)]
     assert [one.chance for one in found.segments] == SAME(chances, rel=1e-6)
+
+
+SHARED_CASE = {
+    "y": [0.10, 0.02, -0.05],
+    "users": [0.03, 0.04, 0.05],
+    "own": [0.03, 0.09, 0.07],  # the shared errors are 0, 0.08 and 0.05
+    "cost": 0.01,
+    "prior": 0.3,
+}
+
+
+def _shared_case():
+    case = SHARED_CASE
+    y, users = np.array(case["y"]), np.array(case["users"])
+    own = np.array(case["own"])
+    v = users**2
+    shared = np.sqrt(own**2 - v)
+    result = by_segment(case["y"], case["own"], row={"_users_diff_se": case["users"]})
+    return y, v, shared, result
+
+
+def test_a_rollout_chance_holds_each_segments_shared_error():
+    y, v, shared, result = _shared_case()
+    cost, prior = SHARED_CASE["cost"], SHARED_CASE["prior"]
+    found = HET.rollout(result, cost_diff=cost, prior_spread={"diff": prior})
+
+    def gains(spread, k):
+        mean, var, _ = given_spread(y, v, k, spread)
+        share = shared_given_spread(v, shared, k, spread)
+        return stats.norm.sf(cost, mean, math.hypot(math.sqrt(var), share))
+
+    chances = [averaged(y, v, prior, lambda s, k=k: gains(s, k)) for k in range(3)]
+    assert [one.chance for one in found.segments] == SAME(chances, rel=1e-6)
+
+
+def test_a_rollout_selection_bias_holds_each_segments_shared_error():
+    y, v, shared, result = _shared_case()
+    cost, prior = SHARED_CASE["cost"], SHARED_CASE["prior"]
+    found = HET.rollout(result, cost_diff=cost, prior_spread={"diff": prior}).rows[0]
+
+    def luck(spread):
+        total = 0.0
+        for k in range(3):
+            mean, var, _ = given_spread(y, v, k, spread)
+            share = shared_given_spread(v, shared, k, spread)
+            own = v[k] + shared[k] ** 2
+            total += own * stats.norm.pdf(cost, mean, math.sqrt(own + var + share**2))
+        return total
+
+    assert found.reason is None
+    assert found.selection_bias == SAME(averaged(y, v, prior, luck), rel=1e-6)
+
+
+def test_a_rollout_offset_holds_the_shared_error_in_its_spread():
+    y, v, shared, result = _shared_case()
+    cost, prior = SHARED_CASE["cost"], SHARED_CASE["prior"]
+    found = HET.rollout(result, cost_diff=cost, prior_spread={"diff": prior}).rows[0]
+
+    def centre(spread):
+        w = 1.0 / (v + spread**2)
+        return (w @ y) / w.sum()
+
+    expected = (cost - averaged(y, v, prior, centre)) / math.sqrt(np.mean(v + shared**2))
+    assert found.offset == SAME(expected, rel=1e-6)
 
 
 def test_a_rollout_claims_a_gain_only_where_it_is_all_but_certain():

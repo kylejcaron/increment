@@ -448,8 +448,21 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
-def _small(key: tuple, members: Collection[ResultRow], word: str = "segments") -> list[Note]:
-    """The cautions about a group: small segments, and an error that its rows share."""
+def _shared_unknown(row: ResultRow) -> bool:
+    """Whether a long-term row's table lacks its users' error, so its shared error is unknown."""
+    return row.method == "index" and any(
+        ALONE[scale] not in row.extra and getattr(row, ERRORS[scale]) is not None for scale in ALONE
+    )
+
+
+def _small(
+    key: tuple, members: Collection[ResultRow], word: str = "segments", *, compares: bool
+) -> list[Note]:
+    """The cautions about a group: small segments, and the errors that its rows share.
+
+    `compares` is whether the answer contrasts segments by their differences, as `test` and
+    `contrast` do; a rollout takes the segments as they are.
+    """
     units, clusters = {}, {}
     for row in members:
         n = [row.n_control, row.n_treatment]
@@ -476,12 +489,19 @@ def _small(key: tuple, members: Collection[ResultRow], word: str = "segments") -
                 "so differences are found too often"
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
-    if any(ALONE["diff"] in row.extra for row in members):
+    if compares and any(ALONE["diff"] in row.extra for row in members):
         message = (
-            "the intervals that compare segments leave out the error that a long-term metric's "
-            "rows share, which each row's own interval holds; with few past users they are too narrow"
+            "the test for a difference, the spread and `incr.heterogeneity.contrast` leave out the "
+            "error that a long-term metric's rows share; where segments move different inputs "
+            "they find differences too often"
         )
         notes.append(Note("weights_error_left_out", message, key[0]))
+    if any(_shared_unknown(row) for row in members):
+        message = (
+            "the table does not show how much of a long-term row's error its segments share, so a "
+            "pooled effect or a rollout's chances can be too narrow: give the result itself"
+        )
+        notes.append(Note("shared_error_unknown", message, key[0], key[2]))
     return notes
 
 
@@ -517,7 +537,9 @@ def test(
     priors = _checked_priors(prior_spread)
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
-        notes += [note for note in _small(key, members, source.word) if note not in notes]
+        notes += [
+            note for note in _small(key, members, source.word, compares=True) if note not in notes
+        ]
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
             row, equal = _difference(group, scale, alpha)
@@ -793,7 +815,7 @@ def contrast(
         effect_lower=lower,
         effect_upper=upper,
         confidence=1.0 - alpha,
-        notes=tuple(_small(key, (rows[label(segment)], rows[label(against)]))),
+        notes=tuple(_small(key, (rows[label(segment)], rows[label(against)]), compares=True)),
     )
 
 
@@ -846,7 +868,9 @@ def rollout(
     priors = _checked_priors(prior_spread)
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
-        notes += [note for note in _small(key, members, source.word) if note not in notes]
+        notes += [
+            note for note in _small(key, members, source.word, compares=False) if note not in notes
+        ]
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
@@ -923,6 +947,7 @@ def _rollout(
 ) -> tuple[Rollout, list[RolloutSegment], dict[str, float]]:
     """The price of the segments beyond the cost; every segment; and the chances of those beyond."""
     least = math.log1p(cost) if scale == "lift" else cost
+    own = group.v + group.shared * group.shared
     clears = group.y > least
     row = Rollout(
         **group.key,
@@ -942,7 +967,7 @@ def _rollout(
     if found:
         names = [one.segment for one in group.used]
         chances = dict(zip(names, map(float, found.chance), strict=True))
-        offset = (least - found.centre) / math.sqrt(group.v.mean())
+        offset = (least - found.centre) / math.sqrt(own.mean())
         row = replace(row, offset=offset, reason="noise_dominated" if offset >= NOISE else None)
     beyond = {
         one.segment: chances[one.segment]
@@ -952,7 +977,7 @@ def _rollout(
     chosen = set()
     if found and row.reason is None:
         uncorrected = float((group.y - least)[clears].sum())
-        bias = float(group.v @ found.density)
+        bias = float(own @ found.density)
         value = uncorrected - bias
         if value > 0.0:
             chosen = {name for name, p in beyond.items() if p >= SURE}

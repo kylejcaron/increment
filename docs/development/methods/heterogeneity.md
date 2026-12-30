@@ -133,9 +133,9 @@ On the relative scale only (`est`, `rol`). `cost` is the lift below which rollin
 | Number | Formula |
 |---|---|
 | chosen | `y_k > c`: the value of a set of segments is the sum over its members, so this set has the largest |
-| offset | `(c − E μ)/√(mean of v_k)`, `E μ` of §4 |
+| offset | `(c − E μ)/√(mean of v_k + s_k²)`, `E μ` of §4; `v_k` the users' variance and `s_k` the shared error of §3, so `v_k + s_k²` is the variance of the segment's own estimate |
 | raw value | `Σ over chosen (y_k − c)` |
-| selection bias | `Σ over all k of v_k · E[ φ((c − m_k)/√(v_k+V_k)) / √(v_k+V_k) ]`, with `m_k`, `V_k` the mean and variance of §4 given `τ`, `φ` the Normal density, `E` over `p(τ)`. It is the posterior mean of `s_k φ((c−θ_k)/s_k)`, the bias of keeping an estimate only when it exceeds `c` |
+| selection bias | `Σ over all k of (v_k + s_k²) · E[ φ((c − m_k)/√(v_k+s_k²+V_k+h_k²)) / √(v_k+s_k²+V_k+h_k²) ]`, with `m_k`, `V_k` the mean and variance of §4 given `τ`, `h_k` its shared error of §4, `φ` the Normal density, `E` over `p(τ)`. It is the posterior mean of `σ_k φ((c−θ_k)/σ_k)`, with `σ_k² = v_k + s_k²`: the bias of keeping an estimate only when it exceeds `c` |
 | value | raw value − bias |
 | share | bias / raw value; none when nothing is chosen |
 

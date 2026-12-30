@@ -71,9 +71,10 @@ def pooled_mean(
 ) -> tuple[float, float, float, bool]:
     """The mean effect with its interval by Hartung and Knapp, and whether that had an error (§3).
 
-    `shared` is each segment's error that its rows share with the others; the mean holds its
-    weighted sum, which the segments' own errors leave out. That sum is not estimated from the
-    segments, so it has the reference `shared_df` (Normal if None), not the segments' own.
+    `shared` is each segment's part of its error that its rows share with the other segments'
+    rows. The mean carries their average, weighted as the mean is, which the segments' own errors
+    leave out. That average is not estimated from the segments, so it has the reference
+    `shared_df` (Normal if None), not the segments' own.
     """
     w, df = 1.0 / (v + tau2), len(y) - 1
     total = w.sum()
@@ -125,8 +126,7 @@ def shrink(
     log_prior = math.log(prior) - math.log(unit)
     log_scale = min(log_prior, 0.0)
     at = min(max((at - origin) / unit, -1e152), 1e152)
-    with np.errstate(over="ignore"):
-        shared_s = np.zeros(len(y)) if shared is None else shared / unit
+    shared_s = np.zeros(len(y)) if shared is None else shared / unit
 
     def given(t: np.ndarray) -> tuple[np.ndarray, list[np.ndarray]]:
         """The log density at each t, and the posterior's pieces for that spread."""
@@ -147,13 +147,13 @@ def shrink(
         weights = np.exp(log_tau2[:, None] - log_total)
         means = centre + weights * away
         share = weights * shared_s + (1.0 - weights) * (w @ shared_s)[:, None]
+        share_sq = share * share
         variances = np.exp(log_tau2[:, None] - log_total + log_v)
         variances += np.exp(2.0 * (log_v - log_total) + least) / sums
-        apart = np.exp(log_v) + variances
+        # Another estimate carries its own shared error and the part the mean shares with it.
+        apart = np.exp(log_v) + shared_s * shared_s + variances + share_sq
         density = np.exp(-0.5 * (at - means) ** 2 / apart) / np.sqrt(2.0 * math.pi * apart)
         chance = special.ndtr((means - at) / np.hypot(np.sqrt(variances), share))
-        with np.errstate(over="ignore"):
-            share_sq = share * share
         return log_density, [means, variances, weights, centre, density, chance, share_sq]
 
     top = np.logaddexp(log_prior, math.log(span)) if span else log_prior

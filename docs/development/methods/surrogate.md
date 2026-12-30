@@ -125,7 +125,7 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 **Segments.** The weights' error is shared by all rows of one metric and cancels in a difference of segments where they move the same inputs, so `incr.heterogeneity` compares segments by their users' errors alone. Its pooled and shrunken intervals add that shared error back to each segment's effect (`heterogeneity.md` §3 and §4).
 
-**A result's full-detail frame** does not hold the errors of the users alone, so `incr.heterogeneity` on the frame compares segments by the wider errors and has no note: it is conservative where the result is not.
+**A result's full-detail frame** does not hold the errors of the users alone. `incr.heterogeneity` on the frame compares segments by the wider errors, which is conservative for the test and the contrast. It cannot tell how much of a long-term row's error its segments share, so a pooled effect or a rollout's chances from it can be too narrow; for a row whose `method` is `index`, the answer carries the note `shared_error_unknown`. The result itself gives the full interval.
 
 **Summaries.** A summary holds the sums of the columns of the index, not its weights, so it answers any index over the same columns, covariate and `missing=`. `incr.Summary.from_stats` holds one column and cannot.
 
