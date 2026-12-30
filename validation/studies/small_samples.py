@@ -131,7 +131,8 @@ def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "some primary found without an effect, two arms, 25 clusters each",
             "5.2%",
             kind="about",
-            near="25 unequal clusters",
+            near="clusters of unequal size",
+            also=((LIMITS, "25 unequal clusters"), (LATER, "25 unequal clusters")),
         ),
     },
 )
