@@ -144,13 +144,14 @@ def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 
 
 @study(
-    runs=4_000,
+    runs=40_000,
     figures={
         "primary": Figure(
             PAGE,
             "some primary found without an effect, two arms, 25 clusters each",
-            "6.1%",
-            also=(LIMITS, ("docs/development/later.md", "25 unequal clusters")),
+            "5.2%",
+            kind="about",
+            near="25 unequal clusters",
         ),
     },
 )

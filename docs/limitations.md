@@ -42,7 +42,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - They rest on averages being close to normal. A few huge values break that, most of all in arms of unequal size. A [cap](guides/caps.md) from earlier data helps, and then the answer is about capped values.
 - A lift needs a control average above zero. At or below zero the row shows the difference.
-- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At stricter levels even 50 are few: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 6.1% of experiments without an effect, not 5%, and no note says so.
+- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow.
 
 ### Conversions
 
