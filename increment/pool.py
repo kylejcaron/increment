@@ -62,12 +62,18 @@ def _i2_ends(q: float, k: int, z: float) -> tuple[float | None, float | None]:
 
 
 def pooled_mean(
-    y: np.ndarray, v: np.ndarray, tau2: float, alpha: float, shared: np.ndarray | None = None
+    y: np.ndarray,
+    v: np.ndarray,
+    tau2: float,
+    alpha: float,
+    shared: np.ndarray | None = None,
+    shared_df: float | None = None,
 ) -> tuple[float, float, float, bool]:
     """The mean effect with its interval by Hartung and Knapp, and whether that had an error (§3).
 
     `shared` is each segment's error that its rows share with the others; the mean holds its
-    weighted sum, which the segments' own errors leave out.
+    weighted sum, which the segments' own errors leave out. That sum is not estimated from the
+    segments, so it has the reference `shared_df` (Normal if None), not the segments' own.
     """
     w, df = 1.0 / (v + tau2), len(y) - 1
     total = w.sum()
@@ -75,8 +81,10 @@ def pooled_mean(
     variance = float((w * (y - mean) ** 2).sum() / (df * total))
     varies = variance >= ALIKE / total
     share = 0.0 if shared is None else float((w / total) @ shared)
-    se = math.hypot(math.sqrt(variance if varies else 1.0 / total), share)
-    half = critical(alpha / 2.0, df if varies else None) * se
+    spread = critical(alpha / 2.0, df if varies else None) * math.sqrt(
+        variance if varies else 1.0 / total
+    )
+    half = math.hypot(spread, critical(alpha / 2.0, shared_df) * share)
     return mean, mean - half, mean + half, varies
 
 

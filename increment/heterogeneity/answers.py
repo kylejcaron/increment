@@ -398,6 +398,7 @@ class _Siblings:
     y: np.ndarray
     v: np.ndarray
     shared: np.ndarray
+    shared_df: float | None  # the least df of the rows that share an error; None if none has one
     lost: dict[str, int]
 
     @classmethod
@@ -406,10 +407,21 @@ class _Siblings:
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
         shared = np.array([_shared(row, scale) for row, _ in used], dtype=float)
+        dfs = [row.df for (row, _), s in zip(used, shared, strict=True) if s > 0 and row.df]
+        shared_df = min(dfs, default=None)
         few = sum(one is None and row.reason in NEVER_MEMBER for row, one in found)
         lost = {"lost_to_counts": few, "lost_to_outcomes": len(rows) - len(used) - few}
         used_rows = [row for row, _ in used]
-        return cls(dict(zip(KEYS, key, strict=True)), rows, used_rows, y, v, shared, lost)
+        return cls(
+            dict(zip(KEYS, key, strict=True)),
+            rows,
+            used_rows,
+            y,
+            v,
+            shared,
+            shared_df,
+            lost,
+        )
 
     @property
     def name(self) -> str:
@@ -578,7 +590,9 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     if len(group.y) < 2:
         return Difference(**known, reason="too_few_segments"), False
     found = spread_of(group.y, group.v, alpha)
-    *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared)
+    *pooled, varies = pooled_mean(
+        group.y, group.v, found.tau2, alpha, group.shared, group.shared_df
+    )
     if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
         return Difference(**known, reason="not_representable"), False
     (pooled, *ends), reason = _shown(pooled, scale)
