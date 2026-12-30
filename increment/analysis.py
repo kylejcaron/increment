@@ -109,6 +109,7 @@ def analyze(  # noqa: PLR0913
             "created": now(),
             "source": reading.source,
             "plan_saved": spec.saved,
+            **reading.provenance,
         },
         backend=reading.backend,
         unfilled=_units.find(_lead(spec), "unfilled") or (),

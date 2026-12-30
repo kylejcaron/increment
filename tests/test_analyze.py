@@ -41,6 +41,7 @@ FURTHER = ["control_arm", "n_control", "n_treatment"]
 FURTHER += ["lift", "lift_lower", "lift_upper", "log_lift_se", "diff", "diff_lower", "diff_upper"]
 FURTHER += ["diff_se", "se", "df", "role", "alternative", "method", "selected"]
 FURTHER += ["clusters_control", "clusters_treatment", "successes_control", "successes_treatment"]
+ARM_ERRORS = ["control_se", "treatment_se"]
 
 
 def users(n=3000):
@@ -107,7 +108,7 @@ def test_a_result_comes_back_in_the_datas_own_library(library):
     assert result.rows == same.rows
     assert isinstance(result.to_frame(), type(library(USERS)))
     assert list(columns(result.to_frame())) == DEFAULT
-    assert list(columns(result.to_frame(detail="full"))) == DEFAULT + FURTHER
+    assert list(columns(result.to_frame(detail="full"))) == DEFAULT + FURTHER + ARM_ERRORS
     for detail in ("default", "full"):
         for backend in LIBRARIES:
             frame = result.to_frame(detail=detail, backend=backend)
@@ -132,6 +133,40 @@ def test_rows_are_by_metric_then_arm_and_an_empty_cell_has_its_reason():
         assert row["reason"] or None not in {**row, "reason": ""}.values()
     lone = result.row(metric="spend", arm="c")
     assert (lone.finding, lone.reason) == ("unavailable", "too_few_units")
+
+
+def _ratio_error(y, d):
+    """The delta method's standard error of a mean over a mean, from the units of one arm."""
+    return (y - y.sum() / d.sum() * d).std(ddof=1) / (d.mean() * math.sqrt(len(y)))
+
+
+# Each metric's outcome, its denominator and the arm's error by its closed form.
+PLAIN = {
+    "spend": ("spend", None, lambda y, d: y.std(ddof=1) / math.sqrt(len(y))),
+    "bought": ("bought", None, lambda y, d: math.sqrt(y.mean() * (1 - y.mean()) / (len(y) - 1))),
+    "spend/orders": ("spend", "orders", _ratio_error),
+}
+
+
+@pytest.mark.parametrize("metric", PLAIN)
+def test_a_row_keeps_each_arms_plain_error(metric):
+    outcome, over, error = PLAIN[metric]
+    row = usual().row(metric=metric, arm="b")
+    for arm, key in (("a", "control_se"), ("b", "treatment_se")):
+        units = pl.DataFrame(USERS).filter(pl.col("variant") == arm)
+        y = units[outcome].cast(pl.Float64).to_numpy()
+        d = np.ones(len(y)) if over is None else units[over].cast(pl.Float64).to_numpy()
+        assert row.extra[key] == pytest.approx(error(y, d), rel=1e-9)
+
+
+def test_a_conversion_tested_exactly_keeps_each_arms_plain_error():
+    # Few conversions in each arm, so the exact test decides the row.
+    bought = [1] * 3 + [0] * 9 + [1] * 6 + [0] * 6
+    small = pl.DataFrame({"variant": ["a"] * 12 + ["b"] * 12, "bought": bought})
+    row = analyze(small, metrics=[incr.conversion("bought")]).row(metric="bought", arm="b")
+    assert row.method == "exact"
+    assert row.extra["control_se"] == pytest.approx(math.sqrt(3 / 12 * 9 / 12 / 11), rel=1e-9)
+    assert row.extra["treatment_se"] == pytest.approx(math.sqrt(6 / 12 * 6 / 12 / 11), rel=1e-9)
 
 
 def test_the_effect_is_the_trio_its_scale_names():
@@ -375,6 +410,7 @@ def test_a_saved_result_is_the_same_result(library, tmp_path):
     result.save(tmp_path / "saved")
     again = incr.load(tmp_path / "saved")
     assert again == result and again.provenance == result.provenance
+    assert [row.extra for row in again.rows] == [row.extra for row in result.rows]
     said = json.loads((tmp_path / "saved").read_text())["release"]
     assert said == result.provenance["release"] == incr.__version__
     assert (again.spec, again.decision) == (result.spec, result.decision)
@@ -385,6 +421,19 @@ def test_a_saved_result_is_the_same_result(library, tmp_path):
     assert columns(again.to_frame("full")) == columns(result.to_frame("full"))
     for same in (pickle.loads(pickle.dumps(result)), copy.deepcopy(result)):
         assert same == result
+
+
+def test_a_file_saved_before_the_arm_errors_still_loads(tmp_path):
+    result = usual()
+    result.save(tmp_path / "saved")
+    saved = json.loads((tmp_path / "saved").read_text())
+    for row in saved["body"]["rows"]:
+        row["extra"].pop("control_se", None)
+        row["extra"].pop("treatment_se", None)
+    (tmp_path / "older").write_text(json.dumps(saved))
+    older = incr.load(tmp_path / "older")
+    assert [row.control for row in older.rows] == [row.control for row in result.rows]
+    assert all("control_se" not in row.extra for row in older.rows)
 
 
 def test_a_loaded_result_says_when_its_plan_was_saved_by_what_the_files_say(tmp_path):

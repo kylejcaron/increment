@@ -345,6 +345,9 @@ class Reading:
     segment_arms: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     # segment -> units by arm, as `arms` counts them; empty without `by`, or where the source keeps
     # no such counts
+    provenance: Mapping[str, str] = field(default_factory=dict)
+    # what a reader says of where its data came from, saved as text with the result; the core
+    # keeps no key of it
 
     def pairs(self, metric: str | None) -> "Iterator[tuple[Key, Moments | None, Moments | None]]":
         """Each row's key with the moments of control and of its arm: by day, segment, then arm."""

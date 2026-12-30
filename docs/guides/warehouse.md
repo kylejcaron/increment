@@ -118,6 +118,8 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 
 A user whose days are not over is empty in that table, not zero. If there are any, give the metric `missing="skip"`, never `"zero"`; `"skip"` is what the warehouse does by itself. Written into the plan, `arm="arm"` and `missing="skip"` let the one plan read both.
 
+A result read from the exposures also keeps [what each measure counts](store.md), its kind and window.
+
 `incr.warehouse.sql(data, plan)` is the query as text.
 
 **Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place. An experiment's `breakouts:` are checked and named when you print `definitions`, but no call reads them unasked: `incr.analyze(..., by="country")`, one at a time.

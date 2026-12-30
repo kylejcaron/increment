@@ -518,7 +518,8 @@ def test_a_result_reads_as_any_other_and_says_what_it_lacks():
     )
     assert found.decision.verdict == "pass"
     assert found.row(metric="click").finding == "no_worse"
-    assert not {"p_value", "control", "treatment"} & set(found.to_frame().columns)
+    columns = set(found.to_frame().columns)
+    assert "p_value" not in columns and {"control", "treatment"} <= columns
     one_sided = look(alternative="greater").row()
     assert (one_sided.lift_upper, one_sided.reason) == (None, "one_sided")
     other = look(alternative="less", metrics=[incr.conversion("bought")]).row()
@@ -1178,6 +1179,137 @@ def test_a_conversion_may_be_tested_exactly_beside_means():
     assert (row.method, row.log_evidence) == ("exact", alone.log_evidence)
     assert (row.selected, row.lift_lower) == (True, alone.lift_lower)
     assert found.row(metric="spend").method == "asymptotic"
+
+
+def test_a_look_shows_the_arms_averages_and_keeps_their_errors():
+    # The table of test_a_margin_on_the_difference_shows_the_lift_too_and_matches_its_boundary.
+    n = 60
+    data = pl.DataFrame(
+        {
+            "id": np.arange(2 * n),
+            "arm": np.repeat(["a", "b"], n),
+            "day": np.zeros(2 * n, dtype=int),
+            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
+            "bought": np.concatenate([np.arange(n) < 15, np.arange(n) < 21]),
+        }
+    )
+    metrics = [
+        incr.mean("y", role="primary", better="higher"),
+        incr.conversion("bought", role="secondary", better="higher"),
+    ]
+    found = look(data, metrics, ROUGH)
+    mean, rate = found.row(metric="y"), found.row(metric="bought")
+    assert (mean.control, mean.treatment) == pytest.approx((10.0, 10.0), abs=1e-9)
+    assert mean.extra["control_se"] == pytest.approx(math.sqrt(1 / 59), rel=1e-9)
+    assert mean.extra["treatment_se"] == pytest.approx(math.sqrt(4 / 59), rel=1e-9)
+    assert (rate.control, rate.treatment) == pytest.approx((0.25, 0.35), abs=1e-9)
+    assert rate.extra["control_se"] == pytest.approx(math.sqrt(0.25 * 0.75 / 59), rel=1e-9)
+    assert rate.extra["treatment_se"] == pytest.approx(math.sqrt(0.35 * 0.65 / 59), rel=1e-9)
+    assert mean.p_value is None and rate.p_value is None
+    assert (mean.finding, mean.effect_lower, mean.effect_upper) == (
+        "inconclusive",
+        pytest.approx(-0.09485898315645586, rel=1e-9),
+        pytest.approx(0.09860023018623952, rel=1e-9),
+    )
+    assert (rate.finding, rate.effect) == ("inconclusive", pytest.approx(0.4, rel=1e-9))
+    assert (rate.effect_lower, rate.effect_upper) == (
+        pytest.approx(-0.5040942731930754, rel=1e-9),
+        pytest.approx(4.869745145781734, rel=1e-9),
+    )
+
+
+def test_a_long_term_look_averages_the_predicted_outcome_and_keeps_its_errors():
+    # The predicted outcome is 5 + 2 * y, on the table above: each arm averages 25, and each
+    # error is twice that of y.
+    n = 60
+    data = pl.DataFrame(
+        {
+            "id": np.arange(2 * n),
+            "arm": np.repeat(["a", "b"], n),
+            "day": np.zeros(2 * n, dtype=int),
+            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
+        }
+    )
+    index = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
+    row = look(data, [incr.long_term(index)], ROUGH).row()
+    assert (row.control, row.treatment) == pytest.approx((25.0, 25.0), abs=1e-9)
+    assert row.extra["control_se"] == pytest.approx(2 * math.sqrt(1 / 59), rel=1e-9)
+    assert row.extra["treatment_se"] == pytest.approx(2 * math.sqrt(4 / 59), rel=1e-9)
+
+
+def test_a_fitted_long_term_look_shows_the_averages_but_no_arm_errors():
+    # The same table and index, as if the index were fitted on past users: its weights add an
+    # error that the arms' plain errors leave out, so the row keeps none.
+    n = 60
+    data = pl.DataFrame(
+        {
+            "id": np.arange(2 * n),
+            "arm": np.repeat(["a", "b"], n),
+            "day": np.zeros(2 * n, dtype=int),
+            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
+        }
+    )
+    scored = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
+    index = replace(scored, units=5, means=(10.0,), spreads=(1.0,))
+    row = look(data, [incr.long_term(index)], ROUGH).row()
+    assert (row.control, row.treatment) == pytest.approx((25.0, 25.0), abs=1e-9)
+    assert "control_se" not in row.extra and "treatment_se" not in row.extra
+
+
+def test_a_look_of_a_ratio_shows_the_arms_ratios_and_their_errors():
+    # The delta-method error of sum(y) / sum(d) is stdev(y - r d) / (mean(d) sqrt(n)).
+    n = 60
+    rng = np.random.default_rng(7)
+    arm = np.repeat(["a", "b"], n)
+    y, d = rng.gamma(2.0, 3.0, 2 * n), rng.uniform(1.0, 4.0, 2 * n)
+    data = pl.DataFrame(
+        {"id": np.arange(2 * n), "arm": arm, "day": np.zeros(2 * n, dtype=int), "y": y, "d": d}
+    )
+    row = look(data, [incr.ratio("y", "d", role="primary", better="higher")], ROUGH).row()
+    for name, side in (("control", "a"), ("treatment", "b")):
+        yy, dd = y[arm == side], d[arm == side]
+        r = yy.sum() / dd.sum()
+        se = np.std(yy - r * dd, ddof=1) / (dd.mean() * math.sqrt(n))
+        assert getattr(row, name) == pytest.approx(r, rel=1e-9)
+        assert row.extra[f"{name}_se"] == pytest.approx(se, rel=1e-9)
+
+
+def test_a_look_of_a_ratio_with_no_denominator_in_one_arm_still_shows_the_other_arms_ratio():
+    n = 60
+    arm = np.repeat(["a", "b"], n)
+    y = np.arange(2 * n, dtype=float) + 1.0
+    d = np.where(arm == "b", 0.0, 2.0)
+    data = pl.DataFrame(
+        {"id": np.arange(2 * n), "arm": arm, "day": np.zeros(2 * n, dtype=int), "y": y, "d": d}
+    )
+    row = look(data, [incr.ratio("y", "d", role="primary", better="higher")], ROUGH).row()
+    ya = y[:n]
+    ratio = ya.sum() / (2.0 * n)
+    se = np.std(ya - ratio * 2.0, ddof=1) / (2.0 * np.sqrt(n))
+    assert row.control == pytest.approx(ratio, rel=1e-9)
+    assert row.extra["control_se"] == pytest.approx(se, rel=1e-9)
+    assert row.treatment is None
+    assert "treatment_se" not in row.extra
+
+
+@pytest.mark.parametrize("arm", ["a", "b"])
+@pytest.mark.parametrize("fitted", [False, True], ids=["scored", "fitted"])
+def test_a_long_term_look_without_one_arm_shows_no_averages_or_errors(arm, fitted):
+    n = 60
+    data = pl.DataFrame(
+        {
+            "id": np.arange(2 * n),
+            "arm": np.repeat(["a", "b"], n),
+            "day": np.zeros(2 * n, dtype=int),
+            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
+        }
+    )
+    index = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
+    if fitted:
+        index = replace(index, units=5, means=(10.0,), spreads=(1.0,))
+    row = look(data.filter(pl.col("arm") == arm), [incr.long_term(index)], ROUGH).row()
+    assert (row.control, row.treatment) == (None, None)
+    assert "control_se" not in row.extra and "treatment_se" not in row.extra
 
 
 def test_a_covariate_out_of_balance_is_noted():
