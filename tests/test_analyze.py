@@ -291,6 +291,8 @@ def test_the_table_says_which_arm_passes_and_which_margin_was_broken(tmp_path):
     apart = str(Decision("not_evaluated", ("guardrail_unavailable",), {}, arms)).splitlines()
     for code in ("guardrail_unavailable", "guardrail_inconclusive"):  # an arm's own reason too
         assert f"{code}: {DECISION_REASONS[code]}" in apart
+    own = str(Decision("not_evaluated", ("delivered_other_arm",))).splitlines()  # a unit's word
+    assert any(line.startswith("delivered_other_arm: ") for line in own)
     result.save(tmp_path / "three")
     assert incr.load(tmp_path / "three").decision == result.decision
 

@@ -12,6 +12,7 @@ from datetime import datetime
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple
 
+from increment import _units
 from increment.design import label
 from increment.metrics import Metric
 
@@ -502,5 +503,7 @@ class Decision(Verdict):
 
 def _meant(codes: Iterable[str]) -> list[str]:
     """A line for each reason of a decision, once, saying what it means."""
-    known = (code for code in dict.fromkeys(codes) if code in DECISION_REASONS)
-    return [f"{code}: {DECISION_REASONS[code]}" for code in known]
+    found, known = dict.fromkeys(codes), DECISION_REASONS
+    if any(code not in known for code in found):  # a unit's own word; only then, as it loads them
+        known = _units.vocabularies() | known
+    return [f"{code}: {known[code]}" for code in found if code in known]
