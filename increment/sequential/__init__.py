@@ -387,8 +387,7 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     point = None if lift is None else nearest(lift)
     lower, upper = found.pieces[0] if len(found.pieces) == 1 else (None, None)
     reason = found.reason
-    # One side alone is cut on a boundary with two tails, at twice its level (boundary.cut).
-    spent = test.spent() if isinstance(estimate, JointArms) and test.use == "alone" else test.level
+    spent = estimate.spent(test) if estimate else test.level
     difference, shown = None, (lower, upper)
     if isinstance(estimate, JointArms) and (lift is None or test.scale == "diff"):
         shown = found.difference

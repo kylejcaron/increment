@@ -134,13 +134,19 @@ class JointArms:
     def _resolved(self, square: Fraction) -> bool:
         return self.steady is None or self.steady > square
 
+    def spent(self, test: Test) -> float:
+        """The level a test's set is cut at: one minus the confidence its row reads.
+
+        A one-sided test spends one tail of a boundary with two; in a family its set must agree
+        with the evidence it is selected by, which has both.
+        """
+        return test.spent() if test.use == "alone" else test.level
+
     def cut(self, test: Test) -> LiftBounds:
         """The lifts not ruled out at the level of a test, and its verdict (§2.2, §4.1)."""
         if self.reason:
             return LiftBounds(reason=self.reason)
-        # A one-sided test spends one tail of a boundary with two; in a family its set must agree
-        # with the evidence it is selected by, which has both.
-        k = Fraction(self.boundary.square(test.spent() if test.use == "alone" else test.level))
+        k = Fraction(self.boundary.square(self.spent(test)))
         if not self._resolved(k):
             return LiftBounds(reason="weak_denominator")
         gap, variance = self._gap(test) if self.variance else (0, 0)
