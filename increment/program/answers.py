@@ -1,14 +1,17 @@
 """A programme's track record: the experiments of a table, read from a store and averaged."""
 
 import math
+import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
 
+import numpy as np
+
 from increment import cells
 from increment.cells import Note
-from increment.columns import missing, open_table, read_numbers
+from increment.columns import missing, open_table
 from increment.design import label
 from increment.errors import IncrementError, check_text, hidden, refuse
 from increment.numerics import lift_interval
@@ -116,9 +119,9 @@ class Shipped:
     lower: float | None = None
     upper: float | None = None
     measured: float | None = None
-    launched: int = 0
-    counted: int = 0
-    days: int | None = None
+    launched: int = 0  # the experiments that launched
+    counted: int = 0  # those launched with units above zero, included on diff
+    days: int | None = None  # the days the included results say, where they say one
     reason: str | None = None
 
 
@@ -130,7 +133,6 @@ class TrackRecord(Printed):
     lines: tuple[RecordLine, ...]
     experiments: tuple[ExperimentLine, ...]
     shipped: Shipped
-    has_units: bool = False  # whether the table has a column units
     notes: tuple[Note, ...] = field(default=(), hash=False)
 
     def to_frame(self, backend: str | None = None) -> Any:
@@ -161,7 +163,7 @@ class TrackRecord(Printed):
         shipped = self.shipped
         if shipped.reason is None:
             parts.append(_total(shipped))
-        elif self.has_units:
+        elif shipped.launched or any(line.units is not None for line in self.experiments):
             parts.append(f"shipped: {REASONS[shipped.reason]}")
         parts += [
             f"{line.scale}: {REASONS[line.reason]}"
@@ -182,10 +184,10 @@ def record(
     """The track record of the experiments in a table, from the results a store holds.
 
     `store` is an `incr.Store`. `experiments` is a dataframe with a column `experiment`, the names
-    used at `store.save`. It may also hold `units`, what each experiment launched (numbers at least
-    0, or missing), and `launched`, true or false: without it, an experiment launched where its
-    units are above zero. `shipped` is what the launched experiments added up to. `arm` is the
-    treatment arm to read, needed where there are several.
+    used at `store.save`. It may also hold `units`, the units that got the change in the period
+    reported (numbers at least 0, or missing), and `launched`, true or false: without it, an
+    experiment launched where its units are above zero. `shipped` is what the launched
+    experiments added up to. `arm` is the treatment arm to read, needed where there are several.
     `before`, a day or a moment, reads each experiment as last saved before it.
     """
     if not all(callable(getattr(store, name, None)) for name in ("runs", "load")):
@@ -215,7 +217,6 @@ def record(
         lines=tuple(scale.line for scale in scales),
         experiments=found,
         shipped=shipped,
-        has_units=table.has_units,
         notes=_notes(found, reads, [scale.made for scale in scales]),
     )
 
@@ -227,7 +228,6 @@ class _Inputs:
     names: list[str]
     units: list[float | None]  # None where missing, and everywhere where there is no column
     launched: list[bool | None]  # None where the table can say neither
-    has_units: bool
 
 
 def _table(experiments: object) -> _Inputs:
@@ -244,21 +244,28 @@ def _table(experiments: object) -> _Inputs:
         launched = [one is not None and one > 0 for one in units]
     else:
         launched = [None] * len(names)
-    return _Inputs(names=names, units=units, launched=launched, has_units=has_units)
+    return _Inputs(names=names, units=units, launched=launched)
 
 
 def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     """The units each experiment launched, None where missing; refused, all at once, where one is
-    negative or not finite."""
-    try:
-        values = read_numbers(column, "units")
-    except IncrementError as error:
-        if error.code != "not_numeric":
-            raise
-        details = {key: item for key, item in error.details.items() if key != "mend"}
-        route = "experiments=<the table with 'units' as numbers>"
-        refuse("not_numeric", field="units", value=error.value, route=route, details=details)
+    not a number, or is negative or not finite."""
+    values = column.to_list()
     gone = missing(column)
+    text = [
+        row
+        for row, (value, absent) in enumerate(zip(values, gone, strict=True), 1)
+        if not absent and (isinstance(value, bool) or not isinstance(value, numbers.Real))
+    ]
+    if text:
+        refuse(
+            "invalid_option",
+            field="units",
+            value=", ".join(names[row - 1] for row in text),
+            allowed="numbers at least 0, or missing",
+            route="units=<the units each experiment launched: numbers at least 0, or missing>",
+            details={"rows": text},
+        )
     bad = [
         row
         for row, (value, absent) in enumerate(zip(values, gone, strict=True), 1)
@@ -285,7 +292,7 @@ def _launches(column: Any, names: Sequence[str]) -> list[bool | None]:
     bad = [
         row
         for row, (value, absent) in enumerate(zip(values, gone, strict=True), 1)
-        if not absent and not isinstance(value, bool)
+        if not absent and not isinstance(value, (bool, np.bool_))
     ]
     if bad:
         refuse(
@@ -296,7 +303,7 @@ def _launches(column: Any, names: Sequence[str]) -> list[bool | None]:
             route="launched=<true where the experiment launched, false or missing where not>",
             details={"rows": bad},
         )
-    return [not absent and value is True for value, absent in zip(values, gone, strict=True)]
+    return [not absent and bool(value) for value, absent in zip(values, gone, strict=True)]
 
 
 def _names(frame: Any) -> list[str]:
@@ -513,14 +520,15 @@ def _shipped(
     effect of each experiment counted."""
     by_name = {line.experiment: line for line in lines}
     launched = sum(line.launched is True for line in lines)
-    counted = {
-        name: by_name[name].units or 0.0
-        for name in scale.names
-        if by_name[name].launched and (by_name[name].units or 0.0) > 0
-    }
+    counted: dict[str, float] = {}
+    measured = 0.0
+    for name in scale.names:
+        line = by_name[name]
+        if line.launched and line.units and line.diff is not None:
+            counted[name] = line.units
+            measured += line.units * line.diff
     if not counted:
         return Shipped(reason="no_launches", launched=launched), {}
-    measured = sum(units * (by_name[name].diff or 0.0) for name, units in counted.items())
     base: dict[str, Any] = {
         "launched": launched,
         "counted": len(counted),
@@ -545,12 +553,12 @@ def _shipped(
 
 
 def _days(names: Sequence[str], reads: Mapping[str, reading.Read]) -> int | None:
-    """The days the included results were read over, where they all say the same whole number."""
-    days = [reads[name].definition.get("days") for name in names]
-    first = days[0] if days else None
-    if type(first) is int and all(one == first for one in days):
-        return first
-    return None
+    """The one whole number of days the included results say they were read over, or None where
+    they say none, or disagree."""
+    whole = {
+        days for days in (reads[name].definition.get("days") for name in names) if type(days) is int
+    }
+    return next(iter(whole)) if len(whole) == 1 else None
 
 
 def _total(shipped: Shipped) -> str:
