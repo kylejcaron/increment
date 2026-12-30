@@ -24,11 +24,12 @@ MARGINS = (  # control units, treatment units, the margin's kind, and its size
     (25, 50, "margin_diff", 0.1),
     (30, 30, "margin_lift", 0.5),
 )
+ONE_WAY = ((20, 20), (30, 30), (12, 30))  # control and treatment units of a test one way
 MARGIN_RATES = np.arange(1, 1000) / 1000  # 999 control rates
 METRIC = incr.conversion("converted")
 
 
-def _row(n: int, x: int, m: int, y: int, metric: incr.Metric):
+def _row(n: int, x: int, m: int, y: int, metric: incr.Metric, alternative: str = "two-sided"):
     """The row of the table where control converts x of n units and treatment y of m."""
     stats = pl.DataFrame(
         {
@@ -39,12 +40,12 @@ def _row(n: int, x: int, m: int, y: int, metric: incr.Metric):
         }
     )
     summary = incr.Summary.from_stats(stats, metrics=[metric])
-    return incr.analyze(summary, control="control", alpha=0.05).rows[0]
+    return incr.analyze(summary, control="control", alpha=0.05, alternative=alternative).rows[0]
 
 
-def _rows(n: int, m: int, metric: incr.Metric) -> list[list[Any]]:
+def _rows(n: int, m: int, metric: incr.Metric, alternative: str = "two-sided") -> list[list[Any]]:
     """The row of every table, by control count and then treatment count."""
-    return [[_row(n, x, m, y, metric) for y in range(m + 1)] for x in range(n + 1)]
+    return [[_row(n, x, m, y, metric, alternative) for y in range(m + 1)] for x in range(n + 1)]
 
 
 def _grid(rows: list[list[Any]], value: Callable[[Any], Any]) -> np.ndarray:
@@ -182,6 +183,23 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             "smallest chance that the interval a guardrail's row shows holds the truth",
             "90.1%",
             kind="at least",
+            near="a guardrail's row shows",
+        ),
+        "coverage one way": Figure(
+            PAGE,
+            "smallest chance that the interval of a primary tested one way holds the truth, "
+            "over 202 rates from 0.0002 to 0.995, three pairs of sizes, both sides",
+            "at least 90%",
+            value=0.90,
+            kind="at least",
+            near="Few conversions, a guardrail",
+        ),
+        "coverage one way checked": Figure(
+            CHECKED,
+            "smallest chance that the interval of a primary tested one way holds the truth",
+            "90.1%",
+            kind="at least",
+            near="tested one way",
         ),
         "coverage less confidence": Figure(
             PAGE,
@@ -199,7 +217,7 @@ def margins(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
 
     The coverage runs over every pair of rates, so there the true effect is anywhere: the least
     chance that a guardrail's interval holds the truth, and that chance less the smallest
-    confidence its rows show.
+    confidence its rows show. The interval of a primary tested one way is summed too.
     """
     chances, covered, gaps = [], [], []
     for n, m, kind, margin in MARGINS:
@@ -209,6 +227,11 @@ def margins(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
         chances.append(_margin_chance(n, m, kind, margin, rows))
         covered.append(held)
         gaps.append(held - shown)
+    one_way = min(
+        float(_sums(n, m, _rows(n, m, METRIC, side)).held.min())
+        for n, m in ONE_WAY
+        for side in ("greater", "less")
+    )
     chance = Measured(max(chances))
     return {
         "margin": chance,
@@ -216,6 +239,8 @@ def margins(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
         "margin checked": chance,
         "coverage guardrail": Measured(min(covered)),
         "coverage guardrail checked": Measured(min(covered)),
+        "coverage one way": Measured(one_way),
+        "coverage one way checked": Measured(one_way),
         "coverage less confidence": Measured(min(gaps)),
     }
 

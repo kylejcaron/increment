@@ -45,8 +45,9 @@ Below about 2,100 conversions in an arm Increment uses an exact test of its own.
 - Over six pairs of arm sizes, none above 120 users, and 202 rates from 0.02% to 99.5%, a true null is called a finding in at most 4.98%. A guardrail with a margin, tried on four cases and up to 999 rates, lets a change right at its margin pass in at most 4.93%.
 - Over those six pairs of sizes and 202 rates, the 95% interval that a row without a margin shows held the truth in at least 95.0% of experiments.
 - Over the four guardrails with a margin and 202 rates, the 90% interval that a guardrail's row shows held the truth in at least 90.1% of experiments.
+- Over three pairs of sizes of 12 to 30 users an arm and both sides, the 90% interval that a primary tested one way shows held the truth in at least 90.1% of experiments.
 
-`uv run python -m validation conversions` computes the last three points again.
+`uv run python -m validation conversions` computes the last four points again.
 
 ## Arm sizes: a fault whose dates are known
 
