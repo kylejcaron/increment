@@ -103,7 +103,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
     }
     q_control, q_treatment = _quotients(row)
     estimates["lift"] = _limited(
-        replace(estimates["lift"], q_control=q_control, q_treatment=q_treatment)
+        replace(estimates["lift"], q_control=q_control, q_treatment=q_treatment), row
     )
     return Read(row=row, estimates=estimates, definition=definition, directed=directed, made=made)
 
@@ -248,16 +248,30 @@ def _arm_df(row: ResultRow, scale: str) -> float | None:
     return welch_df(se_c, counts[0] - 1, se_t, counts[1] - 1)
 
 
-def _limited(lift: ExperimentEstimate) -> ExperimentEstimate:
-    """A lift is left out where its logarithm, or its arms' lean, is too noisy for the core's rule."""
+def _limited(lift: ExperimentEstimate, row: ResultRow) -> ExperimentEstimate:
+    """A lift is left out where its logarithm, or its arms' lean, is too noisy for the core's rule.
+
+    An arm average at or below zero leaves no lean to correct, so the lift is not kept either.
+    """
     if lift.y is None:
         return lift
     lean = lift.q_control is not None and lift.q_treatment is not None
-    if math.sqrt(lift.v) >= UNRELIABLE or (
-        lean and math.sqrt(lift.q_control + lift.q_treatment) >= UNRELIABLE
+    if (
+        _nonpositive_arm(row)
+        or math.sqrt(lift.v) >= UNRELIABLE
+        or (lean and math.sqrt(lift.q_control + lift.q_treatment) >= UNRELIABLE)
     ):
         return replace(lift, y=None, v=None, df=None, reason="unreliable_lift")
     return lift
+
+
+def _nonpositive_arm(row: ResultRow) -> bool:
+    """Both arms' averages and errors are known and one average is at or below zero."""
+    control, treatment = row.control, row.treatment
+    se_c, se_t = _arm_errors(row)
+    if None in (control, treatment, se_c, se_t):
+        return False
+    return min(control, treatment) <= 0
 
 
 def _quotients(row: ResultRow) -> tuple[float | None, float | None]:

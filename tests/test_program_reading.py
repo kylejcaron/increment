@@ -198,6 +198,23 @@ CASES = [
         id="6e-covariate-even-arms-small-plain-errors",
     ),
     pytest.param(
+        result(
+            [
+                arms_row(
+                    control=-0.01, extra={"control_se": 0.2, "treatment_se": 0.4}, log_lift_se=0.3
+                )
+            ],
+            [incr.mean("y", covariate="x")],
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="unreliable_lift", y=None),
+            "diff": want(reason=None, y=1.0),
+        },
+        id="6f-covariate-even-arms-nonpositive-plain-control",
+    ),
+    pytest.param(
         result([arms_row()], sample_ratio=MISMATCH),
         "y",
         None,
