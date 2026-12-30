@@ -238,12 +238,8 @@ def pilots(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             kind="at least",
             near="77 simulated plans",
         ),
-        "lowest": Figure(
-            SIZING, "77 plans, lowest power", "0.790 to 0.992", near="Simulated power"
-        ),
-        "highest": Figure(
-            SIZING, "77 plans, highest power", "0.790 to 0.992", near="Simulated power"
-        ),
+        "lowest": Figure(SIZING, "77 plans, lowest power", "0.790", near="Simulated power"),
+        "highest": Figure(SIZING, "77 plans, highest power", "0.992", near="Simulated power"),
     },
 )
 def seventy_seven_plans(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
