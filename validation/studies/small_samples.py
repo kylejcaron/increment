@@ -126,14 +126,14 @@ def noisy_ratio(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     figures={
         "half zeros": Figure(
             PAGE,
-            "coverage of a ratio, half zeros, 60 per arm, where there is an interval",
+            "coverage of a ratio, half zeros, sigma 2, 60 per arm, where there is an interval",
             "76%",
             near="half zeros",
             also=((LIMITS, "half zeros"),),
         ),
         "half zeros, later": Figure(
             LATER,
-            "coverage of a ratio, half zeros, 60 per arm, where there is an interval",
+            "coverage of a ratio, half zeros, sigma 2, 60 per arm, where there is an interval",
             "0.76",
         ),
     },
