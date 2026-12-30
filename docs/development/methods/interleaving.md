@@ -12,11 +12,11 @@ One row per metric, of the other ranker against control.
 |---|---|
 | difference | `D`, interval `D ± q √V_D`: the paired t test |
 | lift | `D / c̄`, with the set of lifts `ℓ` not ruled out: `(D - ℓ c̄)² ≤ q² (V_D - 2ℓC + ℓ² V_c)` (Fieller) |
-| p-value of no effect | from `D / √V_D` against Student's t on `n - 1`, see below |
+| p-value of no effect | that of `D / √V_D` against Student's t on `n - 1`: the paired t's |
 
 The lift needs `c̄ > 0`; otherwise the row shows the difference (`nonpositive_mean`). When `c̄² ≤ q² V_c`, the set is not one interval with two ends. The lift stays, its ends are empty (`disconnected_interval`), and the row is tested on the difference, with the paired t's interval, p-value and finding. So the finding does not hang on which ranker is control. A set of lifts alone would read `inconclusive` there however small the p-value.
 
-Two-sided, the p-value is the paired t's, and so it is where the row is tested on the difference. With one side asked (`alternative=`), a lift that has ends and the estimate on that side, it is the larger of the paired t's one-sided p-value and `P(T > c̄/√V_c)`, which is then below the level.
+The p-value is the paired t's on every row, for two sides and for one (`alternative=`). Fieller's own one-sided p-value is the larger of that and `P(T > c̄/√V_c)`. Where the lift has two ends the second is below the level, so the row's finding is the same; but a selection reads p-values at stricter levels, where it would depend on which ranker is control.
 
 **One exception.** When all users differ by the same amount, `V_D = 0`, there is no error to test against. With `c̄ > 0` the row has the lift and the difference and no interval, p-value or finding, with the reason `zero_relative_variance`. With `c̄ = 0` it has the difference only and reads `nonpositive_mean`. A paired t would give `p = 0` for a nonzero difference. `V_c` and `C` are set to 0 too, so that the lift does not carry an error from control alone.
 

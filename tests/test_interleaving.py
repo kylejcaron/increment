@@ -137,6 +137,19 @@ def test_a_difference_is_tested_where_the_lift_cannot_decide(current, new, findi
     assert result.decision.verdict == ("pass" if finding == "better" else "block")
 
 
+@pytest.mark.parametrize(
+    ("current", "new", "side", "finding"),
+    [(3, 15, "greater", "better"), (15, 3, "less", "worse")],
+)
+def test_a_selection_does_not_hang_on_which_ranker_is_control(current, new, side, finding):
+    current, new = sparse(0, current), sparse(current, new)
+    four = [incr.mean("clicks", name=f"m{i}", role="secondary", better="higher") for i in range(4)]
+    result = analyze(table(current, new), metrics=four, alternative=side, fdr=0.05)
+    p = stats.ttest_rel(new, current, alternative=side).pvalue
+    assert [row.p_value for row in result.rows] == [close(p)] * 4
+    assert {row.finding for row in result.rows} == {finding}
+
+
 ABSENT = [f"u{i}" for i in range(0, N, 4)]  # users with no row for "new"
 
 

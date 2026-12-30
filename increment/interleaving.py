@@ -331,11 +331,14 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
 
 
 def _tested(cut: Callable[[Test], Row], test: Test, *, spread_in_change: bool) -> Row:
-    """The row of `cut`, tested on the difference where that has an error and the lift cannot
-    decide: it has none (one ranker's values are a multiple of the other's) or no two ends.
+    """The row of `cut` with the p-value of the difference, so that no answer hangs on which ranker
+    is control. The difference is shown too where the lift cannot decide: it has no error (one
+    ranker's values are a multiple of the other's) or no two ends.
     """
     row = cut(test)
-    decided = row.p_value is not None and row.reason != "disconnected_interval"
-    if decided or not spread_in_change:
+    if not spread_in_change:
         return row
-    return replace(cut(replace(test, scale="diff")), reason=row.reason)
+    on_diff = cut(replace(test, scale="diff"))
+    if row.p_value is None or row.reason == "disconnected_interval":
+        return replace(on_diff, reason=row.reason)
+    return replace(row, p_value=on_diff.p_value)

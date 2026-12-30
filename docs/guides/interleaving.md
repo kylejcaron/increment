@@ -59,7 +59,7 @@ per_user = (
     .agg(pl.col("clicks").sum())
     .sort("user", "ranker")
 )
-first_picks = dict(
+first_picks = {"current": 0, "new": 0} | dict(
     shown.filter(pl.col("pair").is_not_null())
     .sort("position")
     .group_by("user", "list", "pair")

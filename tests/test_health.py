@@ -843,13 +843,10 @@ def test_looking_every_day_does_not_raise_the_chance_of_a_false_alarm():
 
 @pytest.mark.parametrize(
     ("picks", "said"),
-    [({"old": 2500, "new": 3500}, "new 3,500, old 2,500 competing pairs"), (None, "first_picks=")],
+    [({"old": 2500, "new": 3500}, "old 2,500, new 3,500 competing pairs"), (None, "first_picks=")],
 )
 def test_a_merged_list_is_checked_in_pairs_and_not_users(picks, said):
     table = pl.DataFrame({"user": [1, 1, 2, 2], "ranker": ["old", "new"] * 2, "y": [1, 0, 0, 1]})
     design = incr.Interleaved(first_picks=picks)
     found = health.check(table, unit="user", arm="ranker", control="old", design=design)
-    printed = repr(found)
-    assert said.split()[-1] in printed and "units" not in repr(found.rows[0])
-    if picks:
-        assert "2,500" in printed and "competing pairs" in printed
+    assert said in repr(found) and "units" not in repr(found.rows[0])
