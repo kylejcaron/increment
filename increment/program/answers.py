@@ -182,7 +182,10 @@ def record(
     """The track record of the experiments in a table, from the results a store holds.
 
     `store` is an `incr.Store`. `experiments` is a dataframe with a column `experiment`, the names
-    used at `store.save`. `arm` is the treatment arm to read, needed where there are several.
+    used at `store.save`. It may also hold `units`, what each experiment launched (numbers at least
+    0, or missing), and `launched`, true or false: without it, an experiment launched where its
+    units are above zero. `shipped` is what the launched experiments added up to. `arm` is the
+    treatment arm to read, needed where there are several.
     `before`, a day or a moment, reads each experiment as last saved before it.
     """
     if not all(callable(getattr(store, name, None)) for name in ("runs", "load")):
@@ -236,7 +239,7 @@ def _table(experiments: object) -> _Inputs:
     units: list[float | None] = _units(frame["units"], names) if has_units else [None] * len(names)
     launched: list[bool | None]
     if "launched" in frame.columns:
-        launched = _launches(frame["launched"])
+        launched = _launches(frame["launched"], names)
     elif has_units:
         launched = [one is not None and one > 0 for one in units]
     else:
@@ -247,7 +250,14 @@ def _table(experiments: object) -> _Inputs:
 def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     """The units each experiment launched, None where missing; refused, all at once, where one is
     negative or not finite."""
-    values = read_numbers(column, "units")
+    try:
+        values = read_numbers(column, "units")
+    except IncrementError as error:
+        if error.code != "not_numeric":
+            raise
+        details = {key: item for key, item in error.details.items() if key != "mend"}
+        route = "experiments=<the table with 'units' as numbers>"
+        refuse("not_numeric", field="units", value=error.value, route=route, details=details)
     gone = missing(column)
     bad = [
         row
@@ -267,24 +277,24 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     return [None if absent else float(value) for value, absent in zip(values, gone, strict=True)]
 
 
-def _launches(column: Any) -> list[bool | None]:
-    """Whether each experiment launched: a missing value is not launched, and any other value
-    that is not true or false is refused."""
+def _launches(column: Any, names: Sequence[str]) -> list[bool | None]:
+    """Whether each experiment launched: a missing value is not launched; any other value
+    that is not true or false is refused, with every such experiment named."""
     values = column.to_list()
     gone = missing(column)
     bad = [
-        value
-        for value, absent in zip(values, gone, strict=True)
+        row
+        for row, (value, absent) in enumerate(zip(values, gone, strict=True), 1)
         if not absent and not isinstance(value, bool)
     ]
     if bad:
-        value = bad[0]
         refuse(
             "invalid_option",
             field="launched",
-            value=value if isinstance(value, str) else hidden(value),
+            value=", ".join(names[row - 1] for row in bad),
             allowed="true, false or missing",
             route="launched=<true where the experiment launched, false or missing where not>",
+            details={"rows": bad},
         )
     return [not absent and value is True for value, absent in zip(values, gone, strict=True)]
 

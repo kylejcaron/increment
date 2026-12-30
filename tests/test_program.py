@@ -641,6 +641,7 @@ def test_a_launch_that_is_not_true_or_false_is_refused(tmp_path):
     with pytest.raises(IncrementError) as refused:
         tracked(tmp_path, results, columns)
     assert refused.value.code == "invalid_option"
+    assert refused.value.details["rows"] == (1, 2, 3)
 
 
 def test_a_model_that_cannot_integrate_costs_only_the_total(tmp_path, monkeypatch):
