@@ -148,15 +148,20 @@ PLAIN = {
 }
 
 
+def _assert_plain_errors(row, data, outcome, over, error):
+    """Each arm's kept error is the closed form over that arm's units."""
+    for arm, key in (("a", "control_se"), ("b", "treatment_se")):
+        units = data.filter(pl.col("variant") == arm)
+        y = units[outcome].cast(pl.Float64).to_numpy()
+        d = np.ones(len(y)) if over is None else units[over].cast(pl.Float64).to_numpy()
+        assert row.extra[key] == pytest.approx(error(y, d), rel=1e-9)
+
+
 @pytest.mark.parametrize("metric", PLAIN)
 def test_a_row_keeps_each_arms_plain_error(metric):
     outcome, over, error = PLAIN[metric]
     row = usual().row(metric=metric, arm="b")
-    for arm, key in (("a", "control_se"), ("b", "treatment_se")):
-        units = pl.DataFrame(USERS).filter(pl.col("variant") == arm)
-        y = units[outcome].cast(pl.Float64).to_numpy()
-        d = np.ones(len(y)) if over is None else units[over].cast(pl.Float64).to_numpy()
-        assert row.extra[key] == pytest.approx(error(y, d), rel=1e-9)
+    _assert_plain_errors(row, pl.DataFrame(USERS), outcome, over, error)
 
 
 def test_a_conversion_tested_exactly_keeps_each_arms_plain_error():
@@ -180,11 +185,6 @@ def with_extras():
         land=pl.Series(land),
         enrolled=pl.Series(enrolled),
     )
-
-
-def _sd_error(y, d):
-    """The standard deviation of an arm's units over the square root of their number."""
-    return y.std(ddof=1) / math.sqrt(len(y))
 
 
 @pytest.mark.parametrize(
@@ -212,7 +212,7 @@ def _sd_error(y, d):
             },
             "spend",
             None,
-            _sd_error,
+            PLAIN["spend"][2],
         ),
     ],
     ids=["clustered", "ratio_with_covariate", "look_with_covariate"],
@@ -225,11 +225,7 @@ def test_a_clustered_ratio_or_look_row_has_the_arm_errors_its_kind_gives(
     if error is None:
         assert "control_se" not in row.extra and "treatment_se" not in row.extra
         return
-    for arm, key in (("a", "control_se"), ("b", "treatment_se")):
-        units = data.filter(pl.col("variant") == arm)
-        y = units["spend"].cast(pl.Float64).to_numpy()
-        d = np.ones(len(y)) if over is None else units[over].cast(pl.Float64).to_numpy()
-        assert row.extra[key] == pytest.approx(error(y, d), rel=1e-9)
+    _assert_plain_errors(row, data, "spend", over, error)
 
 
 def test_the_effect_is_the_trio_its_scale_names():
