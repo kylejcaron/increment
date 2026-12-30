@@ -25,7 +25,7 @@ _TABLE = {
     "one-sided test show 0.9 at alpha=0.05 with both ends, each of which fails in 5%, and 0.95 with "
     "one end. At a look with the exact method both ends share the level, so such a row reads 0.95 "
     "with both. A row judged with others that was not selected also reads 1 minus its level with "
-    "both: a secondary, or with `by=` the corrected segments of any metric. A two-sided row with "
+    "both: a secondary, or with by= the corrected segments of any metric. A two-sided row with "
     "one end, as a conversion that nobody in control has, shows 0.975 at alpha=0.05, and 0.95 at "
     "a look",
     ("p_value",): "how often chance alone would give a result at least this far from no effect, or "
