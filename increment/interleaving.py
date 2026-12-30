@@ -10,7 +10,7 @@ import narwhals as nw
 import numpy as np
 
 from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row
-from increment.columns import missing, open_table, read_labels
+from increment.columns import absent, missing, open_table, read_labels
 from increment.compare import Estimate, as_float, joint_row, unavailable
 from increment.design import label
 from increment.errors import refuse
@@ -82,7 +82,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
         reason = "a merged list places the items of two rankers"
         refuse("unsupported", field="arm", value=len(labels), route=route, reason=reason)
     (other,) = (text for text in labels if text != control)
-    keyed = frame.drop_nulls(subset=[unit])  # a null id is refused where the rows are checked
+    keyed = frame.filter(~absent(frame[unit]))  # a missing id is refused where the rows are checked
     if repeated := len(keyed) - len(keyed.unique(subset=[unit, arm])):
         route = "data=<one row per user and ranker: add a user's rows up for each ranker first>"
         reason = "a user has two rows for one ranker"
@@ -96,13 +96,18 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
         )
     given = spec.design.first_picks
     picks = None if given is None else {as_spelled(t, labels): n for t, n in given.items()}
-    if picks is not None and (gone := [text for text in picks if text not in labels]):
+    if picks is not None and set(picks) != set(labels):  # a spelling two labels share drops one
+        mismatched = sorted(set(picks) ^ set(labels))
         route = f"first_picks={{{control!r}: <pairs>, {other!r}: <pairs>}}"
-        reason = "the table has no rows of that ranker"
-        refuse("undeclared_arm", field="first_picks", value=gone[0], route=route, reason=reason)
+        reason = "first_picks names each ranker of the table once, and no other"
+        refuse(
+            "undeclared_arm", field="first_picks", value=mismatched[0], route=route, reason=reason
+        )
 
     tables = {
-        text: check_table(frame.filter(nw.col(arm) == value), spec, {}, (), control=None)
+        text: check_table(
+            frame.filter(nw.col(arm) == value), spec, {}, (), control=None, words=("zero",)
+        )
         for text, value in labels.items()
     }
     control_table, other_table = _completed(tables[control], tables[other])
@@ -168,7 +173,7 @@ def _completed(control: UnitTable, other: UnitTable) -> tuple[UnitTable, UnitTab
 def _metrics(
     metrics: Sequence[Metric], tables: tuple[UnitTable, UnitTable]
 ) -> tuple[dict[str, Any], list[Note]]:
-    """Each metric's centred columns, successes and cell notes, and the notes on its caps."""
+    """Each metric's centred columns, successes and users who differ, and the notes on its caps."""
     control_table, other_table = tables
     both: dict[str, Any] = {}
     notes: list[Note] = []
@@ -178,16 +183,10 @@ def _metrics(
             "control": control_table.values(None, metric)[metric.outcome],
         }
         new, current = columns["treatment"], columns["control"]
-        successes, cell_notes = None, ()
+        successes, differ = None, None
         if metric.kind == "conversion":
             successes = int(current.sum()), int(new.sum())
             differ = int(np.count_nonzero(new != current))
-            if 0 < differ < FEW_USERS:
-                message = (
-                    f"the test of {metric.name} rests on the {differ} users whose two values "
-                    f"differ: {FEW_WORDS}"
-                )
-                cell_notes = (Note("approximate_t", message, metric.name),)
         sums = [pair for table in tables for pair in table.moments([metric], None).items()]
         if metric.cap is not None or metric.floor is not None:
             notes += limited(metric, sums, clustered=False)
@@ -196,7 +195,7 @@ def _metrics(
         ):
             both[metric.name] = None
         else:
-            both[metric.name] = centred(columns), successes, cell_notes
+            both[metric.name] = centred(columns), successes, differ
     return both, notes
 
 
@@ -243,8 +242,8 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
     found = reading.payload[metric.name]
     if found is None:
         return [unavailable(Key(metric.name, other), "not_a_count")]
-    both, successes, notes = found
-    return [_within(Key(metric.name, other), both, successes=successes, notes=notes)]
+    both, successes, differ = found
+    return [_within(Key(metric.name, other), both, successes=successes, differ=differ)]
 
 
 def _within(
@@ -252,7 +251,7 @@ def _within(
     both: Moments,
     *,
     successes: tuple[int, int] | None = None,
-    notes: tuple[Note, ...] = (),
+    differ: int | None = None,
 ) -> Cell:
     """The cell of two columns of the same units: the first is treatment's, the second control's."""
     n = both.n
@@ -276,6 +275,13 @@ def _within(
         treatment=float(t),
         successes=successes,
     )
+    notes: tuple[Note, ...] = ()
+    if var_change and differ is not None and differ < FEW_USERS:  # no spread: nothing to test
+        message = (
+            f"the test of {key.metric} rests on the {differ} users whose two values "
+            f"differ: {FEW_WORDS}"
+        )
+        notes = (Note("approximate_t", message, key.metric),)
     return Cell(
         key,
         partial(joint_row, known, joint, float(n - 1), diff, on_diff="paired_t"),

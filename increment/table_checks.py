@@ -41,6 +41,7 @@ def check_table(
     by: Sequence[str],
     *,
     control: str | None,
+    words: tuple[str, ...] = ("zero", "skip"),  # what a missing value may be given, in order
 ) -> UnitTable:
     """The table, refused at its first fault; without `control` a part of an experiment will do."""
     frame = open_table(data)
@@ -81,7 +82,7 @@ def check_table(
     if control is not None:
         known_control(control, known_arms(labels, spec), names["arm"])
     for metric in metrics:
-        _check_missing(metric, numbers, frame.columns, spec)
+        _check_missing(metric, numbers, frame.columns, words)
     for metric in metrics:
         if metric.kind == "conversion" and metric.band is None:
             _check_binary(metric, numbers[metric.outcome])
@@ -262,25 +263,28 @@ def as_spelled(name: str, arms: Iterable[str]) -> str:
     return name.lower() if boolean and name in ("True", "False") else name
 
 
-def value_routes(metric: Metric, columns: Collection[str], spec: Spec) -> tuple[str, str | None]:
+def value_routes(
+    metric: Metric, columns: Collection[str], words: tuple[str, ...] = ("zero", "skip")
+) -> tuple[str, str | None]:
     """The ways to say what a missing outcome means, and what it is in a table of units."""
-    words, reason = ("zero", "skip"), None
+    reason = None
     if EXPOSED_DAY in columns:  # `Exposures.units` made it
         words = ("skip", "zero")
         reason = "an empty value there is a unit whose window is not over, or that has no value"
-    if spec.design.kind == "interleaved":  # a user with no row for a ranker has 0 there
-        words = ("zero",)
     return " or ".join(written(metric, f"missing={word!r}") for word in words), reason
 
 
 def _check_missing(
-    metric: Metric, numbers: Mapping[str, np.ndarray], columns: Collection[str], spec: Spec
+    metric: Metric,
+    numbers: Mapping[str, np.ndarray],
+    columns: Collection[str],
+    words: tuple[str, ...],
 ) -> None:
     """Refuse a missing outcome that the metric has no rule for."""
     for name in metric.measured if metric.missing == "refuse" else ():
         gone = np.isnan(numbers[name])
         if gone.any():
-            _refuse_missing("metrics", name, gone, *value_routes(metric, columns, spec))
+            _refuse_missing("metrics", name, gone, *value_routes(metric, columns, words))
 
 
 def _check_gaps(table: UnitTable, metric: Metric, spec: Spec, *, summed: bool) -> None:

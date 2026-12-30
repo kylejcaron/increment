@@ -153,8 +153,9 @@ def test_an_absent_row_is_a_written_nought_under_a_limit(limit, clip):
     metric = incr.mean("clicks", **limit)
     left_out = without_new_rows(table())
     written = analyze(written_nought(left_out), metrics=[metric])
-    assert written.rows == analyze(left_out, metrics=[metric]).rows
-    (note,) = [note for note in written.notes if note.code == "values_limited"]
+    kept = analyze(left_out, metrics=[metric])
+    assert (written.rows, written.notes) == (kept.rows, kept.notes)
+    (note,) = [note for note in kept.notes if note.code == "values_limited"]
     assert note.details["units"]["new"] == N  # the users without a row count too
     new = np.where(np.arange(N) % 4 == 0, 0, NEW)
     row = written.row(metric="clicks")
@@ -196,6 +197,12 @@ def test_refusals_count_the_rows_they_find():
     assert few.value.details["rows"] == N
 
 
+def nan_ids(data):
+    ids = pl.col("user").str.slice(1).cast(pl.Float64)
+    gone = pl.col("user").is_in(["u3", "u4"]) & (pl.col("ranker") == "current")
+    return data.with_columns(user=pl.when(gone).then(float("nan")).otherwise(ids))
+
+
 def gap(data):
     return data.with_columns(clicks=pl.when(pl.col("user") == "u2").then(None).otherwise("clicks"))
 
@@ -207,6 +214,7 @@ def gap(data):
         (lambda t: t.filter(pl.col("ranker") == "current"), "too_few_arms"),
         (lambda t: pl.concat([t, t.head(1).with_columns(ranker=pl.lit("third"))]), "unsupported"),
         (gap, "missing_values"),
+        (nan_ids, "missing_values"),
         (
             lambda t: t.with_columns(
                 user=pl.when((pl.col("ranker") == "current") & pl.col("user").is_in(["u3", "u4"]))
@@ -306,6 +314,25 @@ def test_first_picks_of_other_rankers_are_refused():
     with pytest.raises(incr.IncrementError) as raised:
         analyze(design=incr.Interleaved(first_picks={"current": 5, "other": 5}))
     assert raised.value.code == "undeclared_arm"
+
+
+def test_first_picks_that_spell_one_boolean_ranker_twice_are_refused():
+    flags = table().with_columns(ranker=pl.col("ranker") == "new")
+    picks = {"True": 5, "true": 5}
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(flags, design=incr.Interleaved(first_picks=picks), control="False")
+    assert raised.value.code == "undeclared_arm" and raised.value.route
+
+
+def test_users_who_all_differ_alike_are_not_noted_as_few_to_test():
+    alike = table(current=np.zeros(12, dtype=int), new=np.ones(12, dtype=int))
+    result = analyze(alike, metrics=[incr.conversion("any")])
+    assert "any" not in [note.metric for note in result.notes if note.code == "approximate_t"]
+
+
+def test_one_user_gets_no_approximate_t_note():
+    result = analyze(table(CURRENT[:1], NEW[:1]), metrics=[incr.conversion("any")])
+    assert "approximate_t" not in codes(result)
 
 
 def test_rankers_named_by_numbers_are_read_as_any_label():
