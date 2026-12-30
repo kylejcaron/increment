@@ -18,7 +18,7 @@ Seven public data sets, analyzed on 27 December 2026 with the code that became 0
 | [Upworthy](https://osf.io/jd64p), headlines | 32,487 tests | few conversions, many arms, arm sizes |
 | [Criteo](https://huggingface.co/datasets/criteo/criteo-uplift), advertising | 13,979,592 users | size, unequal arms, encouragement |
 
-**Against 0.1.** Where both use the same method they give the same numbers: all 147,988 rows, 1.17 million numbers, with a largest relative gap of 3e-10. Where the method changed, the numbers change. [What gives other answers](differences.md) lists every case.
+**Against 0.1.** Where both use the same method they give the same numbers: all 147,988 rows, 1.17 million numbers, with a largest relative gap of 3e-10. This is weak evidence, as 0.2 was written to give its numbers. Where the method changed, the numbers change. [What gives other answers](differences.md) lists every case.
 
 **Against SciPy.** Where SciPy has the method, estimates, errors and intervals agree:
 
@@ -43,9 +43,9 @@ Below about 2,100 conversions in an arm Increment uses an exact test of its own,
 - On 118,325 real pairs it has 29,718 findings where Fisher's exact test has 28,512. It gives the same verdict in 117,095.
 - 0.1 had 14,706 findings on these pairs. None of them is lost.
 - Over six pairs of arm sizes, none above 120 users, and 202 rates from 0.02% to 99.5%, a true null is called a finding in at most 4.98%. A guardrail with a margin, tried on four cases and 999 rates, lets a change right at its margin pass in at most 4.93%.
-- The 95% interval that a row shows held the truth in 93.1% of experiments at worst: 30 against 30 users, where control converts once in 1,000 and treatment 31 times in 100. That is less than the 95% the [small samples](guides/small-samples.md) guide promises. The row shows a difference when nobody in control converts and a lift otherwise: each of the two misses in less than 5% of all experiments, but their misses add up.
+- Over the same sizes and rates, the 95% interval that a row shows held the truth in 93.1% of experiments at the lowest: 30 against 30 users, where control converts once in 1,000 and treatment 31 times in 100. Sizes not tried can be lower. That is less than the 95% it is meant to hold. The row shows a difference when nobody in control converts and a lift otherwise: each of the two misses in less than 5% of all experiments, but their misses add up.
 
-`uv run python -m validation conversions` adds up these chances over small arms again: false alarms with and without a margin, and how often the interval holds the truth.
+`uv run python -m validation conversions` computes the last two points again.
 
 ## Arm sizes: a fault whose dates are known
 
@@ -68,7 +68,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [switchbacks](guides/switchbacks.md) with few stores
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 
-To get a simulated number again, run `uv run python -m validation <topic>` in a copy of the repository, for example `uv run python -m validation small_samples`. It prints the page's number beside the new one and says `same` or `moved`. The command covers the numbers that `uv run python -m validation --list` names, not all that were ever simulated: numbers on the guides, on the [API page](api.md), on this page, on [limitations](limitations.md), in [what gives other answers](differences.md) and in our development notes. A fast test fails when a page no longer shows a number on that list. More in [validation/README.md](https://github.com/kylejcaron/increment/blob/main/validation/README.md).
+To get a simulated number again, run `uv run python -m validation <topic>` in a copy of the repository, for example `uv run python -m validation small_samples`. Some topics take hours. It prints the page's number beside the new one and says `same`, if they agree within five of the simulation's errors and the page's rounding, or `moved`. `uv run python -m validation --list` names every number it covers, and its page. Some simulated numbers on our pages are not among them. A fast test, which draws nothing, fails when a page no longer shows a number on that list. More in [validation/README.md](https://github.com/kylejcaron/increment/blob/main/validation/README.md).
 
 Adjusting for a number and a category together was simulated with equal arms, an outcome linear in the number and a fixed shift per category, in 4,000 experiments per figure: the 95% intervals of the lift held the true lift in 95.2% (normal noise) and 95.6% (skewed noise) with 50 users per arm, and in 94.9% and 95.1% with 500. Where treatment did nothing, false alarms at a level of 5% came up in 4.3% and 5.0% with 50 users per arm, and in 5.3% and 5.0% with 500, in the same order of noise.
 
@@ -76,16 +76,16 @@ Adjusting for a number and a category together was simulated with equal arms, an
 
 The fast tests run on every change to the code. They hold results to SciPy, to formulas written a second time in the test, and to the same data through another route. The code examples in the README, on the API page and in the guides are run, and what they print has to be what the page shows. The warehouse queries run in DuckDB and in a real PostgreSQL. Before a release, the tests that reach each part of the SQL also run on Snowflake and BigQuery, where they have to give what a dataframe or plain Python gives. Other warehouses that Ibis reaches are not tested.
 
-Six methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers within 1e-9, and picks the same metrics.
+Six methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers, within 1e-9, and the same picks.
 
 | What is held | Computed by | File |
 |---|---|---|
 | two arms compared: difference and lift | R's `t.test`, and the lift's formulas in R | `plain.json` |
-| adjustment by one number from before | R's `cov`, `var` and `t.test` | `covariate.json` |
+| the difference, adjusted by one number from before | R's `cov`, `var` and `t.test` | `covariate.json` |
 | percentiles and their lift | R's `qbinom`, `pbinom` and `quantile`, and the formulas in R | `percentiles.json` |
-| whether effects differ between segments | metafor | `segments.json` |
+| how much effects differ between segments | metafor | `segments.json` |
 | which secondary metrics are picked | R's `p.adjust` | `selection.json` |
-| adjustment where nobody was randomized: estimates, and the errors of two of its three methods | DoubleML and statsmodels | `adjustment.json` |
+| the difference where nobody was randomized, and its error for two of three methods | DoubleML and statsmodels | `adjustment.json` |
 
 ## What nobody has checked
 
@@ -93,9 +93,9 @@ Six methods are also held to numbers that another tool computed, saved in `tests
 - **Looks as they happen.** No public set has users with their day of entry and final outcomes. For ASOS the arithmetic was checked, not what stopping early would have done.
 - **Days.** No public log by user and day. The dates in our tests of windows and retention are made up.
 - **A strong covariate from before.** In the public sets the best one takes little off the error, or is not balanced.
-- **Priors and shrunken segments.** No other tool computed their numbers. Our tests compute them a second way, by numerical integration, and simulations cover the cases they name.
-- **Parts of adjustment where nobody was randomized.** DoubleML and statsmodels were given each person's chance of their arm, and used straight-line models of the outcome. They did not check how Increment fits those chances, the default error that counts the fitting, or the error of `method="aipw"`.
-- **Percentiles with tied values.** The cases from R have no tied values inside an interval, so no other tool checked how ties widen one.
+- **Priors and shrunken segments.** No other tool computed their numbers. Our tests compute them a second way, by numerical integration, and simulations cover some cases.
+- **Parts of adjustment where nobody was randomized.** DoubleML and statsmodels were given each person's chance of choosing the treatment, and used straight-line models of the outcome. They did not check the lifts, how Increment fits the chances and its own outcome model, the default error, or the error of `method="aipw"`.
+- **The width of a percentile's interval.** R gave the ranks and the percentiles; the formula for the width is ours, and no case has ties inside an interval.
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
 
 ## Tell us about a number that is wrong
