@@ -2,7 +2,7 @@
 
 import json
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -13,10 +13,12 @@ import pytest
 from scipy import stats
 
 import increment as incr
+from increment import measure
 from increment.errors import IncrementError, refuse
 from increment.program import effects
 
 from .program_support import MISMATCH, arms_row, result
+from .warehouse_support import connect
 
 DIFFS = [0.9, -0.3, 1.6, 0.2, 0.0, 2.4]
 ERRORS = [0.5, 0.4, 0.8, 0.3, 0.6, 1.0]
@@ -794,6 +796,54 @@ def test_a_pandas_launch_column_with_a_missing_value_is_read(tmp_path):
     found = incr.program.record(stored(tmp_path, results), frame, "y")
     assert [line.launched for line in found.experiments] == [True, False, True, False]
     assert (found.shipped.launched, found.shipped.counted) == (2, 2)
+
+
+def test_a_warehouse_measure_of_another_kind_is_left_out_of_the_record(tmp_path, con):
+    units = [f"u{i:03d}" for i in range(200)]
+    at = [datetime(2025, 3, 3, 9) + timedelta(hours=i) for i in range(200)]
+    log = pl.DataFrame(
+        {"user": units, "arm": ["a" if i % 2 else "b" for i in range(200)], "at": at}
+    )
+    events = pl.DataFrame(
+        {
+            "user": [u for u in units for _ in range(2)],
+            "ts": [t + offset for t in at for offset in (timedelta(days=1), timedelta(days=20))],
+            "amount": [v for i in range(200) for v in (float(i % 5 + 1), 100.0)],
+        }
+    )
+    con.create_table("log", log.to_arrow())
+    con.create_table("events", events.to_arrow())
+    source = measure.Events(con.table("events"), time="ts")
+    total = measure.total(source, column="amount", days=14, missing="skip")
+    average = measure.daily_average(source, column="amount", days=14, missing="skip")
+
+    def analysed(window):
+        data = incr.Exposures(
+            con.table("log"),
+            unit="user",
+            arm="arm",
+            exposed="at",
+            measures={"y": window},
+            start=date(2025, 3, 3),
+            end=date(2025, 3, 8),
+            observed_through=date(2025, 3, 31),
+        )
+        return incr.analyze(data, control="a", metrics=[incr.mean("y", missing="skip")])
+
+    results = {"total_a": analysed(total), "total_b": analysed(total), "average": analysed(average)}
+    found = incr.program.record(stored(tmp_path, results), table(results), "y")
+    assert lines(found)["diff"].included == 2
+    expected = [row.diff for row in results["total_a"].rows if row.arm == "b"][0]
+    assert lines(found)["diff"].average == pytest.approx(expected, rel=1e-12)
+    frame = found.to_frame(backend="polars")
+    assert frame.filter(pl.col("experiment") == "average")["reason"].to_list() == [
+        "other_definition"
+    ]
+
+
+@pytest.fixture
+def con():
+    return connect()
 
 
 def test_a_model_that_cannot_be_fitted_costs_only_the_total(tmp_path, monkeypatch):

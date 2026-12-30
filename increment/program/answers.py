@@ -34,6 +34,7 @@ NOTES = {
 REASONS = (
     reading.REASONS
     | reading.NOTES
+    | {"not_randomized": cells.NOTES["not_randomized"]}
     | NOTES
     | {
         "no_run": "the store holds no run of this experiment, or none before the day asked",

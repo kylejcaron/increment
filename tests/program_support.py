@@ -26,8 +26,10 @@ def result(
     sample_ratio=CONSISTENT,
     created=None,
     measures=None,
+    design=None,
 ):
-    design = HALVES if sequential is not None else None
+    if design is None and sequential is not None:
+        design = HALVES
     spec = incr.Spec(
         metrics=metrics or [incr.mean("y")], date=date, sequential=sequential, design=design
     )

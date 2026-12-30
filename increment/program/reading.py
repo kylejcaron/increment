@@ -69,6 +69,11 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         and r.date is None
         and r.estimand is None
     ]
+    design = result.spec.design
+    if design is not None and design.kind == "observational":
+        none = {scale: ExperimentEstimate(reason="not_randomized") for scale in SCALES}
+        row = rows[0] if len(rows) == 1 else None
+        return Read(row=row, estimates=none, definition=definition, made=made)
     if spec_metric is None or len(rows) != 1:
         none = {scale: ExperimentEstimate(reason="no_row") for scale in SCALES}
         return Read(row=None, estimates=none, definition=definition, made=made)
@@ -307,27 +312,47 @@ def _definition(result: Result, metric) -> dict[str, object]:
     out: dict[str, object] = {
         key: getattr(metric, key) for key in ("kind", "cap", "floor", "q", "band")
     }
-    days = _days(result, metric)
+    windows = _windows(result, metric)
+    for i, window in enumerate(windows):
+        if window is not None:
+            out[f"measure {i}"] = window
+    days = _days(result, metric, windows)
     if days is not None:
         out["days"] = days
     return out
 
 
-def _days(result: Result, metric) -> object | None:
-    """The metric's window: its days, "all" for no end, or a band (first, after); from the spec or
-    the warehouse measure."""
+def _windows(result: Result, metric) -> list[tuple[object, ...] | None]:
+    """What each measured column of a warehouse metric counts, in order: its kind and window;
+    None where the result does not say, which differs from nothing."""
+    measures = result.provenance.get("measures")
+    if measures is None:
+        return [None] * len(metric.measured)
+    saved = json.loads(measures)
+    return [_window(saved[column]) if column in saved else None for column in metric.measured]
+
+
+def _window(measure: dict) -> tuple[object, ...]:
+    """The kind of one measure and its window: days ("all" for no end), a band, or days before
+    exposure."""
+    kind = measure["kind"]
+    if "days" in measure:
+        return (kind, "days", "all" if measure["days"] is None else measure["days"])
+    if measure.get("band") is not None:
+        return (kind, "band", tuple(measure["band"]))
+    if "pre_days" in measure:
+        return (kind, "pre_days", measure["pre_days"])
+    return (kind, None, None)
+
+
+def _days(result: Result, metric, windows: list) -> object | None:
+    """The metric's window: its days, "all" for no end, or a band (first, after), where every
+    measured column says the same. From the spec, or from the warehouse measures."""
     if metric.days is not None:
         return metric.days
     if result.spec.date is not None:
         return "all"
-    measures = result.provenance.get("measures")
-    if measures is None or not metric.measured:
+    if not windows or None in windows or len({window[1:] for window in windows}) != 1:
         return None
-    measure = json.loads(measures).get(metric.measured[0])
-    if measure is None:
-        return None
-    if "days" in measure:
-        return "all" if measure["days"] is None else measure["days"]
-    if measure.get("band") is not None:
-        return tuple(measure["band"])
-    return None
+    _, label, value = windows[0]
+    return value if label in ("days", "band") else None

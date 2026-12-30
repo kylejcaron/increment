@@ -730,6 +730,84 @@ def test_an_uncapped_metric_and_one_capped_at_100_are_different_definitions():
     assert included(out, "uncapped_c")
 
 
+def windowed_result(measures, created):
+    return result([arms_row()], [incr.mean("y")], created=created, measures=measures)
+
+
+def windowed_ratio(denominator_days, created):
+    measures = {
+        "y": {"kind": "total", "days": 7},
+        "n": {"kind": "total", "days": denominator_days},
+    }
+    return result(
+        [arms_row()], [incr.ratio("y", "n", name="y")], created=created, measures=measures
+    )
+
+
+def test_a_total_and_a_daily_average_of_the_same_days_are_not_averaged_together():
+    reads = {
+        "total_a": read(windowed_result({"y": {"kind": "total", "days": 7}}, "2026-01-01"), "y"),
+        "total_b": read(windowed_result({"y": {"kind": "total", "days": 7}}, "2026-01-02"), "y"),
+        "average": read(
+            windowed_result({"y": {"kind": "daily_average", "days": 7}}, "2026-01-03"), "y"
+        ),
+    }
+    out = agree(reads)
+    assert left_out(out, "average", "other_definition")
+    assert included(out, "total_a") and included(out, "total_b")
+
+
+def test_ratios_whose_denominators_count_other_days_are_not_averaged_together():
+    reads = {
+        "seven_a": read(windowed_ratio(7, "2026-01-01"), "y"),
+        "seven_b": read(windowed_ratio(7, "2026-01-02"), "y"),
+        "three": read(windowed_ratio(3, "2026-01-03"), "y"),
+    }
+    out = agree(reads)
+    assert left_out(out, "three", "other_definition")
+    assert included(out, "seven_a") and included(out, "seven_b")
+
+
+def test_a_ratio_whose_columns_count_other_days_says_no_days():
+    assert "days" not in read(windowed_ratio(3, "2026-01-03"), "y").definition
+    assert read(windowed_ratio(7, "2026-01-03"), "y").definition["days"] == 7
+
+
+def test_a_column_with_no_saved_window_is_unknown_and_differs_from_nothing():
+    reads = {
+        "total_a": read(windowed_result({"y": {"kind": "total", "days": 7}}, "2026-01-01"), "y"),
+        "total_b": read(windowed_result({"y": {"kind": "total", "days": 7}}, "2026-01-02"), "y"),
+        "unsaved": read(
+            windowed_result({"z": {"kind": "daily_average", "days": 7}}, "2026-01-03"), "y"
+        ),
+    }
+    out = agree(reads)
+    assert included(out, "unsaved")
+
+
+def test_a_dataframe_result_without_measures_is_not_left_out_by_warehouse_windows():
+    reads = {
+        "total_a": read(windowed_result({"y": {"kind": "total", "days": 7}}, "2026-01-01"), "y"),
+        "total_b": read(windowed_result({"y": {"kind": "total", "days": 7}}, "2026-01-02"), "y"),
+        "frame": read(mean_result(), "y"),
+    }
+    out = agree(reads)
+    assert included(out, "frame")
+
+
+def test_an_observational_result_is_left_out_as_not_randomized():
+    reads = {
+        "observed": read(
+            result([arms_row()], [incr.mean("y")], design=incr.Observational(adjust=["x"])), "y"
+        ),
+        "first": read(mean_result(), "y"),
+        "second": read(mean_result(), "y"),
+    }
+    out = agree(reads)
+    assert left_out(out, "observed", "not_randomized")
+    assert included(out, "first") and included(out, "second")
+
+
 def band_result(measure, created):
     return result([arms_row()], [incr.mean("y")], created=created, measures={"y": measure})
 
