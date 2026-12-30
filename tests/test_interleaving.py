@@ -246,6 +246,12 @@ def test_saved_totals_are_refused_with_the_table_to_pass():
     assert raised.value.code == "unsupported" and raised.value.route
 
 
+def test_values_too_large_for_a_float_are_refused():
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(table().with_columns(clicks=pl.col("clicks") * 1e200))
+    assert raised.value.code == "not_representable" and raised.value.route
+
+
 def test_a_gap_counts_as_nothing_when_the_metric_says_so():
     row = analyze(gap(table()), metrics=[incr.mean("clicks", missing="zero")]).row(metric="clicks")
     new, current = (np.where(np.arange(N) == 2, 0, one) for one in (NEW, CURRENT))

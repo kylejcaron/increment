@@ -258,10 +258,11 @@ def _metrics(
         if metric.kind == "mean" and any(np.any(v != np.floor(v)) for v in given):
             both[metric.name] = None  # without numbers, so no note on values a limit moved
             continue
-        both[metric.name] = centred(columns), successes, differ
+        # Without a limit too: it refuses values whose squares no float holds.
+        sums = [pair for table in tables for pair in table.moments([metric], None).items()]
         if metric.cap is not None or metric.floor is not None:
-            sums = [pair for table in tables for pair in table.moments([metric], None).items()]
             notes += limited(metric, sums, clustered=False)
+        both[metric.name] = centred(columns), successes, differ
     return both, notes
 
 
