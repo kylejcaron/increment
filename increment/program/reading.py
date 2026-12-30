@@ -11,7 +11,7 @@ from increment import pool
 from increment.compare import UNRELIABLE
 from increment.numerics import welch_df
 from increment.result import Result, ResultRow
-from increment.sample_ratio import SampleRatio
+from increment.sample_ratio import mismatch_code
 
 SCALES = ("lift", "diff")
 SMALL_ARMS = 2000  # a smaller arm with fewer units than this makes its estimate noisy
@@ -98,7 +98,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         scale: _one(
             row,
             scale,
-            mismatch=_mismatch(result.sample_ratio),
+            mismatch=mismatch_code(result.sample_ratio),
             long_term=spec_metric.kind == "long_term",
             looks=looks,
             plain=uneven,
@@ -150,13 +150,6 @@ def _standing(votes: list[tuple[str, object]]) -> object:
     top = max(counts.values())
     tied = {value for value, n in counts.items() if n == top}
     return max((v for v in votes if v[1] in tied), key=lambda v: v[0])[1]
-
-
-def _mismatch(sizes: SampleRatio) -> str | None:
-    """The core's word for arms not split as planned: the rule of `plan._arm_reasons`."""
-    if sizes.finding != "mismatch":
-        return None
-    return "trigger_mismatch" if sizes.reason == "triggered" else "allocation_mismatch"
 
 
 def _one(
