@@ -662,19 +662,19 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
         assert "shared_error_unknown" not in codes
 
 
-def index_table(users):
-    """Three index rows of one metric, with the users' errors when `users` is set."""
-    row = {"_shared_df": [2.0] * 3, **({"_users_diff_se": [0.3] * 3} if users else {})}
-    result = by_segment([0.0, 1.0, 2.0], [0.5] * 3, row=row)
-    return replace(result, rows=tuple(replace(one, method="index") for one in result.rows))
-
-
-def test_a_table_without_the_users_errors_says_the_shared_error_is_unknown():
-    kept, bare = index_table(True), index_table(False)
-    for answer in (HET.test(bare), HET.rollout(bare)):
+def test_a_frame_of_an_index_says_the_shared_error_is_unknown():
+    noise = pl.Series(np.random.default_rng(5).normal(0.0, 30.0, N))
+    past = USERS.with_columns(later=2 * pl.col("spend") + noise)
+    index = incr.surrogate.fit(past, outcome="later", short_term=["spend"])
+    wide = replace(index, covariance=tuple(map(tuple, 400 * np.array(index.covariance))))
+    result = analyzed(USERS, metrics=[incr.long_term(wide, better="higher")])
+    frame = result.to_frame(detail="full", backend="polars").with_columns(better=pl.lit("higher"))
+    for answer in (HET.test(frame), HET.rollout(frame)):
         assert "shared_error_unknown" in [note.code for note in answer.notes]
-    for answer in (HET.test(kept), HET.rollout(kept), HET.contrast(bare, "a", "b", scale="diff")):
+    for answer in (HET.test(result), HET.rollout(result)):
         assert "shared_error_unknown" not in [note.code for note in answer.notes]
+    contrast = HET.contrast(frame, "x", "y", scale="diff")
+    assert "shared_error_unknown" not in [note.code for note in contrast.notes]
 
 
 def test_too_few_segments_is_a_row_and_no_refusal():

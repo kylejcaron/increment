@@ -303,6 +303,11 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     cells = zip(*columns.values(), strict=True)
     blank = {"metric": None, "arm": None}
     rows = [ResultRow(**blank | dict(zip(held, line, strict=True))) for line in cells]
+    # A table does not say whether an index's weights were fitted, so its shared error is unknown.
+    rows = [
+        replace(row, extra={**row.extra, "_shared_df": None}) if row.method == "index" else row
+        for row in rows
+    ]
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
         reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
