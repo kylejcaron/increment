@@ -72,21 +72,24 @@ def _overview(page: Page) -> Html:
         )
         for at, split in enumerate(page.views.splits)
     ]
-    return joined([_compare(page, "by"), *cards])
+    return joined([_compare([split.column for split in page.views.splits], "by"), *cards])
 
 
 def _series(page: Page) -> Html:
     found = page.views
     metrics = sorted(found.metrics.values(), key=lambda metric: tables.ORDER.index(metric.role))
+    # A saved result by segment and day may come without the one by segment.
+    split = [*(one.column for one in found.splits), *(one.spec.by for one in found.split_days)]
+    columns = list(dict.fromkeys(split))
     slices: Slices = [("all", found.days)] if found.days else []
     slices += [
-        (str(at), [one for one in found.split_days if one.spec.by == split.column])
-        for at, split in enumerate(found.splits)
+        (str(at), [one for one in found.split_days if one.spec.by == column])
+        for at, column in enumerate(columns)
     ]
     cards = (_metric_card(page, at, metric.name, slices) for at, metric in enumerate(metrics))
     layout = h("div", _metric_list(metrics), h("div", *cards), class_="explore-layout")
     watched = h("p", "For watching: nothing is concluded from a single day.", class_="card-head")
-    return joined([_compare(page, "slice", whole=bool(found.days)), watched, layout])
+    return joined([_compare(columns, "slice", whole=bool(found.days)), watched, layout])
 
 
 def _metric_card(page: Page, index: int, name: str, slices: Slices) -> Html:
@@ -136,9 +139,9 @@ def _metric_list(metrics: Sequence[incr.Metric]) -> Html:
     return h("nav", *items, class_="metric-list", aria_label="Metrics")
 
 
-def _compare(page: Page, key: str, *, whole: bool = False) -> Html | None:
+def _compare(columns: Sequence[str], key: str, *, whole: bool = False) -> Html | None:
     """The bar that chooses the segments' column in the state `key`; `whole` adds the whole experiment."""
-    splits = {str(at): tables.title(one.column) for at, one in enumerate(page.views.splits)}
+    splits = {str(at): tables.title(column) for at, column in enumerate(columns)}
     if not splits:
         return None
     options = {"all": "Whole experiment"} | splits if whole else splits

@@ -308,6 +308,13 @@ def test_results_alone_are_drawn_and_the_page_says_what_it_lacks():
     assert 'id="view-report"' not in only
 
 
+def test_a_result_by_segment_and_day_is_drawn_without_the_one_by_segment():
+    frame, plan = panel()
+    whole, days = incr.analyze(frame, plan), incr.analyze(frame, plan, by="country", trend="daily")
+    shown = read([whole, days]).held["explore"]
+    assert "Trajectory" in shown and "eu" in shown
+
+
 # From a warehouse
 
 
