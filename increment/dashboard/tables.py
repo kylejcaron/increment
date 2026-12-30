@@ -9,6 +9,7 @@ import increment as incr
 from increment.dashboard.layout import segment_name
 from increment.dashboard.markup import Html, h, joined
 from increment.dashboard.text import ESTIMANDS, NO_MARGIN, Words, p_text
+from increment.dashboard.views import Views, check_symbols
 
 if TYPE_CHECKING:
     from increment.dashboard.views import SegmentEffects
@@ -70,7 +71,8 @@ def outcome(words: Words, row: "ResultRow") -> str:
 
 def table(result: incr.Result, *, symbols: Mapping[str, str] | None = None) -> CoefTable:
     """The Readout's table, light and literal, for a notebook; a trend's table is its trajectories."""
-    words = Words({m.name: m for m in result.spec.metrics or ()}, dict(symbols or {}))
+    found = Views(whole=result)
+    words = Words(found.metrics, check_symbols(symbols, found))
     if result.spec.trend:
         from increment.dashboard import series  # series imports this module, so not at the top
 
@@ -329,9 +331,10 @@ def _metric(words: Words, row: "ResultRow", muted: str, *, page: bool) -> Html:
         button = h("button", title(name), type="button", class_="metric", data_metric=name)
     else:
         button = h("span", title(name))
-    code = h("small", name, class_="code", style=f"color:{muted}")
+    code = h("small", name, class_="code", style=f"color:{muted};display:block")
     # Two estimands of one metric are told apart by the line under its name.
-    estimand = h("div", ESTIMANDS[row.estimand], style=f"color:{muted}") if row.estimand else None
+    line = f"color:{muted};display:block"
+    estimand = h("small", ESTIMANDS[row.estimand], style=line) if row.estimand else None
     # A margin is about the effect of assignment; uptake and late have none to state.
     if row.role != "guardrail" or row.estimand in NO_MARGIN:
         return joined([button, code, estimand])

@@ -11,8 +11,8 @@ from coeftable.spec import Cell
 
 from increment.dashboard.layout import segment_name
 from increment.dashboard.markup import Html, h, joined
-from increment.dashboard.tables import LIGHT, ROLE, _KeyedTable, _theme, fragment
-from increment.dashboard.text import ESTIMANDS, Words
+from increment.dashboard.tables import LIGHT, ROLE, _KeyedTable, _theme, fragment, title
+from increment.dashboard.text import ESTIMANDS, Format, Words
 
 if TYPE_CHECKING:
     from increment.result import ResultRow
@@ -22,12 +22,16 @@ Pick = Callable[["ResultRow"], tuple[object, object, object]]
 
 @dataclass(frozen=True)
 class _Trend(Sparkline):
-    """A trajectory coloured by the tone of its row's last estimate, which the row's words name."""
+    """A trajectory in the colour of its row's last estimate, with an axis in its metric's units."""
 
     tones: tuple[str, ...] = ()
+    forms: tuple[Format, ...] = ()
 
     def cell(self, ctx: Cell) -> str:
-        return super().cell(replace(ctx, color_rule=lambda *_: self.tones[ctx.index]))
+        form = self.forms[ctx.index]
+        drawn = replace(self, y_axis_fmt=lambda v: form.text(v, signed=True))
+        colour = replace(ctx, color_rule=lambda *_: self.tones[ctx.index])
+        return Sparkline.cell(drawn, colour)
 
 
 def draw(
@@ -47,32 +51,38 @@ def table(words: Words, rows: Sequence["ResultRow"]) -> _KeyedTable | None:
 
 
 def _effects(words: Words, rows: Sequence["ResultRow"]) -> tuple[_KeyedTable, list, int] | None:
-    found = Counter(row.scale for row in rows if row.effect is not None).most_common(1)
-    if not found:
+    # A day with another scale may still have an effect; the drawing keeps to its metric's usual one.
+    scales: dict[str | None, Counter] = {}
+    for row in rows:
+        if row.effect is not None:
+            scales.setdefault(row.metric, Counter())[row.scale] += 1
+    usual = {name: found.most_common(1)[0][0] for name, found in scales.items()}
+    drawn = [row for row in rows if row.metric in usual and row.scale == usual[row.metric]]
+    if not drawn:
         return None
-    # A day with another scale may still have an effect; the drawing keeps to one.
-    scale = found[0][0] or "lift"
-    drawn = [row for row in rows if row.scale == scale]
+    several = len(usual) > 1
     dates = list(dict.fromkeys(row.date for row in drawn))
-    form = words.effect_format(drawn[0].metric, scale)
     main: list[dict[str, object]] = []
     tones: list[str] = []
+    forms: list[Format] = []
     trend: list[dict[str, object]] = []
-    grouped = _by(drawn, "segment", "arm", "estimand")
-    for n, ((segment, arm, estimand), group) in enumerate(grouped.items()):
+    grouped = _by(drawn, "metric", "segment", "arm", "estimand")
+    for n, ((metric, segment, arm, estimand), group) in enumerate(grouped.items()):
         key = str(n)
         last = next((row for row in reversed(group) if row.effect is not None), None)
         tones.append(ROLE.get(_tone(words, last), "neutral") if last is not None else "neutral")
+        forms.append(words.effect_format(metric, usual[metric]))
         guard = last is not None and last.role == "guardrail"
-        null = words.null(last) if guard else None
-        main.append(_cells(key, _label(segment, estimand), arm, null))
+        cells = _cells(key, _label(segment, estimand), arm, words.null(last) if guard else None)
+        main.append(cells | ({"metric": joined([title(metric or "uptake")])} if several else {}))
         trend += _points(key, "effect", dates, {row.date: row for row in group}, _effect)
     guardrail = Rule(at="null", axis="y", color=LIGHT["guardrail"], width=1.5, dash="dashed")
     column = _Trend(
         label="Trajectory", value="y", ci=("lo", "hi"), x="date", data=pd.DataFrame(trend),
-        tones=tuple(tones), annotations=(guardrail,), width=560, height=156, show_y_axis=True,
-        autoscale="robust", scale="table", axis_fmt=DateAxis(),
-        y_axis_fmt=lambda v: form.text(v, signed=True),
+        tones=tuple(tones), forms=tuple(forms), annotations=(guardrail,), width=560, height=156,
+        show_y_axis=True, autoscale="robust", scale="row" if several else "table",
+        axis_fmt=DateAxis(),  # and room for the longest label of any row:
+        y_axis_fmt=lambda v: max((form.text(v, signed=True) for form in forms), key=len),
     )  # fmt: skip
     return _table(main, column), trend, len(dates)
 
@@ -118,7 +128,8 @@ def _cells(key: str, label: str, arm: str | None, null: object) -> dict[str, obj
 
 
 def _table(main: list[dict[str, object]], column: Sparkline) -> _KeyedTable:
-    columns = [Passthrough("Series", "series")]
+    columns = [Passthrough("Metric", "metric")] if "metric" in main[0] else []
+    columns.append(Passthrough("Series", "series"))
     if any("arm" in cells for cells in main):
         columns.append(Passthrough("Arm", "arm"))
     return _KeyedTable(pd.DataFrame(main), rows="row", columns=[*columns, column], theme=_theme())

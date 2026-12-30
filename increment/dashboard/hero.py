@@ -8,14 +8,21 @@ from increment.dashboard import tables
 from increment.dashboard.layout import Page, jump, straddled
 from increment.dashboard.markup import Html, h
 from increment.dashboard.tables import outcome
-from increment.dashboard.text import ALLOCATION, ALLOCATION_OPEN, HARM, Words, confidence
+from increment.dashboard.text import (
+    ALLOCATION,
+    ALLOCATION_OPEN,
+    HARM,
+    NO_MARGIN,
+    Words,
+    confidence,
+)
 from increment.result import ResultRow
 from increment.words import explain
 
 
 def hero(page: Page, title: str, description: str, interactions: Any) -> Html:
     whole = page.views.whole
-    primary_rows = [] if whole is None else [row for row in whole.rows if row.role == "primary"]
+    primary_rows = [] if whole is None else leads(whole)
     many = len(primary_rows) > 1
     classes = (
         "experiment-hero" + (" many" if many else "") + ("" if primary_rows else " no-primary")
@@ -93,6 +100,11 @@ def predicted(result: incr.Result) -> bool:
         m.index is not None and m.role in ("primary", "guardrail")
         for m in result.spec.metrics or ()
     )
+
+
+def leads(result: incr.Result) -> list[ResultRow]:
+    """The rows a card shows: each arm's effect of being assigned to it on a primary metric."""
+    return [r for r in result.rows if r.role == "primary" and r.estimand not in NO_MARGIN]
 
 
 def primary(row: ResultRow, result: incr.Result, words: Words, *, many: bool) -> Html:

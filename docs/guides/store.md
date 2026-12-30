@@ -92,11 +92,18 @@ incr.dashboard.html(
     path="checkout.html",
     by=["country"],
     title="New checkout",
-    parts=["answer", "results", "segments"],
+    parts=["readout", "explore", "report"],
     symbols={"Revenue per visitor": "$"},
 )
 ```
 
-The file opens anywhere and loads nothing from the network. Without `parts=` it has everything: the answer first, then the effects, the segments, the days when the data has them, the data checks, and every table as CSV. `incr.dashboard.show(df, spec)` puts the same page in a notebook. What it lacks, such as a percentile by segment, is named at its end, in the part `"about"`; `about={"Owner": "kyle"}` adds lines of your own there. Arm sizes that do not fit the plan are said on top whichever parts you name.
+The file opens anywhere and loads nothing from the network. It has four tabs, in this order, and `parts=` keeps the ones you name:
 
-`trend=` picks the rows by day: `("cumulative", "daily")` unless you say otherwise. In `symbols`, `$` goes before a number, `ms` after it, and `%` shows a share as a percentage. In place of data and spec, both take a finished result or a list of them, such as a look and the same call with `by=`; the page then names what it lacks, and the call that brings it.
+- **Readout**: the primary effect, whether the plan passes, and the table of effects. Click a metric to open its evidence. *About this experiment* under the table holds the plan, how to read the intervals, and what the page does not show. `about={"Owner": "kyle"}` adds your own lines to the plan.
+- **Explore**: effects by segment (`by=`), over time (`trend=`) and interactions from `incr.overlap.scan` (`interactions=`).
+- **Health**: arm sizes against the plan, shares by day, and the other data checks.
+- **Report**: the whole experiment on one sheet to print, with its CSV of every column. Each chart in Explore has its own CSV.
+
+`by=` and `trend=` need `explore` among the parts. Cautions and an arm-size mismatch are said whichever tabs you name. `incr.dashboard.show(df, spec)` puts the same page in a notebook.
+
+`trend=` picks the days to show: `cumulative` (everything up to each day), `daily` (each day alone) and `completed` (only units whose metric's window is over). All three are shown unless you name fewer. In `symbols`, `$` goes before a number, `ms` after it, and `%` shows a share as a percentage. In place of data and spec, both take a finished result or a list of them, such as a look and the same call with `by=`; the page then names what it lacks, and the call that brings it.

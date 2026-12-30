@@ -208,6 +208,9 @@ def test_each_effect_of_an_encouragement_is_named_and_only_the_first_has_a_margi
         for said in ("effect of the encouragement", "effect on those it moved", "Uptake"):
             assert said in page.held[tab], (tab, said)
         assert page.held[tab].count("50% relative decrease") == 1
+    primary = plan.replace(metrics=[incr.mean("spend", role="primary", better="higher")])
+    head = incr.dashboard.html(moved_table(("new",)), primary).partition("<main")[0]
+    assert head.count('class="primary-label"') == 1  # the effect of being assigned
     (split,) = [names for names in rows(page.page) if any("eu" in name for name in names)]
     effects = [metric for metric, _ in split]
     assert effects == sorted(effects, key=effects.index)  # each effect's segments stand together
@@ -372,17 +375,22 @@ def test_a_label_can_put_nothing_into_the_page():
 
 def test_a_notebook_shows_the_table_of_any_reading():
     frame, plan = panel()
+    frame = frame.with_columns(waited=pl.col("spend") * 100)
     whole, split, days = (
         incr.dashboard.table(one)._repr_html_()
         for one in (
             incr.analyze(table(), spec()),
             incr.analyze(table(), spec(), by="country"),
-            incr.analyze(frame, plan, trend="cumulative"),
+            incr.analyze(
+                frame, plan.replace(metrics=[*plan.metrics, incr.mean("waited")]), trend="daily"
+            ),
         )
     )
     assert "[+7.9%, +12.2%]" in whole
     assert {name[-1] for name in rows(split)[0]} == {"us", "eu"}
-    assert "<polyline" in days
+    # A row for each metric, in its own units.
+    assert [name[0] for name in rows(days)[0]] == ["Spend", "Waited"]
+    assert days.count("<polyline") == 2
 
 
 def test_the_page_fetches_nothing(tmp_path):

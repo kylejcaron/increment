@@ -348,11 +348,12 @@ Decision(verdict='pass', reasons=(), metrics={}, arms={'treatment': Verdict(verd
 frame = result.to_frame()  # at most 12 columns; detail="full" has them all
 result.save("checkout.result")  # incr.load("checkout.result") gives it back, with its spec
 incr.dashboard.html(
-    df, spec, path="checkout.html", parts=["answer", "results"]
-)  # the board: the answer and the effects; .show(df, spec) in a notebook
+    df, spec, path="checkout.html", parts=["readout", "report"]
+)  # the readout and the report; .show(df, spec) in a notebook
+_ = incr.dashboard.table(result, symbols={"revenue": "$"})  # a notebook's last line shows it
 ```
 
-For a slide, copy the page's Results table, which says `+5.6%` and not `0.0561`; every table there is also a CSV.
+For a slide, copy the Readout's table, which says `+5.6%` and not `0.0561`; the Report has every number as CSV. `incr.dashboard.table` is that table, with interval bars, for a notebook. The dashboard needs `pip install "increment[dashboard]"`.
 
 To keep every run of an experiment, with what was decided and by whom, use a [store](guides/store.md).
 

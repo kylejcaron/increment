@@ -6,14 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    import altair as alt
     import marimo as mo
     import numpy as np
     import pandas as pd
 
     import increment as incr
 
-    return alt, incr, mo, np, pd
+    return incr, mo, np, pd
 
 
 @app.cell(hide_code=True)
@@ -100,7 +99,6 @@ def _(incr, users):
             incr.conversion("purchased"),
         ],
     )
-    result
     return (result,)
 
 
@@ -124,19 +122,8 @@ def _(mo, result):
 
 
 @app.cell(hide_code=True)
-def _(alt, result):
-    frame = result.to_frame()
-    base = alt.Chart(frame).encode(y=alt.Y("metric:N", sort=None, title=None))
-    alt.layer(
-        alt.Chart().mark_rule(color="#999", strokeDash=[4, 4]).encode(x=alt.datum(0)),
-        base.mark_rule(strokeWidth=2).encode(
-            x=alt.X("effect_lower:Q", title="Lift over control", axis=alt.Axis(format="+.0%")),
-            x2="effect_upper:Q",
-        ),
-        base.mark_point(filled=True, size=70, opacity=1).encode(
-            x="effect:Q", tooltip=["metric", alt.Tooltip("effect:Q", format="+.1%"), "finding"]
-        ),
-    ).properties(width=520, height=130)
+def _(incr, result):
+    incr.dashboard.table(result, symbols={"revenue": "$", "order_value": "$"})
     return
 
 
@@ -149,8 +136,6 @@ def _(mo, result):
     user is order value times orders per user, so the lifts multiply:
     {1 + _lift["order_value"]:.3f} × {1 + _lift["orders"]:.3f} =
     {(1 + _lift["order_value"]) * (1 + _lift["orders"]):.3f}.
-
-    `result.to_frame()` gives the rows as a dataframe, which is what the chart is drawn from.
 
     ## Can the answer be sharper?
 

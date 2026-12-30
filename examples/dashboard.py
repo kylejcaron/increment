@@ -16,11 +16,13 @@ def _():
 
     import ibis
     import marimo as mo
+    import numpy as np
+    import pandas as pd
     from realistic_demo.generate import generate
 
     import increment as incr
 
-    return Path, generate, ibis, incr, mo, tempfile
+    return Path, generate, ibis, incr, mo, np, pd, tempfile
 
 
 @app.cell(hide_code=True)
@@ -28,9 +30,10 @@ def _(mo):
     mo.md(r"""
     # One page for an experiment
 
-    `incr.dashboard.show` takes what `incr.analyze` takes and draws the page to share:
-    the answer first, then the effects, the segments, the days and the data checks. Pick
-    one of the two experiments of a shop.
+    `incr.dashboard.show` takes what `incr.analyze` takes and draws one page for it, with
+    four tabs: **Readout** gives the answer and the effects, **Explore** splits them by segment,
+    over time and across overlapping experiments, **Health** checks the data, and **Report** is
+    one sheet to print. Pick an experiment below.
     """)
     return
 
@@ -44,7 +47,11 @@ def _(Path, generate, ibis, incr):
     )
     definitions = incr.warehouse.load("examples/realistic_demo/definitions", ibis.duckdb.connect())
     symbols = {"revenue_per_user": "$", "average_order_value": "$", "checkout_latency_ms": "ms"}
-    return definitions, symbols
+    descriptions = {
+        "checkout_redesign": "Shoppers get a one-page checkout in place of the old one.",
+        "express_checkout": "Shoppers who reach checkout get a one-tap express pay button.",
+    }
+    return definitions, descriptions, symbols
 
 
 @app.cell
@@ -57,12 +64,13 @@ def _(definitions, mo):
 
 
 @app.cell
-def _(definitions, experiment, incr, symbols):
+def _(definitions, descriptions, experiment, incr, symbols):
     page = incr.dashboard.show(
         definitions.exposures(experiment.value),
         definitions.spec(experiment.value),
         by=["country"] if experiment.value == "checkout_redesign" else [],
         title=experiment.value.replace("_", " ").capitalize(),
+        description=descriptions[experiment.value],
         symbols=symbols,
     )
     page
@@ -82,20 +90,21 @@ def _(mo):
     ## Send it to somebody
 
     The same page as a file. It opens in any browser and loads nothing from the network.
-    `parts` names the sections to keep.
+    `parts` names the tabs to keep.
     """)
     return
 
 
 @app.cell
-def _(Path, definitions, incr, mo, symbols, tempfile):
+def _(Path, definitions, descriptions, incr, mo, symbols, tempfile):
     file = Path(tempfile.mkdtemp()) / "checkout.html"
     incr.dashboard.html(
         definitions.exposures("checkout_redesign"),
         definitions.spec("checkout_redesign"),
         path=file,
-        parts=["answer", "results"],
+        parts=["readout", "report"],
         title="Checkout redesign",
+        description=descriptions["checkout_redesign"],
         symbols=symbols,
     )
     mo.download(file.read_bytes(), filename=file.name, label="checkout.html")

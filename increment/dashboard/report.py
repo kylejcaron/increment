@@ -56,7 +56,7 @@ def tab(page: Page, title: str) -> Html | None:
     whole = page.views.whole
     if whole is None:
         return None
-    primary = [row for row in whole.rows if row.role == "primary"]
+    primary = hero.leads(whole)
     many = len(primary) > 1
     bar = h(
         "div",
