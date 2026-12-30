@@ -170,6 +170,7 @@ def options() -> dict[str, dict]:
         given = {} if word == "unadjusted" else {"adjust": ["past", "country"]}
         found[word] = {"design": incr.Observational, "with": {"method": word, **given}}
     found["trim"] = {"design": incr.Observational, "with": {"adjust": ["past"], "trim": True}}
+    found["interleaved"] = {"design": incr.Interleaved}
     found["switchback"] = {"design": SCHEDULE}
     return found
 
@@ -224,7 +225,7 @@ def written(found: dict) -> tuple[str, dict]:
     by_day = "trend" in call or "date" in call or "days" in given or kind == "retention"
     if by_day or "sequential" in call or "uptake_days" in found["with"]:
         call |= {"unit": "user", "exposed": "since"}
-    if own is incr.Observational:
+    if own in (incr.Observational, incr.Interleaved):
         call["unit"] = "user"
     if by_day or "uptake_days" in found["with"]:
         call["date"] = "day"
@@ -438,8 +439,7 @@ def test_every_option_the_package_has_is_among_these():
     assert set(specs.KEYWORDS) - {"metrics", "arm", "control", "design"} == given["call"]
     assert {type(prior).__name__ for prior in PRIORS.values()} == bayes.SHAPES.keys()
     designs = {option["design"].kind for option in OPTIONS.values() if "design" in option}
-    apart = {"interleaved"}  # does not yet refuse what it cannot combine with
-    assert designs | {"randomized", "sequential"} | apart == specs.VALUES.keys() | {"switchback"}
+    assert designs | {"randomized", "sequential"} == specs.VALUES.keys() | {"switchback"}
 
 
 @pytest.mark.parametrize("name", OPTIONS)
@@ -524,7 +524,9 @@ def silent(own: str, other: str) -> bool:
 def test_an_option_that_changes_the_answer_does_so_beside_any_other():
     def shown(*names: str) -> str | None:
         result, _ = asked(of_table, names)
-        return result and repr((result.rows, result.decision, result.sample_ratio))
+        if result is None or all(row.finding == "unavailable" for row in result.rows):
+            return None  # a mean of values that are not counts has no answer to compare
+        return repr((result.rows, result.decision, result.sample_ratio))
 
     plain, dropped = shown(), []
     for pair in PAIRS:
@@ -594,4 +596,4 @@ def test_every_analysis_of_a_warehouse_shows_its_statement(source, warehouse):
             assert len(written_out(source, shape, call)) > 0, name
             seen.add(call["design"].kind)
     kinds = {"randomized", "encouragement", "observational"}
-    assert seen == kinds | ({"switchback"} if source == "stored" else set())
+    assert seen == kinds | ({"switchback", "interleaved"} if source == "stored" else set())

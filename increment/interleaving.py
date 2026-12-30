@@ -14,7 +14,7 @@ from increment.columns import absent, missing, open_table, read_labels
 from increment.compare import Estimate, as_float, joint_row, unavailable
 from increment.design import label
 from increment.errors import refuse
-from increment.metrics import Metric
+from increment.metrics import Metric, written
 from increment.moments import Moments, centred, covariance, exact_mean, spread
 from increment.numerics import root
 from increment.reading import limited, source_of
@@ -31,6 +31,53 @@ MERGED = (
     "every user saw both arms in one list: an effect says whose items users chose there, "
     "not what a rollout would change"
 )
+
+
+# Keywords of `analyze` that ask for an analysis a merged list does not have.
+UNUSED = ("by", "exposed", "date", "trend", "sequential", "segment_correction", "segment_fdr")
+# Options with no estimate in a merged list, and the value each keeps when it is not given.
+OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "method": None}
+
+
+def check(spec: Spec) -> None:
+    """Refuse what an interleaved experiment does not combine with, before any data is read."""
+    for name in UNUSED:
+        value = getattr(spec, name)
+        if value is not None:
+            reason = "an interleaved experiment is read once, as a whole"
+            shown = value if isinstance(value, str | float) else getattr(value, "kind", None)
+            refuse("unsupported", field=name, value=shown, route=f"without {name}=", reason=reason)
+    for metric in spec.metrics or ():
+        _check_metric(metric)
+
+
+def _check_metric(metric: Metric) -> None:
+    call = written(metric)
+    if metric.kind not in ("mean", "conversion") or metric.band is not None:
+        if metric.kind == "ratio":
+            route = f"incr.mean({metric.outcome!r})"
+        else:
+            route = f"incr.mean({metric.outcome!r}) or incr.conversion({metric.outcome!r})"
+        reason = "a merged list compares means and yes or no values"
+        refuse("unsupported", field="metrics", value=metric.name, route=route, reason=reason)
+    if metric.covariates:
+        reason = "a merged list has no adjustment by a covariate"
+        value, route = ", ".join(metric.covariates), f"{call} without covariate="
+        refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
+    for name, unset in OPTIONS.items():
+        if (value := getattr(metric, name)) != unset:
+            reason = "a merged list has no estimate with it"
+            route, shown = f"{call} without {name}=", getattr(value, "kind", value)
+            refuse("unsupported", field=name, value=shown, route=route, reason=reason)
+    for name in ("margin_lift", "margin_diff"):
+        if (value := getattr(metric, name)) is not None:
+            reason = "the effect inside one merged list is not the effect of a rollout"
+            route = f"{call} without {name}= and without role='guardrail'"
+            refuse("unsupported", field=name, value=value, route=route, reason=reason)
+    if metric.missing == "skip":
+        reason = "a user's two values are compared, so a missing one cannot be left out"
+        route = " or ".join(written(metric, f"missing={word!r}") for word in ("zero", "refuse"))
+        refuse("unsupported", field="missing", value="skip", route=route, reason=reason)
 
 
 def sql(data: object, spec: Spec) -> str:
@@ -97,12 +144,10 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     given = spec.design.first_picks
     picks = None if given is None else {as_spelled(t, labels): n for t, n in given.items()}
     if picks is not None and set(picks) != set(labels):  # a spelling two labels share drops one
-        mismatched = sorted(set(picks) ^ set(labels))
+        lacking = sorted(set(picks) - set(labels)) or sorted(set(labels) - set(picks))
         route = f"first_picks={{{control!r}: <pairs>, {other!r}: <pairs>}}"
         reason = "first_picks names each ranker of the table once, and no other"
-        refuse(
-            "undeclared_arm", field="first_picks", value=mismatched[0], route=route, reason=reason
-        )
+        refuse("undeclared_arm", field="first_picks", value=lacking[0], route=route, reason=reason)
 
     tables = {
         text: check_table(

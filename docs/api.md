@@ -477,6 +477,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
 | `Encouragement(...)` | yes | no | yes | no | no | no | no |
 | `Observational(...)` | yes | no | yes | yes | no | no | no |
+| `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.

@@ -313,7 +313,50 @@ def test_the_first_picks_decide_whether_there_is_a_verdict(design, finding, verd
 def test_first_picks_of_other_rankers_are_refused():
     with pytest.raises(incr.IncrementError) as raised:
         analyze(design=incr.Interleaved(first_picks={"current": 5, "other": 5}))
-    assert raised.value.code == "undeclared_arm"
+    assert raised.value.code == "undeclared_arm" and raised.value.value == "other"
+
+
+@pytest.mark.parametrize(
+    ("of_metric", "of_call", "field"),
+    [
+        ({}, {"by": "country"}, "by"),
+        (
+            {},
+            {"sequential": incr.Sequential(method="asymptotic", expected_units=600)},
+            "sequential",
+        ),
+        ({"covariate": "past"}, {}, "covariate"),
+        ({"prior": incr.bayes.Normal(0, 0.1)}, {}, "prior"),
+        ({"days": 7}, {}, "days"),
+        ({"role": "guardrail", "better": "lower", "margin_diff": 0.1}, {}, "margin_diff"),
+        ({"missing": "skip"}, {}, "missing"),
+    ],
+)
+def test_an_option_without_an_estimate_here_is_refused_before_data(of_metric, of_call, field):
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.Spec(metrics=[incr.mean("clicks", **of_metric)], design=incr.Interleaved(), **of_call)
+    assert raised.value.field == field and raised.value.route
+
+
+def test_a_yes_or_no_that_skips_a_missing_value_is_refused_too():
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.Spec(metrics=[incr.conversion("any", missing="skip")], design=incr.Interleaved())
+    assert raised.value.field == "missing" and raised.value.route
+
+
+def test_sizing_is_refused_and_does_not_crash():
+    spec = incr.Spec(metrics=[incr.mean("clicks")], design=incr.Interleaved())
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.sample_size(incr.Baseline.mean(2.0, 1.5), spec, lift=0.05)
+    assert raised.value.route
+
+
+def test_a_gap_with_an_exposure_column_is_refused_with_a_route_that_names_no_skip():
+    data = gap(table()).with_columns(exposed_day=pl.lit(1))
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(data, metrics=[incr.mean("clicks")])
+    assert raised.value.code == "missing_values"
+    assert "missing='zero'" in raised.value.route and "skip" not in raised.value.route
 
 
 def test_first_picks_that_spell_one_boolean_ranker_twice_are_refused():

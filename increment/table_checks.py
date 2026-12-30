@@ -269,7 +269,7 @@ def value_routes(
     """The ways to say what a missing outcome means, and what it is in a table of units."""
     reason = None
     if EXPOSED_DAY in columns:  # `Exposures.units` made it
-        words = ("skip", "zero")
+        words = words[::-1]
         reason = "an empty value there is a unit whose window is not over, or that has no value"
     return " or ".join(written(metric, f"missing={word!r}") for word in words), reason
 
