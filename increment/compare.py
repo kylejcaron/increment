@@ -506,9 +506,10 @@ def _exact_row(
     both = spent / 2.0, spent / 2.0
     scale = "diff" if on_diff else "lift"
     found = finite.compare(counts, scale, test.side, test.null, both if on_diff else ends)
-    other = finite.interval(counts, *(("lift", ends) if on_diff else ("diff", both)))
+    other_scale, other_tails = ("lift", ends) if on_diff else ("diff", both)
+    other = finite.interval(counts, other_scale, other_tails)
     if not test.null and found.direction is None:  # one question on both scales, so one answer
-        other = finite.holding(0.0, *other)
+        other = finite.widened(counts, other_scale, test.side, 0.0, other_tails, *other)
     lift, diff = (other, found[2:4]) if on_diff else (found[2:4], other)
     reason = None
     if not x_c:  # no conversion in control: the lifts not rejected have a lower end and no point
