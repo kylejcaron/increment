@@ -96,7 +96,7 @@ plan = incr.Spec(
 plan.save("checkout.spec")
 ```
 
-`allocation` is the split you planned; it lets Increment check that both versions got their share of users. `covariate` is something you knew about each user before the test. It takes out differences that were there already, so the interval gets shorter from the same users. `margin_diff=0.01` accepts up to one percentage point more users with a refund.
+`allocation` is the split you planned; it lets Increment check that both versions got their share of users. `covariate` is something you knew about each user before the test. It takes out differences that were there already, so the interval gets shorter from the same users. `margin_diff=0.01` accepts up to one percentage point more users with a refund. A limit that is a share of today's rate, such as "no more than 10% more refunds than now", is `margin_lift=0.10` instead.
 
 ## 4. The verdict
 
@@ -117,7 +117,37 @@ arm sizes: consistent with each unit drawn on its own at these shares
 
 ## 5. When it does not pass
 
-With the first 1,500 users alone:
+Suppose you had accepted 0.8 points more refunds, not 1:
+
+```python
+strict = plan.replace(
+    metrics=[
+        incr.mean("revenue", role="primary", better="higher", covariate="spent_before"),
+        incr.conversion("refunded", role="guardrail", better="lower", margin_diff=0.008),
+    ]
+)
+blocked = incr.analyze(users, strict)
+blocked
+```
+```text
+metric    arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding
+revenue   treatment  11.7224  13.4890    0.1489  0.0839        0.2177        lift   0.95        2.97e-06  better
+refunded  treatment  0.0168   0.0229     0.0062  0.0029        0.0095        diff   0.9         0.18      inconclusive
+decision: block (guardrail_inconclusive: refunded with margin_diff=0.008)
+arm sizes: consistent with each unit drawn on its own at these shares
+guardrail_inconclusive: a guardrail is not shown to stay within its margin
+```
+
+Refunds rose by 0.62 points, less than the 0.8 you accepted, and it blocks all the same. Any rise up to 0.95 points fits this data, and that is beyond the limit. An estimate inside a limit does not show that the limit holds: `no_worse` needs the whole interval inside it. So a script reads the verdict, and does not compare `effect` with the limit itself:
+
+```python
+blocked.decision.verdict, blocked.decision.reasons, blocked.row(metric="refunded").finding
+```
+```text
+('block', ('guardrail_inconclusive',), 'inconclusive')
+```
+
+A primary blocks in the same way. With the first 1,500 users alone:
 
 ```python
 early = incr.analyze(users.head(1_500), plan)
