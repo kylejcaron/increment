@@ -75,19 +75,19 @@ def _sums(n: int, m: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
-    """The largest chance, over the control rates, of a worse finding at a true effect on the margin."""
+    """The largest chance, over control rates, that a change on the margin is no worse."""
     if kind == "margin_diff":
         metric = incr.conversion("converted", role="guardrail", better="higher", margin_diff=margin)
         treatment = MARGIN_RATES - margin
     else:
         metric = incr.conversion("converted", role="guardrail", better="higher", margin_lift=margin)
         treatment = MARGIN_RATES * (1 - margin)
-    worse = _grid(_rows(n, m, metric), lambda row: row.finding == "worse").astype(float)
+    passed = _grid(_rows(n, m, metric), lambda row: row.finding == "no_worse").astype(float)
     kept = treatment >= 0
     chance = np.einsum(
         "ix,xy,iy->i",
         _weights(n, MARGIN_RATES[kept]),
-        worse,
+        passed,
         _weights(m, treatment[kept]),
     )
     return float(chance.max())
@@ -136,7 +136,7 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
     figures={
         "margin": Figure(
             PAGE,
-            "largest chance of a worse finding at a margin, over 999 rates, lift and difference",
+            "largest chance a bad change passes the margin, over 999 rates, lift and difference",
             "5%",
             kind="at most",
             near="a margin alike",
