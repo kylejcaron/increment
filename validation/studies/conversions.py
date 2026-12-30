@@ -103,7 +103,7 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
         "null": Figure(
             PAGE,
             "largest chance of a finding with equal rates, "
-            "over 202 rates from 0.0002 to 0.995, lift",
+            "over 202 rates from 0.0002 to 0.995, on the lift",
             "rejected in at most 5%",
             value=0.05,
             kind="at most",
@@ -112,7 +112,7 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
         "coverage": Figure(
             PAGE,
             "smallest chance that the interval holds the truth, "
-            "over 202 rates from 0.0002 to 0.995, lift",
+            "over 202 rates from 0.0002 to 0.995, on the lift",
             "at least 95%",
             value=0.95,
             kind="at least",
