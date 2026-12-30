@@ -2,6 +2,10 @@
 
 The newest release comes first. [GitHub releases](https://github.com/kylejcaron/increment/releases) have the notes of each version.
 
+## Unreleased
+
+- **A later look from a warehouse log is no longer refused when nothing changed.** It touched looks (`sequential=`) read from an `incr.Exposures` on DuckDB or PostgreSQL where amounts are not whole numbers: fractions, averages, and money with refunds. The warehouse added a user's rows in another order from one query to the next, the user's total differed in its last digits, and the look stopped with `changed_look`. Where a row per user is fetched, a user's amounts are now added in the order of their values, so the total is the same every time. It can differ from an earlier release's in its last digits. So a plan whose looks were saved before this release can be refused once more: if no value of yours changed, `incr.explain("changed_look")` says how to go on. Results whose totals stay in the warehouse are unchanged.
+
 ## 0.2.0a2
 
 - `increment[warehouse]` works with SQLGlot from 29.0.1, not only from 30.14, so it can be installed beside packages that still ask for SQLGlot 29.

@@ -140,7 +140,11 @@ Values are summed within a cluster, then §3.1 runs over clusters with the pair 
 
 ### 3.5 Order of rows
 
-DuckDB splits a table over threads, and a plain float sum depends on the split. The new query adds residuals with `fsum` (compensated), so a sum moves in the last digit only; that is within 1e-12. A quantile ranks units, where equal totals must stay equal, so totals that are fetched per unit are rounded to 15 significant digits. Sorting inside the sum (`fsum ... ORDER BY`) would be exact and costs about 40 times as much (measured: 1.8 s for 5 million rows).
+DuckDB splits a table over threads, and a plain float sum depends on the split. The new query adds residuals with `fsum` (compensated), so a sum moves in the last digit only; that is within 1e-12. A quantile ranks units, where equal totals must stay equal, so totals that are fetched per unit are rounded to 15 significant digits.
+
+The rounding does not make a fetched total the same on every read. A total next to a rounding step still flips, and where a refund cancels most of a unit's purchases the last digits are a large share of what is left. A look keeps a digest of every earlier unit's value, so one flipped unit refuses it: on a log nobody changed, second looks on totals of unrounded amounts were refused in 24 of 50 runs at 400 units and in 50 of 50 at 4,000, and totals of two-decimal amounts with refunds in 10 of 10.
+
+So where a row per unit is fetched (a plan with looks, a metric that needs each unit's value, the unit table), the two sums that make a unit's value, a day's rows and then the unit's days, are taken in the order of their values: `fsum(x ORDER BY x)` on DuckDB, `sum(x ORDER BY x)` on PostgreSQL. The same values then give the same float in any order of rows. Columns of whole numbers add up exactly and keep the plain sum. Sums that stay in the warehouse keep it too: no single unit's value is read there, and their SQL is unchanged. The sort is what costs. A look over 1.9 million rows of 200,000 units took 1.1 s with it and 0.16 s without on DuckDB, and 4.3 s against 3.7 s on PostgreSQL. Snowflake and BigQuery take no order inside a sum, so a fetched total is added in their own order there.
 
 ## 4. Nulls and refusals
 
@@ -214,7 +218,7 @@ Ibis gives an `any` over a window only the rows so far on Snowflake and BigQuery
 
 The package sends one query that reads. For SQL in definition files Ibis asks PostgreSQL for the columns through a temporary view, which it drops.
 
-What would differ, all in `statement.py` or the types Ibis picks: sums that lose no digits (`fsum` is DuckDB's; elsewhere each value is cut in two on a grid on which the larger parts add up exactly, and both are given to `SUM`, for squares and products of a metric with several columns, which are subtracted from each other: at a million units PostgreSQL's plain sum was off by up to 8e-12, this one by 2e-16); moving a zoned instant to UTC; `GREATEST` over nulls (handled: none is passed); the days of a unit are unnested from a range, which Ibis has to support for the backend; a date minus a date.
+What would differ, all in `statement.py` or the types Ibis picks: a sum in the order of its values (§3.5: DuckDB and PostgreSQL take `ORDER BY` inside an aggregate); sums that lose no digits (`fsum` is DuckDB's; elsewhere each value is cut in two on a grid on which the larger parts add up exactly, and both are given to `SUM`, for squares and products of a metric with several columns, which are subtracted from each other: at a million units PostgreSQL's plain sum was off by up to 8e-12, this one by 2e-16); moving a zoned instant to UTC; `GREATEST` over nulls (handled: none is passed); the days of a unit are unnested from a range, which Ibis has to support for the backend; a date minus a date.
 
 ## 9. The comparison
 
