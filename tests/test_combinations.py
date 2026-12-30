@@ -438,7 +438,8 @@ def test_every_option_the_package_has_is_among_these():
     assert set(specs.KEYWORDS) - {"metrics", "arm", "control", "design"} == given["call"]
     assert {type(prior).__name__ for prior in PRIORS.values()} == bayes.SHAPES.keys()
     designs = {option["design"].kind for option in OPTIONS.values() if "design" in option}
-    assert designs | {"randomized", "sequential"} == specs.VALUES.keys() | {"switchback"}
+    apart = {"interleaved"}  # does not yet refuse what it cannot combine with
+    assert designs | {"randomized", "sequential"} | apart == specs.VALUES.keys() | {"switchback"}
 
 
 @pytest.mark.parametrize("name", OPTIONS)

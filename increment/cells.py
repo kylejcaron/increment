@@ -100,6 +100,7 @@ METHODS = {
     "order_statistic": "bounds on a quantile from the ordered values",
     "custom": "a statistic of your own",
     "index": "a surrogate index's arm means, with the error of its weights added",
+    "paired_t": "the differences of each unit's two values, and Student's t",
     "wald": "an encouragement's effect on takers, or its uptake",
     "asymptotic": "a boundary that holds at every look, for many units",
     "iptw": "units weighted by their chance of the arm they chose",
