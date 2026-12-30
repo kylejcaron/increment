@@ -102,7 +102,9 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         for scale in SCALES
     }
     q_control, q_treatment = _quotients(row)
-    estimates["lift"] = replace(estimates["lift"], q_control=q_control, q_treatment=q_treatment)
+    estimates["lift"] = _limited(
+        replace(estimates["lift"], q_control=q_control, q_treatment=q_treatment)
+    )
     return Read(row=row, estimates=estimates, definition=definition, directed=directed, made=made)
 
 
@@ -207,8 +209,6 @@ def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | st
     v = rel_c * rel_c + rel_t * rel_t
     if not _usable(v):
         return "no_error_on_scale"
-    if math.sqrt(v) >= UNRELIABLE:  # the core's rule: so noisy a ratio gives no lift
-        return "unreliable_lift"
     return math.log(treatment / control), v, _arm_df(row, scale)
 
 
@@ -246,6 +246,18 @@ def _arm_df(row: ResultRow, scale: str) -> float | None:
     if not _usable(se_c * se_c + se_t * se_t):
         return None
     return welch_df(se_c, counts[0] - 1, se_t, counts[1] - 1)
+
+
+def _limited(lift: ExperimentEstimate) -> ExperimentEstimate:
+    """A lift is left out where its logarithm, or its arms' lean, is too noisy for the core's rule."""
+    if lift.y is None:
+        return lift
+    lean = lift.q_control is not None and lift.q_treatment is not None
+    if math.sqrt(lift.v) >= UNRELIABLE or (
+        lean and math.sqrt(lift.q_control + lift.q_treatment) >= UNRELIABLE
+    ):
+        return replace(lift, y=None, v=None, df=None, reason="unreliable_lift")
+    return lift
 
 
 def _quotients(row: ResultRow) -> tuple[float | None, float | None]:

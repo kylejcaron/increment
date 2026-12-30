@@ -164,6 +164,40 @@ CASES = [
         id="6b-looks-arms-too-noisy-for-a-lift",
     ),
     pytest.param(
+        result(
+            [
+                arms_row(
+                    control=0.005, extra={"control_se": 0.2, "treatment_se": 0.4}, log_lift_se=0.3
+                )
+            ],
+            [incr.mean("y", covariate="x")],
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="unreliable_lift", y=None),
+            "diff": want(reason=None, y=1.0),
+        },
+        id="6c-covariate-even-arms-noisy-plain-control",
+    ),
+    pytest.param(
+        result([arms_row(arm_errors=False, log_lift_se=0.6)]),
+        "y",
+        None,
+        {"lift": want(reason="unreliable_lift", y=None)},
+        id="6d-estimate-log-error-too-large",
+    ),
+    pytest.param(
+        result(
+            [arms_row(extra={"control_se": 3.0, "treatment_se": 4.0})],
+            [incr.mean("y", covariate="x")],
+        ),
+        "y",
+        None,
+        {"lift": want(reason=None, y=math.log(1.1), q_control=0.09, q_treatment=(4.0 / 11) ** 2)},
+        id="6e-covariate-even-arms-small-plain-errors",
+    ),
+    pytest.param(
         result([arms_row()], sample_ratio=MISMATCH),
         "y",
         None,
