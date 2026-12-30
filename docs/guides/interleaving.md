@@ -4,7 +4,7 @@ You have two rankers and want to know which one users choose from. Mix their res
 
 It names a winner. It does not say how much a rollout would change: that takes an ordinary experiment. [What it cannot do](../limitations.md#two-rankers-in-one-list) has the rest.
 
-Credit a click to the ranker that placed the item. An item that both rankers would place next belongs to neither: leave its clicks out. So does an item added after the other list has run out. A user who clicked only such items has 0 for both.
+Credit a click to the ranker that placed the item, by [the steps of the merge](#what-first_picks-is-for). An item that both rankers would place next belongs to neither: leave its clicks out. So does an item added after the other list has run out. A user who clicked only such items has 0 for both.
 
 ## The table
 
@@ -70,15 +70,19 @@ To merge, take at each step the next item of each list that is not placed yet:
 - If they are the same item, place it once. It belongs to neither, and there is no pair to count.
 - When one list has run out, place the rest of the other. Those items belong to neither.
 
+Toss a new coin for every pair. The check of `first_picks` takes the pairs to be drawn one by one, so with one coin for a whole list a fair merge can be flagged. If your merge works another way, for example gives an item both agree on to one side, change it to these steps first.
+
 A fair merge puts each ranker's item first in half of the pairs. Items higher up are chosen more often, so a merge that favours one ranker makes that ranker look better.
 
-Count, for each ranker, the pairs in which its item was placed first. Count them over every merged list you read, whether anyone clicked or not. Name the rankers as the `ranker` column does.
+Count, for each ranker, the pairs in which its item was placed first. Count them over every merged list you read, whether anyone clicked or not. Name the rankers as the `ranker` column does. If the page ended before the second item of a pair, the pair counts for the item that was shown.
+
+Log for every shown item its ranker, or none, and its pair: the counts cannot be rebuilt later. A user whose lists had no competing pair can be left out.
 
 | You give | The result |
 |---|---|
 | counts that split about in half | a verdict that follows the rows, such as `pass` |
 | counts that do not (a fair merge is flagged at most 1 time in 1,000) | `block` with `allocation_mismatch`: find the fault in the merge or the log first |
-| nothing | the same rows, `not_evaluated` with `allocation_not_checked`: nothing shows that the merge was fair |
+| nothing | the same rows, but no verdict can be `pass`, as nothing shows that the merge was fair; a primary that is inconclusive or worse still blocks |
 
 With few pairs only a large bias is found.
 
@@ -120,7 +124,7 @@ A note says when fewer than 20 users are compared, or when a yes or no differs w
 
 ## Check the setup first
 
-- **Compare the present ranker with itself, both lists shuffled a little.** Swap some neighbours in each list at random, each list by its own draws and at the same rate. Neither side should win. Two identical lists have no competing items, so they test nothing; and a shuffle of one list only makes that side worse. A finding of `better` or `worse` (`higher` or `lower` without `better=`) points to a fault in the merge, the log or the counting, although chance alone gives one in about 1 run in 20.
+- **Compare the present ranker with itself, both lists shuffled a little.** Swap some neighbours in each list at random, each list by its own draws and at the same rate. Neither side should win. Two identical lists have no competing items, so they test nothing; and a shuffle of one list only makes that side worse. A finding of `better` or `worse` (`higher` or `lower` without `better=`) points to a fault in the merge, the log or the counting. Chance alone gives such a finding in about 1 of 20 runs.
 - **Keep a small group on the present list alone,** beside the group with merged lists. Compare the two groups as an ordinary experiment (`arm="group"`, what each user did on the whole page). This can show that the merged page is much slower or does harm. A small group finds only large differences, and the merged page holds only part of the new ranker's items, so finding nothing does not show that the new ranker is safe.
 
 ## What it does not do yet
