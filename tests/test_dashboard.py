@@ -327,6 +327,9 @@ def test_every_metric_that_can_be_clicked_opens_rows_that_say_whose_they_are():
     assert clicked == opened == {"spend", "refunded"}
     assert "eu · new" in page.held["panel"] and "us · new" in page.held["panel"]
     assert {row["segment"] for row in page.table("by country")} == {"eu", "us"}
+    some = table().with_columns(country=pl.when(pl.col("id") >= 80).then("country"))
+    panel = read(incr.analyze(some, spec(by="country"))).held["panel"]
+    assert "(missing)" in panel and "__null__" not in panel
 
 
 def test_a_result_by_segment_and_day_is_drawn_without_the_one_by_segment():

@@ -49,8 +49,7 @@ def _metric(words: Words, name: str, rows: Sequence[ResultRow]) -> Html:
 
 
 def _arm(row: ResultRow, words: Words, *, several: bool) -> Html:
-    reason = words.reason(row)
-    where = [] if row.segment is None else [segment_name(row.segment)]
+    reason, where = words.reason(row), row.segment and segment_name(row.segment)
     held = [
         ("Arm", f"{row.arm} against {row.control_arm}"),
         ("Estimand", text.ESTIMANDS.get(row.estimand)),
@@ -64,7 +63,7 @@ def _arm(row: ResultRow, words: Words, *, several: bool) -> Html:
     ]
     return h(
         "div",
-        h("h4", " · ".join([*where, row.arm])) if several else None,
+        h("h4", " · ".join(filter(None, [where, row.arm]))) if several else None,
         facts(held),
         reason and h("p", reason, class_="panel-reason"),
         _groups(words, row),
@@ -122,7 +121,7 @@ def definition(metric: incr.Metric) -> str:
 
 def _exact(words: Words, row: ResultRow) -> Html:
     """The numbers of a row that nothing above it shows, unrounded."""
-    named = [words.name(row), row.segment, row.date, row.arm]
+    named = [words.name(row), row.segment and segment_name(row.segment), row.date, row.arm]
     sides = {"greater": "above", "less": "below", "two-sided": "either side of"}
     side = sides.get(row.alternative)  # a statistic of your own may not say
     judged = {None: None, True: "yes", False: "no"}[row.selected]
