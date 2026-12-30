@@ -116,7 +116,7 @@ The scale follows the experiments' precision, `a = 3 * median(se)`, and the fact
 
 The hyperparameters are integrated on a nested lattice. Each true effect is then a two-part Normal mixture, read from its characteristic function where a part is narrower than the lattice. A line holds at most 2,049 nodes (`_LINE_NODES`). Past that, `fit` raises `ArithmeticError` and the record gives `model_not_integrated`. Measured on pairs of experiments whose standard errors are 300 and 400 times apart, a fit with its three reads (`next_effect`, `average_with_monitored`, `weighted_total`) took about 8 and 9 seconds on one scale; a pair 440 times apart was refused (no forecast and no total, `model_not_integrated`).
 
-`next_effect()`, `average_with_monitored` and `weighted_total` give the forecast, the mean with its error and ends, and the total with each experiment's effect. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`.
+`next_effect()`, `average_with_monitored` and `weighted_total` give the forecast, the mean with its error, and the total with each experiment's effect; the record makes the mean's Normal ends itself (section 6). The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`.
 
 ## 6. Experiments with looks
 
