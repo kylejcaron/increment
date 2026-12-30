@@ -411,6 +411,22 @@ def test_a_result_with_several_arms_and_no_arm_names_one_with_arm(tmp_path):
     assert "arm=" in str(found)
 
 
+def test_an_arm_no_result_has_is_refused_but_one_some_have_is_read(tmp_path):
+    results = {"e1": result([saved_row(arm="b")]), "e2": result([saved_row(arm="c")])}
+    store = stored(tmp_path, results)
+    with pytest.raises(IncrementError) as refused:
+        incr.program.record(store, table(results), "y", arm="bb")
+    assert (refused.value.code, refused.value.field, refused.value.value) == (
+        "invalid_option",
+        "arm",
+        "bb",
+    )
+    assert refused.value.allowed == ("b", "c")
+    assert refused.value.route == "arm=<one of 'b', 'c'>"
+    found = incr.program.record(store, table(results), "y", arm="b")
+    assert [line.reason for line in found.experiments] == [None, "no_row"]
+
+
 def unusable(kind):
     if kind == "allocation_mismatch":
         return {"e6": result([saved_row()], sample_ratio=MISMATCH)}
@@ -818,22 +834,24 @@ def test_bad_units_are_refused_together_before_the_store_is_read(tmp_path, third
     assert refused.value.code == "out_of_range"
     assert refused.value.value == (-1.0, math.inf)
     assert refused.value.details["rows"] == (1, 3)
+    assert refused.value.details["experiments"] == ("e1", "e3")
 
 
 @pytest.mark.parametrize(
-    ("units", "named"),
+    ("units", "value", "named"),
     [
-        pytest.param(["ten", "20", "30"], "e1, e2, e3", id="text"),
-        pytest.param([True, 20.0, 30.0], "e1", id="flag"),
+        pytest.param(["ten", "20", "30"], ("ten", "20", "30"), ("e1", "e2", "e3"), id="text"),
+        pytest.param([True, 20.0, 30.0], True, ("e1",), id="flag"),
     ],
 )
-def test_units_that_are_not_numbers_are_refused_by_name(tmp_path, units, named):
+def test_units_that_are_not_numbers_are_refused_by_name(tmp_path, units, value, named):
     results = differences(DIFFS[:3], ERRORS[:3])
     frame = pd.DataFrame({"experiment": list(results), "units": pd.Series(units, dtype=object)})
     with pytest.raises(IncrementError) as refused:
         incr.program.record(stored(tmp_path, results), frame, "y")
     assert refused.value.code == "invalid_option"
-    assert refused.value.value == named
+    assert refused.value.value == value
+    assert refused.value.details["experiments"] == named
     assert refused.value.route.startswith("experiments=")
 
 
@@ -858,6 +876,8 @@ def test_a_launch_that_is_not_true_or_false_is_refused(tmp_path):
     with pytest.raises(IncrementError) as refused:
         tracked(tmp_path, results, columns)
     assert refused.value.code == "invalid_option"
+    assert refused.value.value == (1, 0, 1)
+    assert refused.value.details["experiments"] == ("e1", "e2", "e3")
     assert refused.value.details["rows"] == (1, 2, 3)
     assert refused.value.route.startswith("experiments=")
 

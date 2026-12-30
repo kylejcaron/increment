@@ -212,10 +212,13 @@ def record(
         arm = label(arm)
     table = _table(experiments)
     reads = {}
+    treated: set[str] = set()
     for name in table.names:
         result = _load(store, name, before)
         if result is not None:
             reads[name] = reading.read(result, metric, arm)
+            if arm is not None:
+                treated.update(row.arm for row in result.rows)
     if reads and not any(metric in one.metrics for one in reads.values()):
         declared = sorted({name for one in reads.values() for name in one.metrics})
         refuse(
@@ -224,6 +227,16 @@ def record(
             value=metric,
             allowed=declared,
             route=one_of("metric", declared),
+        )
+    if reads and arm is not None and arm not in treated:
+        arms = sorted(treated)
+        refuse(
+            "invalid_option",
+            field="arm",
+            value=arm,
+            allowed=arms,
+            route=one_of("arm", arms),
+            reason="none of the results read has this treatment arm",
         )
     reads = reading.agree(reads)
     found = tuple(
@@ -286,6 +299,31 @@ def _shown(value: Any) -> str:
         return "a number too large for a float"
 
 
+SHOWN_ROWS = 5  # offending values a refusal of the table shows; the rest are counted in its reason
+
+
+def _as_written(value: Any) -> object:
+    """A cell as the user wrote it: a Decimal as a float, numbers and text as they are."""
+    if isinstance(value, Decimal):
+        return _unit(value)
+    return value if isinstance(value, str | numbers.Real) else hidden(value)
+
+
+def _offending(values: Sequence[Any], rows: Sequence[int]) -> object:
+    """The offending values: the one value, or the first five in the table's order."""
+    shown = tuple(_as_written(values[row - 1]) for row in rows[:SHOWN_ROWS])
+    return shown[0] if len(rows) == 1 else shown
+
+
+def _who(names: Sequence[str], rows: Sequence[int]) -> str:
+    """The experiments of some rows, at most five, then how many more."""
+    return _capped([repr(names[row - 1]) for row in rows])
+
+
+def _details(names: Sequence[str], rows: Sequence[int]) -> dict[str, object]:
+    return {"rows": list(rows), "experiments": [names[row - 1] for row in rows]}
+
+
 def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     """The units each experiment launched, None where missing; refused, all at once, where one is
     not a number, or is negative or not finite."""
@@ -300,10 +338,11 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
         refuse(
             "invalid_option",
             field="units",
-            value=", ".join(names[row - 1] for row in text),
+            value=_offending(values, text),
             allowed="numbers at least 0, or missing",
             route="experiments=<the table with units as numbers at least 0, or missing>",
-            details={"rows": text},
+            reason=f"the units of {_who(names, text)} are not numbers",
+            details=_details(names, text),
         )
     units = [None if absent else _unit(value) for value, absent in zip(values, gone, strict=True)]
     bad = [
@@ -312,15 +351,14 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
         if value is not None and not (math.isfinite(value) and value >= 0)
     ]
     if bad:
-        said = "; ".join(f"{names[row - 1]!r} has {_shown(values[row - 1])}" for row in bad)
-        offending = tuple(values[row - 1] for row in bad)
+        said = _capped([f"{names[row - 1]!r} has {_shown(values[row - 1])}" for row in bad])
         refuse(
             "out_of_range",
             field="units",
-            value=offending[0] if len(offending) == 1 else offending,
+            value=_offending(values, bad),
             route="experiments=<the table with units as numbers at least 0, or missing>",
             reason=said,
-            details={"rows": bad},
+            details=_details(names, bad),
         )
     return units
 
@@ -339,10 +377,11 @@ def _launches(column: Any, names: Sequence[str]) -> list[bool | None]:
         refuse(
             "invalid_option",
             field="launched",
-            value=", ".join(names[row - 1] for row in bad),
+            value=_offending(values, bad),
             allowed="true, false or missing",
             route="experiments=<the table with launched as true, false or missing>",
-            details={"rows": bad},
+            reason=f"the launch of {_who(names, bad)} is neither true nor false",
+            details=_details(names, bad),
         )
     return [not absent and bool(value) for value, absent in zip(values, gone, strict=True)]
 

@@ -189,12 +189,12 @@ def one_of(field: str, values: Iterable[object]) -> str:
 
 
 def _shown(value: object) -> object:
-    """A single value as it is, or a short tuple of numbers; anything that holds more, perhaps a
-    column's, as its type."""
+    """A single value as it is, or a short tuple of numbers or text; anything that holds more,
+    perhaps a column's, as its type."""
     if (
         isinstance(value, tuple)
         and len(value) <= SHOWN
-        and all(isinstance(one, Real) for one in value)
+        and all(isinstance(one, Real | str) for one in value)
     ):
         return plain(value)
     return hidden(value) if isinstance(value, Mapping | list | tuple) else plain(value)
