@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from typing import NamedTuple
 
@@ -66,14 +67,16 @@ class Tally:
     def __init__(self) -> None:
         self.lift: list[int] = []
         self.diff: list[int] = []
-        self.shrunk: list[int] = []
-        self.own: list[int] = []
+        self.shrunk: list[float] = []  # per run: the share of its segments that hold it
+        self.own: list[float] = []
         self.width: list[float] = []
         self.missing = 0
 
     def add(self, cell: Cell) -> None:
-        self.shrunk.extend(cell.shrunk)
-        self.own.extend(cell.own)
+        if cell.shrunk:
+            self.shrunk.append(float(np.mean(cell.shrunk)))
+        if cell.own:
+            self.own.append(float(np.mean(cell.own)))
         if cell.lift is None or cell.diff is None:
             self.missing += 1
             return
@@ -190,7 +193,7 @@ def one_run(job: tuple[int, int, str]) -> tuple[float, str, list[tuple[int, Cell
     return time.perf_counter() - begun, world, cells
 
 
-def rate(values: list[int]) -> str:
+def rate(values: Sequence[float]) -> str:
     """A rate and one standard error of the simulation; a dash without values."""
     if not values:
         return "–"
