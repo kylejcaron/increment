@@ -161,6 +161,21 @@ def test_the_answer_comes_first_in_plain_words(data, changes, said):
         assert one in page.said["answer"], page.said["answer"]
 
 
+@pytest.mark.parametrize("role", ["primary", "guardrail", "secondary", None])
+def test_a_verdict_on_a_long_term_metric_says_that_it_rests_on_a_prediction(role):
+    index = incr.surrogate.scored("spend", outcome="ltv")
+    margin = {"margin_lift": 0.05} if role == "guardrail" else {}
+    long_term = incr.long_term(index, role=role, better="higher", **margin)
+    metrics = [*spec().metrics, long_term]
+    sentence = incr.explain("verdict_on_prediction")
+
+    page = read(table(), spec(metrics=metrics))
+    printed = " ".join(str(incr.analyze(table(), spec(metrics=metrics))).split())
+
+    assert (sentence in page.said["answer"]) is (role in ("primary", "guardrail"))
+    assert (sentence in printed) is (role in ("primary", "guardrail"))
+
+
 def test_an_open_result_is_no_harm_when_the_arm_sizes_were_not_checked():
     page = read(table(new=1.0), spec(design=incr.Randomized()))
     assert incr.explain("allocation_not_declared") in page.said["answer"]
@@ -375,11 +390,13 @@ def test_six_arms_have_lines_that_differ():
 
 
 def test_several_columns_are_split_each_by_itself_and_a_metric_without_segments_is_named():
-    plan = spec(metrics=[*spec().metrics, incr.quantile("spend", 0.5, name="median")])
+    long_term = incr.long_term(incr.surrogate.scored("spend", outcome="ltv"))
+    plan = spec(metrics=[*spec().metrics, incr.quantile("spend", 0.5, name="median"), long_term])
     data = table().with_columns(half=pl.col("id") < N // 2)
     page = read(data, plan, by=["country", "half"])
     assert "By country" in page.said["segments"]
     assert "By half" in page.said["segments"]
+    assert any("by an index of spend" in said for said in page.said.values())
     assert "median" not in page.said["segments"]
     assert "Effects by segment of half: median" in page.said["about"]
     assert "Effects by day, cumulative: no date= was given" in page.said["about"]

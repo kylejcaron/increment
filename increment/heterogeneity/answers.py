@@ -5,7 +5,7 @@ Section numbers are those of docs/development/methods/heterogeneity.md.
 
 import math
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import partial
 from typing import Any, ClassVar, NamedTuple
@@ -19,8 +19,8 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.heterogeneity.pool import pooled_mean, shrink, spread_of
 from increment.numerics import critical
+from increment.pool import FEWEST, pooled_mean, shrink, spread_of
 from increment.result import Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
@@ -28,7 +28,6 @@ from increment.tables import Piece, Printed, as_frame, as_text
 
 SCALES = ("lift", "diff")
 PRIOR = 0.30  # typical spread between segments, as a share of control's mean, before looking (§4)
-FEWEST = 3  # segments from which the pooled effect has an interval worth showing (§3)
 SURE = 0.95  # chance of a gain from which a segment is said to gain (§6)
 NOISE = 2.0  # typical errors between the mean effect and the cost past which nothing is priced (§6)
 
@@ -198,6 +197,8 @@ WORDS = (*KEYS, "segment", "method", "reason")
 # The notes of a result that say that a metric left units out.
 LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
+# Where a row keeps the error of its own users, apart from one that all its metric's rows share.
+ALONE = {"lift": "_users_log_lift_se", "diff": "_users_diff_se"}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
@@ -208,9 +209,10 @@ class _Declared(NamedTuple):
 
     rows: Sequence[ResultRow]
     better: Mapping[str | None, str | None]  # by metric
-    declare: str  # how to say which way is better
+    declare: Mapping[str | None, str]  # by metric: how to say which way is better
     alpha: float
     backend: str | None
+    word: str = "segments"  # what the answer in words calls them
 
 
 def _opened(result: object) -> _Declared:
@@ -236,7 +238,7 @@ def _opened(result: object) -> _Declared:
         route += "every segment, and a metric that leaves no unit out"
         refuse("unsupported", field="by", value=spec.by, route=route, reason=reason)
     better = {metric.name: metric.better for metric in spec.metrics}
-    declare = "better='higher' on the metric in incr.analyze(...)"
+    declare = dict.fromkeys(better, "better='higher' on the metric in incr.analyze(...)")
     return _Declared(result.rows, better, declare, spec.alpha, result.backend)
 
 
@@ -265,7 +267,14 @@ def _apart(result: Result) -> bool:
 
 
 def _from_table(frame: nw.DataFrame) -> _Declared:
-    """Estimates made elsewhere, under the names of a result's full detail."""
+    """Estimates made elsewhere, under the names of a result's full detail.
+
+    Without a column `segment`, a column `experiment` names the rows, and they are experiments.
+    """
+    given = frame.columns
+    column = "experiment" if "experiment" in given and "segment" not in given else "segment"
+    if column in given:
+        frame = frame.rename({column: "segment"})
     held = [
         name
         for name in (*WORDS, *ENDS, *ERRORS.values(), *LEVELS, *COUNTS)
@@ -276,10 +285,11 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
         route = "a column log_lift_se: the error of the lift divided by 1 + lift"
         refuse("unknown_column", field="result", value="lift_se", route=route, reason=reason)
     if "segment" not in held or not any({*pair} <= {*held} for pair in ERRORS.items()):
-        route = "result=<a table with the columns segment, and lift and log_lift_se or diff and diff_se>"
-        refuse("unknown_column", field="result", value=None, allowed=frame.columns, route=route)
+        named = column if column in given else "segment or experiment"
+        route = f"result=<a table with the columns {named}, and lift and log_lift_se or diff and diff_se>"
+        refuse("unknown_column", field="result", value=None, allowed=given, route=route)
     if "clusters_control" in frame.columns and not all(missing(frame["clusters_control"])):
-        reason = "only the result itself shows whether its segments share clusters"
+        reason = f"only the result itself shows whether its {column}s share clusters"
         route = "result=<what incr.analyze returned>"
         refuse("unsupported", field="result", value=None, route=route, reason=reason)
     columns = {}
@@ -295,9 +305,9 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     rows = [ResultRow(**blank | dict(zip(held, line, strict=True))) for line in cells]
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
-        reason = "each segment has one row, with its name, for each metric, estimand and arm"
-        route = "result=<the table with one row for each segment>"
-        refuse("ambiguous_labels", field="segment", value=None, route=route, reason=reason)
+        reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
+        route = f"result=<the table with one row for each {column}>"
+        refuse("ambiguous_labels", field=column, value=None, route=route, reason=reason)
     better = dict.fromkeys(row.metric for row in rows)
     if "better" in frame.columns:
         for row, way in zip(rows, frame["better"].to_list(), strict=True):
@@ -306,8 +316,9 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
                 route, reason = "one word of better for each metric", "a metric has both"
                 refuse("conflicting_option", field="better", value=way, route=route, reason=reason)
             better[row.metric] = way
-    declare = "a column better in the table, with 'higher' for a metric that should rise"
-    return _Declared(rows, better, declare, DEFAULTS["alpha"], str(frame.implementation))
+    route = "a column better in the table, with 'higher' for a metric that should rise"
+    declare, backend = dict.fromkeys(better, route), str(frame.implementation)
+    return _Declared(rows, better, declare, DEFAULTS["alpha"], backend, f"{column}s")
 
 
 def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow]]:
@@ -329,17 +340,26 @@ def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow
 
 
 def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
-    """A segment's estimate and its variance; a lift's are those of the log ratio."""
+    """A segment's estimate and its variance; a lift's are those of the log ratio.
+
+    A row that keeps the error of its own users is compared by it: what the segments share cancels
+    in their differences where they move the same inputs.
+    """
     if scale == "diff":
-        point, se = row.diff, row.diff_se
+        point = row.diff
     elif _by_counts(row):
         return _from_counts(row)
     else:
         point = None if row.lift is None or row.lift <= -1.0 else math.log1p(row.lift)
-        se = row.log_lift_se
+    se = _error(row, scale)
     if point is None or se is None or not sys.float_info.min <= se * se < math.inf:
         return None
     return point, se * se
+
+
+def _error(row: ResultRow, scale: str) -> float | None:
+    """The error a segment is compared by: that of its own users, where the row keeps it."""
+    return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
 
 
 def _by_counts(row: ResultRow) -> bool:
@@ -396,13 +416,13 @@ def _about(key: Iterable[str | None]) -> str:
 
 def _why_lost(row: ResultRow, scale: str) -> str:
     """Why a segment does not take part."""
-    if getattr(row, scale) is not None and getattr(row, ERRORS[scale]):
+    if getattr(row, scale) is not None and _error(row, scale):
         return "not_representable"  # it has an error, whose square no float holds
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
-def _small(key: tuple, members: Iterable[ResultRow]) -> list[Note]:
-    """The result's caution about small segments, and what it means here."""
+def _small(key: tuple, members: Collection[ResultRow], word: str = "segments") -> list[Note]:
+    """The cautions about a group: small segments, and an error that its rows share."""
     units, clusters = {}, {}
     for row in members:
         n = [row.n_control, row.n_treatment]
@@ -425,10 +445,16 @@ def _small(key: tuple, members: Iterable[ResultRow]) -> list[Note]:
     for code, (found, what, words) in said.items():
         if found:
             message = (
-                f"{words} in {listed(map(_plain, found), 'segments')}: errors measured on so few {what} are themselves uncertain, "
+                f"{words} in {listed(map(_plain, found), word)}: errors measured on so few {what} are themselves uncertain, "
                 "so differences are found too often"
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
+    if any(ALONE["diff"] in row.extra for row in members):
+        message = (
+            "the intervals that compare or pool segments leave out the error of the index's "
+            "weights, which each row's own interval holds; with few past users they are too narrow"
+        )
+        notes.append(Note("weights_error_left_out", message, key[0]))
     return notes
 
 
@@ -456,6 +482,7 @@ def test(
     `diff_se`. `log_lift_se` is the error of log(1 + lift): if your tool gives the error of the lift
     itself, divide it by 1 + lift. `metric` and `arm` tell several apart;
     `alpha` is then 0.05, and shrunk differences need `control`, each segment's mean there.
+    Rows named by `experiment` instead of `segment` are experiments, and the answer says so.
     """
     source = _opened(result)
     groups = _groups(source, metric)
@@ -463,7 +490,7 @@ def test(
     priors = _checked_priors(prior_spread)
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
-        notes += _small(key, members)
+        notes += [note for note in _small(key, members, source.word) if note not in notes]
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
             row, equal = _difference(group, scale, alpha)
@@ -473,17 +500,18 @@ def test(
             if prior is None and row.q is not None:
                 notes.append(_no_scale(key))
             if equal:
-                message = f"on {scale}, the segments' estimates are equal to rounding"
+                message = f"on {scale}, the {source.word}' estimates are equal to rounding"
                 details = {"scale": scale}
                 notes.append(Note("equal_segments", message, key[0], key[2], details=details))
-        summary.append(f"{group.name}: {_in_words(rows[-2:])}")
+        summary.append(f"{group.name}: {_in_words(rows[-2:], source.word)}")
     if any(one.confidence not in (None, 1.0 - alpha) for one in segments):
         message = (
             "the intervals of effect hold at `confidence`, as analysed, and those of shrunk at "
             f"{1.0 - alpha:.4g}: do not compare their widths"
         )
         notes.append(Note("two_levels", message, details={"shrunk": 1.0 - alpha}))
-    if any(row.finding == "inconclusive" for row in rows):
+    # `test_power` plans segments of one experiment, not experiments.
+    if source.word == "segments" and any(row.finding == "inconclusive" for row in rows):
         summary.append(
             "Few or noisy segments can hide a difference: incr.heterogeneity.test_power says how "
             "often one would be found."
@@ -606,12 +634,12 @@ def _effects(
     ]
 
 
-def _in_words(rows: Sequence[Difference]) -> str:
+def _in_words(rows: Sequence[Difference], word: str) -> str:
     """What the tests of a metric say, on both scales at once where they agree."""
     said = {
-        "differs": "the effect differs between segments",
-        "inconclusive": "no sign that the effect differs between segments",
-        "unavailable": "too few segments have an estimate to compare",
+        "differs": f"the effect differs between {word}",
+        "inconclusive": f"no sign that the effect differs between {word}",
+        "unavailable": f"too few {word} have an estimate to compare",
     }
     parts = []
     for finding, words in said.items():
@@ -787,7 +815,7 @@ def rollout(
     priors = _checked_priors(prior_spread)
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
-        notes += _small(key, members)
+        notes += [note for note in _small(key, members, source.word) if note not in notes]
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
@@ -851,9 +879,8 @@ def _check_direction(names: Iterable[str | None], source: _Declared) -> None:
         about = "the metric" if name is None else repr(name)
         if way is None:
             reason = f"nothing says whether a higher {about} is good"
-            refuse(
-                "missing_option", field="better", value=None, route=source.declare, reason=reason
-            )
+            route = source.declare[name]
+            refuse("missing_option", field="better", value=None, route=route, reason=reason)
         if way == "lower":
             reason = f"{about} should fall, and a rollout is priced by how much it adds"
             route = "metric='<one that should rise>'"

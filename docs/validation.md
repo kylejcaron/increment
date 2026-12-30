@@ -67,6 +67,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [looks](guides/looks.md), and [plans](guides/planning.md) for them
 - [switchbacks](guides/switchbacks.md) with few stores
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
+- [long-term effects](guides/long-term.md): a surrogate index checked on past experiments, and how often its interval holds
 
 To get a simulated number again, run `uv run python -m validation <topic>` in a copy of the repository, for example `uv run python -m validation small_samples`. Some topics take hours. The command prints the page's number beside the new one and says `same`, if they agree within five of the simulation's errors and the page's rounding, or `moved`. `uv run python -m validation --list` names every number it covers, and its page. Some simulated numbers on our pages are not among them. A fast test, which draws nothing, fails when a page no longer shows a number on that list. More in [validation/README.md](https://github.com/kylejcaron/increment/blob/main/validation/README.md).
 
