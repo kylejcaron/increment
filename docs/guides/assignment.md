@@ -76,7 +76,7 @@ weights.units
 40
 ```
 
-The table is a dataframe, a table in a warehouse or a saved `Summary`, and the keywords are those of `incr.summarize`; a bandit needs no control. The goal and the bar are each an `incr.mean` or an `incr.conversion`; `cap=`, `floor=` and `missing=` work on them, and `by=`, `days=`, `covariate=`, `sequential=` and whole clusters are refused. An arm with no rows yet gets weight if the allocation of `design=incr.Randomized(...)` names it.
+The table is a dataframe, a table in a warehouse or a saved `Summary`, and the keywords are those of `incr.summarize`; a bandit needs no control. The goal and the bar are each an `incr.mean` or an `incr.conversion`; `missing=` works on both, `cap=` and `floor=` on a mean, and `by=`, `days=`, `covariate=`, `sequential=` and whole clusters are refused. An arm with no rows yet gets weight if the allocation of `design=incr.Randomized(...)` names it.
 
 From sums you already have, pass each arm's results instead.
 

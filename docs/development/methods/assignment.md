@@ -50,7 +50,7 @@ An experiment named by some range is *layered*; the others are *standalone*. The
 
 ### 1.4 Bandit input
 
-`bandit_weights(arms, spec=None, *, minimize=None, maximize=None, require=None, **keywords)` (`ban:213-219`). `arms` that is a `Mapping` holds the sums, as below, and takes no `spec` and no keyword of one; anything else is a table (§1.5).
+`bandit_weights(arms, spec=None, *, minimize=None, maximize=None, require=None, **keywords)`; in 0.1 (`ban:213-219`) there was no `spec` and no keyword of one. `arms` that is a `Mapping` holds the sums, as below, and takes no `spec` and no keyword of one; anything else is a table (§1.5).
 
 - `arms`: a `Mapping` of 2 to 50 arm keys (text of §1.2) to a `Mapping` of metric name to summary (`ban:106-125`). Arms are used in sorted key order (by code point, which is also UTF-8 byte order), whatever order they come in (`ban:118`).
 - A **summary** is a `Mapping` with exactly the fields `n, successes` (*yes or no per unit*) or `n, mean` with or without `sd` (*a number per unit*) (`ban:128-141`). A metric is of one kind in all arms; the first arm in key order sets it (`ban:185-191`).
@@ -70,6 +70,8 @@ An experiment named by some range is *layered*; the others are *standalone*. The
 With a mapping the caller computes the summaries. `sd` is meant with divisor `n - 1` (`bguide:106-107`); the formulas of §3.2 use `(n - 1) s²` as the sum of squares.
 
 ### 1.5 A table in place of the sums
+
+Added after 0.1, as are `units` and the notes' `metric` and `arm` (§13): the rules are those of `increment/assignment/bandits.py`, checked against no saved call.
 
 `arms` may be a table with a row per unit (in memory or in a warehouse) or a `Summary`, with `spec` and its keywords saying how to read it. The core's reader gives each arm's moments of the goal's and the bar's metric, so `missing=`, `cap=` and `floor=` act before the rule; a warehouse adds up in the warehouse. Then:
 
