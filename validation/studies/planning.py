@@ -1,4 +1,4 @@
-"""The simulated powers of docs/guides/planning.md, docs/limitations.md and docs/differences.md."""
+"""The simulated planning figures of docs/guides/planning.md and the pages that repeat them."""
 
 import math
 from collections.abc import Callable, Iterator
@@ -7,7 +7,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, average, share, study
 
 GUIDE = "docs/guides/planning.md"
 SIZING = "docs/development/methods/sequential_sizing.md"
@@ -166,6 +166,30 @@ def looks_power(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return {"lowest": scaled[0], "highest": scaled[-1]} | {name: found[name] for name in ADDED}
 
 
+def _frames(
+    sizes: tuple[int, int], lift: float, draw: Draw, rng: np.random.Generator
+) -> list[pl.DataFrame]:
+    """Each arm's users in the order they arrive."""
+    return [
+        pl.DataFrame(
+            {
+                "v": np.full(size, arm),
+                "u": np.arange(size) + offset,
+                "e": (np.arange(size) + 0.5) / size,  # both arms arrive evenly
+                **draw(rng, size, got),
+            }
+        )
+        for arm, size, offset, got in zip(
+            ("control", "treatment"), sizes, (0, sizes[0]), (0.0, lift), strict=True
+        )
+    ]
+
+
+def _seen(frames: list[pl.DataFrame], look: int, looks: int) -> pl.DataFrame:
+    """The users of both arms at a look, after equal shares of each arm."""
+    return pl.concat([frame.head(-(-look * frame.height // looks)) for frame in frames])
+
+
 def _plan_hits(
     spec: incr.Spec, plan, lift: float, draw: Draw, runs: int, rng: np.random.Generator
 ) -> int:
@@ -174,34 +198,20 @@ def _plan_hits(
     looks = plan.sequential.looks
     hits = 0
     for _ in range(runs):
-        frames = []
-        for arm, size, offset, got in zip(
-            ("control", "treatment"), sizes, (0, sizes[0]), (0.0, lift), strict=True
-        ):
-            frames.append(
-                pl.DataFrame(
-                    {
-                        "v": np.full(size, arm),
-                        "u": np.arange(size) + offset,
-                        "e": (np.arange(size) + 0.5) / size,  # both arms arrive evenly
-                        **draw(rng, size, got),
-                    }
-                )
-            )
+        frames = _frames(sizes, lift, draw, rng)
         # The last look first: a run found there needs no other.
         for look in range(looks, 0, -1):
             seen = [-(-look * size // looks) for size in sizes]
             if min(seen) < FLOOR:
                 break
-            data = pl.concat([frame.head(n) for frame, n in zip(frames, seen, strict=True)])
-            if _told(data, spec):
+            if _told(_seen(frames, look, looks), spec):
                 hits += 1
                 break
     return hits
 
 
 @study(
-    runs=300,
+    runs=10_000,
     figures={
         # "one in three" read as between one in three and a half and one in 2.7.
         "short": Figure(
@@ -228,18 +238,114 @@ def pilots(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return {"short": share(short, runs)}
 
 
+# Store effects and sizes of five kinds, as first measured: how alike a store's users are, the
+# variation of store sizes, their mean size and whether the effects are skewed.
+STORES = ((0.05, 0.0, 42, False), (0.2, 0.0, 42, False), (0.2, 0.6, 42, False))
+STORES += ((0.2, 0.0, 42, True), (0.02, 0.0, 1000, False))
+
+
+@study(
+    runs=20_000,
+    figures={
+        # "more often ... than" read as more than half of pilots, in every kind of store.
+        "too many": Figure(
+            GUIDE,
+            "plans from 20 stores that ask for more than needed (lowest of 5 kinds of store)",
+            "more often asks for too many than for too few",
+            kind="at least",
+            value=0.5,
+        ),
+    },
+)
+def few_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """Sizes for +5% from pilots of 20 stores, against the size their true spread needs."""
+    by_store = incr.Randomized(cluster="store")
+    found = []
+    for icc, cv, size, skewed in STORES:
+        truth = incr.Baseline.mean(10.0, 1.0, cluster_size=size, icc=icc, cluster_size_cv=cv)
+        needed = incr.sample_size(truth, lift=0.05).n_control
+        over = 0
+        for _ in range(runs):
+            sizes = np.full(20, size)
+            if cv:
+                spread = math.log1p(cv**2)
+                drawn = size * rng.lognormal(-spread / 2, math.sqrt(spread), 20)
+                sizes = np.maximum(2, np.round(drawn)).astype(int)
+            effects = rng.exponential(1.0, 20) - 1 if skewed else rng.normal(size=20)
+            store = np.repeat(np.arange(20), sizes)
+            noise = rng.normal(size=len(store)) * math.sqrt(1 - icc)
+            pilot = pl.DataFrame(
+                {"store": store, "y": 10 + effects[store] * math.sqrt(icc) + noise}
+            ).with_columns(arm=pl.lit("control"))
+            baseline = incr.Baseline.from_data(
+                pilot, incr.mean("y"), arm="arm", control="control", design=by_store
+            )
+            over += incr.sample_size(baseline, lift=0.05).n_control > needed
+        found.append(share(over, runs))
+    return {"too many": min(found, key=lambda got: got.value)}
+
+
 @study(
     runs=2_000,
     figures={
+        # "almost to the end" read as at least 95% of the users planned.
+        "used": Figure(
+            GUIDE,
+            "without any lift, share of the planned users a monitored experiment takes",
+            "almost to the end",
+            kind="at least",
+            value=0.95,
+        ),
+    },
+)
+def no_lift(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """A plan of 14 looks for +10% on values with sd = mean, run without any lift."""
+    metric = incr.mean("y")
+    spec = _spec(metric, 0.5, 14)
+    plan = incr.sample_size(incr.Baseline.mean(20.0, 20.0), spec, metric="y", lift=0.1)
+    spec = spec.replace(sequential=plan.sequential)
+    used = []
+    for _ in range(runs):
+        frames = _frames((plan.n_control, plan.n_treatment), 0.0, _exponential, rng)
+        share_used = 1.0
+        for look in range(1, 15):
+            data = _seen(frames, look, 14)
+            if _told(data, spec):
+                share_used = data.height / plan.n_total
+                break
+        used.append(share_used)
+    return {"used": average(used)}
+
+
+ENDS = {"lowest": ("conversion 10%", 0.9, 0.5), "highest": ("lognormal 1", 0.2, -0.5)}
+
+
+@study(
+    runs=2_000,
+    figures={
+        "lowest": Figure(SIZING, "77 plans, lowest power", "0.790", near="Simulated power"),
+        "highest": Figure(SIZING, "77 plans, highest power", "0.992", near="Simulated power"),
+    },
+)
+def end_plans(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """The two plans of the 77 that first gave the lowest and the highest power."""
+    plans = {case[:3]: case for case in _skewed_plans()}
+    return {key: _power_of_plan(*plans[case], runs, rng) for key, case in ENDS.items()}
+
+
+# A screen: at the first measurement's 2,000 experiments a plan the 77 take hours. At 200 the least
+# of 77 lies near 0.75 even when every plan has 0.80, and passes from about 0.63: it sees a plan
+# that lost much of its power, not 0.790 against 0.80. `end_plans` holds the ends.
+@study(
+    runs=200,
+    figures={
         "least": Figure(
             "docs/differences.md",
-            "77 plans with unequal arms and skewed values, least power",
+            "least power over 77 plans with unequal arms and skewed values, 200 experiments each",
             "79.6%",
             kind="at least",
             near="77 simulated plans",
         ),
-        "lowest": Figure(SIZING, "77 plans, lowest power", "0.790", near="Simulated power"),
-        "highest": Figure(SIZING, "77 plans, highest power", "0.992", near="Simulated power"),
     },
 )
 def seventy_seven_plans(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -247,8 +353,7 @@ def seventy_seven_plans(runs: int, rng: np.random.Generator) -> dict[str, Measur
     powers = [_power_of_plan(*case, runs, rng) for case in _skewed_plans()]
     if len(powers) != 77:
         raise ValueError(f"{len(powers)} plans, not the 77 the pages count")
-    ordered = sorted(powers, key=lambda got: got.value)
-    return {"least": ordered[0], "lowest": ordered[0], "highest": ordered[-1]}
+    return {"least": min(powers, key=lambda got: got.value)}
 
 
 def _skewed_baseline(name: str) -> incr.Baseline:
@@ -334,7 +439,7 @@ def _power_of_plan(
             {
                 "v": np.where(arm, "treatment", "control"),
                 "u": np.arange(units),
-                "e": np.arange(units),
+                "e": np.arange(units) // step,  # a day per look: many days slow a look
                 "y": y,
             }
         )
