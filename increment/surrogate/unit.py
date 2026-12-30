@@ -45,6 +45,14 @@ def fault_of(spec: Spec) -> tuple[str, str, str, str] | None:
     return None
 
 
+# What a long-term metric does not read yet, by the option that refuses it.
+NOT_READ = {
+    "trend": "a long-term metric is not read with trend= yet",
+    "design": "a long-term metric is not read with a design other than incr.Randomized yet",
+    "cluster": "a long-term metric is not read with cluster= yet",
+}
+
+
 def _check_call(metric: Metric, spec: Spec) -> None:
     fault = fault_of(spec)
     if fault is None or fault[0] == "sequential":  # looks add the weights' error themselves
@@ -52,8 +60,7 @@ def _check_call(metric: Metric, spec: Spec) -> None:
     field, value, route, _ = fault
     if field != "trend":
         route = f"without {written(metric)}"
-    reason = f"a long-term metric is not read with this {field}= yet"
-    refuse("unsupported", field=field, value=value, route=route, reason=reason)
+    refuse("unsupported", field=field, value=value, route=route, reason=NOT_READ[field])
 
 
 def _check_columns(metric: Metric, spec: Spec) -> None:
@@ -103,8 +110,8 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     """The long-term metric's cells, in the order of `Reading.pairs`."""
     index = cast(Index, metric.index)
     covariate = next(iter(metric.covariates), None)
-    # The inputs are the first columns of the sums, each once.
-    weights = tuple(enumerate(index.weights))
+    # The inputs are the metric's own columns, found by name in the sums.
+    weights = index.places(metric.measured)
     found = []
     for key, control, treatment in reading.pairs(metric.name):
         pair = key, control, treatment, weights, index.constant

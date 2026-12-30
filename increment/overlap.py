@@ -1122,7 +1122,10 @@ def _declared(
                     "conflicting_option", field="metrics", value=column, route=route, reason=reason
                 )
         if metric.kind not in ("mean", "conversion"):
-            route = "incr.mean('<a column with a number per unit>')"
+            if metric.index is not None:
+                route = f"without {written(metric)}"
+            else:
+                route = "incr.mean('<a column with a number per unit>')"
             reason = "groups are compared on averages and rates per unit"
             refuse("unsupported", field="metrics", value=metric.name, route=route, reason=reason)
         given = {

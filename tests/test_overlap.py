@@ -741,6 +741,14 @@ def test_refusals_of_planning(given, code, field):
     assert (caught.value.code, caught.value.field) == (code, field) and caught.value.route
 
 
+def test_a_long_term_metric_is_routed_to_dropping_it_not_to_a_mean():
+    with pytest.raises(incr.IncrementError) as caught:
+        analyze(metrics=[incr.long_term(incr.surrogate.scored("orders", outcome="ltv")), ORDERS])
+    assert (caught.value.code, caught.value.field) == ("unsupported", "metrics")
+    assert caught.value.route and "incr.mean" not in caught.value.route
+    analyze(metrics=[ORDERS])  # the same experiment runs once the long-term metric is dropped
+
+
 def test_one_row_by_its_keys():
     result = analyze()
     assert result.row(metric="orders", comparison="both") is result.rows[4]

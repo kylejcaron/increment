@@ -489,6 +489,17 @@ def test_a_row_of_an_unchecked_index_says_what_it_rests_on(given):
     assert [note.code for note in result.notes].count("not_checked") == 1
 
 
+def test_an_index_weighs_its_column_by_name_wherever_the_column_sits():
+    rng = np.random.default_rng(3)
+    s1, x = rng.gamma(2.0, 1.0, 500), rng.normal(0.0, 1.0, 500)
+    index = replace(incr.surrogate.scored("s1", outcome="y"), weights=(2.0,), constant=1.0)
+    arms = moments.centred({"x": x, "s1": s1}), moments.centred({"x": x, "s1": s1})
+
+    control, _ = index.weighted_pair(arms, None)
+
+    assert moments.mean(control, 0) == pytest.approx(1.0 + 2.0 * s1.mean(), rel=1e-12)
+
+
 def test_the_furthest_input_is_named():
     index, table = incr.surrogate.fit(_past(), **FIT), _experiment()
     shifted = table.with_columns(s1=pl.col("s1") * 100.0)

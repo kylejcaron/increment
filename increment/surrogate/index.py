@@ -91,12 +91,20 @@ class Index(Printed):
         parts = zip(self.columns, self.weights, strict=True)
         return sum((weight * columns[name] for name, weight in parts), self.constant)
 
+    def places(self, names: Sequence[str]) -> tuple[tuple[int, float], ...]:
+        """Each index column's place among `names`, with its weight, for `moments.weighted`."""
+        return tuple(
+            (names.index(column), weight)
+            for column, weight in zip(self.columns, self.weights, strict=True)
+        )
+
     def weighted_pair(
         self, pair: tuple[Moments, Moments], covariate: str | None
     ) -> tuple[Moments, Moments]:
         """Each arm's sums of the index, then of the covariate. The name is one no column has."""
-        keep = () if covariate is None else (pair[0].names.index(covariate),)
-        weights = tuple(enumerate(self.weights))  # the index's columns are the first
+        names = pair[0].names
+        keep = () if covariate is None else (names.index(covariate),)
+        weights = self.places(names)
         control, treatment = (weighted(arm, "", weights, self.constant, keep) for arm in pair)
         return control, treatment
 
@@ -126,8 +134,8 @@ class Index(Printed):
             return None, None
         past = zip(self.columns, self.means, self.spreads, strict=True)
         shifts = (
-            (abs(mean(control, j) - centre) / spread, column)
-            for j, (column, centre, spread) in enumerate(past)
+            (abs(mean(control, control.names.index(column)) - centre) / spread, column)
+            for column, centre, spread in past
         )
         shift, name = max(shifts, key=lambda one: one[0])
         return name, shift
