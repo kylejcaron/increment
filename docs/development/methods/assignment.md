@@ -115,7 +115,7 @@ If `Σ fall > 0`, `right_k += (Π_j miss_j) · fall_k / Σ fall`; the scaling ta
 
 `raw_k = 10000 · (0.10/K + 0.90 · p_k)`; `w_k = floor(raw_k)`; the `10000 - Σ w` leftover points go one each to the largest `raw_k - w_k`, a tie to the earlier key. The leftover count is 0 to `K`: all 50 equal arms floor to 199 in floats and each gets a point back (`bandit.arms.count`).
 
-**Steered weights** (`steered`): the same rounding of `10000 · p_k` alone, with no even tenth in it. Then every arm at 0 is raised to 1 and the point comes from the arm with the largest weight, the first on a tie. A caller that draws the even tenth first, with chance `even_bps` = 1000, and then draws the steered weights for the rest, gives each arm the chance `arms` states to within two points. The exception is the largest arm: each point raised to 1 comes from it, so it is short by about 0.9 points for each arm raised.
+**Steered weights** (`steered`): the same rounding of `10000 · p_k` alone, with no even tenth in it. Then every arm at 0 is raised to 1, and each point comes from whichever arm is largest at that moment, the first on a tie. A caller that draws the even tenth first, with chance `even_bps` = 1000, and then draws the steered weights for the rest, gives each arm the chance `arms` states to within two points. The exception is the leaders: tied leaders share the points taken, and in total they are short by about 0.9 points for each arm raised.
 
 ## 3. The metric kinds
 
