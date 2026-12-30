@@ -132,6 +132,15 @@ def test_a_covariate_that_varies_in_one_arm_only_still_adjusts():
     assert [row.diff, row.diff_lower] == close([point, point - half])
 
 
+@pytest.mark.parametrize("covariate", [["x"], ["x", "z"]])
+def test_a_covariate_leaves_the_arms_plain_errors_as_they_are(covariate):
+    plain = analyze(incr.mean("y")).row(metric="y", arm="a")
+    row = analyze(incr.mean("y", covariate=covariate)).row(metric="y", arm="a")
+    assert [row.extra["control_se"], row.extra["treatment_se"]] == pytest.approx(
+        [plain.extra["control_se"], plain.extra["treatment_se"]], rel=1e-9
+    )
+
+
 # Several numbers, and categories
 
 

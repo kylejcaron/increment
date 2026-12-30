@@ -52,6 +52,8 @@ _TABLE = {
     ("se",): "the standard error of the effect; for a lift it is that of log(1 + lift)",
     ("log_lift_se",): "the standard error of log(1 + lift), the scale on which a lift is tested",
     ("diff_se",): "the standard error of the diff, in the metric's units",
+    ("control_se", "treatment_se"): "the standard error of each arm's plain average, rate or "
+    "ratio; a long-term row has none",
     ("df",): "the degrees of freedom of the test: the fewer, the wider the interval",
     ("role",): "what the metric is for: a primary or a guardrail decides, a secondary informs",
     (

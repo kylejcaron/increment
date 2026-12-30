@@ -294,6 +294,7 @@ def unit_estimates(
         successes=(control.successes, treatment.successes) if kind == "conversion" else None,
         control=float(raw[0].value),
         treatment=float(raw[1].value),
+        extra={"control_se": raw[0].se, "treatment_se": raw[1].se},
     )
     log = None
     if not reason:
@@ -536,6 +537,12 @@ def _exact_row(
     elif not on_diff and None in lift:  # the difference shows both its ends
         reason = "one_sided"
     point = float(Fraction(x_t * n_c, x_c * n_t) - 1) if x_c else None
+    # Each arm's plain error, the conversion's closed form; an arm of one unit has none.
+    errors = {
+        f"{arm}_se": math.sqrt(rate * (1 - rate) / (n - 1))
+        for arm, rate, n in (("control", x_c / n_c, n_c), ("treatment", x_t / n_t, n_t))
+        if n > 1
+    }
     return Row(
         key=key,
         method="exact",
@@ -545,6 +552,7 @@ def _exact_row(
         successes=(x_c, x_t),
         control=x_c / n_c,
         treatment=x_t / n_t,
+        extra=errors,
         lift=Effect(point, None, None, *lift, test.confidence(*lift, spent)),
         diff=Effect(
             float(Fraction(x_t, n_t) - Fraction(x_c, n_c)),

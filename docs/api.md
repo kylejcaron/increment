@@ -488,6 +488,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | Word | Means |
 |---|---|
 | `control`, `treatment` | each arm's plain average, ratio or rate; where people chose for themselves, the averages after adjustment, with the plain ones as `unadjusted_control` and `unadjusted_treatment` in full detail |
+| `control_se`, `treatment_se` | the standard error of each arm's plain average, rate or ratio; a long-term row has none |
 | `effect` | the estimate, on the scale named beside it or under the table |
 | `effect_lower`, `effect_upper` | the ends of the interval: every effect between them still fits the data |
 | `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |
