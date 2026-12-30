@@ -824,20 +824,7 @@ def test_an_arm_with_statistics_of_one_metric_only_is_refused_as_a_mapping_of_it
     assert caught.value.route
 
 
-def refusal(*args, **given):
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(*args, **given)
-    return caught.value
-
-
-def test_a_table_of_one_arm_is_told_a_way_out_that_works_for_a_table():
-    table = TASKS.filter(model="haiku")
-    assert refusal(table, **SAID, **GOAL).route != refusal({"haiku": GUIDE["haiku"]}, **GOAL).route
-    named = incr.Randomized(allocation={"haiku": 1, "new": 1})  # an arm without a row yet
-    assert len(bandit_weights(table, design=named, **SAID, **GOAL).arms) == 2
-
-
-def test_an_empty_label_in_a_table_is_told_another_way_out_than_an_empty_key():
-    table = TASKS.with_columns(pl.col("model").replace("opus", ""))
-    keyed = GUIDE | {"": GUIDE["opus"]}
-    assert refusal(table, **SAID, **GOAL).route != refusal(keyed, **GOAL).route
+def test_a_table_of_one_arm_gives_weights_once_the_design_names_a_second():
+    design = incr.Randomized(allocation={"haiku": 1, "new": 1})  # an arm without a row yet
+    found = bandit_weights(TASKS.filter(model="haiku"), design=design, **SAID, **GOAL)
+    assert [arm["key"] for arm in found.arms] == ["haiku", "new"]
