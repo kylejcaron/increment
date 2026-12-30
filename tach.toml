@@ -64,6 +64,11 @@ layer = "units"
 depends_on = ["increment"]
 
 [[modules]]
+path = "increment.program"
+layer = "units"
+depends_on = ["increment"]
+
+[[modules]]
 path = "increment.quantiles"
 layer = "units"
 depends_on = ["increment"]
