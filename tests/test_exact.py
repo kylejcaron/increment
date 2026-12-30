@@ -308,8 +308,7 @@ def test_every_kind_of_row_is_tested_at_its_own_level(scale, null, side, use):
         row = rows.compare(Key("y", "treatment"), "conversion", *arms).cut(test)
         assert row.method == "exact"
         assert row.rejected == (row.p_value < test.level), counts
-        # Without a conversion in control only a lift other than 0 can still be asked about.
-        assert row.scale == ("lift" if scale == "lift" and (x_c or null) else "diff"), counts
+        assert row.scale == scale, counts
         shown = row.lift if row.scale == "lift" else row.diff
         ends = interval(counts, row.scale, (test.tail, test.tail))
         for end, own, way in ((shown.lower, ends[0], "greater"), (shown.upper, ends[1], "less")):
@@ -317,6 +316,26 @@ def test_every_kind_of_row_is_tested_at_its_own_level(scale, null, side, use):
                 assert end == own or (not row.rejected and end == null), counts
         found.add((row.rejected, not x_c, not x_t))
     assert len(found) >= 3
+
+
+@pytest.mark.parametrize(
+    ("n_c", "n_t", "control", "treatment"), [(12, 12, 0.0015, 0.49), (8, 20, 0.355, 0.12)]
+)
+def test_the_interval_a_row_shows_holds_the_truth_in_95_of_100(n_c, n_t, control, treatment):
+    """The request decides the scale of the interval shown, so the data cannot choose it."""
+    covered = 0.0
+    for x_c, x_t in itertools.product(range(n_c + 1), range(n_t + 1)):
+        arms = bernoulli("y", n_c, x_c), bernoulli("y", n_t, x_t)
+        row = rows.compare(Key("y", "treatment"), "conversion", *arms).cut(Test(0.05))
+        if row.scale == "lift":
+            shown, truth = row.lift, treatment / control - 1
+        else:
+            shown, truth = row.diff, treatment - control
+        lower = -math.inf if shown.lower is None else shown.lower
+        upper = math.inf if shown.upper is None else shown.upper
+        if lower <= truth <= upper:
+            covered += stats.binom.pmf(x_c, n_c, control) * stats.binom.pmf(x_t, n_t, treatment)
+    assert covered >= 0.95, covered
 
 
 def held(x_c, n_c, x_t, n_t):

@@ -500,8 +500,7 @@ def _exact_row(
     if not finite.resolves(counts, test.tail):  # one cell's counts, so the others of the call stand
         return Row(key=key, method="exact", scale="diff", reason="beyond_exact_test")
     x_c, n_c, x_t, n_t = counts
-    # Without a conversion in control there is no lift to show, and no effect is the same on both.
-    on_diff = test.scale == "diff" or not (x_c or test.null)
+    on_diff = test.scale == "diff"  # the request decides the scale, so the interval keeps its level
     spent = test.spent(tested=on_diff)
     ends = None if test.side == "less" else test.tail, None if test.side == "greater" else test.tail
     both = spent / 2.0, spent / 2.0

@@ -339,13 +339,15 @@ def test_a_conversion_of_one_unit_still_has_a_test():
 
 @pytest.mark.parametrize("use", ["alone", "member", "selected"])
 @pytest.mark.parametrize("side", ["two-sided", "greater"])
-def test_a_control_without_a_conversion_is_tested_on_the_difference(side, use):
-    """There is no lift to show, and the interval shown is the one that decides."""
+def test_a_control_without_a_conversion_is_tested_and_shown_on_the_lift(side, use):
+    """The lift is tested and shown: it has no estimate, and its lower end is what the test shows."""
     cell = compare(KEY, "conversion", rate(0, 200), rate(9, 200))
     row = cell.cut(Test(0.05, side, use=use))
-    assert (row.diff.point, row.treatment, row.reason) == (close(0.045), 0.045, "nonpositive_mean")
-    assert 0.0 < row.diff.lower < 0.045 < row.diff.upper
-    assert (row.rejected, row.direction, row.p_value < 0.05) == (True, "higher", True)
+    assert (row.scale, row.lift.point, row.reason) == ("lift", None, "nonpositive_mean")
+    assert row.lift.lower > 0.0 and row.lift.upper is None
+    assert (row.treatment, row.rejected, row.direction) == (0.045, True, "higher")
+    assert row.p_value < 0.05
+    assert row.diff.point == close(0.045) and 0.0 < row.diff.lower < 0.045 < row.diff.upper
     margin = cell.cut(Test(0.05, "less", 0.02, "diff"))  # of its own test
     assert margin.diff.lower < 0.045 < margin.diff.upper and margin.p_value > 0.5
 
@@ -371,12 +373,15 @@ def test_a_conversion_with_small_counts_shows_both_scales():
 
 
 @pytest.mark.parametrize(
-    ("control", "level", "reason"),
-    [(rate(0, 200), 0.05, "nonpositive_mean"), (rate(20, 200), 1e-9, "beyond_exact_test")],
+    ("control", "level", "reason", "scale"),
+    [
+        (rate(0, 200), 0.05, "nonpositive_mean", "lift"),
+        (rate(20, 200), 1e-9, "beyond_exact_test", "diff"),
+    ],
 )
-def test_a_conversion_the_exact_test_cannot_place_says_why(control, level, reason):
+def test_a_conversion_the_exact_test_cannot_place_says_why(control, level, reason, scale):
     row = compare(KEY, "conversion", control, rate(38, 200)).cut(Test(level))
-    assert (row.reason, row.scale) == (reason, "diff")
+    assert (row.reason, row.scale) == (reason, scale)
     assert (row.p_value is None) is (reason == "beyond_exact_test")
 
 
