@@ -67,7 +67,7 @@ The record has one line per scale. `lift` is the relative change: `0.0277` is ab
 
 `wins` counts the experiments whose finding is `better`, and `losses` those whose finding is `worse`. Only an experiment whose metric has a direction (`better=`) is judged, and `judged` counts those. The others have findings `higher`, `lower` or `inconclusive`, and count in none of the three. Here six experiments won, one lost, and twelve were judged. The other five were `inconclusive`.
 
-The forecast reads: the next experiment's effect is above zero with a chance of 68%, and is expected between -7.2% and +12.2%. The chance and the range come from a model fitted to these experiments. The model pulls each measured effect towards the others, more when the measurement is noisy. The two ends are a 95% range for the next experiment's true effect.
+The forecast reads: the next experiment's effect is above zero with a chance of 68%, and is expected between -7.2% and +12.2%. The chance and the range come from a model fitted to these experiments. The model takes most changes to do little and a few to do a lot, and pulls each measured effect towards the others, more when the measurement is noisy. The two ends are a 95% range for the next experiment's true effect.
 
 Each scale is a `RecordLine` in `record.lines`. `measured` holds the plain mean beside a corrected one, and `reason` says why a number is missing, such as `too_few_experiments`.
 
@@ -181,11 +181,11 @@ The twelve experiments of the example are different changes, so the test finds t
 
 We simulated 19 settings, 200 programmes at each, through `incr.analyze`, `incr.Store` and `incr.program.record`. The metric was heavily skewed: its values had a standard deviation three times their mean. Each experiment had 10,000 units unless its setting says otherwise. In most settings the true effects were alike; in the "a few very large" settings, 5% of experiments had effects drawn from a much wider spread. The settings varied the number of experiments (5, 10, 30 or 100), the arms (even, or 9,000 to 1,000), sizes from 2,000 to 50,000 units, looks, and a covariate. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives the full settings.
 
-Not simulated: ratios, clustered users, several treatment arms, and metrics other than a heavily skewed mean. The limits on lifts, a standard error of 0.5 and the 45% limit for uneven arms, are the package's own, and the simulation did not vary them.
+Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users, and several treatment arms. The rule that leaves out a lift too noisy to report was not exercised, since no simulated experiment came near it; it rests on a probe that draws averages directly (method note, section 2).
 
 A range held when it contained the truth. In the twelve settings where effects were alike, the average's range held 91.5% to 97.5% of the time, the forecast's 90.5% to 100%, and the total's 94.3% to 99.2%, against 95% stated. With a few very large effects, the total's range held 85.3% to 97.5%, and below 90% in four settings: 85.3%, 86.2%, 87.3% and 89.2%.
 
-The lowest forecast was in one setting: 100 experiments, 9,000 to 1,000 arms, with effects alike. It held 90.5%, and all 19 of its misses lay above the range. With the same arms and a few very large effects, the forecast held 94.5%, with misses on both sides.
+The lowest range for a next difference was in one setting: 100 experiments, 9,000 to 1,000 arms, with effects alike. It held 90.5%, and all 19 of its misses lay above the range. The range for the next lift held 96.5% in that setting. With the same arms and a few very large effects, the next difference held 94.5%, with misses on both sides.
 
 At uneven arms with a few very large effects, the truth lay above the total's range in 46 of the 47 misses over the 10, 30 and 100 experiment settings. With even arms the misses fell on both sides. A likely cause, not tested, is that the model pulls a rare, very large winner towards the others, so the total understates it.
 

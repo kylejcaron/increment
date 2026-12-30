@@ -1,6 +1,6 @@
 """Posterior of a programme's experiments: most ideas do little, a few do a lot.
 
-The prior's scale comes from the experiments' precision, so no hyperparameter is set by hand.
+The prior's scale follows the experiments' precision; its factor of three is chosen.
 Hyperparameters are integrated on a nested lattice; each true effect is then a two-part Normal
 mixture, read from its characteristic function where a part is narrower than the lattice.
 """

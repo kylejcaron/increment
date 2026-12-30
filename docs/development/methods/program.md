@@ -25,7 +25,7 @@ v = 1/x_t - 1/n_t + 1/x_c - 1/n_c
 
 A zero count gives no estimate.
 
-**Plain.** `diff` is `treatment - control`, with `v = se_c² + se_t²`. `lift` is `log(treatment / control)`, with `v = q_c + q_t` and `q = (se / average)²` per arm. The plain reading applies to a row with looks, since a look's interval is not an estimate with an error, and to a covariate estimate whose smaller arm holds under 45% of the units (`UNEVEN = 0.45` in `increment/pool.py`). The same limit picks the pooled method for rows (`heterogeneity.md` §3).
+**Plain.** `diff` is `treatment - control`, with `v = se_c² + se_t²`. `lift` is `log(treatment / control)`, with `v = q_c + q_t` and `q = (se / average)²` per arm. The plain reading applies to a row with looks, since a look's interval is not an estimate with an error, and to a covariate estimate whose smaller arm holds under 45% of the units (`UNEVEN = 0.45` in `increment/pool.py`). The same limit picks the pooled method for rows (`heterogeneity.md` §3); the record uses it too, so that one experiment is read one way in both places.
 
 The code applies these rules in order:
 
@@ -97,7 +97,7 @@ The lean per arm is `-2k/3 + 3q²/4`, and the variance beyond `q̂` is `2k - 5q�
 
 Because `y = log(treatment average) - log(control average)` and the arms are independent, `Cov(y, q_t) = Cov(log t, q_t)` and `Cov(y, q_c) = -Cov(log c, q_c)`; so `k_t - k_c = Cov(y, q_c + q_t) + 2(q_t² - q_c²)`, which gives `S`'s lean `-(2/3) Cov(y, q_c + q_t) + (7/12)(q_c² - q_t²)`, and `k_t + k_c = Cov(y, q_t - q_c) + 2(q_c² + q_t²)`, which gives `V = 2 Cov(y, q_t - q_c) + 1.5 (q_c² + q_t²)`, each averaged over the experiments.
 
-Replacing `k` by the covariances across experiments gives `S` and `V` as `averages.py` computes them. The expansion assumes that true lifts are unrelated to the `q`s. The Lajeunesse correction is from the paper; the bands 0.05 and 0.15 are chosen, not derived.
+Replacing `k` by the covariances across experiments gives `S` and `V` as `averages.py` computes them. The expansion assumes that true lifts are unrelated to the `q`s. Here `y` is the corrected log lift, the value `averages.py` passes to `excess` and `leftover`; `q` must come from the same averages as `y`, so the derivation does not cover an experiment estimated with a covariate, whose `q` is of the plain averages. The Lajeunesse correction is from the paper; the bands 0.05 and 0.15 are chosen, not derived.
 
 The ends of a lift average are Student's t on the Satterthwaite degrees of freedom. From ten experiments on, where any had looks, they are Normal (section 6).
 
@@ -109,13 +109,15 @@ The ends of a lift average are Student's t on the Satterthwaite degrees of freed
 - `(s, b)` has density proportional to two independent half-Normals with scale `3 × median se`, restricted to `b > s`;
 - `p ~ Uniform(0, 1/2)`.
 
-The hyperparameters are integrated on a nested lattice. Each true effect is then a two-part Normal mixture, read from its characteristic function where a part is narrower than the lattice. A line holds at most 2,049 nodes (`_LINE_NODES`), counting `2 * _LINE_REACH` more. Past that, `fit` raises `ArithmeticError` and the record gives `model_not_integrated`. An earlier measurement on pairs of experiments found that errors 160 times apart fit and errors 480 times apart do not; it was not re-measured for this note.
+The scale follows the experiments' precision, `a = 3 * median(se)`, and the factor 3 is chosen, not derived.
+
+The hyperparameters are integrated on a nested lattice. Each true effect is then a two-part Normal mixture, read from its characteristic function where a part is narrower than the lattice. A line holds at most 2,049 nodes (`_LINE_NODES`). Past that, `fit` raises `ArithmeticError` and the record gives `model_not_integrated`. An earlier measurement on pairs of experiments found that errors 160 times apart fit and errors 480 times apart do not; it was not re-measured for this note.
 
 `next_effect()`, `average_with_monitored` and `weighted_total` give the forecast, the mean with its error and ends, and the total with each experiment's effect. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`.
 
 ## 6. Experiments with looks
 
-An experiment with looks is read plain (section 2), and the note `monitored` names it on each scale.
+An experiment with looks is read plain (section 2). Where fewer than ten experiments are included on a scale, the note `monitored` names it on that scale. From ten on, the note is `monitored_corrected` instead. If the model cannot be integrated, the experiments enter as measured and the note stays `monitored`.
 
 Under ten experiments on a scale (`FEW = 10`), they enter the average as measured. The model is still fitted and gives the forecast.
 
@@ -154,7 +156,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 | `unreliable_lift` | lift (`no_lift`) | log error 0.5 or more; the arms' plain errors that large; or an arm's average at or below zero with known errors |
 | `nonpositive_mean` | lift | on the plain path, an arm's average at or below zero; or the analysis's reason for a lift with no value |
 | `zero_variance` | lift | the analysis's reason for a lift with no value: an arm's values are all the same |
-| `monitored` | note | had looks; read plain |
+| `monitored` | note | had looks, read plain: under ten included on a scale, or the model not integrated |
 | `read_plain` | note | with a covariate, and the smaller arm under 45% of the units |
 | `ratio_unchecked` | note | sample ratio not checked; split taken as set |
 | `small_arms` | note | one arm under 2,000 units |
@@ -167,7 +169,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 | `launched_left_out` | note | launched with units; no difference |
 | `too_few_experiments` | scale or total | fewer than two experiments have an estimate on the scale |
 | `lifts_too_skewed` | lift line | lean above 0.15; range withheld, mean kept |
-| `model_not_integrated` | scale or total | the model did not integrate; average plain unless look-corrected |
+| `model_not_integrated` | scale or total | the model did not integrate. On a line, a failed fit leaves out the forecast and the look correction, so the plain average and its range stay; a failed forecast or look correction leaves out only itself. On the total, `total`, `lower`, `upper` and each `corrected` are left out, while `measured` and the counts stay; a failed forecast or look correction does not withhold the total |
 | `no_launches` | total | no launched experiment counted |
 
 **Refusals**, raised before any estimate: `invalid_option` (a store that is not a store; a metric that is not text; an `arm` label that is not text, a number or a boolean; `launched` not true, false or missing; a unit that is not a number, a boolean included); `out_of_range` (a unit negative or not finite); `unknown_column` (no `experiment` column); `ambiguous_labels` (an experiment name missing or repeated).
@@ -190,7 +192,7 @@ The simulation is [simulate_track_record.py at d7195c0da](https://github.com/kyl
 
 Experiments have 10,000 units unless a row says otherwise; "2,000 to 50,000 units" draws each size evenly on the log scale. Values are lognormal with a standard deviation three times the mean, so a typical lift error is 0.06 at even arms and 0.10 at 9,000 : 1,000. True lifts are "alike", Normal(0.005, 0.06), or "a few very large", Normal(0.005, 0.015) for 95% of experiments and Normal(0.005, 0.48) for 5%, redrawn where at or below -0.9. Launched experiments all found `better`, with 20,000 units each. "With a covariate": a pre-period value correlated 0.7 on the log scale. "With looks": 30% of experiments were read at five looks and stopped at the first that concluded.
 
-A range held when it contained the truth: for the average difference, the mean true difference of the included experiments; for the average lift, `expm1(mean(log1p(lift)))` of their true lifts; for the next experiment, a fresh draw of a true effect; for the total, units times true difference summed over the counted experiments. With 200 programmes, a share near 95% is known to about 1.5 points either way. The total's share is over fewer programmes (last column), since a programme without a launched experiment has no total. No call raised, and no range was withheld except the total's. The simulation does not cover percentiles, retention and other skewed metrics, ratios, clustered users, or more than one treatment arm.
+A range held when it contained the truth: for the average difference, the mean true difference of the included experiments; for the average lift, `expm1(mean(log1p(lift)))` of their true lifts; for the next experiment, a fresh draw of a true effect; for the total, units times true difference summed over the counted experiments. With 200 programmes, a share near 95% is known to about 1.5 points either way. The total's share is over fewer programmes (last column), since a programme without a launched experiment has no total. No call raised, and no range was withheld except the total's. The simulation does not cover other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users, or several treatment arms. The rule that leaves out a lift too noisy to report was not exercised by the simulation, since no simulated experiment came near it; it rests on a probe that draws averages directly (section 2).
 
 Share of programmes whose range held:
 
