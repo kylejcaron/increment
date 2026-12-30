@@ -64,15 +64,15 @@ def check_table(
             elif name not in numbers:
                 # A spec refuses a metric of the unit's or the cluster's column, so this is no id.
                 numbers[name] = read_numbers(frame[name], shown=name in metric.measured)
-    _check_present(frame, names, "unit")
+    check_present(frame, names, "unit")
     for name, column in numbers.items():
         if np.isinf(column).any():
             route = f"data=<the table with a number or a null for each infinite {name!r}>"
             _refuse_missing("metrics", name, np.isinf(column), route, "it holds infinite values")
-    _check_present(frame, names, "arm")
-    _check_present(frame, names, "date")
+    check_present(frame, names, "arm")
+    check_present(frame, names, "date")
     if spec.sequential is not None or spec.date is not None:  # nothing else here uses it
-        _check_present(frame, names, "exposed")
+        check_present(frame, names, "exposed")
     if names["unit"] is not None and spec.date is None:
         repeated = len(frame) - frame[names["unit"]].n_unique()
         if repeated:
@@ -89,7 +89,7 @@ def check_table(
     arm = places(frame[names["arm"]], list(labels.values()))
     cluster = None
     if names["cluster"] is not None:
-        _check_present(frame, names, "cluster")
+        check_present(frame, names, "cluster")
         whole = spec.design.kind != "observational"  # units that chose their arm share clusters
         cluster = numbered(frame[names["cluster"]])
         if whole:
@@ -171,24 +171,20 @@ def check_present_columns(
     names: Mapping[str, str | None],
     by: Sequence[str],
     metrics: Sequence[Metric],
-) -> None:
-    """Refuse a column that the table lacks, named by the role that needs it."""
+) -> list[tuple[str, str]]:
+    """Refuse a column that the table lacks, named by the role that needs it; returns the columns
+    that roles name, each with its role.
+    """
+    named = [(role, column) for role, column in names.items() if column is not None]
+    named += [("by", column) for column in by]
     indexed = {c for m in metrics if m.index is not None for c in m.columns}
-    for field_name, column in [
-        *_named(names, by),
-        *(("metrics", c) for m in metrics for c in m.columns),
-    ]:
+    for field_name, column in [*named, *(("metrics", c) for m in metrics for c in m.columns)]:
         if column not in columns:
             present, route = tuple(columns), f"{field_name}=<one of the table's columns>"
             if field_name == "metrics" and column in indexed:  # its index names its columns
                 route = f"data=<the table with a column {column!r}>"
             refuse("unknown_column", field=field_name, value=column, allowed=present, route=route)
-
-
-def _named(names: Mapping[str, str | None], by: Sequence[str]) -> list[tuple[str, str]]:
-    """The columns that roles name, each with its role."""
-    named = [(role, column) for role, column in names.items() if column is not None]
-    return named + [("by", column) for column in by]
+    return named
 
 
 def _check_columns(
@@ -198,8 +194,7 @@ def _check_columns(
     metrics: Sequence[Metric],
 ) -> None:
     """Refuse a column of the wrong kind, or a ratio to itself."""
-    check_present_columns(frame.columns, names, by, metrics)
-    for role, column in _named(names, by):
+    for role, column in check_present_columns(frame.columns, names, by, metrics):
         if holds(frame[column]) is None:
             route = f"{role}='<a column of text, numbers or dates>'"
             value = str(frame.schema[column])
@@ -217,7 +212,7 @@ def refuse_itself(metric: Metric) -> None:
         refuse("conflicting_option", field="metrics", value=value, route=route, reason=reason)
 
 
-def _check_present(frame: nw.DataFrame, names: Mapping[str, str | None], role: str) -> None:
+def check_present(frame: nw.DataFrame, names: Mapping[str, str | None], role: str) -> None:
     """Refuse a unit without an id, an arm, a first exposure or a cluster."""
     column = names[role]
     if column is not None and (gone := missing(frame[column])).any():

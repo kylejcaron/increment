@@ -1,8 +1,6 @@
 # Two rankers in one list: interleaving
 
-You have two rankers and want to know which one users choose from. Mix their results into one list, show it to every user, and count what each ranker's items earned. Each user is compared with themselves, so this needs far fewer users than an A/B test that gives each user one ranker.
-
-It names a winner. It does not say how much a rollout would change: that takes an ordinary experiment. [What it cannot do](../limitations.md#two-rankers-in-one-list) has the rest.
+You have two rankers and want to know which one users choose from. Mix their results into one list, show it to every user, and count what each ranker's items earned. Each user is compared with themselves, so this needs far fewer users than an A/B test that gives each user one ranker. It names a winner, not [how much a rollout would change](../limitations.md#two-rankers-in-one-list).
 
 Credit a click to the ranker that placed the item, by [the steps of the merge](#what-first_picks-is-for). An item that both rankers would place next belongs to neither: leave its clicks out. So does an item added after the other list has run out. A user who clicked only such items has 0 for both.
 

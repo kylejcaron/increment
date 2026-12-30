@@ -10,19 +10,25 @@ import narwhals as nw
 import numpy as np
 
 from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row, Test
-from increment.columns import absent, missing, open_table, read_labels
+from increment.columns import absent, open_table, read_labels
 from increment.compare import Estimate, as_float, joint_row, unavailable
 from increment.design import label
 from increment.errors import refuse
 from increment.metrics import Metric, written
-from increment.moments import Moments, centred, covariance, exact_mean, spread
+from increment.moments import centred, covariance, exact_mean, spread
 from increment.numerics import root
 from increment.reading import limited, source_of
 from increment.spec import Spec
 from increment.stored import check_table as check_stored
 from increment.stored import name_of
 from increment.summary import Summary
-from increment.table_checks import as_spelled, check_present_columns, check_table, known_control
+from increment.table_checks import (
+    as_spelled,
+    check_present,
+    check_present_columns,
+    check_table,
+    known_control,
+)
 from increment.unit_table import UnitTable
 
 FEW_USERS = 20  # below this many, a t test is noted as an approximation
@@ -104,16 +110,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
             )
         frame, source = open_table(data), None
         check_present_columns(frame.columns, {"unit": unit, "arm": arm}, (), spec.metrics)
-    if (gone := missing(frame[arm])).any():
-        route = f"data=<the table without the rows whose {arm!r} is null>"
-        refuse(
-            "missing_values",
-            field="arm",
-            value=arm,
-            route=route,
-            reason="a row names its ranker",
-            details={"rows": int(gone.sum())},
-        )
+    check_present(frame, {"arm": arm}, "arm")
     labels = read_labels(frame[arm])
     control = known_control(label(names["control"]), labels, arm)
     if len(labels) < 2:
@@ -160,6 +157,9 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     control_table, other_table = _completed(tables[control], tables[other])
     n = len(control_table.arm)
     both, notes = _metrics(spec.metrics, (control_table, other_table))
+    if 2 <= n < FEW_USERS:  # the t tests are approximations there, whatever the metric
+        few = f"tests are t approximations on {n} users: {FEW_WORDS}"
+        notes.insert(0, Note("approximate_t", few))
     return Reading(
         metrics=spec.metrics,
         control=control,
@@ -171,7 +171,6 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
         notes=(
             Note("merged_lists", MERGED),
             Note("first_picks", _first_picks_message(picks)),
-            *_few_users(n),
             *notes,
         ),
     )
@@ -237,33 +236,22 @@ def _metrics(
         sums = [pair for table in tables for pair in table.moments([metric], None).items()]
         if metric.cap is not None or metric.floor is not None:
             notes += limited(metric, sums, clustered=False)
-        if metric.kind == "mean" and not (
-            _counts(control_table, metric) and _counts(other_table, metric)
-        ):
+        given = [table.columns(metric)[metric.outcome] for table in tables]  # before any `cap=`
+        if metric.kind == "mean" and any(np.any(v != np.floor(v)) for v in given):
             both[metric.name] = None
         else:
             both[metric.name] = centred(columns), successes, differ
     return both, notes
 
 
-def _few_users(n: int) -> tuple[Note, ...]:
-    """The t tests of the reading are approximations below FEW_USERS users, whatever the metric."""
-    if not 2 <= n < FEW_USERS:
-        return ()
-    return (Note("approximate_t", f"tests are t approximations on {n} users: {FEW_WORDS}"),)
-
-
 def _arms(control: str, other: str, n: int, picks: Mapping[str, int] | None) -> Arms:
     """Each ranker's units: all users, or the first-pick counts when they were given."""
-    if picks is None:
-        return Arms(
-            units={control: n, other: n},
-            shares={control: 1.0, other: 1.0},
-            scheme="independent",
-            unchecked="not_counted",
-        )
-    counts = {control: picks[control], other: picks[other]}
-    return Arms(units=counts, shares={control: 1.0, other: 1.0}, scheme="independent")
+    return Arms(
+        units={arm: n if picks is None else picks[arm] for arm in (control, other)},
+        shares={control: 1.0, other: 1.0},
+        scheme="independent",
+        unchecked="not_counted" if picks is None else None,
+    )
 
 
 def _first_picks_message(picks: Mapping[str, int] | None) -> str:
@@ -275,35 +263,18 @@ def _first_picks_message(picks: Mapping[str, int] | None) -> str:
     return "the arm sizes are the competing pairs in which each arm's item was placed first"
 
 
-def _counts(table: UnitTable, metric: Metric) -> bool:
-    """Whether a mean's values are whole numbers as given, before any `cap=`."""
-    values = table.columns(metric)[metric.outcome]
-    return bool(np.all(values == np.floor(values)))
-
-
 def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
     """A metric's one comparison, of the other ranker with control."""
     if metric is None:
         return []
     (other,) = (arm for arm in reading.arms.units if arm != reading.control)
-    found = reading.payload[metric.name]
+    key, found = Key(metric.name, other), reading.payload[metric.name]
     if found is None:
-        return [unavailable(Key(metric.name, other), "not_a_count")]
-    both, successes, differ = found
-    return [_within(Key(metric.name, other), both, successes=successes, differ=differ)]
-
-
-def _within(
-    key: Key,
-    both: Moments,
-    *,
-    successes: tuple[int, int] | None = None,
-    differ: int | None = None,
-) -> Cell:
-    """The cell of two columns of the same units: the first is treatment's, the second control's."""
+        return [unavailable(key, "not_a_count")]
+    both, successes, differ = found  # both holds treatment's column, then control's
     n = both.n
     if n < 2:
-        return unavailable(key, "too_few_units")
+        return [unavailable(key, "too_few_units")]
     t, c = exact_mean(both, 0), exact_mean(both, 1)
     change = t - c
     var_change = spread(both, [(0, Fraction(1)), (1, Fraction(-1))]) / n
@@ -330,7 +301,7 @@ def _within(
         )
         notes = (Note("approximate_t", message, key.metric),)
     cut = partial(joint_row, known, joint, float(n - 1), diff, on_diff="paired_t")
-    return Cell(key, partial(_tested, cut, spread_in_change=bool(var_change)), notes=notes)
+    return [Cell(key, partial(_tested, cut, spread_in_change=bool(var_change)), notes=notes)]
 
 
 def _tested(cut: Callable[[Test], Row], test: Test, *, spread_in_change: bool) -> Row:
