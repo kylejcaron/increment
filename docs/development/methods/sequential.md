@@ -139,6 +139,8 @@ the last entry only with a covariate: `x̄` moves with both arms. `V(r) = Σ_a h
 
 A conversion's count is exact; everything else follows from it. A ratio's two parts come from the same units, and a missing part refuses.
 
+**A long-term metric** (added after 0.1; asymptotic method only) is its index compared as a mean, `scalar_mean` or `adjusted_mean` with the metric's covariate. Its unit vector is every input of the index, then the covariate, and a unit counts when all of them have a value. The variance adds the error of the index's weights, `gap + 2 cross x + base x²` at a lift `x` (the `surrogate` note, §2), the same draw at every look, under the unchanged boundary. The value that the skewness and an arm without a spread are read from is each unit's `constant + weights · inputs`.
+
 ## 4. From set to row
 
 ### 4.1 Numbers shown
@@ -257,6 +259,7 @@ Codes without a dot-prefix below are `sequential.<code>`, class `CapabilityError
 | asymptotic with two or more treatment arms; no treatment arm (`so:353-356`) | U | `route.unsupported` | V | `auto.exact_three_arms.asymptotic_refused`, `option.allocation` |
 | a mean or ratio under `always_valid` | U | `definition.inference.always_valid_metric_type`, `DefinitionError` | V | `refuse.declarations.mean_under_always_valid` |
 | quantile (`st:91-96`) | U | `route.unsupported` | V | `directed.declared_shapes.quantile` |
+| a long-term metric under `always_valid` (`unsupported`: the exact method tests conversions only) | U | `unsupported` | V | |
 | a percentile cap (`st:97-109`) | U | `transform.unpredictable` | V | `auto.fixed_winsorization.upper_percentile` |
 | a covariate under the exact kind (`so:870-876`) | U | `transform.unpredictable` | V | `route.mixed_covariate_cuped.exact_route_scalar_cuped` |
 | CUPED without a covariate the source holds (`so:274-281`); a predeclared one on a ratio (`so:263-270`); several or categorical | U | `route.unsupported`; at `run` `estimation.engine.cuped_linear_sequential`, `UnsupportedRequestError` | V | `directed.cuped_sources`, `auto.predeclared_adjustment.on_ratio`, `route.mixed_covariate_cuped` |

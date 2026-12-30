@@ -132,6 +132,10 @@ The [long-term row](guides/long-term.md) holds only if four things do. A check o
 
 These are no constants: the error a failed condition makes does not shrink with more users, but the interval does, so a larger experiment holds the truth less often. With skewed spend and 500 to 5,000 past users it held 86 to 92 times even with all four in place.
 
+With a role (`incr.long_term(index, role=...)`) the row decides, and its verdict is only as good as the prediction. A change that moves the index's columns one way and the outcome another, such as more early purchases and fewer later ones, can pass a predicted primary and clear a predicted guardrail while the real outcome falls. The sentence under the verdict says that it rests on a prediction; no test of the experiment can see the fault. More users do not remove it.
+
+The row is read once or at [looks](guides/looks.md) with `method="asymptotic"`. The error of the index's weights does not shrink as users arrive, so with few past users the interval stops narrowing. Not read yet: whole clusters, an encouragement, units that chose their arm, a switchback, `trend=`, the exact method of looks, `cap=`, `prior=`, and sizing an experiment on the row.
+
 An index is one value for each user, so a long-term ratio, such as revenue per order, has none. The error of a model that scored a column is not in the interval.
 
 What a check cannot show:

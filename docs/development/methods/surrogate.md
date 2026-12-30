@@ -53,6 +53,15 @@ Var_w(L) = g_bᵀ V g_b
 
 The constant cancels in the difference and not in the lift.
 
+**Three numbers.** Both errors, and those of a look, come from the variance that the weights give the gap `T − (1 + x) C` at a lift `x`, with `C = I_c` and `T = I_t`. With `d = (0, m_t − m_c)` and `a = (1, m_c − z̄)`, the gradient of the gap in `(b_0 + b·z̄, b)` is `d − x a`, so
+
+```
+w(x) = (d − x a)ᵀ V (d − x a) = gap + 2 · cross · x + base · x²
+gap = dᵀ V d,   cross = −dᵀ V a,   base = aᵀ V a
+```
+
+(`Index.weights_variance`). At one readout `Var_w(D) = w(0) = gap`, and since `g_b = (d − x̂ a) / T` at the estimated lift `x̂ = T/C − 1`, `Var_w(L) = w(x̂) / T²`.
+
 **Added to the users' error.** The total variance is `v_c + v_t + Var_w`, where `v_a` is the sampling variance of arm `a`. History and experiment may share users: if the history was complete before anyone was assigned, assignment is independent of it, so the arms' difference of means has mean zero given the history and is uncorrelated with the history's errors. Both sources are in the bound of Athey and others (Theorem 2).
 
 **Reference.** Student's t. The degrees of freedom are those of the three parts by Satterthwaite's rule:
@@ -66,6 +75,12 @@ The code applies the two-part rule twice (the arms, then the result with `w`), w
 **Covariate.** With `covariate=`, `m` and `d` are adjusted by the core's shared slope (`slope` in `increment/compare.py`): `m_a − θ (x̄_a − x̄)`. The adjustment is linear in the outcome, so the adjusted difference of the index is the weighted sum of the adjusted differences of its inputs, and `g_b` uses the adjusted means.
 
 **An arm without spread.** Whether there is an estimate, and whether a lift is withheld for it, is what `incr.mean` would say of the scored column. The weights' error widens an interval that the arms give; it does not make one. The lift is withheld where either arm's mean index is not positive, or where it is unreliable by the whole error.
+
+**Under looks** (asymptotic method, [sequential.md](sequential.md) §2.2 and §3) the row is the index compared as a mean, and the three numbers are added to the three of its users' variance `v0 + 2 v1 x + v2 x²`. The set is every lift with `(T − (1 + x) C)² ≤ K(N) · (v(x) + w(x))`, with `K(N)` the boundary at `N` users, unchanged. The history's error is one draw, fixed before the first user of the experiment arrived: it is the same at every look and does not shrink as users arrive, so it is added whole to the variance of each look. This is an approximation and not a proof: the boundary is that of the users' error, and the history's is taken inside it. So the set keeps a width that more users do not remove. Where unequal arms are levelled, the weights' numbers come from the users kept. The index must be the same at every look; the plan's digest holds it.
+
+**Width at a look.** With `x = K`'s information `N/λ` at the expected `N`, the tuning solves `x − ln(1 + x) = −2 ln α`, and `K = (1 + 1/x) (ln(1 + x) − 2 ln α) = 1 + x`. At `α = 0.05`, `x = 8.212` and `K = 9.212`, against `1.960² = 3.841` for one readout: the set is `√(9.212 / 3.841) = 1.549` times as wide, for any metric with the same variance. `K(N)` is least at the expected `N`, so it is wider at every other number. At `α = 0.1` the factor is 1.68, at 0.01 it is 1.39.
+
+**Families.** A row with a role joins what a mean of that role joins: at one readout the `secondary` family for a secondary, and with `by=` under a false-discovery rate the family of the metrics with a role. A row without a role joins none at one readout, and with `by=` a family of long-term rows alone. Under looks a secondary joins the family of secondaries; with `by=` (Bonferroni alone) every metric of the plan, with a role or not, is in one family, each cell at its own level, so a long-term row beside other metrics lowers their level by segment as any metric would.
 
 **Finding.** The method is `index`. A row has a level, a side, a p-value and a finding as a mean of its role does, checked or not; a primary or a guardrail adds to a verdict the sentence that it rests on a prediction. Without a role the finding of a tested row is `reported`, with no word of "higher" or "lower". Where `by=` selects rows under a false-discovery rate, long-term rows without a role are a family of their own: they conclude nothing, so beside the other metrics they would use up rejections that no claim shows, and change what those metrics claim.
 
@@ -116,7 +131,7 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 ## 5. Not in the interval
 
-- How far the four conditions are from true: the change reaching the outcome only through the inputs, the weights being what moving a column does, the outcome being a line in them, and the experiment's users being like the past ones.
+- How far the four conditions are from true: the change reaching the outcome only through the inputs, the weights being what moving a column does, the outcome being a line in them, and the experiment's users being like the past ones. A verdict on the row, at one readout or at a look, rests on them too.
 - The error of a model that scored a column, for a scored index.
 - The result of a check: the check never moves or widens a row.
 

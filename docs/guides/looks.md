@@ -35,7 +35,7 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 | `method=` | For | Holds |
 |---|---|---|
 | `"exact"` | conversions | at every look, however few the users; it needs [far more of them](planning.md) to find the same lift |
-| `"asymptotic"` | means, ratios, conversions, covariates; one treatment arm | from 20 users in each arm at `alpha=0.05`, 40 at 0.005 and so on; before that there is no verdict |
+| `"asymptotic"` | means, ratios, conversions, covariates, [long-term rows](long-term.md#read-it-at-weekly-looks); one treatment arm | from 20 users in each arm at `alpha=0.05`, 40 at 0.005 and so on; before that there is no verdict |
 
 **`"asymptotic"` is quickest with equal arms when values are skewed.** From 20 users in each arm it raised a false alarm in at most 5% of simulated experiments at `alpha=0.05`, whatever the split; where the arms lie otherwise than planned, as they may in a segment, in at most 5.5%. With skewed values in unequal arms it gets there by leaving part of the larger arm out, spread evenly over its arrival; the row counts the users compared, and the note `skewed_for_looks` says how many and why. So the verdict comes later. Half the experiments had seen an exponential metric halve by user 510 in a 10% canary, and by user 1,030 in a 5% one; a revenue that is zero for 90% of users, halved in a 5% canary, was seen within 5,000 users in 7 of 100 runs. For "did it break", add `incr.conversion("purchased", method="exact")`: it compares everyone.
 

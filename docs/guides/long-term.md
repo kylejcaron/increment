@@ -87,7 +87,7 @@ effects are lifts, relative to control; 95% intervals
 note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; no past experiment has shown whether that held
 ```
 
-`control` and `treatment` are each arm's mean index, and the interval of `effect` also carries the error of the weights. Without `role=` the finding is `reported`: the row concludes nothing. With one it decides like any metric, and the verdict says that it rests on a prediction.
+`control` and `treatment` are each arm's mean index, and the interval of `effect` also carries the error of the weights. Without `role=` the finding is `reported`: the row concludes nothing. [What should decide](#what-should-decide) gives it a role.
 
 `incr.long_term(index, covariate="pre_revenue")` also adjusts the comparison, which usually narrows the interval. The index itself is no covariate: it is made after exposure.
 
@@ -194,28 +194,66 @@ In full detail `furthest_input` names the column furthest from the past users', 
 
 ## What should decide
 
-Let a short-term metric decide, with the long-term row beside it:
+With a role the long-term row decides like any metric:
 
 ```python
+half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5})
 incr.analyze(
-    this_test,
-    spec,
-    metrics=[
-        incr.mean("revenue_14d", role="primary", better="higher"),
-        incr.long_term(index),
-    ],
+    this_test, spec, design=half, metrics=[incr.long_term(index, role="primary", better="higher")]
 )
 ```
 ```text
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
-revenue_14d               treatment  9.9101   10.7524    0.0850  -0.0269       0.2098        0.142    inconclusive
-revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.0347   reported
+revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.0347   better
+effects are lifts, relative to control; 95% intervals
+decision: pass
+The verdict rests on a prediction of a long-term outcome, so it holds only under the conditions that the note on that metric's row states. Predicted: revenue_180d (predicted).
+arm sizes: consistent with each unit drawn on its own at these shares
 ...
 ```
 
-With weekly looks, keep the [sequential](looks.md) call, and ask for the long-term row in a second call at the end.
+The sentence under the verdict is part of the answer: pass it on with the verdict. A prediction can be right about the columns and wrong about the outcome. A change that brings more early purchases and fewer later ones can pass a predicted primary while real revenue falls, and more users make that more likely.
 
-Do not give a role to a column from `index.score()` under `incr.mean`: it then decides, with no word of the conditions and without the weights' error.
+A guardrail needs a margin: `role="guardrail", better="higher", margin_lift=0.02` asks that predicted revenue is not shown to lose 2% or more. It shares the blind spot, so keep a guardrail on something you can see, such as refunds.
+
+Without that trust, let a short-term metric be the primary and put `incr.long_term(index)`, with no role, beside it.
+
+## Read it at weekly looks
+
+The row can be read at every [look](looks.md), with `method="asymptotic"`. The plan needs `unit=` and `exposed=`, and each look takes the users whose 14 days are over:
+
+```python
+plan = incr.Spec(
+    arm="arm",
+    control="control",
+    unit="user",
+    exposed="exposed",
+    design=half,
+    sequential=incr.Sequential(method="asymptotic", expected_units=8000),
+)
+# Say the users of this_test entered over 14 days, from March 1.
+day = pl.date(2025, 3, 1) + pl.duration(days=pl.col("user") % 14)
+arrived = this_test.with_columns(exposed=day)
+day_21 = arrived.filter(pl.col("exposed") <= pl.date(2025, 3, 7))  # their 14 days are over
+day_28 = arrived  # everybody's are
+look = incr.analyze(day_21, plan, metrics=[incr.long_term(index)])
+look = incr.analyze(day_28, previous=look)
+look
+```
+```text
+metric                    arm        effect  effect_lower  effect_upper  finding
+revenue_180d (predicted)  treatment  0.0467  -0.0197       0.1176        reported
+effects are lifts, relative to control; 95% intervals
+arm sizes: consistent with each unit drawn on its own at these shares
+...
+```
+
+- **It starts late.** With 14-day columns in a test that takes users for two weeks, the first user is complete on day 14 and the last on day 28. Its looks run from day 14 to day 28.
+- **A plan waits for its longest window.** A user counts once every metric of the plan is complete. Beside a 7-day primary, give the long-term row a call of its own with the same `sequential=`: the primary then reads from day 7, and each call holds its own error rate. If the two must decide together, they go in one call.
+- **One row per user means complete users only.** A table does not say whose window is open, so filter it first. A table by day with `days=`, or an `incr.Exposures`, does this itself.
+- **The interval is wider.** At `alpha=0.05` it is about 1.55 times as wide as one readout at the planned number of users, and more at any other number. It is the one to quote if you stop early.
+
+The look holds the plan, the index included, so pass only the new table and `previous=`. A refitted index cannot be swapped in. `missing="skip"` is not allowed at a look; `"zero"` is.
 
 ## Segments and targeting
 
@@ -233,7 +271,7 @@ effects are lifts, relative to control; 95% intervals
 ...
 ```
 
-`incr.heterogeneity.test(by_country)` asks whether the effect differs. Its comparisons leave out the error of the weights, so with under about 5,000 past users they are too narrow.
+`incr.heterogeneity.test(by_country)` asks whether the effect differs. Its comparisons leave out the error of the weights, so with under about 5,000 past users they are too narrow. At weekly looks, `by=` needs its segments in the plan, and only Bonferroni's correction: every metric in the call then gives up level for every segment.
 
 To decide whom to treat, add the prediction with `index.score(table)` and give `revenue_180d_index` to [targeting](targeting.md) as an ordinary column.
 
@@ -241,22 +279,22 @@ For your own model of the outcome, use `incr.long_term(incr.surrogate.scored("pr
 
 ## Where the row is refused
 
-The row is one look at units assigned at random, one by one.
+The row compares users who were assigned at random, one by one. These are not read yet; leave the metric out of such a call:
 
-| Refused | What to do |
+- `Randomized(cluster=)`, an encouragement, units that chose their arm, a switchback;
+- `trend=`;
+- looks with `method="exact"`, or with more than one treatment arm;
+- `cap=`, `prior=`, and sizing an experiment on the row. Plan the size on a short-term metric.
+
+| Also refused | What to do |
 |---|---|
-| `sequential=`, clusters, an encouragement, units that chose their arm, a switchback, `trend=` | Score the users and analyze the column, as below. |
 | A table by day without `days=` | Pass `days=`. |
 | A column of the index that the data lacks | Add it, under the name the index uses. |
 | `covariate=` that is a short-term column of the index | Use a column from before exposure. Any later column takes the effect out, though only the index's own are refused. |
 
-To score, make one row per user with no gaps, each column over the user's full window alone. Add `index.score(table)` and analyze `revenue_180d_index` with `incr.mean` in the design you wanted. That interval is narrower, as it leaves out the weights' error, and has no note from the check.
-
-From a table by day, keep users whose window is over, add up its days, then score; adding up scored days would add the constant once a day. From a log, `exposures.units(keep=[...])` gives the rows.
-
 ## How well it does
 
-In a simulation where the true effect is known, the 95% interval of the lift held it this often (`±` one standard error).
+In a simulation where the true effect is known, the 95% interval of the lift at one readout held it this often (`±` one standard error).
 
 | World | Past users | Users per experiment | Lift covered |
 |---|---|---|---|
@@ -278,4 +316,4 @@ A valid index can fail a check, its fitted weights being off. It checked clean f
 
 What a check cannot see, and where the method stops, is in [limitations](../limitations.md#surrogate-indexes).
 
-The sums of a long-term metric grow with the square of the number of columns of the index, so keep them few. On a laptop, 1,000,000 users take 0.4 s from a polars table with 3 columns and 4.0 s with 14; from DuckDB 0.07 s and 2.2 s.
+Keep the index's columns few: the work grows with the square of their number. At one readout, 1,000,000 users take 0.4 s from a polars table with 3 columns and 4.0 s with 14; from DuckDB 0.07 s and 2.2 s. A look reads a row for every user, from a warehouse too.

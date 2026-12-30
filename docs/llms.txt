@@ -29,7 +29,7 @@ Increment does not host feature flags, collect events or keep an event store.
 - [Small samples](https://getincrement.io/docs/guides/small-samples/): how far to trust the numbers, exact tests of conversions, clusters.
 - [Priors](https://getincrement.io/docs/guides/priors/): the chance that treatment is better.
 - [A statistic of your own](https://getincrement.io/docs/guides/custom/): bring a function.
-- [Long-term effects](https://getincrement.io/docs/guides/long-term/): predict 180-day revenue from the first 14 days, checked on past experiments.
+- [Long-term effects](https://getincrement.io/docs/guides/long-term/): predict 180-day revenue from the first 14 days, checked on past experiments, at one readout or at weekly looks.
 - [Summaries](https://getincrement.io/docs/guides/summaries/): totals instead of users.
 - [Keep and share results](https://getincrement.io/docs/guides/store/): files, a store of runs, one HTML page.
 - [Switchbacks](https://getincrement.io/docs/guides/switchbacks/): stores or cities that take turns.
