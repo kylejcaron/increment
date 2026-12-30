@@ -61,10 +61,9 @@ class Sums(NamedTuple):
     held: np.ndarray  # the chance that the interval holds the truth
 
 
-def _sums(n: int, m: int, metric: incr.Metric = METRIC) -> Sums:
+def _sums(n: int, m: int, rows: list[list[Any]]) -> Sums:
     """Over every pair of rates (control, treatment): the chances of a finding and that the
     interval holds the truth."""
-    rows = _rows(n, m, metric)
     found = _grid(rows, lambda row: row.finding in ("higher", "lower")).astype(float)
     lift = _grid(rows, lambda row: row.scale == "lift")
     low = _grid(rows, lambda row: -np.inf if row.effect_lower is None else row.effect_lower)
@@ -89,14 +88,13 @@ def _guardrail(kind: str, margin: float) -> incr.Metric:
     return incr.conversion("converted", role="guardrail", better="higher", margin_lift=margin)
 
 
-def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
+def _margin_chance(n: int, m: int, kind: str, margin: float, rows: list[list[Any]]) -> float:
     """The largest chance, over control rates, that a change on the margin is no worse."""
-    metric = _guardrail(kind, margin)
     if kind == "margin_diff":
         treatment = MARGIN_RATES - margin
     else:
         treatment = MARGIN_RATES * (1 - margin)
-    passed = _grid(_rows(n, m, metric), lambda row: row.finding == "no_worse").astype(float)
+    passed = _grid(rows, lambda row: row.finding == "no_worse").astype(float)
     kept = treatment >= 0
     chance = np.einsum(
         "ix,xy,iy->i",
@@ -139,7 +137,7 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
 )
 def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
     """An exact sum over every table, so there is no run and no error."""
-    sums = [_sums(n, m) for n, m in SIZES]
+    sums = [_sums(n, m, _rows(n, m, METRIC)) for n, m in SIZES]
     null = Measured(max(float(np.diag(s.found).max()) for s in sums))
     held = Measured(min(float(s.held.min()) for s in sums))
     return {
@@ -185,24 +183,40 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             "90.1%",
             kind="at least",
         ),
+        "coverage less confidence": Figure(
+            PAGE,
+            "smallest chance that a guardrail's interval holds the truth, less the smallest "
+            "confidence its rows show, over 202 rates from 0.0002 to 0.995, four margins",
+            "which is what its `confidence` reads",
+            value=0.0,
+            kind="at least",
+            near="which is what its `confidence` reads",
+        ),
     },
 )
 def margins(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
-    """The worst chance over the margins of the page, and the least chance that a guardrail's
-    interval holds the truth; the true effect is on the margin."""
-    chance = Measured(max(_margin_chance(n, m, kind, margin) for n, m, kind, margin in MARGINS))
-    covered = Measured(
-        min(
-            float(_sums(n, m, _guardrail(kind, margin)).held.min())
-            for n, m, kind, margin in MARGINS
-        )
-    )
+    """The worst chance that a bad change passes the margin, with the true effect on the margin.
+
+    The coverage runs over every pair of rates, so there the true effect is anywhere: the least
+    chance that a guardrail's interval holds the truth, and that chance less the smallest
+    confidence its rows show.
+    """
+    chances, covered, gaps = [], [], []
+    for n, m, kind, margin in MARGINS:
+        rows = _rows(n, m, _guardrail(kind, margin))
+        held = float(_sums(n, m, rows).held.min())
+        shown = min(row.confidence for line in rows for row in line if row.confidence is not None)
+        chances.append(_margin_chance(n, m, kind, margin, rows))
+        covered.append(held)
+        gaps.append(held - shown)
+    chance = Measured(max(chances))
     return {
         "margin": chance,
         "margin, differences": chance,
         "margin checked": chance,
-        "coverage guardrail": covered,
-        "coverage guardrail checked": covered,
+        "coverage guardrail": Measured(min(covered)),
+        "coverage guardrail checked": Measured(min(covered)),
+        "coverage less confidence": Measured(min(gaps)),
     }
 
 
