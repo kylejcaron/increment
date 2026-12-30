@@ -87,6 +87,69 @@ def _(mo):
       checked twice, among everyone assigned and among those who got there. Had the
       treatment changed who gets there, the page would not let the plan pass.
 
+    ## Two experiments on the same accounts
+
+    Four experiments run at once on the same accounts. `interactions=` takes the scan of
+    `incr.overlap.scan`, and the Explore tab then shows which other experiment changes this
+    one's effect.
+    """)
+    return
+
+
+@app.cell
+def _(np, pd):
+    rng = np.random.default_rng(5)
+    n = 60_000
+    names = ["search_layout", "product_cards", "quick_filters", "search_tips"]
+    draws = {name: rng.random(n) for name in names}
+    # Off below 0.35, on below 0.7, and not in the experiment above that.
+    searchers = pd.DataFrame(
+        {"account": np.arange(n)}
+        | {
+            name: np.where(d < 0.35, "off", np.where(d < 0.7, "on", None))
+            for name, d in draws.items()
+        }
+    )
+    on_layout, on_cards = (searchers[name] == "on" for name in names[:2])
+    searchers["saved"] = rng.random(n) < 0.31 + 0.03 * on_layout - 0.06 * (on_layout & on_cards)
+    return names, searchers
+
+
+@app.cell
+def _(incr, names, searchers):
+    clashes = incr.overlap.scan(
+        searchers,
+        arms=names,
+        controls=["off"] * len(names),
+        experiment="search_layout",
+        unit="account",
+        metrics=[incr.conversion("saved", better="higher")],
+    )
+    return (clashes,)
+
+
+@app.cell
+def _(clashes, incr, searchers):
+    search_spec = incr.Spec(
+        arm="search_layout",
+        control="off",
+        unit="account",
+        design=incr.Randomized(allocation={"off": 0.5, "on": 0.5}),
+        metrics=[incr.conversion("saved", role="primary", better="higher")],
+    )
+    incr.dashboard.show(
+        searchers.dropna(subset=["search_layout"]),
+        search_spec,
+        title="Search layout",
+        description="Accounts get a new search layout; the question is whether more save a search.",
+        interactions=clashes,
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
     ## Send it to somebody
 
     The same page as a file. It opens in any browser and loads nothing from the network.
