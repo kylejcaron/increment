@@ -93,7 +93,8 @@ def _metric_card(page: Page, index: int, name: str, slices: Slices) -> Html:
     modes = {"relative": "Relative lift", "absolute": "Absolute values"}
     controls = [choice("mode", modes, "relative")]
     if "daily" in trends and len(trends) > 1:
-        cadences = {"cumulative": "Cumulative", "daily": "Daily"}
+        first = "Cumulative" if "cumulative" in trends else "Completed windows"
+        cadences = {"cumulative": first, "daily": "Daily"}
         controls.append(choice("cadence", cadences, "cumulative"))
     if {"cumulative", "completed"} <= trends:
         box = h("input", type="checkbox", data_set="days:completed", data_else="days:all")

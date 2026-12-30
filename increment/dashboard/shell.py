@@ -13,12 +13,12 @@ from increment.dashboard import interactions as interaction_view
 from increment.dashboard.layout import Page, lacking
 from increment.dashboard.markup import Html, folded, h, joined
 from increment.dashboard.text import Words
+from increment.dashboard.views import TREND
 from increment.errors import check_choice, refuse
 
 STYLE = Path(__file__).with_name("page.css")
 SCRIPT = Path(__file__).with_name("page.js")
 TABS = {"readout": "Readout", "explore": "Explore", "health": "Health", "report": "Report"}
-TREND = ("cumulative", "daily", "completed")
 WHEN = re.compile(r'<(\w+)([^>]*\sdata-when="([^"]*)"[^>]*)>')
 
 
@@ -160,8 +160,6 @@ def _views(
                 )
         return views.of_results(held)
     columns = (by,) if isinstance(by, str) else by
-    if trend == TREND and not views.windowed(data, spec):
-        trend = TREND[:2]  # without a window every unit is complete, and the days are the same
     return views.of_data(data, spec, columns, trend, explore=explore)
 
 

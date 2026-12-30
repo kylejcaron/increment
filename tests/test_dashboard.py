@@ -502,12 +502,22 @@ def test_nothing_is_read_by_segment_or_day_for_a_page_that_does_not_show_it(monk
     assert "Effects by" not in page.held["readout"]
 
 
-@pytest.mark.parametrize("days", [None, 2])
-def test_completed_days_are_a_view_of_their_own_only_for_a_metric_with_a_window(days):
+@pytest.mark.parametrize(
+    ("days", "within", "own"), [(None, None, False), (2, None, True), (None, 2, True)]
+)
+def test_completed_days_are_a_view_of_their_own_only_where_a_window_leaves_units_out(
+    days, within, own
+):
     frame, plan = panel()
-    page = incr.dashboard.html(frame, plan.replace(metrics=[incr.mean("spend", days=days)]))
-    assert ("Completed windows only" in page) == (days is not None)
+    plan = plan.replace(metrics=[incr.mean("spend", days=days)])
+    if within:
+        frame = frame.with_columns(took=(pl.col("arm") == "new") & (pl.col("id") % 8 < 4))
+        plan = plan.replace(design=incr.Encouragement(uptake="took", uptake_days=within))
+    page = incr.dashboard.html(frame, plan)
+    assert ("Completed windows only" in page) == own
     assert "Daily" in page
+    named = incr.dashboard.html(frame, plan, trend=["daily", "completed"])
+    assert "Completed windows" in named and "Cumulative" not in named
 
 
 def test_a_view_that_was_refused_is_named_also_without_the_readout():

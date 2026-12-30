@@ -6,11 +6,11 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple, NoReturn
 
 import increment as incr
-from increment import days
 
 WHOLE, SEGMENTS, DAYS = "Results", "Effects by segment", "Effects by day"
 SHARES = "Arm sizes by day"
 SPLIT_DAYS = "Effects by segment and day"
+TREND = ("cumulative", "daily", "completed")  # the days shown unless some are named
 GIVEN = "only results were given, and this needs the data"
 
 
@@ -125,6 +125,12 @@ def of_data(
             found = _most(views, f"{view}, {one}", held, by_day, by=column, trend=one)
             if found is not None:
                 shown.append(found)
+        # Without a window every unit is complete at once, and the two are one view.
+        if tuple(trend) == TREND and "completed" in trends and not column:
+            same = _counted(shown, "completed")
+            if same and same == _counted(shown, "cumulative"):
+                trends.remove("completed")
+                shown[:] = [one for one in shown if one.spec.trend != "completed"]
     views.checks = views.ask("Checks of the data", lambda: incr.health.check(source, plan))
     views.shares = views.ask(SHARES, lambda: incr.health.by_day(data, plan))
     if explore and not columns:
@@ -215,13 +221,10 @@ def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str
     return views.ask(view, lambda: ask(kept))
 
 
-def windowed(data: object, spec: incr.Spec | None) -> bool:
-    """Whether some metric counts only a unit's first days, so that one can be complete or not."""
-    if isinstance(data, incr.Summary):
-        return True  # it holds one trend, which may be this one
-    if _logged(data) and any(getattr(m, "after", None) for m in data.measures.values()):
-        return True
-    return any(map(days.windowed, (spec and spec.metrics) or ()))
+def _counted(days: Sequence[incr.Result], trend: str) -> list[tuple]:
+    """How many units each day of a trend counts."""
+    rows = [row for one in days if one.spec.trend == trend for row in one.rows]
+    return [(r.metric, r.arm, r.date, r.estimand, r.n_control, r.n_treatment) for r in rows]
 
 
 def _logged(data: object) -> bool:
