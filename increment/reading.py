@@ -6,7 +6,7 @@ docs/development/methods/plain.md.
 """
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 
@@ -341,6 +341,27 @@ def _by_day(summary: Summary, trend: str, by: str | None) -> Mapping[Slice, Mome
 # What both say of the arms
 
 
+def spelled_allocation(
+    arms: Collection[str],
+    allocation: Mapping[str, float] | None,
+    design: str,
+    argument: str = "data",
+) -> dict[str, float] | None:
+    """The allocation with its arms spelled as the arms of the data are; refused for an arm of the
+    data that it lacks, with the route through `design` or `argument`.
+    """
+    if allocation is None:
+        return None
+    shares = {as_spelled(arm, arms): share for arm, share in allocation.items()}
+    for arm in arms:
+        if arm not in shares:
+            route = f"design=incr.{design}(..., allocation={{..., {arm!r}: <its share>}})"
+            route += f" or {argument}=<the table without that arm>" + spelling_route(arm, shares)
+            allowed = tuple(shares)
+            refuse("undeclared_arm", field="allocation", value=arm, allowed=allowed, route=route)
+    return shares
+
+
 def _arms(counted: Arms, spec: Spec, control: str) -> tuple[Arms, str]:
     """The counts beside what was planned, and the control; refused without two arms to compare,
     except at a look, whose other arm may not have come yet.
@@ -351,18 +372,9 @@ def _arms(counted: Arms, spec: Spec, control: str) -> tuple[Arms, str]:
         route = f"data=<the table with the units of an arm beside {control!r}>"
         reason = "a lift compares another arm with control"
         refuse("too_few_arms", field="arm", value=control, route=route, reason=reason)
-    shares = getattr(spec.design, "allocation", None)
-    if shares is not None:
-        shares = {as_spelled(arm, counted.units): share for arm, share in shares.items()}
-        for arm in counted.units:
-            if arm not in shares:
-                route = f"design=incr.{type(spec.design).__name__}(..., allocation="
-                route += f"{{..., {arm!r}: <its share>}}) or data=<the table without that arm>"
-                route += spelling_route(arm, shares)
-                allowed = tuple(shares)
-                refuse(
-                    "undeclared_arm", field="allocation", value=arm, allowed=allowed, route=route
-                )
+    shares = spelled_allocation(
+        counted.units, getattr(spec.design, "allocation", None), type(spec.design).__name__
+    )
     every = in_order({*counted.units, *(shares or ())})
     clusters = counted.clusters
     observed = "observational" if spec.design.kind == "observational" else None

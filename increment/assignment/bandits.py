@@ -19,15 +19,19 @@ from scipy import special
 
 from increment.assignment import FULL, _is_text
 from increment.cells import Arms, Note, Slice
-from increment.columns import spelling_route
 from increment.errors import one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
 from increment.moments import mean as mean_of
-from increment.reading import check_summary, source_of, summary_notes, summary_of
+from increment.reading import (
+    check_summary,
+    source_of,
+    spelled_allocation,
+    summary_notes,
+    summary_of,
+)
 from increment.spec import Spec, Unsplit, check_names
 from increment.summary import Summary
-from increment.table_checks import as_spelled
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
 OWN = 10  # an arm with this many results is judged on its own; below, it borrows from the rest
@@ -444,17 +448,9 @@ def _as_read(spec: Spec, used: list[Metric] | None) -> Spec:
 def _arms(summary: Summary, allocation: Mapping[str, float] | None) -> list[str]:
     """The arms of the table and those that only the allocation names."""
     found = dict.fromkeys(summary.arms.units)
-    if allocation is not None:
-        shares = dict.fromkeys(as_spelled(arm, found) for arm in allocation)
-        for arm in found:
-            if arm not in shares:
-                route = f"design=incr.Randomized(..., allocation={{..., {arm!r}: <its share>}})"
-                route += " or arms=<the table without that arm>" + spelling_route(arm, shares)
-                allowed = tuple(shares)
-                refuse(
-                    "undeclared_arm", field="allocation", value=arm, allowed=allowed, route=route
-                )
-        found |= shares
+    shares = spelled_allocation(found, allocation, "Randomized", "arms")
+    if shares is not None:
+        found |= dict.fromkeys(shares)
     few = "arms=<a table with rows of a second arm> or design=incr.Randomized(allocation="
     few += "{<each arm, also one without a row yet>: <its share>})"
     many = f"arms=<a table with at most {MOST_ARMS} arms>"
