@@ -19,7 +19,7 @@ from increment.cells import Note
 from increment.columns import open_table, read_numbers
 from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
-from increment.metrics import Metric, conflict
+from increment.metrics import conflict
 from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
@@ -92,37 +92,23 @@ class Index(Printed):
         return sum((weight * columns[name] for name, weight in parts), self.constant)
 
     def weighted_pair(
-        self, pair: tuple[Moments, Moments], metric: Metric
+        self, pair: tuple[Moments, Moments], covariate: str | None
     ) -> tuple[Moments, Moments]:
-        """Each arm's sums of the index under the metric's name, then of the metric's covariate.
-
-        The index's columns are the first of the sums.
-        """
-        covariate = next(iter(metric.covariates), None)
+        """Each arm's sums of the index, then of the covariate. The name is one no column has."""
         keep = () if covariate is None else (pair[0].names.index(covariate),)
-        weights = tuple(enumerate(self.weights))
-        control, treatment = (
-            weighted(arm, metric.name, weights, self.constant, keep) for arm in pair
-        )
+        weights = tuple(enumerate(self.weights))  # the index's columns are the first
+        control, treatment = (weighted(arm, "", weights, self.constant, keep) for arm in pair)
         return control, treatment
 
     def weights_variance(
-        self,
-        pair: tuple[Moments, Moments],
-        at: int | None,
-        *,
-        places: Sequence[int] | None = None,
-    ) -> tuple[float, float, float] | None:
+        self, pair: tuple[Moments, Moments], covariate: str | None
+    ) -> tuple[float, float, float]:
         """What the weights' error adds to the variance of `treatment - (1 + lift) * control`,
-        as `gap + 2 * cross * lift + base * lift**2`; None for an index with no error of its own.
-
-        The arms' input means are adjusted by the covariate at place `at`, if any. `places` says
-        where the inputs are in the sums: first, unless given.
+        as `gap + 2 * cross * lift + base * lift**2`; zeros for an index with no error of its own.
         """
-        if self.units is None or not self.covariance:
-            return None
-        places = range(len(self.weights)) if places is None else places
-        control, treatment = adjusted_means(pair, at, places)
+        if self.units is None:
+            return 0.0, 0.0, 0.0
+        control, treatment = adjusted_means(pair, covariate, self.columns)
         # The index's level does not move a difference: 0 for the constant.
         d = [0.0, *(compare.as_float(t - c) for c, t in zip(control, treatment, strict=True))]
         # About the past users' means, so that a column far from 0 keeps its error.
@@ -257,14 +243,15 @@ class Index(Printed):
 
 
 def adjusted_means(
-    pair: tuple[Moments, Moments], at: int | None, places: Sequence[int]
+    pair: tuple[Moments, Moments], covariate: str | None, columns: Sequence[str]
 ) -> list[list[Fraction]]:
-    """Each arm's means of the columns at `places`, adjusted by the covariate at place `at`, if
-    any, as an outcome's are.
-    """
+    """Each arm's means of the columns, adjusted by the covariate, if any, as an outcome's are."""
+    names = pair[0].names
+    places = [names.index(column) for column in columns]
     means = [[exact_mean(arm, j) for j in places] for arm in pair]
-    if at is None:
+    if covariate is None:
         return means
+    at = names.index(covariate, 1)  # the first column is no covariate, whatever named
     slopes = [cast(float, compare.slope(pair, at, j)) for j in places]
     own = [exact_mean(arm, at) for arm in pair]
     centre = (pair[0].n * own[0] + pair[1].n * own[1]) / (pair[0].n + pair[1].n)

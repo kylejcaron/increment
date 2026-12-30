@@ -268,14 +268,12 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
     `metric` is None for a row that is about none; `lost`: it was up for selection and not selected.
     """
     better, role = metric and metric.better, metric and metric.role
-    # A long-term metric without a role is tested, and nothing is concluded from it.
-    unused = metric is not None and metric.index is not None and role is None
     if spec.trend is not None:
         finding = "monitoring"
-    elif row.own or (unused and row.rejected is not None):
-        finding = "reported"  # nothing is concluded from it, whatever its p-value
-    elif row.rejected is None:
+    elif row.rejected is None and not row.own:
         finding = "unavailable"
+    elif row.own or (metric and metric.index and role is None):
+        finding = "reported"  # nothing is concluded from it, whatever its p-value
     elif not row.rejected or row.direction is None or lost:
         finding = "inconclusive"
     elif test.null:

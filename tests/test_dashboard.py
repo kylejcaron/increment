@@ -161,29 +161,13 @@ def test_the_answer_comes_first_in_plain_words(data, changes, said):
         assert one in page.said["answer"], page.said["answer"]
 
 
-@pytest.mark.parametrize("role", ["primary", None])
-def test_a_verdict_on_a_long_term_metric_says_that_it_rests_on_a_prediction(role):
+def test_a_verdict_on_a_long_term_metric_says_that_it_rests_on_a_prediction():
     index = incr.surrogate.scored("spend", outcome="ltv")
-    long_term = incr.long_term(index, role=role, better="higher")
+    long_term = incr.long_term(index, role="primary", better="higher")
 
     page = read(table(), spec(metrics=[*spec().metrics, long_term]))
 
-    said = incr.explain("verdict_on_prediction")
-    assert (said in page.said["answer"]) == (role == "primary")
-
-
-def test_an_arm_with_a_verdict_is_said_to_rest_on_a_prediction():
-    index = incr.surrogate.scored("spend", outcome="ltv")
-    long_term = incr.long_term(index, role="primary", better="higher")
-    data = table()
-    lone = data.filter(arm="new").head(1).with_columns(arm=pl.lit("lone"), id=pl.lit(N, pl.Int64))
-    design = incr.Randomized(allocation={"old": 200, "new": 200, "lone": 1}, scheme="independent")
-
-    page = read(pl.concat([data, lone]), spec(metrics=[long_term], design=design))
-
-    said = page.said["answer"]
-    assert "new passes the plan" in said
-    assert incr.explain("verdict_on_prediction") in said
+    assert incr.explain("verdict_on_prediction") in page.said["answer"]
 
 
 def test_an_open_result_is_no_harm_when_the_arm_sizes_were_not_checked():

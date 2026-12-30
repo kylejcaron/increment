@@ -544,7 +544,8 @@ def test_a_row_is_named_as_its_covariate_without_losing_it(looks):
         for name in ("x", None)
     )
 
-    assert (named.lift, named.diff, named.diff_se) == (plain.lift, plain.diff, plain.diff_se)
+    ends = ("effect", "effect_lower", "effect_upper")
+    assert [getattr(named, one) for one in ends] == [getattr(plain, one) for one in ends]
 
 
 @pytest.mark.parametrize("arms", [("c",), ("c", "t")], ids=["control", "both arms"])
@@ -669,11 +670,10 @@ def test_a_long_term_metric_given_a_direction_is_rolled_out_without_a_column():
     assert incr.heterogeneity.rollout(result).rows
 
 
-def _decided(*metrics, data=None, **given):
+def _decided(*metrics):
     """A long-term call with a plan that can reach a verdict."""
     design = incr.Randomized(allocation={"c": 1, "t": 1})
-    table = _experiment(4000) if data is None else data
-    return incr.analyze(table, metrics=list(metrics), design=design, **ARMS, **given)
+    return incr.analyze(_experiment(4000), metrics=metrics, design=design, **ARMS)
 
 
 def _unwrapped(result) -> str:
@@ -706,23 +706,11 @@ def test_a_long_term_row_decides_as_its_scored_column_does_and_only_with_a_role(
     said = incr.explain("verdict_on_prediction")
     assert (said in _unwrapped(row)) == (given.get("role") == "primary")  # alone, it decides
     assert said not in _unwrapped(column)
-    if "role" in given:  # every reason of a verdict is still explained
-        flat = _experiment(4000, moved=0.0)
-        row = _decided(incr.long_term(index, **given), data=flat)
-        column = _decided(incr.mean("s1", **given), data=flat)
-        for code in column.decision.reasons:
-            explained = incr.explain(code).split(".")[0][1:]
-            assert explained in _unwrapped(column)
-            assert explained in _unwrapped(row)
 
 
-@pytest.mark.parametrize("role", ["primary", "guardrail"])
-def test_one_arm_with_a_verdict_is_said_to_rest_on_a_prediction(role):
+def test_one_arm_with_a_verdict_is_said_to_rest_on_a_prediction():
     index = incr.surrogate.scored("s1", outcome="y")
-    margin = {"margin_lift": 0.02} if role == "guardrail" else {}
-    metrics = [incr.long_term(index, role=role, better="higher", **margin)]
-    if role == "guardrail":
-        metrics.append(incr.mean("s1", name="short", role="primary", better="higher"))
+    metrics = [incr.long_term(index, role="primary", better="higher")]
     table = _experiment(4000)
     lone = table.filter(arm="t").head(1).with_columns(arm=pl.lit("u"))
     design = incr.Randomized(allocation={"c": 2000, "t": 2000, "u": 1})
@@ -750,14 +738,11 @@ def test_a_long_term_row_with_a_role_is_selected_with_the_others_of_its_call():
     assert rows(incr.long_term(index, name="s1", **role)) == rows(incr.mean("s1", **role))
 
 
-@pytest.mark.parametrize("given", [{}, {"role": "primary", "better": "higher"}])
-def test_a_long_term_row_that_cannot_be_tested_is_unavailable_with_its_reason(given):
+def test_a_long_term_row_that_cannot_be_tested_is_unavailable_with_its_reason():
     index = incr.surrogate.scored("s1", outcome="y")
     design = incr.Randomized(allocation={"c": 1, "t": 1, "u": 1})
 
-    result = incr.analyze(
-        _experiment(400), metrics=[incr.long_term(index, **given)], design=design, **ARMS
-    )
+    result = incr.analyze(_experiment(400), metrics=[incr.long_term(index)], design=design, **ARMS)
 
     row = result.row(arm="u")
     assert (row.finding, row.reason) == ("unavailable", "no_units")
@@ -776,9 +761,7 @@ def test_a_long_and_a_short_metric_decide_together(role, other, passes):
     result = _decided(long_term, short)
 
     assert (result.decision.verdict == "pass") == passes
-    after = _unwrapped(result).split(incr.explain("verdict_on_prediction"), 1)[1]
-    named = after.split("arm sizes:")[0].split("primary_")[0]
-    assert long_term.name in named and "short" not in named
+    assert f"Predicted: {long_term.name}. arm sizes:" in _unwrapped(result)
 
 
 def _by_day(users: int = 400) -> tuple[pl.DataFrame, pl.DataFrame]:
@@ -790,8 +773,6 @@ def _by_day(users: int = 400) -> tuple[pl.DataFrame, pl.DataFrame]:
         {
             "user": user,
             "arm": np.where(user % 2, "t", "c"),
-            "store": user // 10 * 2 + user % 2,
-            "took": (user % 2 == 1) & (user % 3 > 0),
             "exposed": exposed,
             "day": exposed + np.tile(np.arange(9), users),
             "s1": rng.gamma(2.0, 0.2, user.size) + 0.05 * (user % 2),
@@ -800,7 +781,7 @@ def _by_day(users: int = 400) -> tuple[pl.DataFrame, pl.DataFrame]:
     ).filter(pl.col("day") <= 11)
     complete = (
         daily.filter(pl.col("exposed") + 6 <= 11, pl.col("day") < pl.col("exposed") + 7)
-        .group_by("user", "arm", "store", "took", "exposed", maintain_order=True)
+        .group_by("user", "arm", "exposed", maintain_order=True)
         .agg(pl.col("s1", "s2").sum())
     )
     return daily, complete
@@ -812,73 +793,29 @@ LOOKS = {
     "unit": "user",
     "exposed": "exposed",
 }
-CLUSTERS = {"design": incr.Randomized(cluster="store")}
-WITHOUT_ROW = "without incr.long_term("
-WITHOUT_TREND = "without trend="
 
 
 @pytest.mark.parametrize(
-    ("given", "by_day", "field", "way"),
+    ("given", "field", "way"),
     [
-        (CLUSTERS, False, "cluster", WITHOUT_ROW),
-        ({"design": incr.Encouragement(uptake="took")}, False, "design", WITHOUT_ROW),
-        ({"design": incr.Encouragement(uptake="took")}, True, "design", WITHOUT_ROW),
-        ({"design": incr.Observational(adjust=["x"])}, False, "design", WITHOUT_ROW),
-        ({"trend": "cumulative"}, True, "trend", WITHOUT_TREND),
+        ({"design": incr.Randomized(cluster="store")}, "cluster", "without incr.long_term("),
+        ({"design": incr.Observational(adjust=["x"])}, "design", "without incr.long_term("),
         (
-            {"trend": "cumulative", "design": incr.Encouragement(uptake="took")},
-            True,
+            {"trend": "daily", "date": "day", "design": incr.Encouragement(uptake="took")},
             "trend",
-            WITHOUT_TREND,
+            "without trend=",
         ),
     ],
-    ids=[
-        "clusters",
-        "encouragement",
-        "encouragement by day",
-        "observational",
-        "trend",
-        "trend beside encouragement",
-    ],
 )
-def test_what_a_long_term_metric_does_not_read_yet_says_so_and_offers_no_other_way(
-    given, by_day, field, way
-):
-    index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
-    dated = {"date": "day", "unit": "user", "exposed": "exposed"} if by_day else {}
-    metric = incr.long_term(index, days=7 if by_day else None)
+def test_what_a_long_term_metric_does_not_read_yet_offers_no_other_way(given, field, way):
+    index = incr.surrogate.fit(_past(), **FIT)
 
     with pytest.raises(incr.IncrementError) as refused:
-        incr.Spec(metrics=[metric], **(ARMS | given | dated))
+        incr.Spec(metrics=[incr.long_term(index)], **ARMS, **given)
 
     assert (refused.value.code, refused.value.field) == ("unsupported", field)
     assert refused.value.route.startswith(way)
     assert "score" not in refused.value.route and "incr.mean" not in refused.value.route
-
-
-def test_a_switchback_refuses_a_long_term_metric_and_offers_no_other_way():
-    index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1", "s2"])
-    schedule = incr.switchback.Schedule(
-        incr.switchback.Coin(probability=0.5, shared=False, washout=0, observe=1),
-        control="control",
-    )
-
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.Spec(metrics=[incr.long_term(index)], design=schedule)
-
-    assert refused.value.code == "unsupported"
-    assert "without incr.long_term(" in refused.value.route
-    assert "score" not in refused.value.route and "incr.mean" not in refused.value.route
-
-
-def test_the_index_own_covariate_may_be_adjusted_for_by_a_design():
-    index, table = incr.surrogate.fit(_past(), **FIT), _experiment(400)
-    design = incr.Observational(adjust=["x"])
-
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.analyze(table, metrics=[incr.long_term(index)], design=design, **ARMS)
-
-    assert (refused.value.code, refused.value.field) == ("unsupported", "design")
 
 
 @pytest.mark.parametrize(
@@ -886,99 +823,35 @@ def test_the_index_own_covariate_may_be_adjusted_for_by_a_design():
     [{}, {"design": incr.Randomized(cluster="store")}],
     ids=["randomized", "clusters"],
 )
-@pytest.mark.parametrize("shape", ["list", "bare"])
-def test_a_rule_for_the_long_term_row_is_fitted_on_the_scored_column(given, shape):
+def test_a_rule_for_the_long_term_row_is_fitted_on_the_scored_column(given):
     index = incr.surrogate.fit(_past(), **FIT)
     row = pl.int_range(pl.len())
     table = _experiment(400).with_columns(store=(row // 4) * 2 + row % 2)  # arms alternate by row
     call = ARMS | given
-    long = incr.long_term(index)
 
     with pytest.raises(incr.IncrementError) as refused:
-        incr.targeting.fit(
-            table, metrics=[long] if shape == "list" else long, vary_by=["place"], **call
-        )
+        incr.targeting.fit(table, metrics=[incr.long_term(index)], vary_by=["place"], **call)
 
     assert "incr.mean('y_index')" in refused.value.route
     metrics = [incr.mean("y_index")]
     assert incr.targeting.fit(index.score(table), metrics=metrics, vary_by=["place"], **call).rows
 
 
-def test_a_validation_for_observational_arms_uses_the_scored_column_of_the_long_term_row():
+@pytest.mark.parametrize("held", ["neither", "design", "metrics"])
+def test_a_validation_for_observational_arms_uses_the_scored_column_whatever_the_spec_holds(held):
     index = incr.surrogate.fit(_past(), **FIT)
     table = _experiment(400).with_columns(user=pl.int_range(pl.len()))
-    call = ARMS | {"design": incr.Observational(adjust=["x"]), "unit": "user"}
+    design = incr.Observational(adjust=["x"])
+    given = {"design": design, "metrics": incr.long_term(index)}
+    spec = incr.Spec(unit="user", **({held: given.pop(held)} if held in given else {}))
 
     with pytest.raises(incr.IncrementError) as refused:
-        incr.targeting.validate(table, metrics=[incr.long_term(index)], vary_by=["place"], **call)
+        incr.targeting.validate(table, spec, vary_by=["place"], **ARMS, **given)
 
     assert "incr.mean('y_index')" in refused.value.route
-    metrics = [incr.mean("y_index")]
-    checked = incr.targeting.validate(
-        index.score(table), metrics=metrics, vary_by=["place"], **call
-    )
+    given = ARMS | {"metrics": [incr.mean("y_index")], "design": design, "unit": "user"}
+    checked = incr.targeting.validate(index.score(table), vary_by=["place"], **given)
     assert len(checked.groups) == 5
-
-
-@pytest.mark.parametrize(
-    "entry, extra",
-    [(incr.targeting.validate, {}), (incr.targeting.rule, {"fraction": 0.5})],
-    ids=["validate", "rule"],
-)
-@pytest.mark.parametrize(
-    "design",
-    [incr.Randomized(cluster="store"), incr.Observational(adjust=["x"])],
-    ids=["clusters", "observational"],
-)
-def test_a_design_the_spec_holds_still_gives_the_scored_route_for_a_long_term_metric(
-    entry, extra, design
-):
-    index = incr.surrogate.fit(_past(), **FIT)
-    row = pl.int_range(pl.len())
-    table = _experiment(400).with_columns(store=(row // 4) * 2 + row % 2, user=row)
-    spec = incr.Spec(design=design, unit="user")
-
-    with pytest.raises(incr.IncrementError) as refused:
-        entry(table, spec, metrics=[incr.long_term(index)], vary_by=["place"], **ARMS, **extra)
-
-    assert "incr.mean('y_index')" in refused.value.route
-
-
-def test_a_call_without_a_metric_is_refused_on_its_date_as_before():
-    row = pl.int_range(pl.len())
-    table = _experiment(400).with_columns(store=(row // 4) * 2 + row % 2)
-    call = ARMS | {"design": incr.Randomized(cluster="store"), "date": "day"}
-
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.targeting.fit(table, vary_by=["place"], **call)
-
-    assert refused.value.field == "date"
-
-
-@pytest.mark.parametrize(
-    "entry, extra",
-    [(incr.targeting.validate, {}), (incr.targeting.rule, {"fraction": 0.5})],
-    ids=["validate", "rule"],
-)
-@pytest.mark.parametrize(
-    "design",
-    [incr.Randomized(cluster="store"), incr.Observational(adjust=["x"])],
-    ids=["clusters", "observational"],
-)
-@pytest.mark.parametrize("shape", ["list", "bare"])
-def test_a_long_term_metric_the_spec_holds_gets_the_scored_route_when_the_call_gives_the_design(
-    entry, extra, design, shape
-):
-    index = incr.surrogate.fit(_past(), **FIT)
-    row = pl.int_range(pl.len())
-    table = _experiment(400).with_columns(store=(row // 4) * 2 + row % 2, user=row)
-    long = incr.long_term(index)
-    spec = incr.Spec(metrics=[long] if shape == "list" else long, unit="user")
-
-    with pytest.raises(incr.IncrementError) as refused:
-        entry(table, spec, design=design, vary_by=["place"], **ARMS, **extra)
-
-    assert "incr.mean('y_index')" in refused.value.route
 
 
 def test_a_mean_beside_a_long_term_metric_is_asked_which_one_is_meant():
@@ -1109,11 +982,14 @@ def test_a_look_adds_the_weights_error_to_its_set(case):
 
     result = incr.analyze(table, metrics=[long_term], **plan)
     row = result.rows[0]
-    plain = incr.analyze(index.score(table), metrics=[mean], **plan).rows[0]
+    scored = incr.analyze(index.score(table), metrics=[mean], **plan)
+    plain = scored.rows[0]
 
     compared = table
-    if case == "unequal arms":
-        taken = _note(result, "skewed_for_looks").details["units_compared"]
+    if case == "unequal arms":  # levelled by the skewness of the index, not of its first input
+        held, column = (_note(one, "skewed_for_looks").details for one in (result, scored))
+        assert held == pytest.approx(column, rel=1e-9)
+        taken = held["units_compared"]
         assert taken < (table["arm"] == "t").sum()
         compared = _spread_evenly(table, taken)
     # The set written out a second time, first without the weights' part.
@@ -1136,20 +1012,6 @@ def _skewed(n: int, *, past: bool = False) -> pl.DataFrame:
     users = np.arange(n)
     arm = np.where(users % 4 == 0, "c", "t")
     return pl.DataFrame({"user": users, "exposed": users, "arm": arm, **inputs})
-
-
-def test_unequal_arms_are_levelled_by_the_skewness_of_the_index_and_not_of_its_first_input():
-    table = _skewed(1200)
-    index = incr.surrogate.fit(_skewed(5000, past=True), outcome="y", short_term=["s1", "s2"])
-    plan = {**PLAN, "design": incr.Randomized(allocation={"c": 1, "t": 3})}
-
-    result = incr.analyze(table, metrics=[incr.long_term(index)], **plan)
-    held = _note(result, "skewed_for_looks")
-    scored = incr.analyze(index.score(table), metrics=[incr.mean("y_index")], **plan)
-    column = _note(scored, "skewed_for_looks")
-
-    assert held.details["units_compared"] == column.details["units_compared"]
-    assert held.details["skewness"] == pytest.approx(column.details["skewness"], rel=1e-9)
 
 
 def test_an_index_that_died_in_one_arm_is_told_at_the_first_look():

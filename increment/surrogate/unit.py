@@ -8,7 +8,6 @@ docs/development/methods/surrogate.md.
 import math
 from collections.abc import Sequence
 from dataclasses import replace
-from fractions import Fraction
 from functools import partial
 from typing import NoReturn, cast
 
@@ -46,22 +45,15 @@ def fault_of(spec: Spec) -> tuple[str, str, str, str] | None:
     return None
 
 
-# What a long-term metric does not read yet, by the option that refuses it.
-NOT_READ = {
-    "trend": "a long-term metric is not read with trend= yet",
-    "design": "a long-term metric is not read with a design other than incr.Randomized yet",
-    "cluster": "a long-term metric is not read with cluster= yet",
-}
-
-
 def _check_call(metric: Metric, spec: Spec) -> None:
     fault = fault_of(spec)
     if fault is None or fault[0] == "sequential":  # looks add the weights' error themselves
         return
-    field, value, option_route, _ = fault
-    # without trend= the long-term row stays; the other options drop the metric
-    route = option_route if field == "trend" else f"without {written(metric)}"
-    refuse("unsupported", field=field, value=value, route=route, reason=NOT_READ[field])
+    field, value, route, _ = fault
+    if field != "trend":
+        route = f"without {written(metric)}"
+    reason = f"a long-term metric is not read with this {field}= yet"
+    refuse("unsupported", field=field, value=value, route=route, reason=reason)
 
 
 def _check_columns(metric: Metric, spec: Spec) -> None:
@@ -83,10 +75,6 @@ def _check_columns(metric: Metric, spec: Spec) -> None:
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> NoReturn:
-    unsized(metric)
-
-
-def unsized(metric: Metric) -> NoReturn:
     """No size is planned for a long-term metric, from data or from a baseline."""
     reason = (
         "the weights' share of the error depends on which inputs a change moves, which a baseline "
@@ -164,9 +152,9 @@ def estimates(
     """
     if control is None or treatment is None or not control.n or not treatment.n:
         return compare.unavailable(key, compare.fault(key, "mean", control, treatment))
-    name = cast(str, key.metric)
     keep = () if covariate is None else (control.names.index(covariate),)
-    arms = tuple(weighted(one, name, weights, constant, keep) for one in (control, treatment))
+    pair, name = (control, treatment), cast(str, key.metric)
+    arms = tuple(weighted(one, name, weights, constant, keep) for one in pair)
     found = compare.unit_estimates(key, "mean", *arms, covariate)
     if isinstance(found, Cell):
         return found
@@ -174,13 +162,13 @@ def estimates(
     known = replace(known, method="index")
     if index is None:
         return known, log, diff, notes
-    pair, at = (control, treatment), keep[0] if keep else None
-    places = [place for place, _ in weights]
-    variance = index.weights_variance(pair, at, places=places)
-    if variance is None:
-        return known, log, diff, notes
-    log_error = 0.0 if log is None else _log_error(pair, at, weights, constant, variance)
-    errors = log_error, math.sqrt(variance[0])
+    gap, cross, base = index.weights_variance(pair, covariate)
+    errors = 0.0, math.sqrt(gap)
+    if log:  # at the estimated lift
+        (one,), (other,) = adjusted_means(arms, covariate, (name,))
+        lift = compare.as_float(other / one - 1)
+        total = exact_sum([gap, 2.0 * cross * lift, base * lift * lift])
+        errors = math.sqrt(max(total, 0.0)) / compare.as_float(other), errors[1]
     if any(errors):
         # The errors of these users alone, which segments of one index are compared by.
         users = {"_users_diff_se": diff.se, "_users_log_lift_se": log and log.se}
@@ -197,26 +185,3 @@ def _with_error(estimate: compare.Estimate, se: float, df: int) -> compare.Estim
         return estimate
     joint = welch_df(estimate.se, estimate.df, se, df)
     return compare.Estimate(estimate.point, math.hypot(estimate.se, se), joint)
-
-
-def _log_error(
-    arms: tuple[Moments, Moments],
-    at: int | None,
-    weights: Sequence[tuple[int, float]],
-    constant: float,
-    variance: tuple[float, float, float],
-) -> float:
-    """The error that `Index.weights_variance` gives the log ratio, at the estimated lift; 0
-    where there is no lift.
-    """
-    means = adjusted_means(arms, at, [place for place, _ in weights])
-    control, treatment = (
-        Fraction(constant) + sum(Fraction(w) * m for (_, w), m in zip(weights, row, strict=True))
-        for row in means
-    )
-    if min(control, treatment) <= 0:
-        return 0.0
-    gap, cross, base = variance
-    lift = compare.as_float(treatment / control - 1)
-    total = exact_sum([gap, 2.0 * cross * lift, base * lift * lift])
-    return math.sqrt(max(total, 0.0)) / compare.as_float(treatment)

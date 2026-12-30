@@ -53,16 +53,12 @@ class Indexed(Kinded, Protocol):
     def values(self, columns: "Mapping[str, np.ndarray]") -> "np.ndarray": ...
 
     def weighted_pair(
-        self, pair: "tuple[Moments, Moments]", metric: "Metric"
+        self, pair: "tuple[Moments, Moments]", covariate: str | None
     ) -> "tuple[Moments, Moments]": ...
 
     def weights_variance(
-        self,
-        pair: "tuple[Moments, Moments]",
-        at: int | None,
-        *,
-        places: Sequence[int] | None = None,
-    ) -> tuple[float, float, float] | None: ...
+        self, pair: "tuple[Moments, Moments]", covariate: str | None
+    ) -> tuple[float, float, float]: ...
 
     def furthest(self, control: "Moments | None") -> tuple[str | None, float | None]: ...
 

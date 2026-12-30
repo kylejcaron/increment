@@ -851,11 +851,8 @@ def test_a_pair_of_typed_baselines_is_sized_beside_a_long_term_metric():
     pair = HET.Pair(MEAN, shares=HALVES)
     long_term = incr.long_term(incr.surrogate.scored("spend", outcome="later"))
     spec = incr.Spec(metrics=[long_term])
-    arms = {"n_control": 2000, "n_treatment": 2000}
-    for ask, given in ((incr.sample_size, {"lift": 0.05}), (incr.power, {"lift": 0.05, **arms})):
-        plan, plain = ask(pair, spec, **given), ask(pair, **given)
-        assert (plan.n_total, plan.power) == (plain.n_total, plain.power)
-    assert incr.mde(pair, spec, **arms).lift == incr.mde(pair, **arms).lift
+    plan, plain = incr.sample_size(pair, spec, lift=0.05), incr.sample_size(pair, lift=0.05)
+    assert (plan.n_total, plan.power) == (plain.n_total, plain.power)
 
 
 def test_a_pair_of_segments_is_sized_on_whole_cells():

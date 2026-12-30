@@ -342,39 +342,18 @@ def _cell(
     else:
         boundary = Boundary.tuned(test.level, plan.expected_units, pair[0].n + pair[1].n)
         covariate = next(iter(metric.covariates), None)
-        if metric.index is None:
-            found = contrast(metric.kind, pair, covariate, boundary, spec.alpha, test.level)
-        else:
-            found = _predicted(metric, pair, covariate, boundary, spec.alpha, test.level)
+        index = metric.index
+        arms = pair if index is None else index.weighted_pair(pair, covariate)
+        found = contrast(metric.kind, arms, covariate, boundary, spec.alpha, test.level)
+        if index is not None and isinstance(found, JointArms) and found.variance is not None:
+            parts = zip(found.variance, index.weights_variance(pair, covariate), strict=True)
+            found = replace(found, variance=tuple(own + Fraction(more) for own, more in parts))
         if isinstance(found, str):
             cell.reason = found
         else:
             cell.estimate = found
     cell.row = _row(cell, test)
     return cell
-
-
-def _predicted(
-    metric: Metric,
-    pair: tuple[Moments, Moments],
-    covariate: str | None,
-    boundary: Boundary,
-    alpha: float,
-    level: float,
-) -> JointArms | str:
-    """A long-term metric's comparison: that of its index as a mean, whose variance the error of the
-    index's weights adds to.
-    """
-    index = metric.index
-    found = contrast("mean", index.weighted_pair(pair, metric), covariate, boundary, alpha, level)
-    if isinstance(found, str) or found.variance is None:
-        return found
-    at = None if covariate is None else pair[0].names.index(covariate)
-    added = index.weights_variance(pair, at)
-    if added is None:  # a scored column has no weights of its own
-        return found
-    parts = zip(found.variance, added, strict=True)
-    return replace(found, variance=tuple(own + Fraction(more) for own, more in parts))
 
 
 def _select(spec: Spec, cells: Sequence[_PlannedCell], rate: float | None) -> None:

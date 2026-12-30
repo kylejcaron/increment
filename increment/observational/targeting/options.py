@@ -13,20 +13,6 @@ from increment.observational.targeting.model import Recipe
 from increment.spec import Spec
 
 
-def _scored_route(metric: Metric, outcome: str, *, by_day: bool) -> str:
-    """The way to a long-term metric's column, for a call that cannot have the metric itself.
-
-    `by_day`: the call's table is by user and day.
-    """
-    column = f"{outcome}_index"
-    table = (
-        "<a table with one row per user and no gaps, each column over the user's full window alone>"
-    )
-    route = f"data=index.score({table}) and "
-    route += f"incr.mean({column!r}) in place of {written(metric)}"
-    return route + (" without date=" if by_day else "")
-
-
 def recipe_of(vary_by: object, adjust: object) -> Recipe:
     """The model asked for, checked without data."""
     varying, other = _names("vary_by", vary_by), _names("adjust", adjust)
@@ -45,22 +31,6 @@ def _names(field: str, given: object) -> tuple[str, ...]:
     return tuple(dict.fromkeys(given))
 
 
-def _listed(given: object) -> list[Metric]:
-    """The metrics a call or spec gives: one metric, or a list of them."""
-    if isinstance(given, Metric):
-        return [given]
-    if isinstance(given, Sequence) and not isinstance(given, str):
-        return [one for one in given if isinstance(one, Metric)]
-    return []
-
-
-def _asked(listed: list[Metric], metric: str | None) -> Metric | None:
-    """The one metric asked about: the one `metric` names, or the only one listed."""
-    if metric is None:
-        return listed[0] if len(listed) == 1 else None
-    return {one.name: one for one in listed}.get(metric)
-
-
 def declared(
     spec: Spec | None,
     metric: str | None,
@@ -72,17 +42,13 @@ def declared(
     """The spec with the one metric asked about, refused for what needs no data to see; `ranks`
     when the units are to be ranked.
     """
-    listed = given.get("metrics")
-    if listed is None and spec is not None:
-        listed = spec.metrics
-    asked = _asked(_listed(listed), metric)
-    if asked is not None and asked.index is not None:
-        # a long-term metric is refused with its scored route before a design it cannot take
-        date = given.get("date")
-        if date is None and spec is not None:
-            date = spec.date
-        _metric(Spec().adding(metrics=[asked], date=date), asked.name)
-    spec = (spec or Spec()).adding(**given)
+    spec, given = spec or Spec(), dict(given)
+    if given.get("metrics") is not None:
+        given["metrics"] = Spec(metrics=given["metrics"]).metrics  # an iterator is read once
+    metrics = given.get("metrics") or spec.metrics or ()
+    if any(one.index is not None for one in metrics):  # before a design that it cannot take
+        _metric(Spec(metrics=metrics, date=given.get("date") or spec.date), metric)
+    spec = spec.adding(**given)
     found = _metric(spec, metric)
     _check_spec(spec, found, recipe, ranks=ranks)
     return spec.replace(metrics=[found])
@@ -102,7 +68,10 @@ def _metric(spec: Spec, name: str | None) -> Metric:
         refuse(code, field="metric", value=name, allowed=tuple(metrics), route=route)
     found = metrics[name]
     if found.index is not None:
-        route = _scored_route(found, found.index.outcome, by_day=spec.date is not None)
+        table = "<a table with one row per user and no gaps, each column over the user's full "
+        route = f"data=index.score({table}window alone>) and "
+        route += f"incr.mean('{found.index.outcome}_index') in place of {written(found)}"
+        route += "" if spec.date is None else " without date="
         reason = "a rule is fitted on one column of the table, which the index is once scored"
         refuse("unsupported", field="metric", value=name, route=route, reason=reason)
     if found.kind not in ("mean", "conversion"):
