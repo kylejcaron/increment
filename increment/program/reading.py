@@ -30,7 +30,7 @@ NOTES = {
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Estimate:
+class ExperimentEstimate:
     y: float | None = None  # the difference, or the logarithm of the ratio of the arms
     v: float | None = None  # its variance
     df: float | None = None  # of its error; None: Normal
@@ -47,7 +47,7 @@ class Estimate:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Read:
     row: ResultRow | None
-    estimates: Mapping[str, Estimate]  # by scale
+    estimates: Mapping[str, ExperimentEstimate]  # by scale
     definition: Mapping[str, object]  # only what the result says of the metric
     made: str | None = None  # when the result was created, to break a tie in agree
 
@@ -67,7 +67,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         and r.estimand is None
     ]
     if spec_metric is None or len(rows) != 1:
-        none = {scale: Estimate(reason="no_row") for scale in SCALES}
+        none = {scale: ExperimentEstimate(reason="no_row") for scale in SCALES}
         return Read(row=None, estimates=none, definition=definition, made=made)
 
     row = rows[0]
@@ -121,7 +121,7 @@ def agree(reads: Mapping[str, Read]) -> dict[str, Read]:
             out[name] = r
             continue
         estimates = {
-            scale: Estimate(
+            scale: ExperimentEstimate(
                 reason="other_definition",
                 q_control=e.q_control,
                 q_treatment=e.q_treatment,
@@ -150,23 +150,23 @@ def _one(
     looks: bool,
     plain: bool,
     notes: tuple[str, ...],
-) -> Estimate:
+) -> ExperimentEstimate:
     if mismatch:
-        return Estimate(reason="sample_ratio_mismatch", monitored=looks)
+        return ExperimentEstimate(reason="sample_ratio_mismatch", monitored=looks)
     if long_term:
-        return Estimate(reason="shared_index", monitored=looks)
+        return ExperimentEstimate(reason="shared_index", monitored=looks)
     if plain:
         got = _plain(row, scale)
         if isinstance(got, str):
-            return Estimate(reason=got, monitored=looks)
+            return ExperimentEstimate(reason=got, monitored=looks)
         y, v, df = got
-        return Estimate(y=y, v=v, df=df, monitored=looks, plain=True, notes=notes)
+        return ExperimentEstimate(y=y, v=v, df=df, monitored=looks, plain=True, notes=notes)
     estimate = pool.estimate(row, scale)
     if estimate is None:
-        return Estimate(reason=row.reason or "no_error_on_scale", monitored=looks)
+        return ExperimentEstimate(reason=row.reason or "no_error_on_scale", monitored=looks)
     y, v = estimate
     df = row.df if row.scale == scale else None
-    return Estimate(y=y, v=v, df=df, monitored=looks, notes=notes)
+    return ExperimentEstimate(y=y, v=v, df=df, monitored=looks, notes=notes)
 
 
 def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | str:
