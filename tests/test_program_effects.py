@@ -72,12 +72,19 @@ def test_with_nothing_monitored_the_average_is_the_plain_mean():
     )
 
 
-def test_unmonitored_sampling_variance_is_part_of_the_average():
+def test_one_monitored_experiment_enters_at_its_posterior_over_k():
+    # The fixture's "one" total puts weight 25 on one experiment, so per unit it is that
+    # experiment's posterior mean; the average takes it at 1/k, not at full weight.
     case = _ORACLE["mixed_sizes"]
     k = len(case["y"])
-    flags = [i % 2 == 0 for i in range(k)]
-    _, se, _, _ = _oracle_fit("mixed_sizes").average_with_monitored(flags)
+    one = case["weighted_total"]["one"]
+    target = one["weights"].index(25)
+    unit = one["total"] / 25
+    flags = [i == target for i in range(k)]
+    estimate, se, _, _ = _oracle_fit("mixed_sizes").average_with_monitored(flags)
     unmonitored = [i for i in range(k) if not flags[i]]
+    expected = (sum(case["y"][i] for i in unmonitored) + unit) / k
+    assert estimate == pytest.approx(expected, abs=1e-3 * unit / k)
     assert se >= sqrt(sum(case["se"][i] ** 2 for i in unmonitored)) / k
 
 
