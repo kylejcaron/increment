@@ -4,43 +4,18 @@ from typing import Any
 
 import increment as incr
 from increment.dashboard import interactions as interaction_view
-from increment.dashboard import tables, views
-from increment.dashboard.layout import straddled
+from increment.dashboard import tables
+from increment.dashboard.layout import Page, jump, straddled
 from increment.dashboard.markup import Html, h
 from increment.dashboard.tables import outcome
-from increment.dashboard.text import HARM, Words, confidence
+from increment.dashboard.text import ALLOCATION, ALLOCATION_OPEN, HARM, Words, confidence
 from increment.result import ResultRow
 from increment.words import explain
 
-ALLOCATION = {
-    "consistent": ("✓ Allocation check passed", "good"),
-    "mismatch": ("Allocation mismatch", "bad"),
-}
-ALLOCATION_OPEN = ("Allocation not checked", "open")
 
-
-def whole(found: views.Views) -> incr.Result:
-    """The whole experiment's result: every page is about it, so none is drawn without it."""
-    if found.whole is None:
-        raise incr.InvalidArgument(
-            "invalid_option",
-            field="data",
-            value=None,
-            route="a result of incr.analyze(data, spec) among the results",
-            reason="the whole experiment is not given",
-        )
-    return found.whole
-
-
-def hero(
-    title: str,
-    description: str,
-    result: incr.Result,
-    found: views.Views,
-    words: Words,
-    interactions: Any,
-) -> Html:
-    primary_rows = [row for row in result.rows if row.role == "primary"]
+def hero(page: Page, title: str, description: str, interactions: Any) -> Html:
+    whole = page.views.whole
+    primary_rows = [] if whole is None else [row for row in whole.rows if row.role == "primary"]
     many = len(primary_rows) > 1
     classes = (
         "experiment-hero" + (" many" if many else "") + ("" if primary_rows else " no-primary")
@@ -50,13 +25,13 @@ def hero(
         h(
             "div",
             h("p", "Experiment", class_="kicker"),
-            h("div", h("h1", title), *_badges(result, interactions), class_="hero-titleline"),
+            h("div", h("h1", title), *_badges(page, interactions), class_="hero-titleline"),
             h("p", description, class_="said") if description else None,
-            h("p", meta(result, found.shares), class_="meta"),
+            h("p", meta(page.first, page.views.shares), class_="meta"),
         ),
         h(
             "div",
-            *(primary(row, result, words, many=many) for row in primary_rows),
+            *(primary(row, page.first, page.words, many=many) for row in primary_rows),
             class_="primary-cards",
         )
         if primary_rows
@@ -65,43 +40,59 @@ def hero(
     )
 
 
-def _badges(result: incr.Result, interactions: Any) -> list[Html]:
-    text, tone = ALLOCATION.get(result.sample_ratio.finding, ALLOCATION_OPEN)
-    if tone == "bad":  # the mismatch is explained by the checks on Health
-        badges = [h("button", text, type="button", class_=f"badge {tone}", data_set="tab:health")]
+def _badges(page: Page, interactions: Any) -> list[Html]:
+    text, tone = ALLOCATION.get(page.first.sample_ratio.finding, ALLOCATION_OPEN)
+    # A mismatch is explained by the checks on Health.
+    if tone == "bad":
+        badges = [jump(page, "health", text, f"badge {tone}")]
     else:
         badges = [h("span", text, class_=f"badge {tone}")]
-    if found := _plan(result):
+    if found := _plan(page.views.whole, page.words):
         badges.append(h("span", found[0], class_=f"badge {found[1]}", title=found[2]))
     if interactions is not None and interaction_view.detected(interactions):
         badges.append(
-            h(
-                "button",
-                "Possible interaction",
-                type="button",
-                class_="badge inconclusive",
-                data_set="tab:explore",
-            )
+            jump(page, "explore", "Possible interaction", "badge inconclusive", view="interactions")
         )
     return badges
 
 
-def _plan(result: incr.Result) -> tuple[str, str, str | None] | None:
+def _plan(result: incr.Result | None, words: Words) -> tuple[str, str, str | None] | None:
     """Whether the plan passes, how many arms do, and why; None when nothing can be decided."""
+    if result is None:
+        return None
     decision = result.decision
     if decision.verdict == "not_evaluated" or not any(
         m.role == "primary" for m in result.spec.metrics or ()
     ):
         return None
+    passed = decision.verdict == "pass"
+    # A plan with looks may still pass at a later one.
+    late = result.spec.sequential and not passed
     if len(decision.arms) > 1:
         passing = sum(one.verdict == "pass" for one in decision.arms.values())
-        text = f"{passing} of {len(decision.arms)} arms pass"
+        text = f"{passing} of {len(decision.arms)} arms pass" + (" so far" if late else "")
     else:
-        text = "Plan passed" if decision.verdict == "pass" else "Plan not passed"
-    why = " ".join(dict.fromkeys(explain(code) for code in decision.reasons)) or None
-    if decision.verdict == "pass":
+        text = ("Plan passed" if passed else "Plan not passed") + (" yet" if late else "")
+    reasons = [explain(code) for code in decision.reasons]
+    if predicted(result):
+        reasons.append(explain("verdict_on_prediction"))
+    why = " ".join(dict.fromkeys(reasons)) or None
+    if passed:
         return text, "good", why
-    return text, "bad" if HARM & {*decision.reasons} else "inconclusive", why
+    harm = HARM & {*decision.reasons} or any(map(words.adverse, result.rows))
+    return text, "bad" if harm else "inconclusive", why
+
+
+def predicted(result: incr.Result) -> bool:
+    """Whether a verdict on a primary or guardrail metric rests on an index's prediction."""
+    decision = result.decision
+    judged = decision.verdict != "not_evaluated" or any(
+        one.verdict != "not_evaluated" for one in decision.arms.values()
+    )
+    return judged and any(
+        m.index is not None and m.role in ("primary", "guardrail")
+        for m in result.spec.metrics or ()
+    )
 
 
 def primary(row: ResultRow, result: incr.Result, words: Words, *, many: bool) -> Html:

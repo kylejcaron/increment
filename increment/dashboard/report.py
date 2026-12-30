@@ -6,10 +6,10 @@ changes how the table is read, so each one is short.
 
 import increment as incr
 from increment.dashboard import hero, tables
-from increment.dashboard.checks import check_name
+from increment.dashboard.health import check_name
 from increment.dashboard.layout import Page, download, misfit
 from increment.dashboard.markup import Html, h
-from increment.dashboard.text import listing
+from increment.dashboard.text import ARM_SIZES, listing
 
 # A reason that names its metrics: one sentence for each of them.
 SAYS = {
@@ -18,8 +18,6 @@ SAYS = {
     "guardrail_inconclusive": "{} is not shown to stay within its margin.",
     "guardrail_worse": "{} is shown to lose more than its margin allows.",
 }
-# Arm sizes and checks are said once, by `_notes`.
-ARM_SIZES = ("allocation_mismatch", "trigger_mismatch")
 
 
 def _plan(result: incr.Result) -> list[str]:
@@ -36,7 +34,8 @@ def _plan(result: incr.Result) -> list[str]:
             said += [SAYS[code].format(tables.title(name)) for name in names]
         else:
             said.append(incr.explain(code))
-    return [" ".join(["Plan not passed.", *said])]
+    lead = "Plan not passed yet." if result.spec.sequential else "Plan not passed."
+    return [" ".join([lead, *said])]
 
 
 def _notes(page: Page, result: incr.Result) -> list[str]:
@@ -52,9 +51,11 @@ def _notes(page: Page, result: incr.Result) -> list[str]:
     return notes
 
 
-def tab(page: Page, title: str) -> Html:
+def tab(page: Page, title: str) -> Html | None:
     """The experiment's report: a bar with the CSV and the print, then the sheet."""
-    whole = hero.whole(page.views)
+    whole = page.views.whole
+    if whole is None:
+        return None
     primary = [row for row in whole.rows if row.role == "primary"]
     many = len(primary) > 1
     bar = h(
@@ -78,7 +79,8 @@ def tab(page: Page, title: str) -> Html:
         class_="sheet-head",
     )
     # One line after the table: the plan's reasons and the data's notes together.
-    said = " ".join(_plan(whole) + _notes(page, whole))
+    extra = [incr.explain("verdict_on_prediction")] if hero.predicted(whole) else []
+    said = " ".join(_plan(whole) + _notes(page, whole) + extra)
     notes = [h("p", said, class_="sheet-note")] if said else []
     made = whole.provenance.get("created")
     arms = listing(dict.fromkeys(row.arm for row in whole.rows)) if whole.rows else ""

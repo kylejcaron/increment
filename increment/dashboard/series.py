@@ -12,13 +12,11 @@ from coeftable.spec import Cell
 from increment.dashboard.layout import segment_name
 from increment.dashboard.markup import Html, h, joined
 from increment.dashboard.tables import LIGHT, ROLE, _KeyedTable, _theme, fragment
-from increment.dashboard.text import Words
+from increment.dashboard.text import ESTIMANDS, Words
 
 if TYPE_CHECKING:
     from increment.result import ResultRow
 
-CONTROL = "#8170b1"
-ARMS = ("#3776b9", "#2a9d8f", "#d1495b", "#b08d1e", "#6d597a")
 Pick = Callable[["ResultRow"], tuple[object, object, object]]
 
 
@@ -32,12 +30,23 @@ class _Trend(Sparkline):
         return super().cell(replace(ctx, color_rule=lambda *_: self.tones[ctx.index]))
 
 
-def draw(words: Words, rows: Sequence["ResultRow"], *, absolute: bool) -> Html | None:
+def draw(
+    words: Words, rows: Sequence["ResultRow"], *, absolute: bool, colours: Mapping[str, str]
+) -> Html | None:
     """Each arm's effect over days, or with `absolute` each arm's own value beside control."""
-    return _values(words, rows) if absolute else _effects(words, rows)
+    if absolute:
+        return _values(words, rows, colours)
+    built = _effects(words, rows)
+    return None if built is None else _figure(*built)
 
 
-def _effects(words: Words, rows: Sequence["ResultRow"]) -> Html | None:
+def table(words: Words, rows: Sequence["ResultRow"]) -> _KeyedTable | None:
+    """The effects as a table for a notebook: the page's figure without its note on missing days."""
+    built = _effects(words, rows)
+    return None if built is None else built[0]
+
+
+def _effects(words: Words, rows: Sequence["ResultRow"]) -> tuple[_KeyedTable, list, int] | None:
     found = Counter(row.scale for row in rows if row.effect is not None).most_common(1)
     if not found:
         return None
@@ -49,13 +58,14 @@ def _effects(words: Words, rows: Sequence["ResultRow"]) -> Html | None:
     main: list[dict[str, object]] = []
     tones: list[str] = []
     trend: list[dict[str, object]] = []
-    for n, ((segment, arm), group) in enumerate(_by(drawn, "segment", "arm").items()):
+    grouped = _by(drawn, "segment", "arm", "estimand")
+    for n, ((segment, arm, estimand), group) in enumerate(grouped.items()):
         key = str(n)
         last = next((row for row in reversed(group) if row.effect is not None), None)
         tones.append(ROLE.get(_tone(words, last), "neutral") if last is not None else "neutral")
         guard = last is not None and last.role == "guardrail"
         null = words.null(last) if guard else None
-        main.append(_cells(key, segment, arm, null))
+        main.append(_cells(key, _label(segment, estimand), arm, null))
         trend += _points(key, "effect", dates, {row.date: row for row in group}, _effect)
     guardrail = Rule(at="null", axis="y", color=LIGHT["guardrail"], width=1.5, dash="dashed")
     column = _Trend(
@@ -64,22 +74,21 @@ def _effects(words: Words, rows: Sequence["ResultRow"]) -> Html | None:
         autoscale="robust", scale="table", axis_fmt=DateAxis(),
         y_axis_fmt=lambda v: form.text(v, signed=True),
     )  # fmt: skip
-    return _figure(_table(main, column), trend, len(dates))
+    return _table(main, column), trend, len(dates)
 
 
-def _values(words: Words, rows: Sequence["ResultRow"]) -> Html | None:
+def _values(words: Words, rows: Sequence["ResultRow"], colours: Mapping[str, str]) -> Html | None:
     if not any(row.control is not None or row.treatment is not None for row in rows):
         return None
     dates = list(dict.fromkeys(row.date for row in rows))
     form = words.value_format(rows[0].metric)
     control = rows[0].control_arm
     arms = list(dict.fromkeys(row.arm for row in rows))
-    colours = {control: CONTROL, **{arm: ARMS[k % len(ARMS)] for k, arm in enumerate(arms)}}
     main: list[dict[str, object]] = []
     trend: list[dict[str, object]] = []
-    for n, ((segment,), group) in enumerate(_by(rows, "segment").items()):
+    for n, ((segment, estimand), group) in enumerate(_by(rows, "segment", "estimand").items()):
         key = str(n)
-        main.append(_cells(key, segment, None, None))
+        main.append(_cells(key, _label(segment, estimand), None, None))
         lines = [(control, "control", group)]
         lines += [(arm, "treatment", [row for row in group if row.arm == arm]) for arm in arms]
         for side, field, held in lines:
@@ -94,9 +103,15 @@ def _values(words: Words, rows: Sequence["ResultRow"]) -> Html | None:
     return _figure(_table(main, column), trend, len(dates))
 
 
-def _cells(key: str, segment: str | None, arm: str | None, null: object) -> dict[str, object]:
+def _label(segment: str | None, estimand: str | None) -> str:
+    """A series' name: its segment, and its estimand, which keeps each series to one."""
+    name = segment_name(segment)
+    return name if estimand is None else f"{name}, {ESTIMANDS[estimand]}"
+
+
+def _cells(key: str, label: str, arm: str | None, null: object) -> dict[str, object]:
     """One row's cells. Names are escaped here, since a table cell shows its text verbatim."""
-    cells = {"row": key, "series": joined([segment_name(segment)])}
+    cells = {"row": key, "series": joined([label])}
     if arm is not None:
         cells["arm"] = joined([arm])
     return {**cells, "null": null}

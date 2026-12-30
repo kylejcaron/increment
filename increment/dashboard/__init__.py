@@ -1,4 +1,4 @@
-"""One experiment on one page: the answer first, then what it rests on.
+"""One experiment on one page: the readout first, then the tabs that rest on it.
 
 `show` puts it in a notebook and `html` into one file that opens anywhere and fetches nothing. It
 computes nothing either: every number is one that `incr.analyze`, `incr.health` or
@@ -13,14 +13,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import increment as incr
-from increment.dashboard import views
-from increment.dashboard.layout import Page, straddled
-from increment.dashboard.markup import Html, h
-from increment.dashboard.sections import SECTIONS, alarms
-from increment.dashboard.text import Words
+
+# First: it names a missing extra before any other module needs it.
+from increment.dashboard import tables
+from increment.dashboard.shell import TREND, draw
 from increment.errors import removed
 
-__all__ = ["Shown", "html", "show"]
+table = tables.table
+__all__ = ["Shown", "html", "show", "table"]
 
 
 def __dir__() -> list[str]:
@@ -28,13 +28,6 @@ def __dir__() -> list[str]:
     return sorted(__all__)
 
 
-STYLE = Path(__file__).with_name("page.css")
-# Paper has no folds to open.
-PRINTED = (
-    "addEventListener('beforeprint',()=>document.querySelectorAll('details')"
-    ".forEach(one=>one.open=true))"
-)
-TREND = ("cumulative", "daily")
 FRAME = "allow-downloads allow-modals allow-scripts"  # what the page may do in a notebook
 
 
@@ -63,9 +56,11 @@ def show(
     trend: str | Sequence[str] = TREND,
     parts: str | Sequence[str] | None = None,
     title: str = "Experiment",
+    description: str = "",
     symbols: Mapping[str, str] | None = None,
     about: Mapping[str, str] | None = None,
     css: str = "",
+    interactions: object = None,
 ) -> Shown:
     """The page of one experiment, for a notebook.
 
@@ -76,34 +71,30 @@ def show(
     In place of data it takes a result or a list of them, such as a look or one loaded from a file,
     and shows what they hold.
 
-    `parts` names the sections to show, all of them if left out: "answer", "results", "segments",
-    "days" (over time), "checks" (of the data) and "about", which also says what the page lacks. They
-    keep that order, and what makes the results doubtful is said whichever you name.
+    `parts` names the tabs to show, all of them if left out: "readout", "explore" (by segment, over
+    time and interactions), "health" (of the data) and "report" (to send or print). They keep that
+    order, and what makes the results doubtful is said whichever you name.
+    `interactions` is the scan of `incr.overlap`, which the explore tab then shows.
 
     `symbols` says what a metric's numbers are in: `{"revenue": "$", "latency": "ms", "share": "%"}`.
     `about` is what a reader should know of the experiment, by name. `css` is added after the page's
     own style, whose colours are the variables at its top.
     """
-    names = _chosen(parts, by, trend)
-    if "days" not in names:
-        trend = ()
-    given = [data] if isinstance(data, incr.Result) else data
-    if isinstance(given, list | tuple) and given and all(isinstance(r, incr.Result) for r in given):
-        asked = {"spec": spec and "<Spec>", "by": by, "trend": trend if trend != TREND else None}
-        for name, value in asked.items():
-            if value:
-                route, reason = f"without {name}=", "a result carries its own spec"
-                about = {"value": str(value), "route": route, "reason": reason}
-                raise incr.InvalidArgument("conflicting_option", field=name, **about)
-        found = views.of_results(given)
-    else:
-        listed = ((one,) if isinstance(one, str) else one for one in (by, trend))
-        found = views.of_data(data, spec, *listed)
-    if parts is not None:
-        views.check_parts(names, found)
-    symbols = views.check_symbols(symbols, found)
-    page = Page(found, Words(found.metrics, symbols), dict(about or {}), names)
-    return Shown(_document(title, page, css))
+    return Shown(
+        draw(
+            data,
+            spec,
+            by=by,
+            trend=trend,
+            parts=parts,
+            title=title,
+            description=description,
+            symbols=symbols,
+            about=about,
+            css=css,
+            interactions=interactions,
+        )
+    )
 
 
 def html(
@@ -121,63 +112,6 @@ def html(
         return made
     Path(path).write_text(made, encoding="utf-8")
     return None
-
-
-def _chosen(
-    parts: str | Sequence[str] | None, by: str | Sequence[str], trend: str | Sequence[str]
-) -> list[str]:
-    """The names of the sections to show, in reading order."""
-    if parts is None:
-        return list(SECTIONS)
-    named = [parts] if isinstance(parts, str) else list(parts)
-    for one in named or [None]:
-        if one not in SECTIONS:
-            about = {"value": str(one), "allowed": tuple(SECTIONS), "route": "parts=['answer']"}
-            raise incr.InvalidArgument("invalid_option", field="parts", **about)
-    for field, asked, part in (("by", by, "segments"), ("trend", trend != TREND, "days")):
-        if asked and part not in named:
-            route, reason = f"{part!r} in parts=, or without {field}=", f"parts= leaves out {part}"
-            about = {"value": str(named), "route": route, "reason": reason}
-            raise incr.InvalidArgument("conflicting_option", field="parts", **about)
-    return [name for name in SECTIONS if name in named]
-
-
-def _document(title: str, page: Page, css: str) -> str:
-    drawn = {name: SECTIONS[name](page) for name in page.parts}
-    made = {name: section for name, section in drawn.items() if section is not None}
-    links = [h("a", one.title, href=f"#{name}") for name, one in made.items()]
-    light = h("label", h("input", type="checkbox", id="other-light"), " Switch light and dark")
-    head = [
-        h("meta", charset="utf-8"),
-        h("meta", name="viewport", content="width=device-width, initial-scale=1"),
-        h("title", title),
-        h("style", Html(STYLE.read_text(encoding="utf-8") + css.replace("</", "<\\/"))),
-    ]
-    body = [
-        h("header", h("h1", title), h("p", _subtitle(page)), h("nav", *links, light)),
-        h(
-            "main",
-            *(alarms(page) if page.views.whole and "answer" not in page.parts else ()),
-            *(h("section", h("h2", s.title), s.inside, id=name) for name, s in made.items()),
-        ),
-        h("script", Html(PRINTED)),
-    ]
-    return f"<!doctype html>\n{h('html', h('head', *head), h('body', *body), lang='en')}\n"
-
-
-def _subtitle(page: Page) -> str:
-    """Who was compared, how many, and when they entered."""
-    result = page.first
-    arms = list(dict.fromkeys(row.arm for row in result.rows))
-    held = [f"{', '.join(arms)} against {result.rows[0].control_arm}"] if arms else []
-    sizes, shares = result.sample_ratio, page.views.shares
-    if straddled(sizes):
-        held.append(", ".join(f"{n:,} clusters in {arm}" for arm, n in sizes.counts.items()))
-    elif sizes.counts:
-        held.append(f"{sum(sizes.counts.values()):,} {'clusters' if sizes.clusters else 'units'}")
-    if shares is not None and shares.rows:
-        held.append(f"entered {shares.rows[0].date} to {shares.rows[-1].date}")
-    return " · ".join(held)
 
 
 if not TYPE_CHECKING:

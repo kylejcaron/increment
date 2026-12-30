@@ -1,18 +1,24 @@
 """The Health tab: whether the arms hold their planned shares, and what else was checked."""
 
 from collections.abc import Mapping
-from itertools import cycle
 from typing import Any
 
 import pandas as pd
 from coeftable import DateAxis, Passthrough, Rule, Sparkline
 
 import increment as incr
-from increment.dashboard.layout import Page, misfit, straddled
+from increment.dashboard.layout import CONTROL, Page, misfit, straddled
 from increment.dashboard.markup import Html, folded, h, joined, listed, table
-from increment.dashboard.series import ARMS, CONTROL
 from increment.dashboard.tables import LIGHT, _KeyedTable, _theme, fragment, title
-from increment.dashboard.text import PERCENT, PLAIN, Format, count, listing
+from increment.dashboard.text import (
+    ALLOCATION,
+    ALLOCATION_OPEN,
+    PERCENT,
+    PLAIN,
+    Format,
+    count,
+    listing,
+)
 
 PILLS = {  # "described" is seen, not tested
     "consistent": ("In order", "good"),
@@ -43,13 +49,12 @@ def tab(page: Page) -> Html:
 
 
 def _status(sizes: Any) -> Html:
-    if sizes.finding == "consistent":
-        label, tone, note = "✓ Allocation check passed", "good", None
-    elif sizes.finding == "mismatch":
-        label, tone, note = "Allocation mismatch", "bad", misfit(sizes)
-    else:
-        label, tone = "Allocation not checked", "open"
-        note = incr.explain(sizes.reason) if sizes.reason else None
+    label, tone = ALLOCATION.get(sizes.finding, ALLOCATION_OPEN)
+    note = None
+    if sizes.finding == "mismatch":
+        note = misfit(sizes)
+    elif sizes.finding not in ALLOCATION and sizes.reason:
+        note = incr.explain(sizes.reason)
     return h("p", h("strong", label), f" {note}" if note else None, class_=f"health-status {tone}")
 
 
@@ -71,9 +76,10 @@ def _sizes(page: Page, sizes: Any) -> Html | None:
 
 
 def _row(page: Page, sizes: Any, arm: str, total: int, *, observed: bool) -> list[object]:
-    tone = page.arms.get(arm, "arm1")
+    colour = page.arms.get(arm, LIGHT["muted"])
     target = sizes.expected.get(arm) if sizes.expected else None
-    tag = h("span", "Control" if tone == "control" else "Treatment", class_=f"tag {tone}")
+    label = "Control" if colour == CONTROL else "Treatment"
+    tag = h("span", label, class_="tag", style=f"--tone:{colour}")
     cells: list[object] = [joined([arm, tag]), count(sizes.counts[arm])]
     if sizes.picked:
         cells.append(count(sizes.picked.get(arm)))
@@ -85,7 +91,15 @@ def _row(page: Page, sizes: Any, arm: str, total: int, *, observed: bool) -> lis
         tick = h("b", style=f"left:{100 * target:.2f}%") if target is not None else None
         drawn = h("i", style=f"width:{100 * share:.2f}%")
         aria = f"Observed {PERCENT.text(share)}"
-        bar = h("span", drawn, tick, class_=f"bar {tone}", role="img", aria_label=aria)
+        bar = h(
+            "span",
+            drawn,
+            tick,
+            class_="bar",
+            style=f"--tone:{colour}",
+            role="img",
+            aria_label=aria,
+        )
         cells.append(joined([bar, PERCENT.text(share)]))
     cells.append(PERCENT.text(target) if target is not None else "–")
     return cells
@@ -98,8 +112,7 @@ def _over_time(page: Page) -> Html | None:
     arms = list(dict.fromkeys(r.arm for r in rows))
     planned = {r.arm: r.planned for r in rows if r.planned is not None}
     index = {arm: str(n) for n, arm in enumerate(arms)}
-    treated = cycle(ARMS)
-    colours = {arm: CONTROL if page.arms.get(arm) == "control" else next(treated) for arm in arms}
+    colours = {arm: page.arms.get(arm, LIGHT["muted"]) for arm in arms}
     trend = pd.DataFrame(
         [
             {

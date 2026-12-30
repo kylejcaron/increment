@@ -44,7 +44,7 @@ def breakable(name: str) -> Html:
 def table(head: Iterable[object], rows: Iterable[Iterable[object]], **attributes: object) -> Html:
     """A table whose first column names its rows; a narrow screen scrolls it sideways.
 
-    A row that is markup stands as it is, such as one of `heading`.
+    A row that is markup stands as it is.
     """
     head = list(head)
     top = h("tr", *(h("th", one, scope="col") for one in head))
@@ -59,11 +59,6 @@ def _line(head: list[object], row: Iterable[object]) -> Html:
     named = (None if isinstance(name, Html) else name for name in head[1:])
     cells = (h("td", one, data_name=name) for name, one in zip(named, others, strict=True))
     return h("tr", h("th", first, scope="row"), *cells)
-
-
-def heading(text: str, columns: int) -> Html:
-    """A row of a table that names the rows under it."""
-    return h("tr", h("th", text, colspan=columns, scope="rowgroup"), class_="group")
 
 
 def folded(title: object, *inside: object) -> Html:

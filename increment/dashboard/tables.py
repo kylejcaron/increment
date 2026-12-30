@@ -1,4 +1,4 @@
-"""The Readout's table: each metric's effect, its interval, and what the test found."""
+"""The page's tables and styles: the results table, and what the tabs share."""
 
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import increment as incr
 from increment.dashboard.layout import segment_name
 from increment.dashboard.markup import Html, h, joined
-from increment.dashboard.text import Words, p_text
+from increment.dashboard.text import ESTIMANDS, NO_MARGIN, Words, p_text
 
 if TYPE_CHECKING:
     from increment.dashboard.views import SegmentEffects
@@ -69,8 +69,13 @@ def outcome(words: Words, row: "ResultRow") -> str:
 
 
 def table(result: incr.Result, *, symbols: Mapping[str, str] | None = None) -> CoefTable:
-    """The Readout's table, light and literal, for a notebook."""
+    """The Readout's table, light and literal, for a notebook; a trend's table is its trajectories."""
     words = Words({m.name: m for m in result.spec.metrics or ()}, dict(symbols or {}))
+    if result.spec.trend:
+        from increment.dashboard import series  # series imports this module, so not at the top
+
+        if (drawn := series.table(words, result.rows)) is not None:
+            return drawn
     return _table(words, result, page=False)
 
 
@@ -89,13 +94,14 @@ def overview(words: Words, whole: incr.Result | None, split: "SegmentEffects") -
         for row in (*(whole.rows if whole is not None else ()), *split.result.rows)
         if row.role in ORDER
     ]
-    first = {name: index for index, name in enumerate(dict.fromkeys(row.metric for row in rows))}
-    rows.sort(key=lambda row: (ORDER.index(row.role), first[row.metric]))
+    keys = dict.fromkeys((row.metric, row.estimand) for row in rows)
+    first = {key: index for index, key in enumerate(keys)}
+    rows.sort(key=lambda row: (ORDER.index(row.role), first[row.metric, row.estimand]))
     shown = {(row.metric, row.estimand): row.scale for row in rows}
     several = len({row.arm for row in rows}) > 1
     # What incr.heterogeneity.test says of the segments; None where it refused.
     answer: Any = split.differences
-    notes: dict[str | None, list[Html]] = {}
+    notes: dict[tuple[str | None, str | None], list[Html]] = {}
     for one in answer.rows if answer is not None else ():
         if one.finding == "differs" and one.scale == shown.get((one.metric, one.estimand)):
             p = f" (p = {p_text(one.p_value)})" if one.p_value is not None else ""
@@ -105,7 +111,7 @@ def overview(words: Words, whole: incr.Result | None, split: "SegmentEffects") -
                 joined([arm, f"Differs by {split.column}{p}."]),
                 style=f"color:{LIGHT['muted']}",
             )
-            notes.setdefault(one.metric, []).append(text)
+            notes.setdefault((one.metric, one.estimand), []).append(text)
     lead: list[tuple[str, Callable[[ResultRow], object]]] = [
         (
             "Segment",
@@ -125,9 +131,6 @@ def fragment(table: CoefTable) -> Html:
     """The table as an HTML fragment for the page, without its own style; `style()` holds that."""
     html = _WRAPPER.sub(r'<div class="gt" id="\1"', _GT_STYLE.sub("", table.as_raw_html()), count=1)
     return Html(_swap(html))
-
-
-_html = fragment  # interactions.py imports this name
 
 
 def style() -> str:
@@ -208,9 +211,10 @@ class _KeyedTable(CoefTable):
 def _table(words: Words, result: incr.Result, *, page: bool, width: int = 420) -> CoefTable:
     grouped = any(metric.role for metric in result.spec.metrics or ())
     rows = [row for role in ORDER for row in result.rows if row.role == role]
-    split = _split(rows)
     lead: list[tuple[str, Callable[[ResultRow], object]]] = [("Arm", lambda row: row.arm)]
-    if split:
+    if result.spec.by:  # a column of segments even when the data has only one
+        lead.append(("Segment", lambda row: segment_name(row.segment)))
+    elif split := _split(rows):
         lead.append(split)
     return _frame(
         words, rows, page=page, width=width, autoscale="tight", grouped=grouped, lead=lead
@@ -226,7 +230,7 @@ def _frame(
     autoscale: Literal["tight", "robust"],
     grouped: bool,
     lead: Sequence[tuple[str, Callable[["ResultRow"], object]]],
-    notes: Mapping[str | None, list[Html]] | None = None,
+    notes: Mapping[tuple[str | None, str | None], list[Html]] | None = None,
 ) -> CoefTable:
     """The metric, then the `lead` columns, then the effect and its interval.
 
@@ -237,16 +241,17 @@ def _frame(
     label = "Relative lift" if scales == {"lift"} else "Effect"
     # Lifts share one axis. Without any, each row has an axis of its own, in its metric's units.
     own = "lift" not in scales
-    named: set[str | None] = set()
+    named: set[tuple[str | None, str | None]] = set()
     records: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
         fits = own or row.scale == "lift"
-        hides = notes is not None and row.metric in named
-        named.add(row.metric)
+        key = (row.metric, row.estimand)
+        hides = notes is not None and key in named
+        named.add(key)
         metric = (
             ""
             if hides
-            else joined([_metric(words, row, muted, page=page), *(notes or {}).get(row.metric, ())])
+            else joined([_metric(words, row, muted, page=page), *(notes or {}).get(key, ())])
         )
         record: dict[str, Any] = {
             "row": str(index),
@@ -317,17 +322,22 @@ def _forest(
 
 
 def _metric(words: Words, row: "ResultRow", muted: str, *, page: bool) -> Html:
-    name = row.metric or "uptake"
-    if page and row.metric is not None:
+    if row.metric is None:  # how many took it up, which is of no metric
+        return h("span", "Uptake")
+    name = row.metric
+    if page:
         button = h("button", title(name), type="button", class_="metric", data_metric=name)
     else:
         button = h("span", title(name))
     code = h("small", name, class_="code", style=f"color:{muted}")
-    if row.role != "guardrail":
-        return joined([button, code])
+    # Two estimands of one metric are told apart by the line under its name.
+    estimand = h("div", ESTIMANDS[row.estimand], style=f"color:{muted}") if row.estimand else None
+    # A margin is about the effect of assignment; uptake and late have none to state.
+    if row.role != "guardrail" or row.estimand in NO_MARGIN:
+        return joined([button, code, estimand])
     label = h("b", "Guardrail", style=f"color:{LIGHT['guardrail']}")
     guard = h("small", label, f": {_guard(words, name)}", class_="guardrail")
-    return joined([button, code, h("div", guard, style=f"color:{muted}")])
+    return joined([button, code, estimand, h("div", guard, style=f"color:{muted}")])
 
 
 def _guard(words: Words, name: str) -> str:
@@ -339,7 +349,8 @@ def _guard(words: Words, name: str) -> str:
     way = "decrease" if metric.better == "higher" else "increase"
     relative = " relative" if lift else ""
     margin = re.sub(r"\.0+(?=\D|$)", "", words.effect_format(name, scale).text(size))
-    return f"no more than a {margin}{relative} {way}"
+    article = "an" if re.match(r"8|1[18](\D|$)", margin) else "a"
+    return f"no more than {article} {margin}{relative} {way}"
 
 
 def brackets(words: Words, row: "ResultRow") -> str:

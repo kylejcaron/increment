@@ -10,8 +10,8 @@ from increment.dashboard.layout import Page
 from increment.dashboard.markup import Html, h
 from increment.dashboard.text import Words
 
-STYLE = Path(__file__).with_name("tabs.css")
-SCRIPT = Path(__file__).with_name("tabs.js")
+STYLE = Path(__file__).with_name("page.css")
+SCRIPT = Path(__file__).with_name("page.js")
 TABS = {"readout": "Readout", "explore": "Explore", "health": "Health", "report": "Report"}
 TREND = ("cumulative", "daily", "completed")
 WHEN = re.compile(r'<(\w+)([^>]*\sdata-when="([^"]*)"[^>]*)>')
@@ -32,6 +32,7 @@ def draw(
     interactions: object = None,
 ) -> str:
     """The page of an experiment as one HTML document, from data to analyse or from results."""
+    trend = (trend,) if isinstance(trend, str) else trend
     named = _parts(parts, by, trend)
     if interactions is not None and not isinstance(interactions, incr.overlap.Overlap):
         raise incr.InvalidArgument(
@@ -42,7 +43,6 @@ def draw(
             route="interactions=incr.overlap.scan(...)",
         )
     found = _views(data, spec, by, trend if "explore" in named else ())
-    result = hero.whole(found)
     words = Words(found.metrics, views.check_symbols(symbols, found))
     head = [
         h("meta", charset="utf-8"),
@@ -54,7 +54,7 @@ def draw(
     about = about or {}
     page = Page(found, words, about, named)
     draws = {
-        "readout": lambda: readout.tab(result, words, found, about),
+        "readout": lambda: readout.tab(page),
         "explore": lambda: explore.tab(page, interactions),
         "health": lambda: health.tab(page),
         "report": lambda: report.tab(page, title),
@@ -66,14 +66,14 @@ def draw(
     shell = h(
         "div",
         _masthead(),
-        hero.hero(title, description, result, found, words, interactions),
+        hero.hero(page, title, description, interactions),
         _tabs(panes) if len(panes) > 1 else None,
         h("main", *(_view(*pane) for pane in panes.items()), data_state=_state(chosen)),
         class_="shell",
     )
     body = [
         Html(_settled(shell, chosen)),
-        panel.drawer(result, found.metrics, words),
+        panel.drawer(page.first, found.metrics, words),
         h("script", Html(SCRIPT.read_text(encoding="utf-8"))),
     ]
     return "<!doctype html>\n" + h("html", h("head", *head), h("body", *body), lang="en") + "\n"
@@ -83,12 +83,21 @@ def _views(
     data: object, spec: incr.Spec | None, by: str | Sequence[str], trend: Sequence[str]
 ) -> views.Views:
     if isinstance(data, incr.Result):
-        return views.of_results([data])
+        data = [data]
     if (
         isinstance(data, (list, tuple))
         and data
         and all(isinstance(one, incr.Result) for one in data)
     ):
+        asked = {"spec": spec and "<Spec>", "by": by, "trend": trend if trend != TREND else None}
+        for name, value in asked.items():
+            if value:
+                about = {
+                    "value": str(value),
+                    "route": f"without {name}=",
+                    "reason": "a result carries its own spec",
+                }
+                raise incr.InvalidArgument("conflicting_option", field=name, **about)
         return views.of_results(data)
     return views.of_data(data, spec, (by,) if isinstance(by, str) else by, trend)
 

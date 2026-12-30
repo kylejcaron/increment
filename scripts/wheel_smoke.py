@@ -71,7 +71,13 @@ def check_dataframe() -> None:
     result = incr.analyze(users(), metrics=[incr.mean("spend")], arm="arm", control="old")
     row = result.row(metric="spend")
     check(row.finding == "higher", f"a rise of 15% in a dataframe was read as {row.finding}")
-    check("<style>" in str(incr.dashboard.html(result)), "the page has no style")
+    try:
+        page = str(incr.dashboard.html(result))
+    except ModuleNotFoundError as absent:  # as after a bare install
+        page = str(absent)
+        check("increment[dashboard]" in page, f"the page does not say what to install: {page}")
+    else:
+        check("<style>" in page, "the page has no style")
     plan = incr.sample_size(incr.Baseline.conversion(0.10), lift=0.10)
     reached = incr.power(incr.Baseline.conversion(0.10), lift=0.10, n_control=plan.n_control)
     check(reached.power >= plan.power, f"{plan.n_control} users per arm give {reached.power}")
