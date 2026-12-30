@@ -353,6 +353,7 @@ def test_a_margin_of_the_lift_is_shown_on_the_lift_where_control_converts_no_one
     assert row.effect_lower > -0.5 and row.p_value < 0.05
 
 
+@pytest.mark.slow
 def test_the_interval_a_guardrail_shows_holds_the_truth_as_often_as_it_says():
     """Every table's interval covers the truth at least as often as the least confidence it reads."""
     guard = incr.conversion("y", role="guardrail", better="higher", margin_lift=0.5)

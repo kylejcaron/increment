@@ -61,10 +61,10 @@ class Sums(NamedTuple):
     held: np.ndarray  # the chance that the interval holds the truth
 
 
-def _sums(n: int, m: int) -> Sums:
+def _sums(n: int, m: int, metric: incr.Metric = METRIC) -> Sums:
     """Over every pair of rates (control, treatment): the chances of a finding and that the
     interval holds the truth."""
-    rows = _rows(n, m, METRIC)
+    rows = _rows(n, m, metric)
     found = _grid(rows, lambda row: row.finding in ("higher", "lower")).astype(float)
     lift = _grid(rows, lambda row: row.scale == "lift")
     low = _grid(rows, lambda row: -np.inf if row.effect_lower is None else row.effect_lower)
@@ -82,13 +82,19 @@ def _sums(n: int, m: int) -> Sums:
     return Sums(found_sums, held_sums)
 
 
+def _guardrail(kind: str, margin: float) -> incr.Metric:
+    """A guardrail with a margin in points (`margin_diff`) or as a lift (`margin_lift`)."""
+    if kind == "margin_diff":
+        return incr.conversion("converted", role="guardrail", better="higher", margin_diff=margin)
+    return incr.conversion("converted", role="guardrail", better="higher", margin_lift=margin)
+
+
 def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
     """The largest chance, over control rates, that a change on the margin is no worse."""
+    metric = _guardrail(kind, margin)
     if kind == "margin_diff":
-        metric = incr.conversion("converted", role="guardrail", better="higher", margin_diff=margin)
         treatment = MARGIN_RATES - margin
     else:
-        metric = incr.conversion("converted", role="guardrail", better="higher", margin_lift=margin)
         treatment = MARGIN_RATES * (1 - margin)
     passed = _grid(_rows(n, m, metric), lambda row: row.finding == "no_worse").astype(float)
     kept = treatment >= 0
@@ -164,12 +170,40 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             near="the exact test, at most 5%",
         ),
         "margin checked": Figure(CHECKED, "largest chance a bad change passes the margin", "4.93%"),
+        "coverage guardrail": Figure(
+            PAGE,
+            "smallest chance that the interval a guardrail's row shows holds the truth, "
+            "over 202 rates from 0.0002 to 0.995, four margins",
+            "at least 90%",
+            value=0.90,
+            kind="at least",
+            near="Few conversions, a guardrail",
+        ),
+        "coverage guardrail checked": Figure(
+            CHECKED,
+            "smallest chance that the interval a guardrail's row shows holds the truth",
+            "90.1%",
+            kind="at least",
+        ),
     },
 )
 def margins(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
-    """The worst chance over the margins of the page; the true effect is on the margin."""
+    """The worst chance over the margins of the page, and the least chance that a guardrail's
+    interval holds the truth; the true effect is on the margin."""
     chance = Measured(max(_margin_chance(n, m, kind, margin) for n, m, kind, margin in MARGINS))
-    return {"margin": chance, "margin, differences": chance, "margin checked": chance}
+    covered = Measured(
+        min(
+            float(_sums(n, m, _guardrail(kind, margin)).held.min())
+            for n, m, kind, margin in MARGINS
+        )
+    )
+    return {
+        "margin": chance,
+        "margin, differences": chance,
+        "margin checked": chance,
+        "coverage guardrail": covered,
+        "coverage guardrail checked": covered,
+    }
 
 
 @study(

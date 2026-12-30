@@ -12,8 +12,8 @@ Which rows come here is plain §3.3. Code: `exact.py`, planning `exact_power.py`
 | p-value of `e`, one side | `most(e, y(x; e), e)`; two-sided twice that of the side the data lie on |
 | Lower end at a tail `u` | `a` solves `y(x; a) = z(u)`; the end is the `e` with `most(a, min(z(u), y(x; a)), e) = u`, so that the table itself is always summed, found to 0.002 standard errors and reported that much lower; within 0.004 of the null the side is asked at the null itself |
 | Upper end, and "less" | the same with the arms, and so the effect, turned round |
-| Finding | the p-value is below the level **and** the interval leaves out the null. If only one says so, the interval's end is moved to the null, or the p-value to the next number above the level. Without a margin the interval on the other scale is then widened to hold 0 too |
-| No conversion in control | tested on the scale the request names, the lift by default, which has a lower end and no estimate; a row tested for a decrease alone has no end. The row shows the scale that was tested |
+| Finding | the p-value is below the level **and** the interval leaves out the null. If only one says so, the interval's end is moved to the null, or the p-value to the next number above the level. Without a margin the interval on the other scale is then widened to hold 0 too. On a one-sided row the far end is a bound of its own, moved to the null only where its own test, at the same level, does not find |
+| No conversion in control | tested on the scale the request names, the lift by default, which has a lower end and no estimate; a selected row tested for a decrease alone has no end. The row shows the scale that was tested |
 
 **What is guaranteed, and how it was checked.** False alarms, and the misses of each scale's own interval, are at most the level at every rate and size; the argument is at the top of `exact.py`. Its three numerical steps were checked by summing over every table, at rates of 0 and 1 too:
 
@@ -33,7 +33,7 @@ Which rows come here is plain §3.3. Code: `exact.py`, planning `exact_power.py`
 - *A lower end of -100%* means that treatment has no conversion. For the difference, -100 points are reported only when every unit of control and none of treatment converts.
 - *The lift does not mirror* when conversions and the others are exchanged: no ratio does. The difference and the p-value of no effect do.
 
-**A one-sided row tested on the difference** (its margin is in points) has the test's level at each end, selected or not, and says so in its confidence: 90% at a level of 0.05.
+**A one-sided row** has the test's level at each end and says so in its confidence, 90% at a level of 0.05; its interval is the two-sided row's at twice the level. On the difference it shows both ends, selected or not; on the lift a selected row shows the end it was tested at, at 95%.
 
 **What requiring both costs.** Over 400 random designs, 0.04 points of power against the interval alone (0.08 with a smaller arm below 30, at most 3.5 in one design) and 0.3 against the p-value alone.
 

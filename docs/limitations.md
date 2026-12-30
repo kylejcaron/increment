@@ -32,7 +32,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
-Conversions with few events are tested exactly, so the verdict keeps its promise at every size, and so does the interval of a row without a margin.
+Conversions with few events are tested exactly, so the verdict keeps its promise at every size, and so does the interval a row shows, at the confidence it reads.
 
 [Small samples](guides/small-samples.md) says what to do in each case. Equal arms and more users help everywhere.
 
