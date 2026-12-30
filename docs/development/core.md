@@ -141,7 +141,7 @@ Made while 0.2 was written to give the numbers of 0.1. "Listed" means that [diff
 - **A selected one-sided secondary** shows one end, as in 0.1.
 - **Clusters with a control mean at or below zero** are treated as without clusters: no lift, reason `nonpositive_mean`, the difference shown. 0.1 shows a lift over a negative base, whose sign contradicts the arm values. A listed difference.
 - **Whole numbers above 2**53** are read as floats in every library, as in 0.1.
-- **A row whose lift is withheld** is on `scale="diff"`; what 0.1 leaves empty stays empty, with its reason.
+- **A row whose lift is withheld** is on `scale="diff"`; what 0.1 leaves empty stays empty, with its reason. A conversion tested exactly is the exception: with nobody in control converting, it stays on the lift, with a lower end and no estimate ([method](methods/conversion_exact.md)).
 - **A confidence set in two pieces** has the reason `disconnected_interval`.
 - **Improvements that change a number** wait in [later.md](later.md), and are made one at a time, each with a line in the [release history](../reference/release-history.md).
 

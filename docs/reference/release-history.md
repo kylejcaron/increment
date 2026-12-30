@@ -6,6 +6,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 - `increment[warehouse]` works with SQLGlot from 29.0.1, not only from 30.14, so it can be installed beside packages that still ask for SQLGlot 29.
 - Every module of 0.1 that is gone, such as `increment.frame` and `increment.semantics`, says what to write now. 24 of them gave a bare `No module named`.
+- **A conversion that nobody in control has shows the lift, not the difference.** Such a row, with few events, reads no estimate but a lowest lift: 0 against 9 of 200 reads at least +182%, where it read 2.0 to 8.4 points, which stay in `to_frame(detail="full")`. The p-value is the same on both scales. The 95% interval of a row without a margin held the truth in at least 95.0% of experiments at every size tried, where it held 92.9 to 93.7% at 20 to 30 users an arm with control almost never converting. The first count that is a finding is the same on both scales in 15 of 16 pairs of sizes tried; at 30 users an arm with none converting in control, 4 conversions in treatment is one now, where the difference needed 5. At 30 users an arm, six plans gain 0.2 to 7.0 points of planned power; 30 plans from 60 users an arm on are unchanged.
 
 ## 0.2.0a1: a new package under the old name
 

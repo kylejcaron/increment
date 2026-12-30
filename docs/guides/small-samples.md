@@ -9,13 +9,11 @@ The intervals rest on averages being close to normal. That is safe with thousand
 | A ratio whose denominator is zero for 30% of users, 400 per arm | 93 to 94% | read an interval that barely clears zero as inconclusive |
 | The same with half zeros and far more skewed values, 60 per arm | 76% | compare the numerator with `incr.mean` instead |
 | A switchback in four stores | 87% | more stores, or [a coin per window](switchbacks.md) |
-| Few conversions, without a margin | 93% at the lowest of six pairs of sizes, where control almost never converts | nothing for the verdict: small counts are tested exactly; for the interval, see below |
+| Few conversions, without a margin | at least 95% | nothing: small counts are tested exactly |
 
 A note under the result names the clusters, and the ratio when its denominator is known too roughly. At 30% zeros and 400 users an arm no note need appear.
 
-**The exact test keeps its promise for the verdict at every rate and size.** It is used below about 2,100 conversions per arm (more for a stricter `alpha`), for a lift, a difference and a margin alike. A true null is rejected in at most 5% of experiments, and a bad change passes the margin in at most 5%, however few convert. It costs little: 300 against 336 conversions of 2,500 each read 0.127, as with the large-sample test of `incr.mean` on the same column; 3 against 12 of 400 read 0.019, where Fisher's exact test gives 0.034. A rise from 10% to 14% is found in 79% of experiments of 1,000 per arm. For the same power, ordinary experiments need 4 to 7% fewer users than with Fisher's test, and 10 to 36% fewer than with the exact test of 0.1. [Sizing](planning.md) uses the same test.
-
-**The interval can hold less.** Without a margin, the row shows the difference when nobody in control converts and the lift otherwise. Each kind of row misses the truth in less than 5% of all experiments, but the misses add up. Over six pairs of sizes, none above 120 users an arm, the interval held the truth in 93% at the lowest: 30 an arm, control converting once in 1,000. Other sizes can be a little lower. If control almost never converts but someone in it did, read the difference instead: `diff_lower` and `diff_upper` in `to_frame(detail="full")`.
+**The exact test keeps its promise at every rate and size.** It is used below about 2,100 conversions per arm (more for a stricter `alpha`), for a lift, a difference and a margin alike. A true null is rejected in at most 5% of experiments, and a bad change passes the margin in at most 5%, however few convert. Without a margin, the 95% interval of a row misses the truth in at most 5% as well. It costs little: 300 against 336 conversions of 2,500 each read 0.127, as with the large-sample test of `incr.mean` on the same column; 3 against 12 of 400 read 0.019, where Fisher's exact test gives 0.034. A rise from 10% to 14% is found in 79% of experiments of 1,000 per arm. For the same power, ordinary experiments need 4 to 7% fewer users than with Fisher's test, and 10 to 36% fewer than with the exact test of 0.1. [Sizing](planning.md) uses the same test.
 
 Four things about the exact test can surprise:
 
@@ -24,7 +22,7 @@ Four things about the exact test can surprise:
 - **A `p_value` of 2e-09 or less says "at most".** The exact test itself tells none below 2e-09, or 1e-09 for one side. The test allows a chance of one in a billion that the true rates lie outside those it tried. Where several results are judged together (arms, primaries, segments), large counts are tested exactly as well, so a p-value of 1e-107 then shows as 2e-09. With some hundred thousand conversions a smaller limit is shown, such as 8e-20, from which on the test for large counts is known to hold. A line under the result says so. It is the same finding.
 - **The lift can leave out zero where the difference just holds it,** in very few experiments. The row is decided on the scale it names.
 
-**Nobody in control converts,** as with a button that only the treatment has. Then there is no lift. The row shows the difference and is tested on it: 0 against 9 of 200 reads 2.0 to 8.4 points, p = 0.002. Only with `margin_lift=` it is tested on the lift, and shows the lowest lift that the counts allow.
+**Nobody in control converts,** as with a button that only the treatment has. Then there is no estimate of the lift, only a lower end. The row is tested on the lift, the scale it shows: 0 against 9 of 200 reads at least +182% (lower end), p = 0.002, `higher`. Its difference, 2.0 to 8.4 points, is in `to_frame(detail="full")`.
 
 **Clusters.** When whole stores or teams were assigned, the store is what is independent, not its customers:
 
