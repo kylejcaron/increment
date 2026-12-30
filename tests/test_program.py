@@ -664,6 +664,19 @@ def test_launched_with_no_units_is_no_launches(tmp_path):
     assert (shipped.reason, shipped.launched, shipped.counted) == ("no_launches", 3, 0)
 
 
+def test_a_note_names_every_experiment_though_the_print_shortens_it(tmp_path):
+    names = [f"checkout {k:02d}" for k in range(1, 13)]
+    results = {
+        name: result([saved_row(arm_errors=False, diff=0.1 * k, diff_se=0.5)])
+        for k, name in enumerate(names, 1)
+    }
+    store = stored(tmp_path, results)
+    table = pl.DataFrame({"experiment": names, "launched": [True] * 12})
+    found = incr.program.record(store, table, "y")
+    assert noted(found)["launched_without_units"] == names
+    assert "checkout 12" not in repr(found)
+
+
 def test_one_experiment_on_diff_is_too_few_for_a_total(tmp_path):
     results = differences(DIFFS[:1], ERRORS[:1])
     columns = {"experiment": ["e1"], "launched": [True], "units": [10.0]}

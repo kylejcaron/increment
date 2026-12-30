@@ -579,13 +579,21 @@ def _days(names: Sequence[str], reads: Mapping[str, reading.Read]) -> int | None
     return next(iter(whole)) if len(whole) == 1 else None
 
 
+def _amount(value: float) -> str:
+    """An amount to three significant digits, with thousands separated from 1,000 up."""
+    if abs(value) < 1000:
+        return f"{value:+.3g}"
+    places = 2 - math.floor(math.log10(abs(value)))
+    return f"{round(value, places):+,.0f}"
+
+
 def _total(shipped: Shipped) -> str:
     """The total of what was launched, its range, the plain sum, and how much of it was counted."""
     days = "" if shipped.days is None else f", over {shipped.days} days"
     return (
-        f"shipped: the launched experiments added {shipped.total:+.3g} in all, between "
-        f"{shipped.lower:+.3g} and {shipped.upper:+.3g}; the plain sum is "
-        f"{shipped.measured:+.3g}, with {shipped.counted} of {shipped.launched} launched "
+        f"shipped: the launched experiments added {_amount(shipped.total)} in all, between "
+        f"{_amount(shipped.lower)} and {_amount(shipped.upper)}; the plain sum is "
+        f"{_amount(shipped.measured)}, with {shipped.counted} of {shipped.launched} launched "
         f"experiments counted{days}"
     )
 
@@ -647,12 +655,14 @@ def _notes(
 
 
 def _named(details: Mapping[str, Any]) -> str:
-    """A note's experiments, each with why it has no lift where that is what the note says."""
+    """A note's experiments, at most five, each with why it has no lift where the note says so."""
     why = details.get("reasons", {})
     said = cells.REASONS | REASONS
+    found = details["experiments"]
     named = ", ".join(
-        f"{name!r} ({said[why[name]]})" if name in why else repr(name)
-        for name in details["experiments"]
+        f"{name!r} ({said[why[name]]})" if name in why else repr(name) for name in found[:5]
     )
+    if len(found) > 5:
+        named += f" and {len(found) - 5} more"
     scales = details.get("scales", ())
     return f"{named} (on {scales[0]} alone)" if len(scales) == 1 else named
