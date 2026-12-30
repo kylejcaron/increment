@@ -674,7 +674,10 @@ def test_a_note_names_every_experiment_though_the_print_shortens_it(tmp_path):
     table = pl.DataFrame({"experiment": names, "launched": [True] * 12})
     found = incr.program.record(store, table, "y")
     assert noted(found)["launched_without_units"] == names
-    assert "checkout 12" not in repr(found)
+    text = repr(found)
+    assert all(repr(name) in text for name in names[:5])
+    assert all(repr(name) not in text for name in names[5:])
+    assert "and 7 more" in text
 
 
 def test_one_experiment_on_diff_is_too_few_for_a_total(tmp_path):

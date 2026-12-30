@@ -40,7 +40,7 @@ REASONS = (
         "too_few_experiments": "fewer than two experiments have an estimate on this scale",
         "lifts_too_skewed": "no range is given for the average lift, because the arms are too skewed",
         "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
-        "no_launches": "the table has no launched experiment with units, so there is no total",
+        "no_launches": "no launched experiment has units and a difference to count, so there is no total",
     }
 )
 # What `to_frame()` gives
