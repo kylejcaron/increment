@@ -54,7 +54,8 @@ there too, the page or the study was wrong from the start. Say which in the pull
 From the repository's root, regenerate a case with `Rscript validation/references/segments.R`
 (R, with `jsonlite` and `metafor`) or `uv run --python 3.12 validation/references/adjustment.py`.
 Each overwrites its file in `tests/references/`, which names the tool, its version, the
-generator, and each case's inputs and settings (such as `arm`). `git diff` should then be
+generator, and each case's inputs (such as each unit's `arm`) and settings (such as `folds`).
+`git diff` should then be
 empty; if only the tool's version line differs, restore the file; if numbers differ, find out
 why before you commit them. A generator never imports `increment`, and the tests need neither
 R nor the generators. Before a release, run every study.
