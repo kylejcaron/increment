@@ -43,7 +43,7 @@ Below about 2,100 conversions in an arm Increment uses an exact test of its own,
 - On 118,325 real pairs it has 29,718 findings where Fisher's exact test has 28,512. It gives the same verdict in 117,095.
 - 0.1 had 14,706 findings on these pairs. None of them is lost.
 - Over six pairs of arm sizes, none above 120 users, and 202 rates from 0.02% to 99.5%, a true null is called a finding in at most 4.98%. A guardrail with a margin, tried on four cases and up to 999 rates, lets a change right at its margin pass in at most 4.93%.
-- Over those six pairs of sizes and 202 rates, the 95% interval that a row without a margin shows held the truth in at least 95.0% of experiments. Sizes not tried can be lower.
+- Over those six pairs of sizes and 202 rates, the 95% interval that a row without a margin shows held the truth in at least 95.0% of experiments. The argument at the top of `exact.py` covers every size.
 
 `uv run python -m validation conversions` computes the last two points again.
 

@@ -175,7 +175,7 @@ ADVICE = {
     "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
     "chance.",
     "nonpositive_mean": "Read the difference, in the metric's units, or the lowest lift where "
-    "control has no conversion. Where an arm's mean is zero or below, a guardrail takes "
+    "control has no conversion. Where the difference is shown, a guardrail takes "
     "margin_diff= in place of margin_lift=.",
     "zero_variance": "Check that the column holds what you expect.",
     "unreliable_lift": _BOTH_ENDS,
