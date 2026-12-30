@@ -101,9 +101,10 @@ def test_one_side_of_a_count_is_tested_when_asked(side):
 
 
 def test_a_control_that_earned_nothing_has_no_lift_and_is_tested_on_the_difference():
-    row = analyze(table(current=np.zeros(N, dtype=int))).row(metric="clicks")
+    new = np.array([0, 1, 2, 0, 1, 3, 1, 0])
+    row = analyze(table(current=np.zeros(8, dtype=int), new=new)).row(metric="clicks")
     assert (row.lift, row.reason) == (None, "nonpositive_mean")
-    assert (row.diff, row.p_value) == close((NEW.mean(), stats.ttest_1samp(NEW, 0).pvalue))
+    assert (row.diff, row.p_value) == close((new.mean(), stats.ttest_1samp(new, 0).pvalue))
 
 
 def test_one_user_is_too_few():
@@ -115,6 +116,7 @@ def test_users_who_all_differ_by_the_same_amount_leave_nothing_to_test():
     row = analyze(table(current, current + 1)).row(metric="clicks")
     assert (row.diff, row.lift) == close((1.0, 1 / 1.4))
     assert (row.p_value, row.reason, row.finding) == (None, "zero_relative_variance", "unavailable")
+    assert (row.lift_lower, row.lift_upper, row.diff_lower, row.diff_upper) == (None,) * 4
 
 
 FAIR = incr.Interleaved(first_picks={"current": 500, "new": 500})
@@ -129,6 +131,71 @@ def test_a_user_without_a_row_for_one_ranker_earned_nothing_from_it():
     assert row.p_value == close(stats.ttest_rel(new, CURRENT).pvalue)
 
 
+ABSENT = [f"u{i}" for i in range(0, N, 4)]  # users with no row for "new"
+
+
+def written_nought(data):
+    gone = len(ABSENT)
+    rows = pl.DataFrame(
+        {"user": ABSENT, "ranker": ["new"] * gone, "clicks": [0] * gone, "any": [False] * gone}
+    )
+    return pl.concat([data, rows])
+
+
+def without_new_rows(data):
+    return data.filter(~((pl.col("ranker") == "new") & pl.col("user").is_in(ABSENT)))
+
+
+@pytest.mark.parametrize(
+    ("limit", "clip"), [({"floor": 1.0}, np.maximum), ({"cap": 1.0}, np.minimum)]
+)
+def test_an_absent_row_is_a_written_nought_under_a_limit(limit, clip):
+    metric = incr.mean("clicks", **limit)
+    left_out = without_new_rows(table())
+    written = analyze(written_nought(left_out), metrics=[metric])
+    assert written.rows == analyze(left_out, metrics=[metric]).rows
+    (note,) = [note for note in written.notes if note.code == "values_limited"]
+    assert note.details["units"]["new"] == N  # the users without a row count too
+    new = np.where(np.arange(N) % 4 == 0, 0, NEW)
+    row = written.row(metric="clicks")
+    assert (row.control, row.treatment) == close((clip(CURRENT, 1.0).mean(), clip(new, 1.0).mean()))
+
+
+def test_a_column_the_table_lacks_is_refused_by_name():
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(metrics=[incr.mean("click")])
+    assert raised.value.code == "unknown_column" and raised.value.route
+
+
+@pytest.mark.parametrize("given", [{"unit": "usr"}, {"arm": "rankers"}])
+def test_a_key_column_the_table_lacks_is_refused_by_name(given):
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(**given)
+    assert raised.value.code == "unknown_column" and raised.value.route
+
+
+def test_a_gap_is_refused_with_a_route_that_names_no_skip():
+    with pytest.raises(incr.IncrementError) as raised:
+        analyze(gap(table()), metrics=[incr.mean("clicks")])
+    assert raised.value.code == "missing_values"
+    assert "missing='zero'" in raised.value.route and "skip" not in raised.value.route
+
+
+def test_first_picks_name_boolean_rankers_as_the_control_does():
+    flags = table().with_columns(ranker=pl.col("ranker") == "new")
+    design = incr.Interleaved(first_picks={"False": 500, "True": 500})
+    assert analyze(flags, design=design, control="False").sample_ratio.finding == "consistent"
+
+
+def test_refusals_count_the_rows_they_find():
+    with pytest.raises(incr.IncrementError) as repeated:
+        analyze(pl.concat([table(), table().head(1)]))
+    assert repeated.value.details["repeated_rows"] == 1
+    with pytest.raises(incr.IncrementError) as few:
+        analyze(table().filter(pl.col("ranker") == "current"))
+    assert few.value.details["rows"] == N
+
+
 def gap(data):
     return data.with_columns(clicks=pl.when(pl.col("user") == "u2").then(None).otherwise("clicks"))
 
@@ -140,6 +207,20 @@ def gap(data):
         (lambda t: t.filter(pl.col("ranker") == "current"), "too_few_arms"),
         (lambda t: pl.concat([t, t.head(1).with_columns(ranker=pl.lit("third"))]), "unsupported"),
         (gap, "missing_values"),
+        (
+            lambda t: t.with_columns(
+                user=pl.when((pl.col("ranker") == "current") & pl.col("user").is_in(["u3", "u4"]))
+                .then(None)
+                .otherwise("user")
+            ),
+            "missing_values",
+        ),
+        (
+            lambda t: t.with_columns(
+                ranker=pl.when(pl.col("user") == "u3").then(None).otherwise("ranker")
+            ),
+            "missing_values",
+        ),
         (
             lambda t: t.with_columns(
                 user=pl.when(pl.col("user") == "u3").then(None).otherwise("user")
@@ -172,7 +253,7 @@ def test_saved_totals_are_refused_with_the_table_to_pass():
     totals = incr.summarize(table(), arm="ranker", control="current", metrics=[incr.mean("clicks")])
     with pytest.raises(incr.IncrementError) as raised:
         analyze(totals)
-    assert raised.value.route
+    assert raised.value.code == "unsupported" and raised.value.route
 
 
 def test_a_gap_counts_as_nothing_when_the_metric_says_so():
@@ -238,6 +319,27 @@ def test_rankers_named_by_numbers_are_read_as_any_label():
 def test_few_users_are_noted():
     assert "approximate_t" in codes(analyze(table(CURRENT[:12], NEW[:12])))
     assert "approximate_t" not in codes(analyze())
+
+
+@pytest.mark.parametrize(("differ", "noted"), [(19, True), (20, False)])
+def test_a_yes_or_no_on_which_few_users_differ_is_noted_on_its_metric(differ, noted):
+    new = np.where(np.arange(N) < differ, 1 - (CURRENT > 0), CURRENT)
+    result = analyze(table(new=new), metrics=[incr.conversion("any")])
+    found = [note.metric for note in result.notes if note.code == "approximate_t"]
+    assert found == (["any"] if noted else [])
+
+
+def test_a_yes_or_no_on_which_nobody_differs_is_not_noted():
+    result = analyze(table(new=CURRENT), metrics=[incr.conversion("any")])
+    assert "approximate_t" not in codes(result)
+
+
+def test_few_users_get_one_note_without_a_metric_whatever_the_metrics():
+    few = table(CURRENT[:12], NEW[:12]).with_columns(value=pl.col("clicks") * 1.5)
+    result = analyze(few, metrics=[incr.mean("clicks"), incr.mean("value")])
+    assert [note.metric for note in result.notes if note.code == "approximate_t"] == [None]
+    yes = analyze(table(CURRENT[:12], NEW[:12]), metrics=[incr.conversion("any")])
+    assert [note.metric for note in yes.notes if note.code == "approximate_t"].count(None) == 1
 
 
 def test_a_result_is_saved_and_read_back(tmp_path):

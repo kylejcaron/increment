@@ -81,7 +81,7 @@ def check_table(
     if control is not None:
         known_control(control, known_arms(labels, spec), names["arm"])
     for metric in metrics:
-        _check_missing(metric, numbers, frame.columns)
+        _check_missing(metric, numbers, frame.columns, spec)
     for metric in metrics:
         if metric.kind == "conversion" and metric.band is None:
             _check_binary(metric, numbers[metric.outcome])
@@ -165,23 +165,40 @@ def _one_per_unit(table: UnitTable, spec: Spec) -> UnitTable:
     )
 
 
+def check_present_columns(
+    columns: Sequence[str],
+    names: Mapping[str, str | None],
+    by: Sequence[str],
+    metrics: Sequence[Metric],
+) -> None:
+    """Refuse a column that the table lacks, named by the role that needs it."""
+    indexed = {c for m in metrics if m.index is not None for c in m.columns}
+    for field_name, column in [
+        *_named(names, by),
+        *(("metrics", c) for m in metrics for c in m.columns),
+    ]:
+        if column not in columns:
+            present, route = tuple(columns), f"{field_name}=<one of the table's columns>"
+            if field_name == "metrics" and column in indexed:  # its index names its columns
+                route = f"data=<the table with a column {column!r}>"
+            refuse("unknown_column", field=field_name, value=column, allowed=present, route=route)
+
+
+def _named(names: Mapping[str, str | None], by: Sequence[str]) -> list[tuple[str, str]]:
+    """The columns that roles name, each with its role."""
+    named = [(role, column) for role, column in names.items() if column is not None]
+    return named + [("by", column) for column in by]
+
+
 def _check_columns(
     frame: nw.DataFrame,
     names: Mapping[str, str | None],
     by: Sequence[str],
     metrics: Sequence[Metric],
 ) -> None:
-    """Refuse a column that is absent, one that cannot tell units apart, or a ratio to itself."""
-    named = [(role, column) for role, column in names.items() if column is not None]
-    named += [("by", column) for column in by]
-    indexed = {c for m in metrics if m.index is not None for c in m.columns}
-    for field_name, column in [*named, *(("metrics", c) for m in metrics for c in m.columns)]:
-        if column not in frame.columns:
-            present, route = tuple(frame.columns), f"{field_name}=<one of the table's columns>"
-            if field_name == "metrics" and column in indexed:  # its index names its columns
-                route = f"data=<the table with a column {column!r}>"
-            refuse("unknown_column", field=field_name, value=column, allowed=present, route=route)
-    for role, column in named:
+    """Refuse a column of the wrong kind, or a ratio to itself."""
+    check_present_columns(frame.columns, names, by, metrics)
+    for role, column in _named(names, by):
         if holds(frame[column]) is None:
             route = f"{role}='<a column of text, numbers or dates>'"
             value = str(frame.schema[column])
@@ -245,23 +262,25 @@ def as_spelled(name: str, arms: Iterable[str]) -> str:
     return name.lower() if boolean and name in ("True", "False") else name
 
 
-def value_routes(metric: Metric, columns: Collection[str]) -> tuple[str, str | None]:
+def value_routes(metric: Metric, columns: Collection[str], spec: Spec) -> tuple[str, str | None]:
     """The ways to say what a missing outcome means, and what it is in a table of units."""
     words, reason = ("zero", "skip"), None
     if EXPOSED_DAY in columns:  # `Exposures.units` made it
         words = ("skip", "zero")
         reason = "an empty value there is a unit whose window is not over, or that has no value"
+    if spec.design.kind == "interleaved":  # a user with no row for a ranker has 0 there
+        words = ("zero",)
     return " or ".join(written(metric, f"missing={word!r}") for word in words), reason
 
 
 def _check_missing(
-    metric: Metric, numbers: Mapping[str, np.ndarray], columns: Collection[str]
+    metric: Metric, numbers: Mapping[str, np.ndarray], columns: Collection[str], spec: Spec
 ) -> None:
     """Refuse a missing outcome that the metric has no rule for."""
     for name in metric.measured if metric.missing == "refuse" else ():
         gone = np.isnan(numbers[name])
         if gone.any():
-            _refuse_missing("metrics", name, gone, *value_routes(metric, columns))
+            _refuse_missing("metrics", name, gone, *value_routes(metric, columns, spec))
 
 
 def _check_gaps(table: UnitTable, metric: Metric, spec: Spec, *, summed: bool) -> None:

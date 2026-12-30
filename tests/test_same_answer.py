@@ -293,3 +293,52 @@ def test_an_interleaved_table_in_a_warehouse_gives_the_rows_of_a_dataframe(con):
     ).lower()  # the statement that fetches the rows
     assert all(name in sent for name in ("user", "ranker", "clicks")) and "spare" not in sent
     assert "group by" not in sent
+
+
+@pytest.mark.integration
+def test_an_interleaved_table_held_in_memory_is_refused_with_a_route():
+    frame = pl.DataFrame(
+        {"user": ["u0", "u1"] * 2, "ranker": ["current"] * 2 + ["new"] * 2, "clicks": [1, 2, 3, 4]}
+    )
+    with pytest.raises(incr.IncrementError) as raised:
+        incr.analyze(
+            ibis.memtable(frame.to_arrow()),
+            unit="user",
+            arm="ranker",
+            control="current",
+            design=incr.Interleaved(),
+            metrics=[incr.mean("clicks")],
+        )
+    assert raised.value.code == "unsupported" and raised.value.route
+
+
+def test_sql_of_a_dataframe_is_refused_with_a_route():
+    frame = pl.DataFrame({"user": ["u0"] * 2, "ranker": ["current", "new"], "clicks": [1, 2]})
+    spec = incr.Spec(
+        unit="user",
+        arm="ranker",
+        control="current",
+        design=incr.Interleaved(),
+        metrics=[incr.mean("clicks")],
+    )
+    with pytest.raises(incr.IncrementError) as raised:
+        incr.warehouse.sql(frame, spec)
+    assert raised.value.route
+
+
+@pytest.mark.integration
+def test_a_column_the_warehouse_table_lacks_is_refused_by_name(con):
+    frame = pl.DataFrame(
+        {"user": ["u0", "u1"] * 2, "ranker": ["current"] * 2 + ["new"] * 2, "clicks": [1, 2, 3, 4]}
+    )
+    stored = con.create_table("interleaved_short", frame.to_arrow())
+    with pytest.raises(incr.IncrementError) as raised:
+        incr.analyze(
+            stored,
+            unit="user",
+            arm="ranker",
+            control="current",
+            design=incr.Interleaved(),
+            metrics=[incr.mean("click")],
+        )
+    assert raised.value.code == "unknown_column" and raised.value.route

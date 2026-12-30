@@ -583,7 +583,8 @@ class _LazyTable(_UnitStatement):
         for metric in self.metrics:
             for name in metric.measured:
                 if metric.missing == "refuse" and (rows := self.total(f"none_{name}")):
-                    self._lacking("metrics", rows, *value_routes(metric, self.data.columns), name)
+                    routes = value_routes(metric, self.data.columns, spec)
+                    self._lacking("metrics", rows, *routes, name)
         self.check_binary()
         self.check_clusters()
 
