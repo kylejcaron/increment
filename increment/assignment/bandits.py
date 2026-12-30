@@ -3,11 +3,12 @@
 Section numbers are those of docs/development/methods/assignment.md.
 """
 
+import copy
 import json
 import math
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from decimal import Decimal
 from hashlib import sha256
 from numbers import Real
@@ -17,6 +18,7 @@ import numpy as np
 from scipy import special
 
 from increment.assignment import FULL, _is_text
+from increment.cells import Note
 from increment.errors import refuse
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
@@ -35,10 +37,27 @@ class BanditWeights:
     chance_clears_bar: dict[str, float | None] | None
     # by arm; None without `require`, and for an arm with no results on that metric
     chance_right_pick: dict[str, float]  # by arm; rounded, so they need not add up to 1
+    even_bps: int  # the even tenth of the traffic, shared out whatever the chances
+    steered: list[dict[str, object]]  # `key` and `weight_bps` from the chances alone (§2.4)
+    expected: dict[str, float | None]  # by arm: the centre of the goal; None without results
+    notes: tuple[Note, ...]  # cautions about these weights; none yet
 
     def to_dict(self) -> dict[str, object]:
-        """The published record."""
-        return asdict(self)
+        """The published record, written out field by field in this order."""
+        record = {
+            "revision": self.revision,
+            "arms": self.arms,
+            "chance_clears_bar": self.chance_clears_bar,
+            "chance_right_pick": self.chance_right_pick,
+            "even_bps": self.even_bps,
+            "steered": self.steered,
+            "expected": self.expected,
+            "notes": [
+                {"code": note.code, "message": note.message, "details": dict(note.details)}
+                for note in self.notes
+            ],
+        }
+        return copy.deepcopy(record)  # as `asdict` gave: a caller's change reaches no field
 
 
 class _Rate(NamedTuple):
@@ -87,6 +106,10 @@ def bandit_weights(
         {"key": key, "weight_bps": weight}
         for key, weight in zip(keys, _basis_points(right), strict=True)
     ]
+    steered = [
+        {"key": key, "weight_bps": weight}
+        for key, weight in zip(keys, _steered(right), strict=True)
+    ]
     text = json.dumps(weights, ensure_ascii=False, separators=(",", ":"))
     shown = None
     if on_bar:
@@ -97,6 +120,10 @@ def bandit_weights(
         arms=weights,
         chance_clears_bar=shown,
         chance_right_pick={key: round(share, 4) for key, share in zip(keys, right, strict=True)},
+        even_bps=round(EVEN * FULL),
+        steered=steered,
+        expected=dict(zip(keys, _centres(on_goal), strict=True)),
+        notes=(),
     )
 
 
@@ -145,6 +172,14 @@ def _chances(
     first = [results.index(one) for one in results]  # equal results share one value, so they tie
     right = right[first]
     return (right / right.sum()).tolist(), None if bar is None else play.tolist()
+
+
+def _centres(goal: list[_Rate | _Number]) -> list[float | None]:
+    """The centre of each arm's goal as believed; None for an arm with no results."""
+    if isinstance(goal[0], _Rate):
+        return [None if arm.n == 0 else (0.5 + arm.successes) / (arm.n + 1) for arm in goal]
+    start, variance, read = _pooled(goal, None)
+    return [None if arm.n == 0 else _student(arm, start, variance)[1] for arm in read]
 
 
 def _averages(
@@ -208,13 +243,27 @@ def _student(arm: _Number, start: float, variance: float) -> tuple[float, float,
     return n + 2, centre, math.sqrt(rate / ((1.0 + n / 2.0) * (n + 1)))
 
 
-def _basis_points(shares: list[float]) -> list[int]:
+def _whole(raw: list[float]) -> list[int]:
     """Whole weights that add up: rounded down, what is left to the largest remainders (§2.4)."""
-    raw = [FULL * (EVEN / len(shares) + (1.0 - EVEN) * share) for share in shares]
     weights = [math.floor(value) for value in raw]
     by_remainder = sorted(range(len(raw)), key=lambda k: weights[k] - raw[k])
     for k in by_remainder[: FULL - sum(weights)]:
         weights[k] += 1
+    return weights
+
+
+def _basis_points(shares: list[float]) -> list[int]:
+    """The published weights: the even tenth plus the chances, in whole basis points."""
+    return _whole([FULL * (EVEN / len(shares) + (1.0 - EVEN) * share) for share in shares])
+
+
+def _steered(shares: list[float]) -> list[int]:
+    """The weights from the chances alone; an arm rounded to 0 is raised to 1 (§2.4)."""
+    weights = _whole([FULL * share for share in shares])
+    for k, weight in enumerate(weights):
+        if weight == 0:
+            weights[k] = 1
+            weights[max(range(len(weights)), key=weights.__getitem__)] -= 1
     return weights
 
 

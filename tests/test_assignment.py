@@ -249,10 +249,35 @@ def test_the_guides_example():
         "arms": arms(haiku=8644, opus=1356),
         "chance_clears_bar": {"haiku": 0.9048, "opus": 0.9992},
         "chance_right_pick": {"haiku": 0.9049, "opus": 0.0951},
+        "even_bps": 1000,
+        "steered": arms(haiku=9049, opus=951),
+        "expected": {"haiku": 0.23, "opus": 8.93},
+        "notes": [],
     }
     experiment = {"key": "model", "enrollment_bps": FULL, "arms": found.arms}
     config = CONFIG | {"experiments": [experiment], "layers": [], "holdouts": []}
     assert assignment.compile(config).assign("model", "task-118").arm == "haiku"
+
+
+def test_the_steered_weights_and_the_even_share_give_the_arms():
+    found = bandit_weights(GUIDE, minimize="cost", require=BAR)
+    steered = {one["key"]: one["weight_bps"] for one in found.steered}
+    assert found.even_bps == 1000 and sum(steered.values()) == FULL
+    chances = found.chance_right_pick
+    assert list(steered.values()) == pytest.approx([FULL * chances[k] for k in steered], abs=1.5)
+    for arm in found.arms:  # an even tenth, then the steered weights, is the published weight
+        both = 1000 / len(steered) + 0.9 * steered[arm["key"]]
+        assert arm["weight_bps"] == pytest.approx(both, abs=2.0)  # the two lists are rounded apart
+    lost = bandit_weights({"a": {"y": rate(1000, 900)}, "b": {"y": rate(1000, 100)}}, maximize="y")
+    assert lost.steered == arms(a=9999, b=1)  # no arm is steered to nothing
+
+
+def test_the_expected_value_is_the_centre_of_what_the_rule_believes():
+    found = bandit_weights({"a": {"y": rate(40, 30)}, "b": {"y": rate(0, 0)}}, maximize="y")
+    assert found.expected == {"a": pytest.approx(30.5 / 41), "b": None}
+    found = bandit_weights({k: {"y": number(*v)} for k, v in NUMBERS.items()}, minimize="y")
+    start = (40 * 1.0 + 12 * 1.2 + 4 * 0.7) / 56  # nine results or fewer lean on the rest
+    assert found.expected == pytest.approx({"a": 1.0, "b": 1.2, "c": (start + 4 * 0.7) / 5})
 
 
 def test_the_javascript_guide_shows_what_its_configuration_gives():

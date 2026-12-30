@@ -115,6 +115,8 @@ If `Σ fall > 0`, `right_k += (Π_j miss_j) · fall_k / Σ fall`; the scaling ta
 
 `raw_k = 10000 · (0.10/K + 0.90 · p_k)`; `w_k = floor(raw_k)`; the `10000 - Σ w` leftover points go one each to the largest `raw_k - w_k`, a tie to the earlier key. The leftover count is 0 to `K`: all 50 equal arms floor to 199 in floats and each gets a point back (`bandit.arms.count`).
 
+**Steered weights** (`steered`): the same rounding of `10000 · p_k` alone, with no even tenth in it. Then every arm at 0 is raised to 1 and the point comes from the arm with the largest weight, the first on a tie. A caller that draws the even tenth first, with chance `even_bps` = 1000, and then draws the steered weights for the rest, gives each arm the chance `arms` states to within two points, and one more for each arm raised to 1.
+
 ## 3. The metric kinds
 
 ### 3.1 Yes or no per unit (`bw:54-75`)
@@ -176,7 +178,7 @@ Nothing is registered or stored by the package. The caller archives configuratio
 
 `[{"key":<k1>,"weight_bps":<w1>},{"key":<k2>,"weight_bps":<w2>},...]`
 
-in key order, no spaces, weights in decimal, keys as JSON strings that escape only `"`, `\`, the five short forms `\b \t \n \f \r`, and other code points below U+0020 as `\u00xx` with lower-case hex. `/`, U+007F, U+2028 and everything above stay as they are (`directed.revision_escapes`). It is what Python's `json.dumps(arms, ensure_ascii=False, separators=(",", ":"))` writes. It names the weights and keys only: not the results, the goal or the chances (`bandit.revision`).
+in key order, no spaces, weights in decimal, keys as JSON strings that escape only `"`, `\`, the five short forms `\b \t \n \f \r`, and other code points below U+0020 as `\u00xx` with lower-case hex. `/`, U+007F, U+2028 and everything above stay as they are (`directed.revision_escapes`). It is what Python's `json.dumps(arms, ensure_ascii=False, separators=(",", ":"))` writes. It names the weights and keys only: not the results, the goal or the chances (`bandit.revision`). `even_bps`, `steered` and `expected` are not in it, so records with equal `arms` share a revision.
 
 ## 6. Unavailable results
 
@@ -368,4 +370,4 @@ Limits: 50 arms because time grows with the square of the count (`bguide:358-360
 
 **Membership** (`ty:6-13`), in this order: `protocol` 1 · `revision` · `holdout` its key · `group` `held_out` or `eligible` · `group_bps` that group's probability.
 
-**Bandit weights** (`ty:38-44`), in this order: `revision` §5.2 · `arms` list of `{key, weight_bps}` in key order, fit to pass as an experiment's `arms` · `chance_clears_bar` arm to `play_k`, 4 decimals, or null (§6) · `chance_right_pick` arm to `p_k`, 4 decimals; rounded, so it need not total 1.
+**Bandit weights** (`ty:38-44`), in this order: `revision` §5.2 · `arms` list of `{key, weight_bps}` in key order, fit to pass as an experiment's `arms` · `chance_clears_bar` arm to `play_k`, 4 decimals, or null (§6) · `chance_right_pick` arm to `p_k`, 4 decimals; rounded, so it need not total 1 · `even_bps` 1000 · `steered` list of `{key, weight_bps}` from §2.4 · `expected` arm to its centre (§3), not rounded, or null without results · `notes` list of `{code, message, details}`, empty for now.
