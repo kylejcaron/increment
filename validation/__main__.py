@@ -17,6 +17,18 @@ from validation._report import Figure, Study, verdict
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _topic(text: str) -> str:
+    """A topic as its guide names it: `small-samples` is the study `small_samples`."""
+    return text.replace("-", "_")
+
+
+def _runs(text: str) -> int:
+    runs = int(text)
+    if runs < 2:
+        raise argparse.ArgumentTypeError("a simulated study needs at least 2 runs for an error")
+    return runs
+
+
 def _found() -> dict[str, list[Study] | Exception]:
     """Each module's studies in the order they are defined, or why it cannot be imported."""
     found: dict[str, list[Study] | Exception] = {}
@@ -104,9 +116,11 @@ def main(
     root: Path = ROOT,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m validation", description=__doc__)
-    parser.add_argument("names", nargs="*", help="the studies to run; all of them if none")
+    parser.add_argument(
+        "names", nargs="*", type=_topic, help="the studies to run; all of them if none"
+    )
     parser.add_argument("--list", action="store_true", help="print every figure; run nothing")
-    parser.add_argument("--runs", type=int, help="replace each study's own number of runs")
+    parser.add_argument("--runs", type=_runs, help="replace each study's own number of runs")
     args = parser.parse_args(argv)
     if studies is None:
         studies = _found()

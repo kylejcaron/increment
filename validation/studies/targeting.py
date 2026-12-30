@@ -1,5 +1,7 @@
 """The simulated figures of docs/guides/targeting.md and the pages that repeat them."""
 
+import math
+
 import numpy as np
 import polars as pl
 
@@ -218,8 +220,8 @@ def _curse(rng: np.random.Generator, b: float, runs: int) -> Measured:
         shown.append(treated - everybody)
         chosen = found.predict(pl.DataFrame({"x": population}))
         true.append(b * population[chosen].mean())
-    if not shown:
-        raise ValueError(f"no ranking was confirmed at b={b}, so there is no ratio")
+    if not shown:  # no ranking confirmed at this size: NaN reads `moved`, as an empty share does
+        return Measured(math.nan, math.nan)
     s, t = np.array(shown), np.array(true)
     ratio = s.mean() / t.mean()
     error = np.std(s - ratio * t, ddof=1) / (t.mean() * np.sqrt(len(s)))
