@@ -259,7 +259,7 @@ Codes without a dot-prefix below are `sequential.<code>`, class `CapabilityError
 | asymptotic with two or more treatment arms; no treatment arm (`so:353-356`) | U | `route.unsupported` | V | `auto.exact_three_arms.asymptotic_refused`, `option.allocation` |
 | a mean or ratio under `always_valid` | U | `definition.inference.always_valid_metric_type`, `DefinitionError` | V | `refuse.declarations.mean_under_always_valid` |
 | quantile (`st:91-96`) | U | `route.unsupported` | V | `directed.declared_shapes.quantile` |
-| a long-term metric under `always_valid` (`unsupported`: the exact method tests conversions only) | U | `unsupported` | V | |
+| a long-term metric under `always_valid`: the exact method tests conversions only | U | `unsupported` (of 0.2, no prefix) | V | |
 | a percentile cap (`st:97-109`) | U | `transform.unpredictable` | V | `auto.fixed_winsorization.upper_percentile` |
 | a covariate under the exact kind (`so:870-876`) | U | `transform.unpredictable` | V | `route.mixed_covariate_cuped.exact_route_scalar_cuped` |
 | CUPED without a covariate the source holds (`so:274-281`); a predeclared one on a ratio (`so:263-270`); several or categorical | U | `route.unsupported`; at `run` `estimation.engine.cuped_linear_sequential`, `UnsupportedRequestError` | V | `directed.cuped_sources`, `auto.predeclared_adjustment.on_ratio`, `route.mixed_covariate_cuped` |
