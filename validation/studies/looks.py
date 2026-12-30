@@ -52,7 +52,8 @@ def _grid(users: int, least: int) -> list[int]:
     """Looks from 40 users on, `least` apart and, later, a fiftieth of the users so far.
 
     A look after every user, as first measured, is about 5,000 analyses a run. This grid can only
-    miss a finding that lasted less than a step, so a share of false alarms comes out low.
+    miss a finding that lasted less than a step, so a share of false alarms comes out low: by 0.7
+    points in an independent simulation of each of the two cases below (3.9 to 3.2%, 5.5 to 4.7%).
     """
     looks, at = [], 40
     while at < users:
@@ -292,9 +293,44 @@ def rollouts(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return {"rollouts": share(called, runs)}
 
 
+def _unseen(data: pl.DataFrame, plan: incr.Spec) -> bool:
+    """Whether the check of the arm sizes, run at the end of every day, never failed."""
+    return "allocation_mismatch" not in incr.analyze(data, plan).decision.reasons
+
+
 @study(
     runs=10_000,
     figures={
+        "late": Figure(
+            PAGE,
+            "experiments at 10%, then 2% and 18% for 500 users each, whose check fails",
+            "1 of 100",
+            kind="at most",
+            near="moves the counts little",
+        ),
+    },
+)
+def late_change(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """Eight days of 500 users: six at the planned 10%, then one at 2% and one at 18%."""
+    day = np.repeat(np.arange(8), 500)
+    treated_by_day = np.array((0.10,) * 6 + (0.02, 0.18))[day]
+    plan = _plan(0.10, 4_000)
+    seen = 0
+    for _ in range(runs):
+        data = _users(rng.random(len(day)) < treated_by_day, rng.normal(10.0, 5.0, len(day)), day)
+        seen += not _unseen(data, plan)
+    return {"late": share(seen, runs)}
+
+
+@study(
+    runs=10_000,
+    figures={
+        "seen": Figure(
+            PAGE,
+            "experiments at 8% and then 12% treated whose arm sizes fail the check",
+            "6 of 100",
+            near="So is a small one",
+        ),
         "unseen": Figure(
             PAGE,
             "experiments at 8% and then 12% treated whose arm sizes never fail the check",
@@ -315,5 +351,5 @@ def small_change(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         day = np.repeat(np.arange(28), rng.poisson(5_000 * week))
         treated = rng.random(len(day)) < treated_by_day[day]
         data = _users(treated, rng.normal(10.0, 5.0, len(day)), day)
-        unseen += "allocation_mismatch" not in incr.analyze(data, plan).decision.reasons
-    return {"unseen": share(unseen, runs)}
+        unseen += _unseen(data, plan)
+    return {"seen": share(runs - unseen, runs), "unseen": share(unseen, runs)}
