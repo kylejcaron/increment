@@ -581,10 +581,10 @@ def _days(names: Sequence[str], reads: Mapping[str, reading.Read]) -> int | None
 
 def _amount(value: float) -> str:
     """An amount to three significant digits, with thousands separated from 1,000 up."""
-    if abs(value) < 1000:
-        return f"{value:+.3g}"
-    places = 2 - math.floor(math.log10(abs(value)))
-    return f"{round(value, places):+,.0f}"
+    rounded = float(f"{value:.3g}")
+    if abs(rounded) < 1000:
+        return f"{rounded:+.3g}"
+    return f"{rounded:+,.0f}"
 
 
 def _total(shipped: Shipped) -> str:
