@@ -285,12 +285,30 @@ def test_a_corrected_difference_is_the_models(tmp_path):
 
 def test_a_corrected_lift_is_given_as_a_lift(tmp_path):
     case = fixture_case("ten")
-    logs = [y / 10 for y in case["y"]]  # a tenth, as the model scales: errors a lift can have
-    rel = [se / 10 / math.sqrt(2) for se in case["se"]]
-    treatments = [10.0 * math.exp(y) for y in logs]
-    ses = [(10.0 * r, t * r) for r, t in zip(rel, treatments, strict=True)]
+    corrected = [y / 10 for y in case["y"]]  # a tenth, as the model scales: errors a lift can have
+    # (control, treatment) relative variances summing to 0.01; the excess is positive, so it widens
+    q = [(0.009, 0.001), (0.001, 0.009)] * 5
+    lean = [(q_c - q_t) / 2 for q_c, q_t in q]
+    treatments = [10.0 * math.exp(y + d) for y, d in zip(corrected, lean, strict=True)]
+    ses = [
+        (10.0 * math.sqrt(q_c), t * math.sqrt(q_t))
+        for t, (q_c, q_t) in zip(treatments, q, strict=True)
+    ]
     line = lines(recorded(tmp_path, looked([10.0] * 10, treatments, ses)))["lift"]
-    assert line.measured == pytest.approx(math.expm1(sum(logs) / 10), rel=1e-9)
+    assert line.measured == pytest.approx(math.expm1(np.mean(corrected)), rel=1e-9)
+    q_c, q_t = (np.array(one) for one in zip(*q, strict=True))
+    added = max(0.0, 2 * np.cov(corrected, q_t - q_c)[0, 1] + 1.5 * np.mean(q_c**2 + q_t**2))
+    model, model_se, _, _ = effects.fit(
+        corrected, [math.sqrt(a + b) for a, b in q]
+    ).average_with_monitored([True] * 10)
+    se = math.sqrt(model_se**2 + added / 10)
+    centre = case["average_effect"]
+    width = (centre["upper"] - centre["lower"]) / 10
+    assert model == pytest.approx(centre["estimate"] / 10, abs=1e-3 * width)
+    z = 1.959964
+    assert (line.average, line.average_lower, line.average_upper) == pytest.approx(
+        (math.expm1(model), math.expm1(model - z * se), math.expm1(model + z * se)), rel=1e-6
+    )
     expected = case["next_effect"]
     width = (expected["upper"] - expected["lower"]) / 10
     assert line.chance_above_zero == pytest.approx(expected["probability_increase"], abs=3e-4)
@@ -321,6 +339,30 @@ class Unreadable:
 
     def load(self, name, *, before=None):
         refuse("unreadable", field="path", value=name, route="the file incr saved")
+
+
+def test_a_lift_too_noisy_for_its_own_arms_costs_only_its_lift(tmp_path):
+    logs = [0.02, -0.01, 0.03, 0.0, 0.01]
+    rel = [0.03, 0.04, 0.05, 0.03, 0.04]
+    five = lifted(logs, rel, rel)
+    lean = result(
+        [
+            saved_row(
+                control=0.005,
+                extra={"control_se": 0.2, "treatment_se": 0.4},
+                log_lift_se=0.3,
+            )
+        ],
+        [incr.mean("y", covariate="x")],
+    )
+    found = recorded(tmp_path / "six", five | {"e6": lean})
+    alone = recorded(tmp_path / "five", five)
+    y, _, _ = lift_by_hand(logs, rel, rel)
+    assert lines(found)["lift"].included == 5
+    assert lines(found)["lift"].average == pytest.approx(math.expm1(y))
+    assert averaged(lines(found)["lift"]) == pytest.approx(averaged(lines(alone)["lift"]))
+    assert lines(found)["diff"].included == 6
+    assert noted(found)["no_lift"] == ["e6"]
 
 
 def test_a_store_that_cannot_be_read_stops_the_call():
@@ -413,10 +455,10 @@ def test_a_record_as_of_a_day_reads_what_was_saved_before_it(tmp_path):
     assert lines(later)["diff"].average == pytest.approx(0.3, rel=1e-12)
 
 
-@pytest.mark.parametrize(("size", "shown"), [(0.45, False), (0.2, True)])
+@pytest.mark.parametrize(("size", "shown"), [(0.9, False), (0.4, True)])
 def test_skewed_lifts_withhold_the_range(tmp_path, size, shown):
     logs = [size * y for y in (0.0, 0.2, 0.4, 0.8, 1.2, 1.7)]
-    errors = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    errors = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3]  # each lift's arms read within the noise limit
     mean, error, lean = lift_by_hand(logs, errors, errors)
     assert (0.05 < lean <= 0.15) if shown else (0.15 < lean <= 0.3)
     found = recorded(tmp_path, lifted(logs, errors, errors))
