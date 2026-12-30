@@ -37,13 +37,13 @@ The 27 that do not agree are pairs of headlines without a single click: SciPy gi
 
 ## Conversions: every table that can occur
 
-Below about 2,100 conversions in an arm Increment uses an exact test of its own, so there is nothing to compare it with. Its false alarms can be computed instead of simulated: give it every table that can occur, and add up the chance of those it calls a finding.
+Below about 2,100 conversions in an arm Increment uses an exact test of its own. No other tool gives its numbers, but the reference cases below hold its p-value to exact2x2, which should agree on the verdict. Its false alarms can be computed instead of simulated: give it every table that can occur, and add up the chance of those it calls a finding.
 
 - For 24 real pairs of headlines, at five rates each, that chance was at most 4.95% at a level of 5%.
 - On 118,325 real pairs it has 29,718 findings where Fisher's exact test has 28,512. It gives the same verdict in 117,095.
 - 0.1 had 14,706 findings on these pairs. None of them is lost.
 - Over six pairs of arm sizes, none above 120 users, and 202 rates from 0.02% to 99.5%, a true null is called a finding in at most 4.98%. A guardrail with a margin, tried on four cases and up to 999 rates, lets a change right at its margin pass in at most 4.93%.
-- Over those six pairs of sizes and 202 rates, the 95% interval that a row without a margin shows held the truth in at least 95.0% of experiments. The argument at the top of `exact.py` covers every size.
+- Over those six pairs of sizes and 202 rates, the 95% interval that a row without a margin shows held the truth in at least 95.0% of experiments.
 
 `uv run python -m validation conversions` computes the last two points again.
 
@@ -76,7 +76,7 @@ Adjusting for a number and a category together was simulated with equal arms, an
 
 The fast tests run on every change to the code. They hold results to SciPy, to formulas written a second time in the test, and to the same data through another route. The code examples in the README, on the API page and in the guides are run, and what they print has to be what the page shows. The warehouse queries run in DuckDB and in a real PostgreSQL. Before a release, the tests that reach each part of the SQL also run on Snowflake and BigQuery, where they have to give what a dataframe or plain Python gives. Other warehouses that Ibis reaches are not tested.
 
-Seven methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers, within 1e-9, and the same picks, for six of them. The exact test of two conversion rates is held less tightly, because the package raises its largest chance by 0.4% and tries only rates the data allow. On every table of 30 against 30 users its p-values fall on the same side of 1%, 5% and 10% as R's; on the tables with x + y = 30, where R's p-value is at least 1e-6, the package's is never below it and at most 1% above it.
+Seven methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers, within 1e-9, and the same picks, for six of them. The exact test of two conversion rates is held less tightly, because the package raises its largest chance by 0.4% and tries only rates the data allow. On every table of 30 against 30 users its p-values fall on the same side of 1%, 5% and 10% as exact2x2's; on the 31 tables where the conversions of both arms add up to 30, where R's p-value is at least 1e-6, the package's is never below it and at most 1% above it.
 
 | What is held | Computed by | File |
 |---|---|---|

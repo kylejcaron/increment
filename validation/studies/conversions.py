@@ -66,13 +66,17 @@ def _sums(n: int, m: int) -> Sums:
     interval holds the truth."""
     rows = _rows(n, m, METRIC)
     found = _grid(rows, lambda row: row.finding in ("higher", "lower")).astype(float)
+    lift = _grid(rows, lambda row: row.scale == "lift")
     low = _grid(rows, lambda row: -np.inf if row.effect_lower is None else row.effect_lower)
     high = _grid(rows, lambda row: np.inf if row.effect_upper is None else row.effect_upper)
     weights_control, weights_treatment = _weights(n, RATES), _weights(m, RATES)
     found_sums = weights_control @ found @ weights_treatment.T
     held_sums = np.empty((len(RATES), len(RATES)))
     for i, rate_control in enumerate(RATES):
-        truth = (RATES / rate_control - 1)[:, None, None]  # the lift of each treatment rate
+        # the truth on the row's scale: the lift where the row is on it, else the difference
+        truth = np.where(
+            lift, (RATES / rate_control - 1)[:, None, None], (RATES - rate_control)[:, None, None]
+        )
         inside = ((low <= truth) & (truth <= high)).astype(float)
         held_sums[i] = np.einsum("x,txy,ty->t", weights_control[i], inside, weights_treatment)
     return Sums(found_sums, held_sums)
