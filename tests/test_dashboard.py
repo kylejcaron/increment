@@ -537,6 +537,10 @@ def test_a_reader_is_told_that_no_day_and_no_early_look_decides():
     assert "nothing is concluded from a single day" in page
     looks = incr.Sequential(method="asymptotic", expected_units=400)
     assert "for one look" not in incr.dashboard.html(table(), spec(sequential=looks))
+    second = [incr.mean("spend", name=name, role="secondary") for name in ("one", "two")]
+    several = incr.dashboard.html(table(), spec(metrics=[*spec().metrics, *second], fdr=0.07))
+    assert "at most 7% of those called different" in several
+    assert "called different" not in page
 
 
 def test_a_view_that_was_refused_is_named_also_without_the_readout():
