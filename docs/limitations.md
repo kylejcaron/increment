@@ -103,6 +103,17 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - It is the effect on those who act because of the encouragement, not on everybody.
 - When few do, there is no number.
 
+### Two rankers in one list
+
+- It names a winner, not an effect size. The lift is of what users chose in the merged list, not of what a rollout would change, so there is no margin and no guardrail.
+- A merge takes items from each list one by one. What a ranker does with the list as a whole, such as variety or layout, is lost.
+- Side by side, a small difference between rankers can look large: users pick between items next to each other.
+- A slow ranker is not seen, since each user waits for both. Keep a group on the present list alone.
+- It usually agrees with an A/B test about which ranker is better, not always. Confirm a change that matters with an ordinary experiment.
+- A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item.
+- Amounts such as order value are not read: a metric is a count or a yes or no.
+- The check for whole numbers stops an amount with decimals, not one in whole cents, and a few large values can make a difference look sure. Compare a yes or no column, or give the metric a `cap=`.
+
 ### Not randomized
 
 - The answer is right only if the columns you name explain every reason for the choice that also moves the outcome. That can never be shown. On public data on job training, where an experiment gave the true answer of +1,794 dollars, weighting gave -1,137 and -121 for two groups that were not randomized.

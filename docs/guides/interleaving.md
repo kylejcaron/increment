@@ -1,0 +1,135 @@
+# Two rankers in one list: interleaving
+
+You have two rankers and want to know which one users choose from. Mix their results into one list, show it to every user, and count what each ranker's items earned. Each user is compared with themselves, so this needs far fewer users than an A/B test that gives each user one ranker.
+
+It names a winner. It does not say how much a rollout would change: that takes an ordinary experiment. [What it cannot do](../limitations.md#two-rankers-in-one-list) has the rest.
+
+## The table
+
+One row per user and ranker, and one column per metric: what that ranker's items earned from that user.
+
+| `user` | `ranker` | `clicks` |
+|---|---|---|
+| 1 | current | 3 |
+| 1 | new | 1 |
+| 2 | current | 0 |
+| 2 | new | 2 |
+| 3 | new | 4 |
+
+- A user with a row for one ranker only has 0 for the other. User 3 has 0 for `current`, also before a `cap=` or `floor=`.
+- A user with no row is not counted. A user who saw the list and clicked nothing needs a row with 0.
+- An empty value in a row that is there refuses the call. `missing="zero"` on the metric counts it as 0.
+- Two rows for one user and ranker are refused: add a user's rows up for each ranker first.
+
+A metric is a count, `incr.mean(column)`, or a yes or no, `incr.conversion(column)`. The table is a dataframe or a warehouse table.
+
+## The decision
+
+Here are 200 users, of whom some click much more than others, and a new ranker that earns more clicks:
+
+```python
+rng = np.random.default_rng(1)
+users = np.arange(200)
+activity = rng.gamma(2.0, 1.0, 200)
+clicks = pl.DataFrame(
+    {
+        "user": np.tile(users, 2),
+        "ranker": np.repeat(["current", "new"], 200),
+        "clicks": np.concatenate([rng.poisson(activity), rng.poisson(1.25 * activity)]),
+    }
+)
+fair = incr.Interleaved(first_picks={"current": 2988, "new": 3012})
+incr.analyze(
+    clicks,
+    unit="user",
+    arm="ranker",
+    control="current",
+    design=fair,
+    metrics=[incr.mean("clicks", role="primary", better="higher")],
+)
+```
+```text
+metric  arm  control  treatment  effect  effect_lower  effect_upper  p_value  finding
+clicks  new  1.9250   2.2700     0.1792  0.0210        0.3617        0.0255   better
+effects are lifts, relative to control; 95% intervals
+decision: pass
+arm sizes: consistent with each unit drawn on its own at these shares
+note: every user saw both arms in one list: an effect says whose items users chose there, not what a rollout would change
+note: the arm sizes are the competing pairs in which each arm's item was placed first
+```
+
+The `new` ranker's items earned 2.27 clicks per user against 1.93 for `current`: a lift of 18%, and lifts from 2% to 36% still fit the data. The line `arm sizes` is the check on `first_picks`, not a count of users: the merge placed each ranker first about as often. The first note says what the number is not, and `pass` says that the primary metric is better under a fair merge.
+
+## What `first_picks` is for
+
+The merged list holds pairs of items on which the rankers compete, and one of each pair is placed first. A fair merge puts each ranker's item first in half of them. Items higher up are chosen more often, so a merge that favours one ranker makes that ranker look better.
+
+Count, for each ranker, the pairs in which its item was placed first. Count them over every merged list you read, whether anyone clicked or not. Name the rankers as the `ranker` column does.
+
+| You give | The result |
+|---|---|
+| counts that split about in half | a verdict that follows the rows, such as `pass` |
+| counts that do not (a chance of 1 in 1,000 for a fair merge) | `block` with `allocation_mismatch`: find the fault in the merge or the log first |
+| nothing | the same rows, `not_evaluated` with `allocation_not_checked`: nothing shows that the merge was fair |
+
+## Yes or no, and one vote per user
+
+A count lets a few heavy users weigh a lot. Two other columns give each user one say. Make them from the same table:
+
+- "Any click": `pl.col("clicks") > 0`.
+- "This ranker earned more than the other": `pl.col("clicks") > pl.col("clicks").sum().over("user") - pl.col("clicks")`. A tie is a no for both.
+
+```python
+votes = clicks.with_columns(
+    any_click=pl.col("clicks") > 0,
+    earned_more=pl.col("clicks") > pl.col("clicks").sum().over("user") - pl.col("clicks"),
+)
+incr.analyze(
+    votes,
+    unit="user",
+    arm="ranker",
+    control="current",
+    design=fair,
+    metrics=[incr.conversion("any_click"), incr.conversion("earned_more")],
+)
+```
+```text
+metric       arm  control  treatment  effect  effect_lower  effect_upper  p_value  finding
+any_click    new  0.7550   0.8200     0.0861  -0.0130       0.1976        0.0906   inconclusive
+earned_more  new  0.3550   0.4250     0.1972  -0.1279       0.6589        0.263    inconclusive
+effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
+arm sizes: consistent with each unit drawn on its own at these shares
+note: every user saw both arms in one list: an effect says whose items users chose there, not what a rollout would change
+note: the arm sizes are the competing pairs in which each arm's item was placed first
+```
+
+Neither is clear here, where the count was. Choose the metric that decides before you look, and give it `role="primary"`.
+
+A note says when fewer than 20 users are compared, or when a yes or no differs within fewer than 20 users. The intervals are then likely too narrow.
+
+## Check the setup first
+
+- **Give both sides the same ranker.** Nothing should win. A finding of `better` or `worse` (`higher` or `lower` without `better=`) points to a fault in the merge, the log or the counting, although chance alone gives one in about 1 run in 20.
+- **Keep a small group on the present list alone,** beside the group with merged lists. Compare the two groups as an ordinary experiment (`arm="group"`, what each user did on the whole page). A slower or harmful new ranker shows there. Inside the merged list, a slow one cannot.
+
+## What it does not do yet
+
+These are refused, before any data is read where the call alone shows it.
+
+| You ask for | Do this instead |
+|---|---|
+| `by=`, `segment_correction=`, `segment_fdr=` | read all users; for one group, filter the table and give that group's `first_picks` |
+| `exposed=`, `date=`, `trend=` | leave it out, and add each user's days up first |
+| `sequential=` | fix the length beforehand and read once, at the end |
+| `incr.ratio` | `incr.mean` of the numerator |
+| `incr.retention`, `incr.quantile`, `incr.custom`, `incr.long_term` | `incr.mean` of a count or `incr.conversion` of a yes or no |
+| `covariate=`, `covariate_missing=`, `prior=`, `days=`, `method=` | the metric without it |
+| `margin_lift=`, `margin_diff=`, so also `role="guardrail"` | an ordinary experiment for what must not get worse |
+| `missing="skip"` | `missing="zero"` or `missing="refuse"` |
+| three or more rankers | compare two at a time |
+| `incr.Exposures`, or saved totals (`incr.Summary`) | a table with one row per user and ranker |
+
+A mean of values that are not whole numbers, such as amounts with cents, gets no numbers: its row reads `not_a_count`. Use a count or a yes or no.
+
+`incr.sample_size` does not size this design. To judge how many users you need, run a ranker against itself and against one you made worse on purpose. See how wide the interval is and how large the difference. Four times the users halve the interval.

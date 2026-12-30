@@ -1,0 +1,39 @@
+# Interleaved experiments: the method
+
+`incr.Interleaved` reads an experiment in which every user saw two rankers' items in one merged list. Code: `increment/interleaving.py`, which builds on `joint_row` of `compare.py`.
+
+**Notation.** For each of `n` users, `t_i` and `c_i` are the user's values for the other ranker and for control. `t̄`, `c̄` are their means, `d_i = t_i - c_i`, `D = t̄ - c̄`. `s_d²`, `s_c²` are the sample variances (divisor `n - 1`) of `d` and `c`, and `s_dc` their sample covariance. The variances of the two estimates and their covariance are `V_D = s_d²/n`, `V_c = s_c²/n`, `C = s_dc/n`. `q` is the `1 - α/2` quantile of Student's t with `n - 1` degrees of freedom (`1 - α` for one side).
+
+## The comparison
+
+One row per metric, of the other ranker against control.
+
+| Number | Formula |
+|---|---|
+| difference | `D`, interval `D ± q √V_D`: the paired t test |
+| lift | `D / c̄`, with the set of lifts `ℓ` not ruled out: `(D - ℓ c̄)² ≤ q² (V_D - 2ℓC + ℓ² V_c)` (Fieller) |
+| p-value of no effect | that of `D / √V_D` against Student's t on `n - 1`: the paired t's |
+
+The lift needs `c̄ > 0`; otherwise the row shows the difference (`nonpositive_mean`). When control's mean is within its own noise of zero, the set is not one interval with two ends: the lift and the p-value stay, the ends are empty (`disconnected_interval`). One side asked (`alternative=`) is tested as usual.
+
+**One exception.** When all users differ by the same amount, `V_D = 0`, there is no error to test against. The row has the lift and the difference and no interval, p-value or finding, with the reason `zero_relative_variance`. A paired t would give `p = 0` for a nonzero difference. `V_c` and `C` are set to 0 too, so that the lift does not carry an error from control alone.
+
+With `n < 2` the row reads `too_few_units`.
+
+## The table
+
+- **Absent rows.** A user with a row for one ranker only has 0 for the other, before any `cap=` or `floor=`, so an absent row and a written 0 are the same. A user with no row is not counted.
+- **Yes or no** is compared by the same arithmetic on 0/1 values, so interval, p-value and verdict are one test's. This is the large-sample sign test. With few users whose two values differ it is too sure of itself, so a note `approximate_t` goes on the metric when fewer than 20 differ, and on the result below 20 users. An exact test with an interval of its own is row 31 of `docs/development/later.md`.
+- **Whole numbers only.** A mean with a value that is not a whole number, as given and before any `cap=`, has no numbers (`not_a_count`). A count is bounded in practice; an amount often has a few very large values, with which this test can raise too many false alarms. The check stops amounts with decimals, not amounts in whole cents.
+
+## The check and the verdict
+
+`first_picks` counts, for each ranker, the competing pairs in which its item was placed first. The two counts are tested at one half by the arm-size check of [`srm_health.md`](srm_health.md) §2.1 (independent draws, always valid, alarm at 1 in 1,000). An alarm blocks with `allocation_mismatch`. Without `first_picks` the arms are not counted and the verdict is `not_evaluated` with `allocation_not_checked`; the rows are shown either way.
+
+## What the tests hold it to
+
+`tests/test_interleaving.py`: the difference, its standard error, interval and p-value of a count and of a yes or no, for two sides and one, against SciPy's `ttest_rel`; each end of the lift's set against the closed form, where `(t̄ - (1 + ℓ) c̄) / √(V_t - 2(1 + ℓ) V_tc + (1 + ℓ)² V_c)` equals `±q` (`V_t`, `V_tc`, `V_c` the variances and covariance of the two means).
+
+## What it does not combine with
+
+Refused before data is read: `by=`, `exposed=`, `date=`, `trend=`, `sequential=`, segment correction, ratios, retention, quantiles, custom statistics, long-term metrics, covariates, priors, `days=`, `method=`, margins (so guardrails) and `missing="skip"`. Refused when the table is read: saved totals, `incr.Exposures`, other than two rankers, two rows for one user and ranker. `incr.sample_size` does not size it. `role`, `better`, `alternative=`, `alpha=`, `fdr=`, `cap=`, `floor=` and saving work.
