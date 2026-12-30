@@ -50,6 +50,7 @@ NAMESPACES = {
     "health": "increment.health",
     "logged_policy": "increment.logged_policy",
     "overlap": "increment.overlap",
+    "program": "increment.program",
     "sitewide": "increment.sitewide",
     "surrogate": "increment.surrogate",
     "observational": "increment.observational",
@@ -68,6 +69,7 @@ VOCABULARIES = (
     "increment.logged_policy",
     "increment.observational.targeting.validate",
     "increment.overlap",
+    "increment.program.answers",
     "increment.sitewide",
     "increment.switchback.planning.plan",
 )
