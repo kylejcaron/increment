@@ -1274,21 +1274,22 @@ def test_a_look_of_a_ratio_shows_the_arms_ratios_and_their_errors():
         assert row.extra[f"{name}_se"] == pytest.approx(se, rel=1e-9)
 
 
-def test_a_look_of_a_ratio_with_no_denominator_in_an_arm_shows_no_averages():
+def test_a_look_of_a_ratio_with_no_denominator_in_one_arm_still_shows_the_other_arms_ratio():
     n = 60
+    arm = np.repeat(["a", "b"], n)
+    y = np.arange(2 * n, dtype=float) + 1.0
+    d = np.where(arm == "b", 0.0, 2.0)
     data = pl.DataFrame(
-        {
-            "id": np.arange(2 * n),
-            "arm": np.repeat(["a", "b"], n),
-            "day": np.zeros(2 * n, dtype=int),
-            "y": np.arange(2 * n, dtype=float) + 1.0,
-            "d": np.where(np.repeat(["a", "b"], n) == "b", 0.0, 2.0),
-        }
+        {"id": np.arange(2 * n), "arm": arm, "day": np.zeros(2 * n, dtype=int), "y": y, "d": d}
     )
     row = look(data, [incr.ratio("y", "d", role="primary", better="higher")], ROUGH).row()
-    assert (row.control, row.treatment) == (None, None)
-    assert row.reason is not None
-    assert "control_se" not in row.extra and "treatment_se" not in row.extra
+    ya = y[:n]
+    ratio = ya.sum() / (2.0 * n)
+    se = np.std(ya - ratio * 2.0, ddof=1) / (2.0 * np.sqrt(n))
+    assert row.control == pytest.approx(ratio, rel=1e-9)
+    assert row.extra["control_se"] == pytest.approx(se, rel=1e-9)
+    assert row.treatment is None
+    assert "treatment_se" not in row.extra
 
 
 @pytest.mark.parametrize("arm", ["a", "b"])

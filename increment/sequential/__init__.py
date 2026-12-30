@@ -436,14 +436,12 @@ def _plain_arms(cell: _PlannedCell, *, counted: bool) -> list[tuple[float | None
     """Each arm's plain average and its standard error, as a look shows them.
 
     A ratio's average is its sum over the sum of its denominator, which needs a positive
-    denominator in both arms. A long-term index's arms are its inputs, so its averages are of the
+    denominator in that arm. A long-term index's arms are its inputs, so its averages are of the
     predicted outcome, which needs both arms.
     """
     control, treatment = cell.arms
     metric = cell.metric
     if metric is not None and metric.kind == "ratio":
-        if any(arm is None or not arm.n or mean(arm, 1) <= 0 for arm in (control, treatment)):
-            return [(None, None)] * 2
         return [_plain(arm, counted=False, ratio=True) for arm in (control, treatment)]
     if metric is not None and metric.index is not None:
         if control is None or treatment is None:
@@ -458,6 +456,8 @@ def _plain(arm: Moments | None, *, counted: bool, ratio: bool) -> tuple[float | 
     arm's sum of its first column over its sum of its second; the error is the delta method's.
     """
     if arm is None or not arm.n:
+        return None, None
+    if ratio and mean(arm, 1) <= 0:
         return None, None
     if counted:
         arm = bernoulli("", arm.n, arm.successes)
