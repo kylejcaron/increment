@@ -429,9 +429,9 @@ def test_a_large_row_is_tested_at_its_own_level_too(source, scale, null, side, u
 
 @pytest.mark.parametrize("case", cases("conversion_exact"))
 def test_the_p_value_of_no_effect_agrees_with_r_exact2x2(case):
-    """Every table of 30 against 30: the verdict at each level, and on the tables that are their own
-    mirror image a p-value at least R's and at most 1% above it. Not at 1e-9: the package raises
-    its largest chance by 0.4% and tries only rates the data allow, which exact2x2 does not."""
+    """Every table of 30 against 30: the p-value's side of each level, and on the tables that are
+    their own mirror image a p-value at least R's and at most 1% above it. Not at 1e-9: the package
+    raises its largest chance by 0.4% and tries only rates the data allow, which exact2x2 does not."""
     inputs, expected = case["inputs"], case["expected"]
     n, m = inputs["n_control"], inputs["n_treatment"]
     theirs = np.array(expected["p_values"])
