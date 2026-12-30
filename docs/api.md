@@ -484,7 +484,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |
 | `lift` | treatment over control minus one, so 0.05 is 5% more |
 | `diff` | treatment minus control, in the metric's units |
-| `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end. At a look with the exact method both ends share the level, so such a row reads 0.95 with both. A two-sided row with one end, as a conversion that nobody in control has, shows 0.975 at `alpha=0.05` |
+| `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end. At a look, such a row reads 0.95 with both ends with the exact method, where both ends share the level, and for a secondary that was not selected. A two-sided row with one end, as a conversion that nobody in control has, shows 0.975 at `alpha=0.05`, and 0.95 at a look |
 | `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect. In a conversion tested exactly, 2e-09 or less means at most that |
 | `finding` | `better`, `worse`, which with a margin means beyond it; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
 | `reason` | why a number on the row is missing |
