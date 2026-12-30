@@ -256,6 +256,14 @@ def _unit(value: Any) -> float:
         return math.inf if value > 0 else -math.inf
 
 
+def _shown(value: Any) -> str:
+    """A unit as the user gave it, for a reason; an integer too large for a float says so."""
+    try:
+        return f"{value:g}"
+    except OverflowError:
+        return "a number too large for a float"
+
+
 def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     """The units each experiment launched, None where missing; refused, all at once, where one is
     not a number, or is negative or not finite."""
@@ -282,7 +290,7 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
         if value is not None and not (math.isfinite(value) and value >= 0)
     ]
     if bad:
-        said = "; ".join(f"{names[row - 1]!r} has {units[row - 1]:g}" for row in bad)
+        said = "; ".join(f"{names[row - 1]!r} has {_shown(values[row - 1])}" for row in bad)
         refuse(
             "out_of_range",
             field="units",
