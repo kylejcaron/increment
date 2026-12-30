@@ -56,6 +56,8 @@ data + spec
 | `summary.py` | `incr.Summary`: sums per arm without the rows, from a table or typed by the user |
 | `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the notes on covariate balance, few clusters and a skewed denominator |
 | `exact.py` | the finite-sample conversion test |
+| `pool.py` | estimates with known errors read together: their spread, their pooled mean and each shrunk toward it |
+| `least_squares.py` | least squares with HC2 or CR2 errors, and the columns the others do not already say |
 | `plan.py` | roles, the split of the level over metrics and arms, families with and without segments, margins, selection, the verdict |
 | `sample_ratio.py` | the arm-size check, which every result and every verdict uses |
 | `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `unit_table.py`; `planning.py` holds the solvers' search |
@@ -76,6 +78,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
 | `incr.mean`, `incr.ratio`, `incr.conversion` | `compare.py`; `exact.py` for `method="exact"` and small counts |
 | `covariate` | one number: `compare.py`; several, or a category: the CUPED unit |
+| `incr.long_term` | `surrogate/` |
 | `incr.quantile` (`quantiles.py`), `incr.custom` (`statistics.py`), `prior` (`bayes.py`), `Encouragement` (`encouragement.py`), `Observational` with `incr.observational.sensitivity` | their units, through the table below; the four in brackets are one file each |
 | `Sequential` and all its keywords, `previous` | the sequential unit: `look`, and `solve` for `looks` and sizing |
 | the switchback laws, `incr.switchback.draw`, `Schedule`, `unusable_chance` | the switchback unit |
@@ -83,7 +86,8 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `sample_size`, `power`, `mde`, `Baseline`, `Plan` | `planning.py`; its formulas in `closed_form.py`, conversions tested exactly in `exact_power.py`; and a unit's `solve` and `baseline` |
 | `incr.load`; a result's `to_frame`, `row`, `save` | `result.py`, and a unit's `load` |
 | a metric's `name`; `Spec.replace`, `Spec.from_dict` and saving | `metrics.py`; `spec.py`, and a unit's `load` |
-| `incr.health`, `heterogeneity`, `targeting`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |
+| `incr.health`, `heterogeneity`, `targeting`, `surrogate`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |
+| a surrogate index, fitted or scored, and its file | the surrogate unit, `increment/surrogate/` |
 
 ## How a unit attaches
 
@@ -134,7 +138,7 @@ Made while 0.2 was written to give the numbers of 0.1. "Listed" means that [diff
 - **Same behaviour first.** The core accepts what 0.1 accepts, including levels outside the engineering standard's range. Narrowing it is a listed change later.
 - **A metric with no role** is tested on the call's side (with a margin, on its better side), reported unadjusted and decides nothing, in every call. That is 0.1's `exploratory_metrics`, except that those stay two-sided under a one-sided plan. 0.1's dataframe route makes metrics the plan does not name secondaries: that is spelled `role="secondary"`, and the comparison with 0.1 translated it.
 - **A margin may sit on any metric that says which way is better**, as in 0.1: the null moves and the test is one-sided, for not being worse. One listed difference: under a one-sided plan 0.1 keeps the plan's side for a secondary with a margin, so it can test for harm and report it as a discovery (decisions note, defect 3). So a migration can ask "is it no worse?" as its primary question. A guardrail must have one. A one-sided `alternative` against a primary's better side is refused, margin or not.
-- **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms. Under `"fdr"` the segments of all metrics form one family; under `"bonferroni"` each metric forms its own; metrics with no role form a further one. A sequential plan splits a primary's level over primaries and arms by segment too. All as in 0.1.
+- **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms. Under `"fdr"` the segments of all metrics form one family; under `"bonferroni"` each metric forms its own; metrics with no role form a further one, and long-term rows with no role another. A sequential plan splits a primary's level over primaries and arms by segment too. All as in 0.1.
 - **One segment never refuses a call.** In 0.1 a single one-unit arm, or a covariate that is constant within one segment, refuses every segment under some corrections, and a sensitivity row without a lift vanishes. Here that row reads its reason and the others stand; these calls are listed.
 - **One metric never refuses the others** when its trouble shows only in the outcomes: a metric with too few units or without a known spread, or a CUPED denominator that adjusts to zero or below, gives its own row a reason. A secondary like that still counts in its family and is never selected, which can only make the selection stricter. In 0.1 the whole call is refused; these calls are listed.
 - **One rule for labels** of arms and segments, whatever the dataframe library: `true` and `false`, whole floats without `.0`, numbers in numeric order. In 0.1 they differ between libraries.
