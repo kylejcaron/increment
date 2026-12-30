@@ -58,9 +58,10 @@ def _users(treated: np.ndarray, y: np.ndarray, day: np.ndarray) -> pl.DataFrame:
 def _grid(users: int, least: int) -> list[int]:
     """Looks from 40 users on, `least` apart and, later, a fiftieth of the users so far.
 
-    Used where a look after every user costs too much and the screen below does not serve. It can
-    only miss a finding that lasted less than a step: in a separate simulation the median of 1,031
-    users read 1,063, and 7.0% of canaries told read 6.6%.
+    Used where a look after every user costs too much or the screen below does not serve. It can
+    only miss a finding that lasted less than a step. In separate simulations a share of false
+    alarms read 0.7 to 0.8 points low (normal values at 35%, the one-sided case), the median of
+    1,031 users read 1,063, and 7.0% of canaries told read 6.6%.
     """
     looks, at = [], 40
     while at < users:
@@ -74,8 +75,9 @@ def _screened(
 ) -> list[int]:
     """The looks, after every user, whose plain gap comes near the plan's boundary.
 
-    The plain gap is that of all users of each arm, from running sums. With skewed values in
-    unequal arms the package compares fewer, and the screen would miss 16 to 36% of first alarms.
+    The plain gap is that of all users of each arm, from running sums; the package may compare
+    fewer of the larger arm. With skewed values and 10 or 5% treated that loses 16 to 36% of first
+    alarms, so those cases use the grid. At 30% treated, one-sided, it lost 3 of 1,025.
     """
     n = np.arange(1, len(y) + 1)
     arms = []
