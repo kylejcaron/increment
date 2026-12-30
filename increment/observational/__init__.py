@@ -44,7 +44,7 @@ def check(spec: Spec) -> None:
 def _check_metric(metric: Metric, spec: Spec) -> None:
     call, adjusted = written(metric), spec.design.method != "unadjusted"
     for column in metric.measured:
-        if column in spec.design.adjust:
+        if column in spec.design.adjust and column not in metric.before:
             route = f"adjust=<the list without {column!r}>"
             reason = "an outcome cannot explain a choice made before it"
             refuse("conflicting_option", field="adjust", value=column, route=route, reason=reason)

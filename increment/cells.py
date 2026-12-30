@@ -5,13 +5,14 @@ what the plan asks of it and a Row is the answer. Arm and segment labels are tex
 """
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date as Date
 from datetime import datetime
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple
 
+from increment import _units
 from increment.design import label
 from increment.metrics import Metric
 
@@ -98,6 +99,7 @@ METHODS = {
     "regression": "a regression on several covariates or on a category",
     "order_statistic": "bounds on a quantile from the ordered values",
     "custom": "a statistic of your own",
+    "index": "a surrogate index's arm means, with the error of its weights added",
     "wald": "an encouragement's effect on takers, or its uptake",
     "asymptotic": "a boundary that holds at every look, for many units",
     "iptw": "units weighted by their chance of the arm they chose",
@@ -113,6 +115,13 @@ METHODS = {
 # The cautions a result can come with: the words of `Note.code`, beside those of REASONS, which are
 # used where a covariate is left out for one of them.
 NOTES = {
+    "not_checked": "no past experiment has checked the surrogate index behind a row",
+    "checked": "past experiments have checked the surrogate index behind a row, with its gap "
+    "and its spread",
+    "own_model_error_not_counted": "the error of the model that scored a column is not in the "
+    "interval",
+    "weights_error_left_out": "the intervals that compare segments leave out the error of a "
+    "surrogate index's weights",
     "few_clusters": "with so few clusters intervals can be too narrow",
     "imprecise_denominator": "a ratio's denominator is imprecise",
     "skewed_denominator": "a ratio's denominator is skewed for this many units",
@@ -183,7 +192,7 @@ NOTES = {
 
 # A row's conclusion: the words of `Row.finding`.
 FINDINGS = ("better", "worse", "higher", "lower", "no_worse", "inconclusive", "unavailable")
-FINDINGS += ("monitoring", "reported")  # a day's row, and a statistic of your own: no conclusion
+FINDINGS += ("monitoring", "reported")  # a day's row, and one that concludes nothing
 
 SCALES = ("lift", "diff", "own")  # of a row's effect; "own": a custom statistic's
 VERDICTS = ("pass", "block", "not_evaluated")
@@ -204,6 +213,11 @@ DECISION_REASONS = {
     "allocation_not_declared": "the design does not say which shares were planned",
     "allocation_not_checked": "the arm sizes cannot be checked with this design or source",
 }
+# The decision line of a result of the whole experiment in which no metric has a role.
+NO_ROLE = (
+    "not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin "
+    "to what must not get worse"
+)
 
 
 class Slice(NamedTuple):
@@ -460,9 +474,36 @@ class Verdict:
     reasons: tuple[str, ...] = ()  # words of DECISION_REASONS, in alphabetical order
     metrics: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # by reason
 
+    def __str__(self) -> str:
+        """The verdict with its reasons, then what each of these means."""
+        return "\n".join((self._line(), *_meant(self.reasons)))
+
+    def _line(self, named: Mapping[str, str] | None = None) -> str:
+        """The verdict and, in brackets, each reason with its metrics, written as `named` has them."""
+        named, whys = named or {}, []
+        for code in self.reasons:
+            about = ", ".join(named.get(name, name) for name in self.metrics.get(code, ()))
+            whys.append(f"{code}: {about}" if about else code)
+        return f"{self.verdict} ({'; '.join(whys)})" if whys else self.verdict
+
 
 @dataclass(frozen=True, slots=True)
 class Decision(Verdict):
     """The experiment's verdict, which every treatment arm has to earn, and that of each arm."""
 
     arms: Mapping[str, Verdict] = field(default_factory=dict)  # none by segment or by day
+
+    def __str__(self) -> str:
+        """As a verdict, with the line of each arm where there are several: its reasons may differ."""
+        arms = self.arms if len(self.arms) > 1 else {}
+        each = (f"for {arm}: {one._line()}" for arm, one in arms.items())
+        codes = (code for one in (self, *arms.values()) for code in one.reasons)
+        return "\n".join((self._line(), *each, *_meant(codes)))
+
+
+def _meant(codes: Iterable[str]) -> list[str]:
+    """A line for each reason of a decision, once, saying what it means."""
+    found, known = dict.fromkeys(codes), DECISION_REASONS
+    if any(code not in known for code in found):  # a unit's own word; only then, as it loads them
+        known = _units.vocabularies() | known
+    return [f"{code}: {known[code]}" for code in found if code in known]

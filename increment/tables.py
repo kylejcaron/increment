@@ -3,7 +3,7 @@ columns.
 """
 
 from collections.abc import Iterable, Sequence
-from dataclasses import fields
+from dataclasses import fields, is_dataclass
 from datetime import date as Date
 from datetime import datetime
 from html import escape
@@ -48,12 +48,16 @@ def as_frame(
     rows: Sequence[object], names: Sequence[str], backend: str | None, of: type | None = None
 ) -> object:
     """Attributes of rows, each a dataclass, as the columns of a dataframe; in the first library
-    there is when `backend` is None. `of` is that dataclass, for when there may be no row.
+    there is when `backend` is None. `of` is that dataclass, or named tuple, for when there may be
+    no row.
     """
     backend = library(backend)
     columns = {name: [getattr(row, name, None) for row in rows] for name in names}
     of = of or (type(rows[0]) if rows else None)
-    declared = {one.name: one.type for one in fields(of)} if of else {}
+    if is_dataclass(of):
+        declared = {one.name: one.type for one in fields(of)}
+    else:
+        declared = getattr(of, "__annotations__", {})
     kinds = {name: _kind(declared.get(name), values) for name, values in columns.items()}
     columns = {
         name: [None if one is None else str(one) for one in values]
