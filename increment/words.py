@@ -23,8 +23,9 @@ _TABLE = {
     ("diff",): "treatment minus control, in the metric's units",
     ("confidence",): "how often an interval made this way covers the truth. A guardrail and a "
     "one-sided test show 0.9 at alpha=0.05 with both ends, each of which fails in 5%, and 0.95 with "
-    "one end. A two-sided row with one end, as a conversion that nobody in control has, shows 0.975 "
-    "at alpha=0.05",
+    "one end. At a look with the exact method both ends share the level, so such a row reads 0.95 "
+    "with both. A two-sided row with one end, as a conversion that nobody in control has, shows "
+    "0.975 at alpha=0.05",
     ("p_value",): "how often chance alone would give a result at least this far from no effect, or "
     "from the margin of a metric that has one. It is not the chance that there is no "
     "effect. In a conversion tested exactly, 2e-09 or less means at most that",

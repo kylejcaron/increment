@@ -87,6 +87,7 @@ The answer of 0.1 is wrong, or wrong in some cases. Mostly it gives no warning.
 | look from the second unit on with the large-sample method | up to 18% false alarms instead of 5% | no verdict before 20 units in each arm, or more at a stricter level: 40 at 0.5%, 80 at 0.05% |
 | continue a saved look after changing a cap, or the units it had used | often accepted without a word | refused |
 | have units in a segment that the plan does not name | nothing is said, so a misspelled segment stays empty | the note `unplanned_segments` |
+| look one way, or at a guardrail with a margin, while the experiment runs | one end at a confidence of 0.95; a guardrail shows the lower end, or the upper one when it reads `worse`, and with the large-sample method such a row is sure of 0.90 only | both ends: at 0.90 with the large-sample method (0.95 for a secondary that was not selected), at 0.95 with the exact one; a selected secondary keeps its one end |
 
 ### Sizes and power
 

@@ -85,6 +85,8 @@ Roots: `√disc` lies between `k/s` and `(k+1)/s` with `s = 2^max(0, 100 - bits/
 
 **ρ**, fixed at registration (`am:190-214`, `so:738`): solve `x - ln(1 + x) = -2 ln α` in floats by at most 80 halvings of `[0, 2T+2]`, `T` the right side; `ρ = √(x / expected units)`, a float kept as its exact binary value. `ln α` is `log(numerator) - log(denominator)`, or `log1p(-(1-α))` when `α > 1/2`. `α` is the cell's own level, **not** `2α` for a one-sided one. Default 5000 units, both arms together. It moves width, not validity.
 
+**One listed departure from 0.1** (decided after this note was proven): a one-sided cell that was not selected shows the two-sided set it was cut from, not that set joined with the half line: at `a = 2α` when it stands alone, so the row reads `1 - 2α`, and at `a = α` in a family. The exact method's set has both ends at `α` (§2.4). A selected cell keeps the joined set and `1 - α`, and no rejection changes. A guardrail's row otherwise shows the lower end, or the upper one when it reads `worse`, under a label that only one end can keep.
+
 ### 2.3 Asymptotic: evidence for a family
 
 `ln e = (D(r0)² / V(r0) / (1 + λ/N) - ln↑(1 + N/λ)) / 2`; minus infinity when the cell has no set by §2.2's reasons other than a tight level, or when `D(r0)` is not on the tested side (`am:217-251`). A ratio's is capped at `(s/(1 + λ/N) - ln↑(1 + N/λ))/2 - w`, with `s` the smaller of the arms' `mean_D² / var(mean_D)` and `w` the width of that logarithm's enclosure (`am:173-187`, `aj:395-415`): then evidence never passes a level at which the denominators are not resolved. It is an approximation, not an e-value; the frame leaves `sequential_log_e` empty for it.
