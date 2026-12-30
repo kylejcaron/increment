@@ -141,9 +141,8 @@ def test_a_bad_standard_error_is_named_as_se():
     assert (raised.value.code, raised.value.field) == ("out_of_range", "se")
 
 
-@pytest.mark.slow
 def test_a_line_too_long_to_lay_out_is_refused(monkeypatch):
-    y, se = [-1, -1], [0.48, 0.01]
+    y, se = [-1, -1], [0.48, 0.03]
     monkeypatch.setattr(effects, "_LINE_NODES", 129)
     with pytest.raises(ArithmeticError):
         _fit(y, se)
