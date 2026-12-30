@@ -17,7 +17,7 @@ LATER = "docs/development/later.md"
 USERS = 5_000  # where no look has told a change or raised an alarm by then, none has
 ALPHA = 0.05
 # Of the plain gap's square over its boundary: below it, no look is analyzed. Chosen from the
-# first alarms it missed in a separate simulation of 20,000 paths, before these studies ran:
+# runs whose alarm is lost in a separate simulation of 20,000 paths, before these studies ran:
 # 0 of 897 with normal values, 3 of 1,025 in the one-sided case. It cannot hide a package that
 # compared whole arms, as such an alarm passes it.
 SCREEN = 0.5
@@ -59,9 +59,9 @@ def _grid(users: int, least: int) -> list[int]:
     """Looks from 40 users on, `least` apart and, later, a fiftieth of the users so far.
 
     Used where a look after every user costs too much or the screen below does not serve. It can
-    only miss a finding that lasted less than a step. In separate simulations a share of false
-    alarms read 0.7 to 0.8 points low (normal values at 35%, the one-sided case), the median of
-    1,031 users read 1,063, and 7.0% of canaries told read 6.6%.
+    only lose alarms: in separate simulations of 10,000 paths, 3.60 read 3.21% (exponential values,
+    10% treated), 0.47 read 0.45% (90% zeros, 5%), the median of 1,036 users read 1,045, and 6.6%
+    of canaries told read 6.3%.
     """
     looks, at = [], 40
     while at < users:
@@ -76,8 +76,9 @@ def _screened(
     """The looks, after every user, whose plain gap comes near the plan's boundary.
 
     The plain gap is that of all users of each arm, from running sums; the package may compare
-    fewer of the larger arm. With skewed values and 10 or 5% treated that loses 16 to 36% of first
-    alarms, so those cases use the grid. At 30% treated, one-sided, it lost 3 of 1,025.
+    fewer of the larger arm. With skewed values and 10 or 5% treated the screen then loses the
+    alarm of 16 to 36% of the runs that have one, so those cases use the grid. At 30% treated,
+    one-sided, it lost 3 of 1,025.
     """
     n = np.arange(1, len(y) + 1)
     arms = []
@@ -256,28 +257,33 @@ def _skewed_alarms(
     return share(alarms, runs)
 
 
+_FALSE_ALARMS = {
+    "normal": "normal values, 35% treated",
+    "exponential": "exponential values, 10% treated",
+    "revenue": "90% zeros, 5% treated",
+}
+
+
 @study(
     runs=4_000,
     figures={
-        "looks": Figure(
-            PAGE,
-            "two-sided false alarms from 20 users an arm, worst case measured",
-            "at most 5%",
+        f"{page}, {case}": Figure(
+            path,
+            f"two-sided false alarms from 20 users an arm, {values}",
+            shown,
             kind="at most",
             value=0.05,
-            also=((DIFFERENCES, "false alarms of 5 to 45%"),),
-        ),
-        "limitations": Figure(
-            LIMITS,
-            "two-sided false alarms from 20 users an arm, worst case measured",
-            "kept to 5%",
-            kind="at most",
-            value=0.05,
-        ),
+            also=also,
+        )
+        for case, values in _FALSE_ALARMS.items()
+        for page, path, shown, also in (
+            ("looks", PAGE, "at most 5%", ((DIFFERENCES, "false alarms of 5 to 45%"),)),
+            ("limitations", LIMITS, "kept to 5%", ()),
+        )
     },
 )
 def false_alarms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    """The highest share of three of the cases first measured, each tuned to 200 users.
+    """Three of the cases first measured, each tuned to 200 users and judged on its own runs.
 
     Normal values with 35% treated, the highest; exponential with 10% and 90% zeros with 5%,
     each on a tenth of the runs. Comparing whole arms, the last gives a third false alarms.
@@ -289,13 +295,16 @@ def false_alarms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         looks = _screened(treated, y, 200)
         data = _users(treated, y, day)
         alarms += _first_look(data, plan, looks, lambda f: f in ("better", "worse")) is not None
-    cases = (
-        share(alarms, runs),
-        _skewed_alarms(max(runs // 10, 1), rng, 0.10, _exponential),
-        _skewed_alarms(max(runs // 10, 1), rng, 0.05, _revenue),
-    )
-    measured = max(cases, key=lambda case: case.value)
-    return {"looks": measured, "limitations": measured}
+    cases = {
+        "normal": share(alarms, runs),
+        "exponential": _skewed_alarms(max(runs // 10, 1), rng, 0.10, _exponential),
+        "revenue": _skewed_alarms(max(runs // 10, 1), rng, 0.05, _revenue),
+    }
+    return {
+        f"{page}, {case}": measured
+        for case, measured in cases.items()
+        for page in ("looks", "limitations")
+    }
 
 
 @study(
