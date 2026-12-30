@@ -64,7 +64,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [switchbacks](guides/switchbacks.md) with few stores
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 
-Adjusting for a number and a category together, simulated experiments (4,000 per figure) give 95% intervals that hold the lift 95.1% of the time with 50 users per arm and normal noise, 95.9% with skewed noise, 94.8% with 500 users per arm and normal noise, and 95.3% with skewed noise; false alarms with no lift come up 4.3%, 5.0%, 5.3% and 5.0% in the same four cases.
+In simulated experiments (4,000 per figure) with equal arms and an outcome linear in the number plus a fixed shift per category, adjusting for a number and a category together gives 95% intervals that hold the lift 95.1% of the time with 50 users per arm and normal noise, 95.9% with skewed noise, 94.8% with 500 users per arm and normal noise, and 95.3% with skewed noise; false alarms with no lift come up 4.3%, 5.0%, 5.3% and 5.0% in the same four cases.
 
 ## With every change
 
