@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from increment.program import effects
+
 _ORACLE = json.loads((Path(__file__).parent / "program_effects.json").read_text())["cases"]
 
 
@@ -137,6 +139,17 @@ def test_a_bad_standard_error_is_named_as_se():
     with pytest.raises(IncrementError) as raised:
         _fit([1.0, 2.0], [1.0, float("inf")])
     assert (raised.value.code, raised.value.field) == ("out_of_range", "se")
+
+
+@pytest.mark.slow
+def test_a_line_too_long_to_lay_out_is_refused(monkeypatch):
+    y, se = [-1, -1], [0.48, 0.01]
+    monkeypatch.setattr(effects, "_LINE_NODES", 129)
+    with pytest.raises(ArithmeticError):
+        _fit(y, se)
+    monkeypatch.undo()
+    nxt = _fit(y, se).next_effect()
+    assert isfinite(nxt.lower) and isfinite(nxt.upper)
 
 
 def _summary(fit):

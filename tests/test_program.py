@@ -220,6 +220,14 @@ def test_a_model_that_cannot_integrate_costs_only_its_own_fields(tmp_path, monke
     assert noted(found)["monitored"] == ["e9", "e10", "e11"]
 
 
+def test_a_model_too_long_to_lay_out_costs_only_its_own_fields(tmp_path):
+    results = differences([-1, -1], [0.48, 0.0003])
+    line = lines(recorded(tmp_path, results))["diff"]
+    assert line.reason == "model_not_integrated"
+    assert line.average == pytest.approx(-1, rel=1e-12)
+    assert line.average_lower < -1 < line.average_upper
+
+
 def test_a_record_averages_mixed_lifts_with_their_degrees_of_freedom(tmp_path):
     logs = [0.09, -0.03, 0.16, 0.02, 0.05, 0.12]
     errors = [0.07, 0.05, 0.06, 0.06, 0.09, 0.04]

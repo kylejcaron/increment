@@ -31,6 +31,9 @@ _OUTER_STEP = 0.8
 _WIDEST = 0.7
 _LINE_STEP = 0.8
 _LINE_REACH = 4
+# An ordinary programme's widest line is under 150 nodes; past this the cost of laying lines
+# out grows with the square of their length, so the fit is refused instead.
+_LINE_NODES = 2049
 _DROP = 12.0
 _STRETCH = 4.0
 _NEGLIGIBLE = 25.0
@@ -344,6 +347,10 @@ def _lines(
         high = np.flatnonzero(density[:, -1] > peak - _DROP)
         if not (len(low) or len(high)):
             return mu, density, tau
+        if mu.shape[1] + 2 * _LINE_REACH > _LINE_NODES:
+            raise ArithmeticError(
+                "The experiments' errors differ too much for the model to be laid out."
+            )
         left = mu[:, :1] - tau[:, None] * extra[::-1]
         right = mu[:, -1:] + tau[:, None] * extra
         left_density = np.full(left.shape, -np.inf)
@@ -740,7 +747,11 @@ def _estimates(y: Sequence[float], se: Sequence[float]) -> tuple[_Array, _Array]
 
 
 def fit(y: Sequence[float], se: Sequence[float]) -> ProgramEffects:
-    """Fit the programme model to the experiments' estimates and standard errors."""
+    """Fit the programme model to the experiments' estimates and standard errors.
+
+    Raises ArithmeticError where the experiments' errors differ too much for the model to be
+    laid out.
+    """
     estimates, errors = _estimates(y, se)
     scale = float(np.median(errors))
     order = np.lexsort((estimates, errors))
