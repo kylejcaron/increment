@@ -137,6 +137,8 @@ With a role (`incr.long_term(index, role=...)`) the row decides, and its verdict
 
 The row is read once or at [looks](guides/looks.md) with `method="asymptotic"`. At looks it is conservative: in a simulation where the four conditions held, the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)). Where the change moves the index's columns, the error of the weights does not shrink as users arrive, so with few past users the interval stops narrowing. Where it moves none, the interval keeps narrowing. Not read yet: whole clusters, an encouragement, units that chose their arm, a switchback, `incr.overlap`, `incr.sitewide`, `trend=`, the exact method of looks, `cap=`, `prior=`, and sizing an experiment on the row.
 
+Segments of a long-term row share the error of the index's weights. The [test for a difference](guides/segments.md), the spread and `incr.heterogeneity.contrast` leave it out, which is right where segments move the same columns. Where they move different columns, these find differences too often, most of all with few past users and a large experiment. A pooled effect and a roll-out hold that error, and take it to move all segments together, so where it does not they are wider than they need be.
+
 An index is one value for each user, so a long-term ratio, such as revenue per order, has none. The error of a model that scored a column is not in the interval.
 
 What a check cannot show:
