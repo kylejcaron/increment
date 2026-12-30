@@ -65,7 +65,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 - [long-term effects](guides/long-term.md): a surrogate index checked on past experiments, and how often its interval holds
 
-The track record was simulated on 200 programmes at each of 14 settings, each through `incr.analyze` and `incr.program.record` ([what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured)). The average's range held 92% to 98% of the time and the forecast's 90.5% to 99%, against 95% stated. The total's range held 85% to 98%, below 90% in three of the six settings with a few very large effects, where its misses lay above the range.
+The track record was simulated on 200 programmes at each of 14 settings, each through `incr.analyze` and `incr.program.record` ([what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured)). The average's range held 92% to 98% of the time and the forecast's 90.5% to 99%, against 95% stated. The total's range held 85% to 98% of the time when a few experiments had very large effects, below 90% in three of the six settings, and 95% to 99% when effects were alike. At uneven arms, 44 of its 45 misses lay above the range.
 
 ## With every change
 

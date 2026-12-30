@@ -176,7 +176,7 @@ The twelve experiments of the example are different changes, so the test finds t
 
 ## How often the ranges hold
 
-The simulation ran 200 programmes at each of 14 settings, through `incr.analyze`, `incr.Store` and `incr.program.record`. Each experiment had 10,000 units. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives the full settings and counts. Its true effect was either alike across experiments, or in the "a few very large" settings drawn from a much wider spread for 5% of experiments.
+The simulation ran 200 programmes at each of 14 settings, through `incr.analyze`, `incr.Store` and `incr.program.record`. Each experiment had 10,000 units. Its true effect was either alike across experiments, or in the "a few very large" settings drawn from a much wider spread for 5% of experiments. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives the full settings and counts.
 
 A range held when it contained the truth. The average's range held 92% to 98% of the time, and the forecast's 90.5% to 99%, against 95% stated. The total's range held 95% to 99% when effects were alike. With a few very large effects it held 85% to 98%. At uneven arms, almost all of its misses lay above the range: the model pulls a rare, very large winner towards the others, so the total understates it.
 
