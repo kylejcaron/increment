@@ -1,12 +1,15 @@
-"""The simulated figures of the switchback intervals: docs/guides/switchbacks.md and its repeats."""
+"""The simulated figures of switchback intervals and plans: docs/guides/switchbacks.md and repeats."""
 
 import math
+from dataclasses import replace
+from typing import cast
 
 import numpy as np
 import polars as pl
+from scipy import stats
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, average, share, study
 
 GUIDE = "docs/guides/switchbacks.md"
 SMALL = "docs/guides/small-samples.md"
@@ -188,3 +191,243 @@ def rare_events(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         "even": coverage["even"],
         "even side": side["even"],
     }
+
+
+PAIRS = "from a small pilot of pairs"
+FEW_PILOT = "small pilot of paired orders"  # of docs/development/later.md, like the next two
+FEW = "coin per window and few windows"
+ZEROS = "most windows are zero"
+
+
+def _drawn(
+    law, units: list[str], cycles: int, seed: int
+) -> tuple[incr.switchback.Schedule, pl.DataFrame]:
+    """A schedule of a law with one step a period, and its rows in unit, cycle, period order."""
+    schedule = incr.switchback.draw(law, units=units, cycles=cycles, seed=seed, control="control")
+    return schedule, schedule.to_frame("polars").with_columns(step=pl.lit(0))
+
+
+def _size(baseline: object, *, diff: float, cycles: int) -> tuple[int, float, float]:
+    """The units a switchback needs, their power and the level of the test."""
+    # `sample_size` is typed for arms of units; a switchback's baseline gives its own plan.
+    answer = incr.sample_size(cast(incr.Baseline, baseline), diff=diff, cycles=cycles)
+    plan = cast(incr.switchback.SwitchbackPlan, answer)
+    return cast(int, plan.units), cast(float, plan.power), plan.alpha
+
+
+@study(
+    runs=400,
+    figures={
+        "says 4": Figure(
+            GUIDE, "pilot of pairs, 4 stores, power the plan says", "0.82", near=PAIRS
+        ),
+        "has 4": Figure(GUIDE, "pilot of pairs, 4 stores, true power", "0.67", near=PAIRS),
+        "has 12": Figure(GUIDE, "pilot of pairs, 12 stores, true power", "0.75", near=PAIRS),
+        "has 20": Figure(GUIDE, "pilot of pairs, 20 stores, true power", "0.79", near=PAIRS),
+        "says 5": Figure(
+            LATER, "pilot of pairs, 5 units, power the plan says", "0.82", near=FEW_PILOT
+        ),
+        "has 5": Figure(LATER, "pilot of pairs, 5 units, true power", "0.69", near=FEW_PILOT),
+    },
+)
+def small_pilots(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """Pilots of 6 cycles of normal values; the plan they give for an effect of 1.5.
+
+    The true power is exact: a t test on one contrast a unit, of known spread.
+    """
+    law = incr.switchback.Paired(shared=False, washout=0, observe=1)
+    effect, noise, cycles = 1.5, 4.0, 6
+    spread = noise * math.sqrt(2 / cycles)
+    result = {}
+    for units in (4, 5, 12, 20):
+        names = [f"u{i:03}" for i in range(units)]  # a draw depends on the names
+        says, has = [], []
+        for _ in range(runs):
+            schedule, table = _drawn(law, names, cycles, int(rng.integers(2**60)))
+            shape = (units, cycles, law.periods)
+            treated = (table["arm"] != "control").to_numpy().reshape(shape)
+            y = (
+                rng.normal(0, noise, shape)
+                + 30
+                + rng.normal(0, 3, (units, 1, 1))
+                + effect * treated
+            )
+            table = table.with_columns(y=pl.Series(y.ravel().round(4)))
+            pilot = incr.Baseline.from_data(table, incr.mean("y"), design=schedule)
+            needed, said, alpha = _size(pilot, diff=effect, cycles=cycles)
+            df, center = needed - 1, effect / spread * math.sqrt(needed)
+            cut = stats.t.isf(alpha / 2, df)
+            says.append(said)
+            has.append(float(stats.nct.sf(cut, df, center) + stats.nct.cdf(-cut, df, center)))
+        if units < 12:
+            result[f"says {units}"] = average(says)
+        result[f"has {units}"] = average(has)
+    return result
+
+
+def _coin() -> incr.switchback.Coin:
+    return incr.switchback.Coin(probability=0.3, shared=False, washout=0, observe=1)
+
+
+def _coin_plan(windows: int, effect: float) -> tuple[int, float, float]:
+    """The size for a coin at 0.3 and windows of standard deviation 2."""
+    baseline = incr.switchback.Baseline.windows(_coin(), 2.0)
+    return _size(baseline, diff=effect, cycles=windows)
+
+
+@study(
+    runs=1,
+    figures={
+        "20": Figure(
+            GUIDE,
+            "coin at 0.3, 20 windows, power the plan says",
+            "0.815",
+            near="for a coin when a store",
+            also=((LATER, FEW), (DIFFERENCES, "by simulated studies")),
+        ),
+        "80": Figure(LATER, "coin at 0.3, 80 windows, power the plan says", "0.824", near=FEW),
+    },
+)
+def coin_windows_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """What the formula promises; nothing is drawn."""
+    return {
+        "20": Measured(_coin_plan(20, 1.0)[1]),
+        "80": Measured(_coin_plan(80, 0.5)[1]),
+    }
+
+
+@study(
+    runs=2_000,
+    figures={
+        "20": Figure(
+            GUIDE,
+            "coin at 0.3, 20 windows, power of the planned size",
+            "0.754",
+            near="for a coin when a store",
+            also=((LATER, FEW), (DIFFERENCES, "by simulated studies")),
+        ),
+        "80": Figure(
+            LATER, "coin at 0.3, 80 windows, power of the planned size", "0.807", near=FEW
+        ),
+        # A reading of the words: the power found less the power the plan says.
+        "200": Figure(
+            LATER,
+            "coin at 0.3, 200 windows, power found less power said",
+            "right at 200",
+            value=0.0,
+            rounding=0.005,
+        ),
+    },
+)
+def coin_windows_found(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """Experiments of the planned size, each unit at a level of its own."""
+    law = _coin()
+    result = {}
+    for windows, effect in ((20, 1.0), (80, 0.5), (200, 0.32)):
+        units, _, alpha = _coin_plan(windows, effect)
+        level = 50 + 3 * np.sin(np.arange(units)).repeat(windows * law.periods)
+        names = [f"u{i:04}" for i in range(units)]
+        found = 0
+        for _ in range(runs):
+            schedule, table = _drawn(law, names, windows, int(rng.integers(2**60)))
+            treated = (table["arm"] != "control").to_numpy()
+            y = level + 2.0 * rng.normal(size=len(table)) + effect * treated
+            (row,) = incr.analyze(
+                table.with_columns(y=pl.Series(y)), design=schedule, metrics=[incr.mean("y")]
+            ).rows
+            found += row.p_value is not None and row.p_value < alpha
+        result[str(windows)] = share(found, runs)
+    hits = result["200"]
+    result["200"] = Measured(hits.value - _coin_plan(200, 0.32)[1], hits.error)
+    return result
+
+
+def _zeros(rng: np.random.Generator, shape: tuple[int, ...]) -> np.ndarray:
+    """9 values in 10 are zero, the rest lognormal times 3."""
+    return np.where(rng.random(shape) < 0.1, 3 * np.exp(rng.normal(size=shape)), 0.0)
+
+
+def _zeros_case(*, shared: bool):
+    """4 of 5 periods treated; the pilot's size, the planned size and the effect planned for."""
+    law = incr.switchback.FixedCount(
+        periods=5, treated={"t": 4}, shared=shared, washout=0, observe=1
+    )
+    pilot, (units, cycles) = ((3, 30), (3, 60)) if shared else ((12, 6), (25, 6))
+    variance = 9 * (0.1 * math.e**2 - 0.01 * math.e)  # of one value of `_zeros`
+    # 2.95 standard errors of the difference, for a power near 0.8.
+    effect = 2.95 * math.sqrt(variance * (1 / 4 + 1) / (units * cycles))
+    return law, pilot, (units, cycles), effect
+
+
+ZERO_CLAIM = Figure(
+    GUIDE,
+    "90% zeros, 4 of 5 treated, power the plan says, own schedules",
+    "0.86 to 0.89",
+    near="90% zeros and 4 of 5",
+    also=((LATER, ZEROS),),
+)
+
+
+@study(
+    runs=80,
+    figures={
+        "own": ZERO_CLAIM,
+        "shared": replace(
+            ZERO_CLAIM, claim="90% zeros, 4 of 5 treated, power the plan says, one schedule"
+        ),
+    },
+)
+def mostly_zero_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """One plan from each pilot, at the planned size; the figure is the pilots' mean."""
+    result = {}
+    for name, shared in (("own", False), ("shared", True)):
+        law, (units, cycles), (planned_units, planned_cycles), effect = _zeros_case(shared=shared)
+        names = [f"u{i:03}" for i in range(units)]
+        says = []
+        for _ in range(runs):
+            schedule, table = _drawn(law, names, cycles, int(rng.integers(2**32)))
+            y = _zeros(rng, (units, cycles, law.periods)).ravel().round(3)
+            pilot = incr.Baseline.from_data(
+                table.with_columns(y=pl.Series(y)), incr.mean("y"), design=schedule
+            )
+            plan = incr.power(pilot, diff=effect, units=planned_units, cycles=planned_cycles)
+            says.append(plan.power)
+        result[name] = average(says)
+    return result
+
+
+ZERO_POWER = Figure(
+    GUIDE,
+    "90% zeros, 4 of 5 treated, power of the planned size, own schedules",
+    "0.80",
+    near="90% zeros and 4 of 5",
+    also=((LATER, ZEROS),),
+)
+
+
+@study(
+    runs=20_000,
+    figures={
+        "own": ZERO_POWER,
+        "shared": replace(
+            ZERO_POWER, claim="90% zeros, 4 of 5 treated, power of the planned size, one schedule"
+        ),
+    },
+)
+def mostly_zero_power(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """Experiments of the planned size with the effect planned for."""
+    result = {}
+    for name, shared in (("own", False), ("shared", True)):
+        law, _, (units, cycles), effect = _zeros_case(shared=shared)
+        names = [f"u{i:03}" for i in range(units)]
+        found = 0
+        for _ in range(runs):
+            schedule, table = _drawn(law, names, cycles, int(rng.integers(2**32)))
+            treated = (table["arm"] != "control").to_numpy()
+            y = _zeros(rng, (len(table),)) + effect * treated
+            (row,) = incr.analyze(
+                table.with_columns(y=pl.Series(y)), design=schedule, metrics=[incr.mean("y")]
+            ).rows
+            found += row.p_value is not None and row.p_value < 0.05
+        result[name] = share(found, runs)
+    return result
