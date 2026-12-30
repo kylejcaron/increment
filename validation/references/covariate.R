@@ -3,7 +3,7 @@
 # slope times the covariate.
 # Run from the repository's folder: Rscript validation/references/covariate.R
 
-library(jsonlite)
+source("validation/references/_write.R")
 
 set.seed(21)
 
@@ -54,12 +54,4 @@ out_cases <- lapply(cases, function(one) {
   one
 })
 
-out <- list(
-  tool = paste0("R ", getRversion(), ", cov, var and t.test from stats"),
-  generator = "validation/references/covariate.R",
-  cases = out_cases
-)
-dir.create("tests/references", recursive = TRUE, showWarnings = FALSE)
-writeLines(
-  toJSON(out, digits = NA, auto_unbox = TRUE, pretty = TRUE), "tests/references/covariate.json"
-)
+write_cases("covariate", "cov, var and t.test from stats", out_cases)

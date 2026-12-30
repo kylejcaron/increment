@@ -1,12 +1,12 @@
 """The simulated figures of docs/guides/logged-policies.md and docs/limitations.md."""
 
-import math
+from collections.abc import Iterator
 
 import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, held, share, study
 
 PAGE = "docs/guides/logged-policies.md"
 LIMITS = "docs/limitations.md"
@@ -18,10 +18,10 @@ ALWAYS_A = incr.logged_policy.Table("always-A", "v1", default={"A": 1.0})
 ALWAYS_B = incr.logged_policy.Table("always-B", "v1", default={"B": 1.0})
 
 
-def _tally(
+def _compared(
     rng: np.random.Generator, runs: int, units: int, *, amounts: bool
-) -> tuple[int, int, int]:
-    """Answered runs, runs whose 95% interval holds zero, and misses whose interval lies below zero.
+) -> Iterator[incr.logged_policy.Comparison]:
+    """What `compare` says of each run's log.
 
     Both policies earn the same, so zero is the truth. The new policy always takes B, which the
     logger took for 5% of units, so about units * 0.05 * 0.10 buyers are under it.
@@ -29,7 +29,6 @@ def _tally(
     users = np.arange(units)
     step = np.ones(units, dtype=np.int64)
     offers = np.full(units, "A,B")
-    answered = covered = below = 0
     for _ in range(runs):
         rare = rng.random(units) < RARE
         buys = rng.random(units) < BUYING
@@ -54,20 +53,7 @@ def _tally(
             propensity="chance",
             reward="revenue",
         )
-        result = incr.logged_policy.compare(trace, target=ALWAYS_B, reference=ALWAYS_A)
-        if result.diff_lower is None or result.diff_upper is None:
-            continue  # withheld: no interval to hold zero
-        answered += 1
-        covered += result.diff_lower <= 0.0 <= result.diff_upper
-        below += result.diff_upper < 0.0  # the new policy looks worse than it is
-    return answered, covered, below
-
-
-def _rate(hits: int, runs: int) -> Measured:
-    """A share of runs. With none, no share exists: NaN reads `moved`, which is the honest answer."""
-    if runs == 0:
-        return Measured(math.nan, math.nan)
-    return share(hits, runs)
+        yield incr.logged_policy.compare(trace, target=ALWAYS_B, reference=ALWAYS_A)
 
 
 @study(
@@ -97,12 +83,13 @@ def _rate(hits: int, runs: int) -> Measured:
     },
 )
 def twenty_buyers(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    answered, covered, below = _tally(rng, runs, 4_000, amounts=True)
-    bought, bought_covered, _ = _tally(rng, runs, 4_000, amounts=False)
+    amounts = list(_compared(rng, runs, 4_000, amounts=True))
+    below = sum(one.diff_upper is not None and one.diff_upper < 0 for one in amounts)
+    above = sum(one.diff_lower is not None and one.diff_lower > 0 for one in amounts)
     return {
-        "amounts, 20 buyers": _rate(covered, answered),
-        "bought or not, 20 buyers": _rate(bought_covered, bought),
-        "misses below, 20 buyers": _rate(below, answered - covered),
+        "amounts, 20 buyers": held(amounts, "diff"),
+        "bought or not, 20 buyers": held(_compared(rng, runs, 4_000, amounts=False), "diff"),
+        "misses below, 20 buyers": share(below, below + above),
     }
 
 
@@ -117,5 +104,4 @@ def twenty_buyers(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     },
 )
 def hundred_buyers(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    answered, covered, _ = _tally(rng, runs, 20_000, amounts=True)
-    return {"amounts, 100 buyers": _rate(covered, answered)}
+    return {"amounts, 100 buyers": held(_compared(rng, runs, 20_000, amounts=True), "diff")}

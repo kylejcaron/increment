@@ -111,9 +111,7 @@ def main(
     if studies is None:
         studies = _found()
     if unknown := [name for name in args.names if name not in studies]:
-        known = ", ".join(sorted(studies)) or "none"
-        print(f"no study named {', '.join(unknown)}; known: {known}", file=sys.stderr)
-        return 2
+        parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(studies))}")
     ok = True
     for name in args.names or studies:
         found = studies[name]

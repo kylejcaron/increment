@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, held, study
 
 PAGE = "docs/guides/not-randomized.md"
 LIMITS = "docs/limitations.md"
@@ -15,7 +15,7 @@ def _coverage(method: str, tables: list[pl.DataFrame]) -> Measured:
     """How often the interval holds the average effect, among the tables that get one."""
     design = incr.Observational(adjust=["x"], method=method)
     metrics = [incr.mean("y")]
-    held = answered = 0
+    rows = []
     for data in tables:
         try:
             result = incr.analyze(
@@ -24,12 +24,9 @@ def _coverage(method: str, tables: list[pl.DataFrame]) -> Measured:
         except incr.IncrementError as error:
             if error.code != "no_overlap":  # a user with these people gets no interval
                 raise
-            continue
-        row = result.row()
-        assert row.diff_lower is not None and row.diff_upper is not None  # both arms hold people
-        held += row.diff_lower <= EFFECT <= row.diff_upper
-        answered += 1
-    return share(held, answered)
+        else:
+            rows.append(result.row())
+    return held(rows, "diff", EFFECT)
 
 
 def _tables(people: int, runs: int, rng: np.random.Generator) -> list[pl.DataFrame]:

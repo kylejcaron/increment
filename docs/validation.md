@@ -82,7 +82,7 @@ Six methods are also held to numbers that another tool computed, saved in `tests
 |---|---|---|
 | two arms compared: difference and lift | R's `t.test`, and the lift's formulas in R | `plain.json` |
 | the difference, adjusted by one number from before | R's `cov`, `var` and `t.test` | `covariate.json` |
-| percentiles and their lift | R's `qbinom`, `pbinom` and `quantile`, and the formulas in R | `percentiles.json` |
+| percentiles and their lift | R's `pbinom` and `quantile`, and the formulas in R | `percentiles.json` |
 | how much effects differ between segments | metafor | `segments.json` |
 | which secondary metrics are picked | R's `p.adjust` | `selection.json` |
 | the difference where nobody was randomized, and its error for two of three methods | DoubleML and statsmodels | `adjustment.json` |

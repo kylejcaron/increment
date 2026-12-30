@@ -24,20 +24,8 @@ a name that is no study. `--runs` gives a quick look at a long study; its `same`
 ## Add a study
 
 A file in `studies/` draws experiments from a known truth, analyzes each with public calls of
-`increment`, and returns what it measured. It declares each figure as the page prints it:
-
-```python
-@study(
-    runs=3_000,
-    figures={
-        "each arm": Figure("docs/guides/caps.md", "false alarms, cap taken in each arm", "9.8%"),
-        "fixed": Figure("docs/guides/caps.md", "false alarms, cap fixed beforehand", "5%"),
-    },
-)
-def false_alarms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    ...
-    return {"each arm": share(alarms_each, runs), "fixed": share(alarms_fixed, runs)}
-```
+`increment`, and returns what it measured. It declares each figure as the page prints it.
+`studies/percentiles.py` is a short one to start from.
 
 ## A figure that moved
 
@@ -47,14 +35,7 @@ the pull request.
 ## Reference cases
 
 A generator never imports `increment`. Regenerating needs R with `jsonlite` and `metafor`, or
-`uv run` for the Python one; the tests need neither. A file looks like this:
-
-```json
-{
-  "tool": "R 4.4.2, metafor 4.8.0",
-  "generator": "validation/references/segments.R",
-  "cases": [{"name": "three segments", "inputs": {}, "expected": {}}]
-}
-```
+`uv run` for the Python one; the tests need neither. A file in `tests/references/` names the tool,
+its version and the generator, and holds a name, inputs and expected numbers for each case.
 
 Nothing runs these files, so run the studies of what you changed, and all of them before a release.
