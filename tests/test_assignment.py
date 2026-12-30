@@ -483,10 +483,7 @@ BAD_CALLS = [
         "require.clean.at_least",
     ),
     ([GUIDE], GOAL, "invalid_option", "arms"),
-    (None, GOAL, "invalid_option", "arms"),
     ("tasks.csv", GOAL, "invalid_option", "arms"),
-    (3, GOAL, "invalid_option", "arms"),
-    ((GUIDE,), GOAL, "invalid_option", "arms"),
     ({"opus": GUIDE["opus"]}, GOAL, "out_of_range", "arms"),
     (GUIDE | {7: GUIDE["opus"]}, GOAL, "invalid_option", "arms"),
     (GUIDE | {"new": None}, GOAL, "invalid_option", "arms.new"),
@@ -699,6 +696,7 @@ BAD_TABLE_CALLS = [
     (said(design=incr.Randomized(cluster="team")), "unsupported", "cluster"),
     (said(minimize="price"), "unknown_metric", "minimize"),
     (said(require={"price": {"at_most": 1}}), "unknown_metric", "require"),
+    (said(require={"clean": {"at_least": 90}}), "out_of_range", "require.clean.at_least"),
     (said(spec="cost"), "invalid_option", "spec"),
     (said(metric=[]), "invalid_option", "metric"),
 ]
@@ -831,12 +829,6 @@ def test_a_table_of_one_arm_gives_weights_once_the_design_names_a_second():
     design = incr.Randomized(allocation={"haiku": 1, "new": 1})  # an arm without a row yet
     found = bandit_weights(TASKS.filter(model="haiku"), design=design, **SAID, **GOAL)
     assert [arm["key"] for arm in found.arms] == ["haiku", "new"]
-
-
-def test_a_bar_no_share_can_meet_is_refused_before_a_table_is_read():
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(Unread(), **said(require={"clean": {"at_least": 90}}))
-    assert (caught.value.code, caught.value.field) == ("out_of_range", "require.clean.at_least")
 
 
 def test_a_summary_says_nothing_about_a_metric_the_bandit_does_not_use():

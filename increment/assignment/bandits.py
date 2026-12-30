@@ -370,10 +370,11 @@ def _check_options(spec: Spec, data: object) -> None:
 
 def _without_days(data: object) -> str:
     """The way on from rows per unit and day, which `date=` alone would only be refused without."""
-    if isinstance(data, Summary):
-        return "without date="
-    if source_of(data):  # no summary of days is made in a warehouse
+    source = source_of(data)
+    if source == "ibis":  # no summary of days is made in a warehouse
         return "arms=<a table with one row for each unit>"
+    if source or isinstance(data, Summary):  # it is read by unit without being told of days
+        return "without date="
     return "arms=incr.summarize(<the table>, ..., date=..., control=<any arm>)"
 
 
