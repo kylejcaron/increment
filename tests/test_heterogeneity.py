@@ -657,21 +657,23 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
     assert "weights_error_left_out" not in [note.code for note in rolled.notes]
     known = incr.long_term(incr.surrogate.scored("spend", outcome="later"))
     for answer in (expected, HET.test(analyzed(users, metrics=[known]))):
-        assert "weights_error_left_out" not in [note.code for note in answer.notes]
+        codes = [note.code for note in answer.notes]
+        assert "weights_error_left_out" not in codes
+        assert "shared_error_unknown" not in codes
 
 
 def index_table(users):
     """Three index rows of one metric, with the users' errors when `users` is set."""
-    row = {"_users_diff_se": [0.3] * 3} if users else None
+    row = {"_shared_df": [2.0] * 3, **({"_users_diff_se": [0.3] * 3} if users else {})}
     result = by_segment([0.0, 1.0, 2.0], [0.5] * 3, row=row)
     return replace(result, rows=tuple(replace(one, method="index") for one in result.rows))
 
 
 def test_a_table_without_the_users_errors_says_the_shared_error_is_unknown():
     kept, bare = index_table(True), index_table(False)
-    for answer in (HET.test(bare), HET.rollout(bare), HET.contrast(bare, "a", "b", scale="diff")):
+    for answer in (HET.test(bare), HET.rollout(bare)):
         assert "shared_error_unknown" in [note.code for note in answer.notes]
-    for answer in (HET.test(kept), HET.rollout(kept), HET.contrast(kept, "a", "b", scale="diff")):
+    for answer in (HET.test(kept), HET.rollout(kept), HET.contrast(bare, "a", "b", scale="diff")):
         assert "shared_error_unknown" not in [note.code for note in answer.notes]
 
 

@@ -449,19 +449,25 @@ def _why_lost(row: ResultRow, scale: str) -> str:
 
 
 def _shared_unknown(row: ResultRow) -> bool:
-    """Whether a long-term row's table lacks its users' error, so its shared error is unknown."""
-    return row.method == "index" and any(
+    """Whether a row's index has a shared error, and its table lacks the users' errors of it."""
+    return "_shared_df" in row.extra and any(
         ALONE[scale] not in row.extra and getattr(row, ERRORS[scale]) is not None for scale in ALONE
     )
 
 
 def _small(
-    key: tuple, members: Collection[ResultRow], word: str = "segments", *, compares: bool
+    key: tuple,
+    members: Collection[ResultRow],
+    word: str = "segments",
+    *,
+    compares: bool,
+    pools: bool,
 ) -> list[Note]:
     """The cautions about a group: small segments, and the errors that its rows share.
 
     `compares` is whether the answer contrasts segments by their differences, as `test` and
-    `contrast` do; a rollout takes the segments as they are.
+    `contrast` do; a rollout takes the segments as they are. `pools` is whether it reports a
+    pooled effect or a rollout's chances, which a shared error that is unknown can narrow.
     """
     units, clusters = {}, {}
     for row in members:
@@ -496,7 +502,7 @@ def _small(
             "they find differences too often"
         )
         notes.append(Note("weights_error_left_out", message, key[0]))
-    if any(_shared_unknown(row) for row in members):
+    if pools and any(_shared_unknown(row) for row in members):
         message = (
             "the table does not show how much of a long-term row's error its segments share, so a "
             "pooled effect or a rollout's chances can be too narrow: give the result itself"
@@ -538,7 +544,9 @@ def test(
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
         notes += [
-            note for note in _small(key, members, source.word, compares=True) if note not in notes
+            note
+            for note in _small(key, members, source.word, compares=True, pools=True)
+            if note not in notes
         ]
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
@@ -815,7 +823,9 @@ def contrast(
         effect_lower=lower,
         effect_upper=upper,
         confidence=1.0 - alpha,
-        notes=tuple(_small(key, (rows[label(segment)], rows[label(against)]), compares=True)),
+        notes=tuple(
+            _small(key, (rows[label(segment)], rows[label(against)]), compares=True, pools=False)
+        ),
     )
 
 
@@ -869,7 +879,9 @@ def rollout(
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
         notes += [
-            note for note in _small(key, members, source.word, compares=False) if note not in notes
+            note
+            for note in _small(key, members, source.word, compares=False, pools=True)
+            if note not in notes
         ]
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Siblings.of(key, members, scale)
