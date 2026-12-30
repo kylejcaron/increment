@@ -2,8 +2,10 @@
 compared, what is said, and what is refused.
 """
 
+import json
 import math
 from itertools import permutations
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -143,6 +145,49 @@ def test_the_estimate_is_the_formula_when_the_models_are_known(method, cluster, 
         w = d / e if labels is None else np.bincount(labels, d / e)
         assert row.effective_n_treatment == pytest.approx(w.sum() ** 2 / (w @ w), rel=1e-10)
         assert row.largest_weight_treatment == pytest.approx(w.max() / w.sum(), rel=1e-10)
+
+
+class Linear:
+    """Least squares with an intercept, the solution the reference generator also takes."""
+
+    def fit(self, x, y):
+        self.b = np.linalg.lstsq(np.column_stack([np.ones(len(x)), x]), y, rcond=None)[0]
+
+    def predict(self, x):
+        return np.column_stack([np.ones(len(x)), x]) @ self.b
+
+
+CASES = json.loads((Path(__file__).parent / "references" / "adjustment.json").read_text())["cases"]
+FIELD = {"diff": "diff", "diff_se": "diff_se", "lower": "diff_lower", "upper": "diff_upper"}
+ADJUSTED = [
+    pytest.param(case, method, id=f"{case['name']} / {method}")
+    for case in CASES
+    for method in case["expected"]
+]
+
+
+@pytest.mark.parametrize(("case", "method"), ADJUSTED)
+def test_the_adjusted_results_are_doubleml_and_statsmodels_on_the_same_folds(case, method):
+    """Frozen by validation/references/adjustment.py: DoubleML's partially linear model (dml) and
+    its interactive model with the ATE score (aipw), and statsmodels' weighted least squares with
+    HC0 errors (iptw), all on the same folds. The aipw error is not compared: both sides normalise
+    the weights, but the package also centres the residual in the influence (section 2.2 of the
+    method note), which DoubleML does not.
+    """
+    inputs = case["inputs"]
+    table = pl.DataFrame({name: values for name, values in inputs.items() if name != "alpha"})
+    crossfit = {} if method == "iptw" else {"outcome": Linear, "folds": case["folds"]}
+    row = analyze(
+        table,
+        metrics=[incr.mean("y")],
+        given={"alpha": inputs["alpha"]},
+        method=method,
+        adjust=case["adjust"],
+        propensity=First,
+        **crossfit,
+    ).row()
+    for name, value in case["expected"][method].items():
+        assert getattr(row, FIELD[name]) == pytest.approx(value, rel=1e-9, abs=0.0)
 
 
 def test_what_happens_in_one_shared_cluster_moves_the_difference_by_its_shares():
