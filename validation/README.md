@@ -22,7 +22,8 @@ runs, and the verdict. A percentage is compared with a share: `88%` against `0.8
 - `not on page`: the page no longer shows that text.
 
 The command exits 0 when every figure is `same`, 1 otherwise, and 2 for an unknown name or a
-`--runs` below 2. `--runs` is a quick look: its `same` can miss a real change.
+`--runs` below 2. `--runs` is a quick look: its `same` can miss a real change. No test runs the studies: run the
+ones your change touches before you commit.
 
 ## Add a study
 
@@ -58,4 +59,4 @@ generator, and each case's inputs (such as each unit's `arm`) and settings (such
 `git diff` should then be
 empty; if only the tool's version line differs, restore the file; if numbers differ, find out
 why before you commit them. A generator never imports `increment`, and the tests need neither
-R nor the generators. Before a release, run every study.
+R nor the generators.

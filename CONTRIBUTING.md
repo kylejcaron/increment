@@ -198,20 +198,22 @@ The tag is the version. `bump` works it out, checks the commit and makes the tag
    An outage of Snowflake or BigQuery makes that run red too, and `bump` names the job.
    Once it is over, `gh run rerun <run id> --failed` runs that job alone.
 
-2. Preview, and read the version in the summary of the run. The first release of 0.2
+2. The validation studies: run `uv run python -m validation` (it takes hours) and read every
+   `moved` and `not on page` line. Each is fixed or explained before the tag.
+3. Preview, and read the version in the summary of the run. The first release of 0.2
    needs `bump=minor`; for the ones after it, leave that out or see the table:
 
    ```bash
    gh workflow run bump.yml --ref main -f bump=minor -f dry_run=true
    ```
 
-3. Run it again without `dry_run`, with the same `bump`. This tags the commit and starts `release.yml`.
-4. `release.yml` builds the wheel and the source file, checks that both hold the
+4. Run it again without `dry_run`, with the same `bump`. This tags the commit and starts `release.yml`.
+5. `release.yml` builds the wheel and the source file, checks that both hold the
    package, uses the installed wheel without and with extras, and builds the pages.
    Then it waits for approval of the `pypi` environment. Read the summary of the run,
    which has the SHA-256 of both files, before you approve: this publishes to PyPI,
    and it cannot be undone.
-5. It installs the version from PyPI and tries it. A failure here comes after
+6. It installs the version from PyPI and tries it. A failure here comes after
    publication and takes nothing back.
 
 | From | `bump` | `stage` | To |
