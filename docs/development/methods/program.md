@@ -49,7 +49,7 @@ The code applies the rules in this order.
    is read plain. Otherwise the row is read as estimated.
 
 On the uneven-covariate path, a plain read that cannot be made gives its own reason: `no_plain_estimate`
-(an arm's average, error or count is missing), `nonpositive_mean` (a lift's arm average is at or below
+(an arm's average, error or count is missing, or an arm has under two units), `nonpositive_mean` (a lift's arm average is at or below
 zero), or `no_error_on_scale` (the arms' errors give no usable variance). On a row with looks, the row's
 own reason is kept only where it has no point on either scale; otherwise the plain read's reason is given.
 
@@ -205,7 +205,8 @@ Three reasons can stand in for the total: `no_launches` (no launched experiment 
 `too_few_experiments` (fewer than two experiments on the scale), and `model_not_integrated`. On the
 total, the last withholds `total`, `lower` and `upper` and still gives `measured`. On a scale's line
 the average is the plain mean and `measured` is not given, unless the look-corrected average was
-made. A failed forecast also leaves the next-experiment fields out.
+made. A failed forecast also leaves the next-experiment fields out. The line's reason does not withhold
+the total: a fit that integrates still gives one, even when its forecast or the look correction fails.
 Two notes name experiments that launched
 but do not count: `launched_without_units` (no units, or none above zero) and `launched_left_out`
 (units, but no difference).
