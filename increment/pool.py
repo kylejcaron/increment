@@ -62,15 +62,20 @@ def _i2_ends(q: float, k: int, z: float) -> tuple[float | None, float | None]:
 
 
 def pooled_mean(
-    y: np.ndarray, v: np.ndarray, tau2: float, alpha: float
+    y: np.ndarray, v: np.ndarray, tau2: float, alpha: float, shared: np.ndarray | None = None
 ) -> tuple[float, float, float, bool]:
-    """The mean effect with its interval by Hartung and Knapp, and whether that had an error (§3)."""
+    """The mean effect with its interval by Hartung and Knapp, and whether that had an error (§3).
+
+    `shared` is each segment's error that its rows share with the others; the mean holds its
+    weighted sum, which the segments' own errors leave out.
+    """
     w, df = 1.0 / (v + tau2), len(y) - 1
     total = w.sum()
     mean = float((w * y).sum() / total)
     variance = float((w * (y - mean) ** 2).sum() / (df * total))
     varies = variance >= ALIKE / total
-    se = math.sqrt(variance if varies else 1.0 / total)
+    share = 0.0 if shared is None else float((w / total) @ shared)
+    se = math.hypot(math.sqrt(variance if varies else 1.0 / total), share)
     half = critical(alpha / 2.0, df if varies else None) * se
     return mean, mean - half, mean + half, varies
 
@@ -86,12 +91,19 @@ class Shrunk(NamedTuple):
     chance: np.ndarray  # that the segment's effect lies above `at`
 
 
-def shrink(y: np.ndarray, v: np.ndarray, prior: float, at: float = 0.0) -> Shrunk | None:
+def shrink(
+    y: np.ndarray,
+    v: np.ndarray,
+    prior: float,
+    at: float = 0.0,
+    shared: np.ndarray | None = None,
+) -> Shrunk | None:
     """Morris's posterior averaged over the spread, or None where rounding spoils it (§4).
 
     The spread's prior is a half-Normal of scale `prior`. Its posterior is summed by the trapezoid
     rule over t, spread = c sinh(t): the density is even in t and dies at both ends, for which
-    that rule is exact to rounding after few steps.
+    that rule is exact to rounding after few steps. `shared` widens only the chance, by each
+    segment's shared error.
     """
     unit = math.sqrt(v.min())
     precision = v.min() / v
@@ -104,6 +116,8 @@ def shrink(y: np.ndarray, v: np.ndarray, prior: float, at: float = 0.0) -> Shrun
     log_prior = math.log(prior) - math.log(unit)
     log_scale = min(log_prior, 0.0)
     at = min(max((at - origin) / unit, -1e152), 1e152)
+    with np.errstate(over="ignore"):
+        shared_s = 0.0 if shared is None else shared / unit
 
     def given(t: np.ndarray) -> tuple[np.ndarray, list[np.ndarray]]:
         """The log density at each t, and the posterior's pieces for that spread."""
@@ -127,7 +141,7 @@ def shrink(y: np.ndarray, v: np.ndarray, prior: float, at: float = 0.0) -> Shrun
         variances += np.exp(2.0 * (log_v - log_total) + least) / sums
         apart = np.exp(log_v) + variances
         density = np.exp(-0.5 * (at - means) ** 2 / apart) / np.sqrt(2.0 * math.pi * apart)
-        chance = special.ndtr((means - at) / np.sqrt(variances))
+        chance = special.ndtr((means - at) / np.hypot(np.sqrt(variances), shared_s))
         return log_density, [means, variances, weights, centre, density, chance]
 
     top = np.logaddexp(log_prior, math.log(span)) if span else log_prior

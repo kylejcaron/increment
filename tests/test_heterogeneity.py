@@ -14,6 +14,7 @@ import pytest
 from scipy import integrate, stats
 
 import increment as incr
+from increment import pool
 from increment.plan import Decision
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
@@ -25,17 +26,19 @@ SAME = pytest.approx
 def by_segment(diffs=None, errors=None, *, lifts=None, better="higher", row=None, **spec):
     """A result with one row for each segment "a", "b", ...: lifts or diffs, and their errors.
 
-    `row` holds further columns by name, a value for each segment.
+    `row` holds further columns by name, a value for each segment; names with a `_` go to `extra`.
     """
     scale, points = ("diff", diffs) if lifts is None else ("lift", lifts)
     error_of = "diff_se" if lifts is None else "log_lift_se"
+    columns = row or {}
     rows = [
         ResultRow(
             metric="y",
             segment=chr(97 + i),
             arm="t",
             **{scale: point, error_of: error},
-            **{name: held[i] for name, held in (row or {}).items()},
+            **{name: held[i] for name, held in columns.items() if not name.startswith("_")},
+            extra={name: held[i] for name, held in columns.items() if name.startswith("_")},
         )
         for i, (point, error) in enumerate(zip(points, errors, strict=True))
     ]
@@ -200,6 +203,46 @@ def test_neither_order_nor_unit_nor_offset_matters(y, errors, prior):
     assert [one.shrunk / unit - 1e3 for one in scaled] == SAME(
         [one.shrunk for one in segments], abs=1e-7
     )
+
+
+def test_a_pooled_effect_holds_the_error_its_segments_share():
+    diffs, errors, users = [1.0, 2.0, 4.0], [0.5, 0.5, 0.5], [0.3, 0.3, 0.3]
+    shared = math.sqrt(0.5**2 - 0.3**2)  # 0.4 for every segment
+    row, _ = asked(by_segment(diffs, errors, row={"_users_diff_se": users}))
+    plain, _ = asked(by_segment(diffs, users))  # compared by the users' errors, as today
+    assert (row.q, row.p_value) == SAME((plain.q, plain.p_value))
+    half = (plain.pooled_upper - plain.pooled_lower) / 2
+    t = stats.t.isf(0.025, 2)
+    assert (row.pooled_upper - row.pooled_lower) / 2 == SAME(math.hypot(half, t * shared), rel=1e-9)
+
+
+@pytest.mark.parametrize(("y", "errors", "prior"), SETS)
+def test_shrunk_effects_hold_the_shared_error(y, errors, prior):
+    users = [0.6 * one for one in errors]
+    shared = np.sqrt(np.square(errors) - np.square(users))
+    _, segments = asked(
+        by_segment(y, errors, row={"_users_diff_se": users}), prior_spread={"diff": prior}
+    )
+    found = pool.shrink(np.array(y), np.square(users), prior)
+    z = stats.norm.isf(0.025)
+    for k, one in enumerate(segments):
+        width = 2 * z * math.hypot(math.sqrt(found.variances[k]), shared[k])
+        assert one.shrunk_upper - one.shrunk_lower == SAME(width, rel=1e-6, abs=1e-9)
+
+
+def test_a_chance_holds_the_shared_error_and_no_unit_matters():
+    y, v, shared = (
+        np.array([0.1, 0.3, 0.6]),
+        np.array([0.04, 0.05, 0.03]),
+        np.array([0.2, 0.2, 0.2]),
+    )
+    plain = pool.shrink(y, v, 0.3, at=0.2)
+    assert pool.shrink(y, v, 0.3, at=0.2, shared=np.zeros(3)).chance == SAME(plain.chance)
+    held = pool.shrink(y, v, 0.3, at=0.2, shared=shared)
+    assert np.all(np.abs(held.chance - 0.5) < np.abs(plain.chance - 0.5))  # nearer to a coin
+    scaled = pool.shrink(1e3 * y, 1e6 * v, 300.0, at=200.0, shared=1e3 * shared)
+    assert scaled.chance == SAME(held.chance, rel=1e-9)
+    assert pool.shrink(y, v, 0.3, at=0.2, shared=np.full(3, 1e6)).chance == SAME(0.5, abs=1e-5)
 
 
 def test_effects_are_taken_to_vary_by_0_3_unless_told():

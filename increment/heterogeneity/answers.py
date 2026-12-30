@@ -362,6 +362,14 @@ def _error(row: ResultRow, scale: str) -> float | None:
     return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
 
 
+def _shared(row: ResultRow, scale: str) -> float:
+    """The error a long-term row shares with its segments: its own, beyond its users' part."""
+    own, alone = getattr(row, ERRORS[scale]), row.extra.get(ALONE[scale])
+    if own is None or alone is None:
+        return 0.0
+    return math.sqrt(max(own - alone, 0.0)) * math.sqrt(own + alone)
+
+
 def _by_counts(row: ResultRow) -> bool:
     """Whether the exact test gave the row, so that its lift has no error."""
     return row.log_lift_se is None and row.method == "exact"
@@ -389,6 +397,7 @@ class _Siblings:
     used: list[ResultRow]
     y: np.ndarray
     v: np.ndarray
+    shared: np.ndarray
     lost: dict[str, int]
 
     @classmethod
@@ -396,9 +405,11 @@ class _Siblings:
         found = [(row, _estimate(row, scale)) for row in rows]
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
+        shared = np.array([_shared(row, scale) for row, _ in used], dtype=float)
         few = sum(one is None and row.reason in NEVER_MEMBER for row, one in found)
         lost = {"lost_to_counts": few, "lost_to_outcomes": len(rows) - len(used) - few}
-        return cls(dict(zip(KEYS, key, strict=True)), rows, [r for r, _ in used], y, v, lost)
+        used_rows = [row for row, _ in used]
+        return cls(dict(zip(KEYS, key, strict=True)), rows, used_rows, y, v, shared, lost)
 
     @property
     def name(self) -> str:
@@ -451,8 +462,8 @@ def _small(key: tuple, members: Collection[ResultRow], word: str = "segments") -
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     if any(ALONE["diff"] in row.extra for row in members):
         message = (
-            "the intervals that compare or pool segments leave out the error of the index's "
-            "weights, which each row's own interval holds; with few past users they are too narrow"
+            "the intervals that compare segments leave out the error that a long-term metric's "
+            "rows share, which each row's own interval holds; with few past users they are too narrow"
         )
         notes.append(Note("weights_error_left_out", message, key[0]))
     return notes
@@ -567,7 +578,7 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     if len(group.y) < 2:
         return Difference(**known, reason="too_few_segments"), False
     found = spread_of(group.y, group.v, alpha)
-    *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha)
+    *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared)
     if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
         return Difference(**known, reason="not_representable"), False
     (pooled, *ends), reason = _shown(pooled, scale)
@@ -609,8 +620,10 @@ def _effects(
     if len(group.y) > 1:
         reason = "no_scale" if prior is None else "not_integrated"
         if prior is not None and (found := shrink(group.y, group.v, prior)):
-            for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
-                half = z * math.sqrt(variance)
+            for row, mean, variance, weight, shared in zip(
+                group.used, *found[:3], group.shared, strict=True
+            ):
+                half = z * math.hypot(math.sqrt(variance), shared)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
                 drawn[row.segment] = [*ends, float(weight), lost]
     used = {row.segment for row in group.used}
@@ -906,7 +919,7 @@ def _rollout(
         row = replace(row, reason="too_few_segments")
     elif prior is None:
         row = replace(row, reason="no_scale")
-    elif not (found := shrink(group.y, group.v, prior, at=least)):
+    elif not (found := shrink(group.y, group.v, prior, at=least, shared=group.shared)):
         row = replace(row, reason="not_integrated")
     if found:
         names = [one.segment for one in group.used]
