@@ -214,7 +214,7 @@ A few notes do not remove an experiment. `small_arms` says one arm has fewer tha
 
 ## Experiments with looks
 
-A look is a check of a result before its planned end. An experiment stopped at a look that happened to show a good result measures high, so the plain average of such experiments runs high too. An experiment with looks is read by its arms' plain averages and errors, which do not allow for stopping at a look. Its `monitored` column is true. Under ten included experiments on a scale, nothing corrects that: the experiment enters as measured, the note `monitored` says which, and `few_experiments` says the average is noisy. From ten on, it enters by the model's estimate, with the note `monitored_corrected`, and `measured` holds the plain mean beside it. In the simulation, five experiments with looks, with alike effects and even arms, had an average difference whose range held 93.5% of the time, against 95% stated.
+A look is a check of a result before its planned end. An experiment stopped at a look that happened to show a good result measures high, so the plain average of such experiments runs high too. An experiment with looks is read by its arms' plain averages and errors, which do not allow for stopping at a look. Its `monitored` column is true. Under ten included experiments on a scale, nothing corrects that: the experiment enters as measured, the note `monitored` says which, and `few_experiments` says the average is noisy. From ten on, it enters by the model's estimate, with the note `monitored_corrected`, and `measured` holds the plain mean beside it. In the simulation, programmes of five experiments, about 30% of them with looks, alike effects and even arms, had an average difference whose range held 93.5% of the time, against 95% stated.
 
 ### A result saved by an earlier release
 
@@ -235,18 +235,18 @@ Two notes concern lifts. `skewed_lifts` says the lean may make a range of the av
 
 `launched` says whether the change shipped, and `units` is how many units it reached in the period you report. A launched experiment with no units adds nothing to the total, and the note `launched_without_units` says so. One with units but no difference adds nothing either, and the note `launched_left_out` says so.
 
-`record.shipped` gives the total and its fields. They are shown one by one here, because the whole object prints long floats:
+`record.shipped` gives the total and its fields. They are shown one by one here, in whole units, because the whole object prints long floats:
 
 ```python
-record.shipped.total, record.shipped.lower, record.shipped.upper
-record.shipped.measured
+f"{record.shipped.total:,.0f}", f"{record.shipped.lower:,.0f}", f"{record.shipped.upper:,.0f}"
+f"{record.shipped.measured:,.0f}"
 record.shipped.launched, record.shipped.counted
 record.shipped.days, record.shipped.reason
 ```
 
 ```text
-(203555.48792559953, 173101.56768094483, 234160.81480103484)
-206303.80870395864
+('203,555', '173,102', '234,161')
+'206,304'
 (5, 5)
 (None, None)
 ```
@@ -357,4 +357,4 @@ The forecast and the total come from a model fitted to the experiments, so read 
 - a lift that is too noisy to report is dropped, as [Lifts](#lifts) says;
 - long-term metrics, and results that are not of a randomized experiment, are not read.
 
-When the experiments' errors differ too much for the model to be fitted to the precision it needs, the forecast and the total are missing, with the reason `model_not_integrated`, and the averages and the plain sum stay. The limits of the record are in [the limitations](../limitations.md#track-record).
+When the experiments' errors differ too much for the model to be fitted to the precision it needs, the forecast and the total are missing, with the reason `model_not_integrated`, and the averages and the plain sum stay. A forecast that cannot be integrated on its own is missing alone, and the total stays. The limits of the record are in [the limitations](../limitations.md#track-record).
