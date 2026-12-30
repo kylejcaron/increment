@@ -350,7 +350,8 @@ result.save("checkout.result")  # incr.load("checkout.result") gives it back, wi
 incr.dashboard.html(
     df, spec, path="checkout.html", parts=["readout", "report"]
 )  # the readout and the report; .show(df, spec) in a notebook
-_ = incr.dashboard.table(result, symbols={"revenue": "$"})  # a notebook's last line shows it
+# in a notebook: the effects with their intervals drawn
+table = incr.dashboard.table(result, symbols={"revenue": "$"})
 ```
 
 For a slide, copy the Readout's table, which says `+5.6%` and not `0.0561`; the Report has every number as CSV. `incr.dashboard.table` is that table, with interval bars, for a notebook. The dashboard needs `pip install "increment[dashboard]"`.

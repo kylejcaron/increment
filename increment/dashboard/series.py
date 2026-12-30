@@ -51,16 +51,16 @@ def table(words: Words, rows: Sequence["ResultRow"]) -> _KeyedTable | None:
 
 
 def _effects(words: Words, rows: Sequence["ResultRow"]) -> tuple[_KeyedTable, list, int] | None:
-    # A day with another scale may still have an effect; the drawing keeps to its metric's usual one.
-    scales: dict[str | None, Counter] = {}
+    # A day may have its effect on another scale than the others; a line keeps to the usual one.
+    scales: dict[tuple, Counter] = {}
     for row in rows:
         if row.effect is not None:
-            scales.setdefault(row.metric, Counter())[row.scale] += 1
-    usual = {name: found.most_common(1)[0][0] for name, found in scales.items()}
-    drawn = [row for row in rows if row.metric in usual and row.scale == usual[row.metric]]
+            scales.setdefault((row.metric, row.estimand), Counter())[row.scale] += 1
+    usual = {key: found.most_common(1)[0][0] for key, found in scales.items()}
+    drawn = [row for row in rows if row.scale == usual.get((row.metric, row.estimand), "")]
     if not drawn:
         return None
-    several = len(usual) > 1
+    several = len({metric for metric, _ in usual}) > 1
     dates = list(dict.fromkeys(row.date for row in drawn))
     main: list[dict[str, object]] = []
     tones: list[str] = []
@@ -71,7 +71,7 @@ def _effects(words: Words, rows: Sequence["ResultRow"]) -> tuple[_KeyedTable, li
         key = str(n)
         last = next((row for row in reversed(group) if row.effect is not None), None)
         tones.append(ROLE.get(_tone(words, last), "neutral") if last is not None else "neutral")
-        forms.append(words.effect_format(metric, usual[metric]))
+        forms.append(words.effect_format(metric, usual[metric, estimand]))
         guard = last is not None and last.role == "guardrail"
         cells = _cells(key, _label(segment, estimand), arm, words.null(last) if guard else None)
         main.append(cells | ({"metric": joined([title(metric or "uptake")])} if several else {}))
@@ -80,9 +80,10 @@ def _effects(words: Words, rows: Sequence["ResultRow"]) -> tuple[_KeyedTable, li
     column = _Trend(
         label="Trajectory", value="y", ci=("lo", "hi"), x="date", data=pd.DataFrame(trend),
         tones=tuple(tones), forms=tuple(forms), annotations=(guardrail,), width=560, height=156,
-        show_y_axis=True, autoscale="robust", scale="row" if several else "table",
-        axis_fmt=DateAxis(),  # and room for the longest label of any row:
-        y_axis_fmt=lambda v: max((form.text(v, signed=True) for form in forms), key=len),
+        show_y_axis=True, autoscale="robust", scale="row" if len(usual) > 1 else "table",
+        axis_fmt=DateAxis(),
+        # Room for the longest label of any row, and a letter to spare: some are wider than others.
+        y_axis_fmt=lambda v: max((form.text(v, signed=True) for form in forms), key=len) + "0",
     )  # fmt: skip
     return _table(main, column), trend, len(dates)
 
@@ -116,7 +117,7 @@ def _values(words: Words, rows: Sequence["ResultRow"], colours: Mapping[str, str
 def _label(segment: str | None, estimand: str | None) -> str:
     """A series' name: its segment, and its estimand, which keeps each series to one."""
     name = segment_name(segment)
-    return name if estimand is None else f"{name}, {ESTIMANDS[estimand]}"
+    return name if estimand in (None, "uptake") else f"{name}, {ESTIMANDS[estimand]}"
 
 
 def _cells(key: str, label: str, arm: str | None, null: object) -> dict[str, object]:

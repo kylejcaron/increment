@@ -9,11 +9,11 @@ def _():
     import marimo as mo
     import numpy as np
     import polars as pl
-    from coeftable import CoefTable, Estimate, Forest, Passthrough
+    from coeftable import CoefTable, Estimate, Forest
 
     import increment as incr
 
-    return CoefTable, Estimate, Forest, Passthrough, incr, mo, np, pl
+    return CoefTable, Estimate, Forest, incr, mo, np, pl
 
 
 @app.cell(hide_code=True)
@@ -155,16 +155,16 @@ def _(customers, incr, known, pl, plain, question, weighted):
 
 
 @app.cell(hide_code=True)
-def _(CoefTable, Estimate, Forest, Passthrough, WORTH, compared, mo):
+def _(CoefTable, Estimate, Forest, WORTH, compared, mo):
     mo.vstack(
         [
             CoefTable(
                 compared.to_pandas(),
                 rows="method",
+                direction="neutral",
                 columns=[
-                    Passthrough("Method", "method"),
                     Estimate("Spending added", "diff", ("lower", "upper")),
-                    Forest("Spending added", of="Spending added", ref=WORTH),
+                    Forest("Interval", of="Spending added", ref=WORTH),
                 ],
             ),
             mo.md("Dashed: the true worth of joining. Bars: 95% intervals."),

@@ -97,9 +97,8 @@ def _(data, incr):
 def _(mo):
     mo.md(r"""
     The averages of the arms stay as they are. What changes is the effect and its interval:
-    much narrower for `seconds`, about the same for `purchased`. The note says that a
-    conversion with a covariate gets the usual test for large samples, where a plain one is
-    tested exactly.
+    much narrower for `seconds`, about the same for `purchased`. A conversion with a
+    covariate gets the usual test for large samples, where a plain one is tested exactly.
 
     ## Why it helps one metric and not the other
 

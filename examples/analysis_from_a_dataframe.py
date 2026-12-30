@@ -99,6 +99,7 @@ def _(incr, users):
             incr.conversion("purchased"),
         ],
     )
+    result
     return (result,)
 
 
@@ -116,12 +117,12 @@ def _(mo, result):
     chance is a poor explanation. `inconclusive` means *not settled*. It does not mean
     "no effect".
 
-    The four rows together tell the story:
+    `incr.dashboard.table` draws the same rows, and together they tell the story:
     """)
     return
 
 
-@app.cell(hide_code=True)
+@app.cell
 def _(incr, result):
     incr.dashboard.table(result, symbols={"revenue": "$", "order_value": "$"})
     return
@@ -132,7 +133,7 @@ def _(mo, result):
     _lift = {row.metric: row.lift for row in result.rows}
     mo.md(f"""
     Revenue rose because orders are worth more ({_lift["order_value"]:+.1%}), not because
-    there are more of them ({_lift["orders"]:+.1%}, and its line crosses zero). Revenue per
+    there are more of them ({_lift["orders"]:+.1%}, and its bar crosses zero). Revenue per
     user is order value times orders per user, so the lifts multiply:
     {1 + _lift["order_value"]:.3f} × {1 + _lift["orders"]:.3f} =
     {(1 + _lift["order_value"]) * (1 + _lift["orders"]):.3f}.
@@ -158,7 +159,7 @@ def _(incr, users):
             incr.mean("revenue", covariate="pre_revenue", name="revenue_adjusted"),
         ],
     )
-    sharper
+    incr.dashboard.table(sharper, symbols={"revenue": "$"})
     return (sharper,)
 
 

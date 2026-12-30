@@ -386,7 +386,8 @@ def test_a_notebook_shows_the_table_of_any_reading():
             ),
         )
     )
-    assert "[+7.9%, +12.2%]" in whole
+    assert "[+7.9%, +12.2%]" in whole and "caution" not in whole
+    assert "see result.notes" in days  # few units on a day
     assert {name[-1] for name in rows(split)[0]} == {"us", "eu"}
     # A row for each metric, in its own units.
     assert [name[0] for name in rows(days)[0]] == ["Spend", "Waited"]

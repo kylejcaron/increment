@@ -124,7 +124,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `encouragement`, `observational`, `heterogeneity`, sizing of conversions | the exact conversion test | a core file, `exact.py` |
 | `winsor` | nothing | a clip and two counts in `unit_table.py` and in the warehouse's SQL; no unit of its own |
 | `sitewide` | site totals; the sample-ratio test | takes an `Exposures`; the test is `sample_ratio.py` |
-| `overlap` | assignment's evaluator; warehouse reading; the dashboard's theme | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
+| `overlap` | assignment's evaluator; warehouse reading | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
 | `quantile` | nothing: its note (§11) shows that exact bounds on a logarithm change no result | `quantiles.py`, one file; a module named `quantile` would replace the function |
 | `srm-health` | `switchback`: the laws, to check a schedule; `sequential`: the boundary of the balance check | the schedule's `Arms` carry the counts and shares its law plans; the balance check is always-valid by a rule of its own, which the health note states |
 | `cuped` | `observational`: the test for a null cell | a core function in `columns.py` |

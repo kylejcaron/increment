@@ -142,7 +142,7 @@ def _(mo, result):
 def _(incr, people, pl, treated, users):
     leaky = users.with_columns(prediction=pl.col("prediction") + 0.60 * pl.Series(treated))
     leaked = incr.analyze(leaky, people, metrics=[incr.mean("revenue", covariate="prediction")])
-    incr.dashboard.table(leaked)
+    leaked
     return (leaked,)
 
 

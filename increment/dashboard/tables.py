@@ -73,12 +73,15 @@ def table(result: incr.Result, *, symbols: Mapping[str, str] | None = None) -> C
     """The Readout's table, light and literal, for a notebook; a trend's table is its trajectories."""
     found = Views(whole=result)
     words = Words(found.metrics, check_symbols(symbols, found))
+    drawn = None
     if result.spec.trend:
         from increment.dashboard import series  # series imports this module, so not at the top
 
-        if (drawn := series.table(words, result.rows)) is not None:
-            return drawn
-    return _table(words, result, page=False)
+        drawn = series.table(words, result.rows)
+    drawn = drawn or _table(words, result, page=False)
+    if many := len(result.notes):
+        drawn.foot = f"{many} caution{'s' * (many > 1)}: see result.notes"
+    return drawn
 
 
 def results(words: Words, result: incr.Result, *, width: int = 420) -> Html:
@@ -203,14 +206,17 @@ class _Plot(Forest):
 class _KeyedTable(CoefTable):
     """The table without its row key, which only keeps each row apart."""
 
+    foot = ""  # a line under the table
+
     def gt(self) -> GT:
         table = super().gt().cols_hide(columns="row")
+        table = table.tab_source_note(self.foot) if self.foot else table
         return table.tab_style(
             style=gt_style.text(align="left"), locations=loc.body(columns=self.columns[0].label)
         )
 
 
-def _table(words: Words, result: incr.Result, *, page: bool, width: int = 420) -> CoefTable:
+def _table(words: Words, result: incr.Result, *, page: bool, width: int = 420) -> _KeyedTable:
     grouped = any(metric.role for metric in result.spec.metrics or ())
     rows = [row for role in ORDER for row in result.rows if row.role == role]
     lead: list[tuple[str, Callable[[ResultRow], object]]] = [("Arm", lambda row: row.arm)]
@@ -233,7 +239,7 @@ def _frame(
     grouped: bool,
     lead: Sequence[tuple[str, Callable[["ResultRow"], object]]],
     notes: Mapping[tuple[str | None, str | None], list[Html]] | None = None,
-) -> CoefTable:
+) -> _KeyedTable:
     """The metric, then the `lead` columns, then the effect and its interval.
 
     With `notes`, a metric's name and its notes are on its first row only.
@@ -331,7 +337,9 @@ def _metric(words: Words, row: "ResultRow", muted: str, *, page: bool) -> Html:
         button = h("button", title(name), type="button", class_="metric", data_metric=name)
     else:
         button = h("span", title(name))
+    # In a notebook the name as written is of use only where the title does not show it.
     code = h("small", name, class_="code", style=f"color:{muted};display:block")
+    code = code if page or "_" in name else None
     # Two estimands of one metric are told apart by the line under its name.
     line = f"color:{muted};display:block"
     estimand = h("small", ESTIMANDS[row.estimand], style=line) if row.estimand else None

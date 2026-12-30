@@ -47,7 +47,7 @@ shape: (2, 5)
 
 `store.load("checkout")` gives the last run, `run="week 1"` a named one, `before="2025-03-01"` the last one before a day. A name is never overwritten; left out, it is the time. `verdict` is what the result concluded, `decided` what you did about it. Give the results by segment a name of their own, such as `"checkout by country"`, so that the last run stays the one that decides.
 
-**It changed since yesterday**
+## It changed since yesterday
 
 Two things move a result: new users come in, or old rows are corrected. Run yesterday's table cut to yesterday's days beside today's, and read the counts and the means side by side. `store.history` shows the effects run by run; this shows why they moved.
 
@@ -78,7 +78,7 @@ shape: (1, 6)
 
 The control count grew from 9,576 to 10,084: new users came in, and the means moved with them. A corrected row shows the other way round: the counts stay, and a mean moves. Then the earlier numbers are not comparable any more.
 
-**One page to send around**
+## One page to send around
 
 Readers see a metric's `name=`, so give it one they would use; `symbols=` goes by the same name.
 

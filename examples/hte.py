@@ -9,11 +9,11 @@ def _():
     import marimo as mo
     import numpy as np
     import polars as pl
-    from coeftable import CoefTable, Estimate, Forest, Passthrough
+    from coeftable import CoefTable, Estimate, Forest
 
     import increment as incr
 
-    return CoefTable, Estimate, Forest, Passthrough, incr, mo, np, pl
+    return CoefTable, Estimate, Forest, incr, mo, np, pl
 
 
 @app.cell(hide_code=True)
@@ -89,7 +89,7 @@ def _(incr, users):
         metrics=[incr.mean("revenue", better="higher")],
     )
     result = incr.analyze(users, spec)
-    result
+    incr.dashboard.table(result)
     return result, spec
 
 
@@ -143,14 +143,14 @@ def _(incr, spec, traits, users):
 
 
 @app.cell(hide_code=True)
-def _(CoefTable, Estimate, Forest, Passthrough, validation):
+def _(CoefTable, Estimate, Forest, validation):
     CoefTable(
         validation.to_frame().to_pandas(),
         rows="group",
+        direction="neutral",
         columns=[
-            Passthrough("Group", "group"),
             Estimate("Gain", "effect", ("effect_lower", "effect_upper")),
-            Forest("Gain", of="Gain", ref=validation.average.effect),
+            Forest("Interval", of="Gain", ref=validation.average.effect),
         ],
     )
 
