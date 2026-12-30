@@ -106,8 +106,8 @@ A segment's own estimate is pulled toward the others by as much as the data say 
 - Given `τ`: `u_k = 1/(v_k+τ²)`, `μ(τ) = Σuy/Σu`, `λ_k = τ²/(v_k+τ²)`; `θ_k` is Normal with mean `μ + λ_k(y_k−μ)` and variance `λ_k v_k + (1−λ_k)²/Σu`.
 - Weight of a `τ`: `p(τ) ∝ exp(−τ²/(2S²)) · Π(v_k+τ²)^{−1/2} · (Σu)^{−1/2} · exp(−½ Σu(y−μ)²)`: a half-Normal prior with scale `S` times the likelihood with the mean profiled out.
 - Averages over `p`: the shrunken effect `E θ_k`; its variance `E[var] + Var[mean]`; the weight `E λ_k`; the pooled mean `E μ`.
-- Given `τ`, `h_k(τ) = λ_k s_k + (1−λ_k) Σ(u/Σu) s`, the shared error of `θ_k`; its average `E h_k` is taken over `p(τ)` like the others.
-- Interval: `Eθ_k ± z(alpha/2) hypot(√Var, E h_k)`. A Normal summary, not quantiles of the posterior.
+- Given `τ`, `h_k(τ) = λ_k s_k + (1−λ_k) Σ(u/Σu) s`, the shared error of `θ_k`; its square is averaged over `p(τ)` like the others, and the root `√E h_k²` is the shared error of the summary.
+- Interval: `Eθ_k ± z(alpha/2) hypot(√Var, √E h_k²)`. A Normal summary, not quantiles of the posterior.
 
 `S` is 0.30 by default, on the scale of the estimates: right for a log ratio, and far too narrow for most additive effects, which it shrinks hard. One `S` serves both scales of a call.
 

@@ -144,7 +144,9 @@ def shrink(
         apart = np.exp(log_v) + variances
         density = np.exp(-0.5 * (at - means) ** 2 / apart) / np.sqrt(2.0 * math.pi * apart)
         chance = special.ndtr((means - at) / np.hypot(np.sqrt(variances), share))
-        return log_density, [means, variances, weights, centre, density, chance, share]
+        with np.errstate(over="ignore"):
+            share_sq = share * share
+        return log_density, [means, variances, weights, centre, density, chance, share_sq]
 
     top = np.logaddexp(log_prior, math.log(span)) if span else log_prior
     low, high = _where_it_is(given, math.log(80.0) + float(top) - log_scale)
@@ -169,10 +171,11 @@ def shrink(
             np.all(np.abs(new - old) <= 1e-9 * np.abs(new) + floor)
             for new, old, floor in zip(found, last, floors, strict=True)
         ):
-            means, variances, weights, centre, density, chance, share = found
+            means, variances, weights, centre, density, chance, share_sq = found
             centre = origin + unit * float(centre[0])
             means, variances = origin + unit * means, unit * unit * variances
-            return Shrunk(means, variances, weights, centre, density / unit, chance, unit * share)
+            shared = unit * np.sqrt(share_sq)
+            return Shrunk(means, variances, weights, centre, density / unit, chance, shared)
         steps, last = 2 * steps, found
     return None
 
