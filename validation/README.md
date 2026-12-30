@@ -55,4 +55,5 @@ From the repository's root, regenerate a case with `Rscript validation/reference
 (R, with `jsonlite` and `metafor`) or `uv run --python 3.12 validation/references/adjustment.py`.
 Each overwrites its file in `tests/references/`; `git diff` should then be empty. If only the
 tool's version line differs, restore the file. If numbers differ, find out why before you
-commit them. The tests need neither R nor the generators.
+commit them. A generator never imports `increment`, and the tests need neither R nor the
+generators. Before a release, run every study.
