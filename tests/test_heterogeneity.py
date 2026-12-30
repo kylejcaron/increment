@@ -212,7 +212,18 @@ def test_a_pooled_effect_holds_the_error_its_segments_share():
     plain, _ = asked(by_segment(diffs, users))  # compared by the users' errors, as today
     assert (row.q, row.p_value) == SAME((plain.q, plain.p_value))
     half = (plain.pooled_upper - plain.pooled_lower) / 2
-    t = stats.t.isf(0.025, 2)
+    z = stats.norm.isf(0.025)  # the rows have no df, so the shared error is Normal
+    assert (row.pooled_upper - row.pooled_lower) / 2 == SAME(math.hypot(half, z * shared), rel=1e-9)
+
+
+def test_a_pooled_effect_takes_the_shared_error_by_the_smallest_df_of_its_rows():
+    diffs, errors, users = [1.0, 2.0, 4.0], [0.5, 0.5, 0.5], [0.3, 0.3, 0.3]
+    shared = math.sqrt(0.5**2 - 0.3**2)  # 0.4 for every segment
+    frame = {"_users_diff_se": users, "df": [12.0, 9.0, 20.0]}
+    row, _ = asked(by_segment(diffs, errors, row=frame))
+    plain, _ = asked(by_segment(diffs, users))
+    half = (plain.pooled_upper - plain.pooled_lower) / 2
+    t = stats.t.isf(0.025, 9)  # the smallest of 12, 9 and 20
     assert (row.pooled_upper - row.pooled_lower) / 2 == SAME(math.hypot(half, t * shared), rel=1e-9)
 
 
