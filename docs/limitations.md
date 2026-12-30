@@ -68,6 +68,8 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - The test for a difference between segments takes each segment's error as known. With ten segments of 5 users an arm it finds a difference in 16.5% of experiments that have none.
 - A segment must be known before the experiment. A split by something the treatment changed compares unlike users.
 - Few segments hide real differences.
+- Where one arm is much smaller, the pooled effect of lifts still reads a little low over a hundred or more segments or experiments: with 1,600 control and 400 treated users in each of 100, its 95% range held the truth in 93% of simulated sets.
+- A typed table without `n_control` and `n_treatment` weights each row by its error. With skewed values and 9,000 control against 1,000 treated users a row, the pooled effect's 95% range then held the truth in 87% of sets at 10 rows and 14% at 100.
 
 ### Days and windows
 

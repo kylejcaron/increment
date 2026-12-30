@@ -1314,7 +1314,9 @@ def test_no_spread_is_reported_that_chance_explains():
 
 def test_the_pooled_gap_is_what_a_table_of_the_gaps_gives():
     index = incr.surrogate.fit(_past(), **FIT)
-    named = {f"e{k}": _experiment(1000, seed=k, moved=0.1 * k) for k in range(5)}
+    # One treated user in six, so that the gaps are weighted by their units.
+    kept = (pl.col("arm") == "c") | (pl.int_range(pl.len()) % 10 == 1)
+    named = {f"e{k}": _experiment(1000, seed=k, moved=0.1 * k).filter(kept) for k in range(5)}
     check = incr.surrogate.check(index, named, **ARMS)
 
     found = HET.test(check.to_frame())
@@ -1322,8 +1324,14 @@ def test_the_pooled_gap_is_what_a_table_of_the_gaps_gives():
     for row in found.rows:
         pooled = check.pooled(row.scale)
         mean = math.expm1(pooled.mean) if row.scale == "lift" else pooled.mean
-        assert (row.pooled, row.p_value, row.spread) == pytest.approx(
-            (mean, pooled.q_p_value, pooled.spread), rel=1e-9
+        ends = (pooled.lower, pooled.upper)
+        if row.scale == "lift":
+            ends = tuple(map(math.expm1, ends))
+        assert (row.pooled, row.pooled_lower, row.pooled_upper) == pytest.approx(
+            (mean, *ends), rel=1e-9
+        )
+        assert (row.p_value, row.spread) == pytest.approx(
+            (pooled.q_p_value, pooled.spread), rel=1e-9
         )
     assert [row.scale for row in found.rows] == ["lift", "diff"]
     # The interval is at the check's alpha: Student's t with 4 degrees of freedom.

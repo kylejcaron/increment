@@ -6,7 +6,7 @@ docs/development/methods/heterogeneity.md.
 """
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 import numpy as np
@@ -17,6 +17,7 @@ from increment.numerics import critical
 FEWEST = 3  # groups from which a pooled effect has an interval worth showing (§3)
 ENOUGH = 5  # segments below which the point of I2 is mostly noise (§2)
 ALIKE = 1e-8  # share of the plain variance below which the segments are equal to rounding (§3)
+UNEVEN = 0.45  # a smaller arm's share of all units below which rows are weighted by units (§3)
 DROP = 45.0  # log density below its top at which the spread's posterior is cut off
 MOST_STEPS = 8192
 
@@ -61,11 +62,34 @@ def _i2_ends(q: float, k: int, z: float) -> tuple[float | None, float | None]:
     return lower, upper
 
 
+def unit_weights(
+    n_control: Sequence[float | None], n_treatment: Sequence[float | None]
+) -> tuple[np.ndarray | None, bool]:
+    """The rows' weights by their units, None where the arms are even, and whether every row has
+    both counts; without them there are no weights (§3).
+    """
+    if not all(n and n > 0 for n in (*n_control, *n_treatment)):
+        return None, False
+    control, treated = np.array(n_control, dtype=float), np.array(n_treatment, dtype=float)
+    sums = control.sum(), treated.sum()
+    if min(sums) >= UNEVEN * sum(sums):
+        return None, True
+    return control * (treated / (control + treated)), True
+
+
 def pooled_mean(
-    y: np.ndarray, v: np.ndarray, tau2: float, alpha: float
+    y: np.ndarray, v: np.ndarray, tau2: float, alpha: float, weights: np.ndarray | None = None
 ) -> tuple[float, float, float, bool]:
-    """The mean effect with its interval by Hartung and Knapp, and whether that had an error (§3)."""
-    w, df = 1.0 / (v + tau2), len(y) - 1
+    """The mean effect with its interval, and whether that had an error (§3): by Hartung and Knapp,
+    or with `weights` fixed by the rows' units.
+    """
+    df = len(y) - 1
+    if weights is not None:
+        share = weights / weights.sum()
+        mean = float(share @ y)
+        half = critical(alpha / 2.0, df) * math.sqrt(float((share * share) @ (v + tau2)))
+        return mean, mean - half, mean + half, True
+    w = 1.0 / (v + tau2)
     total = w.sum()
     mean = float((w * y).sum() / total)
     variance = float((w * (y - mean) ** 2).sum() / (df * total))

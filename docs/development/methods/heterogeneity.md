@@ -42,6 +42,7 @@ Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the com
 | a metric without a direction is priced as if higher were better | refused; uptake, which has no good side, is left out | a slower page was recommended |
 | a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain, and Q is then too large |
 | the pooled interval of two segments (§3) | none, reason `interval_needs_three_segments` | it has one degree of freedom: +10% and +5% with errors of 0.02 give −20% to +44% |
+| the pooled effect weights each segment by its error (§3) | by its units where one arm holds under 45% of them | with skewed values, 100 rows of 9,000 control and 1,000 treated, the 95% range held the truth in 14% of sets; now 96% |
 | a reason beside a missing `I²` | none | nobody misses a number that is not shown |
 | a contrast of rows that the exact test decided is refused (§5) | the error from the counts, as in §2, on both scales | conversions could not be contrasted at any size. From 10 expected conversions per cell the 95% interval held the truth in 94.3 to 95.7% of 400,000 draws, and with 2 to 5 in 94.5 to 99.7% |
 | `cost`, a lift (§6) | `cost_lift`, or `cost_diff` in the metric's units. With the latter §6 runs on the differences: `y = diff`, `v` its variance, `c = cost_diff`, `S` a share of control's mean | money per user was read as a lift |
@@ -92,9 +93,30 @@ Both scales are answered, because equal ratios are not equal differences when se
 
 ## 3. The pooled effect
 
-Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± t(alpha/2, K−1) √V`. No floor on `V`.
+Which of two methods is used depends on the units of the `K` rows that take part, `n_c` of control and `n_t` of treatment in each (`unit_weights` in `increment/pool.py`):
+
+- **A row lacks a count** (only a typed table can): the method of even rows, with the note `pooled_by_errors`.
+- **Even rows**, `min(Σn_c, Σn_t) ≥ 0.45 (Σn_c + Σn_t)`: the method of even rows.
+- **Uneven rows:** the method of uneven rows, with the note `pooled_by_units`.
+
+**Even rows.** Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± t(alpha/2, K−1) √V`. No floor on `V`.
 
 If `V < 1e-8 / Σu`, the segments are the same to rounding: the interval is `μ ± z(alpha/2)/√Σu`, with a warning. On the relative scale the point and both ends are shown as `e^x − 1`.
+
+**Uneven rows.** Weights by the units, `w_k = n_t n_c / (n_t + n_c)`: `μ = Σwy/Σw`, `V = Σ w² (v + τ²) / (Σw)²` with `τ²` of §2, interval `μ ± t(alpha/2, K−1) √V`. Bakbergenuly, Hoaglin and Kulinskaya 2020, Statistics in Medicine 39:171 and BMC Medical Research Methodology 20:263. In R: `metafor::rma(yi, vi, weights = w, method = "DL", test = "t")`.
+
+**Why.** With skewed values and a small arm, a row whose estimate is low also reports a small error, so weights by error favour low rows. Units are fixed before the outcomes.
+
+**Measured** (lognormal values with a standard deviation three times the mean, no true effect, share of sets whose 95% range held the truth):
+
+| 10 / 30 / 100 rows of 9,000 control and 1,000 treated | Differences | Lifts |
+|---|---|---|
+| weights by error | 87% / 64% / 14% | 91% / 79% / 40% |
+| weights by units | 98% / 95% / 96% | 98% / 94% / 95% |
+
+- **The limit of 45%.** With 45% of the units treated, weights by error held 93 to 95% at 10 to 100 rows of 2,000 units and 95 to 96% at 10,000 units. With 40% treated they held 85% at 100 rows of 2,000 units.
+- **The cost of weights by units.** With three to five rows and no spread the range held 99 to 100%: it is wider than needed. With real spread between rows and sizes from 2,000 to 50,000 units it held 93 to 97% and was 30 to 60% wider than by error.
+- **What still leans.** On lifts the mean weighted by units reads low by 0.36 of its error at 100 rows of 9,000 and 1,000 units, and by 0.5 at 100 rows of 1,600 and 400 (93% coverage).
 
 With three or four segments this interval can be too narrow (`docs/limitations.md`).
 

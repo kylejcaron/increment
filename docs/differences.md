@@ -313,6 +313,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | have too few segments | no row and no message | a row with `too_few_segments` | |
 | ask which segments to roll out | a recommendation whenever the estimates favour it, in 52 to 63% of runs when nothing works | `gains` only with a chance of 95%, else `expected_gain` or `no_gain` | an expected value is no evidence |
 | compare only two segments | an average effect with an interval from -20% to +44%, for effects of 10% and 5% | the average without an interval | such an interval says nothing |
+| pool segments or experiments in which one arm holds under 45% of the units | each weighted by its reported error | each weighted by its units, with a note | with skewed values the 95% range by error held the truth in 14% of sets of 100 rows of 9,000 control and 1,000 treated, by units in 96% |
 | contrast a segment with itself | an answer | refused | |
 | contrast segments of a conversion that the exact test decided | refused | works | the error comes from the counts |
 | compare segments where whole clusters were assigned | refused | works when no cluster is in two segments, on the difference | |

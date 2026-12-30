@@ -118,7 +118,53 @@ def test_equal_segments_have_a_plain_interval_and_a_note():
     half = stats.norm.isf(0.025) * 0.5 / math.sqrt(3.0)
     assert (row.q, row.spread, row.finding) == (0.0, 0.0, "inconclusive")
     assert (row.pooled_lower, row.pooled_upper) == SAME((2.0 - half, 2.0 + half))
-    assert [note.code for note in found.notes] == ["equal_segments"]
+    assert [note.code for note in found.notes] == ["equal_segments", "pooled_by_errors"]
+
+
+def test_uneven_arms_are_pooled_by_units_as_metafor_pools_them():
+    """The numbers are metafor 4.8.0's on the same rows, with w = n_t n_c / (n_t + n_c):
+    rma(yi, vi, weights = w, method = "DL", test = "t")."""
+    table = pl.DataFrame(
+        {
+            "experiment": ["a", "b", "c", "d"],
+            "diff": [0.10, 0.25, -0.05, 0.40],
+            "diff_se": [0.08, 0.15, 0.05, 0.30],
+            "n_control": [9000, 4500, 18000, 900],
+            "n_treatment": [1000, 500, 2000, 100],
+        }
+    )
+    found = HET.test(table)
+    (row,) = (row for row in found.rows if row.scale == "diff")
+    expected = (0.0458333333333333, -0.219359135118454, 0.311025801785121)
+    assert (row.pooled, row.pooled_lower, row.pooled_upper) == SAME(expected, rel=1e-9)
+    assert "pooled_by_units" in [note.code for note in found.notes]
+
+
+def test_the_pooled_effect_weighs_by_units_only_where_counts_say_the_arms_are_uneven():
+    lifts = [0.10, 0.25, -0.05, 0.40]
+    errors = [0.08, 0.15, 0.05, 0.30]
+    control, treated = [9000, 4500, 18000, 900], [1000, 500, 2000, 100]
+
+    def asked_of(scale="diff", **columns):
+        table = pl.DataFrame({"experiment": ["a", "b", "c", "d"], **columns})
+        found = HET.test(table)
+        (row,) = (row for row in found.rows if row.scale == scale)
+        said = [note.code for note in found.notes if note.code.startswith("pooled_by")]
+        return (row.pooled, row.pooled_lower, row.pooled_upper), said
+
+    typed, said = asked_of(diff=lifts, diff_se=errors)
+    assert said == ["pooled_by_errors"]
+
+    even, said = asked_of(diff=lifts, diff_se=errors, n_control=control, n_treatment=control)
+    assert (even, said) == (typed, [])
+
+    by_units, said = asked_of(
+        "lift", lift=lifts, log_lift_se=errors, n_control=control, n_treatment=treated
+    )
+    size = [c * t / (c + t) for c, t in zip(control, treated, strict=True)]
+    mean = sum(w * math.log1p(lift) for w, lift in zip(size, lifts, strict=True)) / sum(size)
+    assert by_units[0] == SAME(math.expm1(mean), rel=1e-12)
+    assert said == ["pooled_by_units"]
 
 
 def test_a_lift_is_compared_as_a_ratio():
@@ -264,7 +310,8 @@ def test_a_mean_at_or_near_zero_is_no_scale(control):
     assert "prior_spread={'diff': " in note.message
     assert found.rows[1].finding == "differs"
     own = HET.test(result, prior_spread={"diff": 60.0})
-    assert own.segments[2].shrunk is not None and not own.notes
+    assert own.segments[2].shrunk is not None
+    assert [note.code for note in own.notes] == ["pooled_by_errors"]
 
 
 def test_two_segments_pool_to_a_point_without_an_interval():
@@ -301,7 +348,8 @@ def test_the_level_is_the_results_own_unless_given():
 
 def test_two_levels_side_by_side_are_labelled():
     for own, codes in ((0.9, ["two_levels"]), (0.95, [])):
-        levels = {"confidence": [own] * 2}
+        even = [5000] * 2
+        levels = {"confidence": [own] * 2, "n_control": even, "n_treatment": even}
         found = HET.test(by_segment(lifts=[0.1, 0.2], errors=[0.1, 0.1], row=levels))
         assert {one.confidence for one in found.segments} == {own}
         assert [note.code for note in found.notes] == codes

@@ -121,16 +121,18 @@ class IndexCheck(Printed):
         """The gaps pooled over experiments: `"lift"`, on the log scale, or `"diff"`."""
         check_choice("scale", scale, ("lift", "diff"))
         of = ("log", "log_lift_se") if scale == "lift" else ("diff", "diff_se")
-        gaps = [(getattr(one, of[0]), getattr(one, of[1])) for one in self.experiments]
-        gaps = [(gap, se) for gap, se in gaps if gap is not None]
+        gaps = [(getattr(one, of[0]), getattr(one, of[1]), one) for one in self.experiments]
+        gaps = [(gap, se, one) for gap, se, one in gaps if gap is not None]
         out, arms = self._beyond(scale)
         beyond = out / arms if arms else None
         if len(gaps) < pool.FEWEST:
             return Pooled(len(gaps), None, None, None, None, None, beyond)
-        y = np.array([gap for gap, _ in gaps])
-        v = np.array([se * se for _, se in gaps])
+        y = np.array([gap for gap, _, _ in gaps])
+        v = np.array([se * se for _, se, _ in gaps])
         found = pool.spread_of(y, v, self.alpha)
-        mean, lower, upper, _ = pool.pooled_mean(y, v, found.tau2, self.alpha)
+        units = ([one.n_control for *_, one in gaps], [one.n_treatment for *_, one in gaps])
+        weights, _ = pool.unit_weights(*units)
+        mean, lower, upper, _ = pool.pooled_mean(y, v, found.tau2, self.alpha, weights)
         spread = math.sqrt(found.tau2)
         return Pooled(len(gaps), mean, lower, upper, spread, found.p_value, beyond)
 

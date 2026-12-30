@@ -111,7 +111,7 @@ The gap reported as a lift is `exp(gap) − 1`, the outcome's ratio over the ind
 Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 ```
 
-**Over experiments**, one gap each, on each scale: the average with the Hartung and Knapp interval, the spread by DerSimonian and Laird, and Cochran's test of no spread, as the package pools segments ([heterogeneity.md](heterogeneity.md) §2 and §3; `increment/pool.py`). Arms of one experiment share a control, so pooling arms would count an experiment several times. Below three experiments nothing is pooled. A spread is stated as a size only where the test rejects; otherwise the experiments differ by no more than chance explains.
+**Over experiments**, one gap each, on each scale: the average with the Hartung and Knapp interval, the spread by DerSimonian and Laird, and Cochran's test of no spread, as the package pools segments ([heterogeneity.md](heterogeneity.md) §2 and §3; `increment/pool.py`). Uneven arms are weighted by their units, as [heterogeneity.md](heterogeneity.md) §3 says. Arms of one experiment share a control, so pooling arms would count an experiment several times. Below three experiments nothing is pooled. A spread is stated as a size only where the test rejects; otherwise the experiments differ by no more than chance explains.
 
 **Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
 
@@ -344,4 +344,4 @@ In *hidden-primary* the true loss is inside the margin, so a guardrail that clea
 
 - Athey, S., Chetty, R., Imbens, G. and Kang, H. Estimating Treatment Effects using Multiple Surrogates: The Role of the Surrogate Score and the Surrogate Index. arXiv 1603.09326.
 - Zhang, V., Zhao, M., Dimakopoulou, M., Le, A. and Kallus, N. Evaluating the Surrogate Index as a Decision-Making Tool Using 200 A/B Tests at Netflix. arXiv 2311.11922.
-- The pooled interval, the spread and the test of no spread (Hartung and Knapp; DerSimonian and Laird; Cochran) are derived in [heterogeneity.md](heterogeneity.md) §2 and §3.
+- The pooled interval, the spread and the test of no spread (Hartung and Knapp; DerSimonian and Laird; Cochran) are derived in [heterogeneity.md](heterogeneity.md) §2 and §3. Uneven arms are weighted by their units, as §3 says.

@@ -20,7 +20,7 @@ from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
 from increment.numerics import critical
-from increment.pool import FEWEST, pooled_mean, shrink, spread_of
+from increment.pool import FEWEST, UNEVEN, pooled_mean, shrink, spread_of, unit_weights
 from increment.result import Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
@@ -59,7 +59,7 @@ class Difference:
     finding: str = "unavailable"  # "differs", or "inconclusive": no sign of it
     p_value: float | None = None  # were all effects equal
     spread: float | None = None  # standard deviation of the true effects; of their logs for a lift
-    pooled: float | None = None  # the mean effect of a segment, however many units it has
+    pooled: float | None = None  # the mean effect: rows weighted by error, or by units if uneven
     pooled_lower: float | None = None
     pooled_upper: float | None = None
     reason: str | None = None  # why a number is missing, a word of REASONS
@@ -493,7 +493,7 @@ def test(
         notes += [note for note in _small(key, members, source.word) if note not in notes]
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
-            row, equal = _difference(group, scale, alpha)
+            row, equal, weighting = _difference(group, scale, alpha)
             rows.append(row)
             prior = _prior(group, scale, priors)
             segments += _effects(group, scale, alpha, prior)
@@ -503,6 +503,10 @@ def test(
                 message = f"on {scale}, the {source.word}' estimates are equal to rounding"
                 details = {"scale": scale}
                 notes.append(Note("equal_segments", message, key[0], key[2], details=details))
+            if weighting is not None:
+                note = _weighting_note(weighting, key, source.word)
+                if note not in notes:
+                    notes.append(note)
         summary.append(f"{group.name}: {_in_words(rows[-2:], source.word)}")
     if any(one.confidence not in (None, 1.0 - alpha) for one in segments):
         message = (
@@ -560,16 +564,36 @@ def _no_scale(key: tuple) -> Note:
     return Note("no_scale", message, key[0], key[2])
 
 
+def _weighting_note(code: str, key: tuple, word: str) -> Note:
+    """What a pooled effect of uneven arms, or of arms of unknown size, rests on."""
+    if code == "pooled_by_units":
+        message = (
+            f"one arm holds under {UNEVEN:.0%} of the units of the {word}, so the pooled effect "
+            "weights each by its units and not by its error"
+        )
+    else:
+        message = (
+            f"not all {word} have n_control and n_treatment, so the pooled effect weights each by "
+            "its error, which leans where values are skewed and one arm is much smaller: give "
+            "n_control and n_treatment and the package checks it"
+        )
+    return Note(code, message, key[0], key[2])
+
+
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
-def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference, bool]:
-    """The test on one scale, and whether the estimates are all equal."""
+def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference, bool, str | None]:
+    """The test on one scale, whether the estimates are all equal, and the note that the pooled
+    effect's weights call for.
+    """
     known = {**group.key, "scale": scale, "segments": len(group.y), **group.lost}
     if len(group.y) < 2:
-        return Difference(**known, reason="too_few_segments"), False
+        return Difference(**known, reason="too_few_segments"), False, None
     found = spread_of(group.y, group.v, alpha)
-    *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha)
+    units = ([row.n_control for row in group.used], [row.n_treatment for row in group.used])
+    weights, counted = unit_weights(*units)
+    *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, weights)
     if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
-        return Difference(**known, reason="not_representable"), False
+        return Difference(**known, reason="not_representable"), False, None
     (pooled, *ends), reason = _shown(pooled, scale)
     if len(group.y) < FEWEST:
         ends, reason = (None, None), "interval_needs_three_segments"
@@ -589,7 +613,8 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
         confidence=1.0 - alpha,
         reason=reason,
     )
-    return row, not varies
+    weighting = "pooled_by_units" if weights is not None else None
+    return row, not varies, weighting if counted else "pooled_by_errors"
 
 
 def _shown(values: Iterable[float], scale: str) -> tuple[list[float | None], str | None]:
