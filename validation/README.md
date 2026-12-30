@@ -56,7 +56,8 @@ there too, the page or the study was wrong from the start. Say which in the pull
 ## Reference cases
 
 From the repository's root, regenerate a case with `Rscript validation/references/segments.R`
-(R, with `jsonlite` and `metafor`) or `uv run --python 3.12 validation/references/adjustment.py`.
+(R, with `jsonlite`, `metafor` and `exact2x2`) or
+`uv run --python 3.12 validation/references/adjustment.py`.
 Each overwrites its file in `tests/references/`, which names the tool, its version, the
 generator, and each case's inputs, settings (such as `folds`) and expected numbers.
 `git diff` should then be empty; if only the tool's version line differs, restore the file; if

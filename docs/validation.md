@@ -76,7 +76,7 @@ Adjusting for a number and a category together was simulated with equal arms, an
 
 The fast tests run on every change to the code. They hold results to SciPy, to formulas written a second time in the test, and to the same data through another route. The code examples in the README, on the API page and in the guides are run, and what they print has to be what the page shows. The warehouse queries run in DuckDB and in a real PostgreSQL. Before a release, the tests that reach each part of the SQL also run on Snowflake and BigQuery, where they have to give what a dataframe or plain Python gives. Other warehouses that Ibis reaches are not tested.
 
-Six methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers, within 1e-9, and the same picks.
+Seven methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers, within 1e-9, and the same picks, for six of them. The exact test of two conversion rates is held less tightly, because the package raises its largest chance by 0.4% and tries only rates the data allow. On every table of 30 against 30 users its verdicts at 1%, 5% and 10% are R's; on the tables with x + y = 30, where R's p-value is at least 1e-6, the package's is never below it and at most 1% above it.
 
 | What is held | Computed by | File |
 |---|---|---|
@@ -86,6 +86,7 @@ Six methods are also held to numbers that another tool computed, saved in `tests
 | how much effects differ between segments | metafor | `segments.json` |
 | which secondary metrics are picked | R's `p.adjust` | `selection.json` |
 | the difference where nobody was randomized, and its error for two of three methods | DoubleML and statsmodels | `adjustment.json` |
+| the exact test of two conversion rates: where its p-value is below 1%, 5% and 10% | exact2x2, a package of R | `conversion_exact.json` |
 
 ## What nobody has checked
 
@@ -96,6 +97,7 @@ Six methods are also held to numbers that another tool computed, saved in `tests
 - **Priors and shrunken segments.** No other tool computed their numbers. Our tests compute them a second way, by numerical integration, and simulations cover some cases.
 - **Parts of adjustment where nobody was randomized.** DoubleML and statsmodels were given each person's chance of choosing the treatment, and used straight-line models of the outcome. They did not check the lifts, how Increment fits the chances and its own outcome model, the default error, or the error of `method="aipw"`.
 - **The width of a percentile's interval.** R gave the ranks and the percentiles; the formula for the width is ours, and no case has ties inside an interval.
+- **The exact test of two conversion rates beyond 30 against 30.** exact2x2 was checked on every table of 30 against 30 users, with equal arms and the p-value of no effect only. Not unequal arms, where the two rank the tables differently; not a margin; and not the intervals, which exact2x2 builds another way.
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
 
 ## Tell us about a number that is wrong
