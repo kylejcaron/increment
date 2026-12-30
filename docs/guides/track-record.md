@@ -110,7 +110,7 @@ left out: the store holds no run of this experiment, or none before the day aske
 
 **The shipped line** multiplies each launched experiment's effect by its units and adds them up. The first figure uses the model's estimate for each launch, with its 95% range. The second is the plain sum of each launch's own measured difference. A large gap means the model moved some launches' figures. Here the total is in dollars, because revenue per user times users is dollars. An experiment is counted when it is launched, has units above zero and has a difference.
 
-**The `left out` line** prints one line for each reason an experiment has no estimate on either scale: no run, not randomized, arms not split as planned, another definition, or no single row. Here the reason is no run, for `checkout 10`. Each line names at most five experiments. The table of reasons in [Which experiments count](#which-experiments-count) says what to do for each.
+**The `left out` line** prints one line for each reason an experiment has no estimate on either scale. Here the reason is no run, for `checkout 10`. Each line names at most five experiments. The table of reasons in [Which experiments count](#which-experiments-count) lists every reason and says what to do for each.
 
 **The notes** come last. The example has none. A smaller record prints one:
 
