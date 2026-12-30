@@ -326,6 +326,7 @@ def test_first_picks_of_other_rankers_are_refused():
             "sequential",
         ),
         ({"covariate": "past"}, {}, "covariate"),
+        ({"covariate": "past", "covariate_missing": "mean"}, {}, "covariate_missing"),
         ({"prior": incr.bayes.Normal(0, 0.1)}, {}, "prior"),
         ({"days": 7}, {}, "days"),
         ({"role": "guardrail", "better": "lower", "margin_diff": 0.1}, {}, "margin_diff"),
@@ -336,6 +337,29 @@ def test_an_option_without_an_estimate_here_is_refused_before_data(of_metric, of
     with pytest.raises(incr.Unsupported) as raised:
         incr.Spec(metrics=[incr.mean("clicks", **of_metric)], design=incr.Interleaved(), **of_call)
     assert raised.value.field == field and raised.value.route
+
+
+def test_a_margin_without_a_guardrail_role_is_routed_without_the_role():
+    metric = incr.mean("clicks", role="primary", better="lower", margin_diff=0.1)
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.Spec(metrics=[metric], design=incr.Interleaved())
+    assert raised.value.field == "margin_diff" and "role='guardrail'" not in raised.value.route
+
+
+def test_a_quantile_route_names_no_conversion_of_a_count():
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.Spec(metrics=[incr.quantile("clicks", 0.5)], design=incr.Interleaved())
+    assert raised.value.field == "metrics" and "incr.conversion('clicks')" not in raised.value.route
+
+
+def test_a_long_term_route_names_no_input_of_its_index():
+    rng = np.random.default_rng(9)
+    units = pl.DataFrame({"clicks": rng.poisson(2.0, 200), "early": rng.poisson(2.0, 200)})
+    index = incr.surrogate.fit(units, outcome="clicks", short_term=["early"])
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.Spec(metrics=[incr.long_term(index)], design=incr.Interleaved())
+    assert raised.value.field == "metrics"
+    assert "'clicks'" not in raised.value.route and "'early'" not in raised.value.route
 
 
 def test_a_yes_or_no_that_skips_a_missing_value_is_refused_too():

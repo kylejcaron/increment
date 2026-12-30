@@ -34,7 +34,7 @@ MERGED = (
 
 
 # Keywords of `analyze` that ask for an analysis a merged list does not have.
-UNUSED = ("by", "exposed", "date", "trend", "sequential", "segment_correction", "segment_fdr")
+UNUSED = ("by", "exposed", "date", "trend", "segment_correction", "segment_fdr")
 # Options with no estimate in a merged list, and the value each keeps when it is not given.
 OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "method": None}
 
@@ -56,23 +56,27 @@ def _check_metric(metric: Metric) -> None:
     if metric.kind not in ("mean", "conversion") or metric.band is not None:
         if metric.kind == "ratio":
             route = f"incr.mean({metric.outcome!r})"
-        else:
+        elif metric.kind in ("mean", "conversion"):  # only the band is in the way
             route = f"incr.mean({metric.outcome!r}) or incr.conversion({metric.outcome!r})"
+        else:  # the outcome of a quantile or an index is not a column of this kind
+            route = "incr.mean('<a column of counts>') or incr.conversion('<a yes or no column>')"
         reason = "a merged list compares means and yes or no values"
         refuse("unsupported", field="metrics", value=metric.name, route=route, reason=reason)
-    if metric.covariates:
-        reason = "a merged list has no adjustment by a covariate"
-        value, route = ", ".join(metric.covariates), f"{call} without covariate="
-        refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
     for name, unset in OPTIONS.items():
         if (value := getattr(metric, name)) != unset:
             reason = "a merged list has no estimate with it"
             route, shown = f"{call} without {name}=", getattr(value, "kind", value)
             refuse("unsupported", field=name, value=shown, route=route, reason=reason)
+    if metric.covariates:
+        reason = "a merged list has no adjustment by a covariate"
+        value, route = ", ".join(metric.covariates), f"{call} without covariate="
+        refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
     for name in ("margin_lift", "margin_diff"):
         if (value := getattr(metric, name)) is not None:
             reason = "the effect inside one merged list is not the effect of a rollout"
-            route = f"{call} without {name}= and without role='guardrail'"
+            route = f"{call} without {name}="
+            if metric.role == "guardrail":  # a guardrail with no margin is refused by the core
+                route += " and without role='guardrail'"
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
     if metric.missing == "skip":
         reason = "a user's two values are compared, so a missing one cannot be left out"

@@ -83,6 +83,30 @@ def _steps(schedule: incr.switchback.Schedule) -> pl.DataFrame:
 STEPS = _steps(SCHEDULE)
 
 
+def _credit() -> pl.DataFrame:
+    """Two rows per user, one for each ranker, with whole counts in `y` and `hole`: a mean of
+    them has an answer, and `cap=` and `floor=` move some of them.
+    """
+    rng = np.random.default_rng(23)
+    rows = UNITS.drop("arm", "y", "hole", "hit", "lapse").join(
+        pl.DataFrame({"arm": ["c", "t"]}), how="cross"
+    )
+    treated = (rows["arm"] == "t").to_numpy()
+    rate, chance = np.where(treated, 6.5, 4.0), 0.3 + 0.2 * treated
+    rows = rows.with_columns(
+        y=pl.Series(rng.poisson(rate)),
+        raw=pl.Series(rng.poisson(rate)),
+        hit=pl.Series(rng.random(len(rows)) < chance),
+    )
+    return rows.with_columns(
+        hole=pl.when(pl.col("user") % 11 > 1).then("raw"),
+        lapse=pl.when(pl.col("user") % 11 > 1).then(pl.col("hit").cast(int)),
+    ).drop("raw")
+
+
+CREDIT = _credit()
+
+
 # The options, by where a user writes them
 
 
@@ -199,7 +223,7 @@ def together(*names: str) -> dict | None:
 
 @cache
 def data_of(shape: str) -> pl.DataFrame:
-    return {"units": UNITS, "days": DAYS, "steps": STEPS}[shape]
+    return {"units": UNITS, "days": DAYS, "steps": STEPS, "credit": CREDIT}[shape]
 
 
 def written(found: dict) -> tuple[str, dict]:
@@ -220,12 +244,15 @@ def written(found: dict) -> tuple[str, dict]:
     if own is SCHEDULE:
         return "steps", call
     call |= {"arm": "arm", "control": "c"}
+    if own is incr.Interleaved:  # one row per user and ranker, the shape it reads
+        call["unit"] = "user"
+        return "credit", call
     if "sequential" in call and "by" in call:  # a plan names its segments before the first look
         call["sequential"] = replace(call["sequential"], segments={"country": ["br", "us"]})
     by_day = "trend" in call or "date" in call or "days" in given or kind == "retention"
     if by_day or "sequential" in call or "uptake_days" in found["with"]:
         call |= {"unit": "user", "exposed": "since"}
-    if own in (incr.Observational, incr.Interleaved):
+    if own is incr.Observational:
         call["unit"] = "user"
     if by_day or "uptake_days" in found["with"]:
         call["date"] = "day"
@@ -356,7 +383,7 @@ def of_days(shape: str, call: dict) -> incr.Result:
 def warehouse():
     """Asks the same of the tables where they are stored, and of a log with its events."""
     con = connect()
-    for shape in ("units", "days", "steps"):
+    for shape in ("units", "days", "steps", "credit"):
         con.create_table(shape, data_of(shape))
     moment = pl.col("since").cast(pl.Datetime) + pl.duration(hours=9)
     con.create_table("log", UNITS.select("user", "arm", "store", "country", "plan", since=moment))
@@ -524,9 +551,7 @@ def silent(own: str, other: str) -> bool:
 def test_an_option_that_changes_the_answer_does_so_beside_any_other():
     def shown(*names: str) -> str | None:
         result, _ = asked(of_table, names)
-        if result is None or all(row.finding == "unavailable" for row in result.rows):
-            return None  # a mean of values that are not counts has no answer to compare
-        return repr((result.rows, result.decision, result.sample_ratio))
+        return result and repr((result.rows, result.decision, result.sample_ratio))
 
     plain, dropped = shown(), []
     for pair in PAIRS:
