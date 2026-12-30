@@ -89,6 +89,11 @@ layer = "units"
 depends_on = ["increment"]
 
 [[modules]]
+path = "increment.surrogate"
+layer = "units"
+depends_on = ["increment"]
+
+[[modules]]
 path = "increment.switchback"
 layer = "units"
 depends_on = ["increment"]

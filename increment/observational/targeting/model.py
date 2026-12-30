@@ -14,12 +14,10 @@ from scipy import special
 
 from increment.cells import Effect
 from increment.errors import refuse
+from increment.least_squares import independent, least_squares
 from increment.numerics import interval
 
 MOST_COLUMNS = 0.1  # of the units: a wider model fits noise
-DEPENDENT = 1e-8  # share of a column's own spread below which the others already say it
-EXACT = 1.0 - 1e-8  # the leverage at which a direction rests on one unit, or cluster, alone
-ROUNDING = 1e-12  # of the largest value: what is smaller is no difference
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -201,10 +199,14 @@ def fit_model(
     d = treated.astype(float)
     z = np.column_stack([np.ones(n), d, main, d[:, None] * (varying - centre)])
     first = 2 + main.shape[1]
-    kept = _independent(z.T @ z)
+    kept = independent(z.T @ z)  # the constant and the arm are always among them
     centred = y - y[0]
     size = float(np.abs(centred).max()) or 1.0  # so that no square leaves the range of numbers
-    b, v, alone = _least_squares(z[:, kept], centred / size, cluster)
+    fitted = least_squares(z[:, kept], centred / size, cluster)
+    if fitted is None:
+        reason = "the covariates and the arm explain every value of the metric"
+        _refuse("metric", reason, "covariates that are no copy of the metric, or another metric")
+    b, v, alone = fitted
     df = n - len(b)
     if cluster is not None:  # the arm with fewer clusters decides how well the error is known
         df = 2 * min(len(np.unique(cluster[own])) for own in (treated, ~treated)) - 2
@@ -221,61 +223,6 @@ def fit_model(
         shown = b[ours] * size, v[np.ix_(ours, ours)] * size * size, alone[:, ours]
     names = [name for one in recipe.vary_by for name in terms[one].names]
     return EffectModel(predictor, tuple(names), kept[first:], *shown, df)
-
-
-def _independent(gram: np.ndarray) -> np.ndarray:
-    """Which columns the ones before them do not already say, by a Cholesky factor grown one column
-    at a time; the first two are always among them (§2.1).
-    """
-    kept, factor = [], np.zeros(gram.shape)
-    for j, own in enumerate(np.diag(gram)):
-        k = len(kept)
-        row = np.linalg.solve(factor[:k, :k], gram[kept, j]) if k else np.empty(0)
-        left = own - row @ row
-        if own > 0.0 and left > DEPENDENT * own:
-            factor[k, :k], factor[k, k] = row, math.sqrt(left)
-            kept.append(j)
-    found = np.zeros(len(gram), dtype=bool)
-    found[kept] = True
-    return found
-
-
-def _least_squares(
-    z: np.ndarray, y: np.ndarray, cluster: np.ndarray | None
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The coefficients, their covariance by sums over clusters, each made as large as it would be
-    had its cluster not drawn the fit towards itself (HC2, CR2), and the directions that one cluster
-    alone informs. A unit without a cluster is one of its own (§2.2).
-    """
-    p = z.shape[1]
-    back = np.linalg.inv(np.linalg.cholesky(z.T @ z).T)
-    white = z @ back  # columns of length 1 at right angles
-    b = back @ (white.T @ y)
-    error = y - z @ b
-    if np.abs(error).max() <= ROUNDING * max(1.0, float((np.abs(z) @ np.abs(b)).max())):
-        reason = "the covariates and the arm explain every value of the metric"
-        _refuse("metric", reason, "covariates that are no copy of the metric, or another metric")
-    if cluster is None:
-        pull = np.einsum("ij,ij->i", white, white)  # the leverage of each unit
-        alone = white[pull >= EXACT]
-        scores = white * (error / np.sqrt(np.maximum(1.0 - pull, 1.0 - EXACT)))[:, None]
-    else:
-        count = int(cluster.max()) + 1
-        own = [white * white[:, [j]] for j in range(p)]
-        inner = np.stack([_sums(cluster, one, count) for one in own], axis=2)
-        pull, turn = np.linalg.eigh(inner)
-        alone = np.swapaxes(turn, 1, 2)[pull >= EXACT]
-        less = np.sqrt(np.maximum(1.0 - pull, 1.0 - EXACT))
-        turned = np.einsum("gij,gi->gj", turn, _sums(cluster, white * error[:, None], count))
-        scores = np.einsum("gij,gj->gi", turn, turned / less)
-    pushed = scores @ back.T
-    v = pushed.T @ pushed
-    return b, v, alone @ back.T
-
-
-def _sums(cluster: np.ndarray, columns: np.ndarray, count: int) -> np.ndarray:
-    """The sum of each column by cluster."""
-    return np.column_stack([np.bincount(cluster, column, count) for column in columns.T])
 
 
 def _refuse(about: str, reason: str, route: str = "without that covariate") -> NoReturn:

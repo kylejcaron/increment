@@ -113,6 +113,10 @@ SECOND = {  # the option of a metric's function or of a spec that needs another 
 }
 
 
+INDEX = incr.surrogate.fit(UNITS, outcome="y", short_term=["w", "older"])
+GAPPY = incr.surrogate.fit(UNITS, outcome="past", short_term=["hole", "w"], missing="skip")
+
+
 def options() -> dict[str, dict]:
     """Each by its name: keywords for the metric, the call and the design, the last two perhaps
     with the function or class they are of. The words come from the package's own lists.
@@ -206,6 +210,10 @@ def written(found: dict) -> tuple[str, dict]:
     first = ("lapse" if gaps else "hit") if binary else ("hole" if gaps else "y")
     columns = {"ratio": (first, "w"), "retention": (first, (2, 4)), "quantile": (first, 0.5)}
     columns["custom"] = (first, counted if "takes" in given else mean_gain)
+    columns["long_term"] = (GAPPY if gaps else INDEX,)
+    # On a table by day the long-term row needs its window, as it needs unit= and exposed=.
+    if kind == "long_term" and "date" in call:
+        given = {"days": 7} | given
     call["design"] = own if own is SCHEDULE else own(**found["with"])
     call["metrics"] = [KINDS[kind](*columns.get(kind, (first,)), **given)]
     if own is SCHEDULE:
@@ -414,6 +422,7 @@ STATEMENTS = (  # the options that change what a warehouse is asked
     *("ratio", "conversion", "custom", "by", "date", "cluster", "missing=skip", "covariate"),
     *("covariates", "category", "covariate_missing=mean", "encouragement", "on takers", "aipw"),
     *("looks=asymptotic", *(f"trend={word}" for word in specs.TRENDS)),
+    "long_term",
 )
 KIND = {"method": "conversion", "looks=exact": "conversion", "takes": "custom"}  # of its metric
 
@@ -424,7 +433,7 @@ def test_every_option_the_package_has_is_among_these():
         for place, keywords in given.items():
             keywords.update(option.get(place, {}))
     of_metric = {name for make in KINDS.values() for name in inspect.signature(make).parameters}
-    always = {"column", "numerator", "denominator", "q", "fn", "band", "others"}
+    always = {"column", "numerator", "denominator", "q", "fn", "band", "others", "index"}
     assert of_metric - always == given["metric"]
     assert set(specs.KEYWORDS) - {"metrics", "arm", "control", "design"} == given["call"]
     assert {type(prior).__name__ for prior in PRIORS.values()} == bayes.SHAPES.keys()

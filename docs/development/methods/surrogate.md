@@ -1,0 +1,347 @@
+# Surrogate index: the method
+
+How `incr.surrogate` fits a prediction of a long-term outcome, how `incr.long_term` reads an experiment through it, and how `incr.surrogate.check` tests it on past experiments. The guide is [long-term effects](../../guides/long-term.md); what the method cannot show is in [limitations](../../limitations.md#surrogate-indexes). Code: `increment/surrogate/index.py` (fit, file, score), `unit.py` (the row), `past.py` and `record.py` (the check), `increment/pool.py` and `increment/least_squares.py`.
+
+**Notation.** A past user `i` of `n` has `p` inputs `z_i` (the short-term columns, then the index's own covariates) and a long-term outcome `y_i`. An experiment has arms `c` and `t`, of `n_c` and `n_t` users. `m_a` is arm `a`'s mean of the inputs, `z̄` the past users' mean of them, `b_0` and `b` the fitted constant and weights, and `I_a = b_0 + b·m_a` the arm's mean index. `V` is the covariance of `(b_0 + b·z̄, b)`: of the index at the past means, then of the weights.
+
+The index `b_0 + b·z` estimates `E[y | z]` (Athey, Chetty, Imbens and Kang, arXiv 1603.09326, Definition 1) when that expectation is a straight line in `z`. A scored column is an index of one input with `b_0 = 0`, `b = 1` and `V = 0`.
+
+## 1. The fit
+
+Ordinary least squares of `y` on a constant and `z`. The columns are moved and scaled first, so that a column far from 0, or in cents, is judged by its spread.
+
+With `u_ij = z_ij − z_1j`, `d_j` the mean of `u_·j`, `s_j = max_i |u_ij − d_j|` and `g = max_i |y_i − y_1|`:
+
+```
+x_ij = (u_ij − d_j) / s_j            A = [1, x]
+ỹ_i  = (y_i − y_1) / g
+β    = (AᵀA)⁻¹ Aᵀỹ,   W its HC2 covariance
+```
+
+A column with `s_j ≤ 1e−12 · max_i |z_ij|` is constant and becomes zeros. Columns that the ones before them already say are refused (see [cate_targeting.md](cate_targeting.md) §2.1). HC2 is as there, §2.2 (MacKinnon and White).
+
+**The way back.** With `B` the matrix with `B_00 = g`, `B_jj = g / s_j` and `B_0j = −(z_1j + d_j) · g / s_j`, and `β` with its constant first:
+
+```
+(b_0, b) = B β + (y_1, 0, …, 0)        V = B̃ W B̃ᵀ
+```
+
+`B̃` is `B` with `B̃_0j = 0`, so that the file holds the constant's error at `z̄ = z_1 + d` and not at 0. An input far from 0 would otherwise make the lift's error the difference of two huge numbers. The constant's printed error is that at 0, `√(aᵀ V a)` with `a = (1, −z̄)`.
+
+**Refused.** `n ≤ p + 1`; an outcome that never varies; columns that explain every value of the outcome; and a column whose weight one past user alone decides. A user with leverage `h_i ≥ 1 − 1e−8` pins a direction of the fit by itself; HC2's divisor `1 − h_i` is then 0, and its error cannot be estimated. If that direction loads a weight (not only the constant) by more than 1e−9, the column is refused.
+
+**Tenths.** For each input, a user's middle rank is `r_i = (#{x < x_i} + #{x ≤ x_i}) / 2`, and the group is `⌊10 r_i / n⌋`. Equal values share a rank and so a group; empty groups are dropped. Each group reports its users, mean input, mean outcome and mean index. No test of straightness is made.
+
+The fit also keeps each input's mean and standard deviation among past users.
+
+## 2. The long-term row
+
+The index is a weighted sum of columns, so its mean and variance in an arm follow from the arm's sums of those columns and their products. The estimate is the plain comparison of the index, the number `incr.mean` gives on a scored column:
+
+```
+D = I_t − I_c                    on the difference
+L = log(I_t / I_c)               on the lift, shown as I_t / I_c − 1
+```
+
+**The weights' error.** `b` is estimated. By the delta method, with `dᵀ = m_t − m_c` and `g_b` the gradient of `L` in `(b_0, b)`:
+
+```
+Var_w(D) = dᵀ V_bb d                          V_bb: V without the constant
+g_b      = (1, m_t − z̄) / I_t − (1, m_c − z̄) / I_c
+Var_w(L) = g_bᵀ V g_b
+```
+
+The constant cancels in the difference and not in the lift.
+
+**Three numbers.** Both errors, and those of a look, come from the variance that the weights give the gap `T − (1 + x) C` at a lift `x`, with `C = I_c` and `T = I_t`. With `d = (0, m_t − m_c)` and `a = (1, m_c − z̄)`, the gradient of the gap in `(b_0 + b·z̄, b)` is `d − x a`, so
+
+```
+w(x) = (d − x a)ᵀ V (d − x a) = gap + 2 · cross · x + base · x²
+gap = dᵀ V d,   cross = −dᵀ V a,   base = aᵀ V a
+```
+
+(`Index.weights_variance`). At one readout `Var_w(D) = w(0) = gap`, and since `g_b = (d − x̂ a) / T` at the estimated lift `x̂ = T/C − 1`, `Var_w(L) = w(x̂) / T²`.
+
+**Added to the users' error.** The total variance is `v_c + v_t + Var_w`, where `v_a` is the sampling variance of arm `a`. History and experiment may share users: if the history was complete before anyone was assigned, assignment is independent of it, so the arms' difference of means has mean zero given the history and is uncorrelated with the history's errors. Both sources are in the bound of Athey and others (Theorem 2).
+
+**Reference.** Student's t. The degrees of freedom are those of the three parts by Satterthwaite's rule:
+
+```
+ν = (v_c + v_t + w)² / (v_c²/(n_c−1) + v_t²/(n_t−1) + w²/(n−p−1))        w = Var_w
+```
+
+The code applies the two-part rule twice (the arms, then the result with `w`), which is exactly this. `n − p − 1` is the history's residual degrees of freedom. It is an approximation, since HC2 errors have no exact t; the simulation measures it.
+
+**Covariate.** With `covariate=`, `m` and `d` are adjusted by the core's shared slope (`slope` in `increment/compare.py`): `m_a − θ (x̄_a − x̄)`. The adjustment is linear in the outcome, so the adjusted difference of the index is the weighted sum of the adjusted differences of its inputs, and `g_b` uses the adjusted means.
+
+**An arm without spread.** Whether there is an estimate, and whether a lift is withheld for it, is what `incr.mean` would say of the scored column. The weights' error widens an interval that the arms give; it does not make one. The lift is withheld where either arm's mean index is not positive, or where it is unreliable by the whole error.
+
+**Under looks** (asymptotic method, [sequential.md](sequential.md) §2.2 and §3) the row is the index compared as a mean, and the three numbers are added to the three of its users' variance at that lift, `v(x) = V(1 + x) = (v0 + 2 v1 + v2) + 2 (v1 + v2) x + v2 x²`, where `v0`, `v1`, `v2` and `V(r)` are those of sequential.md §2.2, for the ratio `r = 1 + x`. The set is every lift with `(T − (1 + x) C)² ≤ K(N) · (v(x) + w(x))`, with `K(N)` the boundary at `N` users, unchanged. The history's error is one draw, fixed before the first user of the experiment arrived: it is the same at every look and does not shrink as users arrive, so it is added whole to the variance of each look. This is an approximation and not a proof: the boundary is that of the users' error, and the history's is taken inside it; §6 measures it. The draw is the same at every look; what it adds is `w(x)` at that look's movement of the columns. Where the change moves them, that part of the width stays as users arrive; where it moves none, the added part shrinks with the users' own. Where unequal arms are levelled, the weights' numbers come from the users kept. The index must be the same at every look; the plan's digest holds it.
+
+**Width at a look.** With `u = N/λ` at the expected `N`, the information there, the tuning solves `u − ln(1 + u) = −2 ln α`, and `K = (1 + 1/u) (ln(1 + u) − 2 ln α) = 1 + u`. At `α = 0.05`, `u = 8.212` and `K = 9.212`, against `1.960² = 3.841` for one readout: the set is `√(9.212 / 3.841) = 1.549` times as wide, for any metric with the same variance. `K(N)` is least at the expected `N`, so it is wider at every other number. At `α = 0.1` the factor is 1.68, at 0.01 it is 1.39.
+
+**Families.** A row with a role joins what a mean of that role joins: at one readout the `secondary` family for a secondary, and with `by=` under a false-discovery rate the family of the metrics with a role. A row without a role joins none at one readout, and with `by=` under a false-discovery rate a family of long-term rows alone. Under looks a secondary joins the family of secondaries; with `by=` under Bonferroni, the default, every metric of the plan, with a role or not, is in one family, each cell at its own level, so a long-term row beside other metrics can lower their level, from the third metric on at the default rates. `segment_correction="none"` makes no family and leaves each level as it is; `"fdr"` is refused.
+
+**Finding.** The method is `index`. A row has a level, a side, a p-value and a finding as a mean of its role does, checked or not; a primary or a guardrail adds to a verdict the sentence that it rests on a prediction. Without a role the finding of a tested row is `reported`, with no word of "higher" or "lower". Where `by=` selects rows under a false-discovery rate, long-term rows without a role are a family of their own: they conclude nothing, so beside the other metrics they would use up rejections that no claim shows, and change what those metrics claim.
+
+**Full detail** adds `furthest_input` and `furthest_input_shift`: the input `j` with the largest `|m_cj − mean_j| / sd_j` against the past users' mean and standard deviation, and that ratio. It decides nothing.
+
+## 3. The check
+
+Each past experiment is read once, as the sums of the outcome `y` and the inputs together, so that `y − I` can be formed, and two-sided whatever `alternative` the spec has: a gap may lie on either side. Its arm sizes are checked as `incr.analyze` checks them, and an experiment off its plan carries the note. The index is checked as fitted: errors are those of the experiment's users, not of the weights. Setting an index beside experiments that waited is the validation Zhang and others ran over 200 tests.
+
+**The gap, per arm and per experiment** (all treatment arms added up):
+
+```
+difference   (ȳ_t − ȳ_c) − (I_t − I_c),   the effect on y − I
+lift         log(ȳ_t / ȳ_c) − log(I_t / I_c)
+```
+
+For the lift, the delta method on the two ratios gives, with `u_i = y_i / ȳ_a − I_i / I_a` in arm `a`:
+
+```
+Var = s²(u_c) / n_c + s²(u_t) / n_t
+```
+
+The gap reported as a lift is `exp(gap) − 1`, the outcome's ratio over the index's. Where a mean is not positive the arm keeps its difference and says why it has no lift.
+
+**The level** of an experiment is `r = ȳ_c / I_c − 1`, control's mean outcome over its mean index less one, with
+
+```
+Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
+```
+
+**Over experiments**, one gap each, on each scale: the average with the Hartung and Knapp interval, the spread by DerSimonian and Laird, and Cochran's test of no spread, as the package pools segments ([heterogeneity.md](heterogeneity.md) §2 and §3; `increment/pool.py`). Arms of one experiment share a control, so pooling arms would count an experiment several times. Below three experiments nothing is pooled. A spread is stated as a size only where the test rejects; otherwise the experiments differ by no more than chance explains.
+
+**Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
+
+**Calls.** For each arm, the outcome's own test and the test the row of §2 would have, two-sided, weights' error included: `higher`, `lower` or `inconclusive` at `α`, on the lift where both have one and else on the difference. The check prints the 3×3 table; the share that agree; the share that would agree by chance, `Σ_c p_c q_c` over the three calls, with `p` the outcome's shares and `q` the index's; and with `better=`, the precision and recall of the call to launch. A wrong weight shows only where the index's columns move; the print says in how many arms the index itself is seen to.
+
+**An arm or experiment without an estimate** (too few users, or none) keeps its reason and is left out of the average, the share and the calls. An arm without one is not added into its experiment's gap.
+
+**The same index.** `+` and `with_check` require the same outcome and columns, and the same constant and weights to nine digits (`math.isclose`, `rel_tol=1e-9`, `abs_tol=1e-12`); otherwise `conflicting_option`. The outcome counts because every scored column has constant 0 and weight 1. `+` also wants the same `alpha` and `better`, and no experiment named twice.
+
+## 4. What segments and summaries answer
+
+**Segments.** The weights' error is shared by all rows of one metric and cancels in a difference of segments where they move the same inputs, so `incr.heterogeneity` compares segments by their users' errors alone. Its pooled intervals therefore leave that error out. In a simulation they covered 0.60 with 500 past users, 0.85 with 2,000, and near the level with 5,000. A note says so.
+
+**A result's full-detail frame** does not hold the errors of the users alone, so `incr.heterogeneity` on the frame compares segments by the wider errors and has no note: it is conservative where the result is not.
+
+**Summaries.** A summary holds the sums of the columns of the index, not its weights, so it answers any index over the same columns, covariate and `missing=`. `incr.Summary.from_stats` holds one column and cannot.
+
+## 5. Not in the interval
+
+- How far the four conditions are from true: the change reaching the outcome only through the inputs, the weights being what moving a column does, the outcome being a line in them, and the experiment's users being like the past ones. A verdict on the row, at one readout or at a look, rests on them too.
+- The error of a model that scored a column, for a scored index.
+- The result of a check: the check never moves or widens a row.
+
+## 6. Simulation
+
+A simulation draws worlds where the true effect is known, and counts how often each 95% interval holds it. `±` is one standard error of the simulation. Seed 0, run at commit `eb1007e08`; the larger run of the false alarms is seed 1000 with 20,000 runs. The script is [simulate_long_term.py at a30927fff](https://github.com/kylejcaron/increment/blob/a30927fffee4f82f41deba1673d2fa527739cad8/scripts/simulate_long_term.py).
+
+### Coverage of the long-term effect
+
+Users per experiment: Normal inputs 16,000 (24,000 over three arms), skewed and zero-heavy spend 200,000, yes/no and revenue outcomes 100,000. In the settings below the four conditions hold. Width is the row's half-width over that of waiting (lift). Numbers in brackets are past users.
+
+| Setting | Lift covered | Difference covered | Width over waiting's |
+|---|---|---|---|
+| Normal inputs [500] | 0.955 ±0.010 | 0.963 ±0.010 | 0.78 |
+| Normal inputs [5,000] | 0.956 ±0.005 | 0.956 ±0.005 | 0.75 |
+| Normal inputs [200,000] | 0.954 ±0.005 | 0.954 ±0.005 | 0.75 |
+| Skewed spend, 30% buy [500] | 0.882 ±0.016 | 0.863 ±0.017 | 0.98 |
+| Skewed spend, 30% buy [5,000] | 0.915 ±0.014 | 0.915 ±0.014 | 0.96 |
+| Skewed spend, 30% buy [200,000] | 0.930 ±0.013 | 0.930 ±0.013 | 0.85 |
+| Zero-heavy spend, 10% buy [500] | 0.905 ±0.015 | 0.875 ±0.017 | 0.88 |
+| Zero-heavy spend, 10% buy [5,000] | 0.920 ±0.014 | 0.882 ±0.016 | 0.88 |
+| Zero-heavy spend, 10% buy [200,000] | 0.940 ±0.012 | 0.943 ±0.012 | 0.87 |
+| Normal, adjusted for the covariate [5,000] | 0.953 ±0.005 | 0.952 ±0.005 | 0.65 |
+| Three arms, the first treatment arm [5,000] | 0.950 ±0.005 | 0.951 ±0.005 | 0.75 |
+| Three arms, the second treatment arm [5,000] | 0.955 ±0.005 | 0.953 ±0.005 | 0.76 |
+| Past users also in the experiment, 31% of it [5,000] | 0.953 ±0.005 | 0.955 ±0.005 | 0.75 |
+
+With 5,000 past users or more and Normal inputs, the row holds 95 of 100, adjusted or not, with three arms, and with past users also in the experiment. With skewed or zero-heavy spend and 500 to 5,000 past users it covered 0.86 to 0.92: skew asks for more past users.
+
+In the next table the straight line is only an approximation, or wrong. All use 200,000 past users. "Index over truth" is the index's effect divided by the true one.
+
+| Setting | Lift covered | Difference covered | Width over waiting's | Index over truth |
+|---|---|---|---|---|
+| Yes/no outcome, more buyers, index on spend and bought | 0.970 ±0.009 | 0.973 ±0.008 | 0.54 | 0.991 ±0.007 |
+| Yes/no outcome, larger baskets, index on spend and bought | 0.835 ±0.019 | 0.833 ±0.019 | 0.53 | 0.541 ±0.024 |
+| Revenue, more buyers, index on spend | 0.015 ±0.006 | 0.005 ±0.004 | 0.43 | 0.501 ±0.006 |
+| Revenue, more buyers, index on spend and bought | 0.975 ±0.008 | 0.973 ±0.008 | 0.54 | 1.013 ±0.007 |
+| Revenue, larger baskets, index on spend | 0.800 ±0.020 | 0.800 ±0.020 | 0.45 | 1.498 ±0.022 |
+| Revenue, larger baskets, index on spend and bought | 0.930 ±0.013 | 0.930 ±0.013 | 0.54 | 0.781 ±0.027 |
+
+A line through spend alone misses revenue that has a step and a curve. A 0/1 column mends the change that makes more people buy, and not the one that makes baskets larger.
+
+### False alarms with no effect
+
+How often the 95% interval excludes zero when treatment does nothing. A right interval does so 5 times in 100.
+
+| Index | Users | Lift interval excludes 0 | Difference interval excludes 0 |
+|---|---|---|---|
+| Valid, 20,000 past users | 16,000 | 0.064 ±0.005 | 0.064 ±0.005 |
+| Valid, 20,000 past users | 160,000 | 0.051 ±0.005 | 0.051 ±0.005 |
+| Confounded, 20,000 past users | 16,000 | 0.050 ±0.005 | 0.050 ±0.005 |
+| Confounded, 20,000 past users | 160,000 | 0.051 ±0.005 | 0.051 ±0.005 |
+| Bent (a line through zero-heavy revenue), 200,000 past users | 16,000 | 0.049 ±0.005 | 0.048 ±0.005 |
+| Bent (a line through zero-heavy revenue), 200,000 past users | 160,000 | 0.051 ±0.005 | 0.050 ±0.005 |
+
+The false alarms stay near 0.05 even for a confounded or a bent index: an index moves only where treatment moves its columns. The row for the valid index with 16,000 users gave 0.064; the same row with another seed and 20,000 runs gave 0.048 ±0.002.
+
+### What a check shows
+
+With 200,000 past users and past experiments of 16,000 users each. `New` is the coverage of the row in a new experiment of the same world. The other columns are how often the check showed something, or the shares it printed. "No spread rejected" is how often the test that all experiments have the same gap said otherwise. A valid world has it, and "Average gap excludes 0", at 0.05.
+
+The worlds: the index is **valid**; its weights are **confounded** and past effects go one way, or both ways; a change also moves the outcome **directly** (by 0.10 on average, or by 0 on average with a spread); the weights are confounded and **70%** of experiments leave the confounded column alone; an amount added to everyone puts them at a **level** 30% above the history's (control's mean is 10.4, not 8, in those rows).
+
+| World | Past | New: lift | New: difference | Average gap excludes 0 | No spread rejected | Arms beyond error | Calls agree | By chance |
+|---|---|---|---|---|---|---|---|---|
+| Valid | 3 |  |  | 0.035 ±0.009 | 0.075 ±0.013 | 0.062 ±0.007 | 0.927 ±0.008 | 0.863 ±0.010 |
+| Valid | 12 | 0.956 ±0.005 | 0.956 ±0.005 | 0.045 ±0.005 | 0.051 ±0.005 | 0.050 ±0.001 | 0.917 ±0.002 | 0.822 ±0.003 |
+| Confounded, one way | 3 |  |  | 0.253 ±0.022 | 0.180 ±0.019 | 0.425 ±0.014 | 0.813 ±0.011 | 0.743 ±0.012 |
+| Confounded, one way | 12 | 0.703 ±0.010 | 0.695 ±0.010 | 0.985 ±0.003 | 0.373 ±0.011 | 0.424 ±0.003 | 0.843 ±0.002 | 0.739 ±0.003 |
+| Confounded, both ways | 3 |  |  | 0.062 ±0.012 | 0.675 ±0.023 | 0.472 ±0.014 | 0.831 ±0.010 | 0.510 ±0.009 |
+| Confounded, both ways | 12 | 0.634 ±0.011 | 0.636 ±0.011 | 0.048 ±0.005 | 0.997 ±0.001 | 0.480 ±0.003 | 0.816 ±0.002 | 0.373 ±0.001 |
+| Direct, mean 0.10 | 3 |  |  | 0.145 ±0.018 | 0.600 ±0.025 | 0.552 ±0.014 | 0.923 ±0.007 | 0.892 ±0.009 |
+| Direct, mean 0.10 | 12 | 0.473 ±0.011 | 0.464 ±0.011 | 0.797 ±0.009 | 0.984 ±0.003 | 0.556 ±0.003 | 0.924 ±0.002 | 0.875 ±0.002 |
+| Direct, mean 0 | 3 |  |  | 0.058 ±0.012 | 0.565 ±0.025 | 0.389 ±0.014 | 0.831 ±0.011 | 0.783 ±0.011 |
+| Direct, mean 0 | 12 | 0.656 ±0.011 | 0.650 ±0.011 | 0.054 ±0.005 | 0.975 ±0.004 | 0.390 ±0.003 | 0.835 ±0.002 | 0.768 ±0.003 |
+| Confounded, 70% still | 3 |  |  | 0.030 ±0.009 | 0.340 ±0.024 | 0.223 ±0.012 | 0.887 ±0.009 | 0.638 ±0.009 |
+| Confounded, 70% still | 12 | 0.833 ±0.019 | 0.828 ±0.019 | 0.195 ±0.020 | 0.760 ±0.021 | 0.217 ±0.006 | 0.880 ±0.005 | 0.552 ±0.004 |
+| Level 30% above | 3 |  |  | 0.330 ±0.024 | 0.085 ±0.014 | 0.363 ±0.014 | 0.915 ±0.008 | 0.848 ±0.010 |
+| Level 30% above | 12 | 0.725 ±0.022 | 0.950 ±0.011 | 0.993 ±0.004 | 0.170 ±0.019 | 0.380 ±0.007 | 0.923 ±0.004 | 0.826 ±0.006 |
+| Valid | 30 |  |  | 0.050 ±0.011 | 0.040 ±0.010 | 0.050 ±0.002 | 0.923 ±0.002 | 0.822 ±0.004 |
+| Valid | 100 |  |  | 0.052 ±0.011 | 0.055 ±0.011 | 0.050 ±0.001 | 0.922 ±0.001 | 0.820 ±0.002 |
+| Confounded, one way | 30 |  |  | 1.000 ±0.000 | 0.642 ±0.024 | 0.424 ±0.005 | 0.838 ±0.004 | 0.735 ±0.004 |
+| Confounded, one way | 100 |  |  | 1.000 ±0.000 | 0.985 ±0.006 | 0.419 ±0.002 | 0.841 ±0.002 | 0.725 ±0.002 |
+| Confounded, both ways | 30 |  |  | 0.052 ±0.011 | 1.000 ±0.000 | 0.475 ±0.005 | 0.816 ±0.004 | 0.351 ±0.002 |
+| Confounded, both ways | 100 |  |  | 0.050 ±0.011 | 1.000 ±0.000 | 0.478 ±0.002 | 0.813 ±0.002 | 0.338 ±0.001 |
+| Direct, mean 0.10 | 30 |  |  | 0.993 ±0.004 | 1.000 ±0.000 | 0.559 ±0.005 | 0.926 ±0.002 | 0.879 ±0.003 |
+| Direct, mean 0.10 | 100 |  |  | 1.000 ±0.000 | 1.000 ±0.000 | 0.555 ±0.002 | 0.924 ±0.001 | 0.874 ±0.002 |
+| Direct, mean 0 | 30 |  |  | 0.043 ±0.010 | 1.000 ±0.000 | 0.393 ±0.004 | 0.837 ±0.003 | 0.767 ±0.004 |
+| Direct, mean 0 | 100 |  |  | 0.045 ±0.010 | 1.000 ±0.000 | 0.395 ±0.002 | 0.837 ±0.002 | 0.766 ±0.002 |
+| Confounded, 70% still | 30 |  |  | 0.637 ±0.024 | 0.965 ±0.009 | 0.220 ±0.004 | 0.879 ±0.003 | 0.539 ±0.002 |
+| Confounded, 70% still | 100 |  |  | 0.998 ±0.003 | 1.000 ±0.000 | 0.218 ±0.002 | 0.880 ±0.002 | 0.533 ±0.001 |
+| Level 30% above | 30 |  |  | 1.000 ±0.000 | 0.280 ±0.022 | 0.388 ±0.004 | 0.924 ±0.002 | 0.825 ±0.004 |
+| Level 30% above | 100 |  |  | 1.000 ±0.000 | 0.620 ±0.024 | 0.387 ±0.002 | 0.922 ±0.001 | 0.821 ±0.002 |
+
+- **Three experiments show little.** In the failing worlds either the average gap or the spread was seen in 37% to 74% of checks. A quiet check of three experiments is weak evidence.
+- **Twelve show most failures.** Either signal was seen in 79% of checks or more.
+- **Direct effects that average 0** do not move the average; the spread shows them.
+- **Read the share of arms beyond their own error.** It is near 0.05 for a valid index with many past users for the size of the experiments, and far above it in the failing worlds. With 500 past users and experiments of 200,000 it was 0.22 for a valid one. With few arms, one beyond its error proves little.
+- **Agreement misleads.** In the world with direct effects of 0.10, calls agree in 92% of arms and the row covers 0.47.
+- **An amount added to everyone moves the lift and not the difference**: the lift is held 0.73 of the time, the difference 0.95.
+
+### A valid index with a small history
+
+Twelve past experiments, all with a valid index.
+
+| Past users | Each experiment | New: lift | New: difference | Average gap excludes 0 | No spread rejected | Arms beyond error | Calls agree | By chance |
+|---|---|---|---|---|---|---|---|---|
+| 500 | 20,000 | 0.968 ±0.009 | 0.968 ±0.009 | 0.172 ±0.019 | 0.068 ±0.013 | 0.072 ±0.004 | 0.940 ±0.003 | 0.866 ±0.005 |
+| 500 | 200,000 | 0.960 ±0.010 | 0.958 ±0.010 | 0.593 ±0.025 | 0.158 ±0.018 | 0.215 ±0.011 | 0.998 ±0.001 | 0.983 ±0.003 |
+| 5,000 | 20,000 | 0.975 ±0.008 | 0.973 ±0.008 | 0.052 ±0.011 | 0.060 ±0.012 | 0.053 ±0.003 | 0.938 ±0.003 | 0.868 ±0.005 |
+| 5,000 | 200,000 | 0.978 ±0.007 | 0.970 ±0.009 | 0.172 ±0.019 | 0.043 ±0.010 | 0.070 ±0.004 | 0.997 ±0.001 | 0.984 ±0.002 |
+| 50,000 | 20,000 | 0.975 ±0.008 | 0.975 ±0.008 | 0.033 ±0.009 | 0.058 ±0.012 | 0.055 ±0.003 | 0.937 ±0.003 | 0.869 ±0.005 |
+| 50,000 | 200,000 | 0.978 ±0.007 | 0.978 ±0.007 | 0.070 ±0.013 | 0.030 ±0.009 | 0.048 ±0.003 | 0.997 ±0.001 | 0.984 ±0.002 |
+
+A valid index can fail a check because its fitted weights are off: the check reads that as a gap. It checks clean from 50,000 past users with experiments of 200,000, and from 5,000 with experiments of 20,000. With 500, the larger the experiments, the more often the average gap excludes 0.
+
+### At every look
+
+Seed 0 at commit `8d20187fb`, 56,000 runs, by [simulate_long_term_looks.py](https://github.com/kylejcaron/increment/blob/8d20187fb12129b2f8b545ea9f24aa248b9f181a/scripts/simulate_long_term_looks.py).
+
+**Fixed before the run.** The cells, and what counts in each run: the true lift outside the row's interval at any look; a long-term primary saying `better` at any look with no true effect; a long-term guardrail clearing its 2% margin at any look when the true loss is exactly 2%. The bar is 0.05 plus three standard errors at 0.05 (0.0707 with 1,000 runs, 0.0792 with 500), for every cell with Normal inputs and for skewed inputs with 5,000 past users or more. Trial runs of the script at 2% of the runs used the same seed, so they were the first runs of each cell; the bars were fixed before any run. A cell over its bar by less than two further standard errors was to be run again at seed 1000 with four times the runs, and one further over failed at once; none was over.
+
+**Worlds.** Arms are equal and drawn at random. *Normal*: the outcome is linear in two inputs and a covariate, with Normal noise. *Skewed*: 30% of users buy, spend is Gamma(2, 25), a second input is a number of visits, drawn as a Normal value around 10, and the noise grows with spend. *none*: no change. *main*: the change moves the first input (by 0.08, or one more buyer in 100). *side*: it moves the second input, which has the smaller weight, by 0.4 of its spread. *loss main* and *loss side*: a true loss of 2% through the one or the other. The conditions of §2 hold in all of them. A `*` marks a cell with no bar.
+
+#### The true lift outside the interval at any look
+
+16,000 users, five looks (24 cells, 1,000 runs each):
+
+| World, inputs | 500 past | 2,000 past | 5,000 past | 50,000 past |
+|---|---|---|---|---|
+| none, normal | 0.005 | 0.006 | 0.010 | 0.009 |
+| none, skewed | 0.001* | 0.011* | 0.004 | 0.006 |
+| main, normal | 0.009 | 0.007 | 0.006 | 0.009 |
+| main, skewed | 0.004* | 0.007* | 0.004 | 0.007 |
+| side, normal | 0.008 | 0.006 | 0.011 | 0.010 |
+| side, skewed | 0.003* | 0.003* | 0.007 | 0.007 |
+
+100,000 users, five looks (16 cells, 500 runs each):
+
+| World, inputs | 500 past | 2,000 past | 5,000 past | 50,000 past |
+|---|---|---|---|---|
+| none, normal | 0.000 | 0.010 | 0.008 | 0.008 |
+| none, skewed | 0.006* | 0.002* | 0.016 | 0.010 |
+| side, normal | 0.006 | 0.002 | 0.004 | 0.008 |
+| side, skewed | 0.002* | 0.002* | 0.004 | 0.012 |
+
+15 looks out to 48,000 users, with 16,000 expected (8 cells, 500 runs each):
+
+| World, inputs | 500 past | 5,000 past |
+|---|---|---|
+| none, normal | 0.008 | 0.016 |
+| none, skewed | 0.006* | 0.012 |
+| side, normal | 0.014 | 0.014 |
+| side, skewed | 0.006* | 0.006 |
+
+Every cell is between 0.000 and 0.016, far under the 0.05 that is promised, and no cell with a bar is near it. The row is conservative here. That is what to expect of an interval that must hold at every number of users, however often it is read: at five or fifteen looks only a few of those chances to miss are taken, and at the planned number of users the interval is already 1.549 times one readout's (§2). No interval was missing and no row had a reason in any of these 48 cells.
+
+#### The verdicts
+
+With no true effect, the long-term primary said `better` at some look in 0.000 to 0.008 of runs (cells of *none*: at most 0.005 with 16,000 users, 0.008 with 100,000, 0.008 at 15 looks). At a true loss of exactly the margin, the guardrail cleared it in:
+
+16,000 users, five looks (16 cells, 1,000 runs each):
+
+| World, inputs | 500 past | 2,000 past | 5,000 past | 50,000 past |
+|---|---|---|---|---|
+| loss main, normal | 0.006 | 0.004 | 0.010 | 0.004 |
+| loss main, skewed | 0.006* | 0.011* | 0.010 | 0.009 |
+| loss side, normal | 0.007 | 0.001 | 0.008 | 0.009 |
+| loss side, skewed | 0.009* | 0.006* | 0.005 | 0.010 |
+
+That is 0.001 to 0.011.
+
+#### What the weights' error adds
+
+The half-width of the row over that of the scored column, at the last look, 16,000 users (the median over the first 50 runs of each cell):
+
+| World, inputs | 500 past | 2,000 past | 5,000 past | 50,000 past |
+|---|---|---|---|---|
+| none, normal | 1.00 | 1.00 | 1.00 | 1.00 |
+| none, skewed | 1.01 | 1.00 | 1.00 | 1.00 |
+| main, normal | 1.02 | 1.01 | 1.00 | 1.00 |
+| main, skewed | 1.02 | 1.00 | 1.00 | 1.00 |
+| side, normal | 1.43 | 1.13 | 1.05 | 1.01 |
+| side, skewed | 1.46 | 1.13 | 1.05 | 1.01 |
+
+With few past users the added width is large where a change moves the weakly weighted input a long way (up to 1.46), and next to nothing where it moves the main one (1.00 to 1.02).
+
+Leaving the error out is not safe. In the *side*, Normal world with 500 past users and 100,000 users, the scored column read at the same five looks had the true lift outside its interval in 0.287 ±0.014 of 1,000 runs, against the row's 0.006 (the script run with `--selftest --seed 7 --runs-scale 5`). A plain one-readout interval of the row itself, read at five looks with no true effect, 500 past users and 16,000 users, missed in 0.131 ±0.011.
+
+#### A change that also acts outside the inputs (no bar)
+
+The shop of the guide: the index is fitted on 14-day spend, purchases and a covariate. In *hidden-primary* one more user in 100 buys and repeat revenue falls by 10%; in *hidden-guardrail* repeat revenue falls by 10% alone. The true lifts, in closed form, are -1.18% and -3.18%. The long-term row is read as a primary and as a guardrail with a 2% margin.
+
+| World | Past users | Users | True lift | Primary `better`, one readout | Guardrail clears, one readout | Primary `better`, any of five looks | Guardrail clears, any of five looks |
+|---|---|---|---|---|---|---|---|
+| hidden-primary | 5,000 | 16,000 | -1.18% | 0.268 ±0.020 | 0.866 ±0.015 | 0.074 ±0.012 | 0.536 ±0.022 |
+| hidden-primary | 50,000 | 16,000 | -1.18% | 0.282 ±0.020 | 0.848 ±0.016 | 0.094 ±0.013 | 0.518 ±0.022 |
+| hidden-guardrail | 5,000 | 16,000 | -3.18% | 0.036 ±0.008 | 0.336 ±0.021 | 0.006 ±0.003 | 0.110 ±0.014 |
+| hidden-guardrail | 50,000 | 16,000 | -3.18% | 0.022 ±0.007 | 0.348 ±0.021 | 0.002 ±0.002 | 0.098 ±0.013 |
+| hidden-primary | 5,000 | 100,000 | -1.18% | 0.936 ±0.011 | 1.000 ±0.010 | 0.718 ±0.020 | 1.000 ±0.010 |
+| hidden-primary | 50,000 | 100,000 | -1.18% | 0.936 ±0.011 | 1.000 ±0.010 | 0.684 ±0.021 | 1.000 ±0.010 |
+| hidden-guardrail | 5,000 | 100,000 | -3.18% | 0.018 ±0.006 | 0.936 ±0.011 | 0.004 ±0.003 | 0.678 ±0.021 |
+| hidden-guardrail | 50,000 | 100,000 | -3.18% | 0.030 ±0.008 | 0.938 ±0.011 | 0.002 ±0.002 | 0.752 ±0.019 |
+
+Where every run agrees, the `±` shown is the error at a rate of 0.05.
+
+In *hidden-primary* the true loss is inside the margin, so a guardrail that clears is right; what misleads is a primary that says `better`: 0.268 and 0.282 of experiments of 16,000 users and 0.936 of 100,000 at one readout, and 0.074 to 0.094 and 0.684 to 0.718 at any of five looks. In *hidden-guardrail* the true loss is beyond the margin, and the guardrail cleared it in 0.336 to 0.348 at 16,000 users and 0.936 to 0.938 at 100,000 at one readout (0.098 to 0.110 and 0.678 to 0.752 at looks). More users make the wrong verdict more certain, not less.
+
+## References
+
+- Athey, S., Chetty, R., Imbens, G. and Kang, H. Estimating Treatment Effects using Multiple Surrogates: The Role of the Surrogate Score and the Surrogate Index. arXiv 1603.09326.
+- Zhang, V., Zhao, M., Dimakopoulou, M., Le, A. and Kallus, N. Evaluating the Surrogate Index as a Decision-Making Tool Using 200 A/B Tests at Netflix. arXiv 2311.11922.
+- The pooled interval, the spread and the test of no spread (Hartung and Knapp; DerSimonian and Laird; Cochran) are derived in [heterogeneity.md](heterogeneity.md) §2 and §3.

@@ -11,7 +11,7 @@ from pathlib import Path
 from types import UnionType
 from typing import Any, get_args, get_origin
 
-from increment import _units, cells, sample_ratio
+from increment import _units, cells, sample_ratio, words
 from increment.cells import NUMBERED, Day, Decision, Effect, Note, Row
 from increment.design import label
 from increment.errors import ALTERNATIVES, SHOWN, check_choice, keep, one_of, refuse
@@ -211,6 +211,11 @@ class Result(Printed):
             each |= {f"decision for {arm}": one for arm, one in arms.items()}
             said = [*(code for one in each.values() for code in one.reasons), *said]
             found += [f"{name}: {self._said(one)}" for name, one in each.items()]
+            found += self._on_prediction()
+        elif not {"incomplete_scope", "allocation_not_checked"} & {*self.decision.reasons} and any(
+            metric.kind != "custom" for metric in self.spec.metrics
+        ):  # not where a role gives no verdict: by=, trend=, arm sizes no test can check, custom
+            found.append(f"decision: {cells.NO_ROLE}")
         if self.sample_ratio.finding != "unavailable":
             found.append(f"arm sizes: {self.sample_ratio.said}")
         if self.loaded:
@@ -223,6 +228,15 @@ class Result(Printed):
         means = cells.DECISION_REASONS | cells.REASONS  # a statistic of your own has its own words
         found += [f"{code}: {means[code]}" for code in dict.fromkeys(said) if code in means]
         return [*found, *map(str, self.notes)]
+
+    def _on_prediction(self) -> list[str]:
+        """That a verdict rests on a long-term metric, where one was reached and does."""
+        roles = ("primary", "guardrail")
+        predicted = [one.name for one in self.spec.metrics if one.index and one.role in roles]
+        verdicts = {one.verdict for one in (self.decision, *self.decision.arms.values())}
+        if not predicted or verdicts == {"not_evaluated"}:
+            return []
+        return [f"{words.explain('verdict_on_prediction')} Predicted: {', '.join(predicted)}."]
 
     def _planned(self) -> str:
         """When the plan was made, as far as a file can tell someone who was not there."""
@@ -240,11 +254,7 @@ class Result(Printed):
             for name in ("margin_lift", "margin_diff")
             if (margin := getattr(metric, name)) is not None
         }
-        whys = []
-        for code in decided.reasons:
-            about = ", ".join(margins.get(name, name) for name in decided.metrics.get(code, ()))
-            whys.append(f"{code}: {about}" if about else code)
-        return f"{decided.verdict} ({'; '.join(whys)})" if whys else decided.verdict
+        return decided._line(margins)
 
     def _parts(self) -> list[Piece]:
         """The default frame as a table, then the decision, the arm sizes, what each reason means and
@@ -284,7 +294,7 @@ def rows_with(rows: Sequence[ResultRow], call: str, **keys: object) -> Sequence[
 
 
 def load(path: str | PathLike) -> Any:
-    """The spec, the result, the summary or the targeting rule saved at a path."""
+    """The spec, result, summary, targeting rule or surrogate index saved at a path."""
     if Path(path).is_dir():
         route = f"incr.Store({str(path)!r}).load('<experiment>') for a result a store keeps there, "
         route += "or incr.load('<one file>')"
@@ -308,7 +318,7 @@ def load(path: str | PathLike) -> Any:
 def made_of(saved: Mapping[str, object], source: str) -> Result:
     """The result in the keys of a saved file, checked; `source` is where the file was."""
     if saved["holds"] != "result":
-        known = "a spec, a result, a summary or a targeting rule"
+        known = "a spec, a result, a summary, a targeting rule or a surrogate index"
         reason = f"it holds a {saved['holds']}, and only {known} can be loaded"
         unreadable(source, reason)
     try:

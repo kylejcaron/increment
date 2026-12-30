@@ -42,7 +42,13 @@ def declared(
     """The spec with the one metric asked about, refused for what needs no data to see; `ranks`
     when the units are to be ranked.
     """
-    spec = (spec or Spec()).adding(**given)
+    spec, given = spec or Spec(), dict(given)
+    if given.get("metrics") is not None:
+        given["metrics"] = Spec(metrics=given["metrics"]).metrics  # an iterator is read once
+    metrics = given.get("metrics") or spec.metrics or ()
+    if any(one.index is not None for one in metrics):  # before a design that it cannot take
+        _metric(Spec(metrics=metrics, date=given.get("date") or spec.date), metric)
+    spec = spec.adding(**given)
     found = _metric(spec, metric)
     _check_spec(spec, found, recipe, ranks=ranks)
     return spec.replace(metrics=[found])
@@ -61,6 +67,13 @@ def _metric(spec: Spec, name: str | None) -> Metric:
         route = f"metric=<one of {', '.join(map(repr, metrics))}>"
         refuse(code, field="metric", value=name, allowed=tuple(metrics), route=route)
     found = metrics[name]
+    if found.index is not None:
+        table = "<a table with one row per user and no gaps, each column over the user's full "
+        route = f"data=index.score({table}window alone>) and "
+        route += f"incr.mean('{found.index.outcome}_index') in place of {written(found)}"
+        route += "" if spec.date is None else " without date="
+        reason = "a rule is fitted on one column of the table, which the index is once scored"
+        refuse("unsupported", field="metric", value=name, route=route, reason=reason)
     if found.kind not in ("mean", "conversion"):
         route = " and ".join(f"incr.mean({column!r})" for column in found.measured)
         route += ", each in a call of its own" if found.kind == "ratio" else ""

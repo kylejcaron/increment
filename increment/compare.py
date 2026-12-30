@@ -4,8 +4,8 @@ conversion's row. Section numbers are those of docs/development/methods/plain.md
 `cells` serves a whole reading, `compare` any two arms, both with or without one numeric covariate;
 "cuped" before a section means docs/development/methods/cuped.md. The pieces other units call on their
 own moments are `mean_of`, `ratio_of`, `per_unit`, `slope`, `error_of` and `balance_note`; one
-with an estimate of its own makes the same rows by `fault`, `apart`, `unavailable`, `unit_row` and,
-where the arms' values share an error, `joint_row`.
+with an estimate of its own makes the same rows by `fault`, `apart`, `unit_estimates`,
+`unavailable`, `unit_row` and, where the arms' values share an error, `joint_row`.
 """
 
 import math
@@ -239,13 +239,32 @@ def _over_units(
     key: Key, kind: str, control: Moments, treatment: Moments, covariate: str | None = None
 ) -> Cell:
     """The log ratio and the difference of two arms, each with its own Welch t."""
+    found = unit_estimates(key, kind, control, treatment, covariate)
+    if isinstance(found, Cell):
+        return found
+    known, log, diff, notes = found
+    return Cell(key, partial(unit_row, known, log, diff), notes=notes)
+
+
+def unit_estimates(
+    key: Key,
+    kind: str,
+    control: Moments,
+    treatment: Moments,
+    covariate: str | None = None,
+) -> Cell | tuple[Row, Estimate | None, Estimate, tuple[Note, ...]]:
+    """What two arms of units are tested by, or the cell that says why there is no estimate.
+
+    The row is not yet tested; the estimates are of the log ratio, None without a lift, and of the
+    difference.
+    """
     if reason := fault(key, kind, control, treatment):
         return unavailable(key, reason)
     arms, notes = (control, treatment), ()
     one, other = raw = tuple(map(ratio_of if kind == "ratio" else mean_of, arms))
     errors = tuple(map(denominator_error, arms)) if kind == "ratio" else ()
     if covariate is not None:
-        x = control.names.index(covariate)
+        x = control.names.index(covariate, 1)  # the first column is the outcome, whatever named
         found = _adjusted(kind, arms, x)
         if isinstance(found, str):
             return unavailable(key, found)
@@ -280,7 +299,7 @@ def _over_units(
     if not reason:
         log = _estimate(log_ratio(other.value / one.value), one.log_se, other.log_se, df)
     diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
-    return Cell(key, partial(unit_row, known, log, diff), notes=notes)
+    return known, log, diff, notes
 
 
 def _estimate(point: float, se_one: float, se_other: float, df: tuple[int, int]) -> Estimate:
