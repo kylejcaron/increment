@@ -188,7 +188,7 @@ What a check cannot show:
 - A record as of a day reads each experiment as last saved before that day, so a later save does not change an earlier record. An experiment first saved after that day is missing from it (`no_run`).
 - A lift is left out where an arm's average is too close to zero for its noise (`unreliable_lift`). That holds for an experiment estimated with a covariate too, even where its own lift looks precise.
 - When the experiments' standard errors differ by more than a few hundred times, there is no forecast and no total (`model_not_integrated`). A programme close to that limit can take about ten seconds.
-- The simulation covered a heavily skewed mean only. Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users and several treatment arms. The rule that leaves out a lift too noisy to report was not exercised, since no simulated experiment came near it; it rests on a probe that draws averages directly (method note, section 2).
+- The simulation covered a heavily skewed mean only. Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users and several treatment arms. The rule that leaves out a lift too noisy to report left out 7 of the 134,000 simulated experiments, too few to measure it; it rests on a probe that draws averages directly (method note, section 2).
 
 The [guide](guides/track-record.md) shows the calls, and [what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) in the method note gives the simulation's settings and counts.
 

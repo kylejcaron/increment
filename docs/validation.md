@@ -79,7 +79,7 @@ The fast tests run on every change to the code. They hold results to SciPy, to f
 - **A strong covariate from before.** In the public sets the best one takes little off the error, or is not balanced.
 - **Percentiles, cross-fitted adjustment, shrunken segments and priors** have only 0.1, a bootstrap or simulations beside them. Agreement with 0.1 is weak evidence, as 0.2 was written to give its numbers.
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
-- **The track record beyond a skewed mean.** Its simulations covered a heavily skewed mean only. Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users and several treatment arms. The rule that leaves out a lift too noisy to report was not exercised, since no simulated experiment came near it; it rests on a probe that draws averages directly (method note, section 2).
+- **The track record beyond a skewed mean.** Its simulations covered a heavily skewed mean only. Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users and several treatment arms. The rule that leaves out a lift too noisy to report left out 7 of the 134,000 simulated experiments, too few to measure it; it rests on a probe that draws averages directly (method note, section 2).
 
 
 ## Tell us about a number that is wrong
