@@ -15,6 +15,7 @@ import increment as incr
 from validation._report import Figure, Measured, study
 
 PAGE = "docs/guides/small-samples.md"
+LIMITS = "docs/limitations.md"
 CHECKED = "docs/validation.md"
 SIZES = ((2, 2), (5, 5), (20, 20), (30, 30), (120, 12), (100, 100))  # control and treatment units
 RATES = np.concatenate(([0.0002, 0.001, 0.0015], np.arange(0.005, 0.996, 0.005)))  # 202 rates
@@ -62,7 +63,7 @@ def _weights(units: int, rates: np.ndarray) -> np.ndarray:
 
 
 def _sums(n: int, m: int) -> tuple[np.ndarray, np.ndarray]:
-    """Over every pair of rates (control, treatment): the chance of a finding, and of a held interval."""
+    """Over every pair of rates: the chance of a finding, and of a held interval."""
     rows = _rows(n, m, METRIC)
     found = _grid(rows, lambda row: row.finding in ("higher", "lower")).astype(float)
     low = _grid(rows, lambda row: np.nan if row.effect_lower is None else row.effect_lower)
@@ -151,17 +152,18 @@ def _power() -> float:
             PAGE,
             "largest chance that the interval misses the truth, "
             "over 202 rates from 0.0002 to 0.995, lift and difference",
-            "5%",
+            "7%",
             kind="at most",
-            near="true effect missed",
+            near="missed the truth in at most 7%",
         ),
         "coverage": Figure(
             PAGE,
             "smallest chance that the interval holds the truth, "
             "over 202 rates from 0.0002 to 0.995, lift and difference",
-            "95%",
+            "93%",
             kind="at least",
             near="Few conversions",
+            also=((LIMITS, "control almost never converts"),),
         ),
         "null checked": Figure(CHECKED, "largest chance of a finding with equal rates", "4.98%"),
         "coverage checked": Figure(

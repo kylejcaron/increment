@@ -30,9 +30,10 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | the same, with the order drawn at 0.8 and not 0.5 | 59% | the same note |
 | a coin at 0.2 with an event in 1 of 20 windows | 92% | yes, below 10 windows with an event |
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
+| few conversions where control almost never converts, 30 an arm | 93% | no |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
-Conversions with few events are not on this list: they are tested exactly and hold at every size.
+Conversions with few events are tested exactly, so the verdict keeps its promise at every size; their intervals are on this list where control almost never converts.
 
 [Small samples](guides/small-samples.md) says what to do in each case. Equal arms and more users help everywhere.
 
