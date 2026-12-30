@@ -24,7 +24,7 @@ def _steps(
         seed=int(rng.integers(2**32)),
         control="control",
     )
-    steps = pl.DataFrame({"step": range(law.washout + law.observe)})
+    steps = pl.DataFrame({"step": range(law.steps)})
     return schedule, schedule.to_frame("polars").join(steps, how="cross")
 
 
