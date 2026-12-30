@@ -2,9 +2,12 @@
 
 The newest release comes first. [GitHub releases](https://github.com/kylejcaron/increment/releases) have the notes of each version.
 
-## 0.2.0a3
+## Unreleased
 
 - A result in which no metric has a role now says under its table that nothing is decided, and what to give a role. `print(result.decision)` says each reason in a sentence. No number changes.
+- **A later look from a warehouse log is no longer refused when nothing changed.** It touched looks (`sequential=`) read from an `incr.Exposures` on DuckDB or PostgreSQL where amounts are not whole numbers: fractions, averages, and money with refunds. The warehouse added a user's rows in another order from one query to the next, the user's total differed in its last digits, and the look stopped with `changed_look`. Where a row per user is fetched, a user's amounts are now added in the order of their values, so the total is the same every time. It can differ from an earlier release's in its last digits. So a plan whose looks were saved before this release can be refused once more. If no value of yours changed, call once with the same plan and without `previous=`: the interval is the one you would have had, but a metric you froze is no longer frozen. Results whose totals stay in the warehouse are unchanged.
+- **Long-term effects from a surrogate index.** `incr.surrogate.fit` predicts an outcome such as 180-day revenue from what each user did early on, `incr.long_term(index)` reads an experiment through the prediction, at one readout or at looks with `method="asymptotic"`, and `incr.surrogate.check` checks it on past experiments. Its row is `reported`; with `role=` it decides like any metric, and the verdict says that it rests on a prediction. See [long-term effects](../guides/long-term.md). No existing number changes.
+- `incr.heterogeneity.test` reads a table of estimates whose rows are experiments, under a column `experiment`.
 
 ## 0.2.0a2
 

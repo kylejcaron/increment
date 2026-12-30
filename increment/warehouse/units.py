@@ -41,9 +41,10 @@ class UnitSteps:
         *,
         cluster: str | None = None,
         uptake: tuple[str, int | None] | None = None,
+        fetched: bool = False,
     ) -> None:
         self.said, self.names = said, tuple(dict.fromkeys(names))
-        self.cluster, self.uptake = cluster, uptake
+        self.cluster, self.uptake, self.fetched = cluster, uptake, fetched
         check_spelling("metrics", self.names)
         known = tuple(dict.fromkeys((*said.measures, *said.table.columns, DAY)))
         for name in self.names:
@@ -308,7 +309,14 @@ class UnitSteps:
             return {f"low_{name}": value.min(where=fits)}
         if measure.kind == "max":
             return {f"high_{name}": value.max(where=fits)}
-        return {f"sum_{name}": self.query.total(value, fits)}
+        return {f"sum_{name}": self._sum_of(value, fits)}
+
+    def _sum_of(self, values: object, where: object) -> object:
+        """A unit's sum: in the order of its values where a row per unit is fetched, so that a later
+        look reads the same bits (§3.5). Elsewhere the SQL stays as it was.
+        """
+        add = self.query.unit_total if self.fetched else self.query.total
+        return add(values, where)
 
     def _units(self) -> object:
         """Every enrolled unit with its values over whole windows (§2.4)."""
@@ -367,7 +375,7 @@ class UnitSteps:
                     continue
                 held = days[f"{state}_{name}"]
                 if state == "sum" and one.kind != "distinct":
-                    total = self.query.total(held, inside)
+                    total = self._sum_of(held, inside)
                 else:
                     total = getattr(held, add)(where=inside)
                 found[f"{state}_{name}"] = total
@@ -632,7 +640,8 @@ def unit_table(said: Exposures, spec: Spec | None, keep: Iterable[str]) -> objec
         names += [*split_by(None, spec), *filter(None, [uptake]), *keep]
     names = [name for name in names if name not in (DAY, cluster)]
     within = getattr(spec.design, "uptake_days", None) if uptake else None
-    found = UnitSteps(said, names, cluster=cluster, uptake=uptake and (uptake, within))
+    took = uptake and (uptake, within)
+    found = UnitSteps(said, names, cluster=cluster, uptake=took, fetched=True)
     units = found.table.filter(found.table.counted)
     _check_copy(found, units)
     if uptake:  # a copy says 0 or 1 of every unit

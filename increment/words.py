@@ -31,7 +31,8 @@ _TABLE = {
         "finding",
     ): "higher, lower are conclusions given when the metric does not say which way is good, and "
     "better, worse when it does (worse with a margin means beyond it); no_worse; inconclusive; "
-    "unavailable; monitoring for a row of one day; reported for your own statistic",
+    "unavailable; monitoring for a row of one day; reported for your own statistic and for a "
+    "long-term row without a role",
     ("reason",): "why a number on the row is missing",
     (
         "decision",
@@ -103,6 +104,12 @@ _TABLE = {
     ("windows_control", "windows_treatment"): "the windows of the arm that are compared",
     ("assigned_control", "assigned_treatment"): "the windows of the arm in the schedule",
     ("control_first", "treatment_first"): "how many of the draws began a cycle with this arm",
+    ("furthest_input",): "the column of the index whose mean in control is furthest from its mean "
+    "among the past users it was fitted on; empty for a column you scored",
+    (
+        "furthest_input_shift",
+    ): "how far control's mean of furthest_input is from the past users' mean of it, in their "
+    "standard deviations",
     ("run",): "the run of the store that the row is from",
     ("saved",): "when that run was saved",
     # Words that stand in the cells of a table.
@@ -131,7 +138,10 @@ FINDINGS = {
     "inconclusive": "the test does not settle it, which is no proof that there is no effect",
     "unavailable": "it could not be tested, which is not the same as finding no effect",
     "monitoring": "a row of one day is for watching and concludes nothing",
-    "reported": "your own statistic, shown as you gave it: nothing is concluded from it",
+    "reported": "a statistic of your own or a long-term row without a role, shown with no "
+    "conclusion drawn from it",
+    "verdict_on_prediction": "the verdict rests on a prediction of a long-term outcome, so it holds "
+    "only under the conditions that the note on that metric's row states",
     "consistent": "the arm sizes are not shown to differ from the planned shares",
     "mismatch": "the arm sizes do not fit the planned shares: a gap this large is unlikely to be "
     "chance",
