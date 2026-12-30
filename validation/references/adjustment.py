@@ -12,6 +12,7 @@ docs/development/methods/observational.md. Run it from the repository root with
 """
 
 import json
+import re
 import zlib
 from pathlib import Path
 
@@ -26,15 +27,6 @@ OUT = Path(__file__).resolve().parents[2] / "tests" / "references" / "adjustment
 # The chance is always the first covariate: the learners of the chance read that column.
 CASES = [
     {
-        "name": "120 units in two arms with known chances, five folds",
-        "seed": 20260402,
-        "n": 120,
-        "arm": None,
-        "adjust": ["chance", "age", "past"],
-        "folds": 5,
-        "alpha": 0.05,
-    },
-    {
         "name": "three units in each arm, two folds, one covariate",
         "seed": 7,
         "n": 6,
@@ -44,7 +36,7 @@ CASES = [
         "alpha": 0.05,
     },
     {
-        "name": "alpha of one in a million",
+        "name": "40 units with known chances, five folds, alpha of one in a million",
         "seed": 11,
         "n": 40,
         "arm": None,
@@ -56,7 +48,8 @@ CASES = [
 
 
 def draw(seed: int, n: int, arm: list[str] | None) -> dict[str, np.ndarray]:
-    """Covariates, a known chance, an arm drawn from it and an outcome, all rounded first."""
+    """Covariates, a known chance, an arm drawn from it unless one is given, and an outcome,
+    all rounded first."""
     rng = np.random.default_rng(seed)
     age = np.round(rng.normal(40.0, 9.0, n), 2)
     past = np.round(rng.normal(0.0, 1.0, n), 2)
@@ -96,17 +89,7 @@ class Linear(RegressorMixin, BaseEstimator):
         return np.column_stack([np.ones(len(x)), x]) @ self.b_
 
 
-class Chance(RegressorMixin, BaseEstimator):
-    """The known chance of the arm, which is the first column."""
-
-    def fit(self, x, d):
-        return self
-
-    def predict(self, x):
-        return x[:, 0]
-
-
-class ChanceClassifier(ClassifierMixin, BaseEstimator):
+class Chance(ClassifierMixin, BaseEstimator):
     """The known chance as probabilities of the two arms."""
 
     def fit(self, x, d):
@@ -135,7 +118,7 @@ def estimate(case: dict, data: dict[str, np.ndarray]) -> dict[str, dict[str, flo
     irm = dml.DoubleMLIRM(
         units,
         ml_g=Linear(),
-        ml_m=ChanceClassifier(),
+        ml_m=Chance(),
         n_folds=k,
         score="ATE",
         normalize_ipw=True,
@@ -156,15 +139,15 @@ def estimate(case: dict, data: dict[str, np.ndarray]) -> dict[str, dict[str, flo
         "dml": {
             "diff": float(plr.coef[0]),
             "diff_se": float(plr.se[0]),
-            "lower": float(dml_low),
-            "upper": float(dml_high),
+            "diff_lower": float(dml_low),
+            "diff_upper": float(dml_high),
         },
         "aipw": {"diff": float(irm.coef[0])},
         "iptw": {
             "diff": float(wls.params[1]),
             "diff_se": float(wls.bse[1]),
-            "lower": float(iptw_low),
-            "upper": float(iptw_high),
+            "diff_lower": float(iptw_low),
+            "diff_upper": float(iptw_high),
         },
     }
 
@@ -182,40 +165,6 @@ def case_result(case: dict) -> dict:
     }
 
 
-def _members(mapping: dict, indent: int) -> list[str]:
-    pad = " " * indent
-    items = list(mapping.items())
-    return [
-        f"{pad}{json.dumps(key)}: {json.dumps(value)}{',' if i < len(items) - 1 else ''}"
-        for i, (key, value) in enumerate(items)
-    ]
-
-
-def dump(out: dict) -> str:
-    """JSON with each case's arrays on one line, as the R references write them."""
-    lines = [
-        "{",
-        f'  "tool": {json.dumps(out["tool"])},',
-        f'  "generator": {json.dumps(out["generator"])},',
-        '  "cases": [',
-    ]
-    for c, case in enumerate(out["cases"]):
-        lines += [
-            "    {",
-            f'      "name": {json.dumps(case["name"])},',
-            f'      "adjust": {json.dumps(case["adjust"])},',
-            f'      "folds": {case["folds"]},',
-            '      "inputs": {',
-            *_members(case["inputs"], 8),
-            "      },",
-            '      "expected": {',
-            *_members(case["expected"], 8),
-            "      }",
-            "    }," if c < len(out["cases"]) - 1 else "    }",
-        ]
-    return "\n".join([*lines, "  ]", "}"]) + "\n"
-
-
 out = {
     "tool": (
         f"doubleml {dml.__version__} (PLR, IRM with the ATE score), "
@@ -224,5 +173,9 @@ out = {
     "generator": "validation/references/adjustment.py",
     "cases": [case_result(case) for case in CASES],
 }
-OUT.write_text(dump(out))
+# Each innermost list or group of numbers on one line, as the R generators write them.
+text = re.sub(
+    r"[\[{][^\[\]{}]*[\]}]", lambda one: json.dumps(json.loads(one[0])), json.dumps(out, indent=2)
+)
+OUT.write_text(text + "\n")
 print(f"wrote {OUT}")

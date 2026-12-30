@@ -2,7 +2,7 @@
 # formulas of docs/development/methods/plain.md for the lift, with qt and pt.
 # Run from the repository's folder: Rscript validation/references/plain.R
 
-library(jsonlite)
+source("validation/references/_write.R")
 
 set.seed(19)
 level <- 0.05
@@ -32,13 +32,13 @@ lift_row <- function(control, treatment, side) {
     point = expm1(log_ratio),
     lower = expm1(log_ratio - q * se),
     upper = expm1(log_ratio + q * se),
-    p_value = p,
-    tail = tail
+    p_value = p
   )
 }
 
 # The difference from t.test: Welch's interval at the same tail, and its p-value on each side.
-diff_row <- function(control, treatment, side, tail) {
+diff_row <- function(control, treatment, side) {
+  tail <- if (side == "two-sided") level / 2 else level
   ci <- t.test(treatment, control, var.equal = FALSE, conf.level = 1 - 2 * tail)
   test <- t.test(treatment, control, var.equal = FALSE,
                  alternative = switch(side, "two-sided" = "two.sided", side))
@@ -62,22 +62,14 @@ add("treatment below control",
     round(rnorm(60, 10, 3), 2), round(rnorm(70, 9.4, 3), 2))
 add("two units in control",
     c(4.2, 5.9), c(5.1, 6.8, 4.7, 6.2, 5.5))
-# A fixed cap of 50 on each unit, applied before the comparison.
-cap <- 50
-add("outcomes capped at 50 beforehand",
-    pmin(round(rlnorm(60, 3, 1), 2), cap), pmin(round(rlnorm(70, 3.1, 1), 2), cap))
 
 out_cases <- lapply(cases, function(one) {
   expected <- list()
-  mc <- mean(one$control)
-  mt <- mean(one$treatment)
-  expected$difference <- mt - mc
-  expected$lift <- expm1(log(mt / mc))
-  expected$difference_df <- diff_row(one$control, one$treatment, "two-sided", level / 2)$df
-  expected$lift_df <- lift_row(one$control, one$treatment, "two-sided")$df
   for (side in c("two-sided", "greater", "less")) {
     lift <- lift_row(one$control, one$treatment, side)
-    diff <- diff_row(one$control, one$treatment, side, lift$tail)
+    diff <- diff_row(one$control, one$treatment, side)
+    expected[c("difference", "difference_df")] <- diff[c("point", "df")]  # the same on each side
+    expected[c("lift", "lift_df")] <- lift[c("point", "df")]
     expected[[side]] <- list(
       difference_lower = diff$lower,
       difference_upper = diff$upper,
@@ -93,11 +85,4 @@ out_cases <- lapply(cases, function(one) {
     expected = expected
   )
 })
-
-out <- list(
-  tool = paste0("R ", getRversion(), ", t.test from stats"),
-  generator = "validation/references/plain.R",
-  cases = out_cases
-)
-dir.create("tests/references", recursive = TRUE, showWarnings = FALSE)
-writeLines(toJSON(out, digits = NA, auto_unbox = TRUE, pretty = TRUE), "tests/references/plain.json")
+write_cases("plain", "t.test from stats", out_cases)

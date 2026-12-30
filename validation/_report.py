@@ -2,7 +2,7 @@
 
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, NamedTuple
 
@@ -50,9 +50,18 @@ def read(shown: str) -> tuple[float, float, float]:
 
 
 def share(hits: int, runs: int) -> Measured:
-    """A share of the runs, with an error that is never zero."""
+    """A share of the runs, with an error that is never zero; of no runs NaN, which is `moved`."""
+    if runs == 0:
+        return Measured(math.nan, math.nan)
     p = (hits + 2) / (runs + 4)
     return Measured(hits / runs, math.sqrt(p * (1 - p) / (runs + 4)))
+
+
+def held(rows: Iterable[object], on: str, truth: float = 0.0) -> Measured:
+    """How often the interval on "diff", "lift", ... holds the truth, among rows that show one."""
+    ends = [(getattr(row, f"{on}_lower"), getattr(row, f"{on}_upper")) for row in rows]
+    shown = [low <= truth <= high for low, high in ends if low is not None and high is not None]
+    return share(sum(shown), len(shown))
 
 
 def average(values: Sequence[float]) -> Measured:
@@ -68,19 +77,18 @@ def verdict(figure: Figure, measured: Measured, scale: float = 1.0) -> Literal["
     Why 3.5: that is five errors at the page's own size, and some hundred unchanged figures
     then all read `same` about 19 times in 20.
     """
-    if figure.value is not None:
-        low = high = figure.value
-        rounding = figure.rounding or 0.0
-    else:
-        low, high, half = read(figure.shown)
-        if figure.rounding is not None:
-            rounding = figure.rounding
-        else:
-            rounding = half if figure.kind == "about" else 0.0  # a bound is the claim itself
+    given = figure.value
+    low, high, half = read(figure.shown) if given is None else (given, given, 0.0)
+    rounding = figure.rounding
+    if rounding is None:
+        rounding = half if figure.kind == "about" else 0.0  # a bound is the claim itself
     allowed = 3.5 * (measured.error or 0.0) * math.sqrt(1 + scale) + rounding + 1e-12
     above = figure.kind == "at most" or measured.value >= low - allowed
     below = figure.kind == "at least" or measured.value <= high + allowed
     return "same" if above and below else "moved"
+
+
+Simulate = Callable[[int, np.random.Generator], Mapping[str, Measured]]
 
 
 @dataclass(frozen=True)
@@ -89,15 +97,11 @@ class Study:
     runs: int
     seed: int
     figures: Mapping[str, Figure]
-    simulate: Callable[[int, np.random.Generator], Mapping[str, Measured]]
+    simulate: Simulate
 
 
 def study(
     *, runs: int, figures: Mapping[str, Figure], seed: int = 0
-) -> Callable[[Callable[[int, np.random.Generator], Mapping[str, Measured]]], Study]:
+) -> Callable[[Simulate], Study]:
     """Declare a simulation, its own size and the figures it measures."""
-
-    def declare(simulate: Callable[[int, np.random.Generator], Mapping[str, Measured]]) -> Study:
-        return Study(simulate.__name__, runs, seed, figures, simulate)  # ty: ignore[missing-attribute]
-
-    return declare
+    return lambda f: Study(f.__name__, runs, seed, figures, f)  # ty: ignore[missing-attribute]

@@ -2,11 +2,9 @@
 matter, and each refusal with its way out."""
 
 import copy
-import json
 import math
 import pickle
 from dataclasses import replace
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -19,6 +17,8 @@ import increment as incr
 from increment.plan import Decision
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
+
+from .references import cases
 
 HET = incr.heterogeneity
 SAME = pytest.approx
@@ -99,10 +99,7 @@ def test_i2_has_the_ends_that_higgins_and_thompson_print(q, k, lower, upper):
     assert row.reason is None
 
 
-REFERENCE = json.loads((Path(__file__).parent / "references" / "segments.json").read_text("utf-8"))
-
-
-@pytest.mark.parametrize("case", REFERENCE["cases"], ids=lambda case: case["name"])
+@pytest.mark.parametrize("case", cases("segments"))
 def test_the_spread_between_segments_matches_metafor(case):
     """Cochran's Q, the spread, Hartung-Knapp's pooled effect and Higgins-Thompson's ends of I2, as
     metafor 4.8 computes them (tests/references/segments.json)."""

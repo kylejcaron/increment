@@ -1,9 +1,7 @@
 """What a user notices of `incr.quantile`: its interval, its p-value, thin or tied data, its sizing."""
 
-import json
 import math
 from datetime import date
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -14,6 +12,8 @@ from scipy import stats
 
 import increment as incr
 from increment import quantiles
+
+from .references import cases
 
 LIBRARIES = {"polars": pl.DataFrame, "pandas": pd.DataFrame, "pyarrow": pa.table}
 SIX = [8.0, 9.0, 10.0, 12.0, 13.0, 14.0]
@@ -60,14 +60,9 @@ def test_the_ranks_leave_half_the_level_on_each_side(n, q, level, want):
         assert stats.binom.sf(high - 1, n, q) <= most < stats.binom.sf(high - 2, n, q)
 
 
-PERCENTILES = json.loads((Path(__file__).parent / "references" / "percentiles.json").read_text())
-
-
-@pytest.mark.parametrize(
-    "case", PERCENTILES["cases"], ids=[case["name"] for case in PERCENTILES["cases"]]
-)
-def test_a_percentile_and_its_lift_match_r_qbinom_and_pbinom(case):
-    """The ranks that R's qbinom and pbinom give, and the percentiles, SE and lift that R's
+@pytest.mark.parametrize("case", cases("percentiles"))
+def test_a_percentile_and_its_lift_match_r_pbinom_and_quantile(case):
+    """The ranks that R's pbinom gives, and the percentiles, SE and lift that R's
     quantile and the note's formulas give, frozen by validation/references/percentiles.R."""
     inputs, expected = case["inputs"], case["expected"]
     q, level = inputs["quantile"], inputs["level"]

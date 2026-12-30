@@ -1,4 +1,5 @@
-"""The simulated figures of switchback intervals and plans: docs/guides/switchbacks.md and repeats."""
+"""The simulated figures of switchback intervals and plans: docs/guides/switchbacks.md and
+repeats."""
 
 import math
 from dataclasses import replace
@@ -9,7 +10,7 @@ import polars as pl
 from scipy import stats
 
 import increment as incr
-from validation._report import Figure, Measured, average, share, study
+from validation._report import Figure, Measured, average, held, share, study
 
 GUIDE = "docs/guides/switchbacks.md"
 SMALL = "docs/guides/small-samples.md"
@@ -18,19 +19,21 @@ DIFFERENCES = "docs/differences.md"
 LATER = "docs/development/later.md"
 
 
-def _steps(
-    rng: np.random.Generator, law, units: int, cycles: int
+def _drawn(
+    law, names: list[str], cycles: int, seed: int
 ) -> tuple[incr.switchback.Schedule, pl.DataFrame]:
-    """A newly drawn schedule with a row for each of its steps."""
-    schedule = incr.switchback.draw(
-        law,
-        units=[f"u{i:02}" for i in range(units)],
-        cycles=cycles,
-        seed=int(rng.integers(2**32)),
-        control="control",
-    )
+    """A newly drawn schedule and a row for each of its steps, in unit, cycle, period order."""
+    schedule = incr.switchback.draw(law, units=names, cycles=cycles, seed=seed, control="control")
     steps = pl.DataFrame({"step": range(law.steps)})
-    return schedule, schedule.to_frame("polars").join(steps, how="cross")
+    return schedule, schedule.to_frame("polars").join(
+        steps, how="cross", maintain_order="left_right"
+    )
+
+
+def _row(table: pl.DataFrame, y: np.ndarray, schedule: incr.switchback.Schedule):
+    """What `analyze` says of these values, one for each row of the table."""
+    table = table.with_columns(y=pl.Series(y))
+    return incr.analyze(table, design=schedule, metrics=[incr.mean("y")]).row()
 
 
 @study(
@@ -61,19 +64,13 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     result = {}
     for name in ("0.5", "0.8"):
         law = incr.switchback.Paired(shared=False, washout=1, observe=3, probability=float(name))
-        held = intervals = 0
+        rows = []
         for _ in range(runs):
-            schedule, table = _steps(rng, law, units=4, cycles=1)
+            schedule, table = _drawn(law, ["u00", "u01", "u02", "u03"], 1, int(rng.integers(2**32)))
             treated = (table["arm"] != "control").to_numpy()
             y = 2.0 + 2.0 * table["period"].to_numpy() + treated * rng.normal(size=len(table))
-            (row,) = incr.analyze(
-                table.with_columns(y=pl.Series(y)), design=schedule, metrics=[incr.mean("y")]
-            ).rows
-            if row.diff_lower is None or row.diff_upper is None:
-                continue
-            intervals += 1
-            held += row.diff_lower <= 0 <= row.diff_upper
-        result[name] = share(held, intervals)
+            rows.append(_row(table, y, schedule))
+        result[name] = held(rows, "diff")
     return result
 
 
@@ -82,7 +79,8 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     figures={
         "held": Figure(
             GUIDE,
-            "coin at 0.2, event in 1 of 20 windows, interval holds the truth, where there is an interval",
+            "coin at 0.2, event in 1 of 20 windows, interval holds the truth, "
+            "where there is an interval",
             "92% of the 95% intervals",
             value=0.92,
             rounding=0.005,
@@ -148,14 +146,11 @@ def rare_events(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     uneven, even = (
         incr.switchback.Coin(probability=p, shared=False, washout=0, observe=1) for p in (0.2, 0.5)
     )
+    stores = [f"u{i:02}" for i in range(20)]
     metrics = [incr.conversion("event"), incr.mean("zeros"), incr.mean("skewed")]
-    names = tuple(metric.name for metric in metrics)
-    held = dict.fromkeys((*names, "even"), 0)
-    intervals = dict.fromkeys(held, 0)
-    lower = dict.fromkeys(held, 0)  # misses: the whole interval below the truth
-    higher = dict.fromkeys(held, 0)
+    found: dict[str, list] = {name: [] for name in ("event", "zeros", "skewed", "even")}
     for _ in range(runs):
-        schedule, table = _steps(rng, uneven, units=20, cycles=20)
+        schedule, table = _drawn(uneven, stores, 20, int(rng.integers(2**32)))
         n = len(table)
         table = table.with_columns(
             event=pl.Series(rng.random(n) < 0.05),
@@ -163,26 +158,21 @@ def rare_events(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             skewed=pl.Series(rng.lognormal(size=n)),
         )
         rows = incr.analyze(table, design=schedule, metrics=metrics).rows
-        schedule, table = _steps(rng, even, units=20, cycles=20)
+        schedule, table = _drawn(even, stores, 20, int(rng.integers(2**32)))
         table = table.with_columns(event=pl.Series(rng.random(len(table)) < 0.05))
         rows = (*rows, *incr.analyze(table, design=schedule, metrics=metrics[:1]).rows)
-        for name, row in zip(held, rows, strict=True):  # rows come as the metrics do
-            if row.diff_lower is None or row.diff_upper is None:
-                continue
-            intervals[name] += 1
-            held[name] += row.diff_lower <= 0 <= row.diff_upper
-            lower[name] += row.diff_upper < 0
-            higher[name] += row.diff_lower > 0
-    side = {}
-    for name in held:
-        missed = lower[name] + higher[name]
-        # A short run can miss nothing: no share then, and NaN reads `moved`.
-        side[name] = share(lower[name], missed) if missed else Measured(math.nan, math.nan)
-    coverage = {name: share(held[name], intervals[name]) for name in held}
+        for got, row in zip(found.values(), rows, strict=True):  # rows come as the metrics do
+            if row.diff_lower is not None and row.diff_upper is not None:
+                got.append(row)
+    lower = {name: sum(row.diff_upper < 0 for row in got) for name, got in found.items()}
+    higher = {name: sum(row.diff_lower > 0 for row in got) for name, got in found.items()}
+    # A short run can miss nothing: no share then, and NaN reads `moved`.
+    side = {name: share(lower[name], lower[name] + higher[name]) for name in found}
+    coverage = {name: held(got, "diff") for name, got in found.items()}
     return {
         "held": coverage["event"],
-        "lower": share(lower["event"], intervals["event"]),
-        "higher": share(higher["event"], intervals["event"]),
+        "lower": share(lower["event"], len(found["event"])),
+        "higher": share(higher["event"], len(found["event"])),
         "limits": coverage["event"],
         "zeros": coverage["zeros"],
         "skewed": coverage["skewed"],
@@ -197,14 +187,6 @@ PAIRS = "from a small pilot of pairs"
 FEW_PILOT = "small pilot of paired orders"  # of docs/development/later.md, like the next two
 FEW = "coin per window and few windows"
 ZEROS = "most windows are zero"
-
-
-def _drawn(
-    law, units: list[str], cycles: int, seed: int
-) -> tuple[incr.switchback.Schedule, pl.DataFrame]:
-    """A schedule of a law with one step a period, and its rows in unit, cycle, period order."""
-    schedule = incr.switchback.draw(law, units=units, cycles=cycles, seed=seed, control="control")
-    return schedule, schedule.to_frame("polars").with_columns(step=pl.lit(0))
 
 
 def _size(baseline: object, *, diff: float, cycles: int) -> tuple[int, float, float]:
@@ -265,13 +247,12 @@ def small_pilots(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return result
 
 
-def _coin() -> incr.switchback.Coin:
-    return incr.switchback.Coin(probability=0.3, shared=False, washout=0, observe=1)
+COIN = incr.switchback.Coin(probability=0.3, shared=False, washout=0, observe=1)
 
 
 def _coin_plan(windows: int, effect: float) -> tuple[int, float, float]:
     """The size for a coin at 0.3 and windows of standard deviation 2."""
-    baseline = incr.switchback.Baseline.windows(_coin(), 2.0)
+    baseline = incr.switchback.Baseline.windows(COIN, 2.0)
     return _size(baseline, diff=effect, cycles=windows)
 
 
@@ -321,20 +302,17 @@ def coin_windows_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measu
 )
 def coin_windows_found(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     """Experiments of the planned size, each unit at a level of its own."""
-    law = _coin()
     result = {}
     for windows, effect in ((20, 1.0), (80, 0.5), (200, 0.32)):
         units, _, alpha = _coin_plan(windows, effect)
-        level = 50 + 3 * np.sin(np.arange(units)).repeat(windows * law.periods)
+        level = 50 + 3 * np.sin(np.arange(units)).repeat(windows * COIN.periods)
         names = [f"u{i:04}" for i in range(units)]
         found = 0
         for _ in range(runs):
-            schedule, table = _drawn(law, names, windows, int(rng.integers(2**60)))
+            schedule, table = _drawn(COIN, names, windows, int(rng.integers(2**60)))
             treated = (table["arm"] != "control").to_numpy()
             y = level + 2.0 * rng.normal(size=len(table)) + effect * treated
-            (row,) = incr.analyze(
-                table.with_columns(y=pl.Series(y)), design=schedule, metrics=[incr.mean("y")]
-            ).rows
+            row = _row(table, y, schedule)
             found += row.p_value is not None and row.p_value < alpha
         result[str(windows)] = share(found, runs)
     hits = result["200"]
@@ -353,7 +331,9 @@ def _zeros_case(*, shared: bool):
         periods=5, treated={"t": 4}, shared=shared, washout=0, observe=1
     )
     pilot, (units, cycles) = ((3, 30), (3, 60)) if shared else ((12, 6), (25, 6))
-    variance = 9 * (0.1 * math.e**2 - 0.01 * math.e)  # of one value of `_zeros`
+    # Of one value of `_zeros`. Exact, where the first measurement simulated it: true power
+    # 0.799 for 0.802.
+    variance = 9 * (0.1 * math.e**2 - 0.01 * math.e)
     # 2.95 standard errors of the difference, for a power near 0.8.
     effect = 2.95 * math.sqrt(variance * (1 / 4 + 1) / (units * cycles))
     return law, pilot, (units, cycles), effect
@@ -425,9 +405,7 @@ def mostly_zero_power(runs: int, rng: np.random.Generator) -> dict[str, Measured
             schedule, table = _drawn(law, names, cycles, int(rng.integers(2**32)))
             treated = (table["arm"] != "control").to_numpy()
             y = _zeros(rng, (len(table),)) + effect * treated
-            (row,) = incr.analyze(
-                table.with_columns(y=pl.Series(y)), design=schedule, metrics=[incr.mean("y")]
-            ).rows
+            row = _row(table, y, schedule)
             found += row.p_value is not None and row.p_value < 0.05
         result[name] = share(found, runs)
     return result

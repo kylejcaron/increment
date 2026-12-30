@@ -1,12 +1,10 @@
 """Misses of a 95% posterior interval, from docs/guides/priors.md and docs/limitations.md."""
 
-from typing import cast
-
 import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, share, study
+from validation._report import Figure, Measured, held, study
 
 GUIDE = "docs/guides/priors.md"
 LIMITS = "docs/limitations.md"
@@ -15,18 +13,17 @@ LIMITS = "docs/limitations.md"
 NOTHING = incr.bayes.Normal(0, 1_000, on="diff")
 
 
-def count_misses(users: int, runs: int, rng: np.random.Generator) -> int:
-    """How many experiments with no effect have a 95% posterior interval that misses zero."""
-    misses = 0
+def _covered(users: int, runs: int, rng: np.random.Generator) -> Measured:
+    """How often a 95% posterior interval holds zero, the truth, with this many users an arm."""
+    rows = []
     for _ in range(runs):
         df = pl.DataFrame({"arm": ["a"] * users + ["b"] * users, "y": rng.normal(0, 1, 2 * users)})
         result = incr.analyze(df, arm="arm", control="a", metrics=[incr.mean("y", prior=NOTHING)])
-        row = result.row(metric="y")
-        lower, upper = row.posterior_lower, row.posterior_upper
-        if lower is None or upper is None:
+        row = result.row()
+        if row.posterior_lower is None or row.posterior_upper is None:
             raise ValueError(f"no posterior with {users} users an arm")
-        misses += not cast(float, lower) <= 0 <= cast(float, upper)
-    return misses
+        rows.append(row)
+    return held(rows, "posterior")
 
 
 @study(
@@ -39,11 +36,9 @@ def count_misses(users: int, runs: int, rng: np.random.Generator) -> int:
         "covered": Figure(LIMITS, "holds the truth, a prior with 3 users an arm", "87.5%"),
     },
 )
-def nothing_known(runs: int, rng: np.random.Generator):
-    misses = {users: count_misses(users, runs, rng) for users in (3, 10, 30)}
-    return {
-        "3 users": share(misses[3], runs),
-        "10 users": share(misses[10], runs),
-        "30 users": share(misses[30], runs),
-        "covered": share(runs - misses[3], runs),
+def nothing_known(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    covered = {users: _covered(users, runs, rng) for users in (3, 10, 30)}
+    misses = {
+        f"{users} users": Measured(1 - got.value, got.error) for users, got in covered.items()
     }
+    return misses | {"covered": covered[3]}

@@ -5,11 +5,11 @@ For docs/guides/small-samples.md and docs/validation.md.
 
 import bisect
 from collections.abc import Callable
-from functools import partial
 from typing import Any
 
 import numpy as np
 import polars as pl
+from scipy.stats import binom
 
 import increment as incr
 from validation._report import Figure, Measured, study
@@ -27,7 +27,6 @@ MARGINS = (  # control units, treatment units, the margin's kind, and its size
 )
 MARGIN_RATES = np.arange(1, 1000) / 1000  # 999 control rates
 METRIC = incr.conversion("converted")
-Extreme = tuple[float, tuple[int, int], tuple[float, float]]  # value, arm sizes, rates
 
 
 def _row(n: int, x: int, m: int, y: int, metric: incr.Metric):
@@ -55,15 +54,12 @@ def _grid(rows: list[list[Any]], value: Callable[[Any], Any]) -> np.ndarray:
 
 def _weights(units: int, rates: np.ndarray) -> np.ndarray:
     """For each rate, the binomial chance of each count of conversions among `units`."""
-    count = np.arange(units + 1)
-    log_factorial = np.concatenate(([0.0], np.cumsum(np.log(np.arange(1, units + 1)))))
-    choose = np.exp(log_factorial[units] - log_factorial[count] - log_factorial[units - count])
-    rate = rates[:, None]
-    return choose * np.power(rate, count) * np.power(1 - rate, units - count)
+    return binom.pmf(np.arange(units + 1), units, rates[:, None])
 
 
 def _sums(n: int, m: int) -> tuple[np.ndarray, np.ndarray]:
-    """Over every pair of rates: the chance of a finding, and of a held interval."""
+    """Over every pair of rates (control, treatment): the chance of a finding, and of a held
+    interval."""
     rows = _rows(n, m, METRIC)
     found = _grid(rows, lambda row: row.finding in ("higher", "lower")).astype(float)
     low = _grid(rows, lambda row: np.nan if row.effect_lower is None else row.effect_lower)
@@ -79,23 +75,6 @@ def _sums(n: int, m: int) -> tuple[np.ndarray, np.ndarray]:
         holds = ((low <= truth) & (truth <= high)).astype(float)
         held_sums[i] = np.einsum("x,txy,ty->t", weights_control[i], holds, weights_treatment)
     return found_sums, held_sums
-
-
-def _extremes() -> dict[str, Extreme]:
-    """Each figure of exact_sums, with the arm sizes and the rates where it occurs."""
-    null: list[Extreme] = []
-    held: list[Extreme] = []
-    for n, m in SIZES:
-        found, holds = _sums(n, m)
-        diag = np.diag(found)
-        i = int(diag.argmax())
-        null.append((float(diag[i]), (n, m), (RATES[i], RATES[i])))
-        a, b = np.unravel_index(int(holds.argmin()), holds.shape)
-        held.append((float(holds[a, b]), (n, m), (RATES[a], RATES[b])))
-    worst_null = max(null, key=lambda extreme: extreme[0])
-    worst_held = min(held, key=lambda extreme: extreme[0])
-    miss = (1 - worst_held[0], worst_held[1], worst_held[2])
-    return {"null": worst_null, "miss": miss, "coverage": worst_held}
 
 
 def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
@@ -117,26 +96,6 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
     return float(chance.max())
 
 
-def _found_higher(x: int, y: int) -> bool:
-    """Whether `analyze` reads a rise, with x of 1,000 and y of 1,000 converting."""
-    return _row(1000, x, 1000, y, METRIC).finding == "higher"
-
-
-def _power() -> float:
-    """The exact chance that `analyze` finds a rise from 10% to 14%, 1,000 per arm."""
-    control = _weights(1000, np.array([0.10]))[0]
-    treatment = _weights(1000, np.array([0.14]))[0]
-    power = 0.0
-    # Control counts outside 58 to 146 are left out: they hold 2.6e-6 of the chance, so the sum
-    # is that far below the exact power at most. The least treatment count that reads a rise is
-    # found by bisection, which assumes the verdict turns to a rise once as the count grows.
-    # That was checked by a full scan at control counts 60, 100 and 145, not at every count.
-    for x in range(58, 147):
-        least = bisect.bisect_left(range(1001), True, key=partial(_found_higher, x))
-        power += control[x] * treatment[least:].sum()
-    return power
-
-
 @study(
     runs=1,
     figures={
@@ -144,7 +103,8 @@ def _power() -> float:
             PAGE,
             "largest chance of a finding with equal rates, "
             "over 202 rates from 0.0002 to 0.995, lift and difference",
-            "5%",
+            "rejected in at most 5%",
+            value=0.05,
             kind="at most",
             near="true null is rejected",
         ),
@@ -173,10 +133,16 @@ def _power() -> float:
 )
 def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
     """An exact sum over every table, so there is no run and no error."""
-    result = {key: Measured(value) for key, (value, _, _) in _extremes().items()}
-    result["null checked"] = result["null"]
-    result["coverage checked"] = result["coverage"]
-    return result
+    sums = [_sums(n, m) for n, m in SIZES]
+    null = Measured(max(float(np.diag(found).max()) for found, _ in sums))
+    held = Measured(min(float(holds.min()) for _, holds in sums))
+    return {
+        "null": null,
+        "miss": Measured(1 - held.value),
+        "coverage": held,
+        "null checked": null,
+        "coverage checked": held,
+    }
 
 
 @study(
@@ -185,7 +151,7 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
         "margin": Figure(
             PAGE,
             "largest chance a bad change passes the margin, "
-            "over 999 rates from 0.001 to 0.999, lift and difference",
+            "up to 999 rates from 0.001 to 0.999, lift and difference",
             "5%",
             kind="at most",
             near="a margin alike",
@@ -214,4 +180,17 @@ def margins(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
 )
 def found_power(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
     """The chance the analysis finds the rise, summed from its own verdicts. Not the planner."""
-    return {"power": Measured(_power())}
+    control, treatment = _weights(1000, np.array([0.10, 0.14]))
+    power = 0.0
+    # Control counts outside 58 to 146 are left out: they hold 2.6e-6 of the chance, so the sum
+    # is that far below the exact power at most. The least treatment count that reads a rise is
+    # found by bisection, which assumes the verdict turns to a rise once as the count grows.
+    # That was checked at all 89 control counts from 58 to 146; no count broke it.
+    for x in range(58, 147):
+        least = bisect.bisect_left(
+            range(1001),
+            True,
+            key=lambda y, x=x: _row(1000, x, 1000, y, METRIC).finding == "higher",
+        )
+        power += control[x] * treatment[least:].sum()
+    return {"power": Measured(power)}

@@ -1,12 +1,10 @@
 """What a user notices of the plan: levels, selection, findings, the verdict and the arm-size check."""
 
 import itertools
-import json
 import math
 import sys
 from dataclasses import replace
 from fractions import Fraction
-from pathlib import Path
 from types import ModuleType
 
 import pytest
@@ -21,6 +19,8 @@ from increment.moments import bernoulli
 from increment.plan import decide, first_test, planned_test, select, settle
 from increment.sample_ratio import check_arms
 from increment.spec import Spec
+
+from .references import cases
 
 FAIR = check_arms(Arms({"c": 500, "t": 500}, shares={"c": 1, "t": 1}, scheme="independent"))
 DAYS = {"trend": "cumulative", "date": "day", "exposed": "start", "unit": "u"}
@@ -165,10 +165,7 @@ def test_the_step_up_by_hand(p_values, rate, chosen, cut):
     assert select(p_values[::-1], rate) == (won[::-1], found)
 
 
-REFERENCES = json.loads((Path(__file__).parent / "references" / "selection.json").read_text())
-
-
-@pytest.mark.parametrize("case", REFERENCES["cases"], ids=lambda case: case["name"])
+@pytest.mark.parametrize("case", cases("selection"))
 def test_the_selection_is_the_one_of_r_p_adjust_bh(case):
     """Benjamini and Hochberg's selection, as R's p.adjust(method = "BH") gives it."""
     won, _ = select(case["inputs"]["p_values"], case["inputs"]["q"])

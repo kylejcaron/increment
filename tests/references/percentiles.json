@@ -1,5 +1,5 @@
 {
-  "tool": "R 4.4.2, qbinom and pbinom from stats",
+  "tool": "R 4.4.2, pbinom and quantile from stats",
   "generator": "validation/references/percentiles.R",
   "cases": [
     {

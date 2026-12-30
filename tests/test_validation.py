@@ -1,12 +1,15 @@
 """The command that makes the simulated figures of the pages come out again."""
 
 import pkgutil
+from types import SimpleNamespace
 
 import pytest
 
+import increment as incr
 from validation import studies as study_modules
 from validation.__main__ import main
 from validation._report import Figure, Measured, average, read, share, study, verdict
+from validation.studies import targeting
 
 pytestmark = pytest.mark.tooling
 
@@ -85,89 +88,65 @@ def test_an_average_has_the_standard_error_of_its_mean():
     assert average([1.0, 2.0, 3.0, 4.0]) == pytest.approx((2.5, 0.6454972243679028))
 
 
-def one_study(measured):
-    @study(runs=400, figures={"alarms": Figure("guide.md", "false alarms", "9.8%")})
-    def alarms(runs, rng):
-        return {"alarms": Measured(measured, 0.003)}
+def declared(figure, value=0.098, error=0.003):
+    """What the command runs: one topic, whose one study measured this value of the figure."""
 
-    return {"guide": [alarms]}
+    @study(runs=400, figures={"it": figure})
+    def one(runs, rng):
+        return {"it": Measured(value, error)}
+
+    return {"guide": [one]}
 
 
 def test_the_command_fails_when_a_figure_moved(tmp_path):
     (tmp_path / "guide.md").write_text("false alarms came to 9.8% of experiments")
-    assert main(["guide"], one_study(0.101), tmp_path) == 0
-    assert main(["guide"], one_study(0.13), tmp_path) == 1
+    assert main(["guide"], declared(alarms(), 0.101), tmp_path) == 0
+    assert main(["guide"], declared(alarms(), 0.13), tmp_path) == 1
 
 
-def test_a_figure_the_page_no_longer_shows_is_not_the_same(tmp_path):
-    (tmp_path / "guide.md").write_text("false alarms came to 19.8% of experiments, not 9.9%")
-    assert main(["guide"], one_study(0.098), tmp_path) == 1
-    assert main(["--list"], one_study(0.098), tmp_path) == 1
+ONE = Figure("guide.md", "arms", "1")
+NEAR = Figure("guide.md", "coverage with a covariate", "92%", near="a covariate")
+HALF = Figure("guide.md", "right", "half", value=0.5, rounding=0.1)
 
 
-def test_a_figure_is_not_found_before_more_of_its_number(tmp_path):
-    figure = Figure("guide.md", "arms", "1")
-
-    @study(runs=1, figures={"arms": figure})
-    def arms(runs, rng):
-        return {"arms": Measured(1.0)}
-
-    (tmp_path / "guide.md").write_text("with 1, the control")
-    assert main(["--list"], {"guide": [arms]}, tmp_path) == 0
-    (tmp_path / "guide.md").write_text("with 1,000 users")
-    assert main(["--list"], {"guide": [arms]}, tmp_path) == 1
+@pytest.mark.parametrize(
+    ("figure", "text", "found"),
+    [
+        (alarms(), "false alarms came to 9.8% of experiments", True),
+        (alarms(), "false alarms came to 19.8% of experiments, not 9.9%", False),
+        (ONE, "with 1, the control", True),
+        (ONE, "with 1,000 users", False),
+        # On its own line, where the page prints the same text for another figure.
+        (NEAR, "| a skewed mean | 92% |\n| a covariate, 10 users | 92% |\n", True),
+        (NEAR, "| a skewed mean | 92% |\n| a covariate, 10 users | 90% |\n", False),
+        (HALF, "it is right half of the time", True),
+        (HALF, "on behalf of those who stop halfway", False),
+    ],
+)
+def test_a_figure_is_found_whole_and_on_its_own_line(tmp_path, capsys, figure, text, found):
+    (tmp_path / "guide.md").write_text(text)
+    assert main(["--list"], declared(figure), tmp_path) == (0 if found else 1)
+    main([], declared(figure), tmp_path)
+    assert capsys.readouterr().out.count("not on page guide.md") == (0 if found else 2)
 
 
 def test_a_page_of_also_that_lacks_the_figure_is_named(tmp_path, capsys):
-    figure = Figure("guide.md", "false alarms", "9.8%", also=("other.md",))
-
-    @study(runs=400, figures={"alarms": figure})
-    def alarms(runs, rng):
-        return {"alarms": Measured(0.098, 0.003)}
-
     (tmp_path / "guide.md").write_text("9.8%")
     (tmp_path / "other.md").write_text("9.9%")
+    figure = Figure("guide.md", "false alarms", "9.8%", also=("other.md",))
     for argv in (["--list"], []):
-        assert main(argv, {"guide": [alarms]}, tmp_path) == 1
+        assert main(argv, declared(figure), tmp_path) == 1
         assert "not on page other.md" in capsys.readouterr().out
 
 
 def test_a_run_of_another_size_is_held_to_the_noise_of_the_pages(tmp_path):
-    figure = Figure("guide.md", "false alarms", "9.8%")
-
-    @study(runs=3_000, figures={"alarms": figure})
-    def alarms(runs, rng):
+    @study(runs=3_000, figures={"alarms": alarms()})
+    def sized(runs, rng):
         value = 0.110 if runs == 30_000 else 0.5
         return {"alarms": Measured(value, 0.0054 * (3_000 / runs) ** 0.5)}
 
     (tmp_path / "guide.md").write_text("9.8%")
-    assert main(["guide", "--runs", "30000"], {"guide": [alarms]}, tmp_path) == 0
-
-
-def test_a_figure_is_looked_for_on_its_own_line(tmp_path):
-    figure = Figure("guide.md", "coverage with a covariate", "92%", near="a covariate")
-
-    @study(runs=400, figures={"covered": figure})
-    def covered(runs, rng):
-        return {"covered": Measured(0.92, 0.01)}
-
-    (tmp_path / "guide.md").write_text("| a skewed mean | 92% |\n| a covariate, 10 users | 92% |\n")
-    assert main(["--list"], {"guide": [covered]}, tmp_path) == 0
-    (tmp_path / "guide.md").write_text("| a skewed mean | 92% |\n| a covariate, 10 users | 90% |\n")
-    assert main(["--list"], {"guide": [covered]}, tmp_path) == 1
-
-
-def test_a_figure_in_words_is_not_found_inside_another_word(tmp_path):
-    figure = Figure("guide.md", "right", "half", value=0.5, rounding=0.1)
-
-    @study(runs=400, figures={"right": figure})
-    def right(runs, rng):
-        return {"right": Measured(0.5, 0.03)}
-
-    (tmp_path / "guide.md").write_text("it is right half of the time")
-    assert main(["--list"], {"guide": [right]}, tmp_path) == 0
-    (tmp_path / "guide.md").write_text("on behalf of those who stop halfway")
-    assert main(["--list"], {"guide": [right]}, tmp_path) == 1
+    assert main(["guide", "--runs", "30000"], {"guide": [sized]}, tmp_path) == 0
 
 
 def test_every_figure_of_the_studies_is_on_its_page():
@@ -183,7 +162,8 @@ def test_a_study_that_cannot_be_imported_is_named(monkeypatch, capsys):
 
 
 def test_a_name_that_is_no_study_runs_nothing(tmp_path, capsys):
-    assert main(["giude"], one_study(0.098), tmp_path) == 2
+    with pytest.raises(SystemExit, match="2"):
+        main(["giude"], declared(alarms()), tmp_path)
     assert "guide" in capsys.readouterr().err
 
 
@@ -208,6 +188,29 @@ def test_a_study_that_fails_is_named_and_the_others_still_run(tmp_path, capsys):
         assert reason in capsys.readouterr().out
 
     failing = {"other": [broken, raising, errorless]}
-    assert main([], failing | one_study(0.098), tmp_path) == 1
+    assert main([], failing | declared(alarms()), tmp_path) == 1
     printed = capsys.readouterr().out
     assert all(name in printed for name in ("broken", "raising", "errorless", "false alarms"))
+
+
+@pytest.mark.parametrize("runs", ["0", "-3", "1"])
+def test_a_run_of_fewer_than_two_is_refused(tmp_path, capsys, runs):
+    with pytest.raises(SystemExit) as refused:
+        main(["guide", "--runs", runs], declared(alarms()), tmp_path)
+    assert refused.value.code == 2
+    assert "--runs" in capsys.readouterr().err
+
+
+def test_a_topic_is_named_as_its_guide_is(tmp_path):
+    (tmp_path / "guide.md").write_text("false alarms came to 9.8% of experiments")
+    assert main(["my-guide"], {"my_guide": declared(alarms())["guide"]}, tmp_path) == 0
+
+
+def test_a_ranking_nobody_confirms_measures_nothing(monkeypatch, capsys):
+    class Unconfirmed:
+        validation = SimpleNamespace(finding="not confirmed")
+
+    monkeypatch.setattr(incr.targeting, "rule", lambda *args, **kwargs: Unconfirmed())
+    assert main(["targeting", "--runs", "2"], {"targeting": [targeting.curse]}) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert sum(line.endswith("moved") for line in lines) == 2

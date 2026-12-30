@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 
 import numpy as np
 import polars as pl
+from scipy.stats import lognorm
 
 import increment as incr
 from validation._report import Figure, Measured, average, share, study
@@ -32,7 +33,7 @@ def _buyers(rng: np.random.Generator, n: int, lift: float) -> dict[str, np.ndarr
 
 def _with_covariate(rng: np.random.Generator, n: int, lift: float) -> dict[str, np.ndarray]:
     x = rng.normal(size=n)
-    y = 10 * (1 + lift) + 5 * (0.6 * x + 0.8 * rng.normal(size=n))
+    y = 10 + 5 * (0.6 * x + 0.8 * rng.normal(size=n))
     return {"y": y, "x": x}
 
 
@@ -160,10 +161,8 @@ def looks_power(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         found[name] = share(
             _plan_hits(spec.replace(sequential=plan.sequential), plan, lift, draw, runs, rng), runs
         )
-    scaled = sorted(
-        (got for name, got in found.items() if name not in ADDED), key=lambda got: got.value
-    )
-    return {"lowest": scaled[0], "highest": scaled[-1]} | {name: found[name] for name in ADDED}
+    others = {name: found.pop(name) for name in ADDED}
+    return {"lowest": min(found.values()), "highest": max(found.values())} | others
 
 
 def _frames(
@@ -282,7 +281,7 @@ def few_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             )
             over += incr.sample_size(baseline, lift=0.05).n_control > needed
         found.append(share(over, runs))
-    return {"too many": min(found, key=lambda got: got.value)}
+    return {"too many": min(found)}
 
 
 @study(
@@ -357,7 +356,7 @@ def seventy_seven_plans(runs: int, rng: np.random.Generator) -> dict[str, Measur
     powers = [_power_of_plan(*case, runs, rng) for case in _skewed_plans()]
     if len(powers) != 77:
         raise ValueError(f"{len(powers)} plans, not the 77 the pages count")
-    return {"least": min(powers, key=lambda got: got.value)}
+    return {"least": min(powers)}
 
 
 def _skewed_baseline(name: str) -> incr.Baseline:
@@ -366,12 +365,8 @@ def _skewed_baseline(name: str) -> incr.Baseline:
     if name == "exponential":
         return incr.Baseline.mean(10.0, 10.0, skewness=2.0)
     if name.startswith("lognormal"):
-        s = float(name.split()[1])
-        w = math.exp(s * s)
-        mean = math.exp(s * s / 2)
-        return incr.Baseline.mean(
-            mean, mean * math.sqrt(w - 1), skewness=(w + 2) * math.sqrt(w - 1)
-        )
+        mean, var, skew = map(float, lognorm.stats(float(name.split()[1]), moments="mvs"))
+        return incr.Baseline.mean(mean, math.sqrt(var), skewness=skew)
     if name == "revenue":
         m1, m2, m3 = (0.1 * math.exp(3 * k + k * k / 2) for k in (1, 2, 3))
         v = m2 - m1**2

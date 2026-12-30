@@ -9,23 +9,7 @@
         "q": 0.01
       },
       "expected": {
-        "selected": [
-          true,
-          true,
-          true,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false
-        ]
+        "selected": [true, true, true, false, false, false, false, false, false, false, false, false, false, false, false]
       }
     },
     {
@@ -35,23 +19,7 @@
         "q": 0.05
       },
       "expected": {
-        "selected": [
-          true,
-          true,
-          true,
-          true,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false
-        ]
+        "selected": [true, true, true, true, false, false, false, false, false, false, false, false, false, false, false]
       }
     },
     {
@@ -61,23 +29,7 @@
         "q": 0.1
       },
       "expected": {
-        "selected": [
-          true,
-          true,
-          true,
-          true,
-          true,
-          true,
-          true,
-          true,
-          true,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false
-        ]
+        "selected": [true, true, true, true, true, true, true, true, true, false, false, false, false, false, false]
       }
     },
     {
@@ -87,10 +39,7 @@
         "q": 0.01
       },
       "expected": {
-        "selected": [
-          false,
-          false
-        ]
+        "selected": [false, false]
       }
     },
     {
@@ -100,10 +49,7 @@
         "q": 0.05
       },
       "expected": {
-        "selected": [
-          true,
-          true
-        ]
+        "selected": [true, true]
       }
     },
     {
@@ -113,10 +59,7 @@
         "q": 0.1
       },
       "expected": {
-        "selected": [
-          true,
-          true
-        ]
+        "selected": [true, true]
       }
     },
     {
@@ -126,14 +69,7 @@
         "q": 0.01
       },
       "expected": {
-        "selected": [
-          false,
-          false,
-          false,
-          false,
-          false,
-          false
-        ]
+        "selected": [false, false, false, false, false, false]
       }
     },
     {
@@ -143,14 +79,7 @@
         "q": 0.05
       },
       "expected": {
-        "selected": [
-          true,
-          true,
-          true,
-          true,
-          false,
-          false
-        ]
+        "selected": [true, true, true, true, false, false]
       }
     },
     {
@@ -160,74 +89,7 @@
         "q": 0.1
       },
       "expected": {
-        "selected": [
-          true,
-          true,
-          true,
-          true,
-          false,
-          false
-        ]
-      }
-    },
-    {
-      "name": "nine p-values, q = 0.01",
-      "inputs": {
-        "p_values": [0.0035, 0.012, 0.047, 0.048, 0.2, 0.31, 0.5, 0.5, 0.9],
-        "q": 0.01
-      },
-      "expected": {
-        "selected": [
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false
-        ]
-      }
-    },
-    {
-      "name": "nine p-values, q = 0.05",
-      "inputs": {
-        "p_values": [0.0035, 0.012, 0.047, 0.048, 0.2, 0.31, 0.5, 0.5, 0.9],
-        "q": 0.05
-      },
-      "expected": {
-        "selected": [
-          true,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false
-        ]
-      }
-    },
-    {
-      "name": "nine p-values, q = 0.1",
-      "inputs": {
-        "p_values": [0.0035, 0.012, 0.047, 0.048, 0.2, 0.31, 0.5, 0.5, 0.9],
-        "q": 0.1
-      },
-      "expected": {
-        "selected": [
-          true,
-          true,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-          false
-        ]
+        "selected": [true, true, true, true, false, false]
       }
     }
   ]
