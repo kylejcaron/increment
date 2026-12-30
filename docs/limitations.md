@@ -119,7 +119,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - A confirmed ranking looks better than it is. In a small experiment the chosen users can seem to gain two or three times as much above the average as they do. Only a new experiment on them settles it.
 - With few shops it seldom confirms: 6 of 10 real rankings with 20 or 40 shops.
-- With skewed values and unequal arms the intervals of five groups hold together only 50 to 80% of the time. A note says so.
+- With skewed values and unequal arms the intervals of five groups can hold together only 50 to 80% of the time. A note says so.
 
 ### Priors
 

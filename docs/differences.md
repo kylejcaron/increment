@@ -324,7 +324,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | apply a rule that the held-out units did not confirm | it predicts | refused, unless you say `unconfirmed=True` | |
-| check a ranking | a Normal approximation; over clusters a bootstrap, or clusters deleted in turn | the arms are drawn again 4,999 times, so `p_value` stops at 0.0002; of 40 shops with a strong ranking 56% are confirmed for 61% | right for skewed values, unequal arms and few clusters |
+| check a ranking | a Normal approximation; over clusters a bootstrap, or clusters deleted in turn | the arms are drawn again 4,999 times, so `p_value` stops at 0.0002; of 40 shops with a strong ranking 61% are confirmed, 56% before | right for skewed values, unequal arms and few clusters |
 | read the errors of `fit` over clusters | sums over clusters | the same, corrected for how much each cluster draws the fit to itself, with fewer degrees of freedom | false alarms with few shops |
 | split units into the half that fits and the half that judges | by an odd or even hash; a seed where a share is chosen | dealt to both halves by arm, in the order of the hash | the halves are equal, and there is no seed to try again with |
 | apply a rule over drawn clusters to new users | the share of the clusters in that table | clusters whose mean prediction is above the cut found in the experiment | the same rule as for single users |
