@@ -620,6 +620,7 @@ class _Exposed(_UnitStatement):
             self.named(),
             cluster=self.cluster,
             uptake=self.uptake and (self.uptake, getattr(spec.design, "uptake_days", None)),
+            fetched=self.fetched,
         )
         read = (*self.found.sources, *self.found.promises)
         self.tables = [said.table, *(one.table for one in read)]

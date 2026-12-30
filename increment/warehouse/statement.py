@@ -23,6 +23,9 @@ PREFIX = "incr_"  # of every step's name, so that none hides a table the user's 
 # Warehouses with an own aggregate that adds floats without losing digits. SUM loses some with every
 # row, always in the same direction where few values repeat: `Statement.total` with an anchor.
 CAREFUL = {"duckdb": "fsum"}
+# Warehouses that take an order inside a sum: in the order of its values, a sum is the same float
+# for any order of the rows (§3.5).
+ORDERED = ("duckdb", "postgres")
 
 
 class Statement:
@@ -37,7 +40,8 @@ class Statement:
         """Add a step, and give it back as a table the next ones read."""
         name = f"{PREFIX}{name}"
         try:
-            self.steps[name] = self.con.compile(table, pretty=True)
+            text = self.con.compile(table, pretty=True)
+            self.steps[name] = self._ordered(table) if "INCR_ORDERED(" in text.upper() else text
         except IbisError as fault:
             reason = f"{self.con.name} cannot express a step of the query"
             route = "data=<the rows in memory, one per unit>"
@@ -45,6 +49,33 @@ class Statement:
             refuse("unsupported", field="data", value=value, route=route, reason=reason)
         self.schema = table.schema()
         return ibis.table(self.schema, name=name)
+
+    def _ordered(self, table: object) -> str:
+        """A step's SQL with each `incr_ordered(x)` read as the warehouse's sum of x in the order of
+        its values: the tree Ibis builds, rewritten, and printed with Ibis's own options.
+        """
+        adds = CAREFUL.get(self.con.name, "sum")
+
+        def ordered(node: object) -> object:
+            if isinstance(node, sg.exp.Anonymous) and node.name.upper() == "INCR_ORDERED":
+                (values,) = node.expressions
+                order = sg.exp.Order(this=values, expressions=[sg.exp.Ordered(this=values.copy())])
+                return sg.exp.Anonymous(this=adds, expressions=[order])
+            return node
+
+        query = self.con.compiler.to_sqlglot(table).transform(ordered)
+        return query.sql(
+            dialect=self.con.dialect,
+            pretty=True,
+            copy=False,
+            unsupported_level=sg.ErrorLevel.RAISE,
+        )
+
+    def unit_total(self, values: object, where: object = None) -> object:
+        """A unit's sum, the same bits whatever order its rows are read in (§3.5)."""
+        if self.con.name not in ORDERED:
+            return self.total(values, where)
+        return _careful("incr_ordered")(values, where=where)
 
     def quoted(self, name: str) -> str:
         """A step's name as the steps that read it spell it."""

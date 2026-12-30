@@ -689,6 +689,56 @@ def test_a_total_of_many_rows_is_the_correctly_rounded_one(con):
     assert data.units().to_polars()["x"].to_list() == [pytest.approx(100_000.0, rel=exact, abs=0)]
 
 
+@pytest.mark.parametrize("refunds", [True, False])
+def test_a_later_look_reads_the_same_sums_when_the_log_comes_back_in_another_order(refunds, con):
+    """A unit's rows are added within each day, then its days. A refund shows the order within a
+    day: s, a millionth of s, -s, three millionths of s. The order of days shows on DuckDB, whose
+    threads change it, among many units with one amount a day.
+    """
+    users = 20 if refunds else 4_000
+    unit = pl.DataFrame({"user": range(users)}).with_columns(
+        arm=pl.when(pl.col("user") % 2 == 1).then(pl.lit("t")).otherwise(pl.lit("c")),
+        at=datetime(2026, 1, 1) + pl.duration(days=pl.col("user") // 400, seconds=pl.col("user")),
+    )
+    events = unit.join(pl.DataFrame({"day": range(12)}), how="cross").select(
+        "user",
+        at=pl.col("at") + pl.duration(days="day", minutes=5),
+        s=10.0 + pl.col("user") + pl.col("day") / 8,
+    )
+    if refunds:
+        parts = pl.DataFrame({"part": [1.0, 1e-6, -1.0, 3e-6]})
+        events = events.join(parts, how="cross").select(
+            "user", "at", s=pl.col("s") * pl.col("part")
+        )
+    else:
+        amounts = np.random.default_rng(4).gamma(2.0, 0.2, len(events))
+        events = events.with_columns(s=pl.Series(amounts))
+    con.create_table("order_log", unit.to_arrow(), overwrite=True)
+
+    def said(rows):
+        con.create_table("order_events", rows.to_arrow(), overwrite=True)
+        measured = measure.Events(con.table("order_events"), time="at")
+        return incr.Exposures(
+            con.table("order_log"),
+            unit="user",
+            arm="arm",
+            exposed="at",
+            start=date(2026, 1, 1),
+            observed_through=date(2026, 1, 31),
+            measures={"m": measure.total(measured, "s", days=9)},
+        )
+
+    plan = {
+        "design": incr.Randomized(allocation={"c": 1, "t": 1}),
+        "sequential": incr.Sequential(method="asymptotic", expected_units=users),
+        "metrics": [incr.mean("m")],
+        "control": "c",
+    }
+    first = incr.analyze(said(events), **plan)
+    rebuilt = said(events.reverse())
+    assert incr.analyze(rebuilt, previous=first).rows == incr.analyze(rebuilt, **plan).rows
+
+
 @pytest.mark.parametrize("trend", [None, "cumulative", "completed"])
 def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
     """Exposed at midnight, so that days of 24 hours are the panel's days."""
