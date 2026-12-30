@@ -75,10 +75,10 @@ def show(
     """
     trend = (trend,) if isinstance(trend, str) else trend
     named = _parts(parts, by, trend)
-    scanned = isinstance(interactions, incr.overlap.Overlap) and all(
-        row.experiment is not None for row in interactions.rows
-    )
-    if interactions is not None and not scanned:
+    if interactions is not None and not (
+        isinstance(interactions, incr.overlap.Overlap)
+        and all(row.experiment is not None for row in interactions.rows)
+    ):
         given, route = type(interactions).__name__, "interactions=incr.overlap.scan(...)"
         reason = "the page shows pairs of experiments, as a scan compares them"
         refuse("invalid_option", field="interactions", value=given, route=route, reason=reason)
