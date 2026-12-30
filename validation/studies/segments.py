@@ -233,7 +233,7 @@ def _differs(result: incr.Result, scale: str) -> bool:
     figures={
         "differs": Figure(
             GUIDE,
-            "test claims a difference, skewed values, ten segments of 180 and 20 users",
+            "test claims a difference, lognormal sigma 1 values, ten segments of 180 and 20 users",
             "19%",
             near="claimed a difference",
         )
