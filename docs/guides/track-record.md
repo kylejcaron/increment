@@ -108,9 +108,9 @@ left out: the store holds no run of this experiment, or none before the day aske
 
 **The forecast** gives the chance that the next experiment's true effect is above zero, and a range that holds it with a chance of 95%. It forecasts the effect the change really has, not what the next experiment will measure. That measurement scatters more than this range, because each experiment's own noise sits on top. The forecast comes from a model that takes most changes to do little and a few to do a lot, and pulls each measured effect towards the others, more when the measurement is noisy. With few experiments the forecast is a rough guide.
 
-**The shipped line** multiplies each launched experiment's effect by its units and adds them up. The first figure uses the model's estimate for each launch, with its 95% range. The second is the plain sum of each launch's own measured difference. A large gap means the model moved some launches' figures. Here the total is in dollars, because revenue per user times users is dollars. An experiment is counted when it is launched and has units.
+**The shipped line** multiplies each launched experiment's effect by its units and adds them up. The first figure uses the model's estimate for each launch, with its 95% range. The second is the plain sum of each launch's own measured difference. A large gap means the model moved some launches' figures. Here the total is in dollars, because revenue per user times users is dollars. An experiment is counted when it is launched, has units above zero and has a difference.
 
-**The `left out` line** names table entries with no usable run. Here that is `checkout 10`. Save its result, or remove its row. The line names at most five experiments.
+**The `left out` line** prints one line for each reason an experiment has no estimate on either scale: no run, not randomized, arms not split as planned, another definition, or no single row. Here the reason is no run, for `checkout 10`. Each line names at most five experiments. The table of reasons in [Which experiments count](#which-experiments-count) says what to do for each.
 
 **The notes** come last. The example has none. A smaller record prints one:
 
@@ -349,12 +349,6 @@ At uneven arms with a few very large effects, the truth lay above the total's ra
 
 ## What the record cannot do
 
-The forecast and the total come from a model fitted to the experiments, so read them with care when there are few. Its other limits are these:
-
-- launched changes are assumed to add up without overlap, as [the total](#what-the-launched-experiments-added-up-to) assumes;
-- with few experiments the forecast and the total lean on the model;
-- a run saved on or after the day in `before=` is not seen;
-- a lift that is too noisy to report is dropped, as [Lifts](#lifts) says;
-- long-term metrics, encouragement designs, and results that are not of a randomized experiment, are not read.
+Long-term metrics, encouragement designs, and results that are not of a randomized experiment are not read.
 
 When the experiments' errors differ too much for the model to be fitted to the precision it needs, the forecast and the total are missing, with the reason `model_not_integrated`, and the averages and the plain sum stay. A forecast that cannot be integrated on its own is missing alone, and the total stays. The limits of the record are in [the limitations](../limitations.md#track-record).
