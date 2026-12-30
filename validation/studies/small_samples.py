@@ -17,6 +17,7 @@ CLUSTERS_PER_ARM = 25
 METHODS = ("iptw", "aipw", "dml", "unadjusted")
 CLUSTERS = 6
 UNITS = 30 * CLUSTERS  # the original's 30 units on average per cluster
+MOST_WITHHELD = 0.05
 
 
 def cluster_noise(rng: np.random.Generator, sd: float, clusters: int, k: np.ndarray) -> np.ndarray:
@@ -32,13 +33,16 @@ def within(lower: float | None, upper: float | None, truth: float) -> bool | Non
 
 
 def coverage(holds: Iterable[bool | None]) -> Measured:
-    """The share of the intervals that hold the truth, over the rows that show one."""
-    hits = shown = 0
-    for one in holds:
-        if one is not None:
-            shown += 1
-            hits += one
-    return share(hits, shown)
+    """The share of the intervals that hold the truth, over the runs that show one.
+
+    Refuses when more than a twentieth of the runs show none: the share would be read from
+    the few that remain, and an all-refused method has no share.
+    """
+    outcomes = list(holds)
+    shown = [one for one in outcomes if one is not None]
+    if len(shown) < (1 - MOST_WITHHELD) * len(outcomes):
+        raise ValueError(f"{len(outcomes) - len(shown)} of {len(outcomes)} runs show no interval")
+    return share(sum(shown), len(shown))
 
 
 def ratio_holds_zero(rng: np.random.Generator, users: int, zeros: float, sd: float) -> bool | None:
