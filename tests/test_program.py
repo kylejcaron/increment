@@ -635,6 +635,15 @@ def test_bad_units_are_refused_together(tmp_path):
     assert refused.value.details["rows"] == (1, 3)
 
 
+def test_units_as_text_are_refused_with_a_route_for_the_record(tmp_path):
+    results = differences(DIFFS[:3], ERRORS[:3])
+    columns = {"experiment": list(results), "units": ["ten", "20", "30"]}
+    with pytest.raises(IncrementError) as refused:
+        tracked(tmp_path, results, columns)
+    assert refused.value.code == "not_numeric"
+    assert refused.value.route.startswith("experiments=")
+
+
 def test_a_launch_that_is_not_true_or_false_is_refused(tmp_path):
     results = differences(DIFFS[:3], ERRORS[:3])
     columns = {"experiment": list(results), "launched": [1, 0, 1], "units": [10.0, 20.0, 30.0]}
