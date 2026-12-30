@@ -454,7 +454,7 @@ def _why_lost(row: ResultRow, scale: str) -> str:
 
 
 def _shared_unknown(row: ResultRow) -> bool:
-    """Whether a row's index has a shared error, and its table lacks the users' errors of it."""
+    """Whether a row may share an error its table does not show: its weights were fitted, or unknown."""
     return "_shared_df" in row.extra and any(
         ALONE[scale] not in row.extra and getattr(row, ERRORS[scale]) is not None for scale in ALONE
     )
