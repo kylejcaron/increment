@@ -53,8 +53,8 @@ _TABLE = {
     ("log_lift_se",): "the standard error of log(1 + lift), the scale on which a lift is tested",
     ("diff_se",): "the standard error of the diff, in the metric's units",
     ("control_se", "treatment_se"): "the standard error of each arm's plain average, rate or "
-    "ratio; a look, a clustered row, or a long-term row whose index's weights have an "
-    "error has none",
+    "ratio. A row tested once by Welch or exactly has them, with or without covariates; "
+    "a long-term row has them only when its index scores a column; other rows do not",
     ("df",): "the degrees of freedom of the test: the fewer, the wider the interval",
     ("role",): "what the metric is for: a primary or a guardrail decides, a secondary informs",
     (
