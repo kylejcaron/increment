@@ -45,7 +45,7 @@ Below about 2,100 conversions in an arm Increment uses an exact test of its own,
 - Over six pairs of arm sizes, none above 120 users, and 202 rates from 0.02% to 99.5%, a true null is called a finding in at most 4.98%. A guardrail with a margin, tried on four cases and 999 rates, lets a change right at its margin pass in at most 4.93%.
 - The 95% interval that a row shows held the truth in 93.1% of experiments at worst: 30 against 30 users, where control converts once in 1,000 and treatment 31 times in 100. That is less than the 95% the [small samples](guides/small-samples.md) guide promises. The row shows a difference when nobody in control converts and a lift otherwise: each of the two misses in less than 5% of all experiments, but their misses add up.
 
-`uv run python -m validation conversions` sums the last two bullets again.
+`uv run python -m validation conversions` adds up these chances over small arms again: false alarms with and without a margin, and how often the interval holds the truth.
 
 ## Arm sizes: a fault whose dates are known
 
@@ -68,7 +68,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [switchbacks](guides/switchbacks.md) with few stores
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 
-To get a simulated number again, run `uv run python -m validation <topic>` in a copy of the repository, for example `uv run python -m validation small_samples`. It prints the page's number beside the new one and says `same` or `moved`. `uv run python -m validation --list` names each number that can be drawn this way, on these guides, the limitations page and others; the simulated power on the planning guide is not among them. A fast test fails when a page no longer shows a number on that list. More in [validation/README.md](https://github.com/kylejcaron/increment/blob/main/validation/README.md).
+To get a simulated number again, run `uv run python -m validation <topic>` in a copy of the repository, for example `uv run python -m validation small_samples`. It prints the page's number beside the new one and says `same` or `moved`. The command covers the numbers that `uv run python -m validation --list` names, not all that were ever simulated: numbers on the guides, on this page, on [limitations](limitations.md), in [what gives other answers](differences.md) and in our development notes. A fast test fails when a page no longer shows a number on that list. More in [validation/README.md](https://github.com/kylejcaron/increment/blob/main/validation/README.md).
 
 Adjusting for a number and a category together was simulated with equal arms, an outcome linear in the number and a fixed shift per category, in 4,000 experiments per figure: the 95% intervals of the lift held the true lift in 95.2% (normal noise) and 95.6% (skewed noise) with 50 users per arm, and in 94.9% and 95.1% with 500. Where treatment did nothing, false alarms at a level of 5% came up in 4.3% and 5.0% with 50 users per arm, and in 5.3% and 5.0% with 500, in the same order of noise.
 
