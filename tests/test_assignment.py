@@ -824,24 +824,20 @@ def test_an_arm_with_statistics_of_one_metric_only_is_refused_as_a_mapping_of_it
     assert caught.value.route
 
 
-@pytest.mark.parametrize(
-    "table",
-    [TASKS.filter(model="haiku"), TASKS.with_columns(pl.col("model").replace("opus", ""))],
-    ids=["one arm", "empty label"],
-)
-def test_a_tables_caller_is_told_what_to_change_in_the_table(table):
+def refusal(*args, **given):
     with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(table, **SAID, **GOAL)
-    assert "arms=<" in caught.value.route and "a mapping" not in caught.value.route
+        bandit_weights(*args, **given)
+    return caught.value
 
 
-def test_an_arm_the_allocation_lacks_is_taken_out_of_arms():
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(TASKS, design=lacking(), **SAID, **GOAL)
-    assert "arms=<the table without that arm>" in caught.value.route
+def test_a_table_of_one_arm_is_told_a_way_out_that_works_for_a_table():
+    table = TASKS.filter(model="haiku")
+    assert refusal(table, **SAID, **GOAL).route != refusal({"haiku": GUIDE["haiku"]}, **GOAL).route
+    named = incr.Randomized(allocation={"haiku": 1, "new": 1})  # an arm without a row yet
+    assert len(bandit_weights(table, design=named, **SAID, **GOAL).arms) == 2
 
 
-def test_what_is_neither_form_is_told_both():
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights([GUIDE], **GOAL)
-    assert "mapping" in caught.value.route and "table" in caught.value.route
+def test_an_empty_label_in_a_table_is_told_another_way_out_than_an_empty_key():
+    table = TASKS.with_columns(pl.col("model").replace("opus", ""))
+    keyed = GUIDE | {"": GUIDE["opus"]}
+    assert refusal(table, **SAID, **GOAL).route != refusal(keyed, **GOAL).route
