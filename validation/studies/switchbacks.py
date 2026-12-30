@@ -33,7 +33,7 @@ def _steps(
     figures={
         "0.5": Figure(
             GUIDE,
-            "four stores, 95% interval holds the truth",
+            "four stores, 95% interval holds the truth, where there is an interval",
             "87%",
             near="With four stores",
             also=(
@@ -44,7 +44,7 @@ def _steps(
         ),
         "0.8": Figure(
             GUIDE,
-            "four stores, order drawn at 0.8, interval holds the truth",
+            "four stores, order drawn at 0.8, interval holds the truth, where there is an interval",
             "59%",
             near="With four stores",
             also=((LIMITS, "with the order drawn at 0.8"), (LATER, "59% when the order")),
@@ -77,7 +77,7 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     figures={
         "held": Figure(
             GUIDE,
-            "coin at 0.2, event in 1 of 20 windows, interval holds the truth",
+            "coin at 0.2, event in 1 of 20 windows, interval holds the truth, where there is an interval",
             "92% of the 95% intervals",
             value=0.92,
             rounding=0.005,
@@ -86,32 +86,55 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         "higher": Figure(GUIDE, "coin at 0.2, rare event, interval says higher", "0.4%"),
         "limits": Figure(
             LIMITS,
-            "coin at 0.2, rare event, interval holds the truth",
+            "coin at 0.2, rare event, interval holds the truth, where there is an interval",
             "92%",
             near="a coin at 0.2 with an event",
             also=((DIFFERENCES, "with 4 events"),),
         ),
         "zeros": Figure(
             GUIDE,
-            "coin at 0.2, 90% zeros, interval holds the truth",
+            "coin at 0.2, 90% zeros, interval holds the truth, where there is an interval",
             "mostly zero (92%)",
             value=0.92,
             rounding=0.005,
         ),
         "skewed": Figure(
             GUIDE,
-            "coin at 0.2, lognormal values, interval holds the truth",
+            "coin at 0.2, lognormal values, interval holds the truth, where there is an interval",
             "strongly skewed (94%)",
             value=0.94,
             rounding=0.005,
         ),
-        # The value is a reading of the words: the promised 95%.
+        # The values of the next two are a reading of the words: nearly every miss on one side.
+        "zeros side": Figure(
+            GUIDE,
+            "coin at 0.2, 90% zeros, share of the misses that say lower",
+            "miss the same way",
+            kind="at least",
+            value=0.9,
+        ),
+        "skewed side": Figure(
+            GUIDE,
+            "coin at 0.2, lognormal values, share of the misses that say lower",
+            "miss the same way",
+            kind="at least",
+            value=0.9,
+        ),
+        # The words deny both halves of the problem, so two readings: coverage at the promised
+        # 95%, and misses split evenly between the sides.
         "even": Figure(
             GUIDE,
-            "coin at 0.5, rare event, interval holds the truth",
+            "coin at 0.5, rare event, interval holds the truth, where there is an interval",
             "has no such problem",
             value=0.95,
             rounding=0.005,
+        ),
+        "even side": Figure(
+            GUIDE,
+            "coin at 0.5, rare event, share of the misses that say lower",
+            "has no such problem",
+            value=0.5,
+            rounding=0.05,
         ),
     },
 )
@@ -124,7 +147,8 @@ def rare_events(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     names = tuple(metric.name for metric in metrics)
     held = dict.fromkeys((*names, "even"), 0)
     intervals = dict.fromkeys(held, 0)
-    lower = higher = 0
+    lower = dict.fromkeys(held, 0)  # misses: the whole interval below the truth
+    higher = dict.fromkeys(held, 0)
     for _ in range(runs):
         schedule, table = _steps(rng, uneven, units=20, cycles=20)
         n = len(table)
@@ -142,16 +166,19 @@ def rare_events(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
                 continue
             intervals[name] += 1
             held[name] += row.diff_lower <= 0 <= row.diff_upper
-            if name == "event":
-                lower += row.diff_upper < 0
-                higher += row.diff_lower > 0
+            lower[name] += row.diff_upper < 0
+            higher[name] += row.diff_lower > 0
+    side = {name: share(lower[name], lower[name] + higher[name]) for name in held}
     coverage = {name: share(held[name], intervals[name]) for name in held}
     return {
         "held": coverage["event"],
-        "lower": share(lower, intervals["event"]),
-        "higher": share(higher, intervals["event"]),
+        "lower": share(lower["event"], intervals["event"]),
+        "higher": share(higher["event"], intervals["event"]),
         "limits": coverage["event"],
         "zeros": coverage["zeros"],
         "skewed": coverage["skewed"],
+        "zeros side": side["zeros"],
+        "skewed side": side["skewed"],
         "even": coverage["even"],
+        "even side": side["even"],
     }
