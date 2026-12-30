@@ -355,6 +355,6 @@ The forecast and the total come from a model fitted to the experiments, so read 
 - with few experiments the forecast and the total lean on the model;
 - a run saved on or after the day in `before=` is not seen;
 - a lift that is too noisy to report is dropped, as [Lifts](#lifts) says;
-- long-term metrics, and results that are not of a randomized experiment, are not read.
+- long-term metrics, encouragement designs, and results that are not of a randomized experiment, are not read.
 
 When the experiments' errors differ too much for the model to be fitted to the precision it needs, the forecast and the total are missing, with the reason `model_not_integrated`, and the averages and the plain sum stay. A forecast that cannot be integrated on its own is missing alone, and the total stays. The limits of the record are in [the limitations](../limitations.md#track-record).
