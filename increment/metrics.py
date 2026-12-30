@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, fields, replace
 from inspect import signature
-from typing import Never, NoReturn, Protocol
+from typing import TYPE_CHECKING, Never, NoReturn, Protocol, cast
 
 from increment.errors import (
     check_choice,
@@ -14,6 +14,12 @@ from increment.errors import (
     refuse,
     renamed,
 )
+
+if TYPE_CHECKING:  # only named here, so that `import increment` needs no NumPy
+    import numpy as np
+
+    from increment.cells import Note
+    from increment.moments import Moments
 
 ROLES = ("primary", "guardrail", "secondary")
 BETTER = ("higher", "lower")
@@ -32,16 +38,43 @@ class Kinded(Protocol):
     def kind(self) -> str: ...
 
 
+class Indexed(Kinded, Protocol):
+    """A surrogate index: the columns it is made of, and which of them are from before exposure."""
+
+    @property
+    def outcome(self) -> str: ...
+
+    @property
+    def columns(self) -> tuple[str, ...]: ...
+
+    @property
+    def covariate(self) -> tuple[str, ...]: ...
+
+    def values(self, columns: "Mapping[str, np.ndarray]") -> "np.ndarray": ...
+
+    def weighted_pair(
+        self, pair: "tuple[Moments, Moments]", covariate: str | None
+    ) -> "tuple[Moments, Moments]": ...
+
+    def weights_variance(
+        self, pair: "tuple[Moments, Moments]", covariate: str | None
+    ) -> tuple[float, float, float]: ...
+
+    def furthest(self, control: "Moments | None") -> tuple[str | None, float | None]: ...
+
+    def notes(self, metric: str) -> "list[Note]": ...
+
+
 @renamed
 @dataclass(frozen=True, slots=True)
 class Metric:
-    """One declared metric, as `mean`, `ratio`, `conversion`, `retention`, `quantile` and `custom`
-    make it. An option that does not apply to the kind keeps its default.
+    """One declared metric, as `mean`, `ratio`, `conversion`, `retention`, `quantile`, `custom` and
+    `long_term` make it. An option that does not apply to the kind keeps its default.
     """
 
     name: str
-    kind: str  # "mean", "ratio", "conversion" (retention too), "quantile" or "custom"
-    columns: tuple[str, ...]  # the outcome, a ratio's denominator, then the covariates
+    kind: str  # "mean", "ratio", "conversion" (retention too), "quantile", "custom" or "long_term"
+    columns: tuple[str, ...]  # what is measured (outcome, denominator or inputs), then covariates
     _: KW_ONLY
     role: str | None = None  # one of ROLES; None: reported, decides nothing
     better: str | None = None  # one of BETTER; None: undirected
@@ -61,6 +94,7 @@ class Metric:
     q: float | None = None  # quantile only: which one, strictly between 0 and 1
     fn: Callable | None = None  # custom only
     takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
+    index: Indexed | None = None  # long_term only
 
     def __repr__(self) -> str:
         """The call that makes it."""
@@ -69,10 +103,15 @@ class Metric:
             call["covariate"] = self.covariates[0]
         if self.band is not None and self.band[1] is None:
             call["band"] = self.band[0]
-        if self.name == "/".join(self.measured):
+        index = self.index
+        if self.name == ("/".join(self.measured) if index is None else _predicted(index)):
             del call["name"]
         kind, shown = call.pop("kind"), {"fn": getattr(self.fn, "__name__", self.fn)}
-        said = [repr(column) for column in self.measured]
+        if index is None:
+            said = [repr(column) for column in self.measured]
+        else:
+            said = [_named(index)]
+            del call["index"]
         said += [
             f"{name}={shown[name] if name in shown else repr(value)}"
             for name, value in call.items()
@@ -92,8 +131,15 @@ class Metric:
 
     @property
     def measured(self) -> tuple[str, ...]:
-        """The outcome, and a ratio's denominator: the columns that are no covariate."""
+        """The outcome, and a ratio's denominator, or an index's inputs: what is no covariate."""
+        if self.index is not None:
+            return self.columns[: len(self.index.columns)]
         return self.columns[: 2 if self.kind == "ratio" else 1]
+
+    @property
+    def before(self) -> tuple[str, ...]:
+        """The measured columns that are from before exposure: an index's own covariates."""
+        return () if self.index is None else self.index.covariate
 
     @property
     def covariates(self) -> tuple[str, ...]:
@@ -123,7 +169,11 @@ def mean(  # noqa: PLR0913
     days: int | None = None,
     **others: Never,
 ) -> Metric:
-    """The mean of a column per unit."""
+    """The mean of a column per unit.
+
+    `role=`, `better=` and a margin (`margin_lift=`, `margin_diff=`) make it decide: see
+    "Can we ship it?" on the API page.
+    """
     return _metric(
         "mean",
         (column,),
@@ -159,7 +209,11 @@ def ratio(
     days: int | None = None,
     **others: Never,
 ) -> Metric:
-    """The mean of the numerator over the mean of the denominator."""
+    """The mean of the numerator over the mean of the denominator.
+
+    `role=`, `better=` and a margin (`margin_lift=`, `margin_diff=`) make it decide: see
+    "Can we ship it?" on the API page.
+    """
     return _metric(
         "ratio",
         (numerator, denominator),
@@ -193,7 +247,11 @@ def conversion(
     days: int | None = None,
     **others: Never,
 ) -> Metric:
-    """The share of units for which a boolean or 0/1 column is true."""
+    """The share of units for which a boolean or 0/1 column is true.
+
+    `role=`, `better=` and a margin (`margin_lift=`, `margin_diff=`) make it decide: see
+    "Can we ship it?" on the API page.
+    """
     return _metric(
         "conversion",
         (column,),
@@ -230,6 +288,9 @@ def retention(
 ) -> Metric:
     """The share of units active in a band of days after exposure, the exposure day being 0.
 
+    `role=`, `better=` and a margin (`margin_lift=`, `margin_diff=`) make it decide: see
+    "Can we ship it?" on the API page.
+
     `band=(7, 14)` is days 7 to 13; `band=7` is day 7 or any later one.
     """
     return _metric(
@@ -261,7 +322,11 @@ def quantile(
     prior: Kinded | None = None,
     **others: Never,
 ) -> Metric:
-    """A quantile of a column over units, such as the 0.9 quantile of latency."""
+    """A quantile of a column over units, such as the 0.9 quantile of latency.
+
+    `role="primary"` and `better=` make it decide; it takes no margin, so it cannot be a guardrail:
+    see "Can we ship it?" on the API page.
+    """
     return _metric(
         "quantile",
         (column,),
@@ -304,6 +369,58 @@ def custom(
     )
 
 
+def long_term(
+    index: Indexed,
+    *,
+    name: str | None = None,
+    covariate: str | None = None,
+    missing: str = "refuse",
+    days: int | None = None,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
+    **others: Never,
+) -> Metric:
+    """What an outcome is expected to be in the long term, by a surrogate index of short-term
+    columns. `days` is the short window, for a table by user and day. Without a `role` the row is
+    reported and decides nothing.
+    """
+    if not has_kind(index) or index.kind != "index":
+        route = "index=incr.surrogate.fit(...) or index=incr.surrogate.scored(...)"
+        refuse("invalid_option", field="index", value=index, route=route)
+    # The index's own covariate, given here too, takes `missing`'s meaning, zero included.
+    one = covariate
+    if isinstance(covariate, list | tuple) and len(covariate) == 1:  # as `as_call` writes it
+        one = covariate[0]
+    filled = missing == "zero" and one in index.covariate
+    return _metric(
+        "long_term",
+        index.columns,
+        others,
+        index=index,
+        name=_predicted(index) if name is None else name,
+        covariate=covariate,
+        missing=missing,
+        covariate_missing="zero" if filled else "refuse",
+        days=days,
+        role=role,
+        better=better,
+        margin_lift=margin_lift,
+        margin_diff=margin_diff,
+    )
+
+
+def _predicted(index: Indexed) -> str:
+    """What the long-term metric is called unless it is given a name."""
+    return f"{index.outcome} (predicted)"
+
+
+def _named(index: Indexed) -> str:
+    """How a call shows an index, which is too long to print."""
+    return f"<the index of {index.outcome!r}>"
+
+
 def _metric(
     made_by: str,
     columns: tuple[str, ...],
@@ -315,8 +432,9 @@ def _metric(
 ) -> Metric:
     """The checked metric of one of the functions above; `others` are options it does not take."""
     own = ("numerator", "denominator") if made_by == "ratio" else ("column",)
-    for field, column in zip(own, columns, strict=True):
-        check_text(field, column)
+    if made_by != "long_term":  # an index has checked its own columns
+        for field, column in zip(own, columns, strict=True):
+            check_text(field, column)
     for option, value in others.items():
         _refuse_option(made_by, columns[0], option, value)
     if covariate is None or isinstance(covariate, str):
@@ -338,17 +456,22 @@ def _metric(
 
 
 # The function behind each kind; retention is a conversion with a band.
-KINDS = {one.__name__: one for one in (mean, ratio, conversion, retention, quantile, custom)}
+KINDS = {
+    one.__name__: one for one in (mean, ratio, conversion, retention, quantile, custom, long_term)
+}
 
 
 def as_call(metric: Metric) -> dict[str, object]:
     """The metric as the function that makes it, under `kind`, and the keywords to give it."""
     own = ("numerator", "denominator") if metric.kind == "ratio" else ("column",)
+    own = () if metric.index is not None else own  # the index names its columns itself
     found = {"kind": metric.kind if metric.band is None else "retention"}
     found |= dict(zip(own, metric.columns, strict=False)) | {"name": metric.name}
     if metric.adjusted:
         found["covariate"] = list(metric.covariates)
     options = [one for one in fields(metric) if one.kw_only]
+    if metric.index is not None:  # `long_term` sets it itself
+        options = [one for one in options if one.name != "covariate_missing"]
     held = {one.name: getattr(metric, one.name) for one in options}
     return found | {one.name: held[one.name] for one in options if held[one.name] != one.default}
 
@@ -363,10 +486,26 @@ def from_call(call: Mapping[str, object]) -> Metric:
 
 def written(metric: Metric, change: str = "", *, other: str | None = None) -> str:
     """The metric's call for a route, with a change to it and a column to replace by another."""
+    if metric.index is not None:
+        return _written_index(metric, change, other)
     kind = metric.kind if metric.band is None else "retention"
     columns = metric.measured
     own = ["'<another column>'" if column == other else repr(column) for column in columns]
     return f"incr.{kind}({', '.join([*own, '...', *filter(None, [change])])})"
+
+
+def _written_index(metric: Metric, change: str, other: str | None) -> str:
+    """`written` for a long-term metric, which takes an index and no `covariate_missing=`."""
+    index = cast(Indexed, metric.index)
+    own = _named(index)
+    if other in metric.measured:
+        own = f"<an index of {index.outcome!r} without {other!r}>"
+    if change == "covariate_missing='indicator'":
+        return f"incr.long_term({own}) without covariate="
+    fills = {"covariate_missing='mean'": "its mean", "covariate_missing='zero'": "0"}
+    if change in fills:  # the data is filled instead
+        change = f"covariate=<{metric.covariates[0]!r} with {fills[change]} in each gap>"
+    return f"incr.long_term({', '.join([own, '...', *filter(None, [change])])})"
 
 
 def _check_words(metric: Metric) -> None:
@@ -384,13 +523,18 @@ def _check_words(metric: Metric) -> None:
     if metric.covariate_missing != "refuse" and not metric.adjusted:
         route = "covariate='<column>' or without covariate_missing="
         conflict("covariate_missing", metric.covariate_missing, route)
-    measured = [column for column in metric.covariates if column in metric.measured]
+    after = [name for name in metric.measured if name not in metric.before]
+    measured = [column for column in metric.covariates if column in after]
     if measured:
-        others = [column for column in metric.covariates if column not in metric.measured]
+        others = [column for column in metric.covariates if column not in after]
         route = "covariate='<a column from before the experiment>' or without covariate="
+        reason = "it is what the metric measures"
         if others:
             route = f"covariate={others!r}"
-        conflict("covariate", measured[0], route, "it is what the metric measures")
+        elif metric.index is not None:  # one of its own covariates serves too
+            route = "".join(f"covariate={name!r} or " for name in metric.before[:1]) + route
+            reason = "it is from after exposure, and adjusting by it takes the effect out"
+        conflict("covariate", measured[0], route, reason)
 
 
 def _check_limits(metric: Metric) -> dict[str, object]:
@@ -526,6 +670,8 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
     elif made_by == "ratio" and option in ("cap", "floor"):
         reason = "limit the numerator column before the call"
     elif made_by == "custom":
-        judged = option in ("role", "better", *_MARGINS)
-        reason = "it is reported and never decides" if judged else "do the same inside fn"
+        if option in ("role", "better", *_MARGINS):
+            reason = "it is reported and never decides"
+        else:
+            reason = "do the same inside fn"
     refuse("unsupported", field=option, value=value, allowed=allowed, route=route, reason=reason)

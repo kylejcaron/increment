@@ -72,9 +72,12 @@ revenue         treatment  16.2405  17.1514    0.0561  0.0268        0.0862     
 revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        0.416     inconclusive
 purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
-One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is [tested exactly](guides/small-samples.md), so its `p_value` can differ from the textbook one, which is that of `incr.mean("purchased")`.
+One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `higher` and `lower` are conclusions too, and with `better=` on the metric they read `better` or `worse`; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is [tested exactly](guides/small-samples.md), so its `p_value` can differ from the textbook one, which is that of `incr.mean("purchased")`.
+
+That shows what changed. To ask whether you can ship, say what has to be true on the metrics: a primary, and a guardrail with a margin ([Can we ship it?](api.md#4-can-we-ship-it)). An estimate inside a limit does not show that the limit holds. The margin tests that.
 
 ## 2. Can I get a sharper answer?
 
@@ -96,6 +99,7 @@ metric            arm        control  treatment  effect  effect_lower  effect_up
 revenue           treatment  16.2405  17.1514    0.0561  0.0268        0.0862        0.000139  higher
 revenue_adjusted  treatment  16.2405  17.1514    0.0648  0.0392        0.0910        4.11e-07  higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
 The arm averages stay; the interval of the effect is 13% narrower, from the same users. Choose beforehand which of the two rows you will act on. A category such as `country`, or a list of columns, works too: [covariates](guides/covariates.md).
@@ -156,7 +160,7 @@ decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
-`pass` means that every primary is `better`, every guardrail is `no_worse` than its margin, and the arm sizes fit the plan; otherwise the verdict is `block` or `not_evaluated`, with its reasons and the metrics they are about. A guardrail whose whole interval lies beyond its margin is `worse`. With several treatment arms every arm has to pass; `result.decision.arms["green"]` is the verdict of one, so to ask which of several headlines wins, read `decision.arms` and not `decision.verdict`. Picking an arm that passes is honest for the primaries, which share `alpha` over all arms together. A guardrail is tested at `alpha` in each arm, so the more arms there are, the likelier one passes by luck: with four arms that each lose exactly the margin, some arm passed in 15% of experiments. Secondaries inform and never decide. A `Spec` holds the keywords of `analyze` as one value.
+`pass` means that every primary is `better`, every guardrail is `no_worse` than its margin, and the arm sizes fit the plan; otherwise the verdict is `block` or `not_evaluated`, with its reasons and the metrics they are about. A guardrail whose whole interval lies beyond its margin is `worse`. One whose estimate is inside the margin while its interval reaches beyond it is `inconclusive`, and blocks: the [quickstart](guides/quickstart.md#5-when-it-does-not-pass) shows one. With several treatment arms every arm has to pass; `result.decision.arms["green"]` is the verdict of one, so to ask which of several headlines wins, read `decision.arms` and not `decision.verdict`. Picking an arm that passes is honest for the primaries, which share `alpha` over all arms together. A guardrail is tested at `alpha` in each arm, so the more arms there are, the likelier one passes by luck: with four arms that each lose exactly the margin, some arm passed in 15% of experiments. Secondaries inform and never decide. A `Spec` holds the keywords of `analyze` as one value.
 
 The file of a plan holds when it was saved. A result made with the loaded plan, and nothing beside it, keeps that moment, and prints it once you load the result; without such a file it prints that nothing shows when the plan was made. The files say so; they do not prove it.
 
@@ -273,6 +277,7 @@ revenue         treatment  16.2405  17.1514    0.0648  0.0392        0.0910     
 revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        0.416     inconclusive
 purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
 The numbers are those of questions 1 and 2. `days=14` is the day of exposure and the 13 after it; a user whose 14 days are not over by `observed_through`, the last day your events are complete, is left out and counted. [Warehouse](guides/warehouse.md) has the other measures, definitions kept in YAML, and results by day.
@@ -388,6 +393,10 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | **Beyond one result** | | |
 | Does the effect differ, and where does it pay? | `incr.heterogeneity.test(by_country)`, `incr.heterogeneity.rollout(by_country, cost_diff=0.60)` | [segments](guides/segments.md) |
 | Whom should we treat? | `incr.targeting.rule(df, spec, metric="revenue", vary_by=["pre_revenue"], fraction=0.4)` | [targeting](guides/targeting.md) |
+| What will users be worth later, from what they did early on? | `incr.surrogate.fit(past, outcome="revenue_180d", short_term=["revenue_14d", "bought_14d"], missing="skip")`, on past users, of whom the recent ones have no outcome yet. It gives an `Index`: `print` it for each column's weight and the past users' mean and spread of it, or `.to_frame(of="tenths")`, to see where a straight line fits them badly; `.save(path)` keeps it, and `.score(df)` adds it as a column for work per user, such as [targeting](guides/targeting.md) | [long-term](guides/long-term.md) |
+| I already have a model that predicts it | `incr.surrogate.scored("predicted_ltv", outcome="revenue_180d")` | [long-term](guides/long-term.md) |
+| Did the index hold on past experiments? | `incr.surrogate.check(index, {"checkout_2025": df_2025, "banner_2026": df_2026}, spec=incr.Spec(arm="arm", control="control"), better="higher")`, on experiments that ran until the outcome was seen. It gives an `IndexCheck`: `print` it for each experiment's gap between the outcome's effect and the index's, each treatment arm's where it has several, how often their calls agree, and from three experiments on the average gap. `.arms` has each treatment arm, `.to_frame()` each experiment, `.pooled("lift")` or `.pooled("diff")` the average, and `+` joins two checks of one index. `index.with_check(check)` makes the long-term row say what was found | [long-term](guides/long-term.md) |
+| What will the experiment do to it, from the first days? | `incr.analyze(df, metrics=[incr.long_term(index)], arm="arm", control="control")`: the arms' mean index, with the error of the weights added, and the finding `reported`; give it `role=` and it decides like any metric, and the verdict says that it rests on a prediction. With `sequential=incr.Sequential(method="asymptotic", ...)` it is read at every look, the weights' error included. It holds if the change reaches the outcome only through the index's columns, the weights are what moving a column does, the outcome is a straight line in them and these users are like the past ones; `not_checked` says no past experiment has shown that, and `checked` says how much larger the outcome's treatment-to-control ratio was than the index's in past experiments, and in how many arms that gap is beyond its own error. In full detail `furthest_input` names the column whose mean in control lies furthest from its mean among the past users, and `furthest_input_shift` says by how many of their standard deviations; both are empty for a column you scored | [long-term](guides/long-term.md) |
 | What is it worth for the whole site? | `incr.sitewide.impact(result, metric="revenue", site_total=5_000_000)` | [sitewide](guides/sitewide.md) |
 | Do two experiments disturb each other? | `incr.overlap.analyze(df, arms=["checkout", "banner"], controls=["off", "off"], metrics=[...])` | [overlap](guides/overlap.md) |
 | Would another policy have earned more? | `incr.logged_policy.compare(trace, target=new, reference=old)` | [logged policies](guides/logged-policies.md) |
@@ -418,7 +427,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `sequential` | `incr.Sequential(...)`: a plan of several looks | one look | |
 | `previous`, `freeze` | the look before; metrics that keep to its units from now on. Only for `analyze` | | `previous` from the second look on |
 
-**A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`.
+**A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
 
 | Keyword | Values | Default |
 |---|---|---|
@@ -452,23 +461,23 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 
 "no" is refused before any data is read, with the way around it.
 
-| | mean | ratio | conversion | retention | quantile | custom |
-|---|---|---|---|---|---|---|
-| `covariate=` | yes | yes | yes | yes | no | no |
-| `role="primary"` or `"secondary"` | yes | yes | yes | yes | yes | no |
-| `role="guardrail"` | yes | yes | yes | yes | no | no |
-| `alternative="greater"` | yes | yes | yes | yes | no | yes |
-| `cap=` | yes | no | no | no | no | no |
-| `days=` | yes | yes | yes | no | no | yes |
-| `prior=` | yes | yes | yes | yes | yes | no |
-| `by=` | yes | yes | yes | yes | no | yes |
-| `trend=` | yes | yes | yes | yes | no | yes |
-| `Randomized(cluster=)` | yes | yes | yes | yes | no | no |
-| `Sequential(method="exact")` | no | no | yes | yes | no | no |
-| `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no |
-| `Encouragement(...)` | yes | no | yes | no | no | no |
-| `Observational(...)` | yes | no | yes | yes | no | no |
-| a switchback schedule | yes | yes | yes | no | no | no |
+| | mean | ratio | conversion | retention | quantile | custom | long_term |
+|---|---|---|---|---|---|---|---|
+| `covariate=` | yes | yes | yes | yes | no | no | yes |
+| `role="primary"` or `"secondary"` | yes | yes | yes | yes | yes | no | yes |
+| `role="guardrail"` | yes | yes | yes | yes | no | no | yes |
+| `alternative="greater"` | yes | yes | yes | yes | no | yes | yes |
+| `cap=` | yes | no | no | no | no | no | no |
+| `days=` | yes | yes | yes | no | no | yes | yes |
+| `prior=` | yes | yes | yes | yes | yes | no | no |
+| `by=` | yes | yes | yes | yes | no | yes | yes |
+| `trend=` | yes | yes | yes | yes | no | yes | no |
+| `Randomized(cluster=)` | yes | yes | yes | yes | no | no | no |
+| `Sequential(method="exact")` | no | no | yes | yes | no | no | no |
+| `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
+| `Encouragement(...)` | yes | no | yes | no | no | no | no |
+| `Observational(...)` | yes | no | yes | yes | no | no | no |
+| a switchback schedule | yes | yes | yes | no | no | no | no |
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
 
@@ -486,7 +495,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | `diff` | treatment minus control, in the metric's units |
 | `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end. It is higher where the level is divided among several rows, and at a look where both ends share the level, as with the exact method. A two-sided row with one end, as a conversion that nobody in control has, shows 0.975 at `alpha=0.05`, and 0.95 at a look |
 | `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect. In a conversion tested exactly, 2e-09 or less means at most that |
-| `finding` | `better`, `worse`, which with a margin means beyond it; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
+| `finding` | `higher`, `lower` are conclusions given when the metric does not say which way is good, and `better`, `worse` when it does (`worse` with a margin means beyond it); `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic and for a long-term row without a role |
 | `reason` | why a number on the row is missing |
 | `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`, the `metrics` of each, and the same for each treatment arm in `arms`. A call with `by=` or `trend=` never decides |
 | arm sizes | whether the arms have the shares planned: `consistent`, `mismatch` or `unavailable`. With `exposed=` it is made at the end of every day, so a share that was raised on the way is a `mismatch` too. The check may be repeated daily and raises a false alarm once in 1,000 experiments |

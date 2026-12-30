@@ -182,6 +182,9 @@ def definition(metric: incr.Metric) -> str:
         "conversion": f"share of units with {column}",
         "quantile": f"the {metric.q} quantile of {column} over units",
         "custom": f"your own statistic of {column}",
+        "long_term": metric.index
+        and f"what {metric.index.outcome} is expected to be in the long term, by an index of "
+        f"{listing(metric.measured)}",
     }[metric.kind]
     first, after = metric.band or (None, None)
     until = "or later" if after is None else f"to {after - 1}"
