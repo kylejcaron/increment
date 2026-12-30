@@ -22,8 +22,8 @@ runs, and the verdict. A percentage is compared with a share: `88%` against `0.8
 - `not on page`: the page no longer shows that text.
 
 The command exits 0 when every figure is `same`, 1 otherwise, and 2 for an unknown name or a
-`--runs` below 2. `--runs` is a quick look: its `same` can miss a real change. No test runs
-the studies, so run the ones your change touches before you commit.
+`--runs` below 2. `--runs` is a quick look: its `same` can miss a real change. No test runs a
+study at full size, so run the ones your change touches before you commit.
 
 ## Add a study
 
