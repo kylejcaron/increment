@@ -19,6 +19,7 @@ REASONS = {
     "shared_index": "A long-term metric is read from a shared index, not from this experiment.",
     "other_definition": "The experiment measured this metric another way than the others.",
     "no_plain_estimate": "The result keeps no arm errors, so no plain estimate is possible.",
+    "no_error_on_scale": "The result has no error on this scale, so no estimate is possible.",
 }
 NOTES = {
     "monitored": "The experiment checked its results as it ran, and its interval allows for that.",
@@ -71,7 +72,8 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
 
     row = rows[0]
     looks = result.spec.sequential is not None
-    uneven = bool(spec_metric.covariates) and _share(row) < pool.UNEVEN
+    counts = _counts(row)
+    uneven = bool(spec_metric.covariates) and _uneven(counts)
     flags = []
     if looks:
         flags.append("monitored")
@@ -79,7 +81,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         flags.append("read_plain")
     if result.sample_ratio.finding == "unavailable":
         flags.append("ratio_unchecked")
-    if min(row.n_control, row.n_treatment) < SMALL_ARMS:
+    if counts is not None and min(counts) < SMALL_ARMS:
         flags.append("small_arms")
     notes = tuple(flags)
 
@@ -161,7 +163,7 @@ def _one(
         return Estimate(y=y, v=v, df=df, monitored=looks, plain=True, notes=notes)
     estimate = pool.estimate(row, scale)
     if estimate is None:
-        return Estimate(reason=row.reason, monitored=looks)
+        return Estimate(reason=row.reason or "no_error_on_scale", monitored=looks)
     y, v = estimate
     df = row.df if row.scale == scale else None
     return Estimate(y=y, v=v, df=df, monitored=looks, notes=notes)
@@ -174,7 +176,10 @@ def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | st
     if control is None or treatment is None or se_c is None or se_t is None:
         return "no_plain_estimate"
     if scale == "diff":
-        df = welch_df(se_c, row.n_control - 1, se_t, row.n_treatment - 1)
+        counts = _counts(row)
+        if counts is None or min(counts) < 2:
+            return "no_plain_estimate"
+        df = welch_df(se_c, counts[0] - 1, se_t, counts[1] - 1)
         return treatment - control, se_c**2 + se_t**2, df
     if control <= 0 or treatment <= 0:
         return "nonpositive_mean"
@@ -194,9 +199,18 @@ def _arm_errors(row: ResultRow) -> tuple[float | None, float | None]:
     return row.extra.get("control_se"), row.extra.get("treatment_se")
 
 
-def _share(row: ResultRow) -> float:
-    """The smaller arm's share of all units."""
-    return min(row.n_control, row.n_treatment) / (row.n_control + row.n_treatment)
+def _counts(row: ResultRow) -> tuple[int, int] | None:
+    """The arms' unit counts, or None where the result does not keep them."""
+    if row.n_control is None or row.n_treatment is None:
+        return None
+    return row.n_control, row.n_treatment
+
+
+def _uneven(counts: tuple[int, int] | None) -> bool:
+    """The smaller arm holds under pool.UNEVEN of all units."""
+    if counts is None or sum(counts) == 0:
+        return False
+    return min(counts) / sum(counts) < pool.UNEVEN
 
 
 def _definition(result: Result, metric) -> dict[str, object]:

@@ -391,3 +391,26 @@ def test_mismatched_reads_do_not_vote():
     out = agree(reads)
     assert included(out, "ok14a") and included(out, "ok14b")
     assert all(left_out(out, name, "sample_ratio_mismatch") for name in ("bad7a", "bad7b", "bad7c"))
+
+
+def test_a_row_without_arm_counts_is_read_without_them():
+    rows = [arms_row(n_control=None, n_treatment=None)]
+    out = read(result(rows, [incr.mean("y", covariate="x")]), "y")
+    assert out.estimates["diff"].y == 1.0 and out.estimates["diff"].v == 0.5**2
+    assert out.estimates["lift"].y == pytest.approx(math.log(1.1), rel=1e-12)
+    assert out.estimates["diff"].notes == ()
+
+
+def test_an_empty_arm_under_a_covariate_gives_a_reason_for_the_difference():
+    rows = [arms_row(n_control=0)]
+    out = read(result(rows, [incr.mean("y", covariate="x")]), "y")
+    assert out.estimates["diff"].y is None
+    assert out.estimates["diff"].reason == "no_plain_estimate"
+    assert out.estimates["lift"].y == pytest.approx(math.log(1.1), rel=1e-12)
+
+
+def test_a_scale_without_a_log_error_says_why():
+    out = read(result([arms_row(log_lift_se=None)]), "y")
+    assert out.estimates["lift"].y is None
+    assert out.estimates["lift"].reason == "no_error_on_scale"
+    assert out.estimates["diff"].y == 1.0
