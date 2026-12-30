@@ -10,7 +10,7 @@ The intervals rest on averages being close to normal. That is safe with thousand
 | The same with half zeros and far more skewed values, 60 per arm | 76% | compare the numerator with `incr.mean` instead |
 | A switchback in four stores | 87% | more stores, or [a coin per window](switchbacks.md) |
 | Few conversions, tested both ways | at least 95% | nothing: small counts are tested exactly |
-| Few conversions, a guardrail or a primary tested one way | at least 90%, which is what its `confidence` reads | nothing: the row shows both ends, each of which fails in at most 5%; a row shows one end at 95% when nobody in control converts, or when it was selected among several |
+| Few conversions, a guardrail or a primary tested one way | at least 90%, which is what its `confidence` reads | nothing: the row shows both ends, each of which fails in at most 5%; a row shows one end at 95% when nobody in control converts, and one end at the level it was selected at when it was selected among several |
 
 A note under the result names the clusters, and the ratio when its denominator is known too roughly. At 30% zeros and 400 users an arm no note need appear.
 

@@ -33,7 +33,7 @@ Which rows come here is plain §3.3. Code: `exact.py`, planning `exact_power.py`
 - *A lower end of -100%* means that treatment has no conversion. For the difference, -100 points are reported only when every unit of control and none of treatment converts.
 - *The lift does not mirror* when conversions and the others are exchanged: no ratio does. The difference and the p-value of no effect do.
 
-**A one-sided row** has the test's level at each end and says so in its confidence, 90% at a level of 0.05; its interval is the two-sided row's at twice the level. On the difference it shows both ends, selected or not; on the lift a selected row shows the end it was tested at, at 95%.
+**A one-sided row** has the test's level at each end and says so in its confidence, 90% at a level of 0.05; its interval is the two-sided row's at twice the level. On the difference it shows both ends, selected or not; on the lift a selected row shows the end it was tested at, at the level it was selected at.
 
 **What requiring both costs.** Over 400 random designs, 0.04 points of power against the interval alone (0.08 with a smaller arm below 30, at most 3.5 in one design) and 0.3 against the p-value alone.
 
