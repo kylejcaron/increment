@@ -114,7 +114,7 @@ def show(
     )
     body = [
         Html(_settled(shell, state)),
-        panel.drawer(page.first, words),
+        panel.drawer(page),
         h("script", Html(SCRIPT.read_text(encoding="utf-8"))),
     ]
     made = h("html", h("head", *head), h("body", *body), lang="en")

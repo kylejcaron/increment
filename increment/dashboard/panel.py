@@ -7,17 +7,23 @@ from collections.abc import Sequence
 
 import increment as incr
 from increment.dashboard import text
+from increment.dashboard.layout import Page, segment_name
 from increment.dashboard.markup import Html, facts, folded, h, table
 from increment.dashboard.tables import brackets, outcome, title
 from increment.dashboard.text import Words
 from increment.result import ResultRow
 
 
-def drawer(result: incr.Result, words: Words) -> Html:
-    """The panel, holding a section for each metric of the result."""
-    names = dict.fromkeys(row.metric for row in result.rows if row.metric is not None)
+def drawer(page: Page) -> Html:
+    """The panel, with a section for each metric of the tables: its rows for all units, or else the
+    first ones by segment.
+    """
+    whole, held = page.views.whole, {}
+    for result in [*filter(None, [whole]), *(split.result for split in page.views.splits)]:
+        for name in {row.metric for row in result.rows} - {None, *held}:
+            held[name] = [row for row in result.rows if row.metric == name]
     sections = [
-        _metric(words, name, [r for r in result.rows if r.metric == name]) for name in names
+        _metric(page.words, name, held[name]) for name in page.words.metrics if name in held
     ]
     return h(
         "aside", *sections, id="panel", class_="panel", hidden=True, aria_label="Metric evidence"
@@ -44,6 +50,7 @@ def _metric(words: Words, name: str, rows: Sequence[ResultRow]) -> Html:
 
 def _arm(row: ResultRow, words: Words, *, several: bool) -> Html:
     reason = words.reason(row)
+    where = [] if row.segment is None else [segment_name(row.segment)]
     held = [
         ("Arm", f"{row.arm} against {row.control_arm}"),
         ("Estimand", text.ESTIMANDS.get(row.estimand)),
@@ -57,7 +64,7 @@ def _arm(row: ResultRow, words: Words, *, several: bool) -> Html:
     ]
     return h(
         "div",
-        h("h4", row.arm) if several else None,
+        h("h4", " · ".join([*where, row.arm])) if several else None,
         facts(held),
         reason and h("p", reason, class_="panel-reason"),
         _groups(words, row),

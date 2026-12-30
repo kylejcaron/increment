@@ -48,7 +48,7 @@ Effects are drawn with `coeftable` (`tables.py`): a line at 0, a dashed line at 
 
 ## 5. CSV and file
 
-- Explore: one CSV link per chart, with the rows of that chart.
+- Explore: one CSV link per table by segment and per chart by day, with its rows.
 - Report: the whole experiment with every column at full detail, unrounded.
 - Health: no CSV.
 - Text that a spreadsheet would run as a formula gets an apostrophe before it (`layout.py`).

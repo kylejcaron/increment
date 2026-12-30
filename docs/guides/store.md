@@ -102,7 +102,7 @@ The file opens anywhere and loads nothing from the network. It has four tabs, in
 - **Readout**: the primary effect, whether the plan passes, and the table of effects. Click a metric to open its evidence. *About this experiment* under the table holds the plan, how to read the intervals, and what the page does not show. `about={"Owner": "kyle"}` adds your own lines to the plan.
 - **Explore**: effects by segment (`by=`), over time (`trend=`) and interactions (`interactions=incr.overlap.scan(..., experiment="checkout")`, with this experiment's column).
 - **Health**: arm sizes against the plan, shares by day, and the other data checks.
-- **Report**: the whole experiment on one sheet to print, with its CSV of every column. Each chart in Explore has its own CSV.
+- **Report**: the whole experiment on one sheet to print, with its CSV of every column. Each table by segment and each chart by day in Explore has its own.
 
 `by=`, `trend=` and `interactions=` need `explore` among the parts. Arm sizes that do not fit the plan and checks to look into are named on top, whichever tabs you choose. `incr.dashboard.show(df, spec)` puts the same page in a notebook.
 

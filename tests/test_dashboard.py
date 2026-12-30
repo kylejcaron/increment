@@ -311,6 +311,24 @@ def test_results_alone_are_drawn_and_the_page_says_what_it_lacks():
     assert 'id="view-report"' not in only
 
 
+def test_every_metric_that_can_be_clicked_opens_rows_that_say_whose_they_are():
+    few = incr.analyze(table(), spec(metrics=spec().metrics[:1]))
+    page = read([few, incr.analyze(table(), spec(by="country"))])
+    clicked = {
+        given["data-metric"]
+        for tag, given in page.tags
+        if tag == "button" and "data-metric" in given
+    }
+    opened = {
+        given["data-metric"]
+        for tag, given in page.tags
+        if tag == "section" and "data-metric" in given
+    }
+    assert clicked == opened == {"spend", "refunded"}
+    assert "eu · new" in page.held["panel"] and "us · new" in page.held["panel"]
+    assert {row["segment"] for row in page.table("by country")} == {"eu", "us"}
+
+
 def test_a_result_by_segment_and_day_is_drawn_without_the_one_by_segment():
     frame, plan = panel()
     whole, days = incr.analyze(frame, plan), incr.analyze(frame, plan, by="country", trend="daily")

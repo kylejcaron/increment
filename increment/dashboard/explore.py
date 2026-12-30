@@ -68,6 +68,7 @@ def _overview(page: Page) -> Html:
             f"by:{at}",
             h("p", _head(split.result.rows), class_="card-head"),
             tables.overview(page.words, page.views.whole, split),
+            csv_link(split.result.rows, f"by {split.column}", split.result.columns("full")),
             class_="card",
         )
         for at, split in enumerate(page.views.splits)
