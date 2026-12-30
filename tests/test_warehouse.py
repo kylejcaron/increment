@@ -623,6 +623,53 @@ def test_a_total_of_many_rows_is_the_correctly_rounded_one(con):
     assert data.units().to_polars()["x"].to_list() == [pytest.approx(100_000.0, rel=exact, abs=0)]
 
 
+def test_a_later_look_reads_the_same_sums_when_the_log_comes_back_in_another_order(con):
+    """Each unit has four events at one time, with amounts s, a millionth of s, -s and three
+    millionths of s: their sum depends on the order of the rows by far more than 15 digits. A
+    rebuilt events table lists them in reverse; the later look is accepted and matches a fresh one.
+    """
+    users = 20
+    starts = [datetime(2026, 1, 1) + timedelta(seconds=u) for u in range(users)]
+    log = pl.DataFrame(
+        {
+            "user": list(range(users)),
+            "arm": ["t" if u % 2 else "c" for u in range(users)],
+            "at": starts,
+        }
+    )
+    parts = []
+    for u in range(users):
+        for j in range(12):
+            s, at = 10.0 + u + j / 8, starts[u] + timedelta(days=j, minutes=5)
+            parts += [(u, at, s), (u, at, s * 1e-6), (u, at, -s), (u, at, s * 3e-6)]
+    events = pl.DataFrame(parts, schema=["user", "ts", "s"], orient="row")
+    con.create_table("order_log", log.to_arrow(), overwrite=True)
+
+    def said(through, rows):
+        con.create_table("order_events", rows.to_arrow(), overwrite=True)
+        measured = measure.Events(con.table("order_events"), time="ts")
+        return incr.Exposures(
+            con.table("order_log"),
+            unit="user",
+            arm="arm",
+            exposed="at",
+            start=date(2026, 1, 1),
+            observed_through=through,
+            measures={"m": measure.total(measured, "s", days=9)},
+        )
+
+    plan = {
+        "design": incr.Randomized(allocation={"c": 1, "t": 1}),
+        "sequential": incr.Sequential(method="asymptotic", expected_units=users),
+        "metrics": [incr.mean("m")],
+        "control": "c",
+    }
+    first = incr.analyze(said(date(2026, 1, 10), events), **plan)
+    later = date(2026, 1, 12)
+    again = incr.analyze(said(later, events.reverse()), previous=first)
+    assert again.rows == incr.analyze(said(later, events.reverse()), **plan).rows
+
+
 @pytest.mark.parametrize("trend", [None, "cumulative", "completed"])
 def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
     """Exposed at midnight, so that days of 24 hours are the panel's days."""

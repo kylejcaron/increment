@@ -123,9 +123,8 @@ def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
     and the spec that reads those rows as one of a dataframe.
     """
     needs = {metric.name: Needs(values=True) for metric in spec.metrics or ()}
-    source = _source(data, spec, needs, split_by(None, spec), ())
-    source.fetched = True  # without a metric too
-    return source.rows()
+    by = split_by(None, spec)
+    return _source(data, spec, needs, by, (), fetched=True).rows()  # fetched with no metric too
 
 
 def armed(data: object, spec: Spec) -> tuple[object, int | None]:
@@ -147,10 +146,16 @@ def armed(data: object, spec: Spec) -> tuple[object, int | None]:
 
 
 def _source(
-    data: object, spec: Spec, needs: Mapping[str, Needs], by: Sequence[str], trends: Sequence[str]
+    data: object,
+    spec: Spec,
+    needs: Mapping[str, Needs],
+    by: Sequence[str],
+    trends: Sequence[str],
+    *,
+    fetched: bool = False,
 ) -> "_LazyTable | _Exposed":
     kind = _Exposed if isinstance(data, Exposures) else _LazyTable
-    return kind(data, spec, needs, by, trends)
+    return kind(data, spec, needs, by, trends, fetched=fetched)
 
 
 class _UnitStatement:
@@ -172,13 +177,17 @@ class _UnitStatement:
         needs: Mapping[str, Needs],
         by: Sequence[str],
         trends: Sequence[str],
+        *,
+        fetched: bool = False,
     ) -> None:
         self.data, self.spec, self.needs = data, spec, needs
         self.by, self.trends = by, trends
         self.metrics = spec.metrics or ()
         self.uptake = getattr(spec.design, "uptake", None)
         self.cluster = getattr(spec.design, "cluster", None)
-        self.fetched = spec.sequential is not None or any(one.values for one in needs.values())
+        # A row per unit comes back, so a unit's sums must be the same on every read (§3.5).
+        self.fetched = fetched or spec.sequential is not None
+        self.fetched = self.fetched or any(one.values for one in needs.values())
         self.asked = requests(self.metrics, needs, self.uptake, clustered=self.cluster is not None)
 
     def named(self) -> tuple[str, ...]:
@@ -475,8 +484,8 @@ class _UnitStatement:
 class _LazyTable(_UnitStatement):
     """An Ibis table with one row per unit, checked as a dataframe is and in that order."""
 
-    def __init__(self, *given: object) -> None:
-        super().__init__(*given)
+    def __init__(self, *given: object, **more: object) -> None:
+        super().__init__(*given, **more)
         data, spec = self.data, self.spec
         check_table("data", data)
         spec.names()
@@ -609,8 +618,8 @@ class _Exposed(_UnitStatement):
     reader = UnitSteps  # what makes a row per unit; warehouse/site.py has one of its own
     counted_from = "from their first trigger on"  # a trigger's units
 
-    def __init__(self, *given: object) -> None:
-        super().__init__(*given)
+    def __init__(self, *given: object, **more: object) -> None:
+        super().__init__(*given, **more)
         said, spec = self.data, self.spec
         spec.names(said.declares)
         for metric in self.metrics:
@@ -620,6 +629,7 @@ class _Exposed(_UnitStatement):
             self.named(),
             cluster=self.cluster,
             uptake=self.uptake and (self.uptake, getattr(spec.design, "uptake_days", None)),
+            fetched=self.fetched,
         )
         read = (*self.found.sources, *self.found.promises)
         self.tables = [said.table, *(one.table for one in read)]
