@@ -358,7 +358,8 @@ def test_a_decrease_alone_on_a_control_without_a_conversion_has_no_lift_end():
     assert (row.scale, row.reason) == ("lift", "nonpositive_mean")
     assert (row.lift.point, row.lift.lower, row.lift.upper) == (None, None, None)
     assert (row.rejected, row.p_value) == (False, 1.0)
-    assert row.diff.point == close(0.045) and row.diff.lower <= 0.0 < 0.045 < row.diff.upper
+    # Nothing is found, so the difference is widened to hold no effect, and no further.
+    assert row.diff.point == close(0.045) and row.diff.lower == 0.0 and row.diff.upper > 0.045
 
 
 def test_a_conversion_with_small_counts_shows_both_scales():
