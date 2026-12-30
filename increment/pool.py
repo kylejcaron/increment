@@ -71,21 +71,18 @@ def pooled_mean(
 ) -> tuple[float, float, float, bool]:
     """The mean effect with its interval by Hartung and Knapp, and whether that had an error (§3).
 
-    `shared` is each segment's part of its error that its rows share with the other segments'
-    rows. The mean carries their average, weighted as the mean is, which the segments' own errors
-    leave out. That average is not estimated from the segments, so it has the reference
-    `shared_df` (Normal if None), not the segments' own.
+    `shared` is the error that each group has in common with the others and `v` leaves out. It is
+    not estimated from the groups, so it has its own `shared_df`, or is Normal.
     """
     w, df = 1.0 / (v + tau2), len(y) - 1
     total = w.sum()
     mean = float((w * y).sum() / total)
     variance = float((w * (y - mean) ** 2).sum() / (df * total))
     varies = variance >= ALIKE / total
+    se = math.sqrt(variance if varies else 1.0 / total)
     share = 0.0 if shared is None else float((w / total) @ shared)
-    spread = critical(alpha / 2.0, df if varies else None) * math.sqrt(
-        variance if varies else 1.0 / total
-    )
-    half = math.hypot(spread, critical(alpha / 2.0, shared_df) * share)
+    half = critical(alpha / 2.0, df if varies else None) * se
+    half = math.hypot(half, critical(alpha / 2.0, shared_df) * share)
     return mean, mean - half, mean + half, varies
 
 
@@ -93,20 +90,15 @@ class Shrunk(NamedTuple):
     """The segments' effects after each has learned from the others."""
 
     means: np.ndarray
-    variances: np.ndarray
+    variances: np.ndarray  # with the square of the shared error that each effect carries
     weights: np.ndarray  # how much of its own estimate each segment keeps
     centre: float  # the mean of the effects
     density: np.ndarray  # of another estimate of each segment, at `at`
     chance: np.ndarray  # that the segment's effect lies above `at`
-    shared: np.ndarray  # the shared error it carries: its own, and the others' share of it
 
 
 def shrink(
-    y: np.ndarray,
-    v: np.ndarray,
-    prior: float,
-    at: float = 0.0,
-    shared: np.ndarray | None = None,
+    y: np.ndarray, v: np.ndarray, shared: np.ndarray, prior: float, at: float = 0.0
 ) -> Shrunk | None:
     """Morris's posterior averaged over the spread, or None where rounding spoils it (§4).
 
@@ -119,6 +111,7 @@ def shrink(
     precision = v.min() / v
     origin = y[v.argmin()]
     origin = float(origin + precision @ (y - origin) / precision.sum())
+    shared = shared / unit
     y, log_v = (y - origin) / unit, np.log(v) - 2.0 * math.log(unit)
     span = float(y.max() - y.min())
     if not (span < 1e150 and log_v.max() < 690.0):
@@ -126,7 +119,6 @@ def shrink(
     log_prior = math.log(prior) - math.log(unit)
     log_scale = min(log_prior, 0.0)
     at = min(max((at - origin) / unit, -1e152), 1e152)
-    shared_s = np.zeros(len(y)) if shared is None else shared / unit
 
     def given(t: np.ndarray) -> tuple[np.ndarray, list[np.ndarray]]:
         """The log density at each t, and the posterior's pieces for that spread."""
@@ -146,15 +138,13 @@ def shrink(
         )
         weights = np.exp(log_tau2[:, None] - log_total)
         means = centre + weights * away
-        share = weights * shared_s + (1.0 - weights) * (w @ shared_s)[:, None]
-        share_sq = share * share
-        variances = np.exp(log_tau2[:, None] - log_total + log_v)
+        share = weights * shared + (1.0 - weights) * (w @ shared)[:, None]
+        variances = np.exp(log_tau2[:, None] - log_total + log_v) + share * share
         variances += np.exp(2.0 * (log_v - log_total) + least) / sums
-        # Another estimate carries its own shared error and the part the mean shares with it.
-        apart = np.exp(log_v) + shared_s * shared_s + variances + share_sq
+        apart = np.exp(log_v) + shared * shared + variances
         density = np.exp(-0.5 * (at - means) ** 2 / apart) / np.sqrt(2.0 * math.pi * apart)
-        chance = special.ndtr((means - at) / np.hypot(np.sqrt(variances), share))
-        return log_density, [means, variances, weights, centre, density, chance, share_sq]
+        chance = special.ndtr((means - at) / np.sqrt(variances))
+        return log_density, [means, variances, weights, centre, density, chance]
 
     top = np.logaddexp(log_prior, math.log(span)) if span else log_prior
     low, high = _where_it_is(given, math.log(80.0) + float(top) - log_scale)
@@ -164,7 +154,6 @@ def shrink(
         1e-15,
         1e-9 + 1e-13 * np.abs(y).max(),
         1e-15,
-        1e-9,
         1e-9,
     ]
     steps, last = 64, None
@@ -179,11 +168,10 @@ def shrink(
             np.all(np.abs(new - old) <= 1e-9 * np.abs(new) + floor)
             for new, old, floor in zip(found, last, floors, strict=True)
         ):
-            means, variances, weights, centre, density, chance, share_sq = found
+            means, variances, weights, centre, density, chance = found
             centre = origin + unit * float(centre[0])
             means, variances = origin + unit * means, unit * unit * variances
-            shared = unit * np.sqrt(share_sq)
-            return Shrunk(means, variances, weights, centre, density / unit, chance, shared)
+            return Shrunk(means, variances, weights, centre, density / unit, chance)
         steps, last = 2 * steps, found
     return None
 
