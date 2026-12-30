@@ -417,6 +417,20 @@ CASES = [
     ),
     pytest.param(
         result(
+            [arms_row(arm_errors=False, diff=None, diff_se=None)],
+            [dataclasses.replace(incr.mean("y"), kind="long_term")],
+            sequential=incr.Sequential(method="asymptotic"),
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="shared_index", y=None, monitored=True),
+            "diff": want(reason="shared_index", y=None, monitored=True),
+        },
+        id="30-long-term-look-with-a-lift-point-is-shared-index",
+    ),
+    pytest.param(
+        result(
             [
                 arms_row(
                     lift=None,

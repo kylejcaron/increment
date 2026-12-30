@@ -175,14 +175,14 @@ def _one(
 def _looked(
     row: ResultRow, scale: str, *, long_term: bool, notes: tuple[str, ...]
 ) -> ExperimentEstimate:
-    """A result with looks is read plain; where that fails, the row's own reason shows only if the row has no point."""
-    got = _plain(row, scale)
-    if isinstance(got, str):
-        if row.lift is None and row.diff is None and row.reason is not None:
-            return ExperimentEstimate(reason=row.reason, monitored=True)
-        return ExperimentEstimate(reason=got, monitored=True)
+    """A look's row: its own reason if it has no point, shared_index if long-term, else a plain read."""
+    if row.lift is None and row.diff is None and row.reason is not None:
+        return ExperimentEstimate(reason=row.reason, monitored=True)
     if long_term:
         return ExperimentEstimate(reason="shared_index", monitored=True)
+    got = _plain(row, scale)
+    if isinstance(got, str):
+        return ExperimentEstimate(reason=got, monitored=True)
     y, v, df = got
     return ExperimentEstimate(y=y, v=v, df=df, monitored=True, plain=True, notes=notes)
 
