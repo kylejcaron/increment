@@ -11,6 +11,7 @@ from validation._report import Figure, Measured, study
 PAGE = "docs/guides/small-samples.md"
 SIZES = ((2, 2), (5, 5), (20, 20), (120, 12), (100, 100))  # control and treatment units
 RATES = (0.01, 0.05, 0.1, 0.3, 0.5, 0.9)
+# Lift and difference only: a margin needs its own event, so the page's margin claim is not run.
 METRIC = incr.conversion("converted")
 
 
@@ -68,21 +69,21 @@ def _sums(n: int, m: int) -> dict[tuple[float, float], tuple[float, float]]:
     figures={
         "null": Figure(
             PAGE,
-            "largest chance of a finding with equal rates, every size",
+            "largest chance of a finding with equal rates, lift and difference",
             "5%",
             kind="at most",
             near="true null is rejected",
         ),
         "miss": Figure(
             PAGE,
-            "largest chance that the interval misses the truth, every size",
+            "largest chance that the interval misses the truth, lift and difference",
             "5%",
             kind="at most",
             near="true effect missed",
         ),
         "coverage": Figure(
             PAGE,
-            "smallest chance that the interval holds the truth, every size",
+            "smallest chance that the interval holds the truth, lift and difference",
             "95%",
             kind="at least",
             near="Few conversions",
