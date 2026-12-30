@@ -29,9 +29,10 @@ A zero count gives no estimate.
 
 The code applies these rules in order:
 
-1. A sample ratio mismatch leaves the experiment out (`allocation_mismatch`).
-2. A row with looks: if it has no point on either scale, its own reason is kept. A long-term metric is left out (`shared_index`). Otherwise it is read plain.
-3. Any other row: a scale with no estimate keeps its own reason where it has one, else `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms is read plain; otherwise the row is read as estimated.
+1. An observational design leaves the experiment out on both scales (`not_randomized`).
+2. A sample ratio mismatch leaves the experiment out (`allocation_mismatch`, or `trigger_mismatch` where a trigger picked users unevenly).
+3. A row with looks: if it has no point on either scale, its own reason is kept. A long-term metric is left out (`shared_index`). Otherwise it is read plain.
+4. Any other row: a scale with no estimate keeps its own reason where it has one, else `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms is read plain; otherwise the row is read as estimated.
 
 **Degrees of freedom.** A row read as estimated keeps its own `df` on the scale it shows. On the other scale it takes Welch's `df` from the arms' errors and counts (for a lift, from the relative errors) where it has them, else its own `df`. A plain read, monitored or with uneven covariate arms, takes Welch's `df` from the arms on both scales.
 
