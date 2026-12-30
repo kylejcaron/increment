@@ -352,6 +352,16 @@ def test_a_control_without_a_conversion_is_tested_and_shown_on_the_lift(side, us
     assert margin.diff.lower < 0.045 < margin.diff.upper and margin.p_value > 0.5
 
 
+def test_a_decrease_alone_on_a_control_without_a_conversion_has_no_lift_end():
+    cell = compare(KEY, "conversion", rate(0, 200), rate(9, 200))
+    row = cell.cut(Test(0.05, "less"))
+    assert (row.scale, row.reason) == ("lift", "nonpositive_mean")
+    assert (row.lift.point, row.lift.lower, row.lift.upper) == (None, None, None)
+    assert (row.rejected, row.p_value) == (False, 1.0)
+    assert row.diff.point == close(0.045) and row.diff.lower == 0.0
+    assert row.diff.upper == pytest.approx(0.0773, abs=1e-4)
+
+
 def test_a_conversion_with_small_counts_shows_both_scales():
     cell = compare(KEY, "conversion", rate(20, 200), rate(38, 200))
     row = cell.cut(Test(0.05))

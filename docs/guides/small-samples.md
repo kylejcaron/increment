@@ -22,7 +22,7 @@ Four things about the exact test can surprise:
 - **A `p_value` of 2e-09 or less says "at most".** The exact test itself tells none below 2e-09, or 1e-09 for one side. The test allows a chance of one in a billion that the true rates lie outside those it tried. Where several results are judged together (arms, primaries, segments), large counts are tested exactly as well, so a p-value of 1e-107 then shows as 2e-09. With some hundred thousand conversions a smaller limit is shown, such as 8e-20, from which on the test for large counts is known to hold. A line under the result says so. It is the same finding.
 - **The lift can leave out zero where the difference just holds it,** in very few experiments. The row is decided on the scale it names.
 
-**Nobody in control converts,** as with a button that only the treatment has. Then there is no estimate of the lift, only a lower end. The row is tested on the lift, the scale it shows: 0 against 9 of 200 reads at least +182% (lower end), p = 0.002, `higher`. Its difference, 2.0 to 8.4 points, is in `to_frame(detail="full")`.
+**Nobody in control converts,** as with a button that only the treatment has. Then there is no estimate of the lift, only a lower end. The row is tested on the lift, the scale it shows: 0 against 9 of 200 reads at least +182% (lower end), p = 0.002, `higher`. Its difference, 2.0 to 8.4 points, is in `to_frame(detail="full")`. A test for a decrease alone (`alternative="less"`) has no end to show, since a control at zero cannot be undercut; its difference is in full detail too.
 
 **Clusters.** When whole stores or teams were assigned, the store is what is independent, not its customers:
 

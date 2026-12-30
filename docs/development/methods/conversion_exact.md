@@ -13,7 +13,7 @@ Which rows come here is plain §3.3. Code: `exact.py`, planning `exact_power.py`
 | Lower end at a tail `u` | `a` solves `y(x; a) = z(u)`; the end is the `e` with `most(a, min(z(u), y(x; a)), e) = u`, so that the table itself is always summed, found to 0.002 standard errors and reported that much lower; within 0.004 of the null the side is asked at the null itself |
 | Upper end, and "less" | the same with the arms, and so the effect, turned round |
 | Finding | the p-value is below the level **and** the interval leaves out the null. If only one says so, the interval's end is moved to the null, or the p-value to the next number above the level. Without a margin the interval on the other scale is then widened to hold 0 too |
-| No conversion in control | tested on the scale the request names, the lift by default, which has a lower end and no estimate. The row shows the scale that was tested |
+| No conversion in control | tested on the scale the request names, the lift by default, which has a lower end and no estimate; a row tested for a decrease alone has no end. The row shows the scale that was tested |
 
 **What is guaranteed, and how it was checked.** False alarms, and the misses of each scale's own interval, are at most the level at every rate and size; the argument is at the top of `exact.py`. Its three numerical steps were checked by summing over every table, at rates of 0 and 1 too:
 
