@@ -3,6 +3,7 @@
 import json
 import math
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -727,6 +728,15 @@ def test_units_that_are_not_numbers_are_refused_by_name(tmp_path, units, named):
         incr.program.record(stored(tmp_path, results), frame, "y")
     assert refused.value.code == "invalid_option"
     assert refused.value.value == named
+    assert refused.value.route.startswith("experiments=")
+
+
+def test_units_as_decimals_are_read_as_numbers(tmp_path):
+    results = differences(DIFFS[:3], ERRORS[:3])
+    columns = {"experiment": RAN, "units": [Decimal("10"), Decimal("20"), Decimal("30")]}
+    found = tracked(tmp_path, results, columns)
+    assert [line.units for line in found.experiments] == [10.0, 20.0, 30.0]
+    assert found.shipped.launched == 3
 
 
 def test_no_units_column_means_no_launches(tmp_path):

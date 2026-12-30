@@ -5,6 +5,7 @@ import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 import numpy as np
@@ -255,7 +256,7 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     text = [
         row
         for row, (value, absent) in enumerate(zip(values, gone, strict=True), 1)
-        if not absent and (isinstance(value, bool) or not isinstance(value, numbers.Real))
+        if not absent and (isinstance(value, bool) or not isinstance(value, numbers.Real | Decimal))
     ]
     if text:
         refuse(
@@ -263,13 +264,14 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
             field="units",
             value=", ".join(names[row - 1] for row in text),
             allowed="numbers at least 0, or missing",
-            route="units=<the units each experiment launched: numbers at least 0, or missing>",
+            route="experiments=<the table with units as numbers at least 0, or missing>",
             details={"rows": text},
         )
+    units = [None if absent else float(value) for value, absent in zip(values, gone, strict=True)]
     bad = [
         row
-        for row, (value, absent) in enumerate(zip(values, gone, strict=True), 1)
-        if not absent and not (math.isfinite(value) and value >= 0)
+        for row, value in enumerate(units, 1)
+        if value is not None and not (math.isfinite(value) and value >= 0)
     ]
     if bad:
         said = "; ".join(f"{names[row - 1]!r} has {values[row - 1]:g}" for row in bad)
@@ -277,11 +279,11 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
             "out_of_range",
             field="units",
             value=", ".join(names[row - 1] for row in bad),
-            route="units=<the units each experiment launched: numbers at least 0, or missing>",
+            route="experiments=<the table with units as numbers at least 0, or missing>",
             reason=said,
             details={"rows": bad},
         )
-    return [None if absent else float(value) for value, absent in zip(values, gone, strict=True)]
+    return units
 
 
 def _launches(column: Any, names: Sequence[str]) -> list[bool | None]:
@@ -300,7 +302,7 @@ def _launches(column: Any, names: Sequence[str]) -> list[bool | None]:
             field="launched",
             value=", ".join(names[row - 1] for row in bad),
             allowed="true, false or missing",
-            route="launched=<true where the experiment launched, false or missing where not>",
+            route="experiments=<the table with launched as true, false or missing>",
             details={"rows": bad},
         )
     return [not absent and bool(value) for value, absent in zip(values, gone, strict=True)]
