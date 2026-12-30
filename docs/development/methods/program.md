@@ -29,7 +29,7 @@ A zero count gives no estimate.
 
 The code applies these rules in order:
 
-1. A sample ratio mismatch leaves the experiment out (`sample_ratio_mismatch`).
+1. A sample ratio mismatch leaves the experiment out (`allocation_mismatch`).
 2. A row with looks: if it has no point on either scale, its own reason is kept. A long-term metric is left out (`shared_index`). Otherwise it is read plain.
 3. Any other row: a scale with no estimate keeps its own reason where it has one, else `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms is read plain; otherwise the row is read as estimated.
 
@@ -147,7 +147,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 | Code | Where | When |
 |---|---|---|
 | `no_row` | experiment | no single whole-experiment row for this metric and arm (no segment, date or estimand); encouragement designs give this |
-| `sample_ratio_mismatch` | experiment | the arms were not split as designed |
+| `allocation_mismatch` | experiment | the arms were not split as designed |
 | `shared_index` | experiment | a long-term metric: its error shares the index's weights |
 | `other_definition` | experiment | kind, cap, floor, `q`, band or days differ from most results |
 | `no_plain_estimate` | experiment | a plain read lacks an arm's average, error or count, or an arm has under two units |

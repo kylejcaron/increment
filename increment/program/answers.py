@@ -35,6 +35,7 @@ REASONS = (
     reading.REASONS
     | reading.NOTES
     | {"not_randomized": cells.NOTES["not_randomized"]}
+    | {code: cells.DECISION_REASONS[code] for code in ("allocation_mismatch", "trigger_mismatch")}
     | NOTES
     | {
         "no_run": "the store holds no run of this experiment, or none before the day asked",

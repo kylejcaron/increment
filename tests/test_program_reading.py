@@ -10,6 +10,7 @@ import pytest
 import increment as incr
 from increment import measure
 from increment.program.reading import agree, read
+from increment.sample_ratio import SampleRatio
 
 from .program_support import (
     CONSISTENT,
@@ -219,8 +220,8 @@ CASES = [
         "y",
         None,
         {
-            "lift": want(reason="sample_ratio_mismatch", y=None),
-            "diff": want(reason="sample_ratio_mismatch", y=None),
+            "lift": want(reason="allocation_mismatch", y=None),
+            "diff": want(reason="allocation_mismatch", y=None),
         },
         id="7a-sample-ratio-mismatch",
     ),
@@ -472,8 +473,8 @@ CASES = [
         "y",
         None,
         {
-            "lift": want(reason="sample_ratio_mismatch", y=None),
-            "diff": want(reason="sample_ratio_mismatch", y=None),
+            "lift": want(reason="allocation_mismatch", y=None),
+            "diff": want(reason="allocation_mismatch", y=None),
         },
         id="17-sample-ratio-mismatch-before-long-term",
     ),
@@ -690,7 +691,7 @@ def test_mismatched_reads_do_not_vote():
     }
     out = agree(reads)
     assert included(out, "ok14a") and included(out, "ok14b")
-    assert all(left_out(out, name, "sample_ratio_mismatch") for name in ("bad7a", "bad7b", "bad7c"))
+    assert all(left_out(out, name, "allocation_mismatch") for name in ("bad7a", "bad7b", "bad7c"))
 
 
 def test_a_row_without_arm_counts_is_read_without_them():
@@ -806,6 +807,12 @@ def test_an_observational_result_is_left_out_as_not_randomized():
     out = agree(reads)
     assert left_out(out, "observed", "not_randomized")
     assert included(out, "first") and included(out, "second")
+
+
+def test_an_arm_split_skewed_by_a_trigger_says_trigger_mismatch():
+    triggered = SampleRatio({"a": 1, "b": 2}, {"a": 0.5, "b": 0.5}, "mismatch", reason="triggered")
+    out = read(result([arms_row()], [incr.mean("y")], sample_ratio=triggered), "y")
+    assert {out.estimates[scale].reason for scale in ("lift", "diff")} == {"trigger_mismatch"}
 
 
 def band_result(measure, created):

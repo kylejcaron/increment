@@ -78,7 +78,7 @@ Each scale is a `RecordLine` in `record.lines`. `measured` holds the plain mean 
 | What happened | Does it count? | The reason or note you will see |
 |---|---|---|
 | No saved run, or none before `before=` | No | `no_run` |
-| The arms were not split as planned | No | `sample_ratio_mismatch` |
+| The arms were not split as planned | No | `allocation_mismatch` |
 | A long-term metric, whose experiments share the error of the index's weights | No | `shared_index` |
 | No single row for this metric and arm | No | `no_row` |
 | The metric was measured another way: kind, cap, floor, q, band or days differ | No | `other_definition` |

@@ -403,15 +403,23 @@ def test_a_chance_is_printed_as_the_nearest_percent(tmp_path, monkeypatch, chanc
     assert shown in str(found)
 
 
+def test_a_result_with_several_arms_and_no_arm_names_one_with_arm(tmp_path):
+    two_arms = {"e6": result([saved_row(arm="b"), saved_row(arm="c")])}
+    columns = {"experiment": ["e6"], "launched": [True], "units": [1000.0]}
+    found = tracked(tmp_path, two_arms, columns)
+    assert noted(found)["launched_left_out"] == ["e6"]
+    assert "arm=" in str(found)
+
+
 def unusable(kind):
-    if kind == "sample_ratio_mismatch":
+    if kind == "allocation_mismatch":
         return {"e6": result([saved_row()], sample_ratio=MISMATCH)}
     if kind == "no_row":
         return {"e6": result([saved_row(metric="z")], [incr.mean("z")])}
     return {}
 
 
-@pytest.mark.parametrize("reason", ["no_run", "sample_ratio_mismatch", "no_row"])
+@pytest.mark.parametrize("reason", ["no_run", "allocation_mismatch", "no_row"])
 def test_an_experiment_that_cannot_be_used_is_named_and_costs_nothing(tmp_path, reason):
     five = differences(DIFFS[:5], ERRORS[:5])
     names = [*five, "e6"]
@@ -552,7 +560,7 @@ def test_a_records_estimates_pool_as_a_table_of_them_does(tmp_path):
         "reason",
     ]
     assert frame["experiment"].to_list() == list(results)
-    assert frame["reason"].to_list() == [None, None, None, None, "sample_ratio_mismatch", None]
+    assert frame["reason"].to_list() == [None, None, None, None, "allocation_mismatch", None]
     assert frame.filter(pl.col("monitored"))["experiment"].to_list() == ["looked"]
 
 

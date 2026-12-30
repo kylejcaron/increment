@@ -11,13 +11,13 @@ from increment import pool
 from increment.compare import UNRELIABLE
 from increment.numerics import welch_df
 from increment.result import Result, ResultRow
+from increment.sample_ratio import SampleRatio
 
 SCALES = ("lift", "diff")
 SMALL_ARMS = 2000  # a smaller arm with fewer units than this makes its estimate noisy
 
 REASONS = {
-    "no_row": "the result has no one row for this metric and arm",
-    "sample_ratio_mismatch": "the arms were not split as planned, so the result is not read",
+    "no_row": "the result has no single row for this metric and arm: with several arms, say which with arm=; check the metric's name",
     "shared_index": "the experiments share the error of the index's weights, which an average does not shrink",
     "other_definition": "the experiment measured this metric another way: its kind, cap, floor, q, band or days differ from most others",
     "no_plain_estimate": "the result keeps no arm averages, arm errors or counts, or an arm has under two units",
@@ -98,7 +98,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         scale: _one(
             row,
             scale,
-            mismatch=result.sample_ratio.finding == "mismatch",
+            mismatch=_mismatch(result.sample_ratio),
             long_term=spec_metric.kind == "long_term",
             looks=looks,
             plain=uneven,
@@ -152,18 +152,25 @@ def _standing(votes: list[tuple[str, object]]) -> object:
     return max((v for v in votes if v[1] in tied), key=lambda v: v[0])[1]
 
 
+def _mismatch(sizes: SampleRatio) -> str | None:
+    """The core's word for arms not split as planned: the rule of `plan._arm_reasons`."""
+    if sizes.finding != "mismatch":
+        return None
+    return "trigger_mismatch" if sizes.reason == "triggered" else "allocation_mismatch"
+
+
 def _one(
     row: ResultRow,
     scale: str,
     *,
-    mismatch: bool,
+    mismatch: str | None,
     long_term: bool,
     looks: bool,
     plain: bool,
     notes: tuple[str, ...],
 ) -> ExperimentEstimate:
     if mismatch:
-        return ExperimentEstimate(reason="sample_ratio_mismatch", monitored=looks)
+        return ExperimentEstimate(reason=mismatch, monitored=looks)
     if looks:
         return _looked(row, scale, long_term=long_term, notes=notes)
     estimate = pool.estimate(row, scale)
