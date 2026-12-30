@@ -325,6 +325,7 @@ def _table(
         summary = summary_of(data, _as_read(spec, used))
     used = used or _metrics(summary.metrics, named)
     keys = _arms(summary, spec)
+    _check_spreads(summary, used, keys)
     read = [
         _results_of(
             keys,
@@ -345,10 +346,14 @@ def _check_options(spec: Spec) -> None:
             route = f"without {name}="
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
     if spec.design.kind != "randomized":
-        route, reason = "without design=", "a bandit assigns units at random"
-        refuse("unsupported", field="design", value=spec.design.kind, route=route, reason=reason)
+        _refuse_design(spec.design.kind, "without design=")
     if spec.design.cluster is not None:
         _refuse_clusters(spec.design.cluster, "without cluster=")
+
+
+def _refuse_design(kind: str, route: str) -> None:
+    reason = "a bandit assigns units at random"
+    refuse("unsupported", field="design", value=kind, route=route, reason=reason)
 
 
 def _refuse_clusters(value: object, route: str) -> None:
@@ -390,10 +395,15 @@ def _check_metric(word: str, metric: Metric) -> None:
 
 
 def _check_summary(summary: Summary, used: Sequence[Metric]) -> None:
-    """Refuse a summary of clusters, and one without the sums of a metric as the call declares it."""
+    """Refuse a summary of clusters or of an encouragement, and one without the sums of a metric as
+    the call declares it.
+    """
     if summary.arms.clusters is not None:
         route = "incr.summarize(<the table>, ...) without cluster="
         _refuse_clusters(summary.columns.get("cluster"), route)
+    if summary.uptake is not None:
+        route = "incr.summarize(<the table>, ...) without design="
+        _refuse_design("encouragement", route)
     known = {metric.name: metric for metric in summary.metrics}
     for metric in used:
         own = known.get(metric.name)
@@ -435,6 +445,17 @@ def _arms(summary: Summary, spec: Spec) -> list[str]:
                 )
         found |= shares
     return _keys(found)
+
+
+def _check_spreads(summary: Summary, used: Sequence[Metric], arms: Sequence[str]) -> None:
+    """Refuse statistics of your own with no `sd` where one is needed; `from_stats` holds NaN."""
+    for metric in used:
+        for arm in arms:
+            sums = summary.moments.get(Slice(metric.name, arm))
+            if metric.kind == "mean" and sums and sums.n > 1 and math.isnan(sums.c2[0][0]):
+                route = f"stats=<the table with the standard deviation of {arm!r} as 'sd'>"
+                field = f"arms.{arm}.{metric.name}.sd"
+                refuse("missing_values", field=field, value=None, route=route)
 
 
 def _results_of(

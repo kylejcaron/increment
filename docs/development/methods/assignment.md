@@ -75,7 +75,7 @@ With a mapping the caller computes the summaries. `sd` is meant with divisor `n 
 
 - A conversion is `n, successes`. A mean is `n`, the mean and the standard deviation with divisor `n - 1`, 0 with fewer than two values. An arm without a value has no results, `n = 0`. From here on the rules are those of a mapping.
 - The arms are those of the table and those that only `design=`'s allocation names; its shares are not used. No arm is compared with another, so none needs to be the control.
-- A goal or bar is `incr.mean` or `incr.conversion` without `covariate=`, `prior=`, `days=`, `method=` or a margin; `by=`, `trend=`, `sequential=`, `date=`, whole clusters and other designs are refused (`unsupported`), before data is read. Other metrics of `metrics=` are not read. A `Summary` must hold each metric as the call declares it (`unknown_metric`) and must not be of clusters.
+- A goal or bar is `incr.mean` or `incr.conversion` without `covariate=`, `prior=`, `days=`, `method=` or a margin; `by=`, `trend=`, `sequential=`, `date=`, whole clusters and other designs are refused (`unsupported`), before data is read. Other metrics of `metrics=` are not read. A `Summary` must hold each metric as the call declares it (`unknown_metric`) and be of neither clusters nor an encouragement; one from statistics without the `sd` of an arm with two or more values is `missing_values`.
 - An arm the allocation lacks is `undeclared_arm`; fewer than 2 or more than 50 arms is `out_of_range`; an empty arm label is `invalid_option`.
 - The result also has `units`, those of the summary's arms, and the summary's `notes`.
 

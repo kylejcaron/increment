@@ -738,6 +738,23 @@ def test_a_summary_is_refused_what_it_does_not_hold():
     with pytest.raises(incr.IncrementError) as caught:  # its sums count stores, not tasks
         bandit_weights(clustered, **GOAL)
     assert (caught.value.code, caught.value.field) == ("unsupported", "cluster")
+    design = incr.Encouragement(uptake="clean", exclusion="none")
+    encouraged = incr.summarize(
+        TASKS, arm="model", control="haiku", metrics=[incr.mean("cost")], design=design
+    )
+    with pytest.raises(incr.IncrementError) as caught:  # as the table with that design is
+        bandit_weights(encouraged, minimize="cost")
+    assert (caught.value.code, caught.value.field) == ("unsupported", "design")
+
+
+def test_saved_totals_without_a_spread_are_refused_as_sums_without_one_are():
+    stats_ = pl.DataFrame(
+        {"metric": ["cost"] * 2, "arm": ["a", "b"], "n": [12, 12], "mean": [1.0, 9.0]}
+    ).with_columns(sd=pl.Series([0.5, None]))
+    totals = incr.Summary.from_stats(stats_, metrics=[incr.mean("cost")])
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(totals, minimize="cost")
+    assert (caught.value.code, caught.value.field) == ("missing_values", "arms.b.cost.sd")
 
 
 @pytest.mark.parametrize(("given", "field"), [({"spec": incr.Spec()}, "spec"), (SAID, "metrics")])
