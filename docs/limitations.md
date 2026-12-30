@@ -108,8 +108,8 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - It names a winner, not an effect size. The lift is of what users chose in the merged list, not of what a rollout would change, so there is no margin and no guardrail.
 - A merge takes items from each list one by one. What a ranker does with the list as a whole, such as variety or layout, is lost.
 - Side by side, a small difference between rankers can look large: users pick between items next to each other.
-- A slow ranker is not seen, since each user waits for both. Keep a group on the present list alone.
-- It usually agrees with an A/B test about which ranker is better, not always. Confirm a change that matters with an ordinary experiment.
+- A slow ranker is not seen, since each user waits for both. A group kept on the present list alone can show a much slower one.
+- A winner here can lose an A/B test, as the two ask different questions. Confirm a change that matters with an ordinary experiment.
 - A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item.
 - Amounts such as order value are not read: a metric is a count or a yes or no.
 - The check for whole numbers stops an amount with decimals, not one in whole cents, and a few large values can make a difference look sure. Compare a yes or no column, or give the metric a `cap=`.

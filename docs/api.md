@@ -409,7 +409,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 
 A unit is what was assigned to an arm: a user, a device, a store. Column names are text. "Required" says when leaving an option out is refused.
 
-**`incr.analyze(data, spec=None, *, ...)`.** `data` is a dataframe or an Ibis table with one row per user (or per user and day), an `incr.Exposures`, or a summary. The other keywords are also those of `incr.Spec(...)`; a keyword the spec already sets is refused.
+**`incr.analyze(data, spec=None, *, ...)`.** `data` is a dataframe or an Ibis table with one row per user (or per user and day, or per user and ranker with `incr.Interleaved(...)`), an `incr.Exposures`, or a summary. The other keywords are also those of `incr.Spec(...)`; a keyword the spec already sets is refused.
 
 | Keyword | Values | Default | Required |
 |---|---|---|---|
