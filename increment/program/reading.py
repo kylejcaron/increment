@@ -2,6 +2,7 @@
 
 import json
 import math
+import sys
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -14,18 +15,19 @@ SCALES = ("lift", "diff")
 SMALL_ARMS = 2000  # a smaller arm with fewer units than this makes its estimate noisy
 
 REASONS = {
-    "no_row": "The result has no one row for this metric and arm.",
-    "sample_ratio_mismatch": "The arms were not split as planned, so the result is not read.",
-    "shared_index": "A long-term metric is read from a shared index, not from this experiment.",
-    "other_definition": "The experiment measured this metric another way than the others.",
-    "no_plain_estimate": "The result keeps no arm errors, so no plain estimate is possible.",
-    "no_error_on_scale": "The result has no error on this scale, so no estimate is possible.",
+    "no_row": "the result has no one row for this metric and arm",
+    "sample_ratio_mismatch": "the arms were not split as planned, so the result is not read",
+    "shared_index": "the experiments share the error of the index's weights, which an average does not shrink",
+    "other_definition": "the experiment measured this metric another way: its kind, cap, floor, q, band or days differ from most others",
+    "no_plain_estimate": "the result keeps no arm averages, arm errors or counts, or an arm has under two units",
+    "no_error_on_scale": "the result has no error on this scale, so no estimate is possible",
+    "nonpositive_mean": "an arm's average is zero or below, so the lift is not defined",
 }
 NOTES = {
-    "monitored": "The experiment checked its results as it ran, and its interval allows for that.",
-    "read_plain": "The arms are too uneven for the covariate, so the plain averages were read.",
-    "ratio_unchecked": "The sample ratio was not checked, so the split is taken as planned.",
-    "small_arms": "One arm has fewer than 2,000 units, so its estimate is noisy.",
+    "monitored": "the experiment had looks, and it is read by its arms' plain averages and errors, which do not allow for stopping at a look",
+    "read_plain": "the smaller arm holds under 45% of the units, so the plain averages and errors are read",
+    "ratio_unchecked": "the sample ratio was not checked, so the split is taken as planned",
+    "small_arms": "one arm has fewer than 2,000 units, so its estimate is noisy",
 }
 
 
@@ -153,37 +155,44 @@ def _one(
 ) -> ExperimentEstimate:
     if mismatch:
         return ExperimentEstimate(reason="sample_ratio_mismatch", monitored=looks)
+    estimate = pool.estimate(row, scale)
+    if estimate is None and not looks:
+        return ExperimentEstimate(reason=row.reason or "no_error_on_scale", monitored=looks)
     if long_term:
         return ExperimentEstimate(reason="shared_index", monitored=looks)
     if plain:
         got = _plain(row, scale)
         if isinstance(got, str):
-            return ExperimentEstimate(reason=got, monitored=looks)
+            return ExperimentEstimate(reason=row.reason or got, monitored=looks)
         y, v, df = got
         return ExperimentEstimate(y=y, v=v, df=df, monitored=looks, plain=True, notes=notes)
-    estimate = pool.estimate(row, scale)
-    if estimate is None:
-        return ExperimentEstimate(reason=row.reason or "no_error_on_scale", monitored=looks)
     y, v = estimate
-    df = row.df if row.scale == scale else None
-    return ExperimentEstimate(y=y, v=v, df=df, monitored=looks, notes=notes)
+    return ExperimentEstimate(y=y, v=v, df=row.df, monitored=looks, notes=notes)
 
 
 def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | str:
     """The estimate from the arms' averages and errors, or the reason there is none."""
     control, treatment = row.control, row.treatment
     se_c, se_t = _arm_errors(row)
-    if control is None or treatment is None or se_c is None or se_t is None:
+    counts = _counts(row)
+    if None in (control, treatment, se_c, se_t) or counts is None or min(counts) < 2:
         return "no_plain_estimate"
     if scale == "diff":
-        counts = _counts(row)
-        if counts is None or min(counts) < 2:
-            return "no_plain_estimate"
-        df = welch_df(se_c, counts[0] - 1, se_t, counts[1] - 1)
-        return treatment - control, se_c**2 + se_t**2, df
+        v = se_c**2 + se_t**2
+        if not _usable(v):
+            return "no_error_on_scale"
+        return treatment - control, v, welch_df(se_c, counts[0] - 1, se_t, counts[1] - 1)
     if control <= 0 or treatment <= 0:
         return "nonpositive_mean"
-    return math.log(treatment / control), (se_c / control) ** 2 + (se_t / treatment) ** 2, None
+    v = (se_c / control) ** 2 + (se_t / treatment) ** 2
+    if not _usable(v):
+        return "no_error_on_scale"
+    return math.log(treatment / control), v, None
+
+
+def _usable(v: float) -> bool:
+    """A variance that can divide: positive, finite, and not lost to underflow."""
+    return sys.float_info.min <= v < math.inf
 
 
 def _quotients(row: ResultRow) -> tuple[float | None, float | None]:
@@ -214,11 +223,9 @@ def _uneven(counts: tuple[int, int] | None) -> bool:
 
 
 def _definition(result: Result, metric) -> dict[str, object]:
-    out: dict[str, object] = {"kind": metric.kind}
-    for key in ("cap", "floor", "q", "band"):
-        value = getattr(metric, key)
-        if value is not None:
-            out[key] = value
+    out: dict[str, object] = {
+        key: getattr(metric, key) for key in ("kind", "cap", "floor", "q", "band")
+    }
     days = _days(result, metric)
     if days is not None:
         out["days"] = days
@@ -235,6 +242,6 @@ def _days(result: Result, metric) -> object | None:
     if measures is None or not metric.measured:
         return None
     measure = json.loads(measures).get(metric.measured[0])
-    if measure is None or measure.get("kind") != "days":
+    if measure is None or "days" not in measure:
         return None
     return "all" if measure["days"] is None else measure["days"]

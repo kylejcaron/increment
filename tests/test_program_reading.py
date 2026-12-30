@@ -3,14 +3,19 @@
 import dataclasses
 import json
 import math
+from datetime import date, datetime, timedelta
 
+import polars as pl
 import pytest
 
 import increment as incr
+from increment import measure
 from increment.cells import Decision
 from increment.program.reading import agree, read
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
+
+from .warehouse_support import connect
 
 HALVES = incr.Randomized(allocation={"a": 0.5, "b": 0.5}, scheme="independent")
 CONSISTENT = SampleRatio({}, None, "consistent")
@@ -82,7 +87,7 @@ def want(**fields):
     return fields
 
 
-# Rows 1 to 13 of the brief. Each scale asserts the fields the brief names for it.
+# Each row names the fields it asserts on each scale.
 CASES = [
     pytest.param(
         result([arms_row()]),
@@ -168,10 +173,13 @@ CASES = [
                 monitored=True,
                 notes=("monitored",),
                 reason=None,
+                q_control=(0.3 / 10) ** 2,
+                q_treatment=(0.4 / 11) ** 2,
             ),
             "diff": want(
                 y=1.0,
                 v=0.3**2 + 0.4**2,
+                df=welch(0.3, 5000, 0.4, 5000),
                 plain=True,
                 monitored=True,
                 notes=("monitored",),
@@ -294,6 +302,129 @@ CASES = [
         {"lift": want(reason="shared_index", y=None), "diff": want(reason="shared_index", y=None)},
         id="13-long-term-shared-index",
     ),
+    pytest.param(
+        result(
+            [
+                arms_row(
+                    n_control=9000,
+                    n_treatment=1000,
+                    lift=None,
+                    log_lift_se=None,
+                    reason="unreliable_lift",
+                )
+            ],
+            [incr.mean("y", covariate="x")],
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="unreliable_lift", y=None),
+            "diff": want(y=1.0, v=0.3**2 + 0.4**2, df=welch(0.3, 9000, 0.4, 1000), reason=None),
+        },
+        id="14-uneven-covariate-row-keeps-its-own-reason",
+    ),
+    pytest.param(
+        result(
+            [arms_row(arm_errors=False, lift=None, log_lift_se=None, reason="unreliable_lift")],
+            sequential=incr.Sequential(method="asymptotic"),
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="unreliable_lift", y=None, monitored=True),
+            "diff": want(reason="unreliable_lift", y=None, monitored=True),
+        },
+        id="15-look-without-arm-errors-keeps-its-own-reason",
+    ),
+    pytest.param(
+        result(
+            [
+                arms_row(
+                    lift=None,
+                    log_lift_se=None,
+                    reason="unreliable_lift",
+                    extra={"_users_diff_se": 0.6},
+                )
+            ],
+            [dataclasses.replace(incr.mean("y"), kind="long_term")],
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="unreliable_lift", y=None),
+            "diff": want(reason="shared_index", y=None),
+        },
+        id="16-long-term-row-keeps-its-own-reason-before-shared-index",
+    ),
+    pytest.param(
+        result(
+            [arms_row()],
+            [dataclasses.replace(incr.mean("y"), kind="long_term")],
+            sample_ratio=MISMATCH,
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="sample_ratio_mismatch", y=None),
+            "diff": want(reason="sample_ratio_mismatch", y=None),
+        },
+        id="17-sample-ratio-mismatch-before-long-term",
+    ),
+    pytest.param(
+        result(
+            [arms_row(control=0.0, treatment=11.0)], sequential=incr.Sequential(method="asymptotic")
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="nonpositive_mean", y=None, monitored=True),
+            "diff": want(
+                y=11.0,
+                v=0.3**2 + 0.4**2,
+                df=welch(0.3, 5000, 0.4, 5000),
+                plain=True,
+                monitored=True,
+                reason=None,
+            ),
+        },
+        id="18-look-with-control-average-zero",
+    ),
+    pytest.param(
+        result(
+            [arms_row(control=0.0, treatment=0.0, extra={"control_se": 0.0, "treatment_se": 0.0})],
+            sequential=incr.Sequential(method="asymptotic"),
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="nonpositive_mean", y=None, monitored=True),
+            "diff": want(reason="no_error_on_scale", y=None, monitored=True),
+        },
+        id="19-look-where-nobody-converted",
+    ),
+    pytest.param(
+        result(
+            [arms_row(extra={"control_se": 0.0, "treatment_se": 0.0})],
+            sequential=incr.Sequential(method="asymptotic"),
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="no_error_on_scale", y=None, monitored=True),
+            "diff": want(reason="no_error_on_scale", y=None, monitored=True),
+        },
+        id="20-look-with-no-error-on-either-scale",
+    ),
+    pytest.param(
+        result([arms_row(df=30.0, scale="lift")]),
+        "y",
+        None,
+        {
+            "lift": want(y=math.log(1.1), df=30.0, reason=None),
+            "diff": want(y=1.0, df=30.0, reason=None),
+        },
+        id="21-row-degrees-of-freedom-on-both-scales",
+    ),
 ]
 
 
@@ -321,7 +452,7 @@ def mean_result(*, days=None, created="2026-01-01", sample_ratio=CONSISTENT, mea
 
 
 def warehouse_days(days):
-    return {"y": {"kind": "days", "days": days}}
+    return {"y": {"kind": "total", "days": days}}
 
 
 def left_out(out, name, reason):
@@ -401,12 +532,13 @@ def test_a_row_without_arm_counts_is_read_without_them():
     assert out.estimates["diff"].notes == ()
 
 
-def test_an_empty_arm_under_a_covariate_gives_a_reason_for_the_difference():
+def test_an_empty_arm_under_a_covariate_gives_a_reason_on_both_scales():
     rows = [arms_row(n_control=0)]
     out = read(result(rows, [incr.mean("y", covariate="x")]), "y")
     assert out.estimates["diff"].y is None
     assert out.estimates["diff"].reason == "no_plain_estimate"
-    assert out.estimates["lift"].y == pytest.approx(math.log(1.1), rel=1e-12)
+    assert out.estimates["lift"].y is None
+    assert out.estimates["lift"].reason == "no_plain_estimate"
 
 
 def test_a_scale_without_a_log_error_says_why():
@@ -414,3 +546,59 @@ def test_a_scale_without_a_log_error_says_why():
     assert out.estimates["lift"].y is None
     assert out.estimates["lift"].reason == "no_error_on_scale"
     assert out.estimates["diff"].y == 1.0
+
+
+def test_an_uncapped_metric_and_one_capped_at_100_are_different_definitions():
+    reads = {
+        "uncapped_a": read(result([arms_row()], [incr.mean("y")]), "y"),
+        "uncapped_b": read(result([arms_row()], [incr.mean("y")]), "y"),
+        "uncapped_c": read(result([arms_row()], [incr.mean("y")]), "y"),
+        "capped": read(result([arms_row()], [incr.mean("y", cap=100.0)]), "y"),
+    }
+    out = agree(reads)
+    assert left_out(out, "capped", "other_definition")
+    assert included(out, "uncapped_a") and included(out, "uncapped_b")
+    assert included(out, "uncapped_c")
+
+
+def test_a_metric_read_by_day_has_all_days():
+    assert read(result([arms_row()], date="day"), "y").definition["days"] == "all"
+
+
+def test_a_saved_measure_window_is_read_back_as_its_days(tmp_path, con):
+    units = [f"u{i:03d}" for i in range(200)]
+    at = [datetime(2025, 3, 3, 9) + timedelta(hours=i) for i in range(200)]
+    log = pl.DataFrame(
+        {"user": units, "arm": ["a" if i % 2 else "b" for i in range(200)], "at": at}
+    )
+    events = pl.DataFrame(
+        {
+            "user": [u for u in units for _ in range(2)],
+            "ts": [t + offset for t in at for offset in (timedelta(days=1), timedelta(days=20))],
+            "amount": [v for i in range(200) for v in (float(i % 5 + 1), 100.0)],
+        }
+    )
+    con.create_table("log", log.to_arrow())
+    con.create_table("events", events.to_arrow())
+    window = measure.total(
+        measure.Events(con.table("events"), time="ts"), column="amount", days=14, missing="skip"
+    )
+    data = incr.Exposures(
+        con.table("log"),
+        unit="user",
+        arm="arm",
+        exposed="at",
+        measures={"spend": window},
+        start=date(2025, 3, 3),
+        end=date(2025, 3, 8),
+        observed_through=date(2025, 3, 31),
+    )
+    result_ = incr.analyze(data, control="a", metrics=[incr.mean("spend", missing="skip")])
+    result_.save(tmp_path / "saved.json")
+    loaded = incr.load(tmp_path / "saved.json")
+    assert read(loaded, "spend").definition["days"] == 14
+
+
+@pytest.fixture
+def con():
+    return connect()
