@@ -248,6 +248,7 @@ def _claimed(
     },
 )
 def skewed_difference(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    # Sigma 1, as first measured: milder than the 1.5 of the table's skewed values.
     return _claimed(runs, 180, 20, "lift", lambda users: rng.lognormal(0, 1, users))
 
 

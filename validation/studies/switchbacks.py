@@ -331,7 +331,9 @@ def _zeros_case(*, shared: bool):
         periods=5, treated={"t": 4}, shared=shared, washout=0, observe=1
     )
     pilot, (units, cycles) = ((3, 30), (3, 60)) if shared else ((12, 6), (25, 6))
-    variance = 9 * (0.1 * math.e**2 - 0.01 * math.e)  # of one value of `_zeros`
+    # Of one value of `_zeros`. Exact, where the first measurement simulated it: true power
+    # 0.799 for 0.802.
+    variance = 9 * (0.1 * math.e**2 - 0.01 * math.e)
     # 2.95 standard errors of the difference, for a power near 0.8.
     effect = 2.95 * math.sqrt(variance * (1 / 4 + 1) / (units * cycles))
     return law, pilot, (units, cycles), effect
