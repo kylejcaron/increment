@@ -174,9 +174,12 @@ def _check_columns(
     """Refuse a column that is absent, one that cannot tell units apart, or a ratio to itself."""
     named = [(role, column) for role, column in names.items() if column is not None]
     named += [("by", column) for column in by]
+    indexed = {c for m in metrics if m.index is not None for c in m.columns}
     for field_name, column in [*named, *(("metrics", c) for m in metrics for c in m.columns)]:
         if column not in frame.columns:
             present, route = tuple(frame.columns), f"{field_name}=<one of the table's columns>"
+            if field_name == "metrics" and column in indexed:  # its index names its columns
+                route = f"data=<the table with a column {column!r}>"
             refuse("unknown_column", field=field_name, value=column, allowed=present, route=route)
     for role, column in named:
         if holds(frame[column]) is None:

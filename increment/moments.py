@@ -137,6 +137,51 @@ def centred(
     )
 
 
+def weighted(
+    moments: Moments,
+    name: str,
+    weights: Sequence[tuple[int, float]],
+    constant: float = 0.0,
+    keep: Sequence[int] = (),
+) -> Moments:
+    """The sums of `constant + sum(weight * column)`, under `name`, and after it the columns at
+    `keep`. `weights` pairs a column's place with its weight. The new column's centre and how far
+    it lies from the columns' own are rounded; each sum is then exact from those held, and rounded
+    once. Where `spread` leaves no variance, as where the columns cancel, the new column has none.
+    """
+    level = [(constant,), *((w, moments.ref[j]) for j, w in weights)]
+    ref = _rounded(level)
+    off = _rounded([*level, (-ref,)])  # how far the constant and the refs lie from `ref`
+    c1 = [(w, moments.c1[j]) for j, w in weights]
+    own = [(a, b, moments.c2[i][j]) for i, a in weights for j, b in weights]
+    total = _rounded([*own, *((2.0, off, *term) for term in c1), (moments.n, off, off)])
+    cross = [
+        _rounded([*((w, moments.c2[j][k]) for j, w in weights), (off, moments.c1[k])]) for k in keep
+    ]
+    about = _rounded([(moments.n, off), *c1])
+    exact = [(j, Fraction(w)) for j, w in weights]
+    if moments.n > 1 and math.isfinite(total) and not spread(moments, exact):
+        size = math.sqrt(moments.n)  # as `covariance` takes the means out, so that 0 is left
+        total = (about / size) ** 2
+        cross = [(about / size) * (moments.c1[k] / size) for k in keep]
+    kept = [(cross[at], *(moments.c2[k][other] for other in keep)) for at, k in enumerate(keep)]
+    return Moments(
+        (name, *(moments.names[k] for k in keep)),
+        moments.n,
+        (ref, *(moments.ref[k] for k in keep)),
+        (about, *(moments.c1[k] for k in keep)),
+        ((total, *cross), *kept),
+    )
+
+
+def _rounded(terms: Sequence[tuple[float, ...]]) -> float:
+    """The sum of the products, rounded once; past the floats, or of a NaN, as floats give it."""
+    try:
+        return float(sum(math.prod(map(Fraction, term)) for term in terms))
+    except (ValueError, OverflowError):
+        return exact_sum([math.prod(term) for term in terms])
+
+
 def bernoulli(name: str, n: int, successes: int) -> Moments:
     """The moments of n zeros and ones from their exact counts (§3.3)."""
     ref = successes / n

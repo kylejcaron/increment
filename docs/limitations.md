@@ -79,6 +79,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - The shares of the arms must stay the same. In 1,000 simulated rollouts from 2% to 25% treated, without an effect but with a metric that grew, every one was called different. A clear change of shares blocks; a small one goes unseen.
 - Earlier values must not change. A look is refused when they did.
+- A later look from a warehouse log can be refused as `changed_look` though no user changed. The warehouse can add a user's rows in another order from one query to the next, so a total of amounts with fractions, or an average, can differ in its last digits. Amounts with two decimals were refused where users had refunds, and passed where they had none. Only totals of whole numbers are safe: where looks read a log, keep amounts as whole cents and use totals.
 - `"exact"` holds at every look. `"asymptotic"` does not have that proof: it kept to 5% in the simulated cases from 20 users an arm, and to 5.5% where the arms lie otherwise than planned. It takes one treatment arm.
 - With skewed values in unequal arms it leaves users of the larger arm out, so it is slow. A revenue that is zero for 90% of users, halved in a 5% canary, was seen within 5,000 users in 7 of 100 runs.
 - There is no guard for a job that writes one arm more than a day late.
@@ -120,6 +121,33 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - A confirmed ranking looks better than it is. In a small experiment the chosen users can seem to gain two or three times as much above the average as they do. Only a new experiment on them settles it.
 - With few shops it seldom confirms: 6 of 10 real rankings with 20 or 40 shops.
 - With skewed values and unequal arms the intervals of five groups hold together only 50 to 80% of the time. A note says so.
+
+### Surrogate indexes
+
+The [long-term row](guides/long-term.md) holds only if four things do. A check on past experiments can show that one failed; it cannot prove that all hold. In a simulation, whose [main rows](guides/long-term.md#how-well-it-does) are in the guide, with experiments of 16,000 users (100,000 for the line through spend) and a usual effect of 0.275 on a control mean of 8, its 95% interval held the truth:
+
+- 47 to 66 times in 100 on the lift (46 to 65 on the difference) where a change also moved the outcome outside the index's columns, by 0.10 or by 0 on average, with a spread of 0.10 between experiments in both;
+- 63 to 83 on the lift (64 to 83 on the difference) where the weights are not what moving a column does, because a user's own habits move both;
+- 2 on the lift, under 1 on the difference, where the outcome is no straight line in the columns (a line through spend alone, revenue with a step at the first purchase);
+- 73 on the lift, 95 on the difference, where an amount added to everyone lifts the experiment's users 30% above the past ones. An outcome multiplied by a factor, as by new prices, puts the difference off and not the lift.
+
+These are no constants: the error a failed condition makes does not shrink with more users, but the interval does, so a larger experiment holds the truth less often. With skewed spend and 500 to 5,000 past users it held 86 to 92 times even with all four in place.
+
+With a role (`incr.long_term(index, role=...)`) the row decides, and its verdict is only as good as the prediction. A change that moves the index's columns one way and the outcome another, such as more early purchases and fewer later ones, can pass a predicted primary and clear a predicted guardrail while the real outcome falls. The sentence under the verdict says that it rests on a prediction; no test of the experiment can see the fault. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%. More users make the wrong verdict more certain. Check the index on past experiments, and keep a guardrail on something you measure beside it.
+
+The row is read once or at [looks](guides/looks.md) with `method="asymptotic"`. At looks it is conservative: in a simulation where the four conditions held, the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)). Where the change moves the index's columns, the error of the weights does not shrink as users arrive, so with few past users the interval stops narrowing. Where it moves none, the interval keeps narrowing. Not read yet: whole clusters, an encouragement, units that chose their arm, a switchback, `incr.overlap`, `incr.sitewide`, `trend=`, the exact method of looks, `cap=`, `prior=`, and sizing an experiment on the row.
+
+An index is one value for each user, so a long-term ratio, such as revenue per order, has none. The error of a model that scored a column is not in the interval.
+
+What a check cannot show:
+
+- A weight that is off by a proportion, where most past experiments moved nothing: the gap is in proportion to the effect.
+- Effects of both signs, which cancel in the average; the spread and the share beyond their error still show them.
+- Anything about changes unlike those checked, or experiments picked for how they came out.
+- An experiment the index was fitted on, whose gap is too small.
+- A clean check of few or small experiments shows little; read the interval of the gap.
+- A failed condition apart from a small history, since the fitted weights' own error is a gap too.
+- Gaps with heavy tails, which the average's interval takes as Normal.
 
 ### Priors
 

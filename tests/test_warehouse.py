@@ -120,6 +120,7 @@ def gap_of_largest(treated: np.ndarray, control: np.ndarray) -> dict:
 
 
 MEAN = incr.mean("y")
+INDEX = incr.surrogate.fit(USERS, outcome="y", short_term=["w", "often"], covariate=["before"])
 PLAIN = [
     incr.mean("y", role="primary", better="higher"),
     incr.ratio("y", "w", role="secondary"),
@@ -181,6 +182,7 @@ SHARED = {
     "gaps skipped": {"metrics": [incr.mean("gappy", missing="skip")]},
     "gaps as zero": {"metrics": [incr.mean("gappy", missing="zero", covariate="before")]},
     "a prior": {"metrics": [incr.mean("y", prior=incr.bayes.Normal(0.0, 0.05))]},
+    "a long-term index": {"metrics": [incr.long_term(INDEX, covariate="before")]},
     "a quantile": {"metrics": [incr.quantile("y", 0.9)]},
     "a statistic of your own": {"metrics": [incr.custom("y", gap_of_largest, name="largest")]},
     "looks": {
@@ -273,7 +275,8 @@ def test_a_table_of_days_gives_what_the_same_dataframe_gives(trend, by, con):
 
 @pytest.mark.cloud
 def test_a_summary_made_in_the_warehouse_serves_every_split(con):
-    given = {"metrics": PLAIN[:4], "control": "a"}
+    metrics = [*PLAIN[:4], incr.long_term(INDEX, covariate="before")]
+    given = {"metrics": metrics, "control": "a"}
     summary = incr.summarize(con.table("users"), arm="arm", by=["plan_known", "shop"], **given)
     for by in (None, "plan_known", "shop"):
         expected = incr.analyze(USERS, arm="arm", by=by, **given)
@@ -441,6 +444,69 @@ def test_covariates_segments_and_clusters_are_read_before_exposure(logs):
         found = incr.analyze(data, metrics=metrics, **given, **more)
         expected = incr.analyze(frame, arm="arm", unit="user", metrics=skipping, **given, **more)
         assert_same(found, expected, but=OF_EVENTS)
+
+
+def test_a_log_reads_an_index_covariate_before_exposure_and_the_rest_after(logs):
+    _, events = logs
+    data = exposures(
+        logs,
+        {
+            "x": measure.total(events, days=4, **AMOUNT),
+            "before": measure.total(events, pre_days=5, **AMOUNT),
+        },
+    )
+    history = pl.DataFrame({"y": Y, "x": USERS["w"], "before": USERS["before"]})
+    fit = {"outcome": "y", "short_term": ["x"], "covariate": ["before"]}
+    metric = incr.long_term(incr.surrogate.fit(history, **fit))
+    spec = incr.Spec(metrics=[metric], control="a")
+    frame = data.units(spec, keep=["x", "before"])
+
+    found = incr.analyze(data, spec)
+
+    # As a table, a unit whose window is not over is a gap.
+    skipping = [replace(metric, missing="skip")]
+    expected = incr.analyze(frame, metrics=skipping, control="a", arm="arm", unit="user")
+    assert_same(found, expected, but=OF_EVENTS)
+
+
+def test_a_log_of_a_past_experiment_is_checked_as_its_units_are(logs):
+    _, events = logs
+    data = exposures(
+        logs,
+        {
+            "y": measure.total(events, days=6, **AMOUNT),
+            "x": measure.total(events, days=4, **AMOUNT),
+            "before": measure.total(events, pre_days=5, **AMOUNT),
+        },
+    )
+    history = pl.DataFrame({"y": Y, "x": USERS["w"], "before": USERS["before"]})
+    index = incr.surrogate.fit(history, outcome="y", short_term=["x"], covariate=["before"])
+    frame = data.units(incr.Spec(metrics=[incr.mean("y")], control="a"), keep=["x", "before"])
+    given = {"control": "a", "missing": "skip"}
+
+    [found] = incr.surrogate.check(index, {"e": data}, **given).experiments
+
+    # A table beside the log that names its arm otherwise is checked in a call of its own.
+    renamed = frame.rename(variant="arm")
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"log": data, "rows": renamed}, arm="variant", **given)
+    assert (refused.value.code, refused.value.field) == ("conflicting_option", "arm")
+    assert "check this one in a call of its own" in refused.value.route
+    apart = incr.surrogate.check(index, {"log": data}, **given)
+    apart += incr.surrogate.check(index, {"rows": renamed}, arm="variant", unit="user", **given)
+    assert [one.experiment for one in apart.experiments] == ["log", "rows"]
+
+    bare = exposures(logs, {"x": measure.total(events, days=4, **AMOUNT)})
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check(index, {"e": bare}, control="a")
+    assert refused.value.code == "unknown_column" and "measures={" in refused.value.route
+
+    check = incr.surrogate.check(index, {"e": frame}, arm="arm", unit="user", **given)
+    [expected] = check.experiments
+    assert found.reason is None
+    for name, one, other in zip(found._fields, found, expected, strict=True):
+        held = pytest.approx(other, rel=1e-9) if isinstance(other, float) else other
+        assert one == held, name
 
 
 @pytest.mark.cloud
