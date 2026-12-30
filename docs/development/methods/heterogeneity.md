@@ -94,7 +94,7 @@ Both scales are answered, because equal ratios are not equal differences when se
 
 Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± hypot(t(alpha/2, K−1) √V, t_s(alpha/2) h)`, where `h = Σ (u_k/Σu) s_k`, and `t_s` has the least `_shared_df` among the rows with `s_k > 0` (Normal if none has one). No floor on `V`.
 `s_k` is the shared error of row `k`: the part of its error that its users' error leaves out, `√(own² − users²)`, zero when either is missing. The rows of one metric share it through the weights, so it is in each row's own interval but not in the test and the spread of §2 or the comparison of §5.
-`h` takes the parts to move all together. That is an upper bound, since no weight is negative: segments that move different inputs, or move them opposite ways, get a wider interval than they need. With each part on its own reference the interval holds at least its level wherever each part alone does. On `t(K−1)` for both it covered 0.98 to 1.00 with three or four segments.
+`h` takes the parts to move all together. That is an upper bound, since no weight is negative: segments that move different inputs, or move them opposite ways, get a wider interval than they need. With each part on its own reference the interval holds at least its level wherever each part alone does. On `t(K−1)` for both, with three or four segments and a well-known shared error, it covered 0.97 to 1.00.
 `_shared_df` is the index's residual df, its units less its weights less 1: the shared part is that index's error, not estimated from the `K` segments, so it keeps that df and not `K−1`. The df of a row's joint error with its users' error is not used.
 
 If `V < 1e-8 / Σu`, the segments are the same to rounding: the first term is `z(alpha/2)/√Σu`, with a warning. On the relative scale the point and both ends are shown as `e^x − 1`.
@@ -146,7 +146,7 @@ On the relative scale only (`est`, `rol`). `cost` is the lift below which rollin
 | `rollout` | value > 0 |
 | `no_net_benefit` | value ≤ 0: not a forecast of a loss |
 
-Every segment counts the same, however many units it has. The limit 2 was measured in simulation (`est` text): the corrected value keeps at most a quarter of the bias, and at most 2.3% of healthy cases are withheld. An integral that fails (§4) raises.
+Every segment counts the same, however many units it has. The limit 2 was measured in simulation (`est` text): the corrected value keeps at most a quarter of the bias, and at most 2.3% of healthy cases are withheld. That was for segments that share no error. An integral that fails (§4) raises.
 
 ## 7. Planning
 

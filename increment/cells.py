@@ -124,8 +124,8 @@ NOTES = {
     "`incr.heterogeneity.contrast` leave out the error that a long-term metric's rows share; where "
     "segments move different inputs they find differences too often",
     "shared_error_unknown": "the table does not show how much of a long-term row's error its "
-    "segments share, so a pooled effect or a rollout's chances can be too narrow: give the result "
-    "itself",
+    "segments share, so pooled and shrunken effects and a rollout's chances can be too sure: give "
+    "the result itself",
     "few_clusters": "with so few clusters intervals can be too narrow",
     "imprecise_denominator": "a ratio's denominator is imprecise",
     "skewed_denominator": "a ratio's denominator is skewed for this many units",

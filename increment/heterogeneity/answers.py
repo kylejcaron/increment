@@ -509,8 +509,8 @@ def _small(
         notes.append(Note("weights_error_left_out", message, key[0]))
     if pools and any(_shared_unknown(row) for row in members):
         message = (
-            "the table does not show how much of a long-term row's error its segments share, so a "
-            "pooled effect or a rollout's chances can be too narrow: give the result itself"
+            "the table does not show how much of a long-term row's error its segments share, so "
+            "pooled and shrunken effects and a rollout's chances can be too sure: give the result itself"
         )
         notes.append(Note("shared_error_unknown", message, key[0], key[2]))
     return notes
