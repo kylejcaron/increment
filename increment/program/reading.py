@@ -203,8 +203,11 @@ def _lost(row: ResultRow, scale: str, reason: str) -> str:
 
 
 def _df(row: ResultRow, scale: str) -> float | None:
-    """The row's own df on the scale it shows; on the other scale, Welch's from the arms."""
-    return row.df if row.scale == scale else _arm_df(row, scale)
+    """The row's own df on the scale it shows; on the other, Welch's from the arms, else the row's."""
+    if row.scale == scale:
+        return row.df
+    arm = _arm_df(row, scale)
+    return row.df if arm is None else arm
 
 
 def _arm_df(row: ResultRow, scale: str) -> float | None:

@@ -479,6 +479,16 @@ CASES = [
         },
         id="24-row-reason-not-shown-without-an-error-on-the-scale",
     ),
+    pytest.param(
+        result([arms_row(arm_errors=False, scale="lift", df=9.0)]),
+        "y",
+        None,
+        {
+            "lift": want(df=9.0),
+            "diff": want(df=9.0, y=1.0),
+        },
+        id="25-other-scale-keeps-the-row-df-without-arm-errors",
+    ),
 ]
 
 
