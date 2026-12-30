@@ -323,8 +323,12 @@ ENDS = {"lowest": ("conversion 10%", 0.9, 0.5), "highest": ("lognormal 1", 0.2, 
 @study(
     runs=2_000,
     figures={
-        "lowest": Figure(SIZING, "77 plans, lowest power", "0.790", near="Simulated power"),
-        "highest": Figure(SIZING, "77 plans, highest power", "0.992", near="Simulated power"),
+        "lowest": Figure(
+            SIZING, "power of the plan first found lowest of 77", "0.790", near="Simulated power"
+        ),
+        "highest": Figure(
+            SIZING, "power of the plan first found highest of 77", "0.992", near="Simulated power"
+        ),
     },
 )
 def end_plans(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
