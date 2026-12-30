@@ -3,7 +3,7 @@
 import math
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import partial, wraps
 from numbers import Integral, Number, Rational, Real
 from typing import TYPE_CHECKING, NoReturn
@@ -189,7 +189,14 @@ def one_of(field: str, values: Iterable[object]) -> str:
 
 
 def _shown(value: object) -> object:
-    """A single value as it is; anything that holds several, perhaps a column's, as its type."""
+    """A single value as it is, or a short tuple of numbers; anything that holds more, perhaps a
+    column's, as its type."""
+    if (
+        isinstance(value, tuple)
+        and len(value) <= SHOWN
+        and all(isinstance(one, Real) for one in value)
+    ):
+        return plain(value)
     return hidden(value) if isinstance(value, Mapping | list | tuple) else plain(value)
 
 
@@ -282,6 +289,19 @@ def check_count(field: str, value: object, least: int = 1) -> int:
     if value < least:
         refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
     return int(value)
+
+
+def check_instant(field: str, value: object) -> datetime:
+    """A day, or a moment, as a moment with its zone; anything else is refused."""
+    try:
+        moment = datetime.fromisoformat(value) if isinstance(value, str) else value
+    except ValueError:
+        moment = None
+    if isinstance(moment, date) and not isinstance(moment, datetime):
+        moment = datetime.combine(moment, time())
+    if not isinstance(moment, datetime):
+        refuse("invalid_option", field=field, value=value, route=f"{field}='2025-03-01'")
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def check_alpha(alpha: object) -> float:

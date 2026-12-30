@@ -53,6 +53,7 @@ class Read:
     definition: Mapping[str, object]  # only what the result says of the metric
     directed: bool = False  # the metric says which way is better, so a finding can judge it
     made: str | None = None  # when the result was created, to break a tie in agree
+    metrics: tuple[str, ...] = ()  # the names of the metrics the result declares
 
 
 def read(result: Result, metric: str, arm: str | None = None) -> Read:
@@ -60,6 +61,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
     spec_metric = next((m for m in result.spec.metrics if m.name == metric), None)
     definition = _definition(result, spec_metric) if spec_metric is not None else {}
     made = result.provenance.get("created")
+    declared = tuple(m.name for m in result.spec.metrics)
     rows = [
         r
         for r in result.rows
@@ -73,10 +75,10 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
     if design is not None and design.kind == "observational":
         none = {scale: ExperimentEstimate(reason="not_randomized") for scale in SCALES}
         row = rows[0] if len(rows) == 1 else None
-        return Read(row=row, estimates=none, definition=definition, made=made)
+        return Read(row=row, estimates=none, definition=definition, made=made, metrics=declared)
     if spec_metric is None or len(rows) != 1:
         none = {scale: ExperimentEstimate(reason="no_row") for scale in SCALES}
-        return Read(row=None, estimates=none, definition=definition, made=made)
+        return Read(row=None, estimates=none, definition=definition, made=made, metrics=declared)
     directed = spec_metric.better is not None
 
     row = rows[0]
@@ -110,7 +112,14 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
     estimates["lift"] = _limited(
         replace(estimates["lift"], q_control=q_control, q_treatment=q_treatment), row
     )
-    return Read(row=row, estimates=estimates, definition=definition, directed=directed, made=made)
+    return Read(
+        row=row,
+        estimates=estimates,
+        definition=definition,
+        directed=directed,
+        made=made,
+        metrics=declared,
+    )
 
 
 def agree(reads: Mapping[str, Read]) -> dict[str, Read]:

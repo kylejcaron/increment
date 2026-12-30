@@ -495,6 +495,77 @@ def test_skewed_lifts_withhold_the_range(tmp_path, size, shown):
     assert diff.average_lower < diff.average < diff.average_upper
 
 
+def test_a_metric_that_no_result_declares_is_refused_by_name(tmp_path):
+    results = differences(DIFFS[:3], ERRORS[:3])
+    names = pl.DataFrame({"experiment": list(results)})
+    with pytest.raises(IncrementError) as refused:
+        incr.program.record(stored(tmp_path, results), names, "minute")
+    error = refused.value
+    assert (error.code, error.field, error.value) == ("unknown_metric", "metric", "minute")
+    assert error.allowed == ("y",)
+    assert error.route == "metric=<one of 'y'>"
+
+
+def test_a_metric_is_not_refused_where_no_result_was_read(tmp_path):
+    names = pl.DataFrame({"experiment": ["e1"]})
+    found = incr.program.record(stored(tmp_path, {}), names, "minute")
+    assert [one.reason for one in found.experiments] == ["no_run"]
+
+
+def test_an_invalid_before_is_refused_before_any_result_is_read():
+    names = pl.DataFrame({"experiment": ["e1"]})
+    with pytest.raises(IncrementError) as refused:
+        incr.program.record(Untouched(), names, "y", before="March 1st")
+    error = refused.value
+    assert (error.code, error.field, error.route) == (
+        "invalid_option",
+        "before",
+        "before='2025-03-01'",
+    )
+
+
+@pytest.mark.parametrize(
+    ("make", "kind"),
+    [(pd.DataFrame, pd.DataFrame), (pl.DataFrame, pl.DataFrame)],
+    ids=["pandas", "polars"],
+)
+def test_the_frames_come_back_in_the_library_the_table_came_in(tmp_path, make, kind):
+    results = differences(DIFFS[:3], ERRORS[:3])
+    found = incr.program.record(stored(tmp_path, results), make({"experiment": list(results)}), "y")
+    assert isinstance(found.to_frame(), kind)
+    assert isinstance(found.estimates(), kind)
+
+
+def test_experiments_left_out_on_both_scales_are_named_by_reason(tmp_path):
+    results = differences(DIFFS[:5], ERRORS[:5])
+    results["bad"] = result([saved_row(diff=9.0)], sample_ratio=MISMATCH)
+    names = pl.DataFrame({"experiment": [*results, "gone"]})
+    text = str(incr.program.record(stored(tmp_path, results), names, "y"))
+    assert "left out: " in text
+    assert "'bad'" in text and "'gone'" in text
+
+
+def test_at_most_five_experiments_are_named_for_each_reason(tmp_path):
+    results = differences(DIFFS[:5], ERRORS[:5])
+    names = pl.DataFrame({"experiment": [f"e{k}" for k in range(1, 14)]})
+    text = str(incr.program.record(stored(tmp_path, results), names, "y"))
+    assert "'e10'" in text and "'e11'" not in text and "3 more" in text
+    assert "'e13'" not in text
+
+
+def test_a_lift_withheld_as_skewed_says_that_its_model_would_not_integrate(tmp_path, monkeypatch):
+    def unresolved(y, se):
+        raise ArithmeticError("Cannot resolve requested quantile in effect units")
+
+    monkeypatch.setattr("increment.program.effects.fit", unresolved)
+    logs = [0.9 * y for y in (0.0, 0.2, 0.4, 0.8, 1.2, 1.7)]
+    errors = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3]
+    found = recorded(tmp_path, lifted(logs, errors, errors))
+    assert lines(found)["lift"].reason == "lifts_too_skewed"
+    notes = {note.code: note for note in found.notes}
+    assert notes["model_not_integrated"].details["scales"] == ["lift"]
+
+
 def test_a_table_with_a_repeated_name_is_refused(tmp_path):
     with pytest.raises(incr.IncrementError) as refused:
         incr.program.record(incr.Store(tmp_path), table(["a", "b", "a"]), "y")
@@ -745,7 +816,7 @@ def test_bad_units_are_refused_together_before_the_store_is_read(tmp_path, third
     with pytest.raises(IncrementError) as refused:
         incr.program.record(Untouched(), frame, "y")
     assert refused.value.code == "out_of_range"
-    assert refused.value.value == "e1, e3"
+    assert refused.value.value == (-1.0, math.inf)
     assert refused.value.details["rows"] == (1, 3)
 
 

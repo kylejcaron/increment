@@ -14,7 +14,7 @@ from increment import cells
 from increment.cells import Note
 from increment.columns import missing, open_table
 from increment.design import label
-from increment.errors import IncrementError, check_text, hidden, refuse
+from increment.errors import IncrementError, check_instant, check_text, hidden, one_of, refuse
 from increment.numerics import lift_interval
 from increment.program import averages, effects, reading
 from increment.tables import Piece, Printed, as_frame, as_text
@@ -30,6 +30,7 @@ NOTES = {
     "no_lift": "there is no lift, so the experiment counts on differences alone",
     "launched_without_units": "the experiment launched but has no units, so it adds nothing to the total",
     "launched_left_out": "the experiment launched with units but has no difference to count, so it adds nothing to the total",
+    "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
 }
 REASONS = (
     reading.REASONS
@@ -41,7 +42,6 @@ REASONS = (
         "no_run": "the store holds no run of this experiment, or none before the day asked",
         "too_few_experiments": "fewer than two experiments have an estimate on this scale",
         "lifts_too_skewed": "no range is given for the average lift, because the arms are too skewed",
-        "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
         "no_launches": "no launched experiment has units and a difference to count, so there is no total",
     }
 )
@@ -137,10 +137,11 @@ class TrackRecord(Printed):
     experiments: tuple[ExperimentLine, ...]
     shipped: Shipped
     notes: tuple[Note, ...] = field(default=(), hash=False)
+    backend: str | None = None  # the library the experiments table came in
 
     def to_frame(self, backend: str | None = None) -> Any:
         """One row per experiment of the table, as a dataframe."""
-        return as_frame(self.experiments, COLUMNS, backend, ExperimentLine)
+        return as_frame(self.experiments, COLUMNS, backend or self.backend, ExperimentLine)
 
     def estimates(self, backend: str | None = None) -> Any:
         """The experiments that may be pooled, as the table `incr.heterogeneity.test` reads.
@@ -152,7 +153,7 @@ class TrackRecord(Printed):
             for one in self.experiments
             if not one.monitored and (one.diff is not None or one.lift is not None)
         ]
-        return as_frame(rows, ESTIMATES, backend, ExperimentLine)
+        return as_frame(rows, ESTIMATES, backend or self.backend, ExperimentLine)
 
     def _parts(self) -> list[Piece]:
         counted = " and ".join(
@@ -161,7 +162,12 @@ class TrackRecord(Printed):
         )
         names = ["scale", "average", "average_lower", "average_upper"]
         names += ["wins", "losses", "judged", "reason"]
-        parts: list[Piece] = [f"metric {self.metric!r}: {counted}", "", as_text(self.lines, names)]
+        parts: list[Piece] = [
+            f"metric {self.metric!r}: {counted}",
+            "",
+            as_text(self.lines, names),
+            "average_lower and average_upper are a 95% range",
+        ]
         parts += [_forecast(line) for line in self.lines if line.chance_above_zero is not None]
         shipped = self.shipped
         if shipped.reason is None:
@@ -173,6 +179,7 @@ class TrackRecord(Printed):
             for line in self.lines
             if line.reason is not None
         ]
+        parts += _left_out(self.experiments)
         return parts + [f"{note}: {_named(note.details)}" for note in self.notes]
 
 
@@ -197,6 +204,8 @@ def record(
         route = "store=incr.Store(<the folder of results>)"
         value = store if isinstance(store, str) else hidden(store)
         refuse("invalid_option", field="store", value=value, route=route)
+    if before is not None:
+        check_instant("before", before)
     check_text("metric", metric, "a metric's name")
     if arm is not None:
         check_text("arm", label(arm), "an arm's name")
@@ -207,6 +216,15 @@ def record(
         result = _load(store, name, before)
         if result is not None:
             reads[name] = reading.read(result, metric, arm)
+    if reads and not any(metric in one.metrics for one in reads.values()):
+        declared = sorted({name for one in reads.values() for name in one.metrics})
+        refuse(
+            "unknown_metric",
+            field="metric",
+            value=metric,
+            allowed=declared,
+            route=one_of("metric", declared),
+        )
     reads = reading.agree(reads)
     found = tuple(
         _line(name, reads.get(name), launched=launched, units=units)
@@ -221,6 +239,7 @@ def record(
         experiments=found,
         shipped=shipped,
         notes=_notes(found, reads, [scale.made for scale in scales]),
+        backend=table.backend,
     )
 
 
@@ -231,6 +250,7 @@ class _Inputs:
     names: list[str]
     units: list[float | None]  # None where missing, and everywhere where there is no column
     launched: list[bool | None]  # None where the table can say neither
+    backend: str  # the library the table came in
 
 
 def _table(experiments: object) -> _Inputs:
@@ -247,7 +267,7 @@ def _table(experiments: object) -> _Inputs:
         launched = [one is not None and one > 0 for one in units]
     else:
         launched = [None] * len(names)
-    return _Inputs(names=names, units=units, launched=launched)
+    return _Inputs(names=names, units=units, launched=launched, backend=str(frame.implementation))
 
 
 def _unit(value: Any) -> float:
@@ -293,10 +313,11 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     ]
     if bad:
         said = "; ".join(f"{names[row - 1]!r} has {_shown(values[row - 1])}" for row in bad)
+        offending = tuple(values[row - 1] for row in bad)
         refuse(
             "out_of_range",
             field="units",
-            value=", ".join(names[row - 1] for row in bad),
+            value=offending[0] if len(offending) == 1 else offending,
             route="experiments=<the table with units as numbers at least 0, or missing>",
             reason=said,
             details={"rows": bad},
@@ -463,6 +484,10 @@ def _scale(scale: str, names: Sequence[str], reads: Mapping[str, reading.Read]) 
         measured = None if measured is None else math.expm1(measured)
         if lean > NOTED:
             lower = upper = None
+            if (
+                reason == "model_not_integrated"
+            ):  # the range is withheld; the model's failure says so
+                made["model_not_integrated"] = list(used)
             reason = "lifts_too_skewed"
         elif lean > SHOWN:
             made["skewed_lifts"] = list(armed)
@@ -527,9 +552,9 @@ def _percent(chance: float) -> str:
 def _forecast(line: RecordLine) -> str:
     form = "+.1%" if line.scale == "lift" else "+.3g"
     return (
-        f"{line.scale}: the next experiment's effect is above zero with a chance of "
-        f"{_percent(line.chance_above_zero)}, and is expected between "
-        f"{line.next_lower:{form}} and {line.next_upper:{form}}"
+        f"{line.scale}: the next experiment's true effect is above zero with a chance of "
+        f"{_percent(line.chance_above_zero)}, and lies between "
+        f"{line.next_lower:{form}} and {line.next_upper:{form}} with a chance of 95%"
     )
 
 
@@ -593,10 +618,11 @@ def _total(shipped: Shipped) -> str:
     """The total of what was launched, its range, the plain sum, and how much of it was counted."""
     days = "" if shipped.days is None else f", over {shipped.days} days"
     return (
-        f"shipped: the launched experiments added {_amount(shipped.total)} in all, between "
-        f"{_amount(shipped.lower)} and {_amount(shipped.upper)}; the plain sum is "
-        f"{_amount(shipped.measured)}, with {shipped.counted} of {shipped.launched} launched "
-        f"experiments counted{days}"
+        "shipped: units times each launched experiment's modelled difference add up to "
+        f"{_amount(shipped.total)} in all, with a 95% range between {_amount(shipped.lower)} and "
+        f"{_amount(shipped.upper)}; units times measured difference add up to "
+        f"{_amount(shipped.measured)}; {shipped.counted} of {shipped.launched} launched "
+        f"experiments are counted{days}"
     )
 
 
@@ -634,7 +660,7 @@ def _notes(
     few = {name for names in included.values() if 2 <= len(names) < FEW for name in names}
     named["few_experiments"] = [line.experiment for line in lines if line.experiment in few]
     few_on = [scale for scale, names in included.items() if 2 <= len(names) < FEW]
-    for code in ("monitored", "monitored_corrected", "skewed_lifts"):
+    for code in ("monitored", "monitored_corrected", "skewed_lifts", "model_not_integrated"):
         held = {name for made in scales for name in made.get(code, ())}
         named[code] = [line.experiment for line in lines if line.experiment in held]
     notes = []
@@ -648,7 +674,7 @@ def _notes(
             details["reasons"] = left
         if code == "few_experiments":
             details["scales"] = few_on
-        if code in ("monitored", "monitored_corrected"):  # each scale is corrected on its own
+        if code in ("monitored", "monitored_corrected", "model_not_integrated"):  # per scale
             details["scales"] = [
                 scale for scale, made in zip(reading.SCALES, scales, strict=True) if made.get(code)
             ]
@@ -660,11 +686,27 @@ def _named(details: Mapping[str, Any]) -> str:
     """A note's experiments, at most five, each with why it has no lift where the note says so."""
     why = details.get("reasons", {})
     said = cells.REASONS | REASONS
-    found = details["experiments"]
-    named = ", ".join(
-        f"{name!r} ({said[why[name]]})" if name in why else repr(name) for name in found[:5]
+    named = _capped(
+        [
+            f"{name!r} ({said[why[name]]})" if name in why else repr(name)
+            for name in details["experiments"]
+        ]
     )
-    if len(found) > 5:
-        named += f" and {len(found) - 5} more"
     scales = details.get("scales", ())
     return f"{named} (on {scales[0]} alone)" if len(scales) == 1 else named
+
+
+def _capped(items: Sequence[str]) -> str:
+    """The items, at most five, and how many more there are."""
+    named = ", ".join(items[:5])
+    return named if len(items) <= 5 else f"{named} and {len(items) - 5} more"
+
+
+def _left_out(lines: Sequence[ExperimentLine]) -> list[str]:
+    """One line per reason that leaves experiments with no estimate on either scale."""
+    said = cells.REASONS | REASONS
+    by_reason: dict[str, list[str]] = {}
+    for line in lines:
+        if line.reason is not None:
+            by_reason.setdefault(line.reason, []).append(repr(line.experiment))
+    return [f"left out: {said[reason]}: {_capped(names)}" for reason, names in by_reason.items()]

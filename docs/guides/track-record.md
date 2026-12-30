@@ -54,9 +54,11 @@ metric 'revenue': 12 of 13 experiments on lift and 12 of 13 experiments on diff
 scale  average  average_lower  average_upper  wins  losses  judged
 lift   0.0277   0.0223         0.0331         6     1       12
 diff   0.5820   0.4752         0.6889         6     1       12
-lift: the next experiment's effect is above zero with a chance of 68%, and is expected between -7.2% and +12.2%
-diff: the next experiment's effect is above zero with a chance of 68%, and is expected between -1.54 and +2.38
-shipped: the launched experiments added +184,000 in all, between +153,000 and +215,000; the plain sum is +189,000, with 5 of 5 launched experiments counted
+average_lower and average_upper are a 95% range
+lift: the next experiment's true effect is above zero with a chance of 68%, and lies between -7.2% and +12.2% with a chance of 95%
+diff: the next experiment's true effect is above zero with a chance of 68%, and lies between -1.54 and +2.38 with a chance of 95%
+shipped: units times each launched experiment's modelled difference add up to +184,000 in all, with a 95% range between +153,000 and +215,000; units times measured difference add up to +189,000; 5 of 5 launched experiments are counted
+left out: the store holds no run of this experiment, or none before the day asked: 'checkout 13'
 ```
 
 ## What each line says
