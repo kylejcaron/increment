@@ -772,7 +772,11 @@ def test_a_long_and_a_short_metric_decide_together(role, other, passes):
     result = _decided(long_term, short)
 
     assert (result.decision.verdict == "pass") == passes
-    assert f"Predicted: {long_term.name}. arm sizes:" in _unwrapped(result)
+    text = _unwrapped(result)
+    sentence = incr.explain("verdict_on_prediction")
+    assert sentence in text
+    after = text.split(sentence, 1)[1]
+    assert long_term.name in after and short.name not in after
 
 
 def _by_day(users: int = 400) -> tuple[pl.DataFrame, pl.DataFrame]:

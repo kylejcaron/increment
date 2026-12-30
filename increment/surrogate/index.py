@@ -259,7 +259,7 @@ def adjusted_means(
     means = [[exact_mean(arm, j) for j in places] for arm in pair]
     if covariate is None:
         return means
-    at = names.index(covariate, 1)  # the first column is no covariate, whatever named
+    at = names.index(covariate, 1)  # the first column is named for the metric
     slopes = [cast(float, compare.slope(pair, at, j)) for j in places]
     own = [exact_mean(arm, at) for arm in pair]
     centre = (pair[0].n * own[0] + pair[1].n * own[1]) / (pair[0].n + pair[1].n)
