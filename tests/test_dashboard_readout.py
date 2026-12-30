@@ -9,7 +9,7 @@ import polars as pl
 import pytest
 
 import increment as incr
-from increment.dashboard import shell, tables, text, views
+from increment.dashboard import tables, text, views
 
 START = date(2025, 3, 1)
 N = 200
@@ -63,7 +63,7 @@ def test_the_header_shows_the_estimate_the_arm_check_and_the_plan():
     words = text.Words(found.metrics, {})
     assert found.whole is not None
     row = next(row for row in found.whole.rows if row.metric == HOSTILE)
-    page = shell.draw(data, plan)
+    page = incr.dashboard.html(data, plan)
     assert escape(words.effect(row)) in page
     assert escape(tables.brackets(words, row)) in page
     assert "Allocation check passed" in page  # 100 and 100 of 200 at 0.5 and 0.5
@@ -82,19 +82,19 @@ def test_each_primary_metric_has_a_card_naming_its_arm():
             incr.conversion("refunded", name="refund rate", role="primary", better="lower"),
         ],
     )
-    hero = shell.draw(frame(), plan).split("<main", 1)[0]
+    hero = incr.dashboard.html(frame(), plan).split("<main", 1)[0]
     labels = re.findall(r'class="primary-label">([^<]*)<', hero)
     assert len(labels) == 2
     assert all(" · new · " in label for label in labels)
 
 
 def test_the_plan_pill_says_why_in_its_title():
-    page = shell.draw(frame(), spec())
+    page = incr.dashboard.html(frame(), spec())
     assert re.search(r'<span class="badge [a-z]+" title="[^"]+">Plan not passed</span>', page)
 
 
 def test_parts_keeps_the_tabs_it_names():
-    page = shell.draw(frame(), spec(), parts=["readout", "report"])
+    page = incr.dashboard.html(frame(), spec(), parts=["readout", "report"])
     assert re.findall(r'role="tab"[^>]*>(\w+)<', page) == ["Readout", "Report"]
 
 
@@ -108,23 +108,23 @@ def test_parts_keeps_the_tabs_it_names():
 )
 def test_parts_that_cannot_be_honoured_are_refused(given, code):
     with pytest.raises(incr.InvalidArgument) as refused:
-        shell.draw(frame(), spec(), **given)
+        incr.dashboard.html(frame(), spec(), **given)
     assert refused.value.code == code
 
 
 def test_interactions_must_come_from_the_overlap_scan():
     with pytest.raises(incr.InvalidArgument) as refused:
-        shell.draw(frame(), spec(), interactions="not a scan")
+        incr.dashboard.html(frame(), spec(), interactions="not a scan")
     assert refused.value.code == "invalid_option"
 
 
 def test_the_page_has_no_web_address_outside_namespaces():
-    page = shell.draw(frame(), spec())
+    page = incr.dashboard.html(frame(), spec())
     assert "http" not in re.sub(r'xmlns="[^"]*"', "", page)
 
 
 def test_a_name_holding_markup_is_shown_as_text():
-    page = shell.draw(frame(), spec())
+    page = incr.dashboard.html(frame(), spec())
     assert [tag for tag, _ in tags(page) if tag == "img"] == []
     assert escape(HOSTILE) in page
 
@@ -135,5 +135,5 @@ def test_the_panel_shows_the_estimate_the_table_shows():
     words = text.Words(found.metrics, {})
     assert found.whole is not None
     row = next(row for row in found.whole.rows if row.metric == HOSTILE)
-    page = shell.draw(data, plan)
+    page = incr.dashboard.html(data, plan)
     assert f"<dt>Effect</dt><dd>{escape(words.effect(row))}</dd>" in page

@@ -1,14 +1,12 @@
 """The numbers and sentences of the page: how a row of a result reads in words."""
 
+import re
 import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import increment as incr
-
-if TYPE_CHECKING:
-    from increment.result import ResultRow
+from increment.result import ResultRow
 
 TONES = {"better": "good", "no_worse": "good", "worse": "bad", "higher": "found", "lower": "found"}
 # Reasons about the arms' sizes; they are said once, by the health section.
@@ -39,17 +37,15 @@ class Format:
     after: str = ""
     decimals: int | None = None  # None: four significant digits
 
-    def text(self, value: float | None, *, signed: bool = False, digits: int | None = None) -> str:
+    def text(self, value: float | None, *, signed: bool = False) -> str:
         """The number, with a real minus sign; a dash when there is none."""
         if value is None:
             return "–"
         size = abs(value) * self.factor
         sign = "−" if value < 0 else "+" if signed and value > 0 else ""
-        return f"{sign}{self.before}{self._digits(size, digits)}{self.after}"
+        return f"{sign}{self.before}{self._digits(size)}{self.after}"
 
-    def _digits(self, size: float, digits: int | None) -> str:
-        if digits is not None and size < HUGE:
-            return f"{size:,.{digits}f}"
+    def _digits(self, size: float) -> str:
         if size == 0:
             return "0" if self.decimals is None else f"{0:.{self.decimals}f}"
         if size >= HUGE:
@@ -116,32 +112,34 @@ class Words:
         found = self.value_format(name) if scale == "diff" else PLAIN
         return POINTS if found is PERCENT else found
 
-    def effect(self, row: "ResultRow") -> str:
+    def effect(self, row: ResultRow) -> str:
         return self.effect_format(row.metric, row.scale).text(row.effect, signed=True)
 
-    def name(self, row: "ResultRow") -> str:
+    def name(self, row: ResultRow) -> str:
         """What a row is of: its metric, and which effect where a metric has two."""
         effect = ESTIMANDS[row.estimand] if row.estimand in ("itt", "late") else None
         return ", ".join(filter(None, [row.metric or "Uptake", effect]))
 
-    def margin(self, row: "ResultRow") -> str | None:
-        """What a row's metric may lose, or None when no loss was declared for such a row."""
-        name, metric = row.metric, self.metrics.get(row.metric)
+    def margin(self, row: ResultRow) -> str | None:
+        """The most a row's metric may lose, or None when no loss was declared for such a row."""
+        metric = self.metrics.get(row.metric)
         if metric is None or row.estimand in NO_MARGIN:
             return None
-        if (metric.margin_lift, metric.margin_diff) == (None, None):
+        lift = metric.margin_lift is not None
+        size = metric.margin_lift if lift else metric.margin_diff
+        if size is None:
             return None
-        scale = "diff" if metric.margin_lift is None else "lift"
-        size = metric.margin_diff if metric.margin_lift is None else metric.margin_lift
-        way = "fall" if metric.better == "higher" else "rise"
-        relative = " of control's value" if scale == "lift" else ""
-        return f"may {way} by at most {self.effect_format(name, scale).text(size)}{relative}"
+        amount = self.effect_format(row.metric, "lift" if lift else "diff").text(size)
+        amount = re.sub(r"\.0+(?=\D|$)", "", amount)
+        article = "an" if re.match(r"8|1[18](\D|$)", amount) else "a"
+        way = "decrease" if metric.better == "higher" else "increase"
+        return f"no more than {article} {amount}{' relative' if lift else ''} {way}"
 
-    def tone(self, row: "ResultRow") -> str:
+    def tone(self, row: ResultRow) -> str:
         """The class that colours a row; one that did harm is bad whatever its label."""
         return "bad" if self.adverse(row) else TONES.get(row.finding, "open")
 
-    def null(self, row: "ResultRow") -> float:
+    def null(self, row: ResultRow) -> float:
         """The effect a row was tested against, on the scale it is shown on."""
         metric = self.metrics.get(row.metric)
         size = metric and getattr(metric, f"margin_{row.scale}", None)
@@ -149,7 +147,7 @@ class Words:
             return 0.0
         return -size if metric.better == "higher" else size
 
-    def adverse(self, row: "ResultRow") -> bool:
+    def adverse(self, row: ResultRow) -> bool:
         """Whether the whole interval lies on the bad side of what was tested, and the test, which
         looked at the other side or at several results together, did not call it worse.
         """
@@ -162,17 +160,17 @@ class Words:
         null = self.null(row)
         return end < null if metric.better == "higher" else end > null
 
-    def reason(self, row: "ResultRow") -> str | None:
-        """Why a number of the row is missing."""
-        return row.reason and explained(row.reason)
+    def reason(self, row: ResultRow) -> str | None:
+        """Why a number of the row is missing; a statistic of your own may say it in its own words."""
+        try:
+            return row.reason and incr.explain(row.reason)
+        except incr.InvalidArgument:
+            return row.reason
 
 
-def explained(code: str) -> str:
-    """What a code means; a statistic of your own may say why in its own words."""
-    try:
-        return incr.explain(code)
-    except incr.InvalidArgument:
-        return code
+def sentence(line: str) -> str:
+    """The first letter capital, the rest as written."""
+    return line[:1].upper() + line[1:]
 
 
 def listing(words: Iterable[object]) -> str:

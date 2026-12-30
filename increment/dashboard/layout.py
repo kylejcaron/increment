@@ -53,14 +53,6 @@ def misfit(sizes: object) -> str:
     return incr.explain("mismatch") + when
 
 
-def plan_saved(views: Views, result: incr.Result) -> str:
-    """When the plan was saved, as far as anything shows it."""
-    saved = views.saved or result.provenance.get("plan_saved")
-    return (
-        f"{saved}; its file says so, which is no proof" if saved else "This page does not show it"
-    )
-
-
 def note(note: object) -> Html:
     """A caution, and what it is about."""
     where = [note.metric, note.segment and segment_name(note.segment), note.date, note.arm]
@@ -72,6 +64,14 @@ def pick(label: object, key: str, value: object, *, on: bool = False) -> Html:
     """A button that chooses what the page shows; see `data-when` in the script."""
     given = {"type": "button", "data_set": f"{key}:{value}", "aria_pressed": str(on).lower()}
     return h("button", label, **given)
+
+
+def choice(
+    key: str, options: Mapping[object, str], on: object, *before: object, class_="segmented"
+) -> Html:
+    """The buttons for the values of a key, the one that is `on` pressed."""
+    buttons = (pick(label, key, value, on=value == on) for value, label in options.items())
+    return h("div", *before, *buttons, class_=class_)
 
 
 def jump(page: Page, tab: str, label: str, class_: str, view: str | None = None) -> Html:
@@ -86,12 +86,8 @@ def segment_name(name: str | None) -> str:
     return {None: "All units", "__null__": "(missing)"}.get(name, name)
 
 
-def download(result: incr.Result, name: str) -> Html:
-    """A link that saves every column of a result, unrounded."""
-    return csv_link(result.rows, name, result.columns("full"))
-
-
 def csv_link(rows: Sequence[object], name: str, names: Sequence[str] | None = None) -> Html:
+    """A link that saves these columns of the rows, or all, unrounded."""
     names = names or [one.name for one in dataclasses.fields(rows[0])]
     held = io.StringIO()
     writer = csv.writer(held)

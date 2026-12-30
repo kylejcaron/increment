@@ -1,15 +1,15 @@
 """The Health tab: whether the arms hold their planned shares, and what else was checked."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-import pandas as pd
-from coeftable import DateAxis, Passthrough, Rule, Sparkline
+from coeftable import Rule
 
 import increment as incr
+from increment.dashboard import series
 from increment.dashboard.layout import CONTROL, Page, misfit, straddled
 from increment.dashboard.markup import Html, folded, h, joined, listed, table
-from increment.dashboard.tables import LIGHT, _KeyedTable, _theme, fragment, title
+from increment.dashboard.tables import LIGHT, fragment, grid, title
 from increment.dashboard.text import (
     ALLOCATION,
     ALLOCATION_OPEN,
@@ -18,6 +18,7 @@ from increment.dashboard.text import (
     Format,
     count,
     listing,
+    sentence,
 )
 
 PILLS = {  # "described" is seen, not tested
@@ -58,99 +59,63 @@ def _status(sizes: Any) -> Html:
     return h("p", h("strong", label), f" {note}" if note else None, class_=f"health-status {tone}")
 
 
+def flagged(page: Page) -> list[str]:
+    """The checks that make the results doubtful, by name; the arms' sizes among them."""
+    rows = [one for one in getattr(page.views.checks, "rows", ()) if one.finding == "mismatch"]
+    named = [check_name(one) for one in rows]
+    sizes = [CHECKS["arm_sizes"]] if page.first.sample_ratio.finding == "mismatch" else []
+    return list(dict.fromkeys(named + sizes))
+
+
 def _sizes(page: Page, sizes: Any) -> Html | None:
-    if not sizes.counts:
+    counts, then = sizes.counts, sizes.then or {}
+    if not counts:
         return None
-    total = sum(sizes.counts.values())
-    observed = bool(total) and not straddled(sizes)
-    head = ["Arm", "Enrolled clusters" if sizes.clusters else "Enrolled units"]
-    if sizes.picked:
-        head.append("Triggered")
-    if sizes.then:
-        head.append(f"Of the first {count(sum(sizes.then.values()))}")
-    if observed:
-        head.append("Observed share")
-    head.append("Target share")
-    rows = [_row(page, sizes, arm, total, observed=observed) for arm in sizes.counts]
-    return h("div", table(head, rows, class_="health-table"), _over_time(page), class_="card")
+    total, first = sum(counts.values()), sum(then.values())
+    planned = {arm: (sizes.expected or {}).get(arm) for arm in counts}
+    shares = {} if straddled(sizes) or not total else {a: n / total for a, n in counts.items()}
+    columns = [
+        ("Enrolled clusters" if sizes.clusters else "Enrolled units", counts, count),
+        ("Triggered", sizes.picked, count),
+        (f"Of the first {count(first)}", {a: n / first for a, n in then.items()}, PERCENT.text),
+        ("Observed share", {a: _bar(page, a, n, planned[a]) for a, n in shares.items()}, joined),
+        ("Target share", planned, PERCENT.text),
+    ]
+    held = [column for column in columns if column[1]]
+    rows = [[_arm(page, arm), *(form(of.get(arm)) for _, of, form in held)] for arm in counts]
+    shown = table(["Arm", *(name for name, *_ in held)], rows, class_="health-table")
+    return h("div", shown, _over_time(page), class_="card")
 
 
-def _row(page: Page, sizes: Any, arm: str, total: int, *, observed: bool) -> list[object]:
+def _arm(page: Page, arm: str) -> Html:
     colour = page.arms.get(arm, LIGHT["muted"])
-    target = sizes.expected.get(arm) if sizes.expected else None
     label = "Control" if colour == CONTROL else "Treatment"
-    tag = h("span", label, class_="tag", style=f"--tone:{colour}")
-    cells: list[object] = [joined([arm, tag]), count(sizes.counts[arm])]
-    if sizes.picked:
-        cells.append(count(sizes.picked.get(arm)))
-    if sizes.then:
-        part, whole = sizes.then.get(arm), sum(sizes.then.values())
-        cells.append(PERCENT.text(part / whole) if part is not None and whole else "–")
-    if observed:
-        share = sizes.counts[arm] / total
-        tick = h("b", style=f"left:{100 * target:.2f}%") if target is not None else None
-        drawn = h("i", style=f"width:{100 * share:.2f}%")
-        aria = f"Observed {PERCENT.text(share)}"
-        bar = h(
-            "span",
-            drawn,
-            tick,
-            class_="bar",
-            style=f"--tone:{colour}",
-            role="img",
-            aria_label=aria,
-        )
-        cells.append(joined([bar, PERCENT.text(share)]))
-    cells.append(PERCENT.text(target) if target is not None else "–")
-    return cells
+    return joined([arm, h("span", label, class_="tag", style=f"--tone:{colour}")])
+
+
+def _bar(page: Page, arm: str, share: float, target: float | None) -> list[object]:
+    """An arm's share as a bar with a mark at its target, and in words."""
+    said = PERCENT.text(share)
+    tick = h("b", style=f"left:{100 * target:.2f}%") if target is not None else None
+    given = {"role": "img", "aria_label": f"Observed {said}", "class_": "bar"}
+    tone = f"--tone:{page.arms.get(arm, LIGHT['muted'])}"
+    return [h("span", h("i", style=f"width:{100 * share:.2f}%"), tick, style=tone, **given), said]
 
 
 def _over_time(page: Page) -> Html | None:
-    rows: list[Any] = list(getattr(page.views.shares, "rows", None) or ())
-    if not any(r.share is not None for r in rows):
+    rows: Sequence[Any] = getattr(page.views.shares, "rows", ())
+    if not any(row.share is not None for row in rows):
         return None
-    arms = list(dict.fromkeys(r.arm for r in rows))
-    planned = {r.arm: r.planned for r in rows if r.planned is not None}
-    index = {arm: str(n) for n, arm in enumerate(arms)}
-    colours = {arm: page.arms.get(arm, LIGHT["muted"]) for arm in arms}
-    trend = pd.DataFrame(
-        [
-            {
-                "row": index[r.arm],
-                "side": r.arm,
-                "date": pd.Timestamp(r.date),
-                "y": r.share,
-                "lo": r.share_lower,
-                "hi": r.share_upper,
-                "planned": planned.get(r.arm),
-            }
-            for r in rows
-        ]
-    )
-    share = Sparkline(
-        label="Share by day",
-        value="y",
-        ci=("lo", "hi"),
-        x="date",
-        data=trend,
-        series="side",
-        series_colors=colours,
-        ref=None,
-        show_ribbon=True,
-        annotations=(Rule(at="planned", axis="y", color=LIGHT["muted"], width=1, dash="dashed"),),
-        width=560,
-        height=90,
-        show_y_axis=True,
-        autoscale="robust",
-        scale="table",
-        axis_fmt=DateAxis(),
-        y_axis_fmt=PERCENT.text,
-    )
-    main = pd.DataFrame(
-        [{"row": index[arm], "arm": joined([arm]), "planned": planned.get(arm)} for arm in arms]
-    )
-    grid = _KeyedTable(main, rows="row", columns=[Passthrough("Arm", "arm"), share], theme=_theme())
-    return folded("Allocation over time", fragment(grid))
+    dates = dict.fromkeys(row.date for row in rows)
+    main, trend = [], []
+    for n, ((arm,), group) in enumerate(series.by(rows, "arm").items()):
+        planned = next((row.planned for row in group if row.planned is not None), None)
+        main.append({"row": str(n), "Arm": joined([arm]), "planned": planned})
+        trend += series.points(n, arm, "share", dates, group)
+    plan = Rule(at="planned", axis="y", color=LIGHT["muted"], width=1, dash="dashed")
+    colours = {row["side"]: page.arms.get(row["side"], LIGHT["muted"]) for row in trend}
+    column = series.lines("Share by day", trend, colours, PERCENT, height=90, annotations=(plan,))
+    return folded("Allocation over time", fragment(grid(main, ["Arm"], column)))
 
 
 def _others(page: Page) -> Html | None:
@@ -214,5 +179,4 @@ def _metric(name: str | None, messages: dict[str, set[int]]) -> Html:
 
 def _message(text: str, held: int) -> Html:
     times = "result" if held == 1 else "results"
-    said = f"{text[:1].upper()}{text[1:].rstrip('.')}."
-    return joined([said, h("span", f" {held} {times}", class_="muted")])
+    return joined([f"{sentence(text.rstrip('.'))}.", h("span", f" {held} {times}", class_="muted")])

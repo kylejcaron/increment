@@ -3,8 +3,7 @@
 from collections.abc import Iterable
 from html import escape
 
-# Tags with nothing inside, and how each ends.
-EMPTY = {"circle": "/>", "input": ">", "line": "/>", "meta": ">", "path": "/>", "wbr": ">"}
+EMPTY = ("input", "meta", "wbr")  # tags with nothing inside
 
 
 class Html(str):
@@ -25,7 +24,7 @@ def h(tag: str, /, *inside: object, **attributes: object) -> Html:
         if value is not None and value is not False
     )
     if tag in EMPTY:
-        return Html(f"<{tag}{written}{EMPTY[tag]}")
+        return Html(f"<{tag}{written}>")
     return Html(f"<{tag}{written}>{joined(inside)}</{tag}>")
 
 
@@ -42,23 +41,14 @@ def breakable(name: str) -> Html:
 
 
 def table(head: Iterable[object], rows: Iterable[Iterable[object]], **attributes: object) -> Html:
-    """A table whose first column names its rows; a narrow screen scrolls it sideways.
-
-    A row that is markup stands as it is.
-    """
-    head = list(head)
+    """A table whose first column names its rows; a narrow screen scrolls it sideways."""
     top = h("tr", *(h("th", one, scope="col") for one in head))
-    body = (row if isinstance(row, Html) else _line(head, row) for row in rows)
+    body = (
+        h("tr", h("th", first, scope="row"), *(h("td", one) for one in others))
+        for first, *others in rows
+    )
     made = h("table", h("thead", top), h("tbody", *body), **attributes)
     return h("div", made, class_="scroll", tabindex="0", role="group", aria_label="Table")
-
-
-def _line(head: list[object], row: Iterable[object]) -> Html:
-    """A row; its cells carry their heading, which a narrow screen shows beside them."""
-    first, *others = row
-    named = (None if isinstance(name, Html) else name for name in head[1:])
-    cells = (h("td", one, data_name=name) for name, one in zip(named, others, strict=True))
-    return h("tr", h("th", first, scope="row"), *cells)
 
 
 def folded(title: object, *inside: object) -> Html:

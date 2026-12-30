@@ -6,7 +6,7 @@ from typing import Any
 import increment as incr
 from increment.dashboard import interactions as interaction_view
 from increment.dashboard import series, tables
-from increment.dashboard.layout import Page, csv_link, pick
+from increment.dashboard.layout import Page, choice, csv_link, pick
 from increment.dashboard.markup import Html, h, joined
 from increment.dashboard.text import confidence
 
@@ -30,27 +30,24 @@ def tab(page: Page, interactions: object | None) -> Html | None:
         "series": lambda: _series(page),
         "interactions": lambda: interaction_view.tab(interactions),
     }
-    picks = [pick(VIEWS[key], "view", key, on=key == held[0]) for key in held]
     return h(
         "section",
         h("h2", "Explore results", class_="explore-title"),
-        h("div", *picks, class_="segmented") if len(held) > 1 else None,
+        choice("view", {key: VIEWS[key] for key in held}, held[0]) if len(held) > 1 else None,
         *(_block(f"view:{key}", draw[key]()) for key in held),
         class_="explore",
     )
 
 
-def opening(page: Page, interactions: object | None) -> dict[str, str]:
+def opening(page: Page, interactions: object | None) -> str:
     """What the tab shows first: the first trend the experiment has, over its first segment."""
-    found = page.views
-    first = {"by": "0", "slice": "all" if found.days else "0", "metric": "0", "mode": "relative"}
-    first["view"] = next(iter(_held(page, interactions)), "")
     trends = _trends(page)
-    variant = next((when for trend, when in VARIANTS if trend in trends), None)
-    if variant is not None:
-        first |= dict(pair.split(":") for pair in variant.split())
-    more = interaction_view.opening(interactions) if interactions is not None else {}
-    return first | more
+    variant = next((when for trend, when in VARIANTS if trend in trends), "")
+    view = next(iter(_held(page, interactions)), "")
+    whole = "all" if page.views.days else "0"
+    more = interaction_view.opening(interactions) if interactions is not None else ""
+    held = (f"view:{view} by:0 slice:{whole} metric:0 mode:relative", variant, more)
+    return " ".join(filter(None, held))
 
 
 def _trends(page: Page) -> set[str | None]:
@@ -61,12 +58,8 @@ def _trends(page: Page) -> set[str | None]:
 def _held(page: Page, interactions: object | None) -> list[str]:
     """The views that have something to show."""
     found = page.views
-    held = {
-        "overview": found.splits,
-        "series": found.days or found.split_days,
-        "interactions": interactions is not None,
-    }
-    return [key for key, shown in held.items() if shown]
+    held = (found.splits, found.days or found.split_days, interactions is not None)
+    return [view for view, shown in zip(VIEWS, held, strict=True) if shown]
 
 
 def _overview(page: Page) -> Html:
@@ -84,32 +77,25 @@ def _overview(page: Page) -> Html:
 
 def _series(page: Page) -> Html:
     found = page.views
-    metrics = _metrics(found.results)
+    metrics = sorted(found.metrics.values(), key=lambda metric: tables.ORDER.index(metric.role))
     slices: Slices = [("all", found.days)] if found.days else []
     slices += [
         (str(at), [one for one in found.split_days if one.spec.by == split.column])
         for at, split in enumerate(found.splits)
     ]
-    kinds = _trends(page)
-    cards = [_metric_card(page, at, name, slices, kinds) for at, (name, _) in enumerate(metrics)]
+    cards = (_metric_card(page, at, metric.name, slices) for at, metric in enumerate(metrics))
     layout = h("div", _metric_list(metrics), h("div", *cards), class_="explore-layout")
     return joined([_compare(page, "slice", whole=bool(found.days)), layout])
 
 
-def _metric_card(page: Page, index: int, name: str, slices: Slices, kinds: set[str | None]) -> Html:
-    controls = [
-        h(
-            "div",
-            pick("Relative lift", "mode", "relative", on=True),
-            pick("Absolute values", "mode", "absolute"),
-            class_="segmented",
-        )
-    ]
-    if "daily" in kinds and not kinds.isdisjoint({"cumulative", "completed"}):
-        daily = pick("Daily", "cadence", "daily")
-        cumulative = pick("Cumulative", "cadence", "cumulative", on=True)
-        controls.append(h("div", cumulative, daily, class_="segmented"))
-    if {"cumulative", "completed"} <= kinds:
+def _metric_card(page: Page, index: int, name: str, slices: Slices) -> Html:
+    trends = _trends(page)
+    modes = {"relative": "Relative lift", "absolute": "Absolute values"}
+    controls = [choice("mode", modes, "relative")]
+    if "daily" in trends and len(trends) > 1:
+        cadences = {"cumulative": "Cumulative", "daily": "Daily"}
+        controls.append(choice("cadence", cadences, "cumulative"))
+    if {"cumulative", "completed"} <= trends:
         box = h("input", type="checkbox", data_set="days:completed", data_else="days:all")
         label = h("label", box, "Completed windows only", class_="complete-toggle")
         controls.append(_block("cadence:cumulative", label))
@@ -123,52 +109,39 @@ def _metric_card(page: Page, index: int, name: str, slices: Slices, kinds: set[s
 
 
 def _charts(page: Page, name: str, slices: Slices) -> Iterator[Html]:
-    """The charts a slice has, each in both modes with its download; a slice without one says so."""
-    colours = page.arms
+    """Each slice's chart of each trend, in both modes, with its download; or that there is none."""
+    colours, trends = page.arms, _trends(page)
     for key, group in slices:
-        shown = False
         for trend, when in VARIANTS:
-            rows = [r for x in group if x.spec.trend == trend for r in x.rows if r.metric == name]
-            if not rows:
+            if trend not in trends:
                 continue
-            shown = True
+            rows = [r for x in group if x.spec.trend == trend for r in x.rows if r.metric == name]
             for mode in ("relative", "absolute"):
                 drawn = series.draw(page.words, rows, absolute=mode == "absolute", colours=colours)
-                yield _block(f"slice:{key} mode:{mode} {when}", drawn or _unavailable())
-            by = f" by {group[0].spec.by}" if group[0].spec.by else ""
-            yield _block(f"slice:{key} {when}", csv_link(rows, f"{name}{by}, {trend}"))
-        if not shown:
-            yield _block(f"slice:{key}", _unavailable())
+                shown = drawn or h("p", "Not available", class_="muted")
+                yield _block(f"slice:{key} mode:{mode} {when}", shown)
+            if rows:
+                by = f" by {group[0].spec.by}" if group[0].spec.by else ""
+                yield _block(f"slice:{key} {when}", csv_link(rows, f"{name}{by}, {trend}"))
 
 
-def _metrics(results: Sequence[incr.Result]) -> list[tuple[str, str | None]]:
-    """Each metric once, grouped by role in the order the tables use."""
-    roles: dict[str, str | None] = {}
-    for row in (row for one in results for row in one.rows):
-        if row.metric is not None:
-            roles.setdefault(row.metric, row.role)
-    return [(name, role) for role in tables.ORDER for name, found in roles.items() if found == role]
-
-
-def _metric_list(metrics: Sequence[tuple[str, str | None]]) -> Html:
+def _metric_list(metrics: Sequence[incr.Metric]) -> Html:
     items: list[Html] = []
-    for index, (name, role) in enumerate(metrics):
-        if index == 0 or metrics[index - 1][1] != role:
-            items.append(h("p", tables.GROUP[role], class_="metric-group"))
-        items.append(pick(tables.title(name), "metric", index, on=index == 0))
+    for index, metric in enumerate(metrics):
+        if index == 0 or metrics[index - 1].role != metric.role:
+            items.append(h("p", tables.GROUP[metric.role], class_="metric-group"))
+        items.append(pick(tables.title(metric.name), "metric", index, on=index == 0))
     return h("nav", *items, class_="metric-list", aria_label="Metrics")
 
 
 def _compare(page: Page, key: str, *, whole: bool = False) -> Html | None:
     """The bar that chooses the segments' column in the state `key`; `whole` adds the whole experiment."""
-    splits = page.views.splits
+    splits = {str(at): tables.title(one.column) for at, one in enumerate(page.views.splits)}
     if not splits:
         return None
-    options = [("all", "Whole experiment")] if whole else []
-    options += [(str(at), tables.title(split.column)) for at, split in enumerate(splits)]
-    start = "all" if whole else "0"
-    buttons = [pick(label, key, value, on=value == start) for value, label in options]
-    return h("div", h("span", "Compare by", class_="compare-label"), *buttons, class_="compare")
+    options = {"all": "Whole experiment"} | splits if whole else splits
+    label = h("span", "Compare by", class_="compare-label")
+    return choice(key, options, next(iter(options)), label, class_="compare")
 
 
 def _head(rows: Sequence[Any]) -> str:
@@ -180,7 +153,3 @@ def _head(rows: Sequence[Any]) -> str:
 def _block(when: str, *inside: object, class_: str | None = None) -> Html:
     """A block the script shows while every pair of `when` matches the state."""
     return h("div", *inside, data_when=when, class_=class_)
-
-
-def _unavailable() -> Html:
-    return h("p", "Not available", class_="muted")

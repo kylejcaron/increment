@@ -78,7 +78,7 @@ h1, h2, h3 { font-family: var(--heading); font-weight: 400; }
 
 /* Hero: title and the primary estimate. */
 .experiment-hero { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 36px; align-items: center; padding: 10px 0 30px; }
-.experiment-hero.no-primary, .experiment-hero.many { grid-template-columns: minmax(0, 1fr); }
+.experiment-hero:not(:has(.primary-box:only-child)) { grid-template-columns: minmax(0, 1fr); }
 .primary-cards { display: flex; flex-wrap: wrap; gap: 18px; }
 .primary-cards > .primary-box { flex: 1 1 280px; min-width: 0; }
 .hero-titleline { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin: 10px 0 12px; }

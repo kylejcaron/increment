@@ -1,6 +1,7 @@
 """The Time series tab: a missing day is a gap, and every name from the data is shown as text."""
 
 import re
+from dataclasses import replace
 from datetime import date, timedelta
 
 from increment.dashboard import series
@@ -46,6 +47,17 @@ def test_a_day_without_an_effect_breaks_the_line_and_is_no_zero():
     assert len(re.findall(r"<polyline", gap_html)) == 2
     assert "no value" not in whole_html
     assert "1 of 4 days have no value." in gap_html
+    absent = whole + [row(day, arm="dear") for day in DAYS if day != DAYS[2]]
+    absent_html = series.draw(WORDS, absent, absolute=False, colours=COLOURS)
+    assert len(re.findall(r"<polyline", absent_html)) == 3  # the second arm's line in two pieces
+
+
+def test_a_difference_is_drawn_in_its_units_and_not_as_a_percentage():
+    lifts = [row(day) for day in DAYS]
+    html = series.draw(WORDS, lifts, absolute=False, colours=COLOURS)
+    assert "%<" in html
+    differences = [replace(one, scale="diff") for one in lifts]
+    assert "%<" not in series.draw(WORDS, differences, absolute=False, colours=COLOURS)
 
 
 def test_nothing_is_drawn_when_no_day_has_an_effect():

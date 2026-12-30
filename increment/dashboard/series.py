@@ -1,56 +1,56 @@
 """One metric over days: a trajectory for each segment and arm, with its interval."""
 
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pandas as pd
-from coeftable import DateAxis, Passthrough, Rule, Sparkline
+from coeftable import DateAxis, Rule, Sparkline
 from coeftable.spec import Cell
 
 from increment.dashboard.layout import segment_name
 from increment.dashboard.markup import Html, h, joined
-from increment.dashboard.tables import LIGHT, ROLE, _KeyedTable, _theme, fragment, title
+from increment.dashboard.tables import LIGHT, ROLE, KeyedTable, fragment, grid, title
 from increment.dashboard.text import ESTIMANDS, Format, Words
+from increment.result import ResultRow
 
-if TYPE_CHECKING:
-    from increment.result import ResultRow
-
-Pick = Callable[["ResultRow"], tuple[object, object, object]]
+type Records = list[dict[str, Any]]
 
 
 @dataclass(frozen=True)
 class _Trend(Sparkline):
     """A trajectory in the colour of its row's last estimate, with an axis in its metric's units."""
 
-    tones: tuple[str, ...] = ()
-    forms: tuple[Format, ...] = ()
+    rows: Sequence[Mapping[str, Any]] = ()
 
     def cell(self, ctx: Cell) -> str:
-        form = self.forms[ctx.index]
-        drawn = replace(self, y_axis_fmt=lambda v: form.text(v, signed=True))
-        colour = replace(ctx, color_rule=lambda *_: self.tones[ctx.index])
-        return Sparkline.cell(drawn, colour)
+        row = self.rows[ctx.index]
+        drawn = replace(self, y_axis_fmt=lambda v: row["form"].text(v, signed=True))
+        return Sparkline.cell(drawn, replace(ctx, color_rule=lambda *_: row["tone"]))
 
 
 def draw(
-    words: Words, rows: Sequence["ResultRow"], *, absolute: bool, colours: Mapping[str, str]
+    words: Words, rows: Sequence[ResultRow], *, absolute: bool, colours: Mapping[str, str]
 ) -> Html | None:
     """Each arm's effect over days, or with `absolute` each arm's own value beside control."""
-    if absolute:
-        return _values(words, rows, colours)
-    built = _effects(words, rows)
-    return None if built is None else _figure(*built)
+    built = _values(words, rows, colours) if absolute else _effects(words, rows)
+    if built is None:
+        return None
+    table, trend = built
+    empty = len({point["date"] for point in trend if point["y"] is None})
+    said = f"{empty} of {len({point['date'] for point in trend})} days have no value."
+    note = h("p", said, class_="series-note") if empty else None
+    return h("div", fragment(table), note, class_="series")
 
 
-def table(words: Words, rows: Sequence["ResultRow"]) -> _KeyedTable | None:
+def table(words: Words, rows: Sequence[ResultRow]) -> KeyedTable | None:
     """The effects as a table for a notebook: the page's figure without its note on missing days."""
     built = _effects(words, rows)
     return None if built is None else built[0]
 
 
-def _effects(words: Words, rows: Sequence["ResultRow"]) -> tuple[_KeyedTable, list, int] | None:
+def _effects(words: Words, rows: Sequence[ResultRow]) -> tuple[KeyedTable, Records] | None:
     # A day may have its effect on another scale than the others; a line keeps to the usual one.
     scales: dict[tuple, Counter] = {}
     for row in rows:
@@ -61,117 +61,89 @@ def _effects(words: Words, rows: Sequence["ResultRow"]) -> tuple[_KeyedTable, li
     if not drawn:
         return None
     several = len({metric for metric, _ in usual}) > 1
-    dates = list(dict.fromkeys(row.date for row in drawn))
-    main: list[dict[str, object]] = []
-    tones: list[str] = []
-    forms: list[Format] = []
-    trend: list[dict[str, object]] = []
-    grouped = _by(drawn, "metric", "segment", "arm", "estimand")
+    dates = dict.fromkeys(row.date for row in drawn)
+    main: Records = []
+    trend: Records = []
+    grouped = by(drawn, "metric", "segment", "arm", "estimand")
     for n, ((metric, segment, arm, estimand), group) in enumerate(grouped.items()):
-        key = str(n)
         last = next((row for row in reversed(group) if row.effect is not None), None)
-        tones.append(ROLE.get(_tone(words, last), "neutral") if last is not None else "neutral")
-        forms.append(words.effect_format(metric, usual[metric, estimand]))
-        guard = last is not None and last.role == "guardrail"
-        cells = _cells(key, _label(segment, estimand), arm, words.null(last) if guard else None)
-        main.append(cells | ({"metric": joined([title(metric or "uptake")])} if several else {}))
-        trend += _points(key, "effect", dates, {row.date: row for row in group}, _effect)
+        named = {"Metric": joined([title(metric or "uptake")])} if several else {}
+        main.append(
+            named
+            | {
+                "row": str(n),
+                "Series": _label(segment, estimand),
+                "Arm": joined([arm]),
+                "null": words.null(last) if last and last.role == "guardrail" else None,
+                "tone": ROLE[_tone(words, last)] if last else "neutral",
+                "form": words.effect_format(metric, usual[metric, estimand]),
+            }
+        )
+        trend += points(n, None, "effect", dates, group)
     guardrail = Rule(at="null", axis="y", color=LIGHT["guardrail"], width=1.5, dash="dashed")
     column = _Trend(
-        label="Trajectory", value="y", ci=("lo", "hi"), x="date", data=pd.DataFrame(trend),
-        tones=tuple(tones), forms=tuple(forms), annotations=(guardrail,), width=560, height=156,
-        show_y_axis=True, autoscale="robust", scale="row" if len(usual) > 1 else "table",
-        axis_fmt=DateAxis(),
+        "Trajectory", data=pd.DataFrame(trend), rows=main, annotations=(guardrail,), height=156,
+        scale="row" if len(usual) > 1 else "table",
         # Room for the longest label of any row, and a letter to spare: some are wider than others.
-        y_axis_fmt=lambda v: max((form.text(v, signed=True) for form in forms), key=len) + "0",
+        y_axis_fmt=lambda v: max((row["form"].text(v, signed=True) for row in main), key=len) + "0",
+        **DAYS,
     )  # fmt: skip
-    return _table(main, column), trend, len(dates)
+    return grid(main, [*(["Metric"] if several else []), "Series", "Arm"], column), trend
 
 
-def _values(words: Words, rows: Sequence["ResultRow"], colours: Mapping[str, str]) -> Html | None:
+def _values(
+    words: Words, rows: Sequence[ResultRow], colours: Mapping[str, str]
+) -> tuple[KeyedTable, Records] | None:
     if not any(row.control is not None or row.treatment is not None for row in rows):
         return None
-    dates = list(dict.fromkeys(row.date for row in rows))
-    form = words.value_format(rows[0].metric)
-    control = rows[0].control_arm
-    arms = list(dict.fromkeys(row.arm for row in rows))
-    main: list[dict[str, object]] = []
-    trend: list[dict[str, object]] = []
-    for n, ((segment, estimand), group) in enumerate(_by(rows, "segment", "estimand").items()):
-        key = str(n)
-        main.append(_cells(key, _label(segment, estimand), None, None))
-        lines = [(control, "control", group)]
-        lines += [(arm, "treatment", [row for row in group if row.arm == arm]) for arm in arms]
-        for side, field, held in lines:
-            at = {row.date: row for row in held}
-            trend += _points(key, side, dates, at, _value(field))
-    column = Sparkline(
-        label="Trajectory", value="y", ci=("lo", "hi"), x="date", data=pd.DataFrame(trend),
-        series="side", series_colors=colours, ref=None, show_ribbon=True, width=560, height=156,
-        show_y_axis=True, autoscale="robust", scale="table", axis_fmt=DateAxis(),
-        y_axis_fmt=lambda v: form.text(v),
+    dates = dict.fromkeys(row.date for row in rows)
+    main: Records = []
+    trend: Records = []
+    for n, ((segment, estimand), group) in enumerate(by(rows, "segment", "estimand").items()):
+        main.append({"row": str(n), "Series": _label(segment, estimand)})
+        trend += points(n, rows[0].control_arm, "control", dates, group)
+        for (arm,), held in by(group, "arm").items():
+            trend += points(n, arm, "treatment", dates, held)
+    column = lines("Trajectory", trend, colours, words.value_format(rows[0].metric))
+    return grid(main, ["Series"], column), trend
+
+
+# What every drawing of days has in common.
+DAYS: dict[str, Any] = {
+    "value": "y", "ci": ("lo", "hi"), "x": "date", "width": 560, "show_y_axis": True,
+    "autoscale": "robust", "axis_fmt": DateAxis(),
+}  # fmt: skip
+
+
+def lines(
+    label: str, trend: Records, colours: Mapping[str, str], form: Format, **options: Any
+) -> Sparkline:
+    """A row's sides over days, each a line in its colour with its interval."""
+    options = {"height": 156} | DAYS | options
+    return Sparkline(
+        label, data=pd.DataFrame(trend), series="side", series_colors=colours, ref=None,
+        show_ribbon=True, scale="table", y_axis_fmt=form.text, **options,
     )  # fmt: skip
-    return _figure(_table(main, column), trend, len(dates))
 
 
-def _label(segment: str | None, estimand: str | None) -> str:
-    """A series' name: its segment, and its estimand, which keeps each series to one."""
-    name = segment_name(segment)
-    return name if estimand in (None, "uptake") else f"{name}, {ESTIMANDS[estimand]}"
+def points(
+    row: int, side: str | None, field: str, dates: Iterable[Any], held: Sequence[Any]
+) -> Records:
+    """A side's value and interval on each day. A day without one is None, which leaves a gap."""
+
+    def read(one: Any, name: str) -> object:  # an arm's own interval is among the extra numbers
+        return getattr(one, name) if hasattr(one, name) else one.extra.get(name)
+
+    at = {one.date: one for one in held}
+    named = {"y": field, "lo": f"{field}_lower", "hi": f"{field}_upper"}
+    return [
+        {"row": str(row), "side": side, "date": pd.Timestamp(day)}
+        | {key: read(at[day], name) if day in at else None for key, name in named.items()}
+        for day in dates
+    ]
 
 
-def _cells(key: str, label: str, arm: str | None, null: object) -> dict[str, object]:
-    """One row's cells. Names are escaped here, since a table cell shows its text verbatim."""
-    cells = {"row": key, "series": joined([label])}
-    if arm is not None:
-        cells["arm"] = joined([arm])
-    return {**cells, "null": null}
-
-
-def _table(main: list[dict[str, object]], column: Sparkline) -> _KeyedTable:
-    columns = [Passthrough("Metric", "metric")] if "metric" in main[0] else []
-    columns.append(Passthrough("Series", "series"))
-    if any("arm" in cells for cells in main):
-        columns.append(Passthrough("Arm", "arm"))
-    return _KeyedTable(pd.DataFrame(main), rows="row", columns=[*columns, column], theme=_theme())
-
-
-def _effect(row: "ResultRow") -> tuple[object, object, object]:
-    return row.effect, row.effect_lower, row.effect_upper
-
-
-def _value(field: str) -> Pick:
-    """An arm's own value and its interval, as the result carries them."""
-
-    def pick(row: "ResultRow") -> tuple[object, object, object]:
-        return getattr(row, field), row.extra.get(f"{field}_lower"), row.extra.get(f"{field}_upper")
-
-    return pick
-
-
-def _points(
-    key: str, side: str | None, dates: list[Any], at: Mapping[Any, "ResultRow"], pick: Pick
-) -> list[dict[str, object]]:
-    """One record a day. A day without a value is None, which the line leaves as a gap."""
-    records: list[dict[str, object]] = []
-    for day in dates:
-        y, lo, hi = pick(at[day]) if day in at else (None, None, None)
-        records.append(
-            {"row": key, "side": side, "date": pd.Timestamp(day), "y": y, "lo": lo, "hi": hi}
-        )
-    return records
-
-
-def _figure(table: _KeyedTable, trend: list[dict[str, object]], total: int) -> Html:
-    """The table, and how many days have no value under it."""
-    days = {record["date"] for record in trend if record["y"] is None}
-    parts = [fragment(table)]
-    if days:
-        parts.append(h("p", f"{len(days)} of {total} days have no value.", class_="series-note"))
-    return h("div", *parts, class_="series")
-
-
-def _by(rows: Sequence["ResultRow"], *keys: str) -> dict[tuple, list["ResultRow"]]:
+def by(rows: Iterable[Any], *keys: str) -> dict[tuple, list[Any]]:
     """Rows grouped by their attributes, in the order they first appear."""
     groups: dict[tuple, list] = {}
     for row in rows:
@@ -179,7 +151,13 @@ def _by(rows: Sequence["ResultRow"], *keys: str) -> dict[tuple, list["ResultRow"
     return groups
 
 
-def _tone(words: Words, row: "ResultRow") -> str:
+def _label(segment: str | None, estimand: str | None) -> Html:
+    """A series' name: its segment, and its estimand, which keeps each series to one."""
+    effect = None if estimand in (None, "uptake") else f", {ESTIMANDS[estimand]}"
+    return joined([segment_name(segment), effect])
+
+
+def _tone(words: Words, row: ResultRow) -> str:
     """Where the interval lies: a day's row is for watching, so no test says it."""
     metric, null = words.metrics.get(row.metric), words.null(row)
     above = row.effect_lower is not None and row.effect_lower > null

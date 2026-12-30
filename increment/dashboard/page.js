@@ -10,8 +10,8 @@ theme.addEventListener("click", () => {
 
 // The choices are "key:value" pairs in main's data-state, one value per key.
 const main = document.querySelector("main");
-const state = new Map(main.dataset.state.split(" ").map((pair) => pair.split(":")));
 const pairsOf = (text) => text.split(" ").map((pair) => pair.split(":"));
+const state = new Map(pairsOf(main.dataset.state));
 const holds = (pairs) => pairsOf(pairs).every(([key, value]) => state.get(key) === value);
 function update() {
   main.dataset.state = [...state].map(([key, value]) => `${key}:${value}`).join(" ");

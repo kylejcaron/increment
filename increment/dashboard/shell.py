@@ -2,6 +2,9 @@
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from html import escape
+from os import PathLike
 from pathlib import Path
 
 import increment as incr
@@ -9,6 +12,7 @@ from increment.dashboard import explore, health, hero, panel, readout, report, t
 from increment.dashboard.layout import Page
 from increment.dashboard.markup import Html, h
 from increment.dashboard.text import Words
+from increment.errors import check_choice, refuse
 
 STYLE = Path(__file__).with_name("page.css")
 SCRIPT = Path(__file__).with_name("page.js")
@@ -17,31 +21,63 @@ TREND = ("cumulative", "daily", "completed")
 WHEN = re.compile(r'<(\w+)([^>]*\sdata-when="([^"]*)"[^>]*)>')
 
 
-def draw(
+FRAME = "allow-downloads allow-modals allow-scripts"  # what the page may do in a notebook
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Shown:
+    """The page, which a notebook draws."""
+
+    html: str
+
+    def __repr__(self) -> str:
+        return "a page for a notebook; incr.dashboard.html(..., path=) makes a file"
+
+    def _repr_html_(self) -> str:
+        """In a frame of its own, so that the notebook's style and the page's do not mix."""
+        # In a frame without an address, a link inside the page needs this to stay inside it.
+        page = self.html.replace("<head>", '<head><base href="about:srcdoc">', 1)
+        style = "width:100%;height:85vh;border:0;resize:vertical"
+        return f'<iframe srcdoc="{escape(page)}" sandbox="{FRAME}" style="{style}"></iframe>'
+
+
+def show(
     data: object,
     spec: incr.Spec | None = None,
     *,
     by: str | Sequence[str] = (),
+    trend: str | Sequence[str] = TREND,
+    parts: str | Sequence[str] | None = None,
     title: str = "Experiment",
     description: str = "",
     symbols: Mapping[str, str] | None = None,
     about: Mapping[str, str] | None = None,
     css: str = "",
-    trend: Sequence[str] = TREND,
-    parts: str | Sequence[str] | None = None,
     interactions: object = None,
-) -> str:
-    """The page of an experiment as one HTML document, from data to analyse or from results."""
+) -> Shown:
+    """The page of one experiment, for a notebook.
+
+    `data` and `spec` are those of `incr.analyze`; the page then also has the effects by each column
+    in `by`, those by day for each `trend` when the data has days ("completed" counts a unit once its
+    metric's window is over), and the checks of the data. A `by` in the spec is shown too; a `trend`
+    in it is the only one shown.
+    In place of data it takes a result or a list of them, such as a look or one loaded from a file,
+    and shows what they hold.
+
+    `parts` names the tabs to show, all of them if left out: "readout", "explore" (by segment, over
+    time and interactions), "health" (of the data) and "report" (to send or print). They keep that
+    order, and what makes the results doubtful is said whichever you name.
+    `interactions` is the scan of `incr.overlap`, which the explore tab then shows.
+
+    `symbols` says what a metric's numbers are in: `{"revenue": "$", "latency": "ms", "share": "%"}`.
+    `about` is what a reader should know of the experiment, by name. `css` is added after the page's
+    own style, whose colours are the variables at its top.
+    """
     trend = (trend,) if isinstance(trend, str) else trend
     named = _parts(parts, by, trend)
     if interactions is not None and not isinstance(interactions, incr.overlap.Overlap):
-        raise incr.InvalidArgument(
-            "invalid_option",
-            field="interactions",
-            value=type(interactions).__name__,
-            allowed="incr.overlap.scan",
-            route="interactions=incr.overlap.scan(...)",
-        )
+        given, route = type(interactions).__name__, "interactions=incr.overlap.scan(...)"
+        refuse("invalid_option", field="interactions", value=given, route=route)
     found = _views(data, spec, by, trend if "explore" in named else ())
     words = Words(found.metrics, views.check_symbols(symbols, found))
     head = [
@@ -62,21 +98,39 @@ def draw(
     panes = {name: inside for name in named if (inside := draws[name]()) is not None}
     if not panes:
         views.refuse_empty(found)
-    chosen = {"tab": next(iter(panes))} | explore.opening(page, interactions)
+    state = f"tab:{next(iter(panes))} {explore.opening(page, interactions)}"
     shell = h(
         "div",
         _masthead(),
         hero.hero(page, title, description, interactions),
         _tabs(panes) if len(panes) > 1 else None,
-        h("main", *(_view(*pane) for pane in panes.items()), data_state=_state(chosen)),
+        h("main", *(_view(*pane) for pane in panes.items()), data_state=state),
         class_="shell",
     )
     body = [
-        Html(_settled(shell, chosen)),
-        panel.drawer(page.first, found.metrics, words),
+        Html(_settled(shell, state)),
+        panel.drawer(page.first, words),
         h("script", Html(SCRIPT.read_text(encoding="utf-8"))),
     ]
-    return "<!doctype html>\n" + h("html", h("head", *head), h("body", *body), lang="en") + "\n"
+    made = h("html", h("head", *head), h("body", *body), lang="en")
+    return Shown(f"<!doctype html>\n{made}\n")
+
+
+def html(
+    data: object,
+    spec: incr.Spec | None = None,
+    path: str | PathLike | None = None,
+    **options: object,
+) -> str | None:
+    """The page as one HTML file at `path`, or as text without one.
+
+    The options are those of `show`.
+    """
+    made = show(data, spec, **options).html
+    if path is None:
+        return made
+    Path(path).write_text(made, encoding="utf-8")
+    return None
 
 
 def _views(
@@ -84,21 +138,16 @@ def _views(
 ) -> views.Views:
     if isinstance(data, incr.Result):
         data = [data]
-    if (
-        isinstance(data, (list, tuple))
-        and data
-        and all(isinstance(one, incr.Result) for one in data)
-    ):
+    held = data if isinstance(data, (list, tuple)) else ()
+    if held and all(isinstance(one, incr.Result) for one in held):
         asked = {"spec": spec and "<Spec>", "by": by, "trend": trend if trend != TREND else None}
         for name, value in asked.items():
             if value:
-                about = {
-                    "value": str(value),
-                    "route": f"without {name}=",
-                    "reason": "a result carries its own spec",
-                }
-                raise incr.InvalidArgument("conflicting_option", field=name, **about)
-        return views.of_results(data)
+                route, reason = f"without {name}=", "a result carries its own spec"
+                refuse(
+                    "conflicting_option", field=name, value=str(value), route=route, reason=reason
+                )
+        return views.of_results(held)
     return views.of_data(data, spec, (by,) if isinstance(by, str) else by, trend)
 
 
@@ -109,24 +158,13 @@ def _parts(
     if parts is None:
         return list(TABS)
     named = [parts] if isinstance(parts, str) else list(parts)
-    for one in named or [None]:
-        if one not in TABS:
-            raise incr.InvalidArgument(
-                "invalid_option",
-                field="parts",
-                value=str(one),
-                allowed=tuple(TABS),
-                route="parts=['readout']",
-            )
+    for one in named or [""]:
+        check_choice("parts", one, tuple(TABS))
     for field, asked in (("by", by), ("trend", trend != TREND)):
         if asked and "explore" not in named:
             route, reason = f"'explore' in parts=, or without {field}=", "parts= leaves out explore"
-            raise incr.InvalidArgument(
-                "conflicting_option",
-                field="parts",
-                value=str(named),
-                route=route,
-                reason=reason,
+            refuse(
+                "conflicting_option", field="parts", value=str(named), route=route, reason=reason
             )
     return [name for name in TABS if name in named]
 
@@ -142,17 +180,13 @@ def _view(key: str, inside: Html) -> Html:
     )
 
 
-def _state(chosen: Mapping[str, str]) -> str:
-    return " ".join(f"{key}:{value}" for key, value in chosen.items())
-
-
-def _settled(markup: str, state: Mapping[str, str]) -> str:
+def _settled(markup: str, state: str) -> str:
     """Hides the blocks that the state does not show, so that the page reads without the script."""
+    held = set(state.split())
 
     def shut(tag: re.Match[str]) -> str:
-        pairs = (pair.split(":", 1) for pair in tag.group(3).split())
-        shown = all(state.get(key) == value for key, value in pairs)
-        return tag.group(0) if shown else f"<{tag.group(1)}{tag.group(2)} hidden>"
+        shown = held.issuperset(tag[3].split())
+        return tag[0] if shown else f"<{tag[1]}{tag[2]} hidden>"
 
     return WHEN.sub(shut, markup)
 

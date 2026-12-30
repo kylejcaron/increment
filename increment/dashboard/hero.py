@@ -7,7 +7,6 @@ from increment.dashboard import interactions as interaction_view
 from increment.dashboard import tables
 from increment.dashboard.layout import Page, jump, straddled
 from increment.dashboard.markup import Html, h
-from increment.dashboard.tables import outcome
 from increment.dashboard.text import (
     ALLOCATION,
     ALLOCATION_OPEN,
@@ -21,30 +20,15 @@ from increment.words import explain
 
 
 def hero(page: Page, title: str, description: str, interactions: Any) -> Html:
-    whole = page.views.whole
-    primary_rows = [] if whole is None else leads(whole)
-    many = len(primary_rows) > 1
-    classes = (
-        "experiment-hero" + (" many" if many else "") + ("" if primary_rows else " no-primary")
+    about = h(
+        "div",
+        h("p", "Experiment", class_="kicker"),
+        h("div", h("h1", title), *_badges(page, interactions), class_="hero-titleline"),
+        h("p", description, class_="said") if description else None,
+        h("p", meta(page.first, page.views.shares), class_="meta"),
     )
-    return h(
-        "header",
-        h(
-            "div",
-            h("p", "Experiment", class_="kicker"),
-            h("div", h("h1", title), *_badges(page, interactions), class_="hero-titleline"),
-            h("p", description, class_="said") if description else None,
-            h("p", meta(page.first, page.views.shares), class_="meta"),
-        ),
-        h(
-            "div",
-            *(primary(row, page.first, page.words, many=many) for row in primary_rows),
-            class_="primary-cards",
-        )
-        if primary_rows
-        else None,
-        class_=classes,
-    )
+    cards = page.views.whole and primary(page.words, page.views.whole, "primary-cards")
+    return h("header", about, cards, class_="experiment-hero")
 
 
 def _badges(page: Page, interactions: Any) -> list[Html]:
@@ -102,28 +86,24 @@ def predicted(result: incr.Result) -> bool:
     )
 
 
-def leads(result: incr.Result) -> list[ResultRow]:
-    """The rows a card shows: each arm's effect of being assigned to it on a primary metric."""
-    return [r for r in result.rows if r.role == "primary" and r.estimand not in NO_MARGIN]
+def primary(words: Words, result: incr.Result, class_: str) -> Html | None:
+    """A card for each arm's effect of being assigned to it on a primary metric, if there is one."""
+    rows = [r for r in result.rows if r.role == "primary" and r.estimand not in NO_MARGIN]
+    cards = (_card(words, result, row, many=len(rows) > 1) for row in rows)
+    return h("div", *cards, class_=class_) if rows else None
 
 
-def primary(row: ResultRow, result: incr.Result, words: Words, *, many: bool) -> Html:
-    """A primary metric's estimate as one card; with several, the card names its arm."""
+def _card(words: Words, result: incr.Result, row: ResultRow, *, many: bool) -> Html:
+    """An estimate; one of several names its arm."""
     level = f"{confidence(row.confidence)} CI · " if row.confidence is not None else ""
-    sided = (
-        ""
-        if row.alternative is None
-        else (" · two-sided test" if row.alternative == "two-sided" else " · one-sided test")
-    )
-    method = ("sequential" if result.spec.sequential else "fixed-horizon") + " interval" + sided
+    method = ("sequential" if result.spec.sequential else "fixed-horizon") + " interval"
+    if row.alternative is not None:
+        method += f" · {'two' if row.alternative == 'two-sided' else 'one'}-sided test"
     arm = f" · {row.arm}" if many else ""
+    label = f"Primary · {tables.title(row.metric or '')}{arm} · {tables.outcome(words, row)}"
     return h(
         "div",
-        h(
-            "p",
-            f"Primary · {tables.title(row.metric or '')}{arm} · {outcome(words, row)}",
-            class_="primary-label",
-        ),
+        h("p", label, class_="primary-label"),
         h("p", words.effect(row), class_="primary-value"),
         h("p", f"{level}{tables.brackets(words, row)}", class_="primary-interval"),
         h("p", method, class_="primary-method"),

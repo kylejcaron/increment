@@ -2,19 +2,15 @@
 
 from typing import Any
 
-import pandas as pd
-from coeftable import Passthrough
-
-from increment.dashboard.layout import note, pick
+from increment.dashboard.layout import choice, note, pick
 from increment.dashboard.markup import Html, folded, h, joined, table
-from increment.dashboard.tables import _EffectText, _KeyedTable, _Plot, _theme, fragment, title
-from increment.dashboard.text import PERCENT, PLAIN, Format, confidence, count
+from increment.dashboard.tables import ROLE, estimates, fragment, title
+from increment.dashboard.text import PERCENT, PLAIN, TONES, Format, confidence, count
 
 INTERACTION = "interaction"  # the comparison of an experiment with another one's arms
 PP = Format(100.0, decimals=1)  # percentage points, the unit in the heading
 PP_WORDS = Format(100.0, after="\u00a0pp", decimals=1)
 SIDES = ("higher", "lower")  # an interaction has a side, never a good or bad one
-TONES = {"better": "favorable", "no_worse": "favorable", "worse": "unfavorable"}
 
 
 def detected(overlap: Any) -> bool:
@@ -22,36 +18,30 @@ def detected(overlap: Any) -> bool:
     return any(r.comparison == INTERACTION and r.finding in SIDES for r in overlap.rows)
 
 
-def opening(overlap: Any) -> dict[str, str]:
-    """The state the view opens in: its first metric, and its first detected pair."""
-    opened = _first_detected(overlap, _metrics(overlap))
-    return {"ixmetric": "0"} | ({"pair": opened} if opened else {})
+def opening(overlap: Any) -> str:
+    """The state the view opens in: its first metric, and the first pair that has a side."""
+    for index, metric in enumerate(_metrics(overlap)):
+        for given, row in enumerate(_rows(overlap, metric)):
+            if row.finding in SIDES:
+                return f"ixmetric:0 pair:{index}-{given}"
+    return "ixmetric:0"
 
 
 def tab(overlap: Any) -> Html:
     """Each metric's pairs with the change in its effect; one pair open beneath its table."""
     metrics = _metrics(overlap)
-    names = {n for r in overlap.rows for n in (r.experiment, r.other)}
-    focal = len({r.experiment for r in overlap.rows}) == 1
-    conversions = {g.metric for g in overlap.groups if g.successes is not None}
-    by_key = {(r.metric, r.experiment, r.other, r.comparison): r for r in overlap.rows}
-    opened = _first_detected(overlap, metrics)
-    several = len(metrics) > 1
-    cards = [
-        _metric(overlap, by_key, i, m, focal, opened, several, m in conversions)
-        for i, m in enumerate(metrics)
-    ]
-    cards = cards or [h("p", "No other experiment was compared.", class_="ix-muted")]
-    others = max(len(names) - 1, 0)
+    others = max(len({n for r in overlap.rows for n in (r.experiment, r.other)}) - 1, 0)
     head = h(
         "div",
         h("h3", "Did another experiment change this effect?"),
         h("span", f"{others} other experiment{'s' * (others != 1)}", class_="ix-muted"),
         class_="ix-head",
     )
-    buttons = [pick(title(m), "ixmetric", i, on=i == 0) for i, m in enumerate(metrics)]
-    control = h("div", *buttons, class_="segmented") if several else None
-    return h("section", head, control, *cards, _method(overlap), class_="ix")
+    names = dict(enumerate(map(title, metrics)))
+    control = choice("ixmetric", names, 0) if len(metrics) > 1 else None
+    cards = [_metric(overlap, index, metric) for index, metric in enumerate(metrics)]
+    none = None if cards else h("p", "No other experiment was compared.", class_="ix-muted")
+    return h("section", head, control, *cards, none, _method(overlap), class_="ix")
 
 
 def _metrics(overlap: Any) -> list[str]:
@@ -62,96 +52,71 @@ def _rows(overlap: Any, metric: str) -> list[Any]:
     return [r for r in overlap.rows if r.metric == metric and r.comparison == INTERACTION]
 
 
-def _first_detected(overlap: Any, metrics: list[str]) -> str | None:
-    for i, m in enumerate(metrics):
-        for given, row in enumerate(_rows(overlap, m)):
-            if row.finding in SIDES:
-                return f"{i}-{given}"
-    return None
-
-
-def _metric(overlap, by_key, index, metric, focal, opened, several, conversion) -> Html:
-    rows = _rows(overlap, metric)
+def _metric(overlap: Any, index: int, metric: str) -> Html:
+    rows, opened = _rows(overlap, metric), opening(overlap).split()
+    focal = len({row.experiment for row in overlap.rows}) == 1
+    conversion = any(g.metric == metric and g.successes is not None for g in overlap.groups)
     lift = all(row.lift is not None for row in rows)
-    form = PP if lift or conversion else PLAIN
-    head = (
-        "Change in lift (pp)"
-        if lift
-        else "Change in effect (pp)"
-        if conversion
-        else "Change in effect"
-    )
-    records = []
-    for given, row in sorted(enumerate(rows), key=lambda item: item[1].finding not in SIDES):
+    points = lift or conversion  # the change is in percentage points
+    first = "Other experiment" if focal else "Experiments"
+    cells, details = [], []
+    for given, row in enumerate(rows):
         pair = f"{index}-{given}"
         name = row.other if focal else f"{row.experiment} × {row.other}"
-        tone = "neutral" if row.finding in SIDES else "inconclusive"
-        cell = pick(name, "pair", pair, on=pair == opened)
-        records.append(_record(pair, cell, row, form, tone, _card_said, lift=lift))
-    first = "Other experiment" if focal else "Experiments"
-    body = _grid(pd.DataFrame(records), Passthrough(first, "Metric"), head, form)
-    details = [
-        _detail(overlap, by_key, row, f"{index}-{given}", conversion=conversion)
-        for given, row in enumerate(rows)
-    ]
-    card = h("div", body, class_="card")
-    return h("div", card, *details, data_when=f"ixmetric:{index}" if several else None)
+        side = f"{row.finding.capitalize()} with {row.other} on"
+        said = side if row.finding in SIDES else "None detected"
+        control = pick(name, "pair", pair, on=f"pair:{pair}" in opened)
+        cells.append({first: control} | _cells(pair, row, PP if points else PLAIN, said, lift=lift))
+        details.append(_detail(overlap, row, pair, conversion=conversion))
+    cells.sort(key=lambda cell: cell["found"] in ("None detected", "Unavailable"))
+    head = f"Change in {'lift' if lift else 'effect'}{' (pp)' if points else ''}"
+    body = fragment(estimates(cells, [first], head, PP if points else PLAIN))
+    return h("div", h("div", body, class_="card"), *details, data_when=f"ixmetric:{index}")
 
 
-def _grid(frame: pd.DataFrame, first: Passthrough, head: str, form: Format) -> Html:
-    columns = [first, *_estimate(frame, head, form)]
-    return fragment(_KeyedTable(frame, rows="row", columns=columns, theme=_theme()))
-
-
-def _record(key, name, data, form, tone, said, *, lift: bool) -> dict:
-    est, low, high = (
-        (data.lift, data.lift_lower, data.lift_upper)
-        if lift
-        else (data.effect, data.effect_lower, data.effect_upper)
-    )
-    span = (
-        "–"
-        if low is None and high is None
-        else f"[{form.text(low, signed=True)}, {form.text(high, signed=True)}]"
-    )
-    text = joined(
-        [h("div", h("strong", form.text(est, signed=True))), h("div", span, class_="interval")]
-    )
+def _cells(key: str, row: Any, form: Format, found: str, *, lift: bool) -> dict[str, Any]:
+    """A comparison as a row of `estimates`: its lift, or its effect in the metric's units."""
+    point, low, high = row.effect, row.effect_lower, row.effect_upper
+    if lift:
+        point, low, high = row.lift, row.lift_lower, row.lift_upper
+    ends = f"[{form.text(low, signed=True)}, {form.text(high, signed=True)}]"
+    span = h("div", "–" if low is None and high is None else ends, class_="interval")
     return {
         "row": key,
-        "Metric": name,
-        "bar": est,
+        "text": joined([h("div", h("strong", form.text(point, signed=True))), span]),
+        "bar": point,
         "low": low,
         "high": high,
-        "text": text,
-        "tone": tone,
-        "found": "Unavailable" if est is None else said(data),
-        "drawn": est is not None,
+        "null": None,
+        "found": "Unavailable" if point is None else found,
+        "tone": ROLE[TONES.get(row.finding, "open")],
     }
 
 
-def _detail(overlap: Any, by_key: dict, row: Any, pair: str, *, conversion: bool) -> Html:
-    off = by_key[(row.metric, row.experiment, row.other, "other off")]
-    on = by_key[(row.metric, row.experiment, row.other, "other on")]
+def _detail(overlap: Any, row: Any, pair: str, *, conversion: bool) -> Html:
+    """What an interaction rests on: the effect with the other experiment off, and on."""
+    e, o = row.experiment, row.other
+    about = (row.metric, e, o)
+    by = {r.comparison: r for r in overlap.rows if (r.metric, r.experiment, r.other) == about}
+    off, on = by["other off"], by["other on"]
     lift = all(one.lift is not None for one in (off, on, row))
     effect = PERCENT if lift else PP_WORDS if conversion else PLAIN
     change = PP_WORDS if lift or conversion else PLAIN
-    e, o = row.experiment, row.other
     spots = [
-        (joined([e, " with ", o, " off"]), off, effect, _tone(off)),
-        (joined([e, " with ", o, " on"]), on, effect, _tone(on)),
-        ("Change", row, change, "neutral"),
+        (f"{e} with {o} off", off, effect),
+        (f"{e} with {o} on", on, effect),
+        ("Change", row, change),
     ]
-    records = [
-        _record(str(n), name, data, fmt, tone, _finding, lift=lift)
-        for n, (name, data, fmt, tone) in enumerate(spots)
+    cells = [
+        {"Comparison": joined([name])}
+        | _cells(name, one, form, one.finding.replace("_", " ").capitalize(), lift=lift)
+        for name, one, form in spots
     ]
-    form = PP if lift or conversion else PLAIN
-    table_html = _grid(pd.DataFrame(records), Passthrough("Comparison", "Metric"), "Effect", form)
+    axis = PP if lift or conversion else PLAIN
     return h(
         "div",
         h("h3", o),
-        table_html,
+        fragment(estimates(cells, ["Comparison"], "Effect", axis)),
         _groups(overlap, row, conversion=conversion),
         class_="ix-detail",
         data_when=f"pair:{pair}",
@@ -166,20 +131,16 @@ def _groups(overlap: Any, row: Any, *, conversion: bool) -> Html | None:
         f"{e} off, {o} on": f"{o} on",
         f"{e} on, {o} on": "both on",
     }
-    found = sorted(
-        (g for g in overlap.groups if g.metric == row.metric and g.group in labels),
-        key=lambda g: list(labels).index(g.group),
-    )
+    held = {g.group: g for g in overlap.groups if g.metric == row.metric}
+    found = [(said, held[group]) for group, said in labels.items() if group in held]
     if not found:
         return None
-    rate = PERCENT if conversion else PLAIN
     heads = ["Group", "Units", "With a value", "Rate" if conversion else "Average"]
-    heads += ["Successes"] if conversion else []
-    body = [
-        [labels[g.group], count(g.units), count(g.n), rate.text(g.mean)]
-        + ([count(g.successes)] if conversion else [])
-        for g in found
-    ]
+    rate = PERCENT if conversion else PLAIN
+    body = [[said, count(g.units), count(g.n), rate.text(g.mean)] for said, g in found]
+    if conversion:
+        heads.append("Successes")
+        body = [[*cells, count(g.successes)] for cells, (_, g) in zip(body, found, strict=True)]
     return h(
         "div",
         h("p", "Outcomes by group", class_="ix-label"),
@@ -187,54 +148,14 @@ def _groups(overlap: Any, row: Any, *, conversion: bool) -> Html | None:
     )
 
 
-def _card_said(row: Any) -> str:
-    if row.finding in SIDES:
-        return f"{row.finding.capitalize()} with {row.other} on"
-    return "None detected"
-
-
-def _estimate(frame: pd.DataFrame, head: str, form: Format) -> tuple[_EffectText, _Plot]:
-    plot = _Plot(
-        label="Interval plot",
-        of=head,
-        ref=0.0,
-        scale="table",
-        symmetric=True,
-        width=420,
-        height=42,
-        autoscale="tight",
-        show_axis=True,
-        axis_fmt=lambda value: form.text(value, signed=True),
-        tones=tuple(frame["tone"]),
-        found=tuple(frame["found"]),
-        drawn=tuple(frame["drawn"]),
-    )
-    texts = tuple(str(text) for text in frame["text"])
-    return _EffectText(head, "bar", ("low", "high"), texts=texts), plot
-
-
-def _finding(row: Any) -> str:
-    return row.finding.replace("_", " ").capitalize()
-
-
-def _tone(row: Any) -> str:
-    return TONES.get(row.finding, "neutral" if row.finding in SIDES else "inconclusive")
-
-
 def _method(overlap: Any) -> Html:
     levels = [r.confidence for r in overlap.rows if r.confidence is not None]
     tests = sum(r.p_adjusted is not None for r in overlap.rows)
-    lines = []
+    lines: list[object] = ["No unit is left out."]
+    if overlap.left_out:
+        units = count(overlap.left_out)
+        lines = [f"{units} units are in too few of the experiments and are left out."]
     if levels:
-        lines.append(
-            h(
-                "p",
-                f"Intervals at {confidence(max(levels))} confidence; {tests} tests share the error rate.",
-            )
-        )
-    left = (
-        f"{count(overlap.left_out)} units are in too few of the experiments and are left out."
-        if overlap.left_out
-        else "No unit is left out."
-    )
-    return folded("Method", *lines, h("p", left), *(h("p", note(n)) for n in overlap.notes))
+        level = confidence(max(levels))
+        lines.insert(0, f"Intervals at {level} confidence; {tests} tests share the error rate.")
+    return folded("Method", *(h("p", line) for line in [*lines, *map(note, overlap.notes)]))

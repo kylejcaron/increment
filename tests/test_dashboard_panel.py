@@ -41,19 +41,16 @@ def test_each_arms_value_and_units_are_in_the_panel():
     found = views.of_data(frame(), spec(), [], [])
     result, words = found.whole, Words(found.metrics, {})
     assert result is not None
-    page = drawer(result, found.metrics, words)
+    page = drawer(result, words)
     assert len(result.rows) == 2
     for row in result.rows:
-        assert (
-            f'<td data-name="Value">{words.value_format(row.metric).text(row.treatment)}</td>'
-            in page
-        )
-        assert f'<td data-name="Units">{text.count(row.n_treatment)}</td>' in page
+        assert f"<td>{words.value_format(row.metric).text(row.treatment)}</td>" in page
+        assert f"<td>{text.count(row.n_treatment)}</td>" in page
 
 
 def test_a_metric_name_with_markup_is_text_in_the_panel():
     found = views.of_data(frame(), spec(HOSTILE), [], [])
     assert found.whole is not None
-    page = drawer(found.whole, found.metrics, Words(found.metrics, {}))
+    page = drawer(found.whole, Words(found.metrics, {}))
     assert "<img" not in page
     assert "&lt;img src=x" in page

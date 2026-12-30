@@ -3,110 +3,84 @@
 The page shows one section at a time; a click on a metric name opens its section.
 """
 
-from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
 
 import increment as incr
 from increment.dashboard import text
-from increment.dashboard.layout import Page
 from increment.dashboard.markup import Html, facts, folded, h, table
 from increment.dashboard.tables import brackets, outcome, title
 from increment.dashboard.text import Words
-from increment.dashboard.views import Views
-
-if TYPE_CHECKING:
-    from increment.result import ResultRow
+from increment.result import ResultRow
 
 
-def drawer(result: incr.Result, metrics: Mapping[str, incr.Metric], words: Words) -> Html:
+def drawer(result: incr.Result, words: Words) -> Html:
     """The panel, holding a section for each metric of the result."""
     names = dict.fromkeys(row.metric for row in result.rows if row.metric is not None)
-    page = Page(Views(whole=result), words, {}, ())
     sections = [
-        _metric(
-            name, metrics[name], [row for row in result.rows if row.metric == name], words, page
-        )
-        for name in names
+        _metric(words, name, [r for r in result.rows if r.metric == name]) for name in names
     ]
     return h(
         "aside", *sections, id="panel", class_="panel", hidden=True, aria_label="Metric evidence"
     )
 
 
-def _metric(
-    name: str, metric: incr.Metric, rows: Sequence["ResultRow"], words: Words, page: Page
-) -> Html:
-    several = len(rows) > 1
+def _metric(words: Words, name: str, rows: Sequence[ResultRow]) -> Html:
+    heading = h(
+        "div",
+        h("small", "Metric evidence", class_="kicker"),
+        h("h3", title(name), tabindex=-1),
+    )
+    close = h("button", "×", type="button", class_="close", aria_label="Close")
     return h(
         "section",
-        h(
-            "header",
-            h(
-                "div",
-                h("small", "Metric evidence", class_="kicker"),
-                h("h3", title(name), tabindex=-1),
-            ),
-            h("button", "×", type="button", class_="close", aria_label="Close"),
-            class_="panel-head",
-        ),
-        h("p", _sentence(definition(metric)), class_="panel-definition"),
-        *(_arm(row, words, several=several) for row in rows),
-        folded("Every number", *(exact(page, row) for row in rows)),
+        h("header", heading, close, class_="panel-head"),
+        h("p", text.sentence(definition(words.metrics[name])), class_="panel-definition"),
+        *(_arm(row, words, several=len(rows) > 1) for row in rows),
+        folded("Every number", *(_exact(words, row) for row in rows)),
         data_metric=name,
         hidden=True,
     )
 
 
-def _arm(row: "ResultRow", words: Words, *, several: bool) -> Html:
+def _arm(row: ResultRow, words: Words, *, several: bool) -> Html:
     reason = words.reason(row)
+    held = [
+        ("Arm", f"{row.arm} against {row.control_arm}"),
+        ("Estimand", text.ESTIMANDS.get(row.estimand)),
+        ("Effect", words.effect(row)),
+        ("Interval", brackets(words, row)),
+        ("Confidence", row.confidence and text.confidence(row.confidence)),
+        ("Outcome", h("span", outcome(words, row), class_=f"label {words.tone(row)}")),
+        ("Test", row.method and incr.explain(row.method)),
+        ("p-value", text.p_text(row.p_value)),
+        ("Margin", words.margin(row)),
+    ]
     return h(
         "div",
         h("h4", row.arm) if several else None,
-        facts(
-            [
-                ("Arm", f"{row.arm} against {row.control_arm}"),
-                ("Estimand", text.ESTIMANDS.get(row.estimand)),
-                ("Effect", words.effect(row)),
-                ("Interval", brackets(words, row)),
-                ("Confidence", None if row.confidence is None else text.confidence(row.confidence)),
-                ("Outcome", h("span", outcome(words, row), class_=f"label {words.tone(row)}")),
-                ("Test", None if row.method is None else incr.explain(row.method)),
-                ("p-value", text.p_text(row.p_value)),
-                ("Margin", words.margin(row)),
-            ]
-        ),
-        None if reason is None else h("p", reason, class_="panel-reason"),
+        facts(held),
+        reason and h("p", reason, class_="panel-reason"),
         _groups(words, row),
     )
 
 
-def _groups(words: Words, row: "ResultRow") -> Html | None:
+def _groups(words: Words, row: ResultRow) -> Html | None:
     """Each arm's values, units, clusters and successes; a column that no arm fills is left out."""
-    form = words.value_format(row.metric)
     columns = [
-        ("Value", [row.control, row.treatment], lambda v: form.text(v)),
-        ("Units", [row.n_control, row.n_treatment], lambda v: text.count(v)),
-        ("Clusters", [row.clusters_control, row.clusters_treatment], lambda v: text.count(v)),
-        ("Successes", [row.successes_control, row.successes_treatment], lambda v: text.count(v)),
+        ("Value", (row.control, row.treatment), words.value_format(row.metric).text),
+        ("Units", (row.n_control, row.n_treatment), text.count),
+        ("Clusters", (row.clusters_control, row.clusters_treatment), text.count),
+        ("Successes", (row.successes_control, row.successes_treatment), text.count),
     ]
-    held = [
-        (name, [shown(value) for value in values])
-        for name, values, shown in columns
-        if any(value is not None for value in values)
-    ]
+    held = [column for column in columns if column[1] != (None, None)]
     if not held:
         return None
-    head = ["", *(name for name, _ in held)]
     body = [
-        [label, *(cells[i] for _, cells in held)]
-        for i, label in enumerate(("Control", "Treatment"))
+        [arm, *(shown(values[at]) for _, values, shown in held)]
+        for at, arm in enumerate(("Control", "Treatment"))
     ]
-    return h(
-        "details",
-        h("summary", "Data by group"),
-        table(head, body, class_="panel-groups"),
-        open=True,
-    )
+    made = table(["", *(name for name, *_ in held)], body, class_="panel-groups")
+    return h("details", h("summary", "Data by group"), made, open=True)
 
 
 def definition(metric: incr.Metric) -> str:
@@ -139,50 +113,33 @@ def definition(metric: incr.Metric) -> str:
     return "; ".join(filter(None, parts))
 
 
-def exact(page: Page, row: "ResultRow") -> Html:
-    """Everything a row holds, in words, unrounded."""
-    words, metric = page.words, page.words.metrics.get(row.metric)
+def _exact(words: Words, row: ResultRow) -> Html:
+    """The numbers of a row that nothing above it shows, unrounded."""
     named = [words.name(row), row.segment, row.date, row.arm]
-    names = [str(one) for one in named if one is not None]
     sides = {"greater": "above", "less": "below", "two-sided": "either side of"}
     side = sides.get(row.alternative)  # a statistic of your own may not say
-    margin = words.margin(row)
     judged = {None: None, True: "yes", False: "no"}[row.selected]
     size = row.extra.get("family_size")
     held = [
-        ("Measures", None if metric is None else definition(metric)),
-        (
-            "Control",
-            _arm_counts(row.control, row.n_control, row.clusters_control, row.successes_control),
-        ),
-        (
-            "Treatment",
-            _arm_counts(
-                row.treatment, row.n_treatment, row.clusters_treatment, row.successes_treatment
-            ),
-        ),
+        ("Control", _raw(row.control)),
+        ("Treatment", _raw(row.treatment)),
         ("Lift", _both(row.lift, row.lift_lower, row.lift_upper)),
         ("Difference", _both(row.diff, row.diff_lower, row.diff_upper)),
-        (
-            "Own scale",
-            _both(row.effect, row.effect_lower, row.effect_upper) if row.scale == "own" else None,
-        ),
         ("Shown on", {"lift": "lift", "diff": "difference", "own": "its own scale"}[row.scale]),
-        ("Confidence", row.confidence and text.confidence(row.confidence)),
-        ("Tested", side and f"{side} {'its margin' if margin else 'no change'}"),
-        ("Margin", margin),
-        ("Test", row.method and incr.explain(row.method)),
-        ("p-value", text.p_text(row.p_value)),
+        ("Tested", side and f"{side} {'its margin' if words.margin(row) else 'no change'}"),
         ("Standard error", _raw(row.se)),
         ("Degrees of freedom", _raw(row.df)),
         ("Selected", judged and (f"{judged}, among {size} judged together" if size else judged)),
-        *(
-            (name.replace("_", " "), _raw(value))
-            for name, value in row.extra.items()
-            if not name.startswith("_") and name != "family_size"
-        ),
     ]
-    return h("section", h("h4", ", ".join(names)), facts(held), class_="exact")
+    if row.scale == "own":
+        held.append(("Own scale", _both(row.effect, row.effect_lower, row.effect_upper)))
+    held += [
+        (name.replace("_", " "), _raw(value))
+        for name, value in row.extra.items()
+        if not name.startswith("_") and name != "family_size"
+    ]
+    names = ", ".join(str(one) for one in named if one is not None)
+    return h("section", h("h4", names), facts(held), class_="exact")
 
 
 def _raw(value: object) -> str | None:
@@ -199,24 +156,7 @@ def _both(point: float | None, lower: float | None, upper: float | None) -> str 
     return f"{_raw(point) or 'no value'} ({held})"
 
 
-def _arm_counts(
-    value: float | None, units: int | None, clusters: int | None, met: int | None
-) -> str | None:
-    parts = [
-        _raw(value),
-        None if units is None else f"{text.count(units)} units",
-        None if clusters is None else f"{text.count(clusters)} clusters",
-        None if met is None else f"{text.count(met)} of them yes",
-    ]
-    return ", ".join(filter(None, parts)) or None
-
-
-def _sentence(line: str) -> str:
-    """The first letter capital, the rest as written."""
-    return line[:1].upper() + line[1:]
-
-
-def reading(rows: Sequence["ResultRow"]) -> list[str]:
+def reading(rows: Sequence[ResultRow]) -> list[str]:
     """What a reader needs for the rows shown: the rules their intervals follow."""
     said = ["Inconclusive is no proof that nothing changed, and unavailable is not zero."]
     if any(row.scale == "lift" for row in rows):

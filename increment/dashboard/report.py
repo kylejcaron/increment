@@ -6,8 +6,8 @@ changes how the table is read, so each one is short.
 
 import increment as incr
 from increment.dashboard import hero, tables
-from increment.dashboard.health import check_name
-from increment.dashboard.layout import Page, download, misfit
+from increment.dashboard.health import CHECKS, flagged
+from increment.dashboard.layout import Page, csv_link, misfit
 from increment.dashboard.markup import Html, h
 from increment.dashboard.text import ARM_SIZES, listing
 
@@ -34,21 +34,7 @@ def _plan(result: incr.Result) -> list[str]:
             said += [SAYS[code].format(tables.title(name)) for name in names]
         else:
             said.append(incr.explain(code))
-    lead = "Plan not passed yet." if result.spec.sequential else "Plan not passed."
-    return [" ".join([lead, *said])]
-
-
-def _notes(page: Page, result: incr.Result) -> list[str]:
-    """The sample ratio and the data's checks that are out of order, each in one sentence."""
-    checks = getattr(page.views.checks, "rows", ())
-    notes = [
-        f"Data check out of order: {check_name(one)}."
-        for one in checks
-        if one.finding == "mismatch" and one.check != "arm_sizes"
-    ]
-    if result.sample_ratio.finding == "mismatch":
-        notes.append(misfit(result.sample_ratio))
-    return notes
+    return ["Plan not passed yet." if result.spec.sequential else "Plan not passed.", *said]
 
 
 def tab(page: Page, title: str) -> Html | None:
@@ -56,47 +42,36 @@ def tab(page: Page, title: str) -> Html | None:
     whole = page.views.whole
     if whole is None:
         return None
-    primary = hero.leads(whole)
-    many = len(primary) > 1
     bar = h(
         "div",
-        download(whole, "report"),
+        csv_link(whole.rows, "report", whole.columns("full")),
         h("button", "Print / Save PDF", type="button", onclick="print()", class_="report-print"),
         class_="report-bar",
     )
-    head = h(
-        "header",
-        h(
-            "div",
-            h("h3", title, class_="sheet-title"),
-            h("p", hero.meta(whole, page.views.shares), class_="meta"),
-        ),
-        h(
-            "div",
-            *(hero.primary(row, whole, page.words, many=many) for row in primary),
-            class_="sheet-primary",
-        ),
-        class_="sheet-head",
+    about = h(
+        "div",
+        h("h3", title, class_="sheet-title"),
+        h("p", hero.meta(whole, page.views.shares), class_="meta"),
     )
+    cards = hero.primary(page.words, whole, "sheet-primary")
     # One line after the table: the plan's reasons and the data's notes together.
-    extra = [incr.explain("verdict_on_prediction")] if hero.predicted(whole) else []
-    said = " ".join(_plan(whole) + _notes(page, whole) + extra)
-    notes = [h("p", said, class_="sheet-note")] if said else []
+    sizes = CHECKS["arm_sizes"]
+    said = _plan(whole) + [
+        misfit(whole.sample_ratio) if name == sizes else f"Data check out of order: {name}."
+        for name in flagged(page)
+    ]
+    if hero.predicted(whole):
+        said.append(incr.explain("verdict_on_prediction"))
+    arms = listing(dict.fromkeys(row.arm for row in whole.rows))
     made = whole.provenance.get("created")
-    arms = listing(dict.fromkeys(row.arm for row in whole.rows)) if whole.rows else ""
-    compared = f"{arms} vs {whole.rows[0].control_arm}" if whole.rows else ""
-    foot = h(
-        "footer",
-        h("p", " · ".join(filter(None, [compared, made and f"made {str(made)[:10]}"]))),
-        class_="sheet-foot",
-    )
+    foot = [f"{arms} vs {whole.rows[0].control_arm}", made and f"made {str(made)[:10]}"]
     sheet = h(
         "article",
         h("p", h("strong", "Increment"), " / experiment report", class_="sheet-kicker"),
-        head,
+        h("header", about, cards, class_="sheet-head"),
         tables.results(page.words, whole, width=260),
-        *notes,
-        foot,
+        h("p", " ".join(said), class_="sheet-note") if said else None,
+        h("footer", h("p", " · ".join(filter(None, foot))), class_="sheet-foot"),
         class_="report-sheet",
     )
     return h("section", bar, sheet, id="report")

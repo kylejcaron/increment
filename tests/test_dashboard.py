@@ -106,6 +106,8 @@ def test_the_allocation_is_checked_in_the_header_and_a_mismatch_is_bad():
     shown = badges(incr.dashboard.html(uneven, spec()))
     assert ("bad", "Allocation mismatch", "") in shown
     assert ("bad", "Plan not passed") in [(tone, words) for tone, words, _ in shown]
+    said = read(uneven, spec()).held["health"]
+    assert "old Control 200 66.7% 50.0% new Treatment 100 33.3% 50.0%" in said
 
 
 @pytest.mark.parametrize("role", ["primary", "guardrail", "secondary", None])
@@ -166,8 +168,9 @@ def test_at_a_look_only_a_plan_that_did_not_pass_may_still_do_so(data, tone, wor
 def test_the_panel_has_the_values_the_margin_and_the_test():
     page = read(table(), spec(), symbols={"spend": "$"}, title="Checkout", about={"Owner": "Ann"})
     shown = page.held["panel"]
+    assert "Effect +10.0% Interval [+7.9%, +12.2%]" in shown
     assert "Control $10.00 200" in shown and "Treatment $11.00 200" in shown
-    assert "may rise by at most 8.00 pp" in shown
+    assert "no more than an 8 pp increase" in shown
     assert "either side of no change" in shown and "above its margin" not in shown
     assert "Checkout" in page.said["header"]
     assert "2025-03-01 → 2025-03-04 · 400 units · fixed-horizon" in page.said["header"]
@@ -176,7 +179,9 @@ def test_the_panel_has_the_values_the_margin_and_the_test():
 
 def test_every_result_can_be_saved_with_every_number_unrounded():
     result = incr.analyze(table(), spec())
-    saved = read(table(), spec()).table("report")
+    page = read(table(), spec())
+    assert "sheet-note" not in {given.get("class") for _, given in page.tags}  # the plan passes
+    saved = page.table("report")
     full = result.to_frame(detail="full")
     assert list(saved[0]) == full.columns
     for kept, row in zip(saved, full.to_dicts(), strict=True):
@@ -208,6 +213,7 @@ def test_each_effect_of_an_encouragement_is_named_and_only_the_first_has_a_margi
         for said in ("effect of the encouragement", "effect on those it moved", "Uptake"):
             assert said in page.held[tab], (tab, said)
         assert page.held[tab].count("50% relative decrease") == 1
+        assert "None" not in page.held[tab]
     primary = plan.replace(metrics=[incr.mean("spend", role="primary", better="higher")])
     head = incr.dashboard.html(moved_table(("new",)), primary).partition("<main")[0]
     assert head.count('class="primary-label"') == 1  # the effect of being assigned
@@ -315,7 +321,9 @@ def test_a_warehouse_gives_the_page_its_table_would():
     # the log adds its own tabs and notes; the readout must still say the same
     shown = page.held["readout"].partition("Not on this page")[0].strip()
     assert shown == alone.held["readout"].partition("Not on this page")[0].strip()
-    # The log has days, whose own cautions Health lists after its checks.
+    # The log has days, whose own cautions Health lists after its checks, each once.
+    assert page.held["health"].count("fewer than 50 units on 2025-03-01") == 1
+    assert "2025-03-01. 2 results" in page.held["health"]
     checks = [one.held["health"].partition("Results needing")[0] for one in (page, alone)]
     assert checks[0].strip() == checks[1].strip()
     assert "Time series" in page.held["explore"]
@@ -432,6 +440,12 @@ def test_a_style_of_your_own_comes_last_and_cannot_end_the_style():
             "conflicting_option",
             "parts",
         ),
+        (
+            {"data": table(), "spec": spec(), "trend": "daily", "parts": "readout"},
+            "conflicting_option",
+            "parts",
+        ),
+        ({"interactions": "not a scan"}, "invalid_option", "interactions"),
         ({"data": "twice"}, "invalid_option", "data"),
         ({"data": "others"}, "invalid_option", "data"),
         ({"data": table().drop("spend"), "spec": spec()}, "unknown_column", "metrics"),

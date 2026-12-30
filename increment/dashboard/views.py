@@ -3,7 +3,7 @@
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import NamedTuple, NoReturn
+from typing import Any, NamedTuple, NoReturn
 
 import increment as incr
 
@@ -26,7 +26,7 @@ class SegmentEffects:
     """The effects by the segments of one column."""
 
     result: incr.Result
-    differences: object = None  # what `incr.heterogeneity.test` says of them; None: it refused
+    differences: Any = None  # what `incr.heterogeneity.test` says of them; None: it refused
 
     @property
     def column(self) -> str:
@@ -105,17 +105,13 @@ def of_data(data: object, spec: incr.Spec | None, by: Sequence[str], trend: Sequ
         found = _most(views, f"{SEGMENTS} of {column}", source, plan, by=column)
         if found is not None:
             views.split(found)
-    for one in trends:
-        held = source if one == summed else data
-        found = _most(views, f"{DAYS}, {one}", held, by_day, trend=one)
-        if found is not None:
-            views.days.append(found)
-    for one in trends:
-        held = source if one == summed else data
-        for column in columns:
-            found = _most(views, f"{SPLIT_DAYS}, {one}", held, by_day, by=column, trend=one)
+    for column in (None, *columns):
+        shown, view = (views.split_days, SPLIT_DAYS) if column else (views.days, DAYS)
+        for one in trends:
+            held = source if one == summed else data
+            found = _most(views, f"{view}, {one}", held, by_day, by=column, trend=one)
             if found is not None:
-                views.split_days.append(found)
+                shown.append(found)
     views.checks = views.ask("Checks of the data", lambda: incr.health.check(source, plan))
     views.shares = views.ask(SHARES, lambda: incr.health.by_day(data, plan))
     if not columns:
@@ -145,19 +141,19 @@ def of_results(results: Sequence[incr.Result]) -> Views:
             views.split(result)
         else:
             views.whole = result
+    by, trend = ", by='<column>'", ", trend='cumulative'"
     calls = {
-        WHOLE: (views.whole, "incr.analyze(data, spec) among the results"),
-        SEGMENTS: (views.splits, "incr.analyze(data, spec, by='<column>') among the results"),
-        DAYS: (views.days, "incr.analyze(data, spec, trend='cumulative') among the results"),
-        SPLIT_DAYS: (
-            views.split_days,
-            "incr.analyze(data, spec, by='<column>', trend='cumulative') among the results",
-        ),
-        SHARES: (None, "incr.dashboard.html(data, spec) in place of the results"),
+        WHOLE: (views.whole, ""),
+        SEGMENTS: (views.splits, by),
+        DAYS: (views.days, trend),
+        SPLIT_DAYS: (views.split_days, by + trend),
     }
-    views.missing += [
-        Missing((view,), GIVEN, route) for view, (held, route) in calls.items() if not held
-    ]
+    for view, (held, options) in calls.items():
+        if not held:
+            route = f"incr.analyze(data, spec{options}) among the results"
+            views.missing.append(Missing((view,), GIVEN, route))
+    route = "incr.dashboard.html(data, spec) in place of the results"
+    views.missing.append(Missing((SHARES,), GIVEN, route))
     return views
 
 
@@ -178,7 +174,7 @@ def _read_once(
     return data, None
 
 
-def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str) -> object:
+def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str | None) -> Any:
     """The rows by segment or by day, of the metrics that have any: a quantile has none."""
     declared = views.whole.spec.metrics
 
