@@ -1,0 +1,334 @@
+# Long-term effects
+
+An experiment runs two weeks; revenue after 180 days is known six months later. A surrogate index predicts it from what each user did early on, learned from past users. Increment reads an experiment through the index and can check it on past experiments that waited. The answer rests on [four conditions](#the-four-conditions) that no data can prove.
+
+## A first index
+
+In a made-up shop, 1 user in 5 buys in the first 14 days, and buyers come back and spend more. `revenue_180d` is what a user has spent by day 180.
+
+<details>
+<summary>The example: <code>shop</code>, one row per user. Run this first to follow along.</summary>
+
+```python
+import numpy as np
+import polars as pl
+import increment as incr
+
+rng = np.random.default_rng(7)
+
+
+def shop(n, *, more_buyers=0.0, bigger=0.0):
+    """Made-up users. In treatment, `more_buyers` more of them buy and buyers spend `bigger` more."""
+    treated = rng.random(n) < 0.5
+    bought = rng.random(n) < 0.2 + more_buyers * treated
+    spend = bought * rng.gamma(2.0, 25.0, n) * (1 + bigger * treated)
+    before = rng.gamma(2.0, 10.0, n)  # spend before the experiment
+    repeat = bought * (60 + 12 * np.sqrt(spend)) * rng.gamma(4.0, 0.25, n)
+    return pl.DataFrame(
+        {
+            "user": np.arange(n),
+            "arm": np.where(treated, "treatment", "control"),
+            "country": rng.choice(["us", "eu"], n),
+            "revenue_14d": spend,
+            "bought_14d": bought.astype(int),
+            "pre_revenue": before,
+            "revenue_180d": spend + repeat + 2 * before + rng.gamma(2.0, 5.0, n),
+        }
+    )
+
+
+# The newest 4,000 past users have not reached day 180, so their outcome is empty.
+past = shop(20_000).with_columns(revenue_180d=pl.when(pl.col("user") < 16_000).then("revenue_180d"))
+this_test = shop(8000, more_buyers=0.03).drop("revenue_180d")  # two weeks old
+```
+
+</details>
+
+Fit on past users. `short_term` names what users did in the first 14 days, `covariate` a column from before the experiment, and `missing="skip"` leaves out users whose 180 days are not over.
+
+```python
+index = incr.surrogate.fit(
+    past,
+    outcome="revenue_180d",
+    short_term=["revenue_14d", "bought_14d"],
+    covariate=["pre_revenue"],
+    missing="skip",
+)
+index
+```
+```text
+surrogate index of 'revenue_180d' from 'revenue_14d', 'bought_14d', and from before exposure 'pre_revenue'
+fitted on 16000 past users; 4000 left out for an empty value
+column       weight   se      mean     spread
+(constant)   9.4627   0.3461  null     null
+revenue_14d  1.7544   0.0413  9.7669   25.2445
+bought_14d   99.6540  2.0841  0.1957   0.3967
+pre_revenue  2.0291   0.0171  19.9800  14.0633
+past users in tenths by each column: mean outcome beside mean index
+...
+bought_14d   12869  0.0000   49.9282   49.9282
+bought_14d   3131   1.0000   237.5328  237.5328
+...
+```
+
+- **The weights.** `weight` is what one unit of a column adds to the prediction, `se` its standard error, `mean` and `spread` the past users' average and standard deviation.
+- **The tenths.** Each column splits the past users into groups, with mean outcome beside mean index. The two should stay close. If they drift apart the same way over several groups, by as much as the effect you look for, a straight line fits that column badly: add a column that follows the bend, such as a 0/1 "bought" beside an amount, or a transformed one, and fit again.
+
+Read the experiment through the index:
+
+```python
+spec = incr.Spec(arm="arm", control="control")  # how every table here is read
+incr.analyze(this_test, spec, metrics=[incr.long_term(index)])
+```
+```text
+metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
+revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.0347   reported
+effects are lifts, relative to control; 95% intervals
+note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; no past experiment has shown whether that held
+```
+
+`control` and `treatment` are each arm's mean index, and the interval of `effect` also carries the error of the weights. Without `role=` the finding is `reported`: the row concludes nothing. [What should decide](#what-should-decide) gives it a role.
+
+`incr.long_term(index, covariate="pre_revenue")` also adjusts the comparison, which usually narrows the interval. The index itself is no covariate: it is made after exposure.
+
+## The four conditions
+
+The row's interval holds the true long-term effect if all four hold.
+
+1. **The change reaches the outcome only through the index's columns.** A change that stays switched on can matter later by another road.
+2. **The weights are what moving a column does.** A user with more 14-day revenue has as much more later, whether your change or their own habits caused it.
+3. **The outcome is a straight line in the columns.**
+4. **The experiment's users are like the past users**, with the columns named, measured and windowed alike.
+
+A check can show that one failed; it cannot prove that all hold. The interval is narrower than waiting would give, and that is what the conditions buy.
+
+## Check the index on past experiments
+
+Only experiments that ran until the 180 days were over can check an index. Choose ones like those you mean to read (same product, same kind of change, recent), not picked by their results, and none the index was fitted on.
+
+Each is a table with one row per user, or an `incr.Exposures`:
+
+```python
+experiments = {
+    "coupon": shop(20_000, more_buyers=0.04),
+    "paywall": shop(20_000, more_buyers=-0.03),
+    "bundles": shop(20_000, bigger=0.25),
+    "onboarding": shop(20_000, more_buyers=0.06),
+}
+check = incr.surrogate.check(index, experiments, spec=spec, better="higher")
+check
+```
+```text
+checked on 4 past experiments, 4 treatment arms
+
+experiment  users  lift gap  0.95 interval   diff gap  0.95 interval    level
+coupon      20000  +0.1%     -0.9% to +1.2%  +0.185    -0.791 to +1.16  +0.7%
+paywall     20000  +0.5%     -0.5% to +1.5%  +0.375    -0.479 to +1.23  +0.1%
+bundles     20000  +0.3%     -0.8% to +1.3%  +0.262    -0.693 to +1.22  +0.2%
+onboarding  20000  +1.1%     +0.0% to +2.1%  +1.06     +0.109 to +2.01  +0.1%
+...
+in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain (p = 0.62)
+...
+the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; by chance about 5% of arms would
+
+outcome's call \ index's  higher  lower  inconclusive
+higher                    3       0      0
+lower                     0       1      0
+inconclusive              0       0      0
+they agree on 100% of arms; by chance they would on 62%
+of the call to launch ('higher'): precision 100%, recall 100%
+...
+```
+
+- **The gap**: how much larger the outcome's lift was than the index's; `diff gap` the same for differences. Several treatment arms get a row each.
+- **The level**: control's mean outcome over its mean index, less one.
+- **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. The print also gives the average gap in the outcome's units, and in how many arms the index moved: a wrong weight can show only there.
+
+To judge a check, set three things beside the effect you want to claim:
+
+1. The interval of the average gap. If it reaches as far as the effect, the index is not shown good enough.
+2. The spread. Where experiments differ beyond chance, a new one can be off that much either way.
+3. The share of arms beyond their error. Far above 5% of many arms, the index is wrong for some changes.
+
+Here the gap reaches 1.1% at most, small beside the 4.7% predicted, and the experiments do not differ. One arm in four beyond its error proves little. Gaps of both signs can average to nothing, so never read the average alone. If the check fails for one kind of change, do not read that kind through this index. Averages and spread start at three experiments.
+
+To a manager: "If the change works through what we measured in two weeks, we predict this much more 180-day revenue. Past experiments that waited came within that much of it." Do not say that the index was validated.
+
+## Save it and add to the check
+
+Put the check on the index, and every row's note says what it found:
+
+```python
+index = index.with_check(check)
+result = incr.analyze(this_test, spec, metrics=[incr.long_term(index)])
+result
+```
+```text
+...
+note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval includes none of it
+```
+
+`index.save(path)` writes the index, `incr.load` reads it back, and a saved result keeps it. When another experiment has its 180 days, add it; `with_check` alone would replace the earlier check, which a loaded index holds in `index.check`.
+
+```python
+later = incr.surrogate.check(
+    index, {"checkout": shop(20_000, more_buyers=0.02)}, spec=spec, better="higher"
+)
+index = index.with_check(check + later)
+index.save("revenue_180d.index")
+incr.load("revenue_180d.index").check.finding()
+```
+```text
+"in 5 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (0.0% to 0.9% higher), and the experiments differ by no more than chance can explain"
+```
+
+## Which users a row counts
+
+A row needs every column of the index, over the same window as the past users had.
+
+- **One row per user.** Keep only users whose 14 days are over. An empty value refuses the call, `missing="skip"` leaves the user out, and `missing="zero"` counts it as 0, for where empty means nothing happened. A check takes no `"zero"`.
+- **A warehouse.** Give an `incr.Exposures` with a measure for each column, named as in the index. Users whose window is not over are left out. To fit, fetch rows first: `exposures.units().to_pyarrow()`.
+- **A table by user and day.** Pass `days=`, the window of the columns: `incr.long_term(index, days=14)`. Each column is added up over the user's first `days`, so a yes/no column must be 1 on one day at most. A transformed column is added up wrongly, and an index with a covariate cannot be read this way.
+
+In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3.
+
+## What should decide
+
+With a role the long-term row decides like any metric:
+
+```python
+half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5})
+incr.analyze(
+    this_test,
+    spec,
+    design=half,
+    metrics=[
+        incr.long_term(index, role="primary", better="higher"),
+        incr.conversion("bought_14d", role="guardrail", better="higher", margin_lift=0.05),
+    ],
+)
+```
+```text
+metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding   reason
+revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.0347    better    null
+bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        null          4.53e-06  no_worse  one_sided
+effects are lifts, relative to control; 95% intervals
+decision: pass
+The verdict rests on a prediction of a long-term outcome, so it holds only under the conditions that the note on that metric's row states. Predicted: revenue_180d (predicted).
+arm sizes: consistent with each unit drawn on its own at these shares
+one_sided: the test looks one way, and the interval has only the end that it needs
+...
+```
+
+`allocation` gives the planned shares; without it nothing can pass. A guardrail needs a margin: `margin_lift=0.05` passes only when the metric is shown to lose less than 5%. Too few users to tell is no pass. A second row from the same index, such as a predicted guardrail, needs `name=`. `bought_14d` only shows the form, as the index reads it: guard something the index does not, such as refunds.
+
+The sentence under the verdict is part of the answer: pass it on with the verdict. A prediction can be right about the columns and wrong about the outcome. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%. So [check the index](#check-the-index-on-past-experiments) on past experiments.
+
+If you have no past experiments to check it on, let a short-term metric be the primary and put `incr.long_term(index)`, with no role, beside it.
+
+## Read it at weekly looks
+
+The row can be read at every [look](looks.md), with `method="asymptotic"`. The plan needs `unit=` and `exposed=`, and each look takes every user so far whose 14 days are over:
+
+```python
+plan = incr.Spec(
+    arm="arm",
+    control="control",
+    unit="user",
+    exposed="exposed",
+    design=half,
+    sequential=incr.Sequential(method="asymptotic", expected_units=8000),
+)
+# Say the users of this_test entered over 14 days, from March 1.
+day = pl.date(2025, 3, 1) + pl.duration(days=pl.col("user") % 14)
+arrived = this_test.with_columns(exposed=day)
+# By the end of March 20, those who entered by March 7 have had 14 days.
+march_20 = arrived.filter(pl.col("exposed") <= pl.date(2025, 3, 7))
+march_27 = arrived  # by the end of March 27, everybody has
+look = incr.analyze(march_20, plan, metrics=[incr.long_term(index)])
+look = incr.analyze(march_27, previous=look)
+look
+```
+```text
+metric                    arm        effect  effect_lower  effect_upper  finding
+revenue_180d (predicted)  treatment  0.0467  -0.0197       0.1176        reported
+effects are lifts, relative to control; 95% intervals
+arm sizes: consistent with each unit drawn on its own at these shares
+...
+```
+
+- **It starts late.** With 14-day columns in a test that takes users for 14 days, the first user is complete at the end of day 14 and the last at the end of day 27. Its looks run from day 14 to day 27.
+- **A plan waits for its longest window.** A user counts once every metric of the plan is complete. Beside a 7-day primary, give the long-term row a call of its own with the same `sequential=`: the primary then reads from day 7, and each call holds its own error rate. If the two must decide together, they go in one call.
+- **A table with one row per user is read as given.** Half a total counts as a whole one, so filter to complete users first. A table by day with `days=` (for an index without a covariate) or an `incr.Exposures` leaves the others out itself.
+- **The interval is wider.** At `alpha=0.05` it is about 1.55 times as wide as one readout at the planned number of users, and more at any other number. It is the one to quote if you stop early.
+
+Each look takes the table of every user complete so far, those of earlier looks unchanged, with `previous=`. It takes no `metrics=` and no spec. Put the check on the index before the first look: the plan keeps that index, and a check you add later does not show in the looks. To use a refitted index, make one readout at the end. `missing="skip"` is not allowed at a look; `"zero"` is. Read from a warehouse log, a later look can be refused though no user changed: see the [limits](../limitations.md#looks-while-it-runs).
+
+You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction. Read the reason beside a `block`. `primary_inconclusive` or `guardrail_inconclusive` means not yet shown: go on. `primary_worse` or `guardrail_worse` means a loss is shown, for the long-term row a predicted one. `allocation_mismatch` means the arm sizes are off: find out why first.
+
+**A look shows the lift.** If this experiment's users spend a fixed amount more or less than the past ones for reasons the columns do not see, the lift is off even where the difference is right. Nothing in this experiment can show that. The `level` of a [check](#check-the-index-on-past-experiments) shows whether it happened in past experiments. If it did, make one readout without `sequential=` at the end and read `diff` in full detail.
+
+In a simulation the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)).
+
+## Segments and targeting
+
+A long-term metric takes `by=` like any other:
+
+```python
+by_country = incr.analyze(this_test, spec, by="country", metrics=[incr.long_term(index)])
+by_country
+```
+```text
+metric                    segment  arm        control  effect  effect_lower  effect_upper  p_value  finding
+revenue_180d (predicted)  eu       treatment  86.3233  0.0335  -0.0267       0.0973        0.282    reported
+revenue_180d (predicted)  us       treatment  87.6234  0.0600  -0.0015       0.1253        0.0559   reported
+effects are lifts, relative to control; 95% intervals
+...
+```
+
+`incr.heterogeneity.test(by_country)` asks whether the effect differs. Its comparisons leave out the error of the weights, so with under about 5,000 past users they are too narrow. At weekly looks, `by=` needs its segments in the plan, and takes no `"fdr"` correction. Under Bonferroni, the default, each segment takes a share of the level, and from the third metric on, at the default rates, each further metric widens every row's interval too.
+
+To decide whom to treat, add the prediction with `index.score(table)` and give `revenue_180d_index` to [targeting](targeting.md) as an ordinary column.
+
+For your own model of the outcome, use `incr.long_term(incr.surrogate.scored("predicted_ltv", outcome="revenue_180d"))`.
+
+## Where the row is refused
+
+The row compares users who were assigned at random, one by one. Not read yet:
+
+- **Leave the metric out** with whole clusters, an encouragement, units that chose their arm, a switchback, `incr.overlap` or `incr.sitewide`.
+- **Leave the option out:** `trend=`, `cap=`, `prior=`.
+- **At looks**, use `method="asymptotic"` and one treatment arm.
+- **To size an experiment**, plan on a short-term metric.
+
+| Also refused | What to do |
+|---|---|
+| A table by day without `days=` | Pass `days=`. |
+| A column of the index that the data lacks | Add it, under the name the index uses. |
+| `covariate=` that is a short-term column of the index | Use a column from before exposure. Any later column takes the effect out, though only the index's own are refused. |
+
+## How well it does
+
+In a simulation where the true effect is known, the 95% interval of the lift at one readout held it this often (`±` one standard error).
+
+| World | Past users | Users per experiment | Lift covered |
+|---|---|---|---|
+| Valid index, Normal inputs | 5,000 | 16,000 | 0.956 ±0.005 |
+| Valid index, skewed spend | 500 | 200,000 | 0.882 ±0.016 |
+| Valid index, skewed spend | 5,000 | 200,000 | 0.915 ±0.014 |
+| Weights confounded by users' habits | 200,000 | 16,000 | 0.703 ±0.010 |
+| The change also acts outside the columns | 200,000 | 16,000 | 0.473 ±0.011 |
+| A line through spend alone, where revenue is no line | 200,000 | 100,000 | 0.015 ±0.006 |
+| Users 30% above the past users' level | 200,000 | 16,000 | 0.725 ±0.022 |
+
+With Normal inputs the interval was about three quarters as wide as waiting's. Skew asks for more past users. A failed condition's error stays as users are added while the interval shrinks, so a larger experiment holds the truth less often. With no effect, the interval left out zero in about 0.05 of runs in six cases, as it should; the furthest, 0.064, came to 0.048 ±0.002 in a larger run.
+
+In six worlds with a wrong index, with 16,000 users in each past experiment, twelve experiments showed the fault, in the average gap or the spread, in 79% of checks or more; three in 37% to 74%. For scale, one of the faults added 0.10 on average to an outcome with a mean of 8. Smaller faults, noisier outcomes or smaller experiments are seen less often.
+
+A valid index can fail a check, its fitted weights being off. It checked clean from 5,000 past users with experiments of 20,000, and from 50,000 with experiments of 200,000.
+
+## Limits and cost
+
+What a check cannot see, and where the method stops, is in [limitations](../limitations.md#surrogate-indexes).
+
+Keep the index's columns few: the work grows with the square of their number. At one readout, 1,000,000 users take 0.4 s from a polars table with 3 columns and 4.0 s with 14; from DuckDB 0.07 s and 2.2 s. A look reads a row for every user, from a warehouse too.

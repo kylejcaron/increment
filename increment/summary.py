@@ -279,8 +279,11 @@ def uptake_of(spec: Spec) -> tuple[str, int | None] | None:
 
 
 def summed_as(metric: Metric) -> dict[str, object]:
-    """The options of a metric that its sums depend on."""
-    return {name: value for name, value in as_call(metric).items() if name not in JUDGED}
+    """The options of a metric that its sums depend on: of an index its columns, not its weights."""
+    found = {name: value for name, value in as_call(metric).items() if name not in JUDGED}
+    if metric.index is not None:
+        found["index"] = metric.measured, metric.before  # before exposure: not added up by day
+    return found
 
 
 def summable(metric: Metric) -> bool:
@@ -382,7 +385,7 @@ def _fits(metric: Metric, sums: Moments) -> bool:
         counted = False
     limited = (metric.floor, metric.cap) != (None, None)
     return (own, sums.successes is not None, sums.clipped is not None) == (
-        metric.columns,
+        tuple(dict.fromkeys(metric.columns)),  # an index's input may be the covariate too
         counted,
         limited,
     )

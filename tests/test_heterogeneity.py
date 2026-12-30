@@ -504,6 +504,37 @@ def test_a_segment_of_small_counts_has_the_error_of_large_ones():
     assert found.q == SAME(apart**2 / variance)
 
 
+def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_error():
+    noise = pl.Series(np.random.default_rng(5).normal(0.0, 30.0, N))
+    past = USERS.with_columns(later=2 * pl.col("spend") + noise)
+    index = incr.surrogate.fit(past, outcome="later", short_term=["spend"])
+    wide = replace(index, covariance=tuple(map(tuple, 400 * np.array(index.covariance))))
+    users = USERS.with_columns(  # one segment in which nobody differs
+        spend=pl.when(pl.col("place") == "y").then(5.0).otherwise("spend")
+    )
+    long_term = analyzed(users, metrics=[incr.long_term(wide)])
+    scored = analyzed(wide.score(users), metrics=[incr.mean("later_index")])
+    wider, own = (
+        next(row.diff_se for row in result.rows if row.segment == "x")
+        for result in (long_term, scored)
+    )
+    assert wider > 2 * own
+
+    found, expected = HET.test(long_term), HET.test(scored)
+
+    assert [row.q for row in found.rows] == SAME([row.q for row in expected.rows], rel=1e-9)
+    lost = [(row.lost_to_counts, row.lost_to_outcomes) for row in expected.rows]
+    assert [(row.lost_to_counts, row.lost_to_outcomes) for row in found.rows] == lost
+    reasons = [one.reason for one in expected.segments]
+    assert [one.reason for one in found.segments] == reasons
+    pair = HET.contrast(long_term, "x", "z", scale="diff")
+    for answer in (found, pair):
+        assert [note.code for note in answer.notes].count("weights_error_left_out") == 1
+    known = incr.long_term(incr.surrogate.scored("spend", outcome="later"))
+    for answer in (expected, HET.test(analyzed(users, metrics=[known]))):
+        assert "weights_error_left_out" not in [note.code for note in answer.notes]
+
+
 def test_too_few_segments_is_a_row_and_no_refusal():
     row, (one,) = asked(by_segment([1.0], [0.5]))
     assert (row.finding, row.reason, row.q) == ("unavailable", "too_few_segments", None)
@@ -556,6 +587,29 @@ def test_a_table_needs_no_more_than_segments_estimates_and_errors():
     assert HET.contrast(table, "b", "a", scale="diff").effect == 3.0
     rates = pl.DataFrame({"segment": ["a", "b"], "lift": [0.5, 0.4], "log_lift_se": [0.1, None]})
     assert [one.reason for one in HET.test(rates).segments[:2]] == ["too_few_segments", "no_error"]
+
+    # The segments of one experiment stay segments beside its name.
+    assert HET.test(table.with_columns(experiment=pl.lit("e"))) == HET.test(table)
+    past = table.rename({"segment": "experiment"})
+    said = HET.test(past)
+    assert [row.q for row in said.rows] == [row.q for row in HET.test(table).rows]
+    assert "experiments" in str(said) and "segment" not in "\n".join(said.summary)
+    # Small and equal ones, a row without an estimate, and too few to compare.
+    # A small note counts them beyond 20, where it no longer lists them.
+    names = [f"e{k}" for k in range(22)]
+    small = pl.DataFrame({"experiment": names, "diff": [1.0] * 21 + [None], "diff_se": 1.0})
+    small = small.with_columns(
+        n_control=pl.lit(5), n_treatment=pl.lit(5), reason=pl.lit("no_units")
+    )
+    for found in (HET.test(small), HET.test(past.head(1))):
+        words = "\n".join([*found.summary, *(note.message for note in found.notes)])
+        assert "experiments" in words and "segment" not in words
+    diff = HET.test(small).rows[1]
+    assert (diff.segments, diff.lost_to_counts) == (21, 1)
+    for wrong in (past.select("experiment"), pl.concat([past, past])):
+        with pytest.raises(incr.IncrementError) as refused:
+            HET.test(wrong)
+        assert "experiment" in refused.value.route and "segment" not in str(refused.value)
 
 
 # Two segments
@@ -792,6 +846,15 @@ def normal_power(lift, variance, level=0.05):
     return stats.norm.sf(beyond - away) + stats.norm.sf(beyond + away)
 
 
+def test_a_pair_of_typed_baselines_is_sized_beside_a_long_term_metric():
+    """It takes a lift alone, which the metric of the plan does not change."""
+    pair = HET.Pair(MEAN, shares=HALVES)
+    long_term = incr.long_term(incr.surrogate.scored("spend", outcome="later"))
+    spec = incr.Spec(metrics=[long_term])
+    plan, plain = incr.sample_size(pair, spec, lift=0.05), incr.sample_size(pair, lift=0.05)
+    assert (plan.n_total, plan.power) == (plain.n_total, plain.power)
+
+
 def test_a_pair_of_segments_is_sized_on_whole_cells():
     pair = HET.Pair({"us": MEAN, "eu": incr.Baseline.mean(10.0, 10.0)}, shares=HALVES)
 
@@ -922,6 +985,11 @@ REFUSED = {
         lambda: HET.test(pl.DataFrame({"segment": ["a", "a"], "diff": 1.0, "diff_se": 1.0})),
         "ambiguous_labels",
         "segment",
+    ),
+    "an experiment without a name": (
+        lambda: HET.test(pl.DataFrame({"experiment": ["a", None], "diff": 1.0, "diff_se": 1.0})),
+        "ambiguous_labels",
+        "experiment",
     ),
     "an empty table": (
         lambda: HET.test(pl.DataFrame({"segment": [], "diff": [], "diff_se": []})),

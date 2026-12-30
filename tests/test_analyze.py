@@ -572,7 +572,9 @@ def test_a_spec_that_is_none_is_refused():
 PROMISED = "analyze sample_size power mde load mean ratio conversion Spec Randomized Baseline "
 PROMISED += "Sequential Exposures Metric Result Plan Decision IncrementError InvalidArgument InvalidDefinition "
 PROMISED += "InvalidData Unsupported OutOfRange StaleArtifact Store"
-EXPERIMENTAL = "summarize Summary quantile retention custom Encouragement Observational explain"
+EXPERIMENTAL = (
+    "summarize Summary quantile retention custom long_term Encouragement Observational explain"
+)
 
 
 def test_the_package_has_the_names_of_the_page_and_no_others():
