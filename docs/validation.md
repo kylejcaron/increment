@@ -81,7 +81,6 @@ The fast tests run on every change to the code. They hold results to SciPy, to f
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
 - **The track record beyond a skewed mean.** Its simulations covered a heavily skewed mean only. Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users and several treatment arms. The rule that leaves out a lift too noisy to report left out 7 of the 134,000 simulated experiments, too few to measure it; it rests on a probe that draws averages directly (method note, section 2).
 
-
 ## Tell us about a number that is wrong
 
 [Open an issue](https://github.com/kylejcaron/increment/issues/new) with the version, the call, the two numbers and where the other comes from. Totals for each arm are enough. Never send ids, credentials or raw data.

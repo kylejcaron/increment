@@ -10,7 +10,7 @@ Each scale (`lift`, `diff`) gets an average and a forecast; there is one total.
 - `next_lower`, `next_upper`, `chance_above_zero`: the true effect of the next experiment like these, a fresh draw from the fitted model.
 - `shipped` (`total`, `lower`, `upper`): units times true difference, summed over the counted launched experiments.
 
-It reads saved results through `store.runs` and `store.load` only. The table names each experiment (`experiment`) and may give `units` and `launched`; without `launched`, an experiment counts as launched where its units are above zero. `arm=` names the treatment arm where a result has several. `before=` reads each experiment as last saved before that day.
+It reads saved results through `store.runs` and `store.load` only. The table names each experiment (`experiment`) and may give `units` and `launched`; without `launched`, an experiment counts as launched where its units are above zero. `arm=` names the treatment arm where a result has several. `before=` reads each experiment as last saved before that day. `to_frame()` and `estimates()` return a table in the library the experiments table came in: pandas for a pandas table.
 
 ## 2. One estimate per experiment
 
@@ -30,7 +30,7 @@ A zero count gives no estimate.
 The code applies these rules in order:
 
 1. An observational design leaves the experiment out on both scales (`not_randomized`).
-2. A sample ratio mismatch leaves the experiment out (`allocation_mismatch`, or `trigger_mismatch` where a trigger picked users unevenly).
+2. A sample ratio mismatch leaves the experiment out: `allocation_mismatch`, or `trigger_mismatch` where the sample ratio's reason is `triggered` (`mismatch_code` in `increment/sample_ratio.py`).
 3. A row with looks: if it has no point on either scale, its own reason is kept. A long-term metric is left out (`shared_index`). Otherwise it is read plain.
 4. Any other row: a scale with no estimate keeps its own reason where it has one, else `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms is read plain; otherwise the row is read as estimated.
 
@@ -58,9 +58,9 @@ The rule rests on one derivation. An arm's average adjusted at the pooled covari
 
 ## 3. The same metric everywhere
 
-Pooled results must share one definition: the kind, the cap, the floor, a percentile's `q`, the band and the days. Days come from the metric where it gives them; otherwise a dated result gives `all`, and a warehouse result gives its days in `provenance["measures"]`, which may be a band `(first, after)`. A result that does not say its days is not compared on days; one whose known days differ from the kept value is left out.
+Pooled results must share one definition: the kind, the cap, the floor, a percentile's `q`, the band and the days. `definition["days"]` is the metric's `days` where it has one; otherwise `all` for a dated result; otherwise the window that every measured column of a warehouse metric shares, which may be a count, `all`, or a band `(first, after)`. Where the window is not the same for every column, the result has no `days`. A result without `days` is not compared on it; one whose known days differ from the kept value is left out.
 
-A warehouse result also keeps, for each measured column, its kind and its window in `provenance["measures"]`. These are compared column by column, in the metric's order: a total of 7 days is not averaged with a daily average of 7 days, and a ratio whose denominator counts 3 days is not averaged with one counting 7. A column with no saved entry is unknown and is not compared. The days are kept only where every measured column says the same.
+A warehouse result also keeps, for each measured column, its kind and its window in `provenance["measures"]`: a count of days (`all` for no end), a band `(first, after)`, or the days before exposure. These are compared column by column, in the metric's order: a total of 7 days is not averaged with a daily average of 7 days, and a ratio whose denominator counts 3 days is not averaged with one counting 7. A column with no saved entry is unknown and is not compared. The days are kept only where every measured column says the same.
 
 Each result with an estimate on either scale votes field by field. The value most results share is kept; a tie goes to the result made last. A result that measured the metric another way is left out (`other_definition`).
 
@@ -114,7 +114,7 @@ The ends of a lift average are Student's t on the Satterthwaite degrees of freed
 
 The scale follows the experiments' precision, `a = 3 * median(se)`, and the factor 3 is chosen, not derived.
 
-The hyperparameters are integrated on a nested lattice. Each true effect is then a two-part Normal mixture, read from its characteristic function where a part is narrower than the lattice. A line holds at most 2,049 nodes (`_LINE_NODES`). Past that, `fit` raises `ArithmeticError` and the record gives `model_not_integrated`. An earlier measurement on pairs of experiments found that errors 160 times apart fit and errors 480 times apart do not; it was not re-measured for this note.
+The hyperparameters are integrated on a nested lattice. Each true effect is then a two-part Normal mixture, read from its characteristic function where a part is narrower than the lattice. A line holds at most 2,049 nodes (`_LINE_NODES`). Past that, `fit` raises `ArithmeticError` and the record gives `model_not_integrated`. Measured on pairs of experiments whose standard errors are 300 and 400 times apart, a fit with its three reads (`next_effect`, `average_with_monitored`, `weighted_total`) took about 8 and 9 seconds on one scale; a pair 440 times apart was refused (no forecast and no total, `model_not_integrated`).
 
 `next_effect()`, `average_with_monitored` and `weighted_total` give the forecast, the mean with its error and ends, and the total with each experiment's effect. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`.
 
@@ -139,7 +139,7 @@ An experiment counts where it launched, its units are above zero, and it has a d
 - `total` is `weighted_total` of the forecast's fitted model, with the counted units as weights; its ends are the model's ends.
 - `corrected`, in the experiments table, is each counted experiment's effect from that model.
 - `measured` is the sum of units times the plain difference.
-- `days` is the one whole number of days the included results give, where they all agree; otherwise it is missing.
+- `days` is `definition["days"]` (section 3) where the included results agree on one whole number of days; a band or `all` is not shown there, and otherwise it is missing.
 
 The total assumes effects add without overlap and that each unit is counted once over the metric's window. On a scale's line the average is the plain mean and `measured` is not given, unless a look-corrected average was made. A failed forecast leaves out the next-experiment fields. `launched_without_units` and `launched_left_out` name launched experiments that do not count.
 
@@ -149,12 +149,12 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 
 | Code | Where | When |
 |---|---|---|
-| `no_row` | experiment | no single whole-experiment row for this metric and arm (no segment, date or estimand); encouragement designs give this |
-| `allocation_mismatch` | experiment | the arms were not split as designed |
-| `trigger_mismatch` | experiment | the arms were not split as designed, and a trigger picked users unevenly |
+| `no_row` | experiment | no single whole-experiment row for this metric and arm (no segment, date or estimand). The usual causes: several arms with no `arm=`, or a metric name that is not declared. Encouragement designs give this, since their rows carry an estimand |
+| `allocation_mismatch` | experiment | the arm sizes do not fit the planned shares |
+| `trigger_mismatch` | experiment | all users fit the planned shares, and those the trigger picked do not |
 | `shared_index` | experiment | a long-term metric: its error shares the index's weights |
 | `other_definition` | experiment | kind, cap, floor, `q`, band, days, or a warehouse column's kind or window differ from most results |
-| `not_randomized` | experiment | an observational design: no arm split was randomised, so nothing is read |
+| `not_randomized` | experiment | units chose their arm (an observational design), so nothing is read |
 | `no_plain_estimate` | experiment | a plain read lacks an arm's average, error or count, or an arm has under two units |
 | `no_error_on_scale` | experiment | no usable error on this scale |
 | `no_run` | experiment | no run in the store, or none before the day asked |
@@ -174,10 +174,11 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 | `launched_left_out` | note | launched with units; no difference |
 | `too_few_experiments` | scale or total | fewer than two experiments have an estimate on the scale |
 | `lifts_too_skewed` | lift line | lean above 0.15; range withheld, mean kept |
+| `model_not_integrated` | note | the lift's range is withheld (`lifts_too_skewed`) and the model could not be integrated on the lift's scale |
 | `model_not_integrated` | scale or total | the model did not integrate. On a line, a failed fit leaves out the forecast and the look correction, so the plain average and its range stay; a failed forecast or look correction leaves out only itself. On the total, `total`, `lower`, `upper` and each `corrected` are left out, while `measured` and the counts stay; a failed forecast or look correction does not withhold the total |
 | `no_launches` | total | no launched experiment counted |
 
-**Refusals**, raised before any estimate: `invalid_option` (a store that is not a store; a metric that is not text; an `arm` label that is not text, a number or a boolean; `launched` not true, false or missing; a unit that is not a number, a boolean included); `out_of_range` (a unit negative or not finite); `unknown_column` (no `experiment` column); `ambiguous_labels` (an experiment name missing or repeated).
+**Refusals**, each raised by `record` with its code, in this order. Before the store is read: `invalid_option` for a `store` with no `runs` and `load`, and for a `before` that is not a day or a moment (checked by the rule the store uses). Before any result is read: `invalid_option` for a `metric` that is not text, an `arm` that is not a name, a `launched` that is not true, false or missing, and a unit that is not a number (a boolean included); `out_of_range` for a unit that is negative or not finite; `unknown_column` for a table with no `experiment` column; `ambiguous_labels` for an experiment name that is missing or repeated. After the results are read: `unknown_metric`, naming the declared metrics, when at least one result was read and none declares the metric. It is not raised when no result was read.
 
 ## 10. How it combines
 

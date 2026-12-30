@@ -14,7 +14,6 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 - `incr.heterogeneity.test` reads a table of estimates whose rows are experiments, under a column `experiment`.
 - **A programme's track record from its saved results: `incr.program.record`.** It answers how much its experiments moved a metric on average (for lifts, a compound average), what to expect of the next one, and what the launched changes added up to. See [track record](../guides/track-record.md). `record.estimates()` gives `incr.heterogeneity.test` a table of stored experiments. No existing number changes.
 
-
 ## 0.2.0a2
 
 - `increment[warehouse]` works with SQLGlot from 29.0.1, not only from 30.14, so it can be installed beside packages that still ask for SQLGlot 29.
