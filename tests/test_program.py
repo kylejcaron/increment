@@ -12,8 +12,7 @@ from scipy import stats
 
 import increment as incr
 from increment.errors import refuse
-from increment.program import TrackRecord, effects
-from increment.program.answers import RecordLine, Shipped
+from increment.program import effects
 
 from .program_support import MISMATCH, arms_row, result
 
@@ -336,27 +335,18 @@ def test_a_folder_in_place_of_a_store_is_refused(tmp_path):
     assert (refused.value.code, refused.value.field) == ("invalid_option", "store")
 
 
-def test_a_chance_is_printed_as_the_nearest_percent():
-    chances = [0.29, 0.979, 0.0]
-    printed = str(
-        TrackRecord(
-            metric="y",
-            lines=tuple(
-                RecordLine(
-                    scale="diff",
-                    experiments=2,
-                    included=2,
-                    chance_above_zero=chance,
-                    next_lower=-1.0,
-                    next_upper=1.0,
-                )
-                for chance in chances
-            ),
-            experiments=(),
-            shipped=Shipped(),
-        )
+@pytest.mark.parametrize(
+    ("chance", "kept", "shown"),
+    [(0.29, 0.29, "29%"), (0.979, 0.979, "98%"), (-1e-12, 0.0, " 1%")],
+)
+def test_a_chance_is_printed_as_the_nearest_percent(tmp_path, monkeypatch, chance, kept, shown):
+    # The model's inversion can end a rounding error outside [0, 1].
+    monkeypatch.setattr(
+        effects.ProgramEffects, "next_effect", lambda self: effects.NextEffect(chance, -1.0, 1.0)
     )
-    assert all(share in printed for share in ("29%", "98%", " 1%"))
+    found = recorded(tmp_path, differences())
+    assert lines(found)["diff"].chance_above_zero == kept
+    assert shown in str(found)
 
 
 def unusable(kind):
