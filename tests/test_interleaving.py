@@ -108,21 +108,33 @@ def test_users_who_all_differ_by_the_same_amount_leave_nothing_to_test():
     assert (row.lift_lower, row.lift_upper, row.diff_lower, row.diff_upper) == (None,) * 4
 
 
-@pytest.mark.parametrize(("times", "finding"), [(0, "worse"), (2, "better")])
-def test_a_lift_without_an_error_leaves_the_difference_to_be_tested(times, finding):
-    current = (np.arange(N) < N // 2).astype(int)
-    new = times * current  # the same multiple of control's for every user
-    row = analyze(table(current, new), metrics=[incr.mean("clicks", better="higher")]).rows[0]
-    found = stats.ttest_rel(new, current)
-    assert (row.scale, row.effect, row.lift) == ("diff", close((new - current).mean()), times - 1.0)
-    assert row.p_value == close(found.pvalue)
-    assert (row.diff_lower, row.diff_upper) == close(tuple(found.confidence_interval(0.95)))
-    assert (row.lift_lower, row.lift_upper) == (None, None)
-    assert (row.finding, row.reason) == (finding, "zero_relative_variance")
-
-
 FAIR = incr.Interleaved(first_picks={"current": 500, "new": 500})
 PRIMARY = incr.mean("clicks", role="primary", better="higher")
+HALF = (np.arange(N) < N // 2).astype(int)
+
+
+def sparse(first, events):
+    """1,000 users of whom `events` have one event, the first of them user `first`."""
+    return ((np.arange(1000) >= first) & (np.arange(1000) < first + events)).astype(int)
+
+
+@pytest.mark.parametrize(
+    ("current", "new", "finding", "reason"),
+    [  # one ranker's values a multiple of the other's: the lift has no error
+        (HALF, 0 * HALF, "worse", "zero_relative_variance"),
+        (HALF, 2 * HALF, "better", "zero_relative_variance"),
+        # control earned so little that the set of lifts has no two ends
+        (sparse(0, 3), sparse(3, 15), "better", "disconnected_interval"),
+        (sparse(3, 15), sparse(0, 3), "worse", None),
+    ],
+)
+def test_a_difference_is_tested_where_the_lift_cannot_decide(current, new, finding, reason):
+    result = analyze(table(current, new), metrics=[PRIMARY], design=FAIR)
+    row, found = result.row(metric="clicks"), stats.ttest_rel(new, current)
+    assert row.p_value == close(found.pvalue)
+    assert (row.diff_lower, row.diff_upper) == close(tuple(found.confidence_interval(0.95)))
+    assert (row.finding, row.reason) == (finding, reason)
+    assert result.decision.verdict == ("pass" if finding == "better" else "block")
 
 
 ABSENT = [f"u{i}" for i in range(0, N, 4)]  # users with no row for "new"
@@ -242,7 +254,8 @@ def test_a_gap_counts_as_nothing_when_the_metric_says_so():
 
 def test_an_amount_gets_no_numbers_and_costs_the_other_rows_nothing():
     money = table().with_columns(value=pl.col("clicks") * 1.5)
-    result = analyze(money, metrics=[incr.mean("clicks"), incr.mean("value")])
+    result = analyze(money, metrics=[incr.mean("clicks"), incr.mean("value", cap=2.0)])
+    assert "values_limited" not in codes(result)  # no number is on the limited values
     row = result.row(metric="value")
     assert (row.reason, row.lift, row.p_value) == ("not_a_count", None, None)
     assert result.row(metric="clicks").p_value == close(stats.ttest_rel(NEW, CURRENT).pvalue)
@@ -316,11 +329,48 @@ def test_a_kind_without_an_estimate_here_is_not_routed_to_a_conversion_of_a_coun
     assert raised.value.field == "metrics" and "incr.conversion('clicks')" not in raised.value.route
 
 
-def test_sizing_is_refused_and_does_not_crash():
+@pytest.mark.parametrize(
+    "ask",
+    [
+        lambda spec, base: incr.sample_size(base, spec, lift=0.05),
+        lambda spec, base: incr.power(base, spec, lift=0.05, n_total=1000),
+        lambda spec, base: incr.mde(base, spec, n_total=1000),
+        lambda spec, base: incr.Baseline.from_data(
+            table(), spec.metrics[0], design=incr.Interleaved()
+        ),
+    ],
+    ids=["sample_size", "power", "mde", "from_data"],
+)
+def test_sizing_is_refused_without_a_route_to_the_size_of_an_ab_test(ask):
     spec = incr.Spec(metrics=[incr.mean("clicks")], design=incr.Interleaved())
     with pytest.raises(incr.Unsupported) as raised:
-        incr.sample_size(incr.Baseline.mean(2.0, 1.5), spec, lift=0.05)
-    assert raised.value.route
+        ask(spec, incr.Baseline.mean(2.0, 1.5))
+    assert raised.value.field == "design"
+    assert "without design" not in raised.value.route
+
+
+def test_the_split_of_by_is_routed_to_one_call_each():
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.Spec(metrics=[incr.mean("clicks")], design=incr.Interleaved(), by="country")
+    assert "'country'" in raised.value.route and "first_picks" in raised.value.route
+
+
+@pytest.mark.parametrize(
+    ("picks", "said"),
+    [((2988, 3012), ["current 2,988", "new 3,012"]), ((0, 0), ["no competing pair"])],
+)
+def test_the_note_on_first_picks_says_the_counts(picks, said):
+    design = incr.Interleaved(first_picks=dict(zip(("current", "new"), picks, strict=True)))
+    result = analyze(design=design)
+    (note,) = (note for note in result.notes if note.code == "first_picks")
+    assert all(words in note.message for words in said), note.message
+
+
+def test_one_user_who_differs_is_counted_as_one():
+    new = np.where(np.arange(N) < 1, 1 - (CURRENT > 0), CURRENT)
+    result = analyze(table(new=new), metrics=[incr.conversion("any")])
+    (note,) = (note for note in result.notes if note.code == "approximate_t")
+    assert "on 1 user whose" in note.message
 
 
 @pytest.mark.parametrize("extra", [{}, {"exposed_day": 1}])  # the column reorders the words

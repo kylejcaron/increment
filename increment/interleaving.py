@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
-from typing import Any
+from typing import Any, NoReturn
 
 import narwhals as nw
 import numpy as np
@@ -52,7 +52,11 @@ def check(spec: Spec) -> None:
         if value is not None:
             reason = "an interleaved experiment is read once, as a whole"
             shown = value if isinstance(value, str | float) else getattr(value, "kind", None)
-            refuse("unsupported", field=name, value=shown, route=f"without {name}=", reason=reason)
+            route = f"without {name}="
+            if name == "by":  # leaving it out would answer another question
+                route = f"one call for each value of {value!r}, on its rows with the first_picks "
+                route += "of those lists, without by="
+            refuse("unsupported", field=name, value=shown, route=route, reason=reason)
     for metric in spec.metrics or ():
         _check_metric(metric)
 
@@ -86,6 +90,23 @@ def _check_metric(metric: Metric) -> None:
         reason = "a user's two values are compared, so a missing one cannot be left out"
         route = " or ".join(written(metric, f"missing={word!r}") for word in ("zero", "refuse"))
         refuse("unsupported", field="missing", value="skip", route=route, reason=reason)
+
+
+def solve(request: object) -> NoReturn:
+    """Refuse a plan: it counts users per arm, and here every user is in both."""
+    _unsized()
+
+
+def baseline(data: object, metric: Metric, spec: Spec) -> NoReturn:
+    """Refuse a baseline, whose size would be that of an experiment with two groups of users."""
+    _unsized()
+
+
+def _unsized() -> NoReturn:
+    route = "compare your ranker with one you made worse on purpose; four times the users halve "
+    route += "the interval"
+    reason = "a plan counts users per arm, and here every user is in both"
+    refuse("unsupported", field="design", value="interleaved", route=route, reason=reason)
 
 
 def sql(data: object, spec: Spec) -> str:
@@ -170,7 +191,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
         payload=both,
         notes=(
             Note("merged_lists", MERGED),
-            Note("first_picks", _first_picks_message(picks)),
+            Note("first_picks", _first_picks_message(control, other, picks)),
             *notes,
         ),
     )
@@ -233,14 +254,14 @@ def _metrics(
         if metric.kind == "conversion":
             successes = int(current.sum()), int(new.sum())
             differ = int(np.count_nonzero(new != current))
-        sums = [pair for table in tables for pair in table.moments([metric], None).items()]
-        if metric.cap is not None or metric.floor is not None:
-            notes += limited(metric, sums, clustered=False)
         given = [table.columns(metric)[metric.outcome] for table in tables]  # before any `cap=`
         if metric.kind == "mean" and any(np.any(v != np.floor(v)) for v in given):
-            both[metric.name] = None
-        else:
-            both[metric.name] = centred(columns), successes, differ
+            both[metric.name] = None  # without numbers, so no note on values a limit moved
+            continue
+        both[metric.name] = centred(columns), successes, differ
+        if metric.cap is not None or metric.floor is not None:
+            sums = [pair for table in tables for pair in table.moments([metric], None).items()]
+            notes += limited(metric, sums, clustered=False)
     return both, notes
 
 
@@ -254,13 +275,19 @@ def _arms(control: str, other: str, n: int, picks: Mapping[str, int] | None) -> 
     )
 
 
-def _first_picks_message(picks: Mapping[str, int] | None) -> str:
+def _first_picks_message(control: str, other: str, picks: Mapping[str, int] | None) -> str:
     if picks is None:
         return (
             "first_picks= was not given, so nothing shows that the merge was fair, and no "
             "verdict can be pass"
         )
-    return "the arm sizes are the competing pairs in which each arm's item was placed first"
+    if not any(picks.values()):
+        return "first_picks= counts no competing pair, so no verdict can be pass"
+    counts = ", ".join(f"{arm} {picks[arm]:,}" for arm in (control, other))
+    return (
+        "the arm sizes are the competing pairs in which each arm's item was placed first: "
+        f"{counts}; a fair merge gives each about half"
+    )
 
 
 def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
@@ -295,20 +322,19 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
     )
     notes: tuple[Note, ...] = ()
     if var_change and differ is not None and differ < FEW_USERS:  # no spread: nothing to test
-        message = (
-            f"the test of {key.metric} rests on the {differ} users whose two values "
-            f"differ: {FEW_WORDS}"
-        )
+        users = "1 user" if differ == 1 else f"the {differ} users"
+        message = f"the test of {key.metric} rests on {users} whose two values differ: {FEW_WORDS}"
         notes = (Note("approximate_t", message, key.metric),)
     cut = partial(joint_row, known, joint, float(n - 1), diff, on_diff="paired_t")
     return [Cell(key, partial(_tested, cut, spread_in_change=bool(var_change)), notes=notes)]
 
 
 def _tested(cut: Callable[[Test], Row], test: Test, *, spread_in_change: bool) -> Row:
-    """The row of `cut`, tested on the difference where it has an error and the lift has none: one
-    ranker's values are the same multiple of the other's for every user, 0 included.
+    """The row of `cut`, tested on the difference where that has an error and the lift cannot
+    decide: it has none (one ranker's values are a multiple of the other's) or no two ends.
     """
     row = cut(test)
-    if row.p_value is not None or not spread_in_change:
+    decided = row.p_value is not None and row.reason != "disconnected_interval"
+    if decided or not spread_in_change:
         return row
     return replace(cut(replace(test, scale="diff")), reason=row.reason)

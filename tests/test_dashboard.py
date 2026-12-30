@@ -232,6 +232,20 @@ def test_a_margin_is_named_only_beside_a_row_that_was_tested_against_it():
     assert "The whole interval lies on the bad side" in said
 
 
+@pytest.mark.parametrize("picks", [{"old": 2988, "new": 3012}, None])
+def test_a_merged_list_counts_users_not_pairs(picks):
+    frame = table().with_columns(id=pl.col("id") // 2, clicks=pl.col("id") % 3)
+    frame = frame.with_columns(
+        arm=pl.when(pl.int_range(pl.len()) % 2 == 0).then(pl.lit("old")).otherwise(pl.lit("new"))
+    )
+    design = incr.Interleaved(first_picks=picks)
+    given = {"arm": "arm", "control": "old", "unit": "id", "design": design}
+    page = read(frame, incr.Spec(metrics=[incr.mean("clicks")], **given))
+    assert "new against old · 200 users" in page.said["header"]
+    if picks:
+        assert "First picks" in page.said["checks"] and "Units Share" not in page.said["checks"]
+
+
 def test_the_results_name_the_arms_values_the_margin_and_the_test():
     page = read(table(), spec(), symbols={"spend": "$"}, title="Checkout", about={"Owner": "Ann"})
     results = page.said["results"]

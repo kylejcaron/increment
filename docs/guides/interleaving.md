@@ -55,7 +55,7 @@ effects are lifts, relative to control; 95% intervals
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 note: every user saw both arms in one list: an effect says whose items users chose there, not what a rollout would change
-note: the arm sizes are the competing pairs in which each arm's item was placed first
+note: the arm sizes are the competing pairs in which each arm's item was placed first: current 2,988, new 3,012; a fair merge gives each about half
 ```
 
 The `new` ranker's items earned 2.27 clicks per user against 1.93 for `current`: a lift of 18%, and lifts from 2% to 36% still fit the data. The line `arm sizes` is the check on `first_picks`, not a count of users: the merge placed each ranker first about as often. The first note says what the number is not, and `pass` says that the primary metric is better under a fair merge.
@@ -113,7 +113,7 @@ effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 arm sizes: consistent with each unit drawn on its own at these shares
 note: every user saw both arms in one list: an effect says whose items users chose there, not what a rollout would change
-note: the arm sizes are the competing pairs in which each arm's item was placed first
+note: the arm sizes are the competing pairs in which each arm's item was placed first: current 2,988, new 3,012; a fair merge gives each about half
 ```
 
 Neither is clear here, where the count was. Choose the metric that decides before you look, and give it `role="primary"`.
