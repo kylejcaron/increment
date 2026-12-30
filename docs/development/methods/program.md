@@ -248,7 +248,7 @@ Programmes whose truth was above or below the range:
 - Averages held 91.5% to 97.5% on differences and 92.0% to 97.5% on lifts, and next experiments 90.5% to 100%, across the twelve settings with alike effects.
 - With looks, every programme at 30 experiments carried `monitored_corrected`.
 
-Reasons and notes: every programme with uneven arms carried `small_arms`; `skewed_lifts` appeared in 1 to 23 of 200 programmes at uneven arms and in one mixed-size programme; `lifts_too_skewed` never. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, and 2 to 77 at 30 and 100. A programme took 0.3 to 2.3 seconds, analyses included.
+Reasons and notes: every programme with uneven arms carried `small_arms`; `skewed_lifts` appeared in 1 to 23 of 200 programmes at uneven arms and in one mixed-size programme; `lifts_too_skewed` never. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, and 0 to 77 at 30 and 100. A programme took 0.3 to 2.3 seconds, analyses included.
 
 The lift limit was checked with the probe in section 2, which draws averages directly, not through the package's own code.
 
