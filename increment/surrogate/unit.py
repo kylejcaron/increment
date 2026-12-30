@@ -110,10 +110,11 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     """The long-term metric's cells, in the order of `Reading.pairs`."""
     index = cast(Index, metric.index)
     covariate = next(iter(metric.covariates), None)
-    # The inputs are the metric's own columns, found by name in the sums.
-    weights = index.places(metric.measured)
     found = []
     for key, control, treatment in reading.pairs(metric.name):
+        held = treatment if control is None else control
+        # The inputs are found by name in the sums of the pair.
+        weights = () if held is None else index.places(held.names)
         pair = key, control, treatment, weights, index.constant
         build = partial(_cell, *pair, covariate=covariate, index=index)
         found.append(_named(compare.apart(key, build), index, control))
