@@ -515,9 +515,17 @@ def test_completed_days_are_a_view_of_their_own_only_where_a_window_leaves_units
         plan = plan.replace(design=incr.Encouragement(uptake="took", uptake_days=within))
     page = incr.dashboard.html(frame, plan)
     assert ("Completed windows only" in page) == own
-    assert "Daily" in page
+    assert "Daily" in page and "Effects by day, completed" not in page
     named = incr.dashboard.html(frame, plan, trend=["daily", "completed"])
     assert "Completed windows" in named and "Cumulative" not in named
+
+
+def test_completed_days_that_cannot_be_are_said_only_when_they_were_asked_for():
+    frame, plan = panel()
+    frame = frame.with_columns(took=(pl.col("arm") == "new") & (pl.col("id") % 8 < 4))
+    plan = plan.replace(design=incr.Encouragement(uptake="took"))  # taken up at any time
+    assert "Effects by day, completed" not in incr.dashboard.html(frame, plan)
+    assert "Effects by day, completed" in incr.dashboard.html(frame, plan, trend=["completed"])
 
 
 def test_a_view_that_was_refused_is_named_also_without_the_readout():

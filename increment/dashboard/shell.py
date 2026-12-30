@@ -75,7 +75,7 @@ def show(
     `about` is what a reader should know of the experiment, by name. `css` is added after the page's
     own style, whose colours are the variables at its top.
     """
-    trend = (trend,) if isinstance(trend, str) else trend
+    trend = (trend,) if isinstance(trend, str) else tuple(trend)
     shown = interactions is not None
     named = _parts(parts, by=by, trend=trend != TREND, interactions=shown)
     if shown:

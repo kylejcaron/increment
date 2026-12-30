@@ -84,6 +84,13 @@ class Views:
                 return
         self.missing.append(line)
 
+    def forget(self, view: str) -> None:
+        """Take back that a view was refused."""
+        left = [
+            one._replace(views=tuple(v for v in one.views if v != view)) for one in self.missing
+        ]
+        self.missing = [one for one in left if one.views]
+
     def split(self, result: incr.Result) -> None:
         """Take in a result by segment, and ask whether its segments differ."""
         view = f"Whether effects differ by {result.spec.by}"
@@ -125,12 +132,12 @@ def of_data(
             found = _most(views, f"{view}, {one}", held, by_day, by=column, trend=one)
             if found is not None:
                 shown.append(found)
-        # Without a window every unit is complete at once, and the two are one view.
-        if tuple(trend) == TREND and "completed" in trends and not column:
-            same = _counted(shown, "completed")
-            if same and same == _counted(shown, "cumulative"):
+        # Without a window every unit is complete at once: no view of its own, unless it was named.
+        if trend == TREND and "completed" in trends and not (column or spec.trend):
+            if _counted(shown, "completed") in ([], _counted(shown, "cumulative")):
                 trends.remove("completed")
                 shown[:] = [one for one in shown if one.spec.trend != "completed"]
+                views.forget(f"{view}, completed")
     views.checks = views.ask("Checks of the data", lambda: incr.health.check(source, plan))
     views.shares = views.ask(SHARES, lambda: incr.health.by_day(data, plan))
     if explore and not columns:
