@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from increment import pool
+from increment.compare import UNRELIABLE
 from increment.numerics import welch_df
 from increment.result import Result, ResultRow
 
@@ -50,6 +51,7 @@ class Read:
     row: ResultRow | None
     estimates: Mapping[str, ExperimentEstimate]  # by scale
     definition: Mapping[str, object]  # only what the result says of the metric
+    directed: bool = False  # the metric says which way is better, so a finding can judge it
     made: str | None = None  # when the result was created, to break a tie in agree
 
 
@@ -70,6 +72,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
     if spec_metric is None or len(rows) != 1:
         none = {scale: ExperimentEstimate(reason="no_row") for scale in SCALES}
         return Read(row=None, estimates=none, definition=definition, made=made)
+    directed = spec_metric.better is not None
 
     row = rows[0]
     looks = result.spec.sequential is not None
@@ -100,7 +103,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
     }
     q_control, q_treatment = _quotients(row)
     estimates["lift"] = replace(estimates["lift"], q_control=q_control, q_treatment=q_treatment)
-    return Read(row=row, estimates=estimates, definition=definition, made=made)
+    return Read(row=row, estimates=estimates, definition=definition, directed=directed, made=made)
 
 
 def agree(reads: Mapping[str, Read]) -> dict[str, Read]:
@@ -204,6 +207,8 @@ def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | st
     v = rel_c * rel_c + rel_t * rel_t
     if not _usable(v):
         return "no_error_on_scale"
+    if math.sqrt(v) >= UNRELIABLE:  # the core's rule: so noisy a ratio gives no lift
+        return "unreliable_lift"
     return math.log(treatment / control), v, _arm_df(row, scale)
 
 

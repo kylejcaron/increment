@@ -11,6 +11,9 @@ import pytest
 from scipy import stats
 
 import increment as incr
+from increment.errors import refuse
+from increment.program import TrackRecord, effects
+from increment.program.answers import RecordLine, Shipped
 
 from .program_support import MISMATCH, arms_row, result
 
@@ -196,12 +199,7 @@ def test_a_note_on_looks_says_which_scale_it_is_of(tmp_path):
     found = recorded(tmp_path, results)
     scales = {note.code: note.details.get("scales") for note in found.notes}
     assert (scales["monitored_corrected"], scales["monitored"]) == (["diff"], ["lift"])
-
-
-def test_a_chance_near_zero_is_not_printed_as_none(tmp_path):
-    found = recorded(tmp_path, differences([-10.0] * 10, [1.0] * 10))
-    assert 0.0 <= lines(found)["diff"].chance_above_zero < 0.01
-    assert "chance of under 1%" in str(found)
+    assert scales["few_experiments"] == ["lift"]
 
 
 def test_a_model_that_cannot_integrate_costs_only_its_own_fields(tmp_path, monkeypatch):
@@ -219,6 +217,146 @@ def test_a_model_that_cannot_integrate_costs_only_its_own_fields(tmp_path, monke
     assert line.measured is None
     assert "monitored_corrected" not in noted(found)
     assert noted(found)["monitored"] == ["e9", "e10", "e11"]
+
+
+def test_a_record_averages_mixed_lifts_with_their_degrees_of_freedom(tmp_path):
+    logs = [0.09, -0.03, 0.16, 0.02, 0.05, 0.12]
+    errors = [0.07, 0.05, 0.06, 0.06, 0.09, 0.04]
+    df = [10.0, 30.0, 50.0, None, 8.0, 20.0]
+    rel = {"e1": (0.05, 0.06), "e2": (0.04, 0.03), "e3": (0.08, 0.07), "e4": (0.03, 0.05)}
+    covariate = [incr.mean("y", covariate="x")]  # e3: its error is below what its arms give
+    results = {}
+    for k, (y, error, d) in enumerate(zip(logs, errors, df, strict=True), 1):
+        name = f"e{k}"
+        arms = {}
+        if name in rel:
+            arms = {
+                "control_se": 10.0 * rel[name][0],
+                "treatment_se": 10.0 * math.exp(y) * rel[name][1],
+            }
+        one = saved_row(
+            treatment=10.0 * math.exp(y), lift=math.expm1(y), log_lift_se=error, df=d, extra=arms
+        )
+        results[name] = result([one], covariate if name == "e3" else None)
+    found = recorded(tmp_path, results)
+
+    q_c, q_t = (np.array([pair[i] for pair in rel.values()]) ** 2 for i in (0, 1))
+    used = np.array(logs)
+    used[:4] -= (q_c - q_t) / 2
+    v = np.array(errors) ** 2
+    added = 2 * np.cov(used[:4], q_t - q_c)[0, 1] + 1.5 * np.mean(q_c**2 + q_t**2)
+    error = math.sqrt((v.mean() + max(0.0, added)) / 6)
+    spread = sum(one**2 / d for one, d in zip(v, df, strict=True) if d)
+    half = stats.t.isf(0.025, v.sum() ** 2 / spread) * error
+    expected = tuple(math.expm1(used.mean() + side) for side in (0.0, -half, half))
+    assert averaged(lines(found)["lift"]) == pytest.approx(expected, rel=1e-9)
+    assert noted(found)["lifts_uncorrected"] == ["e5", "e6"]
+
+
+def fixture_case(name):
+    path = Path(__file__).parent / "program_effects.json"
+    return json.loads(path.read_text())["cases"][name]
+
+
+def looked(controls, treatments, ses):
+    """One experiment with looks per pair of arm averages, each arm with the error given."""
+    out = {}
+    for k, (c, t, se) in enumerate(zip(controls, treatments, ses, strict=True), 1):
+        arms = {"control_se": se[0], "treatment_se": se[1]}
+        one = saved_row(control=c, treatment=t, diff=t - c, lift=t / c - 1, extra=arms)
+        out[f"e{k}"] = result([one], sequential=incr.Sequential(method="asymptotic"))
+    return out
+
+
+def test_a_corrected_difference_is_the_models(tmp_path):
+    case = fixture_case("ten")
+    arm = [se / math.sqrt(2) for se in case["se"]]
+    results = looked([10.0] * 10, [10.0 + y for y in case["y"]], list(zip(arm, arm, strict=True)))
+    line = lines(recorded(tmp_path, results))["diff"]
+    expected = case["average_effect"]
+    width = expected["upper"] - expected["lower"]
+    assert line.average == pytest.approx(expected["estimate"], abs=1e-3 * width)
+    # The ends are a Normal range around it, which the fixture does not hold.
+    _, _, lower, upper = effects.fit(case["y"], case["se"]).average_with_monitored([True] * 10)
+    assert (line.average_lower, line.average_upper) == pytest.approx(
+        (lower, upper), abs=1e-3 * width
+    )
+    assert line.measured == pytest.approx(sum(case["y"]) / 10, rel=1e-9)
+
+
+def test_a_corrected_lift_is_given_as_a_lift(tmp_path):
+    case = fixture_case("ten")
+    logs = [y / 10 for y in case["y"]]  # a tenth, as the model scales: errors a lift can have
+    rel = [se / 10 / math.sqrt(2) for se in case["se"]]
+    treatments = [10.0 * math.exp(y) for y in logs]
+    ses = [(10.0 * r, t * r) for r, t in zip(rel, treatments, strict=True)]
+    line = lines(recorded(tmp_path, looked([10.0] * 10, treatments, ses)))["lift"]
+    assert line.measured == pytest.approx(math.expm1(sum(logs) / 10), rel=1e-9)
+    expected = case["next_effect"]
+    width = (expected["upper"] - expected["lower"]) / 10
+    assert line.chance_above_zero == pytest.approx(expected["probability_increase"], abs=3e-4)
+    assert (math.log1p(line.next_lower), math.log1p(line.next_upper)) == pytest.approx(
+        (expected["lower"] / 10, expected["upper"] / 10), abs=1e-3 * width
+    )
+
+
+def test_a_lift_too_noisy_to_read_costs_nothing_else(tmp_path):
+    logs = [0.02, -0.01, 0.03, 0.0, 0.01]
+    rel = [0.03, 0.04, 0.05, 0.03, 0.04]
+    five = lifted(logs, rel, rel)
+    noisy = looked([0.001], [10.0], [(0.018, 0.3)])["e1"]
+    found = recorded(tmp_path / "six", five | {"e6": noisy})
+    alone = recorded(tmp_path / "five", five)
+    assert lines(found)["lift"].included == 5
+    assert averaged(lines(found)["lift"]) == pytest.approx(averaged(lines(alone)["lift"]))
+    assert lines(found)["diff"].included == 6
+    assert [one.experiment for one in found.experiments] == [*five, "e6"]
+    assert noted(found)["no_lift"] == ["e6"]
+
+
+class Unreadable:
+    """A store whose one run cannot be read."""
+
+    def runs(self, name):
+        return [name]
+
+    def load(self, name, *, before=None):
+        refuse("unreadable", field="path", value=name, route="the file incr saved")
+
+
+def test_a_store_that_cannot_be_read_stops_the_call():
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.program.record(Unreadable(), table(["e1"]), "y")
+    assert refused.value.code == "unreadable"
+
+
+def test_a_folder_in_place_of_a_store_is_refused(tmp_path):
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.program.record(str(tmp_path), table(["e1"]), "y")
+    assert (refused.value.code, refused.value.field) == ("invalid_option", "store")
+
+
+def test_a_chance_is_printed_as_the_nearest_percent():
+    chances = [0.29, 0.979, 0.0]
+    printed = str(
+        TrackRecord(
+            metric="y",
+            lines=tuple(
+                RecordLine(
+                    scale="diff",
+                    experiments=2,
+                    included=2,
+                    chance_above_zero=chance,
+                    next_lower=-1.0,
+                    next_upper=1.0,
+                )
+                for chance in chances
+            ),
+            experiments=(),
+            shipped=Shipped(),
+        )
+    )
+    assert all(share in printed for share in ("29%", "98%", " 1%"))
 
 
 def unusable(kind):
@@ -245,12 +383,22 @@ def test_an_experiment_that_cannot_be_used_is_named_and_costs_nothing(tmp_path, 
 def test_wins_are_the_rows_found_better(tmp_path):
     findings = ["better", "better", "worse", "inconclusive", "reported", "no_worse"]
     results = {
-        f"e{k}": result([saved_row(finding=finding)]) for k, finding in enumerate(findings, 1)
+        f"e{k}": result([saved_row(finding=finding)], [incr.mean("y", better="higher")])
+        for k, finding in enumerate(findings, 1)
     }
     found = recorded(tmp_path, results)
     for line in found.lines:
         assert (line.wins, line.losses, line.judged) == (2, 1, 5)
     assert [one.finding for one in found.experiments] == findings
+
+
+def test_a_metric_without_a_direction_is_not_judged(tmp_path):
+    findings = ["higher", "higher", "lower", "inconclusive", "inconclusive"]
+    results = {
+        f"e{k}": result([saved_row(finding=finding)]) for k, finding in enumerate(findings, 1)
+    }
+    for line in recorded(tmp_path, results).lines:
+        assert (line.included, line.wins, line.losses, line.judged) == (5, 0, 0, 0)
 
 
 def test_one_experiment_gives_no_average(tmp_path):
@@ -275,12 +423,12 @@ def test_a_record_as_of_a_day_reads_what_was_saved_before_it(tmp_path):
     assert lines(later)["diff"].average == pytest.approx(0.3, rel=1e-12)
 
 
-@pytest.mark.parametrize(("size", "shown"), [(1.0, False), (0.2, True)])
+@pytest.mark.parametrize(("size", "shown"), [(0.45, False), (0.2, True)])
 def test_skewed_lifts_withhold_the_range(tmp_path, size, shown):
     logs = [size * y for y in (0.0, 0.2, 0.4, 0.8, 1.2, 1.7)]
     errors = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
     mean, error, lean = lift_by_hand(logs, errors, errors)
-    assert (0.05 < lean <= 0.15) if shown else lean > 0.15
+    assert (0.05 < lean <= 0.15) if shown else (0.15 < lean <= 0.3)
     found = recorded(tmp_path, lifted(logs, errors, errors))
     line = lines(found)["lift"]
     assert line.average == pytest.approx(math.expm1(mean), rel=1e-9)
@@ -290,7 +438,7 @@ def test_skewed_lifts_withhold_the_range(tmp_path, size, shown):
         assert line.average_lower is not None and line.average_upper is not None
     else:
         assert (line.average_lower, line.average_upper) == (None, None)
-        assert line.reason == "skewed_lifts"
+        assert line.reason == "lifts_too_skewed"
     diff = lines(found)["diff"]
     assert diff.average_lower < diff.average < diff.average_upper
 

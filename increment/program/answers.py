@@ -10,7 +10,7 @@ from increment import cells
 from increment.cells import Note
 from increment.columns import missing, open_table
 from increment.design import label
-from increment.errors import IncrementError, check_text, refuse
+from increment.errors import IncrementError, check_text, hidden, refuse
 from increment.numerics import lift_interval
 from increment.program import averages, effects, reading
 from increment.tables import Piece, Printed, as_frame, as_text
@@ -32,6 +32,7 @@ REASONS = (
     | {
         "no_run": "the store holds no run of this experiment, or none before the day asked",
         "too_few_experiments": "fewer than two experiments have an estimate on this scale",
+        "lifts_too_skewed": "no range is given for the average lift, because the arms are too skewed",
         "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
         "no_launches": "the table has no launched experiment with units, so there is no total",
     }
@@ -176,6 +177,10 @@ def record(
     used at `store.save`. `arm` is the treatment arm to read, needed where there are several.
     `before`, a day or a moment, reads each experiment as last saved before it.
     """
+    if not all(callable(getattr(store, name, None)) for name in ("runs", "load")):
+        route = "store=incr.Store(<the folder of results>)"
+        value = store if isinstance(store, str) else hidden(store)
+        refuse("invalid_option", field="store", value=value, route=route)
     check_text("metric", metric, "a metric's name")
     if arm is not None:
         check_text("arm", label(arm), "an arm's name")
@@ -274,7 +279,7 @@ def _scale(
         for name, read in reads.items()
         if read.estimates[scale].y is not None
     }
-    findings = [row.finding for row, _ in used.values()]
+    findings = [row.finding for name, (row, _) in used.items() if reads[name].directed]
     counts = {
         "scale": scale,
         "experiments": len(names),
@@ -323,7 +328,7 @@ def _scale(
         measured = None if measured is None else math.expm1(measured)
         if lean > NOTED:
             lower = upper = None
-            reason = "skewed_lifts"
+            reason = "lifts_too_skewed"
         elif lean > SHOWN:
             made["skewed_lifts"] = list(armed)
     line = RecordLine(
@@ -375,9 +380,8 @@ def _next(scale: str, forecast: effects.NextEffect | None) -> dict[str, float]:
 
 
 def _percent(chance: float) -> str:
-    """A chance in whole percent, never 0% or 100%."""
-    share = math.floor(100 * chance)
-    return "under 1%" if share < 1 else f"{min(99, share)}%"
+    """A chance to the nearest whole percent, never 0% or 100%."""
+    return f"{max(1, min(99, round(100 * chance)))}%"
 
 
 def _forecast(line: RecordLine) -> str:
@@ -415,6 +419,7 @@ def _notes(
             reasons[name] = lift.reason
     few = {name for names in included.values() if 2 <= len(names) < FEW for name in names}
     named["few_experiments"] = [line.experiment for line in lines if line.experiment in few]
+    few_on = [scale for scale, names in included.items() if 2 <= len(names) < FEW]
     for code in ("monitored", "monitored_corrected", "skewed_lifts"):
         held = {name for made in scales for name in made.get(code, ())}
         named[code] = [line.experiment for line in lines if line.experiment in held]
@@ -425,6 +430,8 @@ def _notes(
         details: dict[str, object] = {"experiments": names}
         if code == "no_lift":
             details["reasons"] = reasons
+        if code == "few_experiments":
+            details["scales"] = few_on
         if code in ("monitored", "monitored_corrected"):  # each scale is corrected on its own
             details["scales"] = [
                 scale for scale, made in zip(reading.SCALES, scales, strict=True) if made.get(code)

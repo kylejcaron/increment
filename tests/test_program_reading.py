@@ -151,6 +151,19 @@ CASES = [
         id="6-looks-without-arm-errors",
     ),
     pytest.param(
+        result(
+            [arms_row(extra={"control_se": 3.1, "treatment_se": 4.4})],
+            sequential=incr.Sequential(method="asymptotic"),
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="unreliable_lift", y=None),
+            "diff": want(y=1.0, v=3.1**2 + 4.4**2, reason=None),
+        },
+        id="6b-looks-arms-too-noisy-for-a-lift",
+    ),
+    pytest.param(
         result([arms_row()], sample_ratio=MISMATCH),
         "y",
         None,
