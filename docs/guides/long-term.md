@@ -251,8 +251,8 @@ look = incr.analyze(march_27, previous=look)
 look
 ```
 ```text
-metric                    arm        effect  effect_lower  effect_upper  finding
-revenue_180d (predicted)  treatment  0.0467  -0.0197       0.1176        reported
+metric                    arm        control  treatment  effect  effect_lower  effect_upper  finding
+revenue_180d (predicted)  treatment  9.9101   10.7524    0.0467  -0.0197       0.1176        reported
 effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 arm sizes: consistent with each unit drawn on its own at these shares

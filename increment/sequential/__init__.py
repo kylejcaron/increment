@@ -44,7 +44,7 @@ PRICE = (  # sized for 14 looks
 )
 UNBALANCED = 0.001  # the level at which a covariate's difference is noted, at any look
 GOLDEN = (math.sqrt(5.0) - 1.0) / 2.0
-unfilled = ("control", "treatment", "p_value")  # default columns a look has nothing for
+unfilled = ("p_value",)  # default columns a look has nothing for
 
 
 # What may be combined (§7.1, §7.2)
@@ -406,12 +406,23 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         name, shift = cell.metric.index.furthest(control)
         extra |= {"furthest_input": name, "furthest_input_shift": shift}
     counted = cell.metric is None or cell.metric.kind == "conversion"
+    ratio = cell.metric is not None and cell.metric.kind == "ratio"
+    plain = (
+        [(None, None)] * 2
+        if ratio
+        else [_plain(arm, counted=counted) for arm in (control, treatment)]
+    )
+    for side, (_, error) in zip(("control", "treatment"), plain, strict=True):
+        if error is not None:
+            extra[f"{side}_se"] = error
     return Row(
         key=cell.key,
         method="exact" if isinstance(estimate, SeenCounts) else "asymptotic",
         n_control=control.n if control else 0,
         n_treatment=treatment.n if treatment else 0,
         successes=(control.successes, treatment.successes) if counted and estimate else None,
+        control=plain[0][0],
+        treatment=plain[1][0],
         lift=_effect(point, (lower, upper), test),
         diff=difference,
         scale="lift" if difference is None else "diff",
@@ -420,6 +431,18 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         reason=reason,
         extra=extra,
     )
+
+
+def _plain(arm: Moments | None, *, counted: bool) -> tuple[float | None, float | None]:
+    """An arm's plain average and its standard error; the error is none for one unit."""
+    if arm is None or not arm.n:
+        return None, None
+    if counted:
+        arm = bernoulli("", arm.n, arm.successes)
+    value = float(exact_mean(arm))
+    if arm.n < 2:
+        return value, None
+    return value, math.sqrt(covariance(arm, 0, 0) / arm.n)
 
 
 def _effect(point: float | None, ends: Ends, test: Test) -> Effect:

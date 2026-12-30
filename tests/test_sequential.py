@@ -518,7 +518,8 @@ def test_a_result_reads_as_any_other_and_says_what_it_lacks():
     )
     assert found.decision.verdict == "pass"
     assert found.row(metric="click").finding == "no_worse"
-    assert not {"p_value", "control", "treatment"} & set(found.to_frame().columns)
+    columns = set(found.to_frame().columns)
+    assert "p_value" not in columns and {"control", "treatment"} <= columns
     one_sided = look(alternative="greater").row()
     assert (one_sided.lift_upper, one_sided.reason) == (None, "one_sided")
     other = look(alternative="less", metrics=[incr.conversion("bought")]).row()
@@ -1178,6 +1179,43 @@ def test_a_conversion_may_be_tested_exactly_beside_means():
     assert (row.method, row.log_evidence) == ("exact", alone.log_evidence)
     assert (row.selected, row.lift_lower) == (True, alone.lift_lower)
     assert found.row(metric="spend").method == "asymptotic"
+
+
+def test_a_look_shows_the_arms_averages_and_keeps_their_errors():
+    # The table of test_a_margin_on_the_difference_shows_the_lift_too_and_matches_its_boundary.
+    n = 60
+    data = pl.DataFrame(
+        {
+            "id": np.arange(2 * n),
+            "arm": np.repeat(["a", "b"], n),
+            "day": np.zeros(2 * n, dtype=int),
+            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
+            "bought": np.concatenate([np.arange(n) < 15, np.arange(n) < 21]),
+        }
+    )
+    metrics = [
+        incr.mean("y", role="primary", better="higher"),
+        incr.conversion("bought", role="secondary", better="higher"),
+    ]
+    found = look(data, metrics, ROUGH)
+    mean, rate = found.row(metric="y"), found.row(metric="bought")
+    assert (mean.control, mean.treatment) == pytest.approx((10.0, 10.0), abs=1e-9)
+    assert mean.extra["control_se"] == pytest.approx(math.sqrt(1 / 59), rel=1e-9)
+    assert mean.extra["treatment_se"] == pytest.approx(math.sqrt(4 / 59), rel=1e-9)
+    assert (rate.control, rate.treatment) == pytest.approx((0.25, 0.35), abs=1e-9)
+    assert rate.extra["control_se"] == pytest.approx(math.sqrt(0.25 * 0.75 / 59), rel=1e-9)
+    assert rate.extra["treatment_se"] == pytest.approx(math.sqrt(0.35 * 0.65 / 59), rel=1e-9)
+    assert mean.p_value is None and rate.p_value is None
+    assert (mean.finding, mean.effect_lower, mean.effect_upper) == (
+        "inconclusive",
+        pytest.approx(-0.09485898315645586, rel=1e-9),
+        pytest.approx(0.09860023018623952, rel=1e-9),
+    )
+    assert (rate.finding, rate.effect) == ("inconclusive", pytest.approx(0.4, rel=1e-9))
+    assert (rate.effect_lower, rate.effect_upper) == (
+        pytest.approx(-0.5040942731930754, rel=1e-9),
+        pytest.approx(4.869745145781734, rel=1e-9),
+    )
 
 
 def test_a_covariate_out_of_balance_is_noted():

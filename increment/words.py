@@ -54,7 +54,7 @@ _TABLE = {
     ("diff_se",): "the standard error of the diff, in the metric's units",
     ("control_se", "treatment_se"): "the standard error of each arm's plain average, rate or "
     "ratio. A row tested once by Welch or exactly has them, with or without covariates, "
-    "unless its users are clustered; "
+    "unless its users are clustered; a look has them for a mean or a conversion; "
     "a long-term row has them only when its index scores a column; other rows do not",
     ("df",): "the degrees of freedom of the test: the fewer, the wider the interval",
     ("role",): "what the metric is for: a primary or a guardrail decides, a secondary informs",
