@@ -14,11 +14,12 @@ from functools import partial
 
 import numpy as np
 
+from increment import compare
 from increment.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
 from increment.columns import among
 from increment.errors import listed, one_of, refuse
 from increment.metrics import Metric, written
-from increment.moments import Moments, bernoulli, covariance, exact_mean
+from increment.moments import Moments, bernoulli, covariance, exact_mean, mean
 from increment.numerics import Ends, down, gap_skewness, nearest
 from increment.plan import beyond_margin, finished, first_test, select
 from increment.sample_ratio import SampleRatio, worst
@@ -44,7 +45,7 @@ PRICE = (  # sized for 14 looks
 )
 UNBALANCED = 0.001  # the level at which a covariate's difference is noted, at any look
 GOLDEN = (math.sqrt(5.0) - 1.0) / 2.0
-unfilled = ("control", "treatment", "p_value")  # default columns a look has nothing for
+unfilled = ("p_value",)  # default columns a look has nothing for
 
 
 # What may be combined (§7.1, §7.2)
@@ -406,12 +407,21 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         name, shift = cell.metric.index.furthest(control)
         extra |= {"furthest_input": name, "furthest_input_shift": shift}
     counted = cell.metric is None or cell.metric.kind == "conversion"
+    index = None if cell.metric is None else cell.metric.index
+    plain = _plain_arms(cell, counted=counted)
+    # A fitted index's own error in its weights is not in an arm's plain error.
+    plain_errors = index is None or index.units is None
+    for side, (_, error) in zip(("control", "treatment"), plain, strict=True):
+        if error is not None and plain_errors:
+            extra[f"{side}_se"] = error
     return Row(
         key=cell.key,
         method="exact" if isinstance(estimate, SeenCounts) else "asymptotic",
         n_control=control.n if control else 0,
         n_treatment=treatment.n if treatment else 0,
         successes=(control.successes, treatment.successes) if counted and estimate else None,
+        control=plain[0][0],
+        treatment=plain[1][0],
         lift=_effect(point, (lower, upper), test),
         diff=difference,
         scale="lift" if difference is None else "diff",
@@ -420,6 +430,42 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         reason=reason,
         extra=extra,
     )
+
+
+def _plain_arms(cell: _PlannedCell, *, counted: bool) -> list[tuple[float | None, float | None]]:
+    """Each arm's plain average and its standard error, as a look shows them.
+
+    A ratio's average is its sum over the sum of its denominator, which needs a positive
+    denominator in that arm. A long-term index's arms are its inputs, so its averages are of the
+    predicted outcome, which needs both arms.
+    """
+    control, treatment = cell.arms
+    metric = cell.metric
+    if metric is not None and metric.kind == "ratio":
+        return [_plain(arm, counted=False, ratio=True) for arm in (control, treatment)]
+    if metric is not None and metric.index is not None:
+        if control is None or treatment is None:
+            return [(None, None)] * 2
+        covariate = next(iter(metric.covariates), None)
+        control, treatment = metric.index.weighted_pair((control, treatment), covariate)
+    return [_plain(arm, counted=counted, ratio=False) for arm in (control, treatment)]
+
+
+def _plain(arm: Moments | None, *, counted: bool, ratio: bool) -> tuple[float | None, float | None]:
+    """An arm's plain average and its standard error, the error none for one unit. A ratio is the
+    arm's sum of its first column over its sum of its second; the error is the delta method's.
+    """
+    if arm is None or not arm.n:
+        return None, None
+    if ratio and mean(arm, 1) <= 0:
+        return None, None
+    if counted:
+        arm = bernoulli("", arm.n, arm.successes)
+    if arm.n < 2:
+        value = exact_mean(arm, 0) / exact_mean(arm, 1) if ratio else exact_mean(arm)
+        return float(value), None
+    found = compare.ratio_of(arm) if ratio else compare.mean_of(arm)
+    return float(found.value), found.se
 
 
 def _effect(point: float | None, ends: Ends, test: Test) -> Effect:

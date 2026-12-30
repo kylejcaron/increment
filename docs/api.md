@@ -183,8 +183,8 @@ look = incr.analyze(
 )  # any later look: the plan comes with it
 ```
 ```text
-metric   arm        effect  effect_lower  effect_upper  finding
-revenue  treatment  0.0765  0.0112        0.1462        better
+metric   arm        control  treatment  effect  effect_lower  effect_upper  finding
+revenue  treatment  15.9030  17.1189    0.0765  0.0112        0.1462        better
 effects are lifts, relative to control; 95% intervals
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
@@ -488,6 +488,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | Word | Means |
 |---|---|
 | `control`, `treatment` | each arm's plain average, ratio or rate; where people chose for themselves, the averages after adjustment, with the plain ones as `unadjusted_control` and `unadjusted_treatment` in full detail |
+| `control_se`, `treatment_se` | the standard error of each arm's plain average, rate or ratio. A row tested once by Welch or exactly has them, with or without covariates, unless its users are clustered; a look has them for a mean, a conversion or a ratio; a long-term row has them only when its index scores a column, and a long-term look with an arm missing has none; other rows do not |
 | `effect` | the estimate, on the scale named beside it or under the table |
 | `effect_lower`, `effect_upper` | the ends of the interval: every effect between them still fits the data |
 | `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |

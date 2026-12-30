@@ -333,6 +333,29 @@ def test_the_row_is_the_scored_columns_with_the_weights_error_added(covariate):
         assert (row.method, row.finding, row.role) == ("index", "reported", None)
 
 
+@pytest.mark.parametrize("fitted", [True, False], ids=["fitted", "scored"])
+def test_a_long_term_row_keeps_each_arms_error_only_for_a_scored_index(fitted):
+    # Equal input means in both arms (30 of 100 ones), so the weights add no error to the difference.
+    table = pl.DataFrame(
+        {
+            "arm": np.repeat(["c", "t"], 100),
+            "s1": np.tile(np.r_[np.ones(30), np.zeros(70)], 2),
+        }
+    )
+    if fitted:
+        index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1"])
+    else:
+        index = incr.surrogate.scored("s1", outcome="y")
+    row = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS).rows[0]
+    if fitted:
+        assert "control_se" not in row.extra and "treatment_se" not in row.extra
+    else:
+        # The predicted outcome is the input itself: sample variance 21 / 99 over 100 users.
+        plain = math.sqrt(21 / 9900)
+        assert row.extra["control_se"] == pytest.approx(plain, rel=1e-9)
+        assert row.extra["treatment_se"] == pytest.approx(plain, rel=1e-9)
+
+
 @pytest.mark.parametrize(
     "given",
     [{"by": "place", "segment_correction": "bonferroni"}, {"alternative": "greater"}],
