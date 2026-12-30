@@ -327,6 +327,8 @@ def test_a_warehouse_gives_the_page_its_table_would():
     checks = [one.held["health"].partition("Results needing")[0] for one in (page, alone)]
     assert checks[0].strip() == checks[1].strip()
     assert "Time series" in page.held["explore"]
+    boxes = [given.get("data-set") for _, given in page.tags]
+    assert "days:completed" in boxes  # a log has its windows on the measures
     back = incr.conversion("back")  # on day 1 or later, which is never complete
     left = read(logged(table()), plan.replace(metrics=[*metrics, back]), trend="completed")
     assert "Trajectory" in left.held["explore"]
@@ -458,6 +460,7 @@ def test_a_style_of_your_own_comes_last_and_cannot_end_the_style():
             "parts",
         ),
         ({"interactions": "not a scan"}, "invalid_option", "interactions"),
+        ({"interactions": "a scan", "parts": "readout"}, "conflicting_option", "parts"),
         ({"data": "twice"}, "invalid_option", "data"),
         ({"data": "others"}, "invalid_option", "data"),
         ({"data": table().drop("spend"), "spec": spec()}, "unknown_column", "metrics"),
@@ -497,6 +500,22 @@ def test_nothing_is_read_by_segment_or_day_for_a_page_that_does_not_show_it(monk
     page = read(frame, plan.replace(by="country", trend="daily"), parts=["readout", "report"])
     assert asked == [(None, None)]
     assert "Effects by" not in page.held["readout"]
+
+
+@pytest.mark.parametrize("days", [None, 2])
+def test_completed_days_are_a_view_of_their_own_only_for_a_metric_with_a_window(days):
+    frame, plan = panel()
+    page = incr.dashboard.html(frame, plan.replace(metrics=[incr.mean("spend", days=days)]))
+    assert ("Completed windows only" in page) == (days is not None)
+    assert "Daily" in page
+
+
+def test_a_view_that_was_refused_is_named_also_without_the_readout():
+    page = read(*panel(), by=["country", "city"], parts=["explore", "health"])
+    for tab in ("explore", "health"):
+        said = page.held[tab].partition("Not on this page")[2]
+        assert "Effects by segment of city" in said, tab
+        assert "Effects by segment of city and by day, daily" in said, tab
 
 
 @pytest.mark.parametrize(

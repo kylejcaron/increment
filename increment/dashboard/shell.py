@@ -9,8 +9,9 @@ from pathlib import Path
 
 import increment as incr
 from increment.dashboard import explore, health, hero, panel, readout, report, tables, views
-from increment.dashboard.layout import Page
-from increment.dashboard.markup import Html, h
+from increment.dashboard import interactions as interaction_view
+from increment.dashboard.layout import Page, lacking
+from increment.dashboard.markup import Html, folded, h, joined
 from increment.dashboard.text import Words
 from increment.errors import check_choice, refuse
 
@@ -67,21 +68,19 @@ def show(
     `parts` names the tabs to show, all of them if left out: "readout", "explore" (by segment, over
     time and interactions), "health" (of the data) and "report" (to send or print). They keep that
     order; arm sizes that do not fit and checks to look into are named on top whichever you choose.
-    `interactions` is the scan of `incr.overlap`, which the explore tab then shows.
+    `interactions` is `incr.overlap.scan(..., experiment=<this one>)`: which others change its
+    effect.
 
     `symbols` says what a metric's numbers are in: `{"revenue": "$", "latency": "ms", "share": "%"}`.
     `about` is what a reader should know of the experiment, by name. `css` is added after the page's
     own style, whose colours are the variables at its top.
     """
     trend = (trend,) if isinstance(trend, str) else trend
-    named = _parts(parts, by, trend)
-    if interactions is not None and not (
-        isinstance(interactions, incr.overlap.Overlap)
-        and all(row.experiment is not None for row in interactions.rows)
-    ):
-        given, route = type(interactions).__name__, "interactions=incr.overlap.scan(...)"
-        reason = "the page shows pairs of experiments, as a scan compares them"
-        refuse("invalid_option", field="interactions", value=given, route=route, reason=reason)
+    shown = interactions is not None
+    named = _parts(parts, by=by, trend=trend != TREND, interactions=shown)
+    if shown:
+        first = data[0] if isinstance(data, (list, tuple)) and data else data
+        interaction_view.check(interactions, spec or getattr(first, "spec", None))
     found = _views(data, spec, by, trend, explore="explore" in named)
     words = Words(found.metrics, views.check_symbols(symbols, found))
     head = [
@@ -102,6 +101,9 @@ def show(
     panes = {name: inside for name in named if (inside := draws[name]()) is not None}
     if not panes:
         views.refuse_empty(found)
+    if "readout" not in panes and (lacks := lacking(page)):  # which the Readout says itself
+        for name in {"explore", "health"} & panes.keys():
+            panes[name] = joined([panes[name], folded("Not on this page", lacks)])
     state = f"tab:{next(iter(panes))} {explore.opening(page, interactions)}"
     shell = h(
         "div",
@@ -158,20 +160,20 @@ def _views(
                 )
         return views.of_results(held)
     columns = (by,) if isinstance(by, str) else by
+    if trend == TREND and not views.windowed(data, spec):
+        trend = TREND[:2]  # without a window every unit is complete, and the days are the same
     return views.of_data(data, spec, columns, trend, explore=explore)
 
 
-def _parts(
-    parts: str | Sequence[str] | None, by: str | Sequence[str], trend: Sequence[str]
-) -> list[str]:
-    """The tabs to show, in reading order."""
+def _parts(parts: str | Sequence[str] | None, **asked: object) -> list[str]:
+    """The tabs to show, in reading order. What was `asked` for needs the tab Explore."""
     if parts is None:
         return list(TABS)
     named = [parts] if isinstance(parts, str) else list(parts)
     for one in named or [""]:
         check_choice("parts", one, tuple(TABS))
-    for field, asked in (("by", by), ("trend", trend != TREND)):
-        if asked and "explore" not in named:
+    for field, given in asked.items():
+        if given and "explore" not in named:
             route, reason = f"'explore' in parts=, or without {field}=", "parts= leaves out explore"
             refuse(
                 "conflicting_option", field="parts", value=str(named), route=route, reason=reason

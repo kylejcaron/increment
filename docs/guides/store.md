@@ -100,10 +100,10 @@ incr.dashboard.html(
 The file opens anywhere and loads nothing from the network. It has four tabs, in this order, and `parts=` keeps the ones you name:
 
 - **Readout**: the primary effect, whether the plan passes, and the table of effects. Click a metric to open its evidence. *About this experiment* under the table holds the plan, how to read the intervals, and what the page does not show. `about={"Owner": "kyle"}` adds your own lines to the plan.
-- **Explore**: effects by segment (`by=`), over time (`trend=`) and interactions from `incr.overlap.scan` (`interactions=`).
+- **Explore**: effects by segment (`by=`), over time (`trend=`) and interactions (`interactions=incr.overlap.scan(..., experiment="checkout")`, with this experiment's column).
 - **Health**: arm sizes against the plan, shares by day, and the other data checks.
 - **Report**: the whole experiment on one sheet to print, with its CSV of every column. Each chart in Explore has its own CSV.
 
-`by=` and `trend=` need `explore` among the parts. Arm sizes that do not fit the plan and checks to look into are named on top, whichever tabs you choose. `incr.dashboard.show(df, spec)` puts the same page in a notebook.
+`by=`, `trend=` and `interactions=` need `explore` among the parts. Arm sizes that do not fit the plan and checks to look into are named on top, whichever tabs you choose. `incr.dashboard.show(df, spec)` puts the same page in a notebook.
 
-`trend=` picks the days to show: `cumulative` (everything up to each day), `daily` (each day alone) and `completed` (only units whose metric's window is over). All three are shown unless you name fewer. In `symbols`, `$` goes before a number, `ms` after it, and `%` shows a share as a percentage. In place of data and spec, both take a finished result or a list of them, such as a look and the same call with `by=`; the page then names what it lacks, and the call that brings it.
+`trend=` picks the days to show: `cumulative` (everything up to each day), `daily` (each day alone) and `completed` (only units whose metric's window is over). The first two are shown unless you name others, and `completed` too when a metric has a window. In `symbols`, `$` goes before a number, `ms` after it, and `%` shows a share as a percentage. In place of data and spec, both take a finished result or a list of them, such as a look and the same call with `by=`; the page then names what it lacks, and the call that brings it.

@@ -11,7 +11,7 @@
 | Health | arm sizes against the plan, shares by day, the other checks | `result.sample_ratio`, `incr.health.by_day`, `incr.health.check` |
 | Report | the whole experiment on one sheet to print, with the CSV of every column | the whole result |
 
-The tabs keep their order. `parts=` names the ones to show. `by=` and `trend=` need `explore` among them, or they are refused. `trend=` shows cumulative, daily and completed days unless you name fewer.
+The tabs keep their order. `parts=` names the ones to show. `by=`, `trend=` and `interactions=` need `explore` among them, or they are refused. `trend=` shows cumulative and daily days, and completed ones when a metric has a window, unless you name them.
 
 ## 2. Inputs and refusals
 
@@ -23,11 +23,11 @@ The tabs keep their order. `parts=` names the ones to show. `by=` and `trend=` n
 | two results with the same `by` and `trend`; results of different experiments | `invalid_option` on `data` |
 | `symbols` names a metric that is not on the page | `invalid_option` on `symbols` |
 | a word in `parts` that is no tab | `invalid_option` on `parts` |
-| `by=` or `trend=` when `parts=` leaves `explore` out | `conflicting_option` on `parts` |
-| `interactions=` is no scan | `invalid_option` on `interactions` |
+| `by=`, `trend=` or `interactions=` when `parts=` leaves `explore` out | `conflicting_option` on `parts` |
+| `interactions=` is no scan of this page's experiment (`experiment=`) | `invalid_option` on `interactions` |
 | the parts named have nothing to show | refused, with the route |
 
-Whatever the first call refuses is the page's own refusal. Any other view that is refused is listed in the About block with its reason and route, and the rest stand.
+Whatever the first call refuses is the page's own refusal. Any other view that is refused is listed with its reason and route, and the rest stand: in the About block, or under Explore and Health on a page without the Readout.
 
 ## 3. What a reader is told
 

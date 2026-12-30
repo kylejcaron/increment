@@ -2,7 +2,7 @@
 
 import increment as incr
 from increment.dashboard import tables
-from increment.dashboard.layout import Page, jump, note
+from increment.dashboard.layout import Page, jump, lacking, note
 from increment.dashboard.markup import Html, facts, h, joined, listed
 from increment.dashboard.panel import reading
 
@@ -23,10 +23,6 @@ def tab(page: Page) -> Html | None:
 def _about(page: Page, result: incr.Result) -> Html:
     shares = result.sample_ratio.expected or {}
     planned = ", ".join(f"{arm} {share:g}" for arm, share in shares.items())
-    lacking = [
-        joined([h("strong", f"{'; '.join(one.views)}: "), f"{one.why}. ", h("code", one.route)])
-        for one in page.views.missing
-    ]
     saved = page.views.saved or result.provenance.get("plan_saved")
     said = (
         f"{saved}; its file says so, which is no proof" if saved else "This page does not show it"
@@ -35,7 +31,7 @@ def _about(page: Page, result: incr.Result) -> Html:
         "Plan": facts([*page.about.items(), ("Planned shares", planned), ("Plan saved", said)]),
         "How to read the intervals": listed(reading(result.rows)),
         "Cautions": None if "health" in page.parts else listed([note(one) for one in result.notes]),
-        "Not on this page": listed(lacking),
+        "Not on this page": lacking(page),
     }
     noted = len(result.notes)
     many = f"{noted} caution{'s' * (noted != 1)}"

@@ -2,10 +2,12 @@
 
 from typing import Any
 
+import increment as incr
 from increment.dashboard.layout import choice, note, pick
 from increment.dashboard.markup import Html, folded, h, joined, table
 from increment.dashboard.tables import ROLE, estimates, fragment, title
 from increment.dashboard.text import PERCENT, PLAIN, TONES, Format, confidence, count
+from increment.errors import refuse
 
 INTERACTION = "interaction"  # the comparison of an experiment with another one's arms
 PP = Format(100.0, decimals=1)  # percentage points, the unit in the heading
@@ -13,8 +15,25 @@ PP_WORDS = Format(100.0, after="\u00a0pp", decimals=1)
 SIDES = ("higher", "lower")  # an interaction has a side, never a good or bad one
 
 
+def check(overlap: Any, spec: incr.Spec | None) -> None:
+    """Refuse what is not a scan of this experiment's own effect."""
+    rows = overlap.rows if isinstance(overlap, incr.overlap.Overlap) else ()
+    of, others = {row.experiment for row in rows}, {row.other for row in rows}
+    arm = spec and spec.arm
+    named = arm in of | others  # a table of one experiment may call its arms otherwise
+    if len(of) == 1 and None not in of and (arm in of or not named):
+        return
+    refuse(
+        "invalid_option",
+        field="interactions",
+        value=type(overlap).__name__,
+        route=f"incr.overlap.scan(..., experiment='{arm if named else '<this experiment>'}')",
+        reason="the page shows what changes the effect of its own experiment",
+    )
+
+
 def detected(overlap: Any) -> bool:
-    """Whether any pair of experiments has an interaction with a side."""
+    """Whether an interaction with another experiment has a side."""
     return any(r.comparison == INTERACTION and r.finding in SIDES for r in overlap.rows)
 
 
@@ -30,7 +49,7 @@ def opening(overlap: Any) -> str:
 def tab(overlap: Any) -> Html:
     """Each metric's pairs with the change in its effect; one pair open beneath its table."""
     metrics = _metrics(overlap)
-    others = max(len({n for r in overlap.rows for n in (r.experiment, r.other)}) - 1, 0)
+    others = len({row.other for row in overlap.rows})
     head = h(
         "div",
         h("h3", "Did another experiment change this effect?"),
@@ -54,18 +73,16 @@ def _rows(overlap: Any, metric: str) -> list[Any]:
 
 def _metric(overlap: Any, index: int, metric: str) -> Html:
     rows, opened = _rows(overlap, metric), opening(overlap).split()
-    focal = len({row.experiment for row in overlap.rows}) == 1
     conversion = any(g.metric == metric and g.successes is not None for g in overlap.groups)
     lift = all(row.lift is not None for row in rows)
     points = lift or conversion  # the change is in percentage points
-    first = "Other experiment" if focal else "Experiments"
+    first = "Other experiment"
     cells, details = [], []
     for given, row in enumerate(rows):
         pair = f"{index}-{given}"
-        name = row.other if focal else f"{row.experiment} × {row.other}"
         side = f"{row.finding.capitalize()} with {row.other} on"
         said = side if row.finding in SIDES else "None detected"
-        control = pick(name, "pair", pair, on=f"pair:{pair}" in opened)
+        control = pick(row.other, "pair", pair, on=f"pair:{pair}" in opened)
         cells.append({first: control} | _cells(pair, row, PP if points else PLAIN, said, lift=lift))
         details.append(_detail(overlap, row, pair, conversion=conversion))
     cells.sort(key=lambda cell: cell["found"] in ("None detected", "Unavailable"))

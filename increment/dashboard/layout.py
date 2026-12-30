@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import increment as incr
-from increment.dashboard.markup import Html, h, joined
+from increment.dashboard.markup import Html, h, joined, listed
 from increment.dashboard.text import Words
 from increment.dashboard.views import Views
 
@@ -37,6 +37,14 @@ class Page:
         treated = dict.fromkeys(row.arm for row in rows)
         colours = {arm: ARMS[n % len(ARMS)] for n, arm in enumerate(treated)}
         return dict.fromkeys((row.control_arm for row in rows[:1]), CONTROL) | colours
+
+
+def lacking(page: Page) -> Html | None:
+    """The views that were refused, each with its reason and the way to it."""
+    return listed(
+        joined([h("strong", f"{'; '.join(one.views)}: "), f"{one.why}. ", h("code", one.route)])
+        for one in page.views.missing
+    )
 
 
 def straddled(sizes: object) -> bool:

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple, NoReturn
 
 import increment as incr
+from increment import days
 
 WHOLE, SEGMENTS, DAYS = "Results", "Effects by segment", "Effects by day"
 SHARES = "Arm sizes by day"
@@ -116,7 +117,9 @@ def of_data(
         if found is not None:
             views.split(found)
     for column in (None, *columns):
-        shown, view = (views.split_days, SPLIT_DAYS) if column else (views.days, DAYS)
+        shown, view = views.days, DAYS
+        if column:
+            shown, view = views.split_days, f"{SEGMENTS} of {column} and by day"
         for one in trends:
             held = source if one == summed else data
             found = _most(views, f"{view}, {one}", held, by_day, by=column, trend=one)
@@ -210,6 +213,15 @@ def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str
     for metric, refused in lost:
         views.lack(f"{view}: {metric.name}", refused)
     return views.ask(view, lambda: ask(kept))
+
+
+def windowed(data: object, spec: incr.Spec | None) -> bool:
+    """Whether some metric counts only a unit's first days, so that one can be complete or not."""
+    if isinstance(data, incr.Summary):
+        return True  # it holds one trend, which may be this one
+    if _logged(data) and any(getattr(m, "after", None) for m in data.measures.values()):
+        return True
+    return any(map(days.windowed, (spec and spec.metrics) or ()))
 
 
 def _logged(data: object) -> bool:
