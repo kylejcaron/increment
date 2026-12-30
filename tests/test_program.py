@@ -753,6 +753,7 @@ def test_a_launch_that_is_not_true_or_false_is_refused(tmp_path):
         tracked(tmp_path, results, columns)
     assert refused.value.code == "invalid_option"
     assert refused.value.details["rows"] == (1, 2, 3)
+    assert refused.value.route.startswith("experiments=")
 
 
 def test_a_pandas_launch_column_with_a_missing_value_is_read(tmp_path):
