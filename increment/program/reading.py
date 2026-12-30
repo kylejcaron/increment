@@ -157,17 +157,17 @@ def _one(
         return ExperimentEstimate(reason="sample_ratio_mismatch", monitored=looks)
     estimate = pool.estimate(row, scale)
     if estimate is None and not looks:
-        return ExperimentEstimate(reason=row.reason or "no_error_on_scale", monitored=looks)
+        return ExperimentEstimate(reason=_lost(row, scale, "no_error_on_scale"), monitored=looks)
     if long_term:
         return ExperimentEstimate(reason="shared_index", monitored=looks)
     if plain:
         got = _plain(row, scale)
         if isinstance(got, str):
-            return ExperimentEstimate(reason=row.reason or got, monitored=looks)
+            return ExperimentEstimate(reason=_lost(row, scale, got), monitored=looks)
         y, v, df = got
         return ExperimentEstimate(y=y, v=v, df=df, monitored=looks, plain=True, notes=notes)
     y, v = estimate
-    return ExperimentEstimate(y=y, v=v, df=row.df, monitored=looks, notes=notes)
+    return ExperimentEstimate(y=y, v=v, df=_df(row, scale), monitored=looks, notes=notes)
 
 
 def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | str:
@@ -181,18 +181,46 @@ def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | st
         v = se_c**2 + se_t**2
         if not _usable(v):
             return "no_error_on_scale"
-        return treatment - control, v, welch_df(se_c, counts[0] - 1, se_t, counts[1] - 1)
+        return treatment - control, v, _arm_df(row, scale)
     if control <= 0 or treatment <= 0:
         return "nonpositive_mean"
     v = (se_c / control) ** 2 + (se_t / treatment) ** 2
     if not _usable(v):
         return "no_error_on_scale"
-    return math.log(treatment / control), v, None
+    return math.log(treatment / control), v, _arm_df(row, scale)
 
 
 def _usable(v: float) -> bool:
     """A variance that can divide: positive, finite, and not lost to underflow."""
     return sys.float_info.min <= v < math.inf
+
+
+def _lost(row: ResultRow, scale: str, reason: str) -> str:
+    """The row's own reason where the row has no point on the scale; else the reader's."""
+    if getattr(row, scale) is None and row.reason is not None:
+        return row.reason
+    return reason
+
+
+def _df(row: ResultRow, scale: str) -> float | None:
+    """The row's own df on the scale it shows; on the other scale, Welch's from the arms."""
+    return row.df if row.scale == scale else _arm_df(row, scale)
+
+
+def _arm_df(row: ResultRow, scale: str) -> float | None:
+    """Welch's df from the arms' errors (relative ones on lift), or None where the arms lack them."""
+    control, treatment = row.control, row.treatment
+    se_c, se_t = _arm_errors(row)
+    counts = _counts(row)
+    if None in (control, treatment, se_c, se_t) or counts is None or min(counts) < 2:
+        return None
+    if scale == "lift":
+        if control <= 0 or treatment <= 0:
+            return None
+        se_c, se_t = se_c / control, se_t / treatment
+    if not _usable(se_c**2 + se_t**2):
+        return None
+    return welch_df(se_c, counts[0] - 1, se_t, counts[1] - 1)
 
 
 def _quotients(row: ResultRow) -> tuple[float | None, float | None]:
@@ -233,7 +261,8 @@ def _definition(result: Result, metric) -> dict[str, object]:
 
 
 def _days(result: Result, metric) -> object | None:
-    """The metric's days, or "all" for no end; from the spec, else from the measure in the warehouse."""
+    """The metric's window: its days, "all" for no end, or a band (first, after); from the spec or
+    the warehouse measure."""
     if metric.days is not None:
         return metric.days
     if result.spec.date is not None:
@@ -242,6 +271,10 @@ def _days(result: Result, metric) -> object | None:
     if measures is None or not metric.measured:
         return None
     measure = json.loads(measures).get(metric.measured[0])
-    if measure is None or "days" not in measure:
+    if measure is None:
         return None
-    return "all" if measure["days"] is None else measure["days"]
+    if "days" in measure:
+        return "all" if measure["days"] is None else measure["days"]
+    if measure.get("band") is not None:
+        return tuple(measure["band"])
+    return None

@@ -134,6 +134,7 @@ CASES = [
                 plain=True,
                 reason=None,
                 notes=("read_plain", "small_arms"),
+                df=welch(0.3 / 10, 9000, 0.4 / 11, 1000),
                 q_control=(0.3 / 10) ** 2,
                 q_treatment=(0.4 / 11) ** 2,
             ),
@@ -173,6 +174,7 @@ CASES = [
                 monitored=True,
                 notes=("monitored",),
                 reason=None,
+                df=welch(0.3 / 10, 5000, 0.4 / 11, 5000),
                 q_control=(0.3 / 10) ** 2,
                 q_treatment=(0.4 / 11) ** 2,
             ),
@@ -332,7 +334,7 @@ CASES = [
         None,
         {
             "lift": want(reason="unreliable_lift", y=None, monitored=True),
-            "diff": want(reason="unreliable_lift", y=None, monitored=True),
+            "diff": want(reason="no_plain_estimate", y=None, monitored=True),
         },
         id="15-look-without-arm-errors-keeps-its-own-reason",
     ),
@@ -421,9 +423,61 @@ CASES = [
         None,
         {
             "lift": want(y=math.log(1.1), df=30.0, reason=None),
-            "diff": want(y=1.0, df=30.0, reason=None),
+            "diff": want(y=1.0, df=welch(0.3, 5000, 0.4, 5000), reason=None),
         },
-        id="21-row-degrees-of-freedom-on-both-scales",
+        id="21-shown-lift-degrees-of-freedom-and-diff-from-arm-errors",
+    ),
+    pytest.param(
+        result(
+            [
+                arms_row(
+                    n_control=20,
+                    n_treatment=20,
+                    control=1.0,
+                    treatment=10.0,
+                    diff=9.0,
+                    lift=9.0,
+                    log_lift_se=0.05,
+                    scale="diff",
+                    df=welch(0.3, 20, 0.4, 20),
+                )
+            ]
+        ),
+        "y",
+        None,
+        {
+            "diff": want(y=9.0, df=welch(0.3, 20, 0.4, 20), reason=None),
+            "lift": want(
+                y=math.log(10.0),
+                v=0.05**2,
+                df=welch(0.3 / 1.0, 20, 0.4 / 10.0, 20),
+                reason=None,
+            ),
+        },
+        id="22-shown-diff-degrees-of-freedom-and-lift-from-relative-errors",
+    ),
+    pytest.param(
+        result(
+            [arms_row(arm_errors=False, reason="one_sided")],
+            sequential=incr.Sequential(method="asymptotic"),
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="no_plain_estimate", y=None, monitored=True),
+            "diff": want(reason="no_plain_estimate", y=None, monitored=True),
+        },
+        id="23-row-reason-not-shown-where-the-row-has-its-point",
+    ),
+    pytest.param(
+        result([arms_row(log_lift_se=None, reason="one_sided")]),
+        "y",
+        None,
+        {
+            "lift": want(reason="no_error_on_scale", y=None),
+            "diff": want(y=1.0, reason=None),
+        },
+        id="24-row-reason-not-shown-without-an-error-on-the-scale",
     ),
 ]
 
@@ -559,6 +613,37 @@ def test_an_uncapped_metric_and_one_capped_at_100_are_different_definitions():
     assert left_out(out, "capped", "other_definition")
     assert included(out, "uncapped_a") and included(out, "uncapped_b")
     assert included(out, "uncapped_c")
+
+
+def band_result(measure, created):
+    return result([arms_row()], [incr.mean("y")], created=created, measures={"y": measure})
+
+
+def test_a_retention_band_is_compared_as_its_own_window():
+    reads = {
+        "b1_8a": read(band_result({"kind": "occurred", "band": [1, 8]}, "2026-01-01"), "y"),
+        "b1_8b": read(band_result({"kind": "occurred", "band": [1, 8]}, "2026-01-02"), "y"),
+        "b1_15": read(band_result({"kind": "occurred", "band": [1, 15]}, "2026-01-03"), "y"),
+    }
+    out = agree(reads)
+    assert left_out(out, "b1_15", "other_definition")
+    assert included(out, "b1_8a") and included(out, "b1_8b")
+
+
+def test_a_band_is_not_a_number_of_days():
+    reads = {
+        "band_a": read(band_result({"kind": "occurred", "band": [1, 8]}, "2026-01-01"), "y"),
+        "band_b": read(band_result({"kind": "occurred", "band": [1, 8]}, "2026-01-02"), "y"),
+        "days_8": read(mean_result(days=8, created="2026-01-03"), "y"),
+    }
+    out = agree(reads)
+    assert left_out(out, "days_8", "other_definition")
+    assert included(out, "band_a") and included(out, "band_b")
+
+
+def test_a_measure_with_only_pre_days_says_nothing_of_days():
+    out = read(band_result({"kind": "total", "pre_days": 7}, "2026-01-01"), "y")
+    assert "days" not in out.definition
 
 
 def test_a_metric_read_by_day_has_all_days():
