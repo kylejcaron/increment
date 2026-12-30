@@ -6,7 +6,7 @@
 
 Each scale (`lift`, `diff`) gets an average and a forecast; there is one total.
 
-- `average`: the mean true effect of the included experiments, with equal weights. For a lift it is `expm1(mean(log1p(lift)))`, the geometric average. It is below the ordinary mean when lifts vary widely. It does not estimate the effect of experiments the programme could run.
+- `average`: the mean true effect of the included experiments, with equal weights. For a lift it is `expm1(mean(log1p(lift)))`, the compound (geometric) average: the lift that, repeated once per experiment, multiplies up to the same change as the experiments' own lifts. It is below the ordinary mean when lifts vary widely. It does not estimate the effect of experiments the programme could run.
 - `next_lower`, `next_upper`, `chance_above_zero`: the true effect of the next experiment like these, a fresh draw from the fitted model.
 - `shipped` (`total`, `lower`, `upper`): units times true difference, summed over the counted launched experiments.
 
@@ -65,7 +65,7 @@ Each result with an estimate on either scale votes field by field. The value mos
 
 **Differences.** With `K` experiments, `average = sum(y) / K` and its error is `sqrt(sum v) / K`. The degrees of freedom are Satterthwaite's, `(sum v)² / sum(v² / df)`. A row without `df` adds to `sum v` and to nothing in the denominator. If no row has `df`, the ends are Normal.
 
-**Lifts.** The average is taken on the logarithm, with three corrections.
+**Lifts.** The average is taken on the logarithm of `1 + lift`, so it is the compound average `expm1(mean(log1p(lift)))`, with three corrections.
 
 The first corrects each experiment that has arm errors:
 
@@ -93,7 +93,11 @@ E q̂ = q - 2k + 3q²
 Cov(log(average), q̂) = k - 2q²
 ```
 
-The lean per arm is `-2k/3 + 3q²/4`, and the variance beyond `q̂` is `2k - 5q²/2`. Substituting `k = Cov + 2q²` gives `-(2/3) Cov - (7/12) q²` and `2 Cov + (3/2) q²`. Replacing `k` by the covariances across experiments gives `S` and `V` as `averages.py` computes them. The expansion assumes that true lifts are unrelated to the `q`s. The Lajeunesse correction is from the paper; the bands 0.05 and 0.15 are chosen, not derived.
+The lean per arm is `-2k/3 + 3q²/4`, and the variance beyond `q̂` is `2k - 5q²/2`. Substituting `k = Cov + 2q²` gives `-(2/3) Cov - (7/12) q²` and `2 Cov + (3/2) q²`.
+
+Because `y = log(treatment average) - log(control average)` and the arms are independent, `Cov(y, q_t) = Cov(log t, q_t)` and `Cov(y, q_c) = -Cov(log c, q_c)`; so `k_t - k_c = Cov(y, q_c + q_t) + 2(q_t² - q_c²)`, which gives `S`'s lean `-(2/3) Cov(y, q_c + q_t) + (7/12)(q_c² - q_t²)`, and `k_t + k_c = Cov(y, q_t - q_c) + 2(q_c² + q_t²)`, which gives `V = 2 Cov(y, q_t - q_c) + 1.5 (q_c² + q_t²)`, each averaged over the experiments.
+
+Replacing `k` by the covariances across experiments gives `S` and `V` as `averages.py` computes them. The expansion assumes that true lifts are unrelated to the `q`s. The Lajeunesse correction is from the paper; the bands 0.05 and 0.15 are chosen, not derived.
 
 The ends of a lift average are Student's t on the Satterthwaite degrees of freedom. From ten experiments on, where any had looks, they are Normal (section 6).
 
@@ -244,7 +248,7 @@ Programmes whose truth was above or below the range:
 - Averages held 91.5% to 97.5% on differences and 92.0% to 97.5% on lifts, and next experiments 90.5% to 100%, across the twelve settings with alike effects.
 - With looks, every programme at 30 experiments carried `monitored_corrected`.
 
-Reasons and notes: every programme with uneven arms carried `small_arms`; `skewed_lifts` appeared in 1 to 23 of 200 programmes at uneven arms and in one mixed-size programme; `lifts_too_skewed` never. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, and 0 to 77 at 30 and 100. A programme took 0.3 to 2.3 seconds, analyses included.
+Reasons and notes: every programme with uneven arms carried `small_arms`; `skewed_lifts` appeared in 1 to 23 of 200 programmes at uneven arms and in one mixed-size programme; `lifts_too_skewed` never. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, and 2 to 77 at 30 and 100. A programme took 0.3 to 2.3 seconds, analyses included.
 
 The lift limit was checked with the probe in section 2, which draws averages directly, not through the package's own code.
 

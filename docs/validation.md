@@ -65,7 +65,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 - [long-term effects](guides/long-term.md): a surrogate index checked on past experiments, and how often its interval holds
 
-The track record was simulated on 200 programmes at each of 14 settings, each through `incr.analyze` and `incr.program.record` ([what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured)). The average's range held 92% to 98% of the time and the forecast's 90.5% to 99%, against 95% stated. The total's range held 85% to 98% of the time when a few experiments had very large effects, below 90% in three of the six settings, and 95% to 99% when effects were alike. At uneven arms, 44 of its 45 misses lay above the range.
+The track record was simulated on 200 programmes at each of 19 settings, each through `incr.analyze` and `incr.program.record` ([what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured)). Where effects were alike, the average's range held 91.5% to 97.5% of the time, the forecast's 90.5% to 100% and the total's 94.3% to 99.2%, against 95% stated. With a few very large effects, the total's range held 85.3% to 97.5%, and below 90% in four of its seven settings. At uneven arms with a few very large effects, 46 of the 47 misses of the total lay above the range, over 10, 30 and 100 experiments.
 
 ## With every change
 
@@ -79,7 +79,7 @@ The fast tests run on every change to the code. They hold results to SciPy, to f
 - **A strong covariate from before.** In the public sets the best one takes little off the error, or is not balanced.
 - **Percentiles, cross-fitted adjustment, shrunken segments and priors** have only 0.1, a bootstrap or simulations beside them. Agreement with 0.1 is weak evidence, as 0.2 was written to give its numbers.
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
-- **The track record beyond a skewed mean.** Its simulations used a skewed mean only. Ratios, clustered users and several treatment arms were not simulated.
+- **The track record beyond a skewed mean.** Its simulations covered a heavily skewed mean only: ratios, clustered users, several treatment arms and other metrics were not simulated. The lift limit is the package's own code.
 
 
 ## Tell us about a number that is wrong

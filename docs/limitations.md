@@ -180,15 +180,15 @@ What a check cannot show:
 ### Track record
 
 - Launched changes are assumed to add up without overlap, each unit counted once over the metric's window and nothing later. The total depends on it.
-- Under ten experiments the forecast and the total lean on the model's assumptions. The note `few_experiments` says so.
-- The total's 95% range held 85% to 89% of the time in three of six simulated settings where a few experiments had effects many times larger than the rest. At uneven arms, 44 of its 45 misses lay above the range, so the total understates a rare, very large winner. In the other settings it held 94% to 99%.
+- Under ten experiments the average is noisy, and the forecast and the total lean on the model's assumptions. The note `few_experiments` says so. In the simulated settings with five experiments and alike effects, the average difference held 91.5% to 96.0% of the time, the forecast of the next difference 99.5% to 100%, and the total 94.3% to 97.1%, against 95% stated.
+- The total's 95% range held 85.3% to 97.5% of the time with a few very large effects, and below 90% in four of its seven settings: 85.3%, 86.2%, 87.3% and 89.2%. At uneven arms (9,000 : 1,000), 46 of its 47 misses at 10, 30 and 100 experiments lay above the range, so there the total understates a rare, very large winner; with even arms the misses fell on both sides. A likely cause, not tested, is that the model pulls a rare, very large winner towards the others. With alike effects the total held 94.3% to 99.2%.
 - With 100 experiments, one arm of 1,000 units against 9,000 and a skewed metric, the forecast of the next difference held 90.5% of the time, and every miss lay above the range, so it leans low. The note `small_arms` names each such experiment.
 - A pooled effect has no correction for experiments with looks (`monitored`), so `record.estimates()` leaves them out.
 - A long-term metric and an encouragement design are not read; they are left out with `shared_index` and `no_row`.
 - A record as of a day reads each experiment as last saved before that day, so a later save does not change an earlier record. An experiment first saved after that day is missing from it (`no_run`).
 - A lift is left out where an arm's average is too close to zero for its noise (`unreliable_lift`). That holds for an experiment estimated with a covariate too, even where its own lift looks precise.
 - When the experiments' standard errors differ by more than a few hundred times, there is no forecast and no total (`model_not_integrated`). A programme close to that limit can take about ten seconds.
-- The simulation covered a skewed mean only: not ratios, clustered users or several treatment arms.
+- The simulation covered a heavily skewed mean only: ratios, clustered users, several treatment arms and other metrics were not simulated. The lift limit is the package's own code, and the simulation did not vary it.
 
 The [guide](guides/track-record.md) shows the calls, and [what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) in the method note gives the simulation's settings and counts.
 
