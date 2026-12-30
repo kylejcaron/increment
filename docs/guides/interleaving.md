@@ -23,6 +23,76 @@ One row per user and ranker, and one column per metric: what that ranker's items
 
 A metric is a count, `incr.mean(column)`, or a yes or no, `incr.conversion(column)`. The table is a dataframe or a warehouse table.
 
+## From your log to the table
+
+For every item you show, log the user, the list's id, the position, the item, its ranker (or none) and its pair, numbered within the list. For every click, log the user, the list's id and the item. The counts cannot be rebuilt later. [The steps of the merge](#what-first_picks-is-for) say what a ranker and a pair are.
+
+Here are three users who saw one list each. `cat` clicked nothing:
+
+```python
+shown = pl.DataFrame(
+    [
+        ("ann", 1, 0, "a", "current", 0),
+        ("ann", 1, 1, "b", "new", 0),
+        ("ann", 1, 2, "c", None, None),
+        ("bob", 2, 0, "d", "new", 0),
+        ("bob", 2, 1, "a", "current", 0),
+        ("bob", 2, 2, "e", "new", 1),
+        ("bob", 2, 3, "b", "current", 1),
+        ("cat", 3, 0, "b", "new", 0),
+        ("cat", 3, 1, "a", "current", 0),
+    ],
+    schema=["user", "list", "position", "item", "ranker", "pair"],
+    orient="row",
+)
+clicked = pl.DataFrame(
+    [("ann", 1, "b"), ("ann", 1, "c"), ("bob", 2, "a"), ("bob", 2, "e"), ("bob", 2, "b")],
+    schema=["user", "list", "item"],
+    orient="row",
+)
+
+per_item = clicked.group_by("user", "list", "item").len("clicks")
+per_user = (
+    shown.join(per_item, on=["user", "list", "item"], how="left")
+    .filter(pl.col("ranker").is_not_null())
+    .group_by("user", "ranker")
+    .agg(pl.col("clicks").sum())
+    .sort("user", "ranker")
+)
+first_picks = dict(
+    shown.filter(pl.col("pair").is_not_null())
+    .sort("position")
+    .group_by("user", "list", "pair")
+    .agg(pl.col("ranker").first())
+    .group_by("ranker")
+    .len()
+    .sort("ranker")
+    .iter_rows()
+)
+per_user
+first_picks
+```
+```text
+shape: (6, 3)
+┌──────┬─────────┬────────┐
+│ user ┆ ranker  ┆ clicks │
+│ ---  ┆ ---     ┆ ---    │
+│ str  ┆ str     ┆ u32    │
+╞══════╪═════════╪════════╡
+│ ann  ┆ current ┆ 0      │
+│ ann  ┆ new     ┆ 1      │
+│ bob  ┆ current ┆ 2      │
+│ bob  ┆ new     ┆ 1      │
+│ cat  ┆ current ┆ 0      │
+│ cat  ┆ new     ┆ 0      │
+└──────┴─────────┴────────┘
+{'current': 1, 'new': 3}
+```
+
+The join starts from what was shown. Starting from the clicks would lose the users who clicked nothing, and make both means too high. The click on `c` counts for nobody, as `c` has no ranker.
+
+`per_user` is the table for `incr.analyze`, and `first_picks` goes into `incr.Interleaved`.
+
 ## The decision
 
 Here are 200 users, of whom some click much more than others, and a new ranker that earns more clicks:
@@ -72,9 +142,7 @@ Toss a new coin for every pair. The check of `first_picks` takes the pairs to be
 
 A fair merge puts each ranker's item first in half of the pairs. Items higher up are chosen more often, so a merge that favours one ranker makes that ranker look better.
 
-Count, for each ranker, the pairs in which its item was placed first. Count them over every merged list you read, whether anyone clicked or not. Name the rankers as the `ranker` column does. If the page ended before the second item of a pair, the pair counts for the item that was shown.
-
-Log for every shown item its ranker, or none, and its pair: the counts cannot be rebuilt later. A user whose lists had no competing pair can be left out.
+Count, for each ranker, the pairs in which its item was placed first. Count them over every merged list you read, whether anyone clicked or not. Name the rankers as the `ranker` column does. If the page ended before the second item of a pair, the pair counts for the item that was shown. A user whose lists had no competing pair can be left out. [From your log to the table](#from-your-log-to-the-table) has the code.
 
 | You give | The result |
 |---|---|
@@ -122,7 +190,7 @@ A note says when fewer than 20 users are compared, or when a yes or no differs w
 
 ## Check the setup first
 
-- **Compare the present ranker with itself, both lists shuffled a little.** Swap some neighbours in each list at random, each list by its own draws and at the same rate. Neither side should win. Two identical lists have no competing items, so they test nothing; and a shuffle of one list only makes that side worse. A finding of `better` or `worse` (`higher` or `lower` without `better=`) points to a fault in the merge, the log or the counting. Chance alone gives such a finding in about 1 of 20 runs.
+- **Compare the present ranker with itself, both lists shuffled a little.** Swap some neighbours in each list at random, each list by its own draws and at the same rate. Neither side should win. Two identical lists have no competing items, so they test nothing; and a shuffle of one list only makes that side worse. The healthy outcome is a finding of `inconclusive`. Give the metric no role here, since a primary that is inconclusive reads `block`. A finding of `better` or `worse` (`higher` or `lower` without `better=`) points to a fault in the merge, the log or the counting. Chance alone gives such a finding in about 1 of 20 runs.
 - **Keep a small group on the present list alone,** beside the group with merged lists. Compare the two groups as an ordinary experiment (`arm="group"`, what each user did on the whole page). This can show that the merged page is much slower or does harm. A small group finds only large differences, and the merged page holds only part of the new ranker's items, so finding nothing does not show that the new ranker is safe.
 
 ## What it does not do yet
@@ -142,6 +210,8 @@ These are refused, before any data is read where the call alone shows it.
 | three or more rankers | merge and compare two at a time, each pair in lists of its own |
 | `incr.Exposures`, or saved totals (`incr.Summary`) | a table with one row per user and ranker |
 
-A mean of values that are not whole numbers, such as amounts with cents, gets no numbers: its row reads `not_a_count`. Use a count or a yes or no.
+Several groups read one by one are not corrected for reading several.
 
-`incr.sample_size` does not size this design. To judge how many users you need, run your ranker against one you made worse on purpose. See how wide the interval is and how large the difference. Four times the users halve the interval.
+A mean of values that are not whole numbers, such as amounts with cents, gets no numbers: its row reads `not_a_count`. Do not turn dollars into cents to get past the check, as a few large amounts can make a difference look sure. Compare a yes or no such as "bought".
+
+`incr.sample_size`, `incr.power` and `incr.mde` do not size this design. To judge how many users you need, run your ranker against one you made worse on purpose. See how wide the interval is and how large the difference. If the interval at `n` users is ±`w` and you want ±`t`, you need about `n (w / t)²` users.

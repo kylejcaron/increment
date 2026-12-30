@@ -14,13 +14,13 @@ One row per metric, of the other ranker against control.
 | lift | `D / c̄`, with the set of lifts `ℓ` not ruled out: `(D - ℓ c̄)² ≤ q² (V_D - 2ℓC + ℓ² V_c)` (Fieller) |
 | p-value of no effect | from `D / √V_D` against Student's t on `n - 1`, see below |
 
-The lift needs `c̄ > 0`; otherwise the row shows the difference (`nonpositive_mean`). When `c̄² ≤ q² V_c`, the set is not one interval with two ends. The lift and p-value stay, the ends are empty (`disconnected_interval`), and the finding is `inconclusive` however small the p-value. A primary with a small p-value then gives `block` (`direction_not_established`) with `better=`, and `not_evaluated` (`direction_unspecified`) without it.
+The lift needs `c̄ > 0`; otherwise the row shows the difference (`nonpositive_mean`). When `c̄² ≤ q² V_c`, the set is not one interval with two ends. The lift stays, its ends are empty (`disconnected_interval`), and the row is tested on the difference, with the paired t's interval, p-value and finding. So the finding does not hang on which ranker is control. A set of lifts alone would read `inconclusive` there however small the p-value.
 
-Two-sided, the p-value is the paired t's. With one side asked (`alternative=`) and the estimate on that side, it is the larger of the paired t's one-sided p-value and `P(T > c̄/√V_c)`: when control's mean is that uncertain, the lift has no end on that side, so "no effect" stays possible.
+Two-sided, the p-value is the paired t's, and so it is where the row is tested on the difference. With one side asked (`alternative=`), a lift that has ends and the estimate on that side, it is the larger of the paired t's one-sided p-value and `P(T > c̄/√V_c)`, which is then below the level.
 
 **One exception.** When all users differ by the same amount, `V_D = 0`, there is no error to test against. With `c̄ > 0` the row has the lift and the difference and no interval, p-value or finding, with the reason `zero_relative_variance`. With `c̄ = 0` it has the difference only and reads `nonpositive_mean`. A paired t would give `p = 0` for a nonzero difference. `V_c` and `C` are set to 0 too, so that the lift does not carry an error from control alone.
 
-**A lift without an error.** When one ranker's values are the same multiple of the other's for every user, 0 included, the lift is exact and has no ends, while the difference has an error unless all users differ alike. The row is then tested on the difference, with the paired t's interval and p-value, and keeps the reason `zero_relative_variance` for the lift. So a ranker that earned nothing is found `worse`.
+**A lift without an error.** It is tested on the difference in the same way. When one ranker's values are the same multiple of the other's for every user, 0 included, the lift is exact and has no ends, while the difference has an error unless all users differ alike. The row then has the paired t's interval and p-value, and keeps the reason `zero_relative_variance` for the lift. So a ranker that earned nothing is found `worse`.
 
 With `n < 2` the row reads `too_few_units`.
 
