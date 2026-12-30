@@ -76,6 +76,7 @@ revenue  treatment  us       diff   2.1342   True    1.0000
 - **A shrunk interval is slightly narrow:** 93% held the truth with twelve segments, not 95%.
 - **Shrinking assumes that effects typically vary by 30% of control's average.** `prior_spread=` changes that share; where the average is near zero, as for a profit, give it in the metric's units: `prior_spread={"diff": 5.0}`.
 - Estimates from elsewhere work too: pass a table with `segment`, `lift` and `log_lift_se`, or `diff` and `diff_se`. `log_lift_se` is the error of `log(1 + lift)`; from the error of the lift itself it is `se / (1 + lift)`. With a column `experiment` in place of `segment`, the rows are experiments and `test` says so. Give `n_control` and `n_treatment` too: without them the pooled effect cannot be weighted by units where one arm is much smaller.
+- A record's `estimates()` is such a table, with one row per experiment. Use the segments of one experiment for rows by country or device, and the runs of one change saved in a store for the [track record](track-record.md).
 
 To plan for a difference of 10% between two segments, size a pair: `incr.sample_size(incr.heterogeneity.Pair(incr.Baseline.mean(20, 6), shares={"us": 0.4, "eu": 0.3}), lift=0.10)`.
 

@@ -72,6 +72,7 @@ nav:
   - Acting on it:
       - "Whom to treat: targeting": guides/targeting.md
       - "What it is worth: sitewide": guides/sitewide.md
+      - Track record: guides/track-record.md
   - Assignment:
       - Which user gets which version: guides/assignment.md
       - Assignment in JavaScript: guides/assign-experiments.md

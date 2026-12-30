@@ -403,6 +403,9 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Which arm does this user get? | `incr.assignment.compile(config).assign("checkout", "user-42")` | [assignment](guides/assignment.md) |
 | Where should a bandit send traffic? | `incr.assignment.bandit_weights(arms, minimize="cost")` | [assignment](guides/assignment.md) |
 | I only have averages, not users | `incr.Summary.from_stats(stats, metrics=[incr.mean("revenue")])`, then `analyze` it | [summaries](guides/summaries.md) |
+| **Across past experiments** | | |
+| Did a programme's past experiments pay off? | `incr.program.record(store, table, "revenue")`, with `store` a `Store` and `table` the experiments and whether each launched | [track record](guides/track-record.md) |
+| Is one effect shared by runs of the same change? | `incr.heterogeneity.test(record.estimates())` | [track record](guides/track-record.md) |
 
 ## The options
 
