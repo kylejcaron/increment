@@ -23,7 +23,7 @@ from increment.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test, 
 from increment.errors import OutOfRange, refuse
 from increment.exact import Counts
 from increment.metrics import Metric
-from increment.moments import Moments, covariance, exact_mean, mean, spread
+from increment.moments import Moments, bernoulli, covariance, exact_mean, mean, spread
 from increment.numerics import (
     ALIKE,
     LOG_LARGEST,
@@ -537,10 +537,10 @@ def _exact_row(
     elif not on_diff and None in lift:  # the difference shows both its ends
         reason = "one_sided"
     point = float(Fraction(x_t * n_c, x_c * n_t) - 1) if x_c else None
-    # Each arm's plain error, the conversion's closed form; an arm of one unit has none.
+    # Each arm's plain error, as the large-count row computes it; an arm of one unit has none.
     errors = {
-        f"{arm}_se": math.sqrt(rate * (1 - rate) / (n - 1))
-        for arm, rate, n in (("control", x_c / n_c, n_c), ("treatment", x_t / n_t, n_t))
+        f"{arm}_se": mean_of(bernoulli("", n, x)).se
+        for arm, x, n in (("control", x_c, n_c), ("treatment", x_t, n_t))
         if n > 1
     }
     return Row(
