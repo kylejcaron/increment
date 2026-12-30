@@ -50,7 +50,7 @@ An experiment named by some range is *layered*; the others are *standalone*. The
 
 ### 1.4 Bandit input
 
-`bandit_weights(arms, spec=None, *, minimize=None, maximize=None, require=None, **keywords)`; in 0.1 (`ban:213-219`) there was no `spec` and no keyword of one. `arms` that is a `Mapping` holds the sums, as below, and takes no `spec` and no keyword of one; anything else is a table (§1.5).
+`bandit_weights(arms, spec=None, *, minimize=None, maximize=None, require=None, **keywords)`; in 0.1 (`ban:213-219`) there was no `spec` and no keyword of one. `arms` that is a `Mapping` holds the sums, as below, and takes no `spec` and no keyword of one; a value that is neither a mapping nor a table (`None`, text, a number, a list, a tuple or a set) is refused after the goal (A1); anything else is read as a table (§1.5).
 
 - `arms`: a `Mapping` of 2 to 50 arm keys (text of §1.2) to a `Mapping` of metric name to summary (`ban:106-125`). Arms are used in sorted key order (by code point, which is also UTF-8 byte order), whatever order they come in (`ban:118`).
 - A **summary** is a `Mapping` with exactly the fields `n, successes` (*yes or no per unit*) or `n, mean` with or without `sd` (*a number per unit*) (`ban:128-141`). A metric is of one kind in all arms; the first arm in key order sets it (`ban:185-191`).
@@ -77,9 +77,9 @@ Added after 0.1, as are `units` and the notes' `metric` and `arm` (§13): the ru
 
 - A conversion is `n, successes`. A mean is `n`, the mean and the standard deviation with divisor `n - 1`, 0 with fewer than two values. An arm without a value has no results, `n = 0`. From here on the rules are those of a mapping.
 - The arms are those of the table and those that only `design=`'s allocation names; its shares are not used. No arm is compared with another, so none needs to be the control.
-- A goal or bar is `incr.mean` or `incr.conversion` without `covariate=`, `prior=`, `days=`, `method=` or a margin; `by=`, `trend=`, `sequential=`, `date=`, whole clusters and other designs are refused (`unsupported`), before data is read. Other metrics of `metrics=` are not read. A `Summary` must hold each metric as the call declares it (`unknown_metric`) and be of neither clusters nor an encouragement; one from statistics without the `sd` of an arm with two or more values is `missing_values`.
+- A goal or bar is `incr.mean` or `incr.conversion` without `covariate=`, `prior=`, `days=`, `method=` or a margin; `by=`, `trend=`, `sequential=`, `date=`, whole clusters and other designs are refused (`unsupported`), before data is read. Other metrics of `metrics=` are not read. A `Summary` must hold each metric as the call declares it (`unknown_metric`) and be of neither clusters nor an encouragement; nor made with other `arm=`, `unit=` or `exposed=` than the call names (`conflicting_option`). In one from statistics, an arm with units and no row of the goal or the bar, or without the `sd` of two or more values, is `missing_values`.
 - An arm the allocation lacks is `undeclared_arm`; fewer than 2 or more than 50 arms is `out_of_range`; an empty arm label is `invalid_option`.
-- The result also has `units`, those of the summary's arms, and the summary's `notes`.
+- The result also has `units`, those of the summary's arms, and `notes`: the reader's cautions about values left out or limited and about arm labels, as `incr.analyze` gives them.
 
 ## 2. The variants
 
@@ -382,4 +382,4 @@ Limits: 50 arms because time grows with the square of the count (`bguide:358-360
 
 **Membership** (`ty:6-13`), in this order: `protocol` 1 · `revision` · `holdout` its key · `group` `held_out` or `eligible` · `group_bps` that group's probability.
 
-**Bandit weights** (`ty:38-44`), in this order: `revision` §5.2 · `arms` list of `{key, weight_bps}` in key order, fit to pass as an experiment's `arms` · `chance_clears_bar` arm to `play_k`, 4 decimals, or null (§6) · `chance_right_pick` arm to `p_k`, 4 decimals; rounded, so it need not total 1 · `even_bps` 1000 · `steered` list of `{key, weight_bps}` from §2.4 · `expected` arm to its centre (§3), not rounded, or null without results · `notes` list of `{code, message, metric, arm, details}`, those of a table's summary and empty from a mapping · `units`, only from a table or a `Summary`.
+**Bandit weights** (`ty:38-44`), in this order: `revision` §5.2 · `arms` list of `{key, weight_bps}` in key order, fit to pass as an experiment's `arms` · `chance_clears_bar` arm to `play_k`, 4 decimals, or null (§6) · `chance_right_pick` arm to `p_k`, 4 decimals; rounded, so it need not total 1 · `even_bps` 1000 · `steered` list of `{key, weight_bps}` from §2.4 · `expected` arm to its centre (§3), not rounded, or null without results · `notes` list of `{code, message, metric, arm, details}`, the reader's cautions about a table's values, empty from a mapping · `units`, only from a table or a `Summary`.

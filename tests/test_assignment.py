@@ -482,7 +482,11 @@ BAD_CALLS = [
         "out_of_range",
         "require.clean.at_least",
     ),
-    ([GUIDE], GOAL, "missing_option", "metrics"),  # not a mapping: a table
+    ([GUIDE], GOAL, "invalid_option", "arms"),
+    (None, GOAL, "invalid_option", "arms"),
+    ("tasks.csv", GOAL, "invalid_option", "arms"),
+    (3, GOAL, "invalid_option", "arms"),
+    ((GUIDE,), GOAL, "invalid_option", "arms"),
     ({"opus": GUIDE["opus"]}, GOAL, "out_of_range", "arms"),
     (GUIDE | {7: GUIDE["opus"]}, GOAL, "invalid_option", "arms"),
     (GUIDE | {"new": None}, GOAL, "invalid_option", "arms.new"),
@@ -665,6 +669,12 @@ def bar_of(metric):
 
 
 SHARES = incr.Randomized(allocation=dict.fromkeys(MODELS, 1))
+
+
+class Unread:
+    """In the place of a table: reading it would refuse it, as data."""
+
+
 # Each is refused before any data is read: there is none here to read.
 BAD_TABLE_CALLS = [
     (goal_of(incr.ratio("cost", "clean", name="cost")), "unsupported", "minimize"),
@@ -697,7 +707,7 @@ BAD_TABLE_CALLS = [
 @pytest.mark.parametrize(("call", "code", "field"), BAD_TABLE_CALLS)
 def test_what_a_bandit_cannot_use_is_refused_before_a_table_is_read(call, code, field):
     with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(None, **call)
+        bandit_weights(Unread(), **call)
     assert (caught.value.code, caught.value.field) == (code, field)
     assert caught.value.route
 
@@ -763,3 +773,75 @@ def test_a_mapping_takes_nothing_that_says_how_to_read_a_table(given, field, map
         bandit_weights(mapping, **GOAL, **given)
     assert caught.value.code == "conflicting_option" and caught.value.route
     assert caught.value.field in (field, *given)
+
+
+def test_values_left_out_are_said_as_an_analysis_says_them():
+    gaps = TASKS.with_columns(
+        pl.when(pl.col("task_id").is_in([0, 1, 2, 3])).then(None).otherwise("cost").alias("cost")
+    )
+    metric = incr.mean("cost", missing="skip")
+    found = bandit_weights(gaps, arm="model", metrics=[metric], minimize="cost")
+    (note,) = found.notes
+    # 4 of 36 are missing, 1.3 expected in an arm: too few to test whether the arms differ
+    assert (note.code, note.metric) == ("values_skipped", "cost")
+    assert note.details["missing"] == {"haiku": 4, "opus": 0, "sonnet": 0}
+    assert note.details["units"] == {"haiku": 12, "opus": 12, "sonnet": 12}
+    analyzed = incr.analyze(gaps, arm="model", control="haiku", metrics=[metric])
+    assert {note.code} == {one.code for one in analyzed.notes if one.metric == "cost"}
+    summary = incr.summarize(gaps, arm="model", control="haiku", metrics=[metric])
+    assert bandit_weights(summary, minimize="cost").notes == found.notes
+
+
+def test_values_cut_to_a_cap_are_said():
+    metrics = [incr.mean("cost", cap=5.0)]
+    found = bandit_weights(TASKS, arm="model", metrics=metrics, minimize="cost")
+    assert [(note.code, note.metric) for note in found.notes] == [("values_limited", "cost")]
+
+
+@pytest.mark.parametrize("role", ["arm", "unit", "exposed"])
+def test_a_summary_made_from_another_column_is_refused(role):
+    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(summary, **{role: "other"}, **GOAL)
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", role)
+
+
+def test_an_arm_with_statistics_of_one_metric_only_is_refused_as_a_mapping_of_it_is():
+    stats_ = pl.DataFrame(
+        {
+            "metric": ["cost"] * 3 + ["clean"] * 2,
+            "arm": ["a", "b", "c", "a", "b"],
+            "n": [20] * 5,
+            "mean": [1.0, 2.0, 3.0, None, None],
+            "sd": [0.5, 0.5, 0.5, None, None],
+            "successes": [None, None, None, 19, 19],
+        }
+    )
+    totals = incr.Summary.from_stats(stats_, metrics=[incr.mean("cost"), incr.conversion("clean")])
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(totals, **GOAL)
+    assert (caught.value.code, caught.value.field) == ("missing_values", "arms.c")
+    assert caught.value.route
+
+
+@pytest.mark.parametrize(
+    "table",
+    [TASKS.filter(model="haiku"), TASKS.with_columns(pl.col("model").replace("opus", ""))],
+    ids=["one arm", "empty label"],
+)
+def test_a_tables_caller_is_told_what_to_change_in_the_table(table):
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(table, **SAID, **GOAL)
+    assert "arms=<" in caught.value.route and "a mapping" not in caught.value.route
+
+
+def test_an_arm_the_allocation_lacks_is_taken_out_of_arms():
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(TASKS, design=lacking(), **SAID, **GOAL)
+    assert "arms=<the table without that arm>" in caught.value.route
+
+
+def test_what_is_neither_form_is_told_both():
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights([GUIDE], **GOAL)
+    assert "mapping" in caught.value.route and "table" in caught.value.route

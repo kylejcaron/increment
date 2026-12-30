@@ -11,7 +11,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from hashlib import sha256
-from numbers import Real
+from numbers import Number, Real
 from typing import NamedTuple, Unpack
 
 import numpy as np
@@ -24,9 +24,9 @@ from increment.errors import one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
 from increment.moments import mean as mean_of
-from increment.reading import summary_of
+from increment.reading import check_summary, summary_notes, summary_of
 from increment.spec import Spec, Unsplit, check_names
-from increment.summary import Summary, summed_as
+from increment.summary import Summary
 from increment.table_checks import as_spelled
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
@@ -35,6 +35,7 @@ EVEN = 0.10  # the share of traffic split evenly, so that no arm is starved
 MOST_ARMS = 50  # the time grows with the square of the number
 MOST_UNITS = 10**12
 ARMS = f"arms: a mapping of 2 to {MOST_ARMS} arms to their results"
+NEITHER = (str, bytes, Number, list, tuple, set, type(None))  # no mapping of arms and no table
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +50,7 @@ class BanditWeights:
     even_bps: int  # the even tenth of the traffic, shared out whatever the chances
     steered: list[dict[str, object]]  # `key` and `weight_bps` from the chances alone (§2.4)
     expected: dict[str, float | None]  # by arm: the centre of the goal; None without results
-    notes: tuple[Note, ...]  # what a table's summary says of the data; none from a mapping
+    notes: tuple[Note, ...]  # cautions about a table's values; none from a mapping
     units: int | None = None  # the units of the table or `Summary`; None from a mapping
 
     def to_dict(self) -> dict[str, object]:
@@ -123,6 +124,9 @@ def bandit_weights(
     named = [("minimize" if lower else "maximize", goal)]
     named += [("require", bar[0])] if bar else []
     units, notes = None, ()
+    if isinstance(arms, NEITHER):
+        route = f"{ARMS}, or a table with a row for each unit, in memory or in a warehouse"
+        refuse("invalid_option", field="arms", value=arms, route=f"{route}, or a Summary")
     if isinstance(arms, Mapping):
         check_names(given)
         for name, value in {"spec": spec, **given}.items():
@@ -132,8 +136,7 @@ def bandit_weights(
                 refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
         keys, on_goal, on_bar = _results(arms, named)
     else:
-        keys, on_goal, on_bar, summary = _table(arms, spec, given, named)
-        units, notes = sum(summary.arms.units.values()), summary.notes
+        keys, on_goal, on_bar, units, notes = _table(arms, spec, given, named)
     side, at = bar[1:] if bar else (None, None)
     if on_bar and isinstance(on_bar[0], _Rate) and not 0 < at < 1:
         route = "a bar above 0 and below 1, the share that says yes"
@@ -310,22 +313,27 @@ def _steered(shares: list[float]) -> list[int]:
 
 def _table(
     data: object, spec: object, given: Mapping[str, object], named: list[tuple[str, str]]
-) -> tuple[list[str], list[_Rate | _Number], list[_Rate | _Number] | None, Summary]:
-    """As `_results`, from a table or a `Summary`, with the summary that was read."""
+) -> tuple[list[str], list[_Rate | _Number], list[_Rate | _Number] | None, int, tuple[Note, ...]]:
+    """As `_results`, from a table or a `Summary`, with its units and the notes on its values."""
     if spec is not None and not isinstance(spec, Spec):
         route = "spec=incr.Spec(...) or each option by its keyword"
         refuse("invalid_option", field="spec", value=spec, route=route)
     spec = (spec or Spec()).adding(**given)
     _check_options(spec)
+    allocation = spec.design.allocation
     used = None if spec.metrics is None else _metrics(spec.metrics, named)
     if isinstance(data, Summary):
         summary = data
-        _check_summary(summary, used or ())
+        _check_by_unit(summary)
+        check_summary(summary, spec if used is None else spec.replace(metrics=used))
     else:
-        summary = summary_of(data, _as_read(spec, used))
+        spec = _as_read(spec, used)
+        summary = summary_of(data, spec)
     used = used or _metrics(summary.metrics, named)
-    keys = _arms(summary, spec)
-    _check_spreads(summary, used, keys)
+    # The allocation is read from the call's own spec: the reader's has none.
+    keys = _arms(summary, allocation)
+    _check_sums(summary, used, keys)
+    notes = summary_notes(summary, spec, used, summary.arms, summary.moments)
     read = [
         _results_of(
             keys,
@@ -334,7 +342,8 @@ def _table(
         )
         for metric in used
     ]
-    return keys, read[0], read[1] if len(read) > 1 else None, summary
+    units = sum(summary.arms.units.values())
+    return keys, read[0], read[1] if len(read) > 1 else None, units, notes
 
 
 def _check_options(spec: Spec) -> None:
@@ -394,30 +403,14 @@ def _check_metric(word: str, metric: Metric) -> None:
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
 
 
-def _check_summary(summary: Summary, used: Sequence[Metric]) -> None:
-    """Refuse a summary of clusters or of an encouragement, and one without the sums of a metric as
-    the call declares it.
-    """
+def _check_by_unit(summary: Summary) -> None:
+    """Refuse a summary of clusters or of an encouragement, as the table it was made from is."""
     if summary.arms.clusters is not None:
         route = "incr.summarize(<the table>, ...) without cluster="
         _refuse_clusters(summary.columns.get("cluster"), route)
     if summary.uptake is not None:
         route = "incr.summarize(<the table>, ...) without design="
         _refuse_design("encouragement", route)
-    known = {metric.name: metric for metric in summary.metrics}
-    for metric in used:
-        own = known.get(metric.name)
-        if own is None or summed_as(own) != summed_as(metric):
-            reason = None if own is None else "the summary holds it with other columns or options"
-            route = f"incr.summarize(<the table>, ..., metrics=[{written(metric)}])"
-            refuse(
-                "unknown_metric",
-                field="metrics",
-                value=metric.name,
-                allowed=tuple(known),
-                route=route,
-                reason=reason,
-            )
 
 
 def _as_read(spec: Spec, used: list[Metric] | None) -> Spec:
@@ -430,28 +423,38 @@ def _as_read(spec: Spec, used: list[Metric] | None) -> Spec:
     return spec if spec.control is not None else spec.replace(control="(any)")
 
 
-def _arms(summary: Summary, spec: Spec) -> list[str]:
+def _arms(summary: Summary, allocation: Mapping[str, float] | None) -> list[str]:
     """The arms of the table and those that only the allocation names."""
     found = dict.fromkeys(summary.arms.units)
-    if spec.design.allocation is not None:
-        shares = dict.fromkeys(as_spelled(arm, found) for arm in spec.design.allocation)
+    if allocation is not None:
+        shares = dict.fromkeys(as_spelled(arm, found) for arm in allocation)
         for arm in found:
             if arm not in shares:
                 route = f"design=incr.Randomized(..., allocation={{..., {arm!r}: <its share>}})"
-                route += " or data=<the table without that arm>" + spelling_route(arm, shares)
+                route += " or arms=<the table without that arm>" + spelling_route(arm, shares)
                 allowed = tuple(shares)
                 refuse(
                     "undeclared_arm", field="allocation", value=arm, allowed=allowed, route=route
                 )
         found |= shares
-    return _keys(found)
+    few = "arms=<a table with rows of a second arm> or design=incr.Randomized(allocation="
+    few += "{<each arm, also one without a row yet>: <its share>})"
+    many = f"arms=<a table with at most {MOST_ARMS} arms>"
+    label = "arms=<the table with a label that is not empty for every arm>"
+    return _keys(found, count=few if len(found) < 2 else many, label=label)
 
 
-def _check_spreads(summary: Summary, used: Sequence[Metric], arms: Sequence[str]) -> None:
-    """Refuse statistics of your own with no `sd` where one is needed; `from_stats` holds NaN."""
+def _check_sums(summary: Summary, used: Sequence[Metric], arms: Sequence[str]) -> None:
+    """Refuse an arm with units and no sums of a metric, and statistics of your own with no `sd`
+    where one is needed, which `from_stats` holds as NaN.
+    """
     for metric in used:
         for arm in arms:
             sums = summary.moments.get(Slice(metric.name, arm))
+            if sums is None and summary.arms.units.get(arm):
+                route = f"stats=<the table with a row of {metric.name!r} for {arm!r}, "
+                route += "with n=0 if it has none>"
+                refuse("missing_values", field=f"arms.{arm}", value=metric.name, route=route)
             if metric.kind == "mean" and sums and sums.n > 1 and math.isnan(sums.c2[0][0]):
                 route = f"stats=<the table with the standard deviation of {arm!r} as 'sd'>"
                 field = f"arms.{arm}.{metric.name}.sd"
@@ -504,14 +507,18 @@ def _goal(
     return lower, metric, (named, side, _number(bar[side], f"{where}.{side}"))
 
 
-def _keys(arms: Collection[object]) -> list[str]:
+def _keys(
+    arms: Collection[object],
+    *,
+    count: str = ARMS,
+    label: str = "arms: every key as text that is not empty",
+) -> list[str]:
     """The arms in the order of their keys, refused unless there are enough and each is text."""
     if not 2 <= len(arms) <= MOST_ARMS:
-        refuse("out_of_range", field="arms", value=len(arms), route=ARMS)
+        refuse("out_of_range", field="arms", value=len(arms), route=count)
     for key in arms:
         if not _is_text(key):
-            route = "arms: every key as text that is not empty"
-            refuse("invalid_option", field="arms", value=key, route=route)
+            refuse("invalid_option", field="arms", value=key, route=label)
     return sorted(arms)
 
 

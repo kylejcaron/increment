@@ -193,21 +193,7 @@ def read_summary(
     if control is None:
         route, reason = "control='<the control arm>'", "it is the arm others are compared with"
         refuse("missing_option", field="control", value=None, route=route, reason=reason)
-    given = {role: getattr(spec, role) for role in ("arm", "unit", "exposed", "date")}
-    given["cluster"] = getattr(spec.design, "cluster", None)
-    for role, column in given.items():
-        if column is not None and column != summary.columns.get(role):
-            route = f"incr.summarize(<the table>, ..., {role}={column!r}) or without {role}="
-            reason = f"the summary was made with {role}={summary.columns.get(role)!r}"
-            refuse("conflicting_option", field=role, value=column, route=route, reason=reason)
-    uptake = uptake_of(spec)
-    if uptake not in (None, summary.uptake):
-        value, days = uptake
-        design = f"design=incr.Encouragement(uptake={value!r}, uptake_days={days})"
-        route = f"incr.summarize(<the table>, ..., {design})"
-        reason = "the summary was made without this uptake"
-        refuse("conflicting_option", field="uptake", value=value, route=route, reason=reason)
-    metrics = _held(summary, spec.metrics or summary.metrics)
+    metrics = check_summary(summary, spec)
     arms, control = _arms(summary.arms, spec, control)
     for metric in metrics:
         # Rows always give an arm its sums; a table of your own may lack control's.
@@ -227,17 +213,6 @@ def read_summary(
         moved = _segments_by_arm(counted, arms)
     if spec.trend is not None:
         held = _by_day(summary, spec.trend, spec.by)
-    left = {
-        metric.name: {
-            arm: units - units_of(summary.moments[Slice(metric.name, arm)])
-            for arm, units in told.units.items()
-        }
-        for metric in metrics
-        # A warehouse leaves units out without `missing=`: those whose window is not over. By day
-        # they count on the days they have.
-        if (spec.trend is None if summary.source else metric.missing == "skip")
-        and told.unchecked != "not_counted"
-    }
     return Reading(
         metrics,
         control,
@@ -245,21 +220,65 @@ def read_summary(
         held,
         segments=segments,
         dates=() if spec.trend is None else summary.days,
-        notes=told_once(
-            (
-                *(note for note in summary.notes if _is_shown(note, spec)),
-                *_notes(
-                    metrics, arms, left, summary.fills, held, told.units, _way(spec, units=units)
-                ),
-                *moved,
-                *_without_value(spec.by, segments),
-            ),
-            clustered=arms.clusters is not None,
+        notes=(
+            *summary_notes(summary, spec, metrics, arms, held, units=units),
+            *moved,
+            *_without_value(spec.by, segments),
         ),
         backend=summary.backend,
         source=summary.source,
         trigger=triggered(summary.trigger, arms),
         segment_arms=assigned,
+    )
+
+
+def check_summary(summary: Summary, spec: Spec) -> tuple[Metric, ...]:
+    """The metrics to read, refused where the summary was made from other columns or options."""
+    given = {role: getattr(spec, role) for role in ("arm", "unit", "exposed", "date")}
+    given["cluster"] = getattr(spec.design, "cluster", None)
+    for role, column in given.items():
+        if column is not None and column != summary.columns.get(role):
+            route = f"incr.summarize(<the table>, ..., {role}={column!r}) or without {role}="
+            reason = f"the summary was made with {role}={summary.columns.get(role)!r}"
+            refuse("conflicting_option", field=role, value=column, route=route, reason=reason)
+    uptake = uptake_of(spec)
+    if uptake not in (None, summary.uptake):
+        value, days = uptake
+        design = f"design=incr.Encouragement(uptake={value!r}, uptake_days={days})"
+        route = f"incr.summarize(<the table>, ..., {design})"
+        reason = "the summary was made without this uptake"
+        refuse("conflicting_option", field="uptake", value=value, route=route, reason=reason)
+    return _held(summary, spec.metrics or summary.metrics)
+
+
+def summary_notes(
+    summary: Summary,
+    spec: Spec,
+    metrics: Sequence[Metric],
+    arms: Arms,
+    held: Mapping[Slice, Moments],
+    *,
+    units: bool = False,
+) -> tuple[Note, ...]:
+    """The notes on a summary's values: its own, and those on values left out, filled or limited."""
+    told = (summary.trigger or summary).arms
+    left = {
+        metric.name: {
+            arm: n - units_of(summary.moments[Slice(metric.name, arm)])
+            for arm, n in told.units.items()
+        }
+        for metric in metrics
+        # A warehouse leaves units out without `missing=`: those whose window is not over. By day
+        # they count on the days they have.
+        if (spec.trend is None if summary.source else metric.missing == "skip")
+        and told.unchecked != "not_counted"
+    }
+    return told_once(
+        (
+            *(note for note in summary.notes if _is_shown(note, spec)),
+            *_notes(metrics, arms, left, summary.fills, held, told.units, _way(spec, units=units)),
+        ),
+        clustered=arms.clusters is not None,
     )
 
 
