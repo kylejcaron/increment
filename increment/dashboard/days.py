@@ -52,7 +52,11 @@ def _figure(page: Page, result: incr.Result, key: tuple, rows: Sequence["ResultR
     scale = Counter(row.scale for row in rows if row.effect is not None).most_common(1)
     scale = scale[0][0] if scale else "lift"
     drawn = [row for row in rows if row.scale == scale]
-    at = {(row.arm, row.date): (row.effect, row.effect_lower, row.effect_upper) for row in drawn}
+    at = {
+        (row.arm, row.date): (row.effect, row.effect_lower, row.effect_upper)
+        for row in drawn
+        if row.effect is not None
+    }
     nothing = (None, None, None)
     lines = [
         Line(arm, page.arms.get(arm, "arm1"), [at.get((arm, day), nothing) for day in dates])
@@ -63,7 +67,13 @@ def _figure(page: Page, result: incr.Result, key: tuple, rows: Sequence["ResultR
     title = ", ".join(filter(None, names))
     last = next((row for row in reversed(drawn) if row.effect is not None), None)
     if last is None:
-        return h("figure", h("figcaption", h("strong", title), " no day has an estimate."))
+        return h(
+            "figure",
+            h("figcaption", h("strong", title), " no day has an estimate."),
+            *[h("small", text) for text in _gaps(rows, scale)],
+            _arm_values(page, result.spec, dates, rows),
+            folded("The numbers", _day_table(page, rows)),
+        )
     across = [(0.0, "zero")]
     if words.null(last):
         across.append((words.null(last), "margin"))

@@ -412,6 +412,20 @@ def test_days_are_drawn_with_a_gap_for_a_day_without_an_effect():
     assert "Effects by day, daily: " in left.said["about"]
 
 
+def test_a_conversion_without_a_day_estimate_keeps_its_numbers():
+    frame, plan = panel()
+    frame = frame.with_columns(at=START, bought=(pl.col("arm") == "new") & (pl.col("id") % 3 == 0))
+    plan = plan.replace(metrics=[incr.conversion("bought", role="primary", better="higher")])
+    page = read(frame, plan)
+    said = page.said["days"]
+    assert "no day has an estimate." in said
+    assert "Days without an effect: 5 of 5." in said
+    assert [len(points) for points in page.dots()[0].values()] == [5, 5]
+    assert "The numbers" in said
+    for day in range(5):
+        assert f"{START + timedelta(days=day)} 0.0% 33.5%" in said
+
+
 def test_the_checks_say_whether_the_data_is_in_order():
     page = read(table(), spec())
     said = page.said["checks"]
