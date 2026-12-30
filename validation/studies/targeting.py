@@ -132,17 +132,25 @@ def few_shops(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         ),
         "groups hold, lowest": Figure(
             GUIDE,
-            "five groups hold together, lowest of the skewed cases",
+            "five groups hold together where arms are drawn and there is an interval, lowest",
             "50 to 80%",
             near="hold together only",
             also=((LIMITS, "hold together only"),),
         ),
         "groups hold, highest": Figure(
             GUIDE,
-            "five groups hold together, highest of the skewed cases",
+            "five groups hold together where arms are drawn and there is an interval, highest",
             "50 to 80%",
             near="hold together only",
             also=((LIMITS, "hold together only"),),
+        ),
+        "false alarms, guide": Figure(
+            GUIDE,
+            "the check stays right with skewed values and unequal arms, 4 to 7%",
+            "stays right",
+            value=0.055,
+            rounding=0.015,
+            near="the check stays right",
         ),
     },
 )
@@ -180,4 +188,84 @@ def skewed_nulls(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         "false alarms, highest": high_alarm,
         "groups hold, lowest": low_hold,
         "groups hold, highest": high_hold,
+        # The page's "stays right" reads the 4 to 7% false alarms of the figures above.
+        "false alarms, guide": high_alarm,
+    }
+
+
+CURSE_UNITS = 2000
+CURSE_POPULATION = 200_000
+CURSE_ALSO = (
+    (GUIDE, "A new experiment on them settles it"),
+    (LIMITS, "Only a new experiment on them settles it"),
+)
+
+
+def _curse(rng: np.random.Generator, b: float, runs: int) -> Measured:
+    """The gain shown over the true gain, among the confirmed rankings.
+
+    The effect is 1 + b x, so the true gain of the units treated is b times their mean x. The
+    error is the delta method for a ratio of two means, over the confirmed runs only.
+    """
+    population = rng.normal(size=CURSE_POPULATION)
+    shown, true = [], []
+    for _ in range(runs):
+        x = rng.normal(size=CURSE_UNITS)
+        treated = rng.random(CURSE_UNITS) < 0.5
+        y = 0.5 * x + treated * (1 + b * x) + rng.normal(size=CURSE_UNITS)
+        data = pl.DataFrame(
+            {
+                "id": rng.integers(0, 2**40, CURSE_UNITS).astype(str),
+                "arm": np.where(treated, "t", "c"),
+                "y": y,
+                "x": x,
+            }
+        )
+        found = incr.targeting.rule(data, _spec(None), vary_by=["x"], fraction=0.4)
+        if found.validation.finding != "confirmed":
+            continue
+        treated, everybody = found.treated.effect, found.everybody.effect
+        if treated is None or everybody is None:
+            raise ValueError("a confirmed ranking has no effect to compare")
+        shown.append(treated - everybody)
+        chosen = found.predict(pl.DataFrame({"x": population}))
+        true.append(b * population[chosen].mean())
+    if not shown:
+        raise ValueError(f"no ranking was confirmed at b={b}, so there is no ratio")
+    s, t = np.array(shown), np.array(true)
+    ratio = s.mean() / t.mean()
+    error = np.std(s - ratio * t, ddof=1) / (t.mean() * np.sqrt(len(s)))
+    return Measured(float(ratio), float(error))
+
+
+@study(
+    runs=1200,
+    figures={
+        # The page's "two or three" has two ends: the small effect gives three, the larger two.
+        # The values and the half unit of rounding are our reading of those words.
+        "three times, b=0.05": Figure(
+            GUIDE,
+            "gain shown over the true gain, small effect",
+            "two or three times",
+            value=3.0,
+            rounding=0.5,
+            near="and a small p-value does not protect you",
+            also=CURSE_ALSO,
+        ),
+        "two times, b=0.1": Figure(
+            GUIDE,
+            "gain shown over the true gain, larger effect",
+            "two or three times",
+            value=2.0,
+            rounding=0.5,
+            near="and a small p-value does not protect you",
+            also=CURSE_ALSO,
+        ),
+    },
+)
+def curse(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """The gain shown over the true gain among confirmed rankings, at two effect sizes."""
+    return {
+        "three times, b=0.05": _curse(rng, 0.05, runs),
+        "two times, b=0.1": _curse(rng, 0.1, runs),
     }
