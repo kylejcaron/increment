@@ -16,16 +16,16 @@ It reads saved results through `store.runs` and `store.load` only. The table nam
 
 A saved result gives each scale an estimate `y`, an error variance `v` and degrees of freedom `df`.
 
-**As estimated.** `diff` is the row's own difference with its own error. `lift` is `log(1 + lift)` with error `log_lift_se`.
-
-**Plain.** `diff` is `treatment - control`, with `v = se_c² + se_t²`. `lift` is `log(treatment / control)`, with `v = q_c + q_t` and `q = (se / average)²` per arm. A conversion test (method `exact`) with no `log_lift_se` takes `log` and `v` from its counts, `x` conversions and `n` units per arm:
+**As estimated.** `diff` is the row's own difference with its own error. `lift` is `log(1 + lift)` with error `log_lift_se`. A conversion test (method `exact`) with no `log_lift_se` takes `log` and `v` from its counts, `x` conversions and `n` units per arm:
 
 ```
 log = log(x_t / n_t) - log(x_c / n_c)
 v = 1/x_t - 1/n_t + 1/x_c - 1/n_c
 ```
 
-A zero count gives no estimate. The plain reading applies to a row with looks, since a look's interval is not an estimate with an error, and to a covariate estimate whose smaller arm holds under 45% of the units (`UNEVEN = 0.45` in `increment/pool.py`). The same limit picks the pooled method for rows (`heterogeneity.md` §3).
+A zero count gives no estimate.
+
+**Plain.** `diff` is `treatment - control`, with `v = se_c² + se_t²`. `lift` is `log(treatment / control)`, with `v = q_c + q_t` and `q = (se / average)²` per arm. The plain reading applies to a row with looks, since a look's interval is not an estimate with an error, and to a covariate estimate whose smaller arm holds under 45% of the units (`UNEVEN = 0.45` in `increment/pool.py`). The same limit picks the pooled method for rows (`heterogeneity.md` §3).
 
 The code applies these rules in order:
 
@@ -102,7 +102,7 @@ The ends of a lift average are Student's t on the Satterthwaite degrees of freed
 `increment/program/effects.py` states the idea in its module docstring. Each true effect is Normal around a common mean `mu`, drawn from a narrow group with spread `s` or a wide group with spread `b`, where `b > s`. The wide group's share `p` is at most a half. The priors are:
 
 - `mu ~ Normal(0, (3 × median se)²)`;
-- `s` and `b` half-Normal, each with scale `3 × median se`;
+- `(s, b)` has density proportional to two independent half-Normals with scale `3 × median se`, restricted to `b > s`;
 - `p ~ Uniform(0, 1/2)`.
 
 The hyperparameters are integrated on a nested lattice. Each true effect is then a two-part Normal mixture, read from its characteristic function where a part is narrower than the lattice. A line holds at most 2,049 nodes (`_LINE_NODES`), counting `2 * _LINE_REACH` more. Past that, `fit` raises `ArithmeticError` and the record gives `model_not_integrated`. An earlier measurement on pairs of experiments found that errors 160 times apart fit and errors 480 times apart do not; it was not re-measured for this note.
@@ -244,7 +244,7 @@ Programmes whose truth was above or below the range:
 - Averages held 91.5% to 97.5% on differences and 92.0% to 97.5% on lifts, and next experiments 90.5% to 100%, across the twelve settings with alike effects.
 - With looks, every programme at 30 experiments carried `monitored_corrected`.
 
-Reasons and notes: every programme with uneven arms carried `small_arms`; `skewed_lifts` appeared in 1 to 23 of 200 programmes at uneven arms and in one mixed-size programme; `lifts_too_skewed` never. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, and 2 to 77 at 30 and 100. A programme took 0.3 to 2.3 seconds, analyses included.
+Reasons and notes: every programme with uneven arms carried `small_arms`; `skewed_lifts` appeared in 1 to 23 of 200 programmes at uneven arms and in one mixed-size programme; `lifts_too_skewed` never. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, and 0 to 77 at 30 and 100. A programme took 0.3 to 2.3 seconds, analyses included.
 
 The lift limit was checked with the probe in section 2, which draws averages directly, not through the package's own code.
 
