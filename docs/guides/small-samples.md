@@ -9,13 +9,13 @@ The intervals rest on averages being close to normal. That is safe with thousand
 | A ratio whose denominator is zero for 30% of users, 400 per arm | 93 to 94% | read an interval that barely clears zero as inconclusive |
 | The same with half zeros and far more spread values, 60 per arm | 76% | compare the numerator with `incr.mean` instead |
 | A switchback in four stores | 87% | more stores, or [a coin per window](switchbacks.md) |
-| Few conversions, with or without a margin | at least 93% over the sizes summed, where control almost never converts | nothing for the verdict: small counts are tested exactly; where nobody in control converts, read the interval with care |
+| Few conversions, with or without a margin | at least 93% over the sizes summed (2 to 120 users an arm), where control almost never converts | nothing for the verdict: small counts are tested exactly; where nobody in control converts, read the interval with care |
 
 A note under the result names the clusters, and the ratio when its denominator is known too roughly. At 30% zeros and 400 users an arm no note need appear.
 
 **The exact test keeps its verdict at every rate and size.** It is used below about 2,100 conversions per arm (more for a stricter `alpha`), for a lift, a difference and a margin alike. A true null is rejected in at most 5% of experiments, and a bad change passes the margin in at most 5%, however few convert. It costs little: 300 against 336 conversions of 2,500 each read 0.127, as with the large-sample test of `incr.mean` on the same column; 3 against 12 of 400 read 0.019, where Fisher's exact test gives 0.034. A rise from 10% to 14% is found in 79% of experiments of 1,000 per arm. For the same power, ordinary experiments need 4 to 7% fewer users than with Fisher's test, and 10 to 36% fewer than with the exact test of 0.1. [Sizing](planning.md) uses the same test.
 
-**Its intervals keep less.** The row shows a lift's interval when control converts, and a difference's when nobody does; each is a 95% interval. Across both, the interval missed the truth in at most 7% of experiments over the sizes summed, and held it in at least 93%, where control almost never converts: the lowest was 30 an arm with control converting once in 1,000. Sizes not tried can be lower. `to_frame()` gives the interval in `effect_lower` and `effect_upper`, and `scale` says which it is. Where nobody in control converts, read that difference with care.
+**Its intervals keep less.** The row shows a lift's interval when control converts, and a difference's when nobody does; each is a 95% interval. Across both, the interval missed the truth in at most 7% of experiments over the sizes summed (2 to 120 users an arm), and held it in at least 93%, where control almost never converts: the lowest was 30 an arm with control converting once in 1,000. Sizes not tried can be lower. `to_frame()` gives the interval in `effect_lower` and `effect_upper`, and `scale` says which it is. Where nobody in control converts, read that difference with care.
 
 Four things about it can surprise:
 
