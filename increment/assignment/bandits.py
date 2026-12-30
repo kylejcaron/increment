@@ -7,25 +7,34 @@ import copy
 import json
 import math
 import sys
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from hashlib import sha256
 from numbers import Real
-from typing import NamedTuple
+from typing import NamedTuple, Unpack
 
 import numpy as np
 from scipy import special
 
 from increment.assignment import FULL, _is_text
-from increment.cells import Note
-from increment.errors import refuse
+from increment.cells import Note, Slice
+from increment.columns import spelling_route
+from increment.errors import one_of, refuse
+from increment.metrics import Metric, written
+from increment.moments import Moments, covariance
+from increment.moments import mean as mean_of
+from increment.reading import summary_of
+from increment.spec import Spec, Unsplit, check_names
+from increment.summary import Summary, summed_as
+from increment.table_checks import as_spelled
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
 OWN = 10  # an arm with this many results is judged on its own; below, it borrows from the rest
 EVEN = 0.10  # the share of traffic split evenly, so that no arm is starved
 MOST_ARMS = 50  # the time grows with the square of the number
 MOST_UNITS = 10**12
+ARMS = f"arms: a mapping of 2 to {MOST_ARMS} arms to their results"
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +49,8 @@ class BanditWeights:
     even_bps: int  # the even tenth of the traffic, shared out whatever the chances
     steered: list[dict[str, object]]  # `key` and `weight_bps` from the chances alone (§2.4)
     expected: dict[str, float | None]  # by arm: the centre of the goal; None without results
-    notes: tuple[Note, ...]  # cautions about these weights; none yet
+    notes: tuple[Note, ...]  # what a table's summary says of the data; none from a mapping
+    units: int | None = None  # the units of the table or `Summary`; None from a mapping
 
     def to_dict(self) -> dict[str, object]:
         """The published record, written out field by field in this order."""
@@ -53,10 +63,18 @@ class BanditWeights:
             "steered": self.steered,
             "expected": self.expected,
             "notes": [
-                {"code": note.code, "message": note.message, "details": dict(note.details)}
+                {
+                    "code": note.code,
+                    "message": note.message,
+                    "metric": note.metric,
+                    "arm": note.arm,
+                    "details": dict(note.details),
+                }
                 for note in self.notes
             ],
         }
+        if self.units is not None:
+            record["units"] = self.units
         return copy.deepcopy(record)  # as `asdict` gave: a caller's change reaches no field
 
 
@@ -81,22 +99,41 @@ class _Averages(NamedTuple):
 
 
 def bandit_weights(
-    arms: Mapping[str, Mapping[str, Mapping[str, object]]],
+    arms: object,
+    spec: Spec | None = None,
     *,
     minimize: str | None = None,
     maximize: str | None = None,
     require: Mapping[str, Mapping[str, float]] | None = None,
+    **given: Unpack[Unsplit],
 ) -> BanditWeights:
     """The next period's traffic: a tenth split evenly, the rest by each arm's chance to be best.
 
-    `arms` maps each arm to its results by metric: `{"n", "mean", "sd"}` for a number per unit,
+    `arms` is a table with a row for each unit, in memory or in a warehouse, or a `Summary`; `spec`
+    and the other keywords say how to read it, as for `incr.summarize`, and no control is needed.
+    The allocation of `design=` only names arms, so that one without a row yet gets weight.
+
+    Or `arms` maps each arm to its results by metric: `{"n", "mean", "sd"}` for a number per unit,
     `{"n", "successes"}` for yes or no. The best arm has the lowest or highest average of the
     metric in `minimize` or `maximize`, among the arms that clear the bar in `require`, such as
     `{"clean": {"at_least": 0.9}}`; if none does, it is the one nearest the bar.
     With few or mostly-zero results the chances are too sure.
     """
     lower, goal, bar = _goal(minimize, maximize, require)
-    keys, on_goal, on_bar = _results(arms, "minimize" if lower else "maximize", goal, bar)
+    named = [("minimize" if lower else "maximize", goal)]
+    named += [("require", bar[0])] if bar else []
+    units, notes = None, ()
+    if isinstance(arms, Mapping):
+        check_names(given)
+        for name, value in {"spec": spec, **given}.items():
+            if value is not None:
+                route = f"without {name}=, or arms=<a table with a row for each unit>"
+                reason = "results by arm are already read"
+                refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
+        keys, on_goal, on_bar = _results(arms, named)
+    else:
+        keys, on_goal, on_bar, summary = _table(arms, spec, given, named)
+        units, notes = sum(summary.arms.units.values()), summary.notes
     side, at = bar[1:] if bar else (None, None)
     if on_bar and isinstance(on_bar[0], _Rate) and not 0 < at < 1:
         route = "a bar above 0 and below 1, the share that says yes"
@@ -123,7 +160,8 @@ def bandit_weights(
         even_bps=round(EVEN * FULL),
         steered=steered,
         expected=dict(zip(keys, _centres(on_goal), strict=True)),
-        notes=(),
+        notes=notes,
+        units=units,
     )
 
 
@@ -267,6 +305,155 @@ def _steered(shares: list[float]) -> list[int]:
     return weights
 
 
+# Reading a table: a unit's rows become the sums of its arm (§1.5).
+
+
+def _table(
+    data: object, spec: object, given: Mapping[str, object], named: list[tuple[str, str]]
+) -> tuple[list[str], list[_Rate | _Number], list[_Rate | _Number] | None, Summary]:
+    """As `_results`, from a table or a `Summary`, with the summary that was read."""
+    if spec is not None and not isinstance(spec, Spec):
+        route = "spec=incr.Spec(...) or each option by its keyword"
+        refuse("invalid_option", field="spec", value=spec, route=route)
+    spec = (spec or Spec()).adding(**given)
+    _check_options(spec)
+    used = None if spec.metrics is None else _metrics(spec.metrics, named)
+    if isinstance(data, Summary):
+        summary = data
+        _check_summary(summary, used or ())
+    else:
+        summary = summary_of(data, _as_read(spec, used))
+    used = used or _metrics(summary.metrics, named)
+    keys = _arms(summary, spec)
+    read = [
+        _results_of(
+            keys,
+            {arm: summary.moments.get(Slice(metric.name, arm)) for arm in keys},
+            rate=metric.kind == "conversion",
+        )
+        for metric in used
+    ]
+    return keys, read[0], read[1] if len(read) > 1 else None, summary
+
+
+def _check_options(spec: Spec) -> None:
+    """Refuse, before data is read, what says to read more than one total per arm."""
+    for name in ("by", "trend", "sequential", "date"):
+        if (value := getattr(spec, name)) is not None:
+            value = value.method if name == "sequential" else value
+            reason = "a bandit reads one total per arm"
+            route = f"without {name}="
+            refuse("unsupported", field=name, value=value, route=route, reason=reason)
+    if spec.design.kind != "randomized":
+        route, reason = "without design=", "a bandit assigns units at random"
+        refuse("unsupported", field="design", value=spec.design.kind, route=route, reason=reason)
+    if spec.design.cluster is not None:
+        _refuse_clusters(spec.design.cluster, "without cluster=")
+
+
+def _refuse_clusters(value: object, route: str) -> None:
+    reason = "a bandit counts units, not whole clusters"
+    refuse("unsupported", field="cluster", value=value, route=route, reason=reason)
+
+
+def _metrics(metrics: Iterable[Metric], named: list[tuple[str, str]]) -> list[Metric]:
+    """The goal's metric and the bar's among those declared, refused unless a bandit can read them."""
+    known = {metric.name: metric for metric in metrics}
+    for word, name in named:
+        if name not in known:
+            route = one_of(word, known)
+            refuse("unknown_metric", field=word, value=name, allowed=tuple(known), route=route)
+    for word, name in named:
+        _check_metric(word, known[name])
+    return [known[name] for _, name in named]
+
+
+def _check_metric(word: str, metric: Metric) -> None:
+    if metric.kind not in ("mean", "conversion") or metric.band is not None:
+        route = f"{word}=<a metric of incr.mean or incr.conversion of one column>"
+        reason = "a bandit reads a number or a yes or no of each unit"
+        refuse("unsupported", field=word, value=metric.name, route=route, reason=reason)
+    options = {
+        "covariate": ", ".join(metric.covariates) or None,
+        "prior": metric.prior,
+        "days": metric.days,
+        "method": metric.method,
+        "margin_lift": metric.margin_lift,
+        "margin_diff": metric.margin_diff,
+    }
+    for name, value in options.items():
+        if value is not None:
+            route = f"{written(metric)} without {name}="
+            route += ", on a table of the units whose days are over" if name == "days" else ""
+            reason = "a bandit reads each unit's own value by its own rule"
+            refuse("unsupported", field=name, value=value, route=route, reason=reason)
+
+
+def _check_summary(summary: Summary, used: Sequence[Metric]) -> None:
+    """Refuse a summary of clusters, and one without the sums of a metric as the call declares it."""
+    if summary.arms.clusters is not None:
+        route = "incr.summarize(<the table>, ...) without cluster="
+        _refuse_clusters(summary.columns.get("cluster"), route)
+    known = {metric.name: metric for metric in summary.metrics}
+    for metric in used:
+        own = known.get(metric.name)
+        if own is None or summed_as(own) != summed_as(metric):
+            reason = None if own is None else "the summary holds it with other columns or options"
+            route = f"incr.summarize(<the table>, ..., metrics=[{written(metric)}])"
+            refuse(
+                "unknown_metric",
+                field="metrics",
+                value=metric.name,
+                allowed=tuple(known),
+                route=route,
+                reason=reason,
+            )
+
+
+def _as_read(spec: Spec, used: list[Metric] | None) -> Spec:
+    """The spec for the core's reader: the metrics used, no shares, and a control if it has none."""
+    if used is not None:
+        spec = spec.replace(metrics=used)
+    # The shares only name arms here, and a spec with them refuses a control outside them.
+    spec = spec.replace(design=replace(spec.design, allocation=None))
+    # "(any)": nothing is compared with it, and every reader asks for one
+    return spec if spec.control is not None else spec.replace(control="(any)")
+
+
+def _arms(summary: Summary, spec: Spec) -> list[str]:
+    """The arms of the table and those that only the allocation names."""
+    found = dict.fromkeys(summary.arms.units)
+    if spec.design.allocation is not None:
+        shares = dict.fromkeys(as_spelled(arm, found) for arm in spec.design.allocation)
+        for arm in found:
+            if arm not in shares:
+                route = f"design=incr.Randomized(..., allocation={{..., {arm!r}: <its share>}})"
+                route += " or data=<the table without that arm>" + spelling_route(arm, shares)
+                allowed = tuple(shares)
+                refuse(
+                    "undeclared_arm", field="allocation", value=arm, allowed=allowed, route=route
+                )
+        found |= shares
+    return _keys(found)
+
+
+def _results_of(
+    arms: Sequence[str], by_arm: Mapping[str, Moments | None], *, rate: bool
+) -> list[_Rate | _Number]:
+    """Each arm's results on one metric from its sums; an arm without sums has no results."""
+    found: list[_Rate | _Number] = []
+    for arm in arms:
+        sums = by_arm[arm]
+        if sums is None or not sums.n:
+            found.append(_Rate(0, 0) if rate else _Number(0, 0.0, 0.0))
+        elif rate:
+            found.append(_Rate(sums.n, sums.successes))
+        else:
+            sd = math.sqrt(covariance(sums)) if sums.n > 1 else 0.0
+            found.append(_Number(sums.n, mean_of(sums), sd))
+    return found
+
+
 # Reading the goal and the results. Faults are found in reading order (§7.4).
 
 
@@ -296,25 +483,26 @@ def _goal(
     return lower, metric, (named, side, _number(bar[side], f"{where}.{side}"))
 
 
-def _results(
-    arms: object, word: str, goal: str, bar: tuple[str, str, float] | None
-) -> tuple[list[str], list[_Rate | _Number], list[_Rate | _Number] | None]:
-    """The arms by key, and their results on the goal's metric and on the bar's."""
-    if not isinstance(arms, Mapping) or not 2 <= len(arms) <= MOST_ARMS:
-        found = len(arms) if isinstance(arms, Mapping) else arms
-        code = "out_of_range" if isinstance(arms, Mapping) else "invalid_option"
-        route = f"arms: a mapping of 2 to {MOST_ARMS} arms to their results"
-        refuse(code, field="arms", value=found, route=route)
+def _keys(arms: Collection[object]) -> list[str]:
+    """The arms in the order of their keys, refused unless there are enough and each is text."""
+    if not 2 <= len(arms) <= MOST_ARMS:
+        refuse("out_of_range", field="arms", value=len(arms), route=ARMS)
     for key in arms:
         if not _is_text(key):
             route = "arms: every key as text that is not empty"
             refuse("invalid_option", field="arms", value=key, route=route)
-    keys = sorted(arms)
+    return sorted(arms)
+
+
+def _results(
+    arms: Mapping[object, object], named: list[tuple[str, str]]
+) -> tuple[list[str], list[_Rate | _Number], list[_Rate | _Number] | None]:
+    """The arms by key, and their results on the goal's metric and on the bar's."""
+    keys = _keys(arms)
     for key in keys:
         if not isinstance(arms[key], Mapping):
             route = "a mapping of metrics to the arm's results"
             refuse("invalid_option", field=f"arms.{key}", value=arms[key], route=route)
-    named = [(word, goal)] + ([("require", bar[0])] if bar else [])
     for said, metric in named:
         if not any(metric in arms[key] for key in keys):
             route = f"{said}: a metric every arm reports"
@@ -335,7 +523,7 @@ def _results(
         [_summary(arms[key][metric], f"arms.{key}.{metric}", rate=kind[0]) for key in keys]
         for (_, metric), kind in zip(named, kinds, strict=True)
     ]
-    return keys, read[0], read[1] if bar else None
+    return keys, read[0], read[1] if len(read) > 1 else None
 
 
 def _is_rate(given: object, key: str, metric: str) -> bool:
