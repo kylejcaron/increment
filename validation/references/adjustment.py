@@ -7,7 +7,8 @@ r"""Frozen numbers of the adjusted estimators, computed by DoubleML and statsmod
 Units choose their arm with a known chance. dml is DoubleML's partially linear model, aipw its
 interactive model with the ATE score, and iptw statsmodels' weighted least squares with HC0
 errors. The learners are closed forms written here, and the folds follow section 9 of
-docs/development/methods/observational.md. Run it with `uv run validation/references/adjustment.py`.
+docs/development/methods/observational.md. Run it from the repository root with
+`uv run --python 3.12 validation/references/adjustment.py`; the block above pins the rest.
 """
 
 import json
