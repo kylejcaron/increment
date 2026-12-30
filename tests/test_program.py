@@ -2,7 +2,7 @@
 
 import json
 import math
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -17,7 +17,7 @@ from increment import measure
 from increment.errors import IncrementError, refuse
 from increment.program import effects
 
-from .program_support import MISMATCH, arms_row, result
+from .program_support import MISMATCH, arms_row, result, warehouse
 from .warehouse_support import connect
 
 DIFFS = [0.9, -0.3, 1.6, 0.2, 0.0, 2.4]
@@ -98,6 +98,16 @@ def lift_by_hand(logs, rel_control, rel_treatment):
     return float(y.mean()), error, lean
 
 
+def fixture_case(name):
+    path = Path(__file__).parent / "program_effects.json"
+    return json.loads(path.read_text())["cases"][name]
+
+
+def unresolved(*given):
+    """A step of the model that cannot be integrated."""
+    raise ArithmeticError("Cannot resolve requested quantile in effect units")
+
+
 def lines(found):
     return {line.scale: line for line in found.lines}
 
@@ -148,8 +158,7 @@ def test_a_record_averages_its_experiments_as_corrected_lifts(tmp_path):
 
 
 def test_a_record_forecasts_the_next_experiment_as_a_dense_grid_does(tmp_path):
-    fixture = Path(__file__).parent / "program_effects.json"
-    case = json.loads(fixture.read_text())["cases"]["ten"]
+    case = fixture_case("ten")
     line = lines(recorded(tmp_path, differences(case["y"], case["se"])))["diff"]
     expected = case["next_effect"]
     width = expected["upper"] - expected["lower"]
@@ -206,9 +215,6 @@ def test_a_note_on_looks_says_which_scale_it_is_of(tmp_path):
 
 
 def test_a_model_that_cannot_integrate_costs_only_its_own_fields(tmp_path, monkeypatch):
-    def unresolved(y, se):
-        raise ArithmeticError("Cannot resolve requested quantile in effect units")
-
     monkeypatch.setattr("increment.program.effects.fit", unresolved)
     found = recorded(tmp_path, with_looks(8))
     line = lines(found)["diff"]
@@ -264,11 +270,6 @@ def test_a_record_averages_mixed_lifts_with_their_degrees_of_freedom(tmp_path):
     assert noted(found)["lifts_uncorrected"] == ["e5", "e6"]
 
 
-def fixture_case(name):
-    path = Path(__file__).parent / "program_effects.json"
-    return json.loads(path.read_text())["cases"][name]
-
-
 def looked(controls, treatments, ses):
     """One experiment with looks per pair of arm averages, each arm with the error given."""
     out = {}
@@ -288,9 +289,9 @@ def test_a_corrected_difference_is_the_models(tmp_path):
     width = expected["upper"] - expected["lower"]
     assert line.average == pytest.approx(expected["estimate"], abs=1e-3 * width)
     # The ends are a Normal range around it, which the fixture does not hold.
-    _, _, lower, upper = effects.fit(case["y"], case["se"]).average_with_monitored([True] * 10)
+    mean, se = effects.fit(case["y"], case["se"]).average_with_monitored([True] * 10)
     assert (line.average_lower, line.average_upper) == pytest.approx(
-        (lower, upper), abs=1e-3 * width
+        (mean - Z * se, mean + Z * se), abs=1e-3 * width
     )
     assert line.measured == pytest.approx(sum(case["y"]) / 10, rel=1e-9)
 
@@ -310,7 +311,7 @@ def test_a_corrected_lift_is_given_as_a_lift(tmp_path):
     assert line.measured == pytest.approx(math.expm1(np.mean(corrected)), rel=1e-9)
     q_c, q_t = (np.array(one) for one in zip(*q, strict=True))
     added = max(0.0, 2 * np.cov(corrected, q_t - q_c)[0, 1] + 1.5 * np.mean(q_c**2 + q_t**2))
-    model, model_se, _, _ = effects.fit(
+    model, model_se = effects.fit(
         corrected, [math.sqrt(a + b) for a, b in q]
     ).average_with_monitored([True] * 10)
     se = math.sqrt(model_se**2 + added / 10)
@@ -329,12 +330,20 @@ def test_a_corrected_lift_is_given_as_a_lift(tmp_path):
     )
 
 
-def test_a_lift_too_noisy_to_read_costs_nothing_else(tmp_path):
+NOISY = looked([0.001], [10.0], [(0.018, 0.3)])["e1"]  # its logarithm's error is too large
+ERRORS_OF_ARMS = {"control_se": 0.2, "treatment_se": 0.4}
+LEAN = result(  # its own error is small enough, its arms' are not
+    [saved_row(control=0.005, extra=ERRORS_OF_ARMS, log_lift_se=0.3)],
+    [incr.mean("y", covariate="x")],
+)
+
+
+@pytest.mark.parametrize("sixth", [NOISY, LEAN], ids=["its_estimate", "its_arms"])
+def test_a_lift_too_noisy_to_read_costs_nothing_else(tmp_path, sixth):
     logs = [0.02, -0.01, 0.03, 0.0, 0.01]
     rel = [0.03, 0.04, 0.05, 0.03, 0.04]
     five = lifted(logs, rel, rel)
-    noisy = looked([0.001], [10.0], [(0.018, 0.3)])["e1"]
-    found = recorded(tmp_path / "six", five | {"e6": noisy})
+    found = recorded(tmp_path / "six", five | {"e6": sixth})
     alone = recorded(tmp_path / "five", five)
     assert lines(found)["lift"].included == 5
     assert averaged(lines(found)["lift"]) == pytest.approx(averaged(lines(alone)["lift"]))
@@ -448,25 +457,26 @@ def test_an_experiment_that_cannot_be_used_is_named_and_costs_nothing(tmp_path, 
     assert found.experiments[-1].diff is None
 
 
-def test_wins_are_the_rows_found_better(tmp_path):
-    findings = ["better", "better", "worse", "inconclusive", "reported", "no_worse"]
+@pytest.mark.parametrize(
+    ("better", "findings", "counts"),
+    [
+        ("higher", "better better worse inconclusive reported no_worse", (2, 1, 5)),
+        (None, "higher higher lower inconclusive inconclusive", (0, 0, 0)),
+    ],
+)
+def test_wins_are_the_rows_found_better_where_the_metric_has_a_direction(
+    tmp_path, better, findings, counts
+):
+    findings = findings.split()
     results = {
-        f"e{k}": result([saved_row(finding=finding)], [incr.mean("y", better="higher")])
+        f"e{k}": result([saved_row(finding=finding)], [incr.mean("y", better=better)])
         for k, finding in enumerate(findings, 1)
     }
     found = recorded(tmp_path, results)
     for line in found.lines:
-        assert (line.wins, line.losses, line.judged) == (2, 1, 5)
+        assert line.included == len(findings)
+        assert (line.wins, line.losses, line.judged) == counts
     assert [one.finding for one in found.experiments] == findings
-
-
-def test_a_metric_without_a_direction_is_not_judged(tmp_path):
-    findings = ["higher", "higher", "lower", "inconclusive", "inconclusive"]
-    results = {
-        f"e{k}": result([saved_row(finding=finding)]) for k, finding in enumerate(findings, 1)
-    }
-    for line in recorded(tmp_path, results).lines:
-        assert (line.included, line.wins, line.losses, line.judged) == (5, 0, 0, 0)
 
 
 def test_one_experiment_gives_no_average(tmp_path):
@@ -511,6 +521,23 @@ def test_skewed_lifts_withhold_the_range(tmp_path, size, shown):
     assert diff.average_lower < diff.average < diff.average_upper
 
 
+@pytest.mark.parametrize(("step", "crosses"), [(0.08, True), (0.09, False)])
+def test_the_lean_of_uneven_arms_counts_both_of_its_terms(tmp_path, step, crosses):
+    """The two terms have opposite signs, and their sum lies close to the limit of 0.05, so that a
+    change of either moves one of the cases across it."""
+    control, treatment = [0.30, 0.34, 0.38, 0.42, 0.44, 0.45], [0.2] * 6
+    logs = [step * k for k in range(6)]
+    q_c, q_t = np.array(control) ** 2, np.array(treatment) ** 2
+    y = np.array(logs) - (q_c - q_t) / 2
+    _, error, _ = lift_by_hand(logs, control, treatment)
+    from_spread = -2 / 3 * np.cov(y, q_c + q_t)[0, 1] / error
+    from_arms = 7 / 12 * np.mean(q_c**2 - q_t**2) / error
+    assert from_spread < -0.01 and from_arms > 0.07
+    assert (abs(from_spread + from_arms) > 0.05) == crosses
+    found = recorded(tmp_path, lifted(logs, control, treatment))
+    assert ("skewed_lifts" in noted(found)) == crosses
+
+
 def test_a_metric_that_no_result_declares_is_refused_by_name(tmp_path):
     results = differences(DIFFS[:3], ERRORS[:3])
     names = pl.DataFrame({"experiment": list(results)})
@@ -540,16 +567,12 @@ def test_an_invalid_before_is_refused_before_any_result_is_read():
     )
 
 
-@pytest.mark.parametrize(
-    ("make", "kind"),
-    [(pd.DataFrame, pd.DataFrame), (pl.DataFrame, pl.DataFrame)],
-    ids=["pandas", "polars"],
-)
-def test_the_frames_come_back_in_the_library_the_table_came_in(tmp_path, make, kind):
+@pytest.mark.parametrize("make", [pd.DataFrame, pl.DataFrame], ids=["pandas", "polars"])
+def test_the_frames_come_back_in_the_library_the_table_came_in(tmp_path, make):
     results = differences(DIFFS[:3], ERRORS[:3])
     found = incr.program.record(stored(tmp_path, results), make({"experiment": list(results)}), "y")
-    assert isinstance(found.to_frame(), kind)
-    assert isinstance(found.estimates(), kind)
+    assert isinstance(found.to_frame(), make)
+    assert isinstance(found.estimates(), make)
 
 
 def test_experiments_left_out_on_both_scales_are_named_by_reason(tmp_path):
@@ -570,9 +593,6 @@ def test_at_most_five_experiments_are_named_for_each_reason(tmp_path):
 
 
 def test_a_lift_withheld_as_skewed_says_that_its_model_would_not_integrate(tmp_path, monkeypatch):
-    def unresolved(y, se):
-        raise ArithmeticError("Cannot resolve requested quantile in effect units")
-
     monkeypatch.setattr("increment.program.effects.fit", unresolved)
     logs = [0.9 * y for y in (0.0, 0.2, 0.4, 0.8, 1.2, 1.7)]
     errors = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3]
@@ -675,71 +695,81 @@ def test_shipped_adds_up_units_times_effects(tmp_path):
     y = case["y"]
     assert shipped.measured == pytest.approx(60 * y[3] + 2 * y[7], rel=1e-12)
     assert (shipped.launched, shipped.counted) == (2, 2)
-    by_name = {line.experiment: line for line in found.experiments}
-    for k in range(1, 9):
-        line = by_name[f"e{k}"]
-        if k in (4, 8):
-            assert line.corrected is not None and math.isfinite(line.corrected)
-        else:
-            assert line.corrected is None
-    c4, c8 = by_name["e4"].corrected, by_name["e8"].corrected
-    assert c4 is not None and c8 is not None
-    assert shipped.total == pytest.approx(60 * c4 + 2 * c8, rel=1e-6)
+    corrected = {one.experiment: one.corrected for one in found.experiments if one.corrected}
+    assert list(corrected) == ["e4", "e8"]
+    assert shipped.total == pytest.approx(60 * corrected["e4"] + 2 * corrected["e8"], rel=1e-9)
 
 
 RAN = ["e1", "e2", "e3"]
 
 
 @pytest.mark.parametrize(
-    ("columns", "launched", "counted", "flags", "named"),
+    ("table", "counts", "flags", "named"),
     [
         pytest.param(
-            {"units": [10.0, 20.0, None]},
-            2,
-            2,
+            pl.DataFrame({"experiment": RAN, "units": [10.0, 20.0, None]}),
+            (2, 2),
             [True, True, False],
             {},
             id="units_alone",
         ),
         pytest.param(
-            {"launched": [True, True, False], "units": [10.0, None, 5.0]},
-            2,
-            1,
-            [True, True, False],
-            {"launched_without_units": ["e2"]},
-            id="launched_without_units",
+            pl.DataFrame({"experiment": RAN, "units": [Decimal(10), Decimal(20), Decimal(30)]}),
+            (3, 3),
+            [True, True, True],
+            {},
+            id="units_as_decimals",
         ),
         pytest.param(
-            {"launched": [True, True, False], "units": [10.0, 20.0, 30.0]},
-            2,
-            2,
+            pl.DataFrame(
+                {"experiment": RAN, "launched": [True, True, False], "units": [10.0, None, 5.0]}
+            ),
+            (2, 1),
             [True, True, False],
+            {"launched_without_units": ["e2"]},
+            id="without_units_and_units_on_unlaunched",
+        ),
+        pytest.param(
+            pl.DataFrame({"experiment": RAN, "launched": [True] * 3, "units": [0.0, 0.0, None]}),
+            (3, 0),
+            [True, True, True],
+            {"launched_without_units": RAN},
+            id="none_has_units",
+        ),
+        pytest.param(
+            pl.DataFrame({"experiment": RAN}), (0, 0), [None, None, None], {}, id="names_alone"
+        ),
+        pytest.param(
+            pl.DataFrame({"experiment": [*RAN, "gone"], "units": [10.0, 20.0, 0.0, 5.0]}),
+            (3, 2),
+            [True, True, False, True],
+            {"launched_left_out": ["gone"]},
+            id="no_saved_run",
+        ),
+        pytest.param(
+            pd.DataFrame(
+                {
+                    "experiment": RAN,
+                    "launched": pd.Series([np.True_, np.False_, None], dtype=object),
+                    "units": [10.0, 20.0, 30.0],
+                }
+            ),
+            (1, 1),
+            [True, False, False],
             {},
-            id="units_on_unlaunched",
+            id="pandas_with_a_missing_launch",
         ),
     ],
 )
-def test_what_is_launched(tmp_path, columns, launched, counted, flags, named):
-    results = differences(DIFFS[:3], ERRORS[:3])
-    found = tracked(tmp_path, results, {"experiment": RAN, **columns})
-    assert (found.shipped.launched, found.shipped.counted) == (launched, counted)
-    assert [line.launched for line in found.experiments[: len(flags)]] == flags
+def test_what_is_launched(tmp_path, table, counts, flags, named):
+    store = stored(tmp_path, differences(DIFFS[:3], ERRORS[:3]))
+    found = incr.program.record(store, table, "y")
+    assert (found.shipped.launched, found.shipped.counted) == counts
+    assert (found.shipped.reason == "no_launches") == (counts[1] == 0)
+    assert [line.launched for line in found.experiments] == flags
     assert {
         code: names for code, names in noted(found).items() if code.startswith("launched")
     } == named
-
-
-def test_a_launch_with_no_saved_run_is_left_out(tmp_path):
-    results = differences(DIFFS[:3], ERRORS[:3])
-    columns = {
-        "experiment": [*RAN, "e4"],
-        "launched": [True, True, False, True],
-        "units": [10.0, 20.0, 0.0, 5.0],
-    }
-    found = tracked(tmp_path, results, columns)
-    assert (found.shipped.launched, found.shipped.counted) == (3, 2)
-    assert [line.launched for line in found.experiments] == [True, True, False, True]
-    assert noted(found)["launched_left_out"] == ["e4"]
 
 
 def test_a_launch_with_a_lift_and_no_difference_is_named_and_not_counted(tmp_path):
@@ -752,13 +782,6 @@ def test_a_launch_with_a_lift_and_no_difference_is_named_and_not_counted(tmp_pat
     assert noted(found)["launched_left_out"] == ["e2"]
     assert (found.shipped.launched, found.shipped.counted) == (3, 2)
     assert by_name["e2"].corrected is None
-
-
-def test_launched_with_no_units_is_no_launches(tmp_path):
-    results = differences(DIFFS[:3], ERRORS[:3])
-    columns = {"experiment": RAN, "launched": [True, True, True], "units": [0.0, 0.0, None]}
-    shipped = tracked(tmp_path, results, columns).shipped
-    assert (shipped.reason, shipped.launched, shipped.counted) == ("no_launches", 3, 0)
 
 
 def test_a_note_names_every_experiment_though_the_print_shortens_it(tmp_path):
@@ -824,109 +847,35 @@ class Untouched:
         raise AssertionError("the store was read")
 
 
-@pytest.mark.parametrize("third", [np.inf, 10**400], ids=["infinite", "too_large_for_a_float"])
-def test_bad_units_are_refused_together_before_the_store_is_read(tmp_path, third):
-    results = differences(DIFFS[:3], ERRORS[:3])
-    units = pd.Series([-1.0, 10.0, third], dtype=object)
-    frame = pd.DataFrame({"experiment": list(results), "units": units})
+@pytest.mark.parametrize(
+    ("column", "given", "code", "value", "rows"),
+    [
+        ("units", [-1.0, 10.0, np.inf], "out_of_range", (-1.0, math.inf), (1, 3)),
+        ("units", [-1.0, 10.0, 10**400], "out_of_range", (-1.0, math.inf), (1, 3)),
+        ("units", ["ten", "20", "30"], "invalid_option", ("ten", "20", "30"), (1, 2, 3)),
+        ("units", [True, 20.0, 30.0], "invalid_option", True, (1,)),
+        ("launched", [1, 0, 1], "invalid_option", (1, 0, 1), (1, 2, 3)),
+    ],
+    ids=["infinite", "too_large_for_a_float", "text", "flag", "launched_as_numbers"],
+)
+def test_bad_cells_are_refused_together_before_the_store_is_read(column, given, code, value, rows):
+    frame = pd.DataFrame({"experiment": RAN, column: pd.Series(given, dtype=object)})
     with pytest.raises(IncrementError) as refused:
         incr.program.record(Untouched(), frame, "y")
-    assert refused.value.code == "out_of_range"
-    assert refused.value.value == (-1.0, math.inf)
-    assert refused.value.details["rows"] == (1, 3)
-    assert refused.value.details["experiments"] == ("e1", "e3")
-
-
-@pytest.mark.parametrize(
-    ("units", "value", "named"),
-    [
-        pytest.param(["ten", "20", "30"], ("ten", "20", "30"), ("e1", "e2", "e3"), id="text"),
-        pytest.param([True, 20.0, 30.0], True, ("e1",), id="flag"),
-    ],
-)
-def test_units_that_are_not_numbers_are_refused_by_name(tmp_path, units, value, named):
-    results = differences(DIFFS[:3], ERRORS[:3])
-    frame = pd.DataFrame({"experiment": list(results), "units": pd.Series(units, dtype=object)})
-    with pytest.raises(IncrementError) as refused:
-        incr.program.record(stored(tmp_path, results), frame, "y")
-    assert refused.value.code == "invalid_option"
-    assert refused.value.value == value
-    assert refused.value.details["experiments"] == named
-    assert refused.value.route.startswith("experiments=")
-
-
-def test_units_as_decimals_are_read_as_numbers(tmp_path):
-    results = differences(DIFFS[:3], ERRORS[:3])
-    columns = {"experiment": RAN, "units": [Decimal("10"), Decimal("20"), Decimal("30")]}
-    found = tracked(tmp_path, results, columns)
-    assert [line.units for line in found.experiments] == [10.0, 20.0, 30.0]
-    assert found.shipped.launched == 3
-
-
-def test_no_units_column_means_no_launches(tmp_path):
-    results = differences(DIFFS[:3], ERRORS[:3])
-    found = tracked(tmp_path, results, {"experiment": list(results)})
-    assert found.shipped.reason == "no_launches"
-    assert (found.shipped.launched, found.shipped.counted) == (0, 0)
-
-
-def test_a_launch_that_is_not_true_or_false_is_refused(tmp_path):
-    results = differences(DIFFS[:3], ERRORS[:3])
-    columns = {"experiment": list(results), "launched": [1, 0, 1], "units": [10.0, 20.0, 30.0]}
-    with pytest.raises(IncrementError) as refused:
-        tracked(tmp_path, results, columns)
-    assert refused.value.code == "invalid_option"
-    assert refused.value.value == (1, 0, 1)
-    assert refused.value.details["experiments"] == ("e1", "e2", "e3")
-    assert refused.value.details["rows"] == (1, 2, 3)
-    assert refused.value.route.startswith("experiments=")
-
-
-def test_a_pandas_launch_column_with_a_missing_value_is_read(tmp_path):
-    results = differences(DIFFS[:4], ERRORS[:4])
-    z = np.array([2.5, 0.1, 2.0])
-    frame = pd.DataFrame(
-        {
-            "experiment": list(results),
-            "launched": [*(z > 1.96), None],
-            "units": [10.0, 20.0, 30.0, 40.0],
-        }
-    )
-    found = incr.program.record(stored(tmp_path, results), frame, "y")
-    assert [line.launched for line in found.experiments] == [True, False, True, False]
-    assert (found.shipped.launched, found.shipped.counted) == (2, 2)
+    error = refused.value
+    assert (error.code, error.field, error.value) == (code, column, value)
+    assert error.details["rows"] == rows
+    assert error.details["experiments"] == tuple(RAN[row - 1] for row in rows)
+    assert error.route.startswith("experiments=")
 
 
 def test_a_warehouse_measure_of_another_kind_is_left_out_of_the_record(tmp_path, con):
-    units = [f"u{i:03d}" for i in range(200)]
-    at = [datetime(2025, 3, 3, 9) + timedelta(hours=i) for i in range(200)]
-    log = pl.DataFrame(
-        {"user": units, "arm": ["a" if i % 2 else "b" for i in range(200)], "at": at}
-    )
-    events = pl.DataFrame(
-        {
-            "user": [u for u in units for _ in range(2)],
-            "ts": [t + offset for t in at for offset in (timedelta(days=1), timedelta(days=20))],
-            "amount": [v for i in range(200) for v in (float(i % 5 + 1), 100.0)],
-        }
-    )
-    con.create_table("log", log.to_arrow())
-    con.create_table("events", events.to_arrow())
-    source = measure.Events(con.table("events"), time="ts")
-    total = measure.total(source, column="amount", days=14, missing="skip")
-    average = measure.daily_average(source, column="amount", days=14, missing="skip")
+    events, exposures = warehouse(con)
+    total = measure.total(events, column="amount", days=14, missing="skip")
+    average = measure.daily_average(events, column="amount", days=14, missing="skip")
 
     def analysed(window):
-        data = incr.Exposures(
-            con.table("log"),
-            unit="user",
-            arm="arm",
-            exposed="at",
-            measures={"y": window},
-            start=date(2025, 3, 3),
-            end=date(2025, 3, 8),
-            observed_through=date(2025, 3, 31),
-        )
+        data = exposures(measures={"y": window})
         return incr.analyze(data, control="a", metrics=[incr.mean("y", missing="skip")])
 
     results = {"total_a": analysed(total), "total_b": analysed(total), "average": analysed(average)}
@@ -945,11 +894,9 @@ def con():
     return connect()
 
 
-def test_a_model_that_cannot_be_fitted_costs_only_the_total(tmp_path, monkeypatch):
-    def refused(y, se):
-        raise ArithmeticError("Cannot resolve requested quantile in effect units")
-
-    monkeypatch.setattr(effects, "fit", refused)
+@pytest.mark.parametrize("fails", ["fit", "weighted_total"])
+def test_a_model_that_cannot_integrate_costs_only_the_total(tmp_path, monkeypatch, fails):
+    monkeypatch.setattr(effects if fails == "fit" else effects.ProgramEffects, fails, unresolved)
     case = fixture_case("mixed_sizes")
     results = differences(case["y"], case["se"])
     found = tracked(tmp_path, results, {"experiment": list(results), "units": UNITS_TWO})
@@ -960,21 +907,4 @@ def test_a_model_that_cannot_be_fitted_costs_only_the_total(tmp_path, monkeypatc
     assert shipped.measured == pytest.approx(60 * y[3] + 2 * y[7], rel=1e-12)
     assert (shipped.launched, shipped.counted) == (2, 2)
     assert all(line.corrected is None for line in found.experiments)
-
-
-def test_a_model_that_cannot_integrate_costs_only_the_total(tmp_path, monkeypatch):
-    def unresolved(self, weights):
-        raise ArithmeticError("Cannot resolve requested quantile in effect units")
-
-    monkeypatch.setattr(effects.ProgramEffects, "weighted_total", unresolved)
-    case = fixture_case("mixed_sizes")
-    results = differences(case["y"], case["se"])
-    found = tracked(tmp_path, results, {"experiment": list(results), "units": UNITS_TWO})
-    shipped = found.shipped
-    y = case["y"]
-    assert shipped.reason == "model_not_integrated"
-    assert (shipped.total, shipped.lower, shipped.upper) == (None, None, None)
-    assert shipped.measured == pytest.approx(60 * y[3] + 2 * y[7], rel=1e-12)
-    assert (shipped.launched, shipped.counted) == (2, 2)
-    assert all(line.corrected is None for line in found.experiments)
-    assert lines(found)["diff"].chance_above_zero is not None
+    assert (lines(found)["diff"].chance_above_zero is None) == (fails == "fit")

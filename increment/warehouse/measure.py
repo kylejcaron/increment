@@ -276,14 +276,11 @@ def counted(measures: Mapping[str, Measure]) -> str:
     found = {}
     for name, one in measures.items():
         said = found[name] = {"kind": one.kind}
-        if one.kind == "latest":  # its `pre_days` of 0 says before exposure, however long before
-            if one.pre_days is not None:
-                said["pre_days"] = None
-        elif one.pre_days is not None:
-            said["pre_days"] = one.pre_days
+        if one.pre_days is not None:  # the 0 of `latest` says before exposure, however long before
+            said["pre_days"] = None if one.kind == "latest" else one.pre_days
         elif one.first:
             said["band"] = [one.first, one.after]
-        else:
+        elif one.kind != "latest":
             said["days"] = one.after
     return json.dumps(found, sort_keys=True)
 

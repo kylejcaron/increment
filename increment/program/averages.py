@@ -5,8 +5,6 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from increment.numerics import interval
-
 
 def reference(v: Sequence[float], df: Sequence[float | None]) -> float | None:
     """Satterthwaite's degrees of freedom of a sum of variances; None: Normal.
@@ -16,15 +14,6 @@ def reference(v: Sequence[float], df: Sequence[float | None]) -> float | None:
     largest = max(v)
     spread = math.fsum((one / largest) ** 2 / d for one, d in zip(v, df, strict=True) if d)
     return math.fsum(one / largest for one in v) ** 2 / spread if spread else None
-
-
-def plain_mean(
-    y: Sequence[float], v: Sequence[float], df: Sequence[float | None]
-) -> tuple[float, float, float, float]:
-    """The mean with equal weights, its standard error and its 95% ends."""
-    mean = math.fsum(y) / len(y)
-    se = math.sqrt(math.fsum(v)) / len(y)
-    return mean, se, *interval(mean, se, reference(v, df), 0.025)
 
 
 def corrected(y: float, q_control: float, q_treatment: float) -> float:
@@ -47,9 +36,9 @@ def excess(y: Sequence[float], q: Sequence[tuple[float, float]]) -> float:
 def average_error(
     y: Sequence[float], q: Sequence[tuple[float, float]], v: Sequence[float]
 ) -> float:
-    """The standard error of the average of lifts whose variances are `v`, with `excess` added.
+    """The standard error of the average of estimates whose variances are `v`, with `excess` added.
 
-    `y` and `q` are of those with arm errors, which may be fewer than `v`.
+    `y` and `q` are of the lifts with arm errors, which may be fewer than `v`; differences have none.
     """
     return math.sqrt((math.fsum(v) / len(v) + excess(y, q)) / len(v))
 

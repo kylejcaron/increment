@@ -75,7 +75,7 @@ def estimate(row: "ResultRow", scale: str, se: float | None = None) -> tuple[flo
     """
     if scale == "diff":
         point = row.diff
-    elif _by_counts(row):
+    elif row.log_lift_se is None and row.method == "exact":
         return _from_counts(row)
     else:
         point = None if row.lift is None or row.lift <= -1.0 else math.log1p(row.lift)
@@ -84,11 +84,6 @@ def estimate(row: "ResultRow", scale: str, se: float | None = None) -> tuple[flo
     if point is None or se is None or not sys.float_info.min <= se * se < math.inf:
         return None
     return point, se * se
-
-
-def _by_counts(row: "ResultRow") -> bool:
-    """Whether the exact test gave the row, so that its lift has no error."""
-    return row.log_lift_se is None and row.method == "exact"
 
 
 def _from_counts(row: "ResultRow") -> tuple[float, float] | None:

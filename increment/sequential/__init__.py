@@ -408,7 +408,7 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         extra |= {"furthest_input": name, "furthest_input_shift": shift}
     counted = cell.metric is None or cell.metric.kind == "conversion"
     index = None if cell.metric is None else cell.metric.index
-    plain = _plain_arms(cell, counted=counted)
+    plain = _plain_arms(cell)
     # A fitted index's own error in its weights is not in an arm's plain error.
     plain_errors = index is None or index.units is None
     for side, (_, error) in zip(("control", "treatment"), plain, strict=True):
@@ -432,38 +432,32 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     )
 
 
-def _plain_arms(cell: _PlannedCell, *, counted: bool) -> list[tuple[float | None, float | None]]:
+def _plain_arms(cell: _PlannedCell) -> list[tuple[float | None, float | None]]:
     """Each arm's plain average and its standard error, as a look shows them.
 
-    A ratio's average is its sum over the sum of its denominator, which needs a positive
-    denominator in that arm. A long-term index's arms are its inputs, so its averages are of the
-    predicted outcome, which needs both arms.
+    A long-term index's arms are its inputs, so its averages are of the predicted outcome, which
+    needs both arms.
     """
-    control, treatment = cell.arms
-    metric = cell.metric
-    if metric is not None and metric.kind == "ratio":
-        return [_plain(arm, counted=False, ratio=True) for arm in (control, treatment)]
+    metric, arms = cell.metric, cell.arms
     if metric is not None and metric.index is not None:
-        if control is None or treatment is None:
+        if arms[0] is None or arms[1] is None:
             return [(None, None)] * 2
-        covariate = next(iter(metric.covariates), None)
-        control, treatment = metric.index.weighted_pair((control, treatment), covariate)
-    return [_plain(arm, counted=counted, ratio=False) for arm in (control, treatment)]
+        arms = metric.index.weighted_pair(arms, next(iter(metric.covariates), None))
+    return [_plain(arm, "conversion" if metric is None else metric.kind) for arm in arms]
 
 
-def _plain(arm: Moments | None, *, counted: bool, ratio: bool) -> tuple[float | None, float | None]:
+def _plain(arm: Moments | None, kind: str) -> tuple[float | None, float | None]:
     """An arm's plain average and its standard error, the error none for one unit. A ratio is the
-    arm's sum of its first column over its sum of its second; the error is the delta method's.
+    arm's sum of its first column over its sum of its second, which has to be positive; the error is
+    the delta method's.
     """
-    if arm is None or not arm.n:
+    ratio = kind == "ratio"
+    if arm is None or not arm.n or (ratio and mean(arm, 1) <= 0):
         return None, None
-    if ratio and mean(arm, 1) <= 0:
-        return None, None
-    if counted:
+    if kind == "conversion":
         arm = bernoulli("", arm.n, arm.successes)
     if arm.n < 2:
-        value = exact_mean(arm, 0) / exact_mean(arm, 1) if ratio else exact_mean(arm)
-        return float(value), None
+        return float(exact_mean(arm) / (exact_mean(arm, 1) if ratio else 1)), None
     found = compare.ratio_of(arm) if ratio else compare.mean_of(arm)
     return float(found.value), found.se
 

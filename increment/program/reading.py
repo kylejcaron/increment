@@ -36,10 +36,7 @@ class ExperimentEstimate:
     y: float | None = None  # the difference, or the logarithm of the ratio of the arms
     v: float | None = None  # its variance
     df: float | None = None  # of its error; None: Normal
-    q_control: float | None = (
-        None  # (control_se / control)**2, on "lift", where the arms have errors
-    )
-    q_treatment: float | None = None
+    q: tuple[float, float] | None = None  # (se / average)**2 of control and of the arm, on "lift"
     monitored: bool = False  # the experiment had looks
     plain: bool = False  # read from the arms' plain averages and errors
     reason: str | None = None  # why it is left out: a word of REASONS, or the row's own
@@ -59,9 +56,11 @@ class Read:
 def read(result: Result, metric: str, arm: str | None = None) -> Read:
     """The estimate of one metric and arm on each scale, or the reason it is left out."""
     spec_metric = next((m for m in result.spec.metrics if m.name == metric), None)
-    definition = _definition(result, spec_metric) if spec_metric is not None else {}
-    made = result.provenance.get("created")
-    declared = tuple(m.name for m in result.spec.metrics)
+    known = {
+        "definition": {} if spec_metric is None else _definition(result, spec_metric),
+        "made": result.provenance.get("created"),
+        "metrics": tuple(m.name for m in result.spec.metrics),
+    }
     rows = [
         r
         for r in result.rows
@@ -71,30 +70,29 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         and r.date is None
         and r.estimand is None
     ]
+    row = rows[0] if len(rows) == 1 else None
     design = result.spec.design
+    reason = None
     if design is not None and design.kind == "observational":
-        none = {scale: ExperimentEstimate(reason="not_randomized") for scale in SCALES}
-        row = rows[0] if len(rows) == 1 else None
-        return Read(row=row, estimates=none, definition=definition, made=made, metrics=declared)
-    if spec_metric is None or len(rows) != 1:
-        none = {scale: ExperimentEstimate(reason="no_row") for scale in SCALES}
-        return Read(row=None, estimates=none, definition=definition, made=made, metrics=declared)
-    directed = spec_metric.better is not None
+        reason = "not_randomized"
+    elif spec_metric is None or row is None:
+        row, reason = None, "no_row"
+    if reason is not None:
+        none = {scale: ExperimentEstimate(reason=reason) for scale in SCALES}
+        return Read(row=row, estimates=none, **known)
 
-    row = rows[0]
     looks = result.spec.sequential is not None
     counts = _counts(row)
-    uneven = bool(spec_metric.covariates) and _uneven(counts)
-    flags = []
-    if looks:
-        flags.append("monitored")
-    if uneven:
-        flags.append("read_plain")
-    if result.sample_ratio.finding == "unavailable":
-        flags.append("ratio_unchecked")
-    if counts is not None and min(counts) < SMALL_ARMS:
-        flags.append("small_arms")
-    notes = tuple(flags)
+    uneven = bool(
+        spec_metric.covariates and counts and min(counts) < pool.UNEVEN * sum(counts)
+    )  # as pool.unit_weights decides it
+    holds = {
+        "monitored": looks,
+        "read_plain": uneven,
+        "ratio_unchecked": result.sample_ratio.finding == "unavailable",
+        "small_arms": counts is not None and min(counts) < SMALL_ARMS,
+    }
+    notes = tuple(code for code, one in holds.items() if one)
 
     estimates = {
         scale: _one(
@@ -108,18 +106,8 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         )
         for scale in SCALES
     }
-    q_control, q_treatment = _quotients(row)
-    estimates["lift"] = _limited(
-        replace(estimates["lift"], q_control=q_control, q_treatment=q_treatment), row
-    )
-    return Read(
-        row=row,
-        estimates=estimates,
-        definition=definition,
-        directed=directed,
-        made=made,
-        metrics=declared,
-    )
+    estimates["lift"] = _limited(estimates["lift"], row)
+    return Read(row=row, estimates=estimates, directed=spec_metric.better is not None, **known)
 
 
 def agree(reads: Mapping[str, Read]) -> dict[str, Read]:
@@ -131,7 +119,9 @@ def agree(reads: Mapping[str, Read]) -> dict[str, Read]:
     standing = {}
     for key in keys:
         votes = [(r.made or "", r.definition[key]) for r in voters.values() if key in r.definition]
-        standing[key] = _standing(votes)
+        counts = Counter(value for _, value in votes)
+        # The most common value; on a tie, the value of the vote made last.
+        standing[key] = max(votes, key=lambda vote: (counts[vote[1]], vote[0]))[1]
     out = {}
     for name, r in reads.items():
         differs = name in voters and any(
@@ -141,24 +131,11 @@ def agree(reads: Mapping[str, Read]) -> dict[str, Read]:
             out[name] = r
             continue
         estimates = {
-            scale: ExperimentEstimate(
-                reason="other_definition",
-                q_control=e.q_control,
-                q_treatment=e.q_treatment,
-                monitored=e.monitored,
-            )
+            scale: ExperimentEstimate(reason="other_definition", monitored=e.monitored)
             for scale, e in r.estimates.items()
         }
         out[name] = replace(r, estimates=estimates)
     return out
-
-
-def _standing(votes: list[tuple[str, object]]) -> object:
-    """The most common value; on a tie, the value of the vote made last."""
-    counts = Counter(value for _, value in votes)
-    top = max(counts.values())
-    tied = {value for value, n in counts.items() if n == top}
-    return max((v for v in votes if v[1] in tied), key=lambda v: v[0])[1]
 
 
 def _one(
@@ -171,64 +148,44 @@ def _one(
     plain: bool,
     notes: tuple[str, ...],
 ) -> ExperimentEstimate:
-    if mismatch:
-        return ExperimentEstimate(reason=mismatch, monitored=looks)
-    if looks:
-        return _looked(row, scale, long_term=long_term, notes=notes)
-    estimate = pool.estimate(row, scale)
-    if estimate is None:
-        return ExperimentEstimate(reason=_lost(row, scale, "no_error_on_scale"))
-    if long_term:
-        return ExperimentEstimate(reason="shared_index")
-    if plain:
-        got = _plain(row, scale)
-        if isinstance(got, str):
-            return ExperimentEstimate(reason=_lost(row, scale, got))
-        y, v, df = got
-        return ExperimentEstimate(y=y, v=v, df=df, plain=True, notes=notes)
-    y, v = estimate
-    return ExperimentEstimate(y=y, v=v, df=_df(row, scale), notes=notes)
-
-
-def _looked(
-    row: ResultRow, scale: str, *, long_term: bool, notes: tuple[str, ...]
-) -> ExperimentEstimate:
-    """A look's row: its own reason if it has no point, shared_index if long-term, else a plain read."""
-    if row.lift is None and row.diff is None and row.reason is not None:
-        return ExperimentEstimate(reason=row.reason, monitored=True)
-    if long_term:
-        return ExperimentEstimate(reason="shared_index", monitored=True)
-    got = _plain(row, scale)
-    if isinstance(got, str):
-        return ExperimentEstimate(reason=got, monitored=True)
-    y, v, df = got
-    return ExperimentEstimate(y=y, v=v, df=df, monitored=True, plain=True, notes=notes)
+    """The estimate of one scale. A row with looks is always read plain, and gives its own reason
+    only where it has no point on either scale."""
+    found = pool.estimate(row, scale)
+    reason = mismatch
+    if reason is None and looks:
+        reason = row.reason if row.lift is None and row.diff is None else None
+    elif reason is None and found is None:
+        reason = _lost(row, scale, "no_error_on_scale")
+    if reason is None and long_term:
+        reason = "shared_index"
+    if reason is None and (looks or plain):
+        found = _plain(row, scale)
+        if isinstance(found, str):
+            reason = found if looks else _lost(row, scale, found)
+    if reason is not None:
+        return ExperimentEstimate(reason=reason, monitored=looks)
+    plain = looks or plain
+    y, v, df = found if plain else (*found, _df(row, scale))
+    return ExperimentEstimate(y=y, v=v, df=df, monitored=looks, plain=plain, notes=notes)
 
 
 def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | str:
-    """The estimate from the arms' averages and errors, or the reason there is none."""
-    control, treatment = row.control, row.treatment
-    se_c, se_t = _arm_errors(row)
+    """The estimate from the arms' averages and errors with Welch's df, or the reason there is
+    none."""
     counts = _counts(row)
-    if None in (control, treatment, se_c, se_t) or counts is None or min(counts) < 2:
+    if _errors(row, "diff") is None or counts is None or min(counts) < 2:
         return "no_plain_estimate"
-    if scale == "diff":
-        v = se_c * se_c + se_t * se_t
-        if not _usable(v):
-            return "no_error_on_scale"
-        return treatment - control, v, _arm_df(row, scale)
-    if control <= 0 or treatment <= 0:
+    errors = _errors(row, scale)
+    if errors is None:
         return "nonpositive_mean"
-    rel_c, rel_t = se_c / control, se_t / treatment
-    v = rel_c * rel_c + rel_t * rel_t
-    if not _usable(v):
+    v = errors[0] * errors[0] + errors[1] * errors[1]
+    if not sys.float_info.min <= v < math.inf:  # nor one lost to underflow
         return "no_error_on_scale"
-    return math.log(treatment / control), v, _arm_df(row, scale)
-
-
-def _usable(v: float) -> bool:
-    """A variance that can divide: positive, finite, and not lost to underflow."""
-    return sys.float_info.min <= v < math.inf
+    control, treatment = row.control, row.treatment
+    y = treatment - control if scale == "diff" else math.log(treatment / control)
+    if not math.isfinite(y):
+        return "no_error_on_scale"
+    return y, v, welch_df(errors[0], counts[0] - 1, errors[1], counts[1] - 1)
 
 
 def _lost(row: ResultRow, scale: str, reason: str) -> str:
@@ -240,67 +197,39 @@ def _lost(row: ResultRow, scale: str, reason: str) -> str:
 
 def _df(row: ResultRow, scale: str) -> float | None:
     """The row's own df on the scale it shows; on the other, Welch's from the arms, else the row's."""
-    if row.scale == scale:
-        return row.df
-    arm = _arm_df(row, scale)
-    return row.df if arm is None else arm
-
-
-def _arm_df(row: ResultRow, scale: str) -> float | None:
-    """Welch's df from the arms' errors (relative ones on lift), or None where the arms lack them."""
-    control, treatment = row.control, row.treatment
-    se_c, se_t = _arm_errors(row)
-    counts = _counts(row)
-    if None in (control, treatment, se_c, se_t) or counts is None or min(counts) < 2:
-        return None
-    if scale == "lift":
-        if control <= 0 or treatment <= 0:
-            return None
-        se_c, se_t = se_c / control, se_t / treatment
-    if not _usable(se_c * se_c + se_t * se_t):
-        return None
-    return welch_df(se_c, counts[0] - 1, se_t, counts[1] - 1)
+    plain = row.scale != scale and _plain(row, scale)
+    return plain[2] if isinstance(plain, tuple) else row.df
 
 
 def _limited(lift: ExperimentEstimate, row: ResultRow) -> ExperimentEstimate:
-    """A lift is left out where its logarithm, or its arms' lean, is too noisy for the core's rule.
+    """The lift with its arms' lean, or left out where its logarithm, or that lean, is too noisy for
+    the core's rule.
 
     An arm average at or below zero leaves no lean to correct, so the lift is not kept either.
     """
     if lift.y is None:
         return lift
-    lean = lift.q_control is not None and lift.q_treatment is not None
+    errors = _errors(row, "lift")
+    q = errors and (errors[0] * errors[0], errors[1] * errors[1])
     if (
-        _nonpositive_arm(row)
+        (errors is None and _errors(row, "diff") is not None)
         or math.sqrt(lift.v) >= UNRELIABLE
-        or (lean and math.sqrt(lift.q_control + lift.q_treatment) >= UNRELIABLE)
+        or (q and math.sqrt(sum(q)) >= UNRELIABLE)
     ):
         return replace(lift, y=None, v=None, df=None, reason="unreliable_lift")
-    return lift
+    return replace(lift, q=q)
 
 
-def _nonpositive_arm(row: ResultRow) -> bool:
-    """Both arms' averages and errors are known and one average is at or below zero."""
+def _errors(row: ResultRow, scale: str) -> tuple[float, float] | None:
+    """The arms' plain errors, on "lift" relative to their averages; None where the result does not
+    keep them, or, on "lift", where an average is not above zero."""
     control, treatment = row.control, row.treatment
-    se_c, se_t = _arm_errors(row)
+    se_c, se_t = row.extra.get("control_se"), row.extra.get("treatment_se")
     if None in (control, treatment, se_c, se_t):
-        return False
-    return min(control, treatment) <= 0
-
-
-def _quotients(row: ResultRow) -> tuple[float | None, float | None]:
-    """The squared relative errors of the arms' averages, where they are defined."""
-    control, treatment = row.control, row.treatment
-    se_c, se_t = _arm_errors(row)
-    if None in (control, treatment, se_c, se_t) or control <= 0 or treatment <= 0:
-        return None, None
-    rel_c, rel_t = se_c / control, se_t / treatment
-    q_c, q_t = rel_c * rel_c, rel_t * rel_t
-    return (q_c if q_c < math.inf else None), (q_t if q_t < math.inf else None)
-
-
-def _arm_errors(row: ResultRow) -> tuple[float | None, float | None]:
-    return row.extra.get("control_se"), row.extra.get("treatment_se")
+        return None
+    if scale == "diff":
+        return se_c, se_t
+    return (se_c / control, se_t / treatment) if min(control, treatment) > 0 else None
 
 
 def _counts(row: ResultRow) -> tuple[int, int] | None:
@@ -308,13 +237,6 @@ def _counts(row: ResultRow) -> tuple[int, int] | None:
     if row.n_control is None or row.n_treatment is None:
         return None
     return row.n_control, row.n_treatment
-
-
-def _uneven(counts: tuple[int, int] | None) -> bool:
-    """The smaller arm holds under pool.UNEVEN of all units."""
-    if counts is None or sum(counts) == 0:
-        return False
-    return min(counts) / sum(counts) < pool.UNEVEN
 
 
 def _definition(result: Result, metric) -> dict[str, object]:

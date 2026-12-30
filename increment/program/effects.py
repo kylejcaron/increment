@@ -9,16 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from math import ceil, inf, isfinite, log, pi, sqrt
+from math import ceil, isfinite, log, pi, sqrt
 from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import brentq, minimize
 from scipy.special import expit, log_expit, ndtr
-
-from increment.errors import check_number, refuse
-from increment.numerics import interval
 
 _Array = NDArray[np.float64]
 _Index = NDArray[np.int64]
@@ -67,16 +64,6 @@ class NextEffect:
 
 
 @dataclass(frozen=True, slots=True)
-class _Average:
-    """Posterior mean, standard deviation and central 95% range under the fitted model."""
-
-    estimate: float
-    sd: float
-    lower: float
-    upper: float
-
-
-@dataclass(frozen=True, slots=True)
 class WeightedTotal:
     """Posterior mean and central 95% range of a weighted sum of true effects, and each
     fitted experiment's posterior mean true effect."""
@@ -87,25 +74,10 @@ class WeightedTotal:
     effects: tuple[float, ...]
 
 
-def _group_logs(q: _Array) -> tuple[_Array, _Array]:
-    """``log p`` and ``log(1 - p)`` for ``p = expit(q) / 2``."""
-    return log_expit(q) + _LOG_HALF, np.log1p(expit(-q)) + _LOG_HALF
-
-
 def _outer_prior(u: _Array, w: _Array, q: _Array) -> _Array:
     s = np.exp(u)
     b = s + np.exp(w)
     return -0.5 * (s * s + b * b) / _A**2 + u + w + log_expit(q) + log_expit(-q)
-
-
-def _mixture_rows(
-    r: _Array, iv0: _Array, iv1: _Array, l0: _Array, l1: _Array
-) -> tuple[_Array, _Array]:
-    """Per row: log of the two-group density and the log share of the wide group."""
-    a0 = l0 - 0.5 * r * r * iv0
-    a1 = l1 - 0.5 * r * r * iv1
-    total = np.logaddexp(a0, a1)
-    return total, a1 - total
 
 
 def _group_terms(
@@ -114,7 +86,8 @@ def _group_terms(
     """Per column and row: both groups' precisions and log weights."""
     iv0 = 1 / (se2 + s[:, None] ** 2)
     iv1 = 1 / (se2 + b[:, None] ** 2)
-    lp, lq = _group_logs(q)
+    lp = log_expit(q) + _LOG_HALF  # of p = expit(q) / 2
+    lq = np.log1p(expit(-q)) + _LOG_HALF
     return iv0, iv1, lq[:, None] + 0.5 * np.log(iv0), lp[:, None] + 0.5 * np.log(iv1)
 
 
@@ -145,12 +118,14 @@ class _Joint:
         self.se2 = se2
 
     def _rows(self, x: _Array) -> tuple[_Array, _Array, _Array, _Array, _Array, _Array]:
+        """Per row, the log density, the wide group's share, the residual and both precisions."""
         s = np.exp(x[1:2])
         b = s + np.exp(x[2:3])
         iv0, iv1, l0, l1 = _group_terms(self.se2, s, b, x[3:4])
         r = self.y - x[0]
-        total, g1 = _mixture_rows(r, iv0[0], iv1[0], l0[0], l1[0])
-        return total, np.exp(g1), r, iv0[0], iv1[0], np.array([s[0], b[0]])
+        a1 = l1[0] - 0.5 * r * r * iv1[0]
+        total = np.logaddexp(l0[0] - 0.5 * r * r * iv0[0], a1)
+        return total, np.exp(a1 - total), r, iv0[0], iv1[0], np.array([s[0], b[0]])
 
     def value(self, x: _Array) -> float:
         total, *_ = self._rows(x)
@@ -412,66 +387,33 @@ class ProgramEffects:
             upper=self._quantile(tail, upper=True, width=reach),
         )
 
-    def average_with_monitored(
-        self, monitored: Sequence[bool]
-    ) -> tuple[float, float, float, float]:
-        """Mean true effect as ``(estimate, se, lower, upper)``, where each monitored
-        experiment is taken from the posterior and the others from their estimates.
+    def average_with_monitored(self, monitored: Sequence[bool]) -> tuple[float, float]:
+        """Mean true effect and its standard error, where each monitored experiment is
+        taken from the posterior and the others from their estimates.
 
-        The two parts' variances add, and the range is the estimate +/- 1.96 standard
-        errors. Only the monitored experiments are corrected: the model's average of the
-        whole set is unreliable when effects are skewed and sizes differ.
+        The two parts' variances add. Only the monitored experiments are corrected: the
+        model's average of the whole set is unreliable when effects are skewed and sizes
+        differ.
         """
         k = len(self._y)
         flags = np.asarray(monitored, dtype=bool)
-        if flags.shape != (k,):
-            refuse(
-                "invalid_option",
-                field="monitored",
-                value=monitored,
-                allowed=f"{k} flags, one per fitted experiment",
-                route="monitored=[...] with one true or false per experiment",
-            )
         measured = ~flags[self._order]
         point = float(self._y[measured].sum()) * self._scale / k
         variance = float(self._se2[measured].sum()) * (self._scale / k) ** 2
         if flags.any():
-            part = self._weighted_average(flags / k)
-            point += part.estimate
-            variance += part.sd**2
-        se = sqrt(variance)
-        lower, upper = interval(point, se, None, 0.025)
-        return point, se, lower, upper
+            mean, sd, _, _ = self._weighted_average(flags / k)
+            point += mean
+            variance += sd**2
+        return point, sqrt(variance)
 
     def weighted_total(self, weights: Sequence[float]) -> WeightedTotal:
         """Posterior of ``sum_i weights[i] theta_i``, with one weight per fitted experiment
-        in the order given."""
-        k = len(self._y)
-        if len(weights) != k:
-            refuse(
-                "invalid_option",
-                field="weights",
-                value=weights,
-                allowed=f"{k} numbers, one per fitted experiment",
-                route="weights=[...] with one weight per experiment",
-            )
-        w = _numbers(
-            "weights", weights, route="weights=[...] with one finite weight per experiment"
-        )
-        if (w < 0).any() or not w.any():
-            refuse(
-                "out_of_range",
-                field="weights",
-                value=weights,
-                allowed="nonnegative weights, at least one above zero",
-                route="weights=[...] with nonnegative weights, not all zero",
-            )
+        in the order given, none negative and at least one above zero."""
+        w = np.array(weights)
         # Solved for weights summing to one, so the result scales exactly with them.
         mass = float(w.sum())
-        part = self._weighted_average(w / mass)
-        return WeightedTotal(
-            mass * part.estimate, mass * part.lower, mass * part.upper, self._effects()
-        )
+        mean, _, lower, upper = self._weighted_average(w / mass)
+        return WeightedTotal(mass * mean, mass * lower, mass * upper, self._effects())
 
     def _effects(self) -> tuple[float, ...]:
         """Each fitted experiment's posterior mean true effect, in the order given."""
@@ -493,8 +435,8 @@ class ProgramEffects:
         out[self._order] = mean * self._scale
         return tuple(out.tolist())
 
-    def _weighted_average(self, weights: _Array) -> _Average:
-        """Posterior mean and central 95% range of ``sum_i weights[i] theta_i``, for
+    def _weighted_average(self, weights: _Array) -> tuple[float, float, float, float]:
+        """Posterior mean, standard deviation and central 95% range of ``sum_i weights[i] theta_i``, for
         nonnegative ``weights`` in the order the experiments were given."""
         w = weights[self._order]
         rows = np.flatnonzero(w > 0)
@@ -564,12 +506,8 @@ class ProgramEffects:
         estimate = float(self._weight @ total)
         sd = sqrt(float(self._weight @ (spread + (total - estimate) ** 2)))
         reach = abs(estimate) + 8 * sd
-        return _Average(
-            estimate=estimate * self._scale,
-            sd=sd * self._scale,
-            lower=self._quantile(tail, upper=False, width=reach),
-            upper=self._quantile(tail, upper=True, width=reach),
-        )
+        ends = [self._quantile(tail, upper=upper, width=reach) for upper in (False, True)]
+        return estimate * self._scale, sd * self._scale, *ends
 
     def _rows(
         self, nodes: _Index | slice, rows: _Index, w: _Array
@@ -609,7 +547,7 @@ class ProgramEffects:
         order = np.argsort(weight, kind="stable")
         live = np.sort(order[np.cumsum(weight[order]) > _FLOOR * mass])
         if not len(live):
-            return _no_mass
+            return lambda _x, *, upper: 0.0
         w = weight[live] / mass
         centre = float(w @ mean[live])
         sd = sqrt(float(w @ (variance[live] + (mean[live] - centre) ** 2)))
@@ -646,15 +584,23 @@ class ProgramEffects:
         return tail
 
     def _quantile(self, tail: _Tail, *, upper: bool, width: float) -> float:
-        def log_tail(x: float) -> float:
-            return log(max(tail(x, upper=upper), 1e-300))
+        """The effect beyond which ``tail`` holds 2.5%; the bracket ``[-width, width]`` doubles
+        until it holds it."""
 
-        return _invert_tail(
-            log_tail,
-            width=width,
-            scale=self._scale,
-            tolerance=1e-15 * max(width, 1.0),
-        )
+        def difference(x: float) -> float:
+            return log(max(tail(x, upper=upper), 1e-300)) - log(0.025)
+
+        tolerance = 1e-15 * max(width, 1.0)
+        for _ in range(20):
+            at_lower, at_upper = difference(-width), difference(width)
+            if min(at_lower, at_upper) <= 0 <= max(at_lower, at_upper):
+                root = brentq(difference, -width, width, xtol=tolerance, maxiter=1200)
+                quantile = root * self._scale
+                if isfinite(quantile) and abs(difference(root)) <= _RESIDUAL:
+                    return quantile
+                break
+            width *= 2
+        raise ArithmeticError("Cannot resolve requested quantile in effect units")
 
 
 def _top_frequency(weight: _Array, floor: _Array, cutoff: _Array) -> float:
@@ -682,10 +628,6 @@ def _phases(t: _Array, mean: _Array) -> NDArray[np.complex128]:
     return np.cumprod(out, axis=-1, out=out)
 
 
-def _no_mass(_x: float, *, upper: bool) -> float:
-    return 0.0
-
-
 def _direct_normals(mu: _Array, sd: _Array, weight: _Array) -> _Tail:
     """Tail probabilities of a weighted sum of Normals."""
     live = np.flatnonzero(weight > 0)
@@ -698,61 +640,13 @@ def _direct_normals(mu: _Array, sd: _Array, weight: _Array) -> _Tail:
     return tail
 
 
-def _invert_tail(
-    log_tail: Callable[[float], float], *, width: float, scale: float, tolerance: float
-) -> float:
-    """``scale * x`` where ``log_tail(x)`` equals ``log(0.025)``, the 2.5% tail.
-
-    ``log_tail`` is monotone in ``x``, in units of ``scale``; the bracket ``[-width, width]``
-    doubles until it holds the root.
-    """
-    level = log(0.025)
-
-    def difference(x: float) -> float:
-        return log_tail(x) - level
-
-    for _ in range(20):
-        at_lower, at_upper = difference(-width), difference(width)
-        if min(at_lower, at_upper) <= 0 <= max(at_lower, at_upper):
-            root = brentq(difference, -width, width, xtol=tolerance, maxiter=1200)
-            quantile = root * scale
-            if isfinite(quantile) and abs(difference(root)) <= _RESIDUAL:
-                return quantile
-            break
-        width *= 2
-    raise ArithmeticError("Cannot resolve requested quantile in effect units")
-
-
-def _numbers(field: str, values: Sequence[float], *, route: str, above: float = -inf) -> _Array:
-    """The values as an array, each a finite number above ``above``."""
-    return np.array([check_number(field, v, above=above, route=route) for v in values])
-
-
-def _estimates(y: Sequence[float], se: Sequence[float]) -> tuple[_Array, _Array]:
-    """The estimates and standard errors as arrays; refuses unpaired or fewer than two,
-    non-finite values, and standard errors not above zero."""
-    if len(y) != len(se) or len(y) < 2:
-        refuse(
-            "invalid_option",
-            field="y",
-            value=y,
-            allowed="at least two estimates, each with a standard error",
-            route="y=[...] and se=[...] with two or more paired values",
-        )
-    estimates = _numbers("y", y, route="y=[...] with one finite estimate per experiment")
-    errors = _numbers(
-        "se", se, above=0.0, route="se=[...] with one standard error above 0 per experiment"
-    )
-    return estimates, errors
-
-
 def fit(y: Sequence[float], se: Sequence[float]) -> ProgramEffects:
-    """Fit the programme model to the experiments' estimates and standard errors.
+    """Fit the programme model to two or more finite estimates and their standard errors, above 0.
 
     Raises ArithmeticError where the experiments' errors differ too much for the model to be
     laid out.
     """
-    estimates, errors = _estimates(y, se)
+    estimates, errors = np.array(y), np.array(se)
     scale = float(np.median(errors))
     order = np.lexsort((estimates, errors))
     post = _Joint(estimates[order] / scale, (errors[order] / scale) ** 2)
@@ -762,36 +656,25 @@ def fit(y: Sequence[float], se: Sequence[float]) -> ProgramEffects:
     seeds = {(0, 0, 0)} | {lattice.index(x[1:]) for value, x in modes[1:] if value > peak - _DROP}
     visited = set(seeds)
     frontier = np.array(sorted(seeds), dtype=np.int64)
-    points, taus, mus, logs = [], [], [], []
+    points, taus, nodes = [], [], []
+    column = 0
     while len(frontier):
         mu, density, tau = _lines(post, lattice, frontier, peak)
         top = density.max(axis=1)
         peak = max(peak, float(top.max()))
         points.append(frontier)
         taus.append(tau)
-        mus.append(mu)
-        logs.append(density + np.log(tau)[:, None])
-        fresh = []
-        alive = frontier[top > peak - _DROP]
-        for point in np.unique((alive[:, None, :] + _NEIGHBOURS).reshape(-1, 3), axis=0):
-            key = tuple(point.tolist())
-            if key not in visited:
-                visited.add(key)
-                fresh.append(key)
-        frontier = np.array(fresh, dtype=np.int64).reshape(-1, 3)
+        live = np.isfinite(density)
+        log_density = (density + np.log(tau)[:, None])[live]
+        nodes.append((mu[live], log_density, np.nonzero(live)[0] + column))
+        column += len(tau)
+        near = (frontier[top > peak - _DROP][:, None, :] + _NEIGHBOURS).reshape(-1, 3)
+        fresh = set(map(tuple, near.tolist())) - visited
+        visited |= fresh
+        frontier = np.array(sorted(fresh), dtype=np.int64).reshape(-1, 3)
 
     u, w, q = lattice.outer(np.concatenate(points))[0].T
-    tau = np.concatenate(taus)
-    node_mu, node_log, node_column = [], [], []
-    column = 0
-    for mu, log_density in zip(mus, logs, strict=True):
-        for line_mu, line_log in zip(mu, log_density, strict=True):
-            finite = np.isfinite(line_log)
-            node_mu.append(line_mu[finite])
-            node_log.append(line_log[finite])
-            node_column.append(np.full(int(finite.sum()), column))
-            column += 1
-    log_weight = np.concatenate(node_log)
+    node_mu, log_weight, node_column = map(np.concatenate, zip(*nodes, strict=True))
     keep = log_weight > log_weight.max() - _NEGLIGIBLE
     weight = np.exp(log_weight[keep] - log_weight.max())
     return ProgramEffects(
@@ -802,8 +685,8 @@ def fit(y: Sequence[float], se: Sequence[float]) -> ProgramEffects:
         _s=np.exp(u),
         _b=np.exp(u) + np.exp(w),
         _q=q,
-        _tau=tau,
-        _column=np.concatenate(node_column)[keep],
-        _mu=np.concatenate(node_mu)[keep],
+        _tau=np.concatenate(taus),
+        _column=node_column[keep],
+        _mu=node_mu[keep],
         _weight=weight / weight.sum(),
     )

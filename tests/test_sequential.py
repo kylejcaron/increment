@@ -1181,18 +1181,16 @@ def test_a_conversion_may_be_tested_exactly_beside_means():
     assert found.row(metric="spend").method == "asymptotic"
 
 
+def two_arms(n=60, **columns):
+    """`n` users an arm on one day; `y` averages 10 in both, with a spread of 1 in a and 2 in b."""
+    y = np.concatenate([np.tile([9.0, 11.0], n // 2), np.tile([8.0, 12.0], n // 2)])
+    users = {"id": np.arange(2 * n), "arm": np.repeat(["a", "b"], n), "day": np.zeros(2 * n, int)}
+    return pl.DataFrame(users | {"y": y} | columns)
+
+
 def test_a_look_shows_the_arms_averages_and_keeps_their_errors():
     # The table of test_a_margin_on_the_difference_shows_the_lift_too_and_matches_its_boundary.
-    n = 60
-    data = pl.DataFrame(
-        {
-            "id": np.arange(2 * n),
-            "arm": np.repeat(["a", "b"], n),
-            "day": np.zeros(2 * n, dtype=int),
-            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
-            "bought": np.concatenate([np.arange(n) < 15, np.arange(n) < 21]),
-        }
-    )
+    data = two_arms(bought=np.concatenate([np.arange(60) < 15, np.arange(60) < 21]))
     metrics = [
         incr.mean("y", role="primary", better="higher"),
         incr.conversion("bought", role="secondary", better="higher"),
@@ -1218,42 +1216,21 @@ def test_a_look_shows_the_arms_averages_and_keeps_their_errors():
     )
 
 
-def test_a_long_term_look_averages_the_predicted_outcome_and_keeps_its_errors():
-    # The predicted outcome is 5 + 2 * y, on the table above: each arm averages 25, and each
-    # error is twice that of y.
-    n = 60
-    data = pl.DataFrame(
-        {
-            "id": np.arange(2 * n),
-            "arm": np.repeat(["a", "b"], n),
-            "day": np.zeros(2 * n, dtype=int),
-            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
-        }
-    )
+def predicted(fitted):
+    """The index 5 + 2 * y, given, or as if fitted on past users."""
     index = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
-    row = look(data, [incr.long_term(index)], ROUGH).row()
-    assert (row.control, row.treatment) == pytest.approx((25.0, 25.0), abs=1e-9)
-    assert row.extra["control_se"] == pytest.approx(2 * math.sqrt(1 / 59), rel=1e-9)
-    assert row.extra["treatment_se"] == pytest.approx(2 * math.sqrt(4 / 59), rel=1e-9)
+    return replace(index, units=5, means=(10.0,), spreads=(1.0,)) if fitted else index
 
 
-def test_a_fitted_long_term_look_shows_the_averages_but_no_arm_errors():
-    # The same table and index, as if the index were fitted on past users: its weights add an
-    # error that the arms' plain errors leave out, so the row keeps none.
-    n = 60
-    data = pl.DataFrame(
-        {
-            "id": np.arange(2 * n),
-            "arm": np.repeat(["a", "b"], n),
-            "day": np.zeros(2 * n, dtype=int),
-            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
-        }
-    )
-    scored = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
-    index = replace(scored, units=5, means=(10.0,), spreads=(1.0,))
-    row = look(data, [incr.long_term(index)], ROUGH).row()
+@pytest.mark.parametrize("fitted", [False, True], ids=["scored", "fitted"])
+def test_a_long_term_look_averages_the_predicted_outcome(fitted):
+    row = look(two_arms(), [incr.long_term(predicted(fitted))], ROUGH).row()
     assert (row.control, row.treatment) == pytest.approx((25.0, 25.0), abs=1e-9)
-    assert "control_se" not in row.extra and "treatment_se" not in row.extra
+    if fitted:  # its weights add an error that the arms' plain errors leave out
+        assert "control_se" not in row.extra and "treatment_se" not in row.extra
+    else:  # twice the error of y
+        assert row.extra["control_se"] == pytest.approx(2 * math.sqrt(1 / 59), rel=1e-9)
+        assert row.extra["treatment_se"] == pytest.approx(2 * math.sqrt(4 / 59), rel=1e-9)
 
 
 def test_a_look_of_a_ratio_shows_the_arms_ratios_and_their_errors():
@@ -1262,10 +1239,7 @@ def test_a_look_of_a_ratio_shows_the_arms_ratios_and_their_errors():
     rng = np.random.default_rng(7)
     arm = np.repeat(["a", "b"], n)
     y, d = rng.gamma(2.0, 3.0, 2 * n), rng.uniform(1.0, 4.0, 2 * n)
-    data = pl.DataFrame(
-        {"id": np.arange(2 * n), "arm": arm, "day": np.zeros(2 * n, dtype=int), "y": y, "d": d}
-    )
-    row = look(data, [incr.ratio("y", "d", role="primary", better="higher")], ROUGH).row()
+    row = look(two_arms(y=y, d=d), [incr.ratio("y", "d", role="primary")], ROUGH).row()
     for name, side in (("control", "a"), ("treatment", "b")):
         yy, dd = y[arm == side], d[arm == side]
         r = yy.sum() / dd.sum()
@@ -1279,10 +1253,7 @@ def test_a_look_of_a_ratio_with_no_denominator_in_one_arm_still_shows_the_other_
     arm = np.repeat(["a", "b"], n)
     y = np.arange(2 * n, dtype=float) + 1.0
     d = np.where(arm == "b", 0.0, 2.0)
-    data = pl.DataFrame(
-        {"id": np.arange(2 * n), "arm": arm, "day": np.zeros(2 * n, dtype=int), "y": y, "d": d}
-    )
-    row = look(data, [incr.ratio("y", "d", role="primary", better="higher")], ROUGH).row()
+    row = look(two_arms(y=y, d=d), [incr.ratio("y", "d", role="primary")], ROUGH).row()
     ya = y[:n]
     ratio = ya.sum() / (2.0 * n)
     se = np.std(ya - ratio * 2.0, ddof=1) / (2.0 * np.sqrt(n))
@@ -1295,19 +1266,8 @@ def test_a_look_of_a_ratio_with_no_denominator_in_one_arm_still_shows_the_other_
 @pytest.mark.parametrize("arm", ["a", "b"])
 @pytest.mark.parametrize("fitted", [False, True], ids=["scored", "fitted"])
 def test_a_long_term_look_without_one_arm_shows_no_averages_or_errors(arm, fitted):
-    n = 60
-    data = pl.DataFrame(
-        {
-            "id": np.arange(2 * n),
-            "arm": np.repeat(["a", "b"], n),
-            "day": np.zeros(2 * n, dtype=int),
-            "y": np.concatenate([np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)]),
-        }
-    )
-    index = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
-    if fitted:
-        index = replace(index, units=5, means=(10.0,), spreads=(1.0,))
-    row = look(data.filter(pl.col("arm") == arm), [incr.long_term(index)], ROUGH).row()
+    data = two_arms().filter(pl.col("arm") == arm)
+    row = look(data, [incr.long_term(predicted(fitted))], ROUGH).row()
     assert (row.control, row.treatment) == (None, None)
     assert "control_se" not in row.extra and "treatment_se" not in row.extra
 
