@@ -448,7 +448,8 @@ def test_the_p_value_of_no_effect_agrees_with_r_exact2x2(case):
         ]
         assert not differ, (level, differ)
     # exact2x2 breaks the tie between a table and its mirror image by rounding, so only x + y = n,
-    # where there is no tie, is held to 1%; below 1e-6 the 2e-9 the package adds itself is too large a share to compare.
+    # where there is no tie, is held to 1%; below 1e-6 the 2e-9 the package adds itself is too
+    # large a share to compare.
     off = [
         (x, n - x, ours[x, n - x], theirs[x, n - x])
         for x in range(n + 1)
