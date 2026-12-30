@@ -212,9 +212,9 @@ arm sizes: consistent with each unit drawn on its own at these shares
 ...
 ```
 
-The sentence under the verdict is part of the answer: pass it on with the verdict. A prediction can be right about the columns and wrong about the outcome. A change that brings more early purchases and fewer later ones can pass a predicted primary while real revenue falls, and more users make that more likely.
+The sentence under the verdict is part of the answer: pass it on with the verdict. A prediction can be right about the columns and wrong about the outcome. In a simulation where repeat revenue fell outside the columns, a predicted primary said `better` at one readout in about 27% of experiments of 16,000 users and 94% of 100,000 when the true effect was -1.2%. A predicted guardrail cleared a 2% margin in about 34% and 94% when the true effect was -3.2%.
 
-A guardrail needs a margin: `role="guardrail", better="higher", margin_lift=0.02` asks that predicted revenue is not shown to lose 2% or more. It shares the blind spot, so keep a guardrail on something you can see, such as refunds.
+A guardrail needs a margin: `role="guardrail", better="higher", margin_lift=0.02` asks that predicted revenue is not shown to lose 2% or more. It shares the blind spot. So [check the index](#check-the-index-on-past-experiments) on past experiments, and keep a guardrail on something you measure, such as refunds, beside it.
 
 Without that trust, let a short-term metric be the primary and put `incr.long_term(index)`, with no role, beside it.
 
@@ -250,10 +250,12 @@ arm sizes: consistent with each unit drawn on its own at these shares
 
 - **It starts late.** With 14-day columns in a test that takes users for two weeks, the first user is complete on day 14 and the last on day 28. Its looks run from day 14 to day 28.
 - **A plan waits for its longest window.** A user counts once every metric of the plan is complete. Beside a 7-day primary, give the long-term row a call of its own with the same `sequential=`: the primary then reads from day 7, and each call holds its own error rate. If the two must decide together, they go in one call.
-- **One row per user means complete users only.** A table does not say whose window is open, so filter it first. A table by day with `days=`, or an `incr.Exposures`, does this itself.
+- **One row per user means complete users only.** The table may hold only users whose 14 days are over: it is read as given, and half a total counts as a whole one. A table by day with `days=` (for an index without a covariate) or an `incr.Exposures` leaves the others out itself.
 - **The interval is wider.** At `alpha=0.05` it is about 1.55 times as wide as one readout at the planned number of users, and more at any other number. It is the one to quote if you stop early.
 
-The look holds the plan, the index included, so pass only the new table and `previous=`. A refitted index cannot be swapped in. `missing="skip"` is not allowed at a look; `"zero"` is.
+Check the index, and put the check on it, before the first look. The look holds the plan with that index, so later looks take only the new table and `previous=`. `missing="skip"` is not allowed at a look; `"zero"` is.
+
+In a simulation the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)).
 
 ## Segments and targeting
 

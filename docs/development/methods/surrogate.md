@@ -76,7 +76,7 @@ The code applies the two-part rule twice (the arms, then the result with `w`), w
 
 **An arm without spread.** Whether there is an estimate, and whether a lift is withheld for it, is what `incr.mean` would say of the scored column. The weights' error widens an interval that the arms give; it does not make one. The lift is withheld where either arm's mean index is not positive, or where it is unreliable by the whole error.
 
-**Under looks** (asymptotic method, [sequential.md](sequential.md) §2.2 and §3) the row is the index compared as a mean, and the three numbers are added to the three of its users' variance `v0 + 2 v1 x + v2 x²`. The set is every lift with `(T − (1 + x) C)² ≤ K(N) · (v(x) + w(x))`, with `K(N)` the boundary at `N` users, unchanged. The history's error is one draw, fixed before the first user of the experiment arrived: it is the same at every look and does not shrink as users arrive, so it is added whole to the variance of each look. This is an approximation and not a proof: the boundary is that of the users' error, and the history's is taken inside it. So the set keeps a width that more users do not remove. Where unequal arms are levelled, the weights' numbers come from the users kept. The index must be the same at every look; the plan's digest holds it.
+**Under looks** (asymptotic method, [sequential.md](sequential.md) §2.2 and §3) the row is the index compared as a mean, and the three numbers are added to the three of its users' variance `v0 + 2 v1 x + v2 x²`. The set is every lift with `(T − (1 + x) C)² ≤ K(N) · (v(x) + w(x))`, with `K(N)` the boundary at `N` users, unchanged. The history's error is one draw, fixed before the first user of the experiment arrived: it is the same at every look and does not shrink as users arrive, so it is added whole to the variance of each look. This is an approximation and not a proof: the boundary is that of the users' error, and the history's is taken inside it; §6 measures it. So the set keeps a width that more users do not remove. Where unequal arms are levelled, the weights' numbers come from the users kept. The index must be the same at every look; the plan's digest holds it.
 
 **Width at a look.** With `x = K`'s information `N/λ` at the expected `N`, the tuning solves `x − ln(1 + x) = −2 ln α`, and `K = (1 + 1/x) (ln(1 + x) − 2 ln α) = 1 + x`. At `α = 0.05`, `x = 8.212` and `K = 9.212`, against `1.960² = 3.841` for one readout: the set is `√(9.212 / 3.841) = 1.549` times as wide, for any metric with the same variance. `K(N)` is least at the expected `N`, so it is wider at every other number. At `α = 0.1` the factor is 1.68, at 0.01 it is 1.39.
 
@@ -247,6 +247,96 @@ Twelve past experiments, all with a valid index.
 | 50,000 | 200,000 | 0.978 ±0.007 | 0.978 ±0.007 | 0.070 ±0.013 | 0.030 ±0.009 | 0.048 ±0.003 | 0.997 ±0.001 | 0.984 ±0.002 |
 
 A valid index can fail a check because its fitted weights are off: the check reads that as a gap. It checks clean from 50,000 past users with experiments of 200,000, and from 5,000 with experiments of 20,000. With 500, the larger the experiments, the more often the average gap excludes 0.
+
+### At every look
+
+Seed 0 at commit `8d20187fb`, 56,000 runs, by [simulate_long_term_looks.py](https://github.com/kylejcaron/increment/blob/8d20187fb12129b2f8b545ea9f24aa248b9f181a/scripts/simulate_long_term_looks.py).
+
+**Fixed before the run.** The cells, and what counts in each run: the true lift outside the row's interval at any look; a long-term primary saying `better` at any look with no true effect; a long-term guardrail clearing its 2% margin at any look when the true loss is exactly 2%. The bar is 0.05 plus three standard errors at 0.05 (0.0707 with 1,000 runs, 0.0792 with 500), for every cell with Normal inputs and for skewed inputs with 5,000 past users or more. Trial runs of the script at 2% of the runs used the same seed, so they were the first runs of each cell; the bars were fixed before any run.
+
+**Worlds.** Arms are equal and drawn at random. *Normal*: the outcome is linear in two inputs and a covariate, with Normal noise. *Skewed*: 30% of users buy, spend is Gamma(2, 25), a second input counts visits, and the noise grows with spend. *none*: no change. *main*: the change moves the first input (by 0.08, or one more buyer in 100). *side*: it moves the second input, which has the smaller weight, by 0.4 of its spread. *loss main* and *loss side*: a true loss of 2% through the one or the other. The conditions of §2 hold in all of them. A `*` marks a cell with no bar.
+
+#### The true lift outside the interval at any look
+
+16,000 users, five looks (24 cells, 1,000 runs each):
+
+| World, inputs | 500 past | 2,000 past | 5,000 past | 50,000 past |
+|---|---|---|---|---|
+| none, normal | 0.005 | 0.006 | 0.010 | 0.009 |
+| none, skewed | 0.001* | 0.011* | 0.004 | 0.006 |
+| main, normal | 0.009 | 0.007 | 0.006 | 0.009 |
+| main, skewed | 0.004* | 0.007* | 0.004 | 0.007 |
+| side, normal | 0.008 | 0.006 | 0.011 | 0.010 |
+| side, skewed | 0.003* | 0.003* | 0.007 | 0.007 |
+
+100,000 users, five looks (16 cells, 500 runs each):
+
+| World, inputs | 500 past | 2,000 past | 5,000 past | 50,000 past |
+|---|---|---|---|---|
+| none, normal | 0.000 | 0.010 | 0.008 | 0.008 |
+| none, skewed | 0.006* | 0.002* | 0.016 | 0.010 |
+| side, normal | 0.006 | 0.002 | 0.004 | 0.008 |
+| side, skewed | 0.002* | 0.002* | 0.004 | 0.012 |
+
+15 looks out to 48,000 users, with 16,000 expected (8 cells, 500 runs each):
+
+| World, inputs | 500 past | 5,000 past |
+|---|---|---|
+| none, normal | 0.008 | 0.016 |
+| none, skewed | 0.006* | 0.012 |
+| side, normal | 0.014 | 0.014 |
+| side, skewed | 0.006* | 0.006 |
+
+Every cell is between 0.000 and 0.016, far under the 0.05 that is promised, and no cell with a bar is near it. The row is conservative here. That is what to expect of an interval that must hold at every number of users, however often it is read: at five or fifteen looks only a few of those chances to miss are taken, and at the planned number of users the interval is already 1.549 times one readout's (§2). No interval was missing and no row had a reason in any run.
+
+#### The verdicts
+
+With no true effect, the long-term primary said `better` at some look in 0.000 to 0.008 of runs (cells of *none*: at most 0.005 with 16,000 users, 0.008 with 100,000, 0.008 at 15 looks). At a true loss of exactly the margin, the guardrail cleared it in:
+
+16,000 users, five looks (16 cells, 1,000 runs each):
+
+| World, inputs | 500 past | 2,000 past | 5,000 past | 50,000 past |
+|---|---|---|---|---|
+| loss main, normal | 0.006 | 0.004 | 0.010 | 0.004 |
+| loss main, skewed | 0.006* | 0.011* | 0.010 | 0.009 |
+| loss side, normal | 0.007 | 0.001 | 0.008 | 0.009 |
+| loss side, skewed | 0.009* | 0.006* | 0.005 | 0.010 |
+
+That is 0.001 to 0.011.
+
+#### What the weights' error adds
+
+The half-width of the row over that of the scored column, at the last look, 16,000 users (first 50 runs of each cell):
+
+| World, inputs | 500 past | 2,000 past | 5,000 past | 50,000 past |
+|---|---|---|---|---|
+| none, normal | 1.00 | 1.00 | 1.00 | 1.00 |
+| none, skewed | 1.01 | 1.00 | 1.00 | 1.00 |
+| main, normal | 1.02 | 1.01 | 1.00 | 1.00 |
+| main, skewed | 1.02 | 1.00 | 1.00 | 1.00 |
+| side, normal | 1.43 | 1.13 | 1.05 | 1.01 |
+| side, skewed | 1.46 | 1.13 | 1.05 | 1.01 |
+
+With few past users the added width is large where a change moves the weakly weighted input a long way (up to 1.46), and next to nothing where it moves the main one (1.00 to 1.02).
+
+Leaving the error out is not safe. In the *side*, Normal world with 500 past users and 100,000 users, the scored column read at the same five looks had the true lift outside its interval in 0.287 ±0.014 of 1,000 runs, against the row's 0.006 (the script's `--selftest`, seed 7). A plain one-readout interval of the row itself, read at five looks with no true effect and 16,000 users, missed in 0.131 ±0.011.
+
+#### A change that also acts outside the inputs (no bar)
+
+The shop of the guide: the index is fitted on 14-day spend, purchases and a covariate. In *hidden-primary* one more user in 100 buys and repeat revenue falls by 10%; in *hidden-guardrail* repeat revenue falls by 10% alone. The true lifts, in closed form, are -1.18% and -3.18%. The long-term row is read as a primary and as a guardrail with a 2% margin.
+
+| World | Past users | Users | True lift | Primary `better`, one readout | Guardrail clears, one readout | Primary `better`, any of five looks | Guardrail clears, any of five looks |
+|---|---|---|---|---|---|---|---|
+| hidden-primary | 5,000 | 16,000 | -1.18% | 0.268 ±0.020 | 0.866 ±0.015 | 0.074 ±0.012 | 0.536 ±0.022 |
+| hidden-primary | 50,000 | 16,000 | -1.18% | 0.282 ±0.020 | 0.848 ±0.016 | 0.094 ±0.013 | 0.518 ±0.022 |
+| hidden-guardrail | 5,000 | 16,000 | -3.18% | 0.036 ±0.008 | 0.336 ±0.021 | 0.006 ±0.003 | 0.110 ±0.014 |
+| hidden-guardrail | 50,000 | 16,000 | -3.18% | 0.022 ±0.007 | 0.348 ±0.021 | 0.002 ±0.002 | 0.098 ±0.013 |
+| hidden-primary | 5,000 | 100,000 | -1.18% | 0.936 ±0.011 | 1.000 ±0.010 | 0.718 ±0.020 | 1.000 ±0.010 |
+| hidden-primary | 50,000 | 100,000 | -1.18% | 0.936 ±0.011 | 1.000 ±0.010 | 0.684 ±0.021 | 1.000 ±0.010 |
+| hidden-guardrail | 5,000 | 100,000 | -3.18% | 0.018 ±0.006 | 0.936 ±0.011 | 0.004 ±0.003 | 0.678 ±0.021 |
+| hidden-guardrail | 50,000 | 100,000 | -3.18% | 0.030 ±0.008 | 0.938 ±0.011 | 0.002 ±0.002 | 0.752 ±0.019 |
+
+In *hidden-primary* the true loss is inside the margin, so a guardrail that clears is right; what misleads is a primary that says `better`: 0.268 and 0.282 of experiments of 16,000 users and 0.936 of 100,000 at one readout, and 0.074 to 0.094 and 0.684 to 0.718 at any of five looks. In *hidden-guardrail* the true loss is beyond the margin, and the guardrail cleared it in 0.336 to 0.348 at 16,000 users and 0.936 to 0.938 at 100,000 at one readout (0.098 to 0.110 and 0.678 to 0.752 at looks). More users make the wrong verdict more certain, not less.
 
 ## References
 
