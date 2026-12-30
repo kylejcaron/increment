@@ -11,7 +11,7 @@ import pytest
 from scipy import stats
 
 import increment as incr
-from increment.errors import refuse
+from increment.errors import IncrementError, refuse
 from increment.program import effects
 
 from .program_support import MISMATCH, arms_row, result
@@ -542,3 +542,120 @@ def test_a_records_estimates_pool_as_a_table_of_them_does(tmp_path):
     assert frame["experiment"].to_list() == list(results)
     assert frame["reason"].to_list() == [None, None, None, None, "sample_ratio_mismatch", None]
     assert frame.filter(pl.col("monitored"))["experiment"].to_list() == ["looked"]
+
+
+UNITS_TWO = [0.0, 0.0, 0.0, 60.0, 0.0, 0.0, 0.0, 2.0]
+
+
+def tracked(tmp_path, results, columns):
+    """The record of a table with the given columns, its experiments read from saved results."""
+    frame = pl.DataFrame(columns)
+    return incr.program.record(stored(tmp_path, results), frame, "y")
+
+
+def test_shipped_adds_up_units_times_effects(tmp_path):
+    case = fixture_case("mixed_sizes")
+    results = differences(case["y"], case["se"])
+    found = tracked(tmp_path, results, {"experiment": list(results), "units": UNITS_TWO})
+    shipped = found.shipped
+    expected = case["weighted_total"]["two"]
+    width = expected["upper"] - expected["lower"]
+    assert shipped.reason is None
+    assert shipped.total == pytest.approx(expected["total"], rel=1e-3)
+    assert (shipped.lower, shipped.upper) == pytest.approx(
+        (expected["lower"], expected["upper"]), abs=3e-3 * width
+    )
+    y = case["y"]
+    assert shipped.measured == pytest.approx(60 * y[3] + 2 * y[7], rel=1e-12)
+    assert (shipped.launched, shipped.counted) == (2, 2)
+    by_name = {line.experiment: line for line in found.experiments}
+    for k in range(1, 9):
+        line = by_name[f"e{k}"]
+        if k in (4, 8):
+            assert line.corrected is not None and math.isfinite(line.corrected)
+        else:
+            assert line.corrected is None
+    c4, c8 = by_name["e4"].corrected, by_name["e8"].corrected
+    assert c4 is not None and c8 is not None
+    assert shipped.total == pytest.approx(60 * c4 + 2 * c8, rel=1e-6)
+
+
+def test_what_is_launched(tmp_path):
+    results = differences(DIFFS[:3], ERRORS[:3])
+    ran = list(results)
+    cases = {
+        "units_alone": (
+            {"experiment": ran, "units": [10.0, 20.0, None]},
+            (2, 2, [True, True, False]),
+            {},
+        ),
+        "launched_without_units": (
+            {"experiment": ran, "launched": [True, True, False], "units": [10.0, None, 5.0]},
+            (2, 1, [True, True, False]),
+            {"launched_without_units": ["e2"]},
+        ),
+        "units_on_unlaunched": (
+            {"experiment": ran, "launched": [True, True, False], "units": [10.0, 20.0, 30.0]},
+            (2, 2, [True, True, False]),
+            {},
+        ),
+        "launched_without_a_run": (
+            {
+                "experiment": [*ran, "e4"],
+                "launched": [True, True, False, True],
+                "units": [10.0, 20.0, 0.0, 5.0],
+            },
+            (3, 2, [True, True, False, True]),
+            {"launched_left_out": ["e4"]},
+        ),
+    }
+    for label, (columns, (launched, counted, flags), named) in cases.items():
+        found = tracked(tmp_path, results, columns)
+        assert found.shipped.launched == launched, label
+        assert found.shipped.counted == counted, label
+        assert [line.launched for line in found.experiments[: len(flags)]] == flags, label
+        assert {
+            code: names for code, names in noted(found).items() if code.startswith("launched")
+        } == named, label
+
+
+def test_no_units_column_means_no_launches(tmp_path):
+    results = differences(DIFFS[:3], ERRORS[:3])
+    found = tracked(tmp_path, results, {"experiment": list(results)})
+    assert found.shipped.reason == "no_launches"
+    assert (found.shipped.launched, found.shipped.counted) == (0, 0)
+
+
+def test_bad_units_are_refused_together(tmp_path):
+    results = differences(DIFFS[:3], ERRORS[:3])
+    columns = {"experiment": list(results), "units": [-1.0, 10.0, float("inf")]}
+    with pytest.raises(IncrementError) as refused:
+        tracked(tmp_path, results, columns)
+    assert refused.value.code == "out_of_range"
+    assert refused.value.details["rows"] == (1, 3)
+
+
+def test_a_launch_that_is_not_true_or_false_is_refused(tmp_path):
+    results = differences(DIFFS[:3], ERRORS[:3])
+    columns = {"experiment": list(results), "launched": [1, 0, 1], "units": [10.0, 20.0, 30.0]}
+    with pytest.raises(IncrementError) as refused:
+        tracked(tmp_path, results, columns)
+    assert refused.value.code == "invalid_option"
+
+
+def test_a_model_that_cannot_integrate_costs_only_the_total(tmp_path, monkeypatch):
+    def unresolved(self, weights):
+        raise ArithmeticError("Cannot resolve requested quantile in effect units")
+
+    monkeypatch.setattr(effects.ProgramEffects, "weighted_total", unresolved)
+    case = fixture_case("mixed_sizes")
+    results = differences(case["y"], case["se"])
+    found = tracked(tmp_path, results, {"experiment": list(results), "units": UNITS_TWO})
+    shipped = found.shipped
+    y = case["y"]
+    assert shipped.reason == "model_not_integrated"
+    assert (shipped.total, shipped.lower, shipped.upper) == (None, None, None)
+    assert shipped.measured == pytest.approx(60 * y[3] + 2 * y[7], rel=1e-12)
+    assert (shipped.launched, shipped.counted) == (2, 2)
+    assert all(line.corrected is None for line in found.experiments)
+    assert lines(found)["diff"].chance_above_zero is not None
