@@ -85,7 +85,7 @@ Roots: `√disc` lies between `k/s` and `(k+1)/s` with `s = 2^max(0, 100 - bits/
 
 **ρ**, fixed at registration (`am:190-214`, `so:738`): solve `x - ln(1 + x) = -2 ln α` in floats by at most 80 halvings of `[0, 2T+2]`, `T` the right side; `ρ = √(x / expected units)`, a float kept as its exact binary value. `ln α` is `log(numerator) - log(denominator)`, or `log1p(-(1-α))` when `α > 1/2`. `α` is the cell's own level, **not** `2α` for a one-sided one. Default 5000 units, both arms together. It moves width, not validity.
 
-**One listed departure from 0.1** (decided after this note was proven): a one-sided cell that was not selected shows the two-sided set it was cut from, not that set joined with the half line: at `a = 2α` when it stands alone, so the row reads `1 - 2α`, and at `a = α` in a family. The exact method's set has both ends at `α` (§2.4). A selected cell keeps the joined set and `1 - α`, and no rejection changes. A guardrail's row otherwise shows the lower end, or the upper one when it reads `worse`, under a label that only one end can keep.
+**A second listed departure from 0.1** (decided after this note was proven; the first is in §4.5): a one-sided cell that was not selected shows the two-sided set it was cut from, not that set joined with the half line: at `a = 2α` when it stands alone, so the row reads `1 - 2α`, and at `a = α` in a family. The exact method's set has both ends at `α` (§2.4). A selected cell keeps the joined set and `1 - α`, and no rejection changes. A guardrail's row otherwise shows the lower end, or the upper one when it reads `worse`, under a label that only one end can keep.
 
 ### 2.3 Asymptotic: evidence for a family
 
