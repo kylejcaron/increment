@@ -156,7 +156,7 @@ def _both(point: float | None, lower: float | None, upper: float | None) -> str 
     return f"{_raw(point) or 'no value'} ({held})"
 
 
-def reading(rows: Sequence[ResultRow]) -> list[str]:
+def reading(rows: Sequence[ResultRow], spec: incr.Spec) -> list[str]:
     """What a reader needs for the rows shown: the rules their intervals follow."""
     said = ["Inconclusive is no proof that nothing changed, and unavailable is not zero."]
     if any(row.scale == "lift" for row in rows):
@@ -165,4 +165,22 @@ def reading(rows: Sequence[ResultRow]) -> list[str]:
         said.append(
             "A guardrail passes when its whole interval stays on the good side of its margin."
         )
-    return said
+    if any(row.selected is not None for row in rows) and spec.by is None:
+        said.append(
+            "Secondary metrics were selected together, so that at most "
+            f"{text.confidence(spec.fdr)} of those called different are expected to be false; "
+            "this assumes that they are independent or move together."
+        )
+    if spec.sequential is None:
+        looks = (
+            "The results hold for one look, planned in advance. Looking every day and stopping at "
+            "the first good one finds differences that are not there."
+        )
+    elif spec.sequential.method == "exact":
+        looks = "The results hold at every look, so the experiment may stop at any of them."
+    else:
+        looks = (
+            "The results hold at every look when each arm has many units; that is an "
+            "approximation, not a guarantee for few."
+        )
+    return [*said, looks]

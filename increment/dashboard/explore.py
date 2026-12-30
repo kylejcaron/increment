@@ -85,7 +85,8 @@ def _series(page: Page) -> Html:
     ]
     cards = (_metric_card(page, at, metric.name, slices) for at, metric in enumerate(metrics))
     layout = h("div", _metric_list(metrics), h("div", *cards), class_="explore-layout")
-    return joined([_compare(page, "slice", whole=bool(found.days)), layout])
+    watched = h("p", "For watching: nothing is concluded from a single day.", class_="card-head")
+    return joined([_compare(page, "slice", whole=bool(found.days)), watched, layout])
 
 
 def _metric_card(page: Page, index: int, name: str, slices: Slices) -> Html:

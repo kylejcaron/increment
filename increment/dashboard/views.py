@@ -85,11 +85,11 @@ class Views:
         self.missing.append(line)
 
     def forget(self, view: str) -> None:
-        """Take back that a view was refused."""
-        left = [
-            one._replace(views=tuple(v for v in one.views if v != view)) for one in self.missing
-        ]
-        self.missing = [one for one in left if one.views]
+        """Take back that a view was refused, whole or for some metrics."""
+        for at, one in enumerate(self.missing):
+            kept = tuple(v for v in one.views if v.partition(":")[0] != view)
+            self.missing[at] = one._replace(views=kept)
+        self.missing = [one for one in self.missing if one.views]
 
     def split(self, result: incr.Result) -> None:
         """Take in a result by segment, and ask whether its segments differ."""
@@ -115,8 +115,8 @@ def of_data(
     plan = spec.replace(by=None, trend=None)
     # How segments are corrected says nothing of rows for all units, where it can be refused.
     by_day = plan.replace(segment_correction=None, segment_fdr=None)
-    trends = [spec.trend] if spec.trend else [incr.Spec(trend=one).trend for one in trend]
-    trends = trends if explore else []
+    asked = [spec.trend] if spec.trend else [incr.Spec(trend=one).trend for one in trend]
+    trends = (asked or list(TREND)) if explore else []
     source, summed = _read_once(data, by_day, list(columns), trends)
     views = Views(whole=incr.analyze(source, plan), saved=spec.saved)
     for column in columns:
@@ -133,7 +133,7 @@ def of_data(
             if found is not None:
                 shown.append(found)
         # Without a window every unit is complete at once: no view of its own, unless it was named.
-        if trend == TREND and "completed" in trends and not (column or spec.trend):
+        if trends and not (asked or column):
             if _counted(shown, "completed") in ([], _counted(shown, "cumulative")):
                 trends.remove("completed")
                 shown[:] = [one for one in shown if one.spec.trend != "completed"]

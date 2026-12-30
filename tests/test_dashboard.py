@@ -523,9 +523,20 @@ def test_completed_days_are_a_view_of_their_own_only_where_a_window_leaves_units
 def test_completed_days_that_cannot_be_are_said_only_when_they_were_asked_for():
     frame, plan = panel()
     frame = frame.with_columns(took=(pl.col("arm") == "new") & (pl.col("id") % 8 < 4))
-    plan = plan.replace(design=incr.Encouragement(uptake="took"))  # taken up at any time
-    assert "Effects by day, completed" not in incr.dashboard.html(frame, plan)
-    assert "Effects by day, completed" in incr.dashboard.html(frame, plan, trend=["completed"])
+    anytime = plan.replace(design=incr.Encouragement(uptake="took"))
+    middle = plan.replace(metrics=[*plan.metrics, incr.quantile("spend", 0.5, name="median")])
+    every = ["cumulative", "daily", "completed"]
+    for one in (anytime, middle):
+        assert "Effects by day, completed" not in incr.dashboard.html(frame, one)
+        assert "Effects by day, completed" in incr.dashboard.html(frame, one, trend=every)
+
+
+def test_a_reader_is_told_that_no_day_and_no_early_look_decides():
+    page = incr.dashboard.html(*panel())
+    assert "The results hold for one look" in page
+    assert "nothing is concluded from a single day" in page
+    looks = incr.Sequential(method="asymptotic", expected_units=400)
+    assert "for one look" not in incr.dashboard.html(table(), spec(sequential=looks))
 
 
 def test_a_view_that_was_refused_is_named_also_without_the_readout():

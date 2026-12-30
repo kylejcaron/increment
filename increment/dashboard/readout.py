@@ -29,7 +29,7 @@ def _about(page: Page, result: incr.Result) -> Html:
     )
     parts = {
         "Plan": facts([*page.about.items(), ("Planned shares", planned), ("Plan saved", said)]),
-        "How to read the intervals": listed(reading(result.rows)),
+        "How to read the intervals": listed(reading(result.rows, result.spec)),
         "Cautions": None if "health" in page.parts else listed([note(one) for one in result.notes]),
         "Not on this page": lacking(page),
     }

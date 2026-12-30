@@ -13,7 +13,6 @@ from increment.dashboard import interactions as interaction_view
 from increment.dashboard.layout import Page, lacking
 from increment.dashboard.markup import Html, folded, h, joined
 from increment.dashboard.text import Words
-from increment.dashboard.views import TREND
 from increment.errors import check_choice, refuse
 
 STYLE = Path(__file__).with_name("page.css")
@@ -47,7 +46,7 @@ def show(
     spec: incr.Spec | None = None,
     *,
     by: str | Sequence[str] = (),
-    trend: str | Sequence[str] = TREND,
+    trend: str | Sequence[str] = (),
     parts: str | Sequence[str] | None = None,
     title: str = "Experiment",
     description: str = "",
@@ -60,8 +59,8 @@ def show(
 
     `data` and `spec` are those of `incr.analyze`; the page then also has the effects by each column
     in `by`, those by day for each `trend` when the data has days ("completed" counts a unit once its
-    metric's window is over), and the checks of the data. A `by` in the spec is shown too; a `trend`
-    in it is the only one shown.
+    metric's window is over; left out, every trend that says something of its own), and the checks
+    of the data. A `by` in the spec is shown too; a `trend` in it is the only one shown.
     In place of data it takes a result or a list of them, such as a look or one loaded from a file,
     and shows what they hold.
 
@@ -77,7 +76,7 @@ def show(
     """
     trend = (trend,) if isinstance(trend, str) else tuple(trend)
     shown = interactions is not None
-    named = _parts(parts, by=by, trend=trend != TREND, interactions=shown)
+    named = _parts(parts, by=by, trend=trend, interactions=shown)
     if shown:
         first = data[0] if isinstance(data, (list, tuple)) and data else data
         interaction_view.check(interactions, spec or getattr(first, "spec", None))
@@ -151,7 +150,7 @@ def _views(
         data = [data]
     held = data if isinstance(data, (list, tuple)) else ()
     if held and all(isinstance(one, incr.Result) for one in held):
-        asked = {"spec": spec and "<Spec>", "by": by, "trend": trend if trend != TREND else None}
+        asked = {"spec": spec and "<Spec>", "by": by, "trend": trend}
         for name, value in asked.items():
             if value:
                 route, reason = f"without {name}=", "a result carries its own spec"
