@@ -78,9 +78,8 @@ every call.
   `unit_table.py`), a rule of one feature in its unit.
 - **A change of a number, an interval or a verdict** is made on its own. It needs
   a line in `docs/reference/release-history.md` that says who is affected, the
-  changed formula in the method note, and a test that fails without it,
-  and where a page prints the number from a simulation, its study in
-  `validation/studies/`, new or updated. An improvement that waits goes in
+  changed formula in the method note, a test that fails without it and, where a page prints
+  the number from a simulation, its study in `validation/studies/`. An improvement that waits goes in
   `docs/development/later.md` with what was measured.
 - A new method follows rule 5 of the engineering standard and says how it
   combines with covariates, ratios, clusters, segments, looks and caps: it works,

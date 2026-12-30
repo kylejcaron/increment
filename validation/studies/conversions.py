@@ -150,7 +150,7 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
         "margin": Figure(
             PAGE,
             "largest chance a bad change passes the margin, "
-            "over 999 rates from 0.001 to 0.999, lift and difference",
+            "up to 999 rates from 0.001 to 0.999, lift and difference",
             "5%",
             kind="at most",
             near="a margin alike",
