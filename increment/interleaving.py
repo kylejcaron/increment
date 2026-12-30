@@ -1,6 +1,6 @@
 """Every user saw two rankers' items in one merged list: each user's two values are compared."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
@@ -9,7 +9,7 @@ from typing import Any
 import narwhals as nw
 import numpy as np
 
-from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row
+from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row, Test
 from increment.columns import absent, missing, open_table, read_labels
 from increment.compare import Estimate, as_float, joint_row, unavailable
 from increment.design import label
@@ -269,8 +269,8 @@ def _arms(control: str, other: str, n: int, picks: Mapping[str, int] | None) -> 
 def _first_picks_message(picks: Mapping[str, int] | None) -> str:
     if picks is None:
         return (
-            "first_picks= was not given, so nothing shows that the merge was fair and there is "
-            "no verdict"
+            "first_picks= was not given, so nothing shows that the merge was fair, and no "
+            "verdict can be pass"
         )
     return "the arm sizes are the competing pairs in which each arm's item was placed first"
 
@@ -329,8 +329,15 @@ def _within(
             f"differ: {FEW_WORDS}"
         )
         notes = (Note("approximate_t", message, key.metric),)
-    return Cell(
-        key,
-        partial(joint_row, known, joint, float(n - 1), diff, on_diff="paired_t"),
-        notes=notes,
-    )
+    cut = partial(joint_row, known, joint, float(n - 1), diff, on_diff="paired_t")
+    return Cell(key, partial(_tested, cut, spread_in_change=bool(var_change)), notes=notes)
+
+
+def _tested(cut: Callable[[Test], Row], test: Test, *, spread_in_change: bool) -> Row:
+    """The row of `cut`, tested on the difference where it has an error and the lift has none: one
+    ranker's values are the same multiple of the other's for every user, 0 included.
+    """
+    row = cut(test)
+    if row.p_value is not None or not spread_in_change:
+        return row
+    return replace(cut(replace(test, scale="diff")), reason=row.reason)

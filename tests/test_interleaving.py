@@ -119,6 +119,19 @@ def test_users_who_all_differ_by_the_same_amount_leave_nothing_to_test():
     assert (row.lift_lower, row.lift_upper, row.diff_lower, row.diff_upper) == (None,) * 4
 
 
+@pytest.mark.parametrize(("times", "finding"), [(0, "worse"), (2, "better")])
+def test_a_lift_without_an_error_leaves_the_difference_to_be_tested(times, finding):
+    current = (np.arange(N) < N // 2).astype(int)
+    new = times * current  # the same multiple of control's for every user
+    row = analyze(table(current, new), metrics=[incr.mean("clicks", better="higher")]).rows[0]
+    found = stats.ttest_rel(new, current)
+    assert (row.scale, row.effect, row.lift) == ("diff", close((new - current).mean()), times - 1.0)
+    assert row.p_value == close(found.pvalue)
+    assert (row.diff_lower, row.diff_upper) == close(tuple(found.confidence_interval(0.95)))
+    assert (row.lift_lower, row.lift_upper) == (None, None)
+    assert (row.finding, row.reason) == (finding, "zero_relative_variance")
+
+
 FAIR = incr.Interleaved(first_picks={"current": 500, "new": 500})
 PRIMARY = incr.mean("clicks", role="primary", better="higher")
 
