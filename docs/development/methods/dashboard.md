@@ -1,6 +1,6 @@
 # One experiment on one page: the method
 
-`incr.dashboard` puts one experiment in front of a reader. It has no estimator and draws nothing at random: every number on the page is one that `incr.analyze`, `incr.health` or `incr.overlap.scan` gives. The code is in `increment/dashboard/`. Differences from 0.1 are in [differences](../../differences.md#the-dashboard).
+`incr.dashboard` puts one experiment in front of a reader. It has no estimator and draws nothing at random: every number on the page is one that `incr.analyze`, `incr.health`, `incr.heterogeneity` or `incr.overlap.scan` gives. The code is in `increment/dashboard/`. Differences from 0.1 are in [differences](../../differences.md#the-dashboard).
 
 ## 1. The tabs
 

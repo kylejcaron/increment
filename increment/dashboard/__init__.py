@@ -1,8 +1,8 @@
 """One experiment on one page: the readout first, then the tabs that rest on it.
 
 `show` puts it in a notebook and `html` into one file that opens anywhere and fetches nothing. It
-computes nothing either: every number is one that `incr.analyze`, `incr.health` or
-`incr.heterogeneity` gives.
+computes nothing either: every number is one that `incr.analyze`, `incr.health`,
+`incr.heterogeneity` or `incr.overlap.scan` gives.
 """
 
 from typing import TYPE_CHECKING
