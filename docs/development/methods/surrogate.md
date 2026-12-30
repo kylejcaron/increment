@@ -123,7 +123,7 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 ## 4. What segments and summaries answer
 
-**Segments.** The weights' error is shared by all rows of one metric and cancels in a difference of segments where they move the same inputs, so `incr.heterogeneity` compares segments by their users' errors alone. Its pooled intervals therefore leave that error out. In a simulation they covered 0.60 with 500 past users, 0.85 with 2,000, and near the level with 5,000. A note says so.
+**Segments.** The weights' error is shared by all rows of one metric and cancels in a difference of segments where they move the same inputs, so `incr.heterogeneity` compares segments by their users' errors alone. Its pooled and shrunken intervals add that shared error back to each segment's effect (`heterogeneity.md` §3 and §4).
 
 **A result's full-detail frame** does not hold the errors of the users alone, so `incr.heterogeneity` on the frame compares segments by the wider errors and has no note: it is conservative where the result is not.
 

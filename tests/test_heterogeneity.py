@@ -223,11 +223,18 @@ def test_shrunk_effects_hold_the_shared_error(y, errors, prior):
     _, segments = asked(
         by_segment(y, errors, row={"_users_diff_se": users}), prior_spread={"diff": prior}
     )
-    found = pool.shrink(np.array(y), np.square(users), prior)
+    found = pool.shrink(np.array(y), np.square(users), prior, shared=shared)
     z = stats.norm.isf(0.025)
     for k, one in enumerate(segments):
-        width = 2 * z * math.hypot(math.sqrt(found.variances[k]), shared[k])
+        width = 2 * z * math.hypot(math.sqrt(found.variances[k]), found.shared[k])
         assert one.shrunk_upper - one.shrunk_lower == SAME(width, rel=1e-6, abs=1e-9)
+
+
+def test_a_heavily_shrunk_segment_takes_the_mean_shared_error():
+    # Equal errors and a tiny spread: each effect is the mean, so each carries the mean shared error.
+    y, v = np.array([0.1, 0.3, 0.6]), np.full(3, 0.04)
+    found = pool.shrink(y, v, 1e-4, shared=np.array([0.0, 1.0, 0.0]))
+    assert found.shared == SAME(np.full(3, 1 / 3), abs=1e-3)
 
 
 def test_a_chance_holds_the_shared_error_and_no_unit_matters():

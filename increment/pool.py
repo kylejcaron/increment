@@ -89,6 +89,7 @@ class Shrunk(NamedTuple):
     centre: float  # the mean of the effects
     density: np.ndarray  # of another estimate of each segment, at `at`
     chance: np.ndarray  # that the segment's effect lies above `at`
+    shared: np.ndarray  # the shared error it carries: its own, and the others' share of it
 
 
 def shrink(
@@ -102,8 +103,8 @@ def shrink(
 
     The spread's prior is a half-Normal of scale `prior`. Its posterior is summed by the trapezoid
     rule over t, spread = c sinh(t): the density is even in t and dies at both ends, for which
-    that rule is exact to rounding after few steps. `shared` widens only the chance, by each
-    segment's shared error.
+    that rule is exact to rounding after few steps. `shared` is each segment's shared error; an
+    effect takes the part of it that the others share.
     """
     unit = math.sqrt(v.min())
     precision = v.min() / v
@@ -117,7 +118,7 @@ def shrink(
     log_scale = min(log_prior, 0.0)
     at = min(max((at - origin) / unit, -1e152), 1e152)
     with np.errstate(over="ignore"):
-        shared_s = 0.0 if shared is None else shared / unit
+        shared_s = np.zeros(len(y)) if shared is None else shared / unit
 
     def given(t: np.ndarray) -> tuple[np.ndarray, list[np.ndarray]]:
         """The log density at each t, and the posterior's pieces for that spread."""
@@ -137,12 +138,13 @@ def shrink(
         )
         weights = np.exp(log_tau2[:, None] - log_total)
         means = centre + weights * away
+        share = weights * shared_s + (1.0 - weights) * (w @ shared_s)[:, None]
         variances = np.exp(log_tau2[:, None] - log_total + log_v)
         variances += np.exp(2.0 * (log_v - log_total) + least) / sums
         apart = np.exp(log_v) + variances
         density = np.exp(-0.5 * (at - means) ** 2 / apart) / np.sqrt(2.0 * math.pi * apart)
-        chance = special.ndtr((means - at) / np.hypot(np.sqrt(variances), shared_s))
-        return log_density, [means, variances, weights, centre, density, chance]
+        chance = special.ndtr((means - at) / np.hypot(np.sqrt(variances), share))
+        return log_density, [means, variances, weights, centre, density, chance, share]
 
     top = np.logaddexp(log_prior, math.log(span)) if span else log_prior
     low, high = _where_it_is(given, math.log(80.0) + float(top) - log_scale)
@@ -152,6 +154,7 @@ def shrink(
         1e-15,
         1e-9 + 1e-13 * np.abs(y).max(),
         1e-15,
+        1e-9,
         1e-9,
     ]
     steps, last = 64, None
@@ -166,10 +169,10 @@ def shrink(
             np.all(np.abs(new - old) <= 1e-9 * np.abs(new) + floor)
             for new, old, floor in zip(found, last, floors, strict=True)
         ):
-            means, variances, weights, centre, density, chance = found
+            means, variances, weights, centre, density, chance, share = found
             centre = origin + unit * float(centre[0])
             means, variances = origin + unit * means, unit * unit * variances
-            return Shrunk(means, variances, weights, centre, density / unit, chance)
+            return Shrunk(means, variances, weights, centre, density / unit, chance, unit * share)
         steps, last = 2 * steps, found
     return None
 
