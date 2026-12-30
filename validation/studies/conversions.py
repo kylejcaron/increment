@@ -5,7 +5,7 @@ For docs/guides/small-samples.md and docs/validation.md.
 
 import bisect
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import polars as pl
@@ -17,6 +17,7 @@ from validation._report import Figure, Measured, study
 PAGE = "docs/guides/small-samples.md"
 LIMITS = "docs/limitations.md"
 CHECKED = "docs/validation.md"
+METHOD = "docs/development/methods/conversion_exact.md"
 SIZES = ((2, 2), (5, 5), (20, 20), (30, 30), (120, 12), (100, 100))  # control and treatment units
 RATES = np.concatenate(([0.0002, 0.001, 0.0015], np.arange(0.005, 0.996, 0.005)))  # 202 rates
 MARGINS = (  # control units, treatment units, the margin's kind, and its size
@@ -27,6 +28,8 @@ MARGINS = (  # control units, treatment units, the margin's kind, and its size
 )
 MARGIN_RATES = np.arange(1, 1000) / 1000  # 999 control rates
 METRIC = incr.conversion("converted")
+POINT_SIZE = (30, 30)  # the method note's example: 30 an arm, control converting once in 1,000
+POINT_RATES = (0.001, 0.31)  # control, treatment
 
 
 def _row(n: int, x: int, m: int, y: int, metric: incr.Metric):
@@ -57,9 +60,16 @@ def _weights(units: int, rates: np.ndarray) -> np.ndarray:
     return binom.pmf(np.arange(units + 1), units, rates[:, None])
 
 
-def _sums(n: int, m: int) -> tuple[np.ndarray, np.ndarray]:
-    """Over every pair of rates (control, treatment): the chance of a finding, and of a held
-    interval."""
+class Sums(NamedTuple):
+    found: np.ndarray  # by pair of rates: the chance of a finding
+    held: np.ndarray  # the chance that the interval holds the truth
+    missed_diff: np.ndarray  # the chance of a miss in a row that shows a difference
+    missed_lift: np.ndarray  # the chance of a miss in a row that shows a lift
+
+
+def _sums(n: int, m: int) -> Sums:
+    """Over every pair of rates (control, treatment): the chances of a finding and of each kind
+    of miss."""
     rows = _rows(n, m, METRIC)
     found = _grid(rows, lambda row: row.finding in ("higher", "lower")).astype(float)
     low = _grid(rows, lambda row: np.nan if row.effect_lower is None else row.effect_lower)
@@ -68,13 +78,20 @@ def _sums(n: int, m: int) -> tuple[np.ndarray, np.ndarray]:
     weights_control, weights_treatment = _weights(n, RATES), _weights(m, RATES)
     found_sums = weights_control @ found @ weights_treatment.T
     held_sums = np.empty((len(RATES), len(RATES)))
+    missed_diff = np.empty((len(RATES), len(RATES)))
+    missed_lift = np.empty((len(RATES), len(RATES)))
     for i, rate_control in enumerate(RATES):
         truth_lift = RATES / rate_control - 1  # the truth of each treatment rate, by scale
         truth_diff = RATES - rate_control
         truth = np.where(lift, truth_lift[:, None, None], truth_diff[:, None, None])
-        holds = ((low <= truth) & (truth <= high)).astype(float)
-        held_sums[i] = np.einsum("x,txy,ty->t", weights_control[i], holds, weights_treatment)
-    return found_sums, held_sums
+        missed = ~((low <= truth) & (truth <= high))
+        weights = weights_control[i]
+        held_sums[i] = np.einsum("x,txy,ty->t", weights, (~missed).astype(float), weights_treatment)
+        diff_missed = (missed & ~lift).astype(float)
+        lift_missed = (missed & lift).astype(float)
+        missed_diff[i] = np.einsum("x,txy,ty->t", weights, diff_missed, weights_treatment)
+        missed_lift[i] = np.einsum("x,txy,ty->t", weights, lift_missed, weights_treatment)
+    return Sums(found_sums, held_sums, missed_diff, missed_lift)
 
 
 def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
@@ -108,14 +125,6 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
             kind="at most",
             near="true null is rejected",
         ),
-        "miss": Figure(
-            PAGE,
-            "largest chance that the interval misses the truth, "
-            "over 202 rates from 0.0002 to 0.995, lift and difference",
-            "7%",
-            kind="at most",
-            near="missed the truth in at most 7%",
-        ),
         "coverage": Figure(
             PAGE,
             "smallest chance that the interval holds the truth, "
@@ -124,6 +133,40 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
             kind="at least",
             near="Few conversions",
             also=((LIMITS, "control almost never converts"),),
+        ),
+        "miss by difference": Figure(
+            PAGE,
+            "largest chance that a difference interval misses the truth, "
+            "over 202 rates from 0.0002 to 0.995",
+            "5%",
+            kind="at most",
+            near="Each kind of row misses",
+        ),
+        "miss by lift": Figure(
+            PAGE,
+            "largest chance that a lift interval misses the truth, "
+            "over 202 rates from 0.0002 to 0.995",
+            "5%",
+            kind="at most",
+            near="Each kind of row misses",
+        ),
+        "point difference": Figure(
+            METHOD,
+            "chance that a difference interval misses, 30 against 30, control 0.1%, treatment 31%",
+            "4.5%",
+            near="Lift and difference are two intervals",
+        ),
+        "point lift": Figure(
+            METHOD,
+            "chance that a lift interval misses, the same rates",
+            "2.4%",
+            near="Lift and difference are two intervals",
+        ),
+        "point total": Figure(
+            METHOD,
+            "chance that the interval misses, the same rates, whichever row",
+            "6.9%",
+            near="Lift and difference are two intervals",
         ),
         "null checked": Figure(CHECKED, "largest chance of a finding with equal rates", "4.98%"),
         "coverage checked": Figure(
@@ -134,12 +177,22 @@ def _margin_chance(n: int, m: int, kind: str, margin: float) -> float:
 def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
     """An exact sum over every table, so there is no run and no error."""
     sums = [_sums(n, m) for n, m in SIZES]
-    null = Measured(max(float(np.diag(found).max()) for found, _ in sums))
-    held = Measured(min(float(holds.min()) for _, holds in sums))
+    null = Measured(max(float(np.diag(s.found).max()) for s in sums))
+    held = Measured(min(float(s.held.min()) for s in sums))
+    missed_diff = max(float(s.missed_diff.max()) for s in sums)
+    missed_lift = max(float(s.missed_lift.max()) for s in sums)
+    point = sums[SIZES.index(POINT_SIZE)]
+    row, col = (int(np.argmin(np.abs(RATES - rate))) for rate in POINT_RATES)
+    diff_point = float(point.missed_diff[row, col])
+    lift_point = float(point.missed_lift[row, col])
     return {
         "null": null,
-        "miss": Measured(1 - held.value),
         "coverage": held,
+        "miss by difference": Measured(missed_diff),
+        "miss by lift": Measured(missed_lift),
+        "point difference": Measured(diff_point),
+        "point lift": Measured(lift_point),
+        "point total": Measured(diff_point + lift_point),
         "null checked": null,
         "coverage checked": held,
     }

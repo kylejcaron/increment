@@ -33,7 +33,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | few conversions where control almost never converts, 30 an arm | 93% | no |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
-Conversions with few events are tested exactly, so the verdict keeps its promise at every size; their intervals are on this list where control almost never converts.
+Conversions with few events are tested exactly, so the verdict keeps its promise at every size. The interval does not where control almost never converts.
 
 [Small samples](guides/small-samples.md) says what to do in each case. Equal arms and more users help everywhere.
 
