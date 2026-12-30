@@ -18,6 +18,7 @@ metric     arm        control  treatment  effect  effect_lower  effect_upper  p_
 revenue    treatment  16.2405  17.1514    0.0648  0.0392        0.0910        4.11e-07  higher
 revenue_2  treatment  16.2405  17.1514    0.0648  0.0393        0.0910        4.03e-07  higher
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
 A text column is a category; a number or true/false is a number. Cast a store number to text to make it a category. A model's prediction of the metric is a covariate like any other, if the model saw only data from before exposure. A [surrogate index](long-term.md) is not one: it is made of what users did after exposure, and adjusting for it would take the effect out. `incr.long_term` refuses a short-term column of its index as `covariate=`; `incr.mean` cannot know where a column came from.

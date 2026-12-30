@@ -5,13 +5,14 @@ what the plan asks of it and a Row is the answer. Arm and segment labels are tex
 """
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date as Date
 from datetime import datetime
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple
 
+from increment import _units
 from increment.design import label
 from increment.metrics import Metric
 
@@ -212,6 +213,11 @@ DECISION_REASONS = {
     "allocation_not_declared": "the design does not say which shares were planned",
     "allocation_not_checked": "the arm sizes cannot be checked with this design or source",
 }
+# The decision line of a result of the whole experiment in which no metric has a role.
+NO_ROLE = (
+    "not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin "
+    "to what must not get worse"
+)
 
 
 class Slice(NamedTuple):
@@ -468,9 +474,36 @@ class Verdict:
     reasons: tuple[str, ...] = ()  # words of DECISION_REASONS, in alphabetical order
     metrics: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # by reason
 
+    def __str__(self) -> str:
+        """The verdict with its reasons, then what each of these means."""
+        return "\n".join((self._line(), *_meant(self.reasons)))
+
+    def _line(self, named: Mapping[str, str] | None = None) -> str:
+        """The verdict and, in brackets, each reason with its metrics, written as `named` has them."""
+        named, whys = named or {}, []
+        for code in self.reasons:
+            about = ", ".join(named.get(name, name) for name in self.metrics.get(code, ()))
+            whys.append(f"{code}: {about}" if about else code)
+        return f"{self.verdict} ({'; '.join(whys)})" if whys else self.verdict
+
 
 @dataclass(frozen=True, slots=True)
 class Decision(Verdict):
     """The experiment's verdict, which every treatment arm has to earn, and that of each arm."""
 
     arms: Mapping[str, Verdict] = field(default_factory=dict)  # none by segment or by day
+
+    def __str__(self) -> str:
+        """As a verdict, with the line of each arm where there are several: its reasons may differ."""
+        arms = self.arms if len(self.arms) > 1 else {}
+        each = (f"for {arm}: {one._line()}" for arm, one in arms.items())
+        codes = (code for one in (self, *arms.values()) for code in one.reasons)
+        return "\n".join((self._line(), *each, *_meant(codes)))
+
+
+def _meant(codes: Iterable[str]) -> list[str]:
+    """A line for each reason of a decision, once, saying what it means."""
+    found, known = dict.fromkeys(codes), DECISION_REASONS
+    if any(code not in known for code in found):  # a unit's own word; only then, as it loads them
+        known = _units.vocabularies() | known
+    return [f"{code}: {known[code]}" for code in found if code in known]

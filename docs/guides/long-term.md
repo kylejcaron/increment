@@ -84,6 +84,7 @@ incr.analyze(this_test, spec, metrics=[incr.long_term(index)])
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
 revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.0347   reported
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 note: revenue_180d (predicted): the interval holds only if the change reaches 'revenue_180d' through these columns alone, the weights are what moving a column does, the outcome is a straight line in them and these users are like the history's; no past experiment has shown whether that held
 ```
 
@@ -253,6 +254,7 @@ look
 metric                    arm        effect  effect_lower  effect_upper  finding
 revenue_180d (predicted)  treatment  0.0467  -0.0197       0.1176        reported
 effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 arm sizes: consistent with each unit drawn on its own at these shares
 ...
 ```
