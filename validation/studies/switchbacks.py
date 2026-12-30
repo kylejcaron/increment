@@ -1,5 +1,7 @@
 """The simulated figures of the switchback intervals: docs/guides/switchbacks.md and its repeats."""
 
+import math
+
 import numpy as np
 import polars as pl
 
@@ -168,7 +170,11 @@ def rare_events(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             held[name] += row.diff_lower <= 0 <= row.diff_upper
             lower[name] += row.diff_upper < 0
             higher[name] += row.diff_lower > 0
-    side = {name: share(lower[name], lower[name] + higher[name]) for name in held}
+    side = {}
+    for name in held:
+        missed = lower[name] + higher[name]
+        # A short run can miss nothing: no share then, and NaN reads `moved`.
+        side[name] = share(lower[name], missed) if missed else Measured(math.nan, math.nan)
     coverage = {name: share(held[name], intervals[name]) for name in held}
     return {
         "held": coverage["event"],
