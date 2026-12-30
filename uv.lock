@@ -871,8 +871,8 @@ warehouse-backends = [
 
 [package.metadata]
 requires-dist = [
-    { name = "coeftable", marker = "extra == 'dashboard'", specifier = ">=0.16" },
-    { name = "coeftable", marker = "extra == 'demo'", specifier = ">=0.16" },
+    { name = "coeftable", marker = "extra == 'dashboard'", specifier = ">=0.16,<0.17" },
+    { name = "coeftable", marker = "extra == 'demo'", specifier = ">=0.16,<0.17" },
     { name = "duckdb", marker = "extra == 'demo'", specifier = ">=1.4.3,<2" },
     { name = "great-tables", marker = "extra == 'dashboard'", specifier = ">=0.23" },
     { name = "great-tables", marker = "extra == 'demo'", specifier = ">=0.23" },

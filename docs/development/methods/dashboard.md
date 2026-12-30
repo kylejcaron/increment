@@ -27,7 +27,7 @@ The tabs keep their order. `parts=` names the ones to show. `by=`, `trend=` and 
 | `interactions=` is no scan of this page's experiment (`experiment=`) | `invalid_option` on `interactions` |
 | the parts named have nothing to show | refused, with the route |
 
-Whatever the first call refuses is the page's own refusal. Any other view that is refused is listed with its reason and route, and the rest stand: in the About block, or under Explore and Health on a page without the Readout.
+Whatever the first call refuses is the page's own refusal. Any other view that is refused is listed with its reason and route, and the rest stand: in the About block, or under Explore and Health on a page without the Readout. A page of the Report alone does not list them: its sheet says only what changes how the table is read.
 
 ## 3. What a reader is told
 
