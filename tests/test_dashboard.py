@@ -140,7 +140,10 @@ def test_each_of_several_arms_has_its_card_and_the_plan_counts_them():
     head = Reader(made).said["header"]
     assert "1 of 2 arms pass" in head
     assert "Spend · dear" in head and "Spend · fine" in head
-    assert "Refunded is shown to lose more than its margin allows." in Reader(made).held["report"]
+    assert (
+        "A guardrail is shown to lose more than its margin allows: Refunded."
+        in Reader(made).held["report"]
+    )
 
 
 SWAPPED = table(refunds=60).with_columns(pl.col("arm").replace({"old": "new", "new": "old"}))

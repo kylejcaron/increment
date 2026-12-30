@@ -159,8 +159,7 @@ def _(CoefTable, Estimate, Forest, validation):
 def _(mo, validation):
     mo.md(f"""
     The measured gain climbs from group 1 to group 5, so `validate` calls the ranking
-    `{validation.finding}`. The dashed line is the average of all. Group 5 spends more and
-    has more iOS users than group 1.
+    `{validation.finding}`. The dashed line is the average of all.
 
     ## The trap: a best group where there is none
 

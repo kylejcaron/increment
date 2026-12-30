@@ -11,14 +11,6 @@ from increment.dashboard.layout import Page, csv_link, misfit
 from increment.dashboard.markup import Html, h
 from increment.dashboard.text import ARM_SIZES, listing
 
-# A reason that names its metrics: one sentence for each of them.
-SAYS = {
-    "primary_inconclusive": "{} is not shown to differ, or to stay within its margin.",
-    "primary_worse": "{} moved the wrong way.",
-    "guardrail_inconclusive": "{} is not shown to stay within its margin.",
-    "guardrail_worse": "{} is shown to lose more than its margin allows.",
-}
-
 
 def _plan(result: incr.Result) -> list[str]:
     """Why the plan is not passed, with the metrics; nothing when it passes or cannot be decided."""
@@ -29,11 +21,9 @@ def _plan(result: incr.Result) -> list[str]:
     for code in decision.reasons:
         if code in ARM_SIZES:
             continue
-        names = decision.metrics.get(code, ())
-        if code in SAYS and names:
-            said += [SAYS[code].format(tables.title(name)) for name in names]
-        else:
-            said.append(incr.explain(code))
+        why, names = incr.explain(code), decision.metrics.get(code, ())
+        first = why.partition(". ")[0].rstrip(".")  # what to do about it is on the page
+        said.append(f"{first}: {listing(map(tables.title, names))}." if names else why)
     return ["Plan not passed yet." if result.spec.sequential else "Plan not passed.", *said]
 
 

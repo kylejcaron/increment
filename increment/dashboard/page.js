@@ -53,14 +53,12 @@ const buttons = [...document.querySelectorAll("button.metric")];
 let opener = null;
 for (const button of buttons) button.setAttribute("aria-expanded", "false");
 function openMetric(button) {
+  const shown = sections.find((section) => section.dataset.metric === button.dataset.metric);
+  if (!shown) return; // a saved result by segment may have a metric that the first one lacks
   if (opener) opener.setAttribute("aria-expanded", "false");
   opener = button;
   button.setAttribute("aria-expanded", "true");
-  let shown = null;
-  for (const section of sections) {
-    section.hidden = section.dataset.metric !== button.dataset.metric;
-    if (!section.hidden) shown = section;
-  }
+  for (const section of sections) section.hidden = section !== shown;
   panel.hidden = false;
   shown.querySelector("h3").focus();
 }
