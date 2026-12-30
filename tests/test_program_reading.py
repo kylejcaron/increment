@@ -333,10 +333,87 @@ CASES = [
         "y",
         None,
         {
-            "lift": want(reason="unreliable_lift", y=None, monitored=True),
+            "lift": want(reason="no_plain_estimate", y=None, monitored=True),
             "diff": want(reason="no_plain_estimate", y=None, monitored=True),
         },
-        id="15-look-without-arm-errors-keeps-its-own-reason",
+        id="15-look-with-a-diff-point-gets-the-plain-reason",
+    ),
+    pytest.param(
+        result(
+            [arms_row(arm_errors=False, diff=None, diff_se=None, reason="one_sided")],
+            sequential=incr.Sequential(method="asymptotic"),
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="no_plain_estimate", y=None, monitored=True),
+            "diff": want(reason="no_plain_estimate", y=None, monitored=True),
+        },
+        id="26-look-with-a-lift-point-gets-the-plain-reason",
+    ),
+    pytest.param(
+        result(
+            [
+                arms_row(
+                    arm_errors=False,
+                    lift=None,
+                    log_lift_se=None,
+                    diff=None,
+                    diff_se=None,
+                    reason="one_sided",
+                )
+            ],
+            sequential=incr.Sequential(method="asymptotic"),
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="one_sided", y=None, monitored=True),
+            "diff": want(reason="one_sided", y=None, monitored=True),
+        },
+        id="27-look-with-no-point-gets-its-own-reason",
+    ),
+    pytest.param(
+        result(
+            [
+                arms_row(
+                    arm_errors=False,
+                    lift=None,
+                    log_lift_se=None,
+                    diff=None,
+                    diff_se=None,
+                    reason="one_sided",
+                )
+            ],
+            [dataclasses.replace(incr.mean("y"), kind="long_term")],
+            sequential=incr.Sequential(method="asymptotic"),
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="one_sided", y=None, monitored=True),
+            "diff": want(reason="one_sided", y=None, monitored=True),
+        },
+        id="28-long-term-look-with-no-point-gets-its-own-reason",
+    ),
+    pytest.param(
+        result(
+            [
+                arms_row(
+                    n_control=9000,
+                    n_treatment=1000,
+                    extra={"control_se": 1e157, "treatment_se": 0.4},
+                )
+            ],
+            [incr.mean("y", covariate="x")],
+        ),
+        "y",
+        None,
+        {
+            "lift": want(reason="no_error_on_scale", y=None),
+            "diff": want(reason="no_error_on_scale", y=None),
+        },
+        id="29-error-too-large-to-square-gets-a-reason",
     ),
     pytest.param(
         result(

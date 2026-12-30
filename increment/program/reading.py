@@ -94,7 +94,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
             mismatch=result.sample_ratio.finding == "mismatch",
             long_term=spec_metric.kind == "long_term",
             looks=looks,
-            plain=looks or uneven,
+            plain=uneven,
             notes=notes,
         )
         for scale in SCALES
@@ -155,19 +155,36 @@ def _one(
 ) -> ExperimentEstimate:
     if mismatch:
         return ExperimentEstimate(reason="sample_ratio_mismatch", monitored=looks)
+    if looks:
+        return _looked(row, scale, long_term=long_term, notes=notes)
     estimate = pool.estimate(row, scale)
-    if estimate is None and not looks:
-        return ExperimentEstimate(reason=_lost(row, scale, "no_error_on_scale"), monitored=looks)
+    if estimate is None:
+        return ExperimentEstimate(reason=_lost(row, scale, "no_error_on_scale"))
     if long_term:
-        return ExperimentEstimate(reason="shared_index", monitored=looks)
+        return ExperimentEstimate(reason="shared_index")
     if plain:
         got = _plain(row, scale)
         if isinstance(got, str):
-            return ExperimentEstimate(reason=_lost(row, scale, got), monitored=looks)
+            return ExperimentEstimate(reason=_lost(row, scale, got))
         y, v, df = got
-        return ExperimentEstimate(y=y, v=v, df=df, monitored=looks, plain=True, notes=notes)
+        return ExperimentEstimate(y=y, v=v, df=df, plain=True, notes=notes)
     y, v = estimate
-    return ExperimentEstimate(y=y, v=v, df=_df(row, scale), monitored=looks, notes=notes)
+    return ExperimentEstimate(y=y, v=v, df=_df(row, scale), notes=notes)
+
+
+def _looked(
+    row: ResultRow, scale: str, *, long_term: bool, notes: tuple[str, ...]
+) -> ExperimentEstimate:
+    """A result with looks is read plain; where that fails, the row's own reason shows only if the row has no point."""
+    got = _plain(row, scale)
+    if isinstance(got, str):
+        if row.lift is None and row.diff is None and row.reason is not None:
+            return ExperimentEstimate(reason=row.reason, monitored=True)
+        return ExperimentEstimate(reason=got, monitored=True)
+    if long_term:
+        return ExperimentEstimate(reason="shared_index", monitored=True)
+    y, v, df = got
+    return ExperimentEstimate(y=y, v=v, df=df, monitored=True, plain=True, notes=notes)
 
 
 def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | str:
@@ -178,13 +195,14 @@ def _plain(row: ResultRow, scale: str) -> tuple[float, float, float | None] | st
     if None in (control, treatment, se_c, se_t) or counts is None or min(counts) < 2:
         return "no_plain_estimate"
     if scale == "diff":
-        v = se_c**2 + se_t**2
+        v = se_c * se_c + se_t * se_t
         if not _usable(v):
             return "no_error_on_scale"
         return treatment - control, v, _arm_df(row, scale)
     if control <= 0 or treatment <= 0:
         return "nonpositive_mean"
-    v = (se_c / control) ** 2 + (se_t / treatment) ** 2
+    rel_c, rel_t = se_c / control, se_t / treatment
+    v = rel_c * rel_c + rel_t * rel_t
     if not _usable(v):
         return "no_error_on_scale"
     return math.log(treatment / control), v, _arm_df(row, scale)
@@ -221,7 +239,7 @@ def _arm_df(row: ResultRow, scale: str) -> float | None:
         if control <= 0 or treatment <= 0:
             return None
         se_c, se_t = se_c / control, se_t / treatment
-    if not _usable(se_c**2 + se_t**2):
+    if not _usable(se_c * se_c + se_t * se_t):
         return None
     return welch_df(se_c, counts[0] - 1, se_t, counts[1] - 1)
 
@@ -232,7 +250,9 @@ def _quotients(row: ResultRow) -> tuple[float | None, float | None]:
     se_c, se_t = _arm_errors(row)
     if None in (control, treatment, se_c, se_t) or control <= 0 or treatment <= 0:
         return None, None
-    return (se_c / control) ** 2, (se_t / treatment) ** 2
+    rel_c, rel_t = se_c / control, se_t / treatment
+    q_c, q_t = rel_c * rel_c, rel_t * rel_t
+    return (q_c if q_c < math.inf else None), (q_t if q_t < math.inf else None)
 
 
 def _arm_errors(row: ResultRow) -> tuple[float | None, float | None]:
