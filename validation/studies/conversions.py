@@ -1,4 +1,7 @@
-"""The exact conversion test, summed over every table of two arms: docs/guides/small-samples.md."""
+"""The exact conversion test, summed over every table of two arms.
+
+For docs/guides/small-samples.md and docs/validation.md.
+"""
 
 import bisect
 from collections.abc import Callable
@@ -12,6 +15,7 @@ import increment as incr
 from validation._report import Figure, Measured, study
 
 PAGE = "docs/guides/small-samples.md"
+CHECKED = "docs/validation.md"
 SIZES = ((2, 2), (5, 5), (20, 20), (30, 30), (120, 12), (100, 100))  # control and treatment units
 RATES = np.concatenate(([0.0002, 0.001, 0.0015], np.arange(0.005, 0.996, 0.005)))  # 202 rates
 MARGINS = (  # control units, treatment units, the margin's kind, and its size
@@ -159,11 +163,18 @@ def _power() -> float:
             kind="at least",
             near="Few conversions",
         ),
+        "null checked": Figure(CHECKED, "largest chance of a finding with equal rates", "4.98%"),
+        "coverage checked": Figure(
+            CHECKED, "smallest chance that the interval holds the truth", "93.1%"
+        ),
     },
 )
 def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
     """An exact sum over every table, so there is no run and no error."""
-    return {key: Measured(value) for key, (value, _, _) in _extremes().items()}
+    result = {key: Measured(value) for key, (value, _, _) in _extremes().items()}
+    result["null checked"] = result["null"]
+    result["coverage checked"] = result["coverage"]
+    return result
 
 
 @study(
@@ -178,12 +189,13 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             near="a margin alike",
             also=(("docs/differences.md", "the exact test, at most 5%"),),
         ),
+        "margin checked": Figure(CHECKED, "largest chance a bad change passes the margin", "4.93%"),
     },
 )
 def margins(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
     """The worst chance over the margins of the page; the true effect is on the margin."""
     chance = max(_margin_chance(n, m, kind, margin) for n, m, kind, margin in MARGINS)
-    return {"margin": Measured(chance)}
+    return {"margin": Measured(chance), "margin checked": Measured(chance)}
 
 
 @study(
