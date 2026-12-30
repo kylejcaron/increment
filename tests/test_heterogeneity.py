@@ -230,6 +230,38 @@ def test_shrunk_effects_hold_the_shared_error(y, errors, prior):
         assert one.shrunk_upper - one.shrunk_lower == SAME(width, rel=1e-6, abs=1e-9)
 
 
+def test_each_shrunk_shared_error_is_the_root_mean_square_over_the_spread():
+    # The shared error of a shrunken effect averages h_k² over tau, so it is not the mean of h_k.
+    y, v = np.array([0.0, 0.5, 1.5]), np.array([0.04, 0.25, 0.09])
+    shared, prior = np.array([0.0, 0.8, 0.1]), 0.3
+
+    def density(tau):
+        u = 1 / (v + tau**2)
+        mu = u @ y / u.sum()
+        log_p = (
+            -(tau**2) / (2 * prior**2)
+            - 0.5 * np.sum(np.log(v + tau**2))
+            - 0.5 * np.log(u.sum())
+            - 0.5 * np.sum(u * (y - mu) ** 2)
+        )
+        return np.exp(log_p)
+
+    def h(tau, k):
+        u = 1 / (v + tau**2)
+        lam = tau**2 / (v[k] + tau**2)
+        return lam * shared[k] + (1 - lam) * (u / u.sum()) @ shared
+
+    top = 20 * prior
+    total = integrate.quad(density, 0, top)[0]
+
+    def mean_square(k):
+        return integrate.quad(lambda tau: density(tau) * h(tau, k) ** 2, 0, top)[0] / total
+
+    expected = [math.sqrt(mean_square(k)) for k in range(3)]
+    found = pool.shrink(y, v, prior, shared=shared)
+    assert found.shared == SAME(expected, rel=1e-6)
+
+
 def test_a_heavily_shrunk_segment_takes_the_mean_shared_error():
     # Equal errors and a tiny spread: each effect is the mean, so each carries the mean shared error.
     y, v = np.array([0.1, 0.3, 0.6]), np.full(3, 0.04)
