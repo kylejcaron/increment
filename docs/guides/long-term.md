@@ -220,7 +220,7 @@ one_sided: the test looks one way, and the interval has only the end that it nee
 ...
 ```
 
-`allocation` gives the planned shares; without it nothing can pass. A guardrail needs a margin: `margin_lift=0.05` passes only when the metric is shown to lose less than 5%. Too few users to tell is no pass. A second row from the same index, such as a predicted guardrail, needs `name=`.
+`allocation` gives the planned shares; without it nothing can pass. A guardrail needs a margin: `margin_lift=0.05` passes only when the metric is shown to lose less than 5%. Too few users to tell is no pass. A second row from the same index, such as a predicted guardrail, needs `name=`. `bought_14d` only shows the form, as the index reads it: guard something the index does not, such as refunds.
 
 The sentence under the verdict is part of the answer: pass it on with the verdict. A prediction can be right about the columns and wrong about the outcome. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%. So [check the index](#check-the-index-on-past-experiments) on past experiments, and keep a guardrail on something you measure, such as refunds, beside it.
 
@@ -228,7 +228,7 @@ If you have no past experiments to check it on, let a short-term metric be the p
 
 ## Read it at weekly looks
 
-The row can be read at every [look](looks.md), with `method="asymptotic"`. The plan needs `unit=` and `exposed=`, and each look takes the users whose 14 days are over:
+The row can be read at every [look](looks.md), with `method="asymptotic"`. The plan needs `unit=` and `exposed=`, and each look takes every user so far whose 14 days are over:
 
 ```python
 plan = incr.Spec(
@@ -262,11 +262,11 @@ arm sizes: consistent with each unit drawn on its own at these shares
 - **A table with one row per user is read as given.** Half a total counts as a whole one, so filter to complete users first. A table by day with `days=` (for an index without a covariate) or an `incr.Exposures` leaves the others out itself.
 - **The interval is wider.** At `alpha=0.05` it is about 1.55 times as wide as one readout at the planned number of users, and more at any other number. It is the one to quote if you stop early.
 
-Each look takes the table of every user so far, the earlier ones first and unchanged, and `previous=`, and nothing else: no `metrics=`, no spec. Put the check on the index before the first look: the plan keeps that index, and a check you add later does not show in the looks. To use a refitted index, make one readout at the end. `missing="skip"` is not allowed at a look; `"zero"` is.
+Each look takes the table of every user complete so far, those of earlier looks unchanged, with `previous=`. It takes no `metrics=` and no spec. Put the check on the index before the first look: the plan keeps that index, and a check you add later does not show in the looks. To use a refitted index, make one readout at the end. `missing="skip"` is not allowed at a look; `"zero"` is.
 
-You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction; a `block` at an early look means only not yet shown.
+You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction; and you read the reason beside a `block`. `primary_inconclusive` or `guardrail_inconclusive` means not yet shown: go on. `primary_worse` or `guardrail_worse` means harm is shown. `allocation_mismatch` means the arm sizes are off: find out why first.
 
-**A look shows the lift.** If this experiment's users spend a fixed amount more or less than the past ones for reasons the columns do not see, the lift is off even where the difference is right. At the end, make one readout without `sequential=`: compare its `control`, the mean index, with the past users' mean outcome (`past["revenue_180d"].mean()`), and read `diff` in full detail.
+**A look shows the lift.** If this experiment's users spend a fixed amount more or less than the past ones for reasons the columns do not see, the lift is off even where the difference is right. Nothing in this experiment can show that. The `level` of a [check](#check-the-index-on-past-experiments) shows whether it happened in past experiments. If it did, make one readout without `sequential=` at the end and read `diff` in full detail.
 
 In a simulation the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)).
 
@@ -286,7 +286,7 @@ effects are lifts, relative to control; 95% intervals
 ...
 ```
 
-`incr.heterogeneity.test(by_country)` asks whether the effect differs. Its comparisons leave out the error of the weights, so with under about 5,000 past users they are too narrow. At weekly looks, `by=` needs its segments in the plan, and takes no `"fdr"` correction. Under Bonferroni, the default, every metric of the call shares the level: from the third metric on, at the default rates, each row's interval gets wider.
+`incr.heterogeneity.test(by_country)` asks whether the effect differs. Its comparisons leave out the error of the weights, so with under about 5,000 past users they are too narrow. At weekly looks, `by=` needs its segments in the plan, and takes no `"fdr"` correction. Under Bonferroni, the default, each segment takes a share of the level, and from the third metric on, at the default rates, each further metric widens every row's interval too.
 
 To decide whom to treat, add the prediction with `index.score(table)` and give `revenue_180d_index` to [targeting](targeting.md) as an ordinary column.
 
