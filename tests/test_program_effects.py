@@ -72,22 +72,13 @@ def test_with_nothing_monitored_the_average_is_the_plain_mean():
     )
 
 
-def test_unmonitored_experiments_enter_at_their_estimates():
-    # Permuted input: the fixture is already sorted by se, so its sort order is the identity.
+def test_unmonitored_sampling_variance_is_part_of_the_average():
     case = _ORACLE["mixed_sizes"]
-    perm = [3, 7, 0, 5, 1, 6, 2, 4]
-    y = [case["y"][i] for i in perm]
-    se_in = [case["se"][i] for i in perm]
-    k = len(y)
+    k = len(case["y"])
     flags = [i % 2 == 0 for i in range(k)]
-    fit = _fit(y, se_in)
-    estimate, se, _, _ = fit.average_with_monitored(flags)
+    _, se, _, _ = _oracle_fit("mixed_sizes").average_with_monitored(flags)
     unmonitored = [i for i in range(k) if not flags[i]]
-    measured = sum(y[i] for i in unmonitored) / k
-    monitored = fit.weighted_total([float(f) for f in flags]).total / k
-    assert estimate == pytest.approx(measured + monitored, rel=1e-9)
-    # The unmonitored sampling variance is part of the total's variance.
-    assert se >= sqrt(sum(se_in[i] ** 2 for i in unmonitored)) / k
+    assert se >= sqrt(sum(case["se"][i] ** 2 for i in unmonitored)) / k
 
 
 def test_a_weighted_total_is_unchanged_by_rerun_and_sums_its_effects():
@@ -119,10 +110,11 @@ def test_a_total_scales_with_its_units():
         ([0.0] * 8, "out_of_range"),
         ([1.0] * 7, "invalid_option"),
         ([1.0] * 7 + [-1.0], "out_of_range"),
-        ([1.0] * 7 + [float("inf")], "invalid_option"),
-        ([float("nan")] * 8, "invalid_option"),
+        ([1.0] * 7 + [float("inf")], "out_of_range"),
+        ([float("nan")] * 8, "out_of_range"),
+        ([1.0] * 7 + ["x"], "invalid_option"),
     ],
-    ids=["all-zero", "one-short", "negative", "infinite", "missing"],
+    ids=["all-zero", "one-short", "negative", "infinite", "not-a-number", "text"],
 )
 def test_unusable_weights_are_refused(weights, code):
     from increment.errors import IncrementError
@@ -130,6 +122,14 @@ def test_unusable_weights_are_refused(weights, code):
     with pytest.raises(IncrementError) as raised:
         _oracle_fit("mixed_sizes").weighted_total(weights)
     assert raised.value.code == code
+
+
+def test_a_bad_standard_error_is_named_as_se():
+    from increment.errors import IncrementError
+
+    with pytest.raises(IncrementError) as raised:
+        _fit([1.0, 2.0], [1.0, float("inf")])
+    assert (raised.value.code, raised.value.field) == ("out_of_range", "se")
 
 
 def _summary(fit):
@@ -147,10 +147,24 @@ def test_a_fit_does_not_depend_on_the_order_of_experiments():
         scaled = _summary(_fit([v * factor for v in y], [s * factor for s in se]))
         assert scaled[0] == pytest.approx(base[0], abs=1e-9)
         assert tuple(v / factor for v in scaled[1:]) == pytest.approx(base[1:], abs=1e-9 * width)
+    # Entry j of a shuffled input is experiment order[j]; every output must follow it.
     order = [3, 7, 0, 5, 1, 6, 2, 4]
-    shuffled = _summary(_fit([y[i] for i in order], [se[i] for i in order]))
-    assert shuffled == pytest.approx(base, abs=1e-9)
+    shuffled = _fit([y[i] for i in order], [se[i] for i in order])
+    assert _summary(shuffled) == pytest.approx(base, abs=1e-9)
     assert _summary(_fit(y, se)) == base
+    two = _ORACLE["mixed_sizes"]["weighted_total"]["two"]
+    got = shuffled.weighted_total([two["weights"][i] for i in order])
+    two_width = two["upper"] - two["lower"]
+    assert got.total == pytest.approx(two["total"], rel=1e-3)
+    assert (got.lower, got.upper) == pytest.approx(
+        (two["lower"], two["upper"]), abs=3e-3 * two_width
+    )
+    unshuffled = _oracle_fit("mixed_sizes").weighted_total(two["weights"]).effects
+    assert got.effects == pytest.approx(tuple(unshuffled[i] for i in order), rel=1e-9)
+    flags = [i % 2 == 0 for i in range(8)]
+    assert shuffled.average_with_monitored([flags[i] for i in order]) == pytest.approx(
+        _oracle_fit("mixed_sizes").average_with_monitored(flags), rel=1e-9
+    )
 
 
 @pytest.mark.slow

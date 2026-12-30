@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from math import ceil, isfinite, log, pi, sqrt
+from math import ceil, inf, isfinite, log, pi, sqrt
 from typing import Protocol
 
 import numpy as np
@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 from scipy.optimize import brentq, minimize
 from scipy.special import expit, log_expit, ndtr
 
-from increment.errors import refuse
+from increment.errors import check_number, refuse
 from increment.numerics import interval
 
 _Array = NDArray[np.float64]
@@ -440,15 +440,17 @@ class ProgramEffects:
         """Posterior of ``sum_i weights[i] theta_i``, with one weight per fitted experiment
         in the order given."""
         k = len(self._y)
-        w = np.asarray(weights, dtype=float)
-        if w.shape != (k,) or not np.isfinite(w).all():
+        if len(weights) != k:
             refuse(
                 "invalid_option",
                 field="weights",
                 value=weights,
-                allowed=f"{k} finite numbers, one per fitted experiment",
-                route="weights=[...] with one finite weight per experiment",
+                allowed=f"{k} numbers, one per fitted experiment",
+                route="weights=[...] with one weight per experiment",
             )
+        w = _numbers(
+            "weights", weights, route="weights=[...] with one finite weight per experiment"
+        )
         if (w < 0).any() or not w.any():
             refuse(
                 "out_of_range",
@@ -637,12 +639,11 @@ class ProgramEffects:
         return tail
 
     def _quantile(self, tail: _Tail, *, upper: bool, width: float) -> float:
-        def log_tail(x: float, _level: float) -> float:
+        def log_tail(x: float) -> float:
             return log(max(tail(x, upper=upper), 1e-300))
 
         return _invert_tail(
             log_tail,
-            tail_probability=0.025,
             width=width,
             scale=self._scale,
             tolerance=1e-15 * max(width, 1.0),
@@ -691,22 +692,17 @@ def _direct_normals(mu: _Array, sd: _Array, weight: _Array) -> _Tail:
 
 
 def _invert_tail(
-    log_tail: Callable[[float, float], float],
-    *,
-    tail_probability: float,
-    width: float,
-    scale: float,
-    tolerance: float,
+    log_tail: Callable[[float], float], *, width: float, scale: float, tolerance: float
 ) -> float:
-    """``scale * x`` where ``log_tail(x, level)`` equals ``log(tail_probability)``.
+    """``scale * x`` where ``log_tail(x)`` equals ``log(0.025)``, the 2.5% tail.
 
     ``log_tail`` is monotone in ``x``, in units of ``scale``; the bracket ``[-width, width]``
     doubles until it holds the root.
     """
-    level = log(tail_probability)
+    level = log(0.025)
 
     def difference(x: float) -> float:
-        return log_tail(x, level) - level
+        return log_tail(x) - level
 
     for _ in range(20):
         at_lower, at_upper = difference(-width), difference(width)
@@ -720,6 +716,11 @@ def _invert_tail(
     raise ArithmeticError("Cannot resolve requested quantile in effect units")
 
 
+def _numbers(field: str, values: Sequence[float], *, route: str, above: float = -inf) -> _Array:
+    """The values as an array, each a finite number above ``above``."""
+    return np.array([check_number(field, v, above=above, route=route) for v in values])
+
+
 def _estimates(y: Sequence[float], se: Sequence[float]) -> tuple[_Array, _Array]:
     """The estimates and standard errors as arrays; refuses unpaired or fewer than two,
     non-finite values, and standard errors not above zero."""
@@ -731,23 +732,10 @@ def _estimates(y: Sequence[float], se: Sequence[float]) -> tuple[_Array, _Array]
             allowed="at least two estimates, each with a standard error",
             route="y=[...] and se=[...] with two or more paired values",
         )
-    estimates, errors = np.asarray(y, dtype=float), np.asarray(se, dtype=float)
-    if not (np.isfinite(estimates).all() and np.isfinite(errors).all()):
-        refuse(
-            "invalid_option",
-            field="y",
-            value=y,
-            allowed="finite estimates and standard errors",
-            route="y and se as finite numbers",
-        )
-    if (errors <= 0).any():
-        refuse(
-            "out_of_range",
-            field="se",
-            value=se,
-            allowed="standard errors above zero",
-            route="se=[...] with every standard error above 0",
-        )
+    estimates = _numbers("y", y, route="y=[...] with one finite estimate per experiment")
+    errors = _numbers(
+        "se", se, above=0.0, route="se=[...] with one standard error above 0 per experiment"
+    )
     return estimates, errors
 
 
