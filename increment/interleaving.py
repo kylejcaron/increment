@@ -56,9 +56,7 @@ def _check_metric(metric: Metric) -> None:
     if metric.kind not in ("mean", "conversion") or metric.band is not None:
         if metric.kind == "ratio":
             route = f"incr.mean({metric.outcome!r})"
-        elif metric.kind in ("mean", "conversion"):  # only the band is in the way
-            route = f"incr.mean({metric.outcome!r}) or incr.conversion({metric.outcome!r})"
-        else:  # the outcome of a quantile or an index is not a column of this kind
+        else:  # the metric's own column may be neither, and an index names its inputs
             route = "incr.mean('<a column of counts>') or incr.conversion('<a yes or no column>')"
         reason = "a merged list compares means and yes or no values"
         refuse("unsupported", field="metrics", value=metric.name, route=route, reason=reason)

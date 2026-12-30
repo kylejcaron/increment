@@ -346,9 +346,12 @@ def test_a_margin_without_a_guardrail_role_is_routed_without_the_role():
     assert raised.value.field == "margin_diff" and "role='guardrail'" not in raised.value.route
 
 
-def test_a_quantile_route_names_no_conversion_of_a_count():
+@pytest.mark.parametrize(
+    "metric", [incr.quantile("clicks", 0.5), incr.retention("clicks", (2, 4))], ids=str
+)
+def test_a_kind_without_an_estimate_here_is_not_routed_to_a_conversion_of_a_count(metric):
     with pytest.raises(incr.Unsupported) as raised:
-        incr.Spec(metrics=[incr.quantile("clicks", 0.5)], design=incr.Interleaved())
+        incr.Spec(metrics=[metric], design=incr.Interleaved())
     assert raised.value.field == "metrics" and "incr.conversion('clicks')" not in raised.value.route
 
 
