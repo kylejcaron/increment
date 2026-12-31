@@ -9,6 +9,8 @@ Section numbers are those of docs/development/methods/planning.md.
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
+from decimal import ROUND_FLOOR, Context
+from fractions import Fraction
 from typing import Any, NoReturn, TypedDict, Unpack
 
 from increment import _units, exact_power
@@ -796,18 +798,25 @@ def model_for(request: Request) -> PlannedTest:
     null_rate = model.treated_rate(0.0, model.null_lift) if rate else 0
     if not 0 <= null_rate <= 1:
         reason = "the margin allows a rate above 1"
+        rate_written = model.treated_rate(0.0)  # control's, in decimals as typed
         if not on_difference:
-            field, most = "margin_lift", 1.0 / model.average - 1.0
+            field, most = "margin_lift", 1 / rate_written - 1
         elif null_rate > 1:
-            field, most = "margin_diff", 1.0 - model.average
+            field, most = "margin_diff", 1 - rate_written
         else:
-            field, most = "margin_diff", model.average
+            field, most = "margin_diff", rate_written
             reason = f"a rate of {model.average:g} cannot fall by {metric.margin_diff:g}, "
             reason += "so nothing could fail this margin"
-        route = written(metric, f"{field}=<at most {most:.6g}>")
+        route = written(metric, f"{field}=<at most {_rounded_down(most)}>")
         value = getattr(metric, field)
         refuse("out_of_range", field=field, value=value, route=route, reason=reason)
     return model
+
+
+def _rounded_down(limit: Fraction) -> str:
+    """A limit in six digits, never past it: the number that a route names has to be accepted."""
+    down = Context(prec=6, rounding=ROUND_FLOOR)
+    return f"{float(down.divide(limit.numerator, limit.denominator)):.6g}"
 
 
 def _check_difference(baseline: Baseline, metric: Metric, spec: Spec) -> None:

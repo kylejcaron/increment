@@ -1586,6 +1586,25 @@ def test_refusals_name_the_field_and_a_way_on(call, error, field, route):
     assert route in copy.route
 
 
+@pytest.mark.parametrize(
+    ("rate", "better", "field", "margin"),
+    [
+        (0.0123456789, "higher", "margin_diff", 0.5),  # at most the rate
+        (0.8123454321, "lower", "margin_diff", 0.5),  # at most 1 less the rate
+        (0.8000001, "lower", "margin_lift", 0.5),  # at most 1 over the rate, less 1
+    ],
+)
+def test_the_margin_that_a_refusal_names_for_a_rate_is_accepted(rate, better, field, margin):
+    def plan(margin):
+        metric = incr.conversion("y", covariate="x", better=better, **{field: margin})
+        return incr.sample_size(Baseline.conversion(rate, rho=0.5), incr.Spec(metrics=[metric]))
+
+    with pytest.raises(OutOfRange) as raised_:
+        plan(margin)
+    named = float(re.search(rf"{field}=<at most ([^>]+)>", raised_.value.route).group(1))
+    assert getattr(plan(named), field) == named
+
+
 def test_a_metric_with_a_margin_is_planned_for_no_effect_unless_one_is_given():
     guard = incr.mean("a", better="higher", margin_lift=0.05)
     spec, sizes = incr.Spec(metrics=[guard, incr.mean("b")]), {"n_control": 900}
