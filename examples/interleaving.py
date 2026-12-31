@@ -232,16 +232,14 @@ def _(mo, result):
 @app.cell(hide_code=True)
 def _(alt, per_user, pl):
     gap = (
-        per_user.pivot(on="ranker", index="user", values="clicks")
+        per_user.with_columns(pl.col("clicks").cast(pl.Int64))  # counts are unsigned: no 0 - 1
+        .pivot(on="ranker", index="user", values="clicks")
         .fill_null(0)
         .with_columns(gap=pl.col("new") - pl.col("current"))
         .group_by("gap")
         .len("users")
         .with_columns(
-            ahead=pl.col("gap")
-            .sign()
-            .cast(pl.Int8)
-            .replace_strict({1: "new", -1: "current", 0: "neither"})
+            ahead=pl.col("gap").sign().replace_strict({1: "new", -1: "current", 0: "neither"})
         )
     )
     _colours = alt.Scale(
@@ -326,10 +324,10 @@ def _(ab_result, mo):
     _ab = ab_result.to_frame().row(0, named=True)
     mo.md(f"""
     The A/B test's lift is {_ab["effect"]:.0%}, with an interval from
-    {_ab["effect_lower"]:.0%} to {_ab["effect_upper"]:.0%}. The interval includes zero, so the
-    data do not settle the sign. The row says `{_ab["finding"]}`, and the verdict is
-    `{ab_result.decision.verdict}`. Here `block` means only that the primary metric is not
-    shown to be better.
+    {_ab["effect_lower"]:.0%} to {_ab["effect_upper"]:.0%}: `{_ab["finding"]}`. Some users click
+    far more than others, and that hides a difference between two groups of users.
+    Interleaving compares each user with themselves. The verdict `{ab_result.decision.verdict}`
+    means here only that the primary metric is not shown to be better.
 
     Both lifts are below, with their intervals. The dashed line marks no change.
     """)
