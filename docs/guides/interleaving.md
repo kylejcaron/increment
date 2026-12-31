@@ -206,7 +206,7 @@ These are refused, before any data is read where the call alone shows it.
 | `sequential=` | fix the length beforehand and read once, at the end |
 | `incr.ratio` | `incr.mean` of the numerator, if it is a count |
 | `incr.retention`, `incr.quantile`, `incr.custom`, `incr.long_term` | `incr.mean` of a count or `incr.conversion` of a yes or no |
-| `covariate=`, `covariate_missing=`, `prior=`, `days=`, `method=` | the metric without it |
+| `covariate=`, `covariate_missing=`, `prior=`, `days=`, `band=`, `method=` | the metric without it |
 | `margin_lift=`, `margin_diff=`, so also `role="guardrail"` | an ordinary experiment for what must not get worse |
 | `missing="skip"` | `missing="zero"` or `missing="refuse"` |
 | three or more rankers | merge and compare two at a time, each pair in lists of its own |

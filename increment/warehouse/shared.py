@@ -162,14 +162,14 @@ class _Translation:
             conversion = hasattr(metric, "conversion")
             if band_days(options["window_days"]) is None:
                 route = (
-                    "type: retention with threshold_days: [21, 28]"
+                    "the metric under metrics:, as type: retention with threshold_days: [21, 28]"
                     if conversion
                     else "a pair such as [21, 28] under metrics:"
                 )
             elif first == 0:
                 route = f"window_days: {after}"
             elif conversion:
-                route = f"type: retention with threshold_days: [{first}, {after}]"
+                route = f"the metric under metrics:, as type: retention with threshold_days: [{first}, {after}]"
             else:
                 route = f"the metric under metrics:, with window_days: [{first}, {after}]"
             self._unsupported("window_days is one number here", route)

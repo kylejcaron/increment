@@ -487,7 +487,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate or `trend=`, and a window (`days=`, `band=`) or retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate or `trend=`, and a window (`days=`, `band=`) or retention only from a warehouse; an encouragement read once from a table takes no `band=`; `trend=` takes no cap, and a covariate only from a warehouse.
 
 ## The words in a result
 

@@ -301,7 +301,7 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
             "purchase_conversion: {entity: customer, window_days: [5, 3],",
         ),
         "unsupported",
-        "threshold_days: [21, 28]",
+        "metric under metrics:, as type: retention with threshold_days: [21, 28]",
     ),
     "a conversion from day 0 with a window": (
         swap(
@@ -317,7 +317,7 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
             "purchase_conversion: {entity: customer, window_days: [7, 14],",
         ),
         "unsupported",
-        "threshold_days: [7, 14]",
+        "metric under metrics:, as type: retention with threshold_days: [7, 14]",
     ),
     "a window of three numbers": (
         swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [1, 2, 3],"),
