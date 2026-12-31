@@ -36,28 +36,69 @@ RATIO = Baseline.ratio(
 )
 
 
-def by_hand(baseline, lift, n_control, n_treatment, alpha=0.05, alternative="two-sided"):
-    """The power against a change of a mean that multiplies its values, or lowers each by as much.
+def welch_by_hand(gap, treatment, control, u_t, u_c, tail):
+    """The chance that Welch's one-sided test at `tail` rejects when the truth lies `gap` beyond the
+    null; `treatment` and `control` are the two terms of the estimate's variance. With 30 or more
+    in both arms, Student's t moved by the distance; below, a sum over what a small arm's sample
+    variance can be."""
 
-    The test rejects once the effect seen is `beyond` of its own errors; that error is the one at the
-    means seen there, where an effect smaller than the truth comes with a noisier small arm.
+    def welch(x, y):
+        return (treatment * x + control * y) ** 2 / (
+            (treatment * x) ** 2 / (u_t - 1) + (control * y) ** 2 / (u_c - 1)
+        )
+
+    whole = treatment + control
+    if min(u_t, u_c) >= 30:
+        df = welch(1.0, 1.0)
+        return stats.nct.sf(stats.t.isf(tail, df), df, gap / math.sqrt(whole))
+
+    def variance(u):  # a sample variance over its truth: its values and their chances
+        if u >= 30:
+            return np.ones(1), np.ones(1)
+        nodes, weights = special.roots_genlaguerre(60, (u - 1) / 2 - 1)
+        return 2 * nodes / (u - 1), weights / weights.sum()
+
+    (x, w_x), (y, w_y) = variance(u_t), variance(u_c)
+    x, y = x[:, None], y[None, :]
+    seen = stats.t.isf(tail, welch(x, y)) * np.sqrt(treatment * x + control * y)
+    return float(
+        (w_x[:, None] * w_y[None, :] * special.ndtr((gap - seen) / math.sqrt(whole))).sum()
+    )
+
+
+def by_hand(baseline, lift, n_control, n_treatment, alpha=0.05, alternative="two-sided"):
+    """The power of Welch's t on the log ratio against a change that multiplies the values, or
+    lowers each by as much.
+
+    The test rejects once the effect seen is `beyond` of its own errors; that error is the one at
+    the means seen there, where an effect smaller than the truth comes with a noisier small arm.
     """
     sides = 2 if alternative == "two-sided" else 1
-    beyond, full = stats.norm.isf(alpha / sides), abs(math.log1p(lift))
+    tail, full = alpha / sides, abs(math.log1p(lift))
     unit = baseline.variance / baseline.average**2
     treatment = unit / n_treatment / min(1.0 + lift, 1.0) ** 2
     control, sign = unit / n_control, 1.0 if lift > 0 else -1.0
     whole = treatment + control
+    df = whole**2 / (treatment**2 / (n_treatment - 1) + control**2 / (n_control - 1))
+    beyond = stats.t.isf(tail, df)
 
     def left(short):
         seen = treatment * math.exp(2.0 * sign * short * treatment / whole)
         seen += control * math.exp(-2.0 * sign * short * control / whole)
         return full - short - beyond * math.sqrt(seen)
 
-    away = full / math.sqrt(whole)
+    gap = full
     if left(0.0) > 0.0:
-        away = min(away, beyond + optimize.brentq(left, 0.0, full, xtol=1e-15) / math.sqrt(whole))
-    return stats.norm.cdf(away - beyond) + (sides - 1) * stats.norm.cdf(-away - beyond)
+        gap = min(full, beyond * math.sqrt(whole) + optimize.brentq(left, 0.0, full, xtol=1e-15))
+    reject = partial(
+        welch_by_hand,
+        treatment=treatment,
+        control=control,
+        u_t=n_treatment,
+        u_c=n_control,
+        tail=tail,
+    )
+    return reject(gap) + (sides - 1) * reject(-gap)
 
 
 def by_the_verdicts(test, rate, lift, n, m):
@@ -89,12 +130,18 @@ def by_the_verdicts(test, rate, lift, n, m):
         (SPEND, {"lift": 0.05, "alpha": 0.01}),
         (SPEND, {"lift": 0.3, "allocation": {"control": 9, "treatment": 1}}),
         (SPEND, {"lift": 0.3, "allocation": {"control": 1, "treatment": 9}}),
+        (  # a small treatment arm and one side: 12 against 3
+            Baseline.mean(1.0, 0.1),
+            {"lift": -0.2559, "alternative": "less", "allocation": {"control": 4, "treatment": 1}},
+        ),
+        (Baseline.mean(1.0, 0.5), {"lift": 0.446}),  # 30 an arm, and 29 is scored by the sum
     ],
 )
 def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
     plan = incr.sample_size(baseline, **options)
     given = {name: options[name] for name in ("alpha", "alternative") if name in options}
     sizes = {"n_control": plan.n_control, "n_treatment": plan.n_treatment}
+    # SciPy's noncentral t and the package's agree to 4e-10 (method note §12.1); the rows to 1e-15.
     assert plan.power == pytest.approx(by_hand(baseline, plan.lift, **sizes, **given), abs=1e-9)
     fewer = incr.power(baseline, **options, n_treatment=plan.n_treatment - 1)
     assert plan.power >= 0.8 > fewer.power
@@ -103,25 +150,44 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
         assert smallest.lift == pytest.approx(plan.lift, rel=1e-6)
 
 
-# Values worked out in R at fifty digits (cases of the first pilot)
+# Values from SciPy: the first by `by_hand`; the second Welch's t on two rates' log ratio, with
+# treatment's term (1 - 0.315) / (0.315 n) and control's (1 - 0.3) / (0.3 n)
 @pytest.mark.parametrize(
     ("baseline", "options", "power"),
     [
-        (SPEND, {"lift": -0.05, "n_control": 6289}, 0.8),
-        (Baseline.conversion(0.3), {"lift": 0.05, "n_control": 20_000}, 0.9014485651148488),
+        (SPEND, {"lift": -0.05, "n_control": 6289}, 0.7999568418849549),
+        (Baseline.conversion(0.3), {"lift": 0.05, "n_control": 20_000}, 0.9014349988446453),
     ],
 )
 def test_powers(baseline, options, power):
     plan = incr.power(baseline, **options)
-    assert plan.power == pytest.approx(power, rel=1e-4 if power == 0.8 else 1e-9)
+    assert plan.power == pytest.approx(power, rel=1e-9)
     assert plan.n_total == plan.n_control + plan.n_treatment
+
+
+@pytest.mark.parametrize(
+    ("plan", "found"),
+    [
+        (lambda: incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3), 0.8297),
+        (
+            lambda: incr.power(Baseline.mean(1.0, 0.1), lift=0.2033, n_control=12, n_treatment=3),
+            0.5402,
+        ),
+    ],
+    ids=["4 an arm", "12 against 3"],
+)
+def test_a_small_plan_has_the_power_of_welchs_test(plan, found):
+    """`found`: Welch's t on the log ratio in 200,000 simulated experiments of Normal values each,
+    standard errors 0.0008 and 0.0011. The Normal planned 3 an arm at 0.894 for the first and
+    promised 0.800 for the second."""
+    assert plan().power == pytest.approx(found, abs=0.005)
 
 
 def test_a_conversions_smallest_lift_and_the_size_it_is_planned_with():
     rate = Baseline.conversion(0.3)
     lift = incr.mde(rate, n_control=20_000).lift
-    assert lift == pytest.approx(0.04306050541159459, rel=1e-6)
-    assert incr.sample_size(Baseline.conversion(0.1), lift=0.05).n_treatment == 57_780
+    assert lift == pytest.approx(0.04306154677612521, rel=1e-6)
+    assert incr.sample_size(Baseline.conversion(0.1), lift=0.05).n_treatment == 57_781
 
 
 @pytest.mark.parametrize(
@@ -1021,8 +1087,9 @@ def test_a_baseline_gains_what_the_regression_of_an_analysis_does(options, arms)
     metric = incr.mean("y", **options)
     found = Baseline.from_data(past, metric, **arms)
     assert found.rho**2 == pytest.approx(1.0 - left, abs=1e-3)  # arms are weighed otherwise there
-    plan = incr.sample_size(found, incr.Spec(metrics=[metric]), lift=0.05)
-    plain = incr.sample_size(Baseline.from_data(past, incr.mean("y"), **arms), lift=0.05)
+    # At several hundred units an arm, the unit or two that Welch's t adds is below 2%.
+    plan = incr.sample_size(found, incr.Spec(metrics=[metric]), lift=0.02)
+    plain = incr.sample_size(Baseline.from_data(past, incr.mean("y"), **arms), lift=0.02)
     assert plan.n_control == pytest.approx(plain.n_control * left, rel=0.02)
     ratio = incr.ratio("y", "w", **options)
     assert (
@@ -1628,24 +1695,7 @@ def by_hand_on_the_difference(diff, null, v_c, v_t, n_c, n_t, side, clusters=Non
     a, b = v_t / n_t, v_c / n_c
     u_c, u_t = clusters or (n_c, n_t)
     gap = (diff - null) * (1.0 if side == "greater" else -1.0)
-
-    def welch(x, y):
-        return (a * x + b * y) ** 2 / ((a * x) ** 2 / (u_t - 1) + (b * y) ** 2 / (u_c - 1))
-
-    if min(u_c, u_t) >= 30:
-        df = welch(1.0, 1.0)
-        return stats.nct.sf(stats.t.isf(0.05, df), df, gap / math.sqrt(a + b))
-
-    def variance(u):  # a sample variance over its truth: its values and their chances
-        if u >= 30:
-            return np.ones(1), np.ones(1)
-        nodes, weights = special.roots_genlaguerre(60, (u - 1) / 2 - 1)
-        return 2 * nodes / (u - 1), weights / weights.sum()
-
-    (x, w_x), (y, w_y) = variance(u_t), variance(u_c)
-    x, y = x[:, None], y[None, :]
-    reach = (gap - stats.t.isf(0.05, welch(x, y)) * np.sqrt(a * x + b * y)) / math.sqrt(a + b)
-    return float((w_x[:, None] * w_y[None, :] * special.ndtr(reach)).sum())
+    return welch_by_hand(gap, a, b, u_t, u_c, 0.05)
 
 
 COST = incr.mean("cost", role="guardrail", better="lower", margin_diff=5.0)

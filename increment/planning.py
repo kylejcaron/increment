@@ -791,6 +791,7 @@ def model_for(request: Request) -> PlannedTest:
         target=request.power or 0.8,
         share=request.share,
         moves=not (rate or on_difference),
+        welch=baseline.cluster_size is None,
         # On the difference a decrease keeps the spread of a mean or a ratio. A rate's null lies
         # within 0 and 1, where a larger rate is always further from it in standard errors.
         rising=on_difference,

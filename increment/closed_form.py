@@ -2,8 +2,8 @@
 that is likely enough.
 
 A plan compares two arms' means by their logarithms or, for a margin on the difference, by their
-difference. By the logarithms the estimate is Normal around the true log ratio, or Student over
-clusters; on the difference the test is Welch's. An increase multiplies the spread of a mean too, and
+difference. The analysis tests a log ratio with Welch's t over units and Student's t over clusters,
+and a difference with Welch's t. An increase multiplies the spread of a mean too, and
 a decrease leaves it, whichever needs more units; a rate has the variance of its own value. Section
 numbers are those of docs/development/methods/planning.md.
 """
@@ -78,6 +78,7 @@ class PlannedTest:
     moves: bool = (
         False  # whether an arm's error follows its observed mean, as a mean's and ratio's do
     )
+    welch: bool = False  # the analysis is Welch's t over units, which its power counts
 
     @property
     def null_lift(self) -> float:
@@ -206,24 +207,26 @@ class SizedPlan:
         """The chance that the test rejects."""
         if self.model.chance is not None:
             return self.model.chance(self, shift)
-        if self.model.test.scale == "diff":
-            return self._welch(shift)
-        away = self.away(shift)
+        away, test = self.away(shift), self.model.test
+        if test.scale == "diff":
+            return self._welch(shift, shift.distance if test.side == "greater" else -shift.distance)
         if self.model.moves:
             away = self._at_the_edge(shift, away)
-        return chance(away, self.model.test, self.df) if away else self.model.test.level
+        if not (self.model.welch and away) or math.isinf(away):
+            return chance(away, test, self.df) if away else test.level
+        root = math.sqrt(sum(self._terms(shift)[0]))
+        sides = {"two-sided": (away, -away), "greater": (away,), "less": (-away,)}[test.side]
+        return min(1.0, sum(self._welch(shift, one * root) for one in sides))
 
-    def _welch(self, shift: Shift) -> float:
-        """The chance of Welch's test of the difference."""
-        logs = self.log_variances(shift.log_ratio)
-        # A common unit, other than 1 only where a float could not hold the larger term.
-        most, held = max(logs), LOG_LARGEST / 2.0
-        unit = (most - min(max(most, -held), held)) / 2.0
-        control, treatment = (math.exp(one - 2.0 * unit) for one in logs)
-        distance = shift.distance if self.model.test.side == "greater" else -shift.distance
-        gap = distance * math.exp(min(-unit, LOG_LARGEST))
+    def _terms(self, shift: Shift) -> tuple[tuple[float, float], tuple[float, float]]:
+        """Treatment's and control's parts of the estimate's variance, with their units."""
+        control, treatment = (math.exp(one) for one in self.log_variances(shift.log_ratio))
         units_c, units_t = self.units
-        return welch_chance(gap, (treatment, control), (units_t, units_c), self.model.test.tail)
+        return (treatment, control), (units_t, units_c)
+
+    def _welch(self, shift: Shift, gap: float) -> float:
+        """The chance of Welch's test with the truth `gap` beyond the null, on the test's side."""
+        return welch_chance(gap, *self._terms(shift), self.model.test.tail)
 
     def _at_the_edge(self, shift: Shift, away: float) -> float:
         """`away` where it is less by the error that the analysis has when it just rejects.
@@ -231,10 +234,11 @@ class SizedPlan:
         That error comes from the means observed, and at the edge of rejecting the effect is seen
         smaller than it is: a small treatment arm that falls short has a larger error than planned.
         """
-        beyond = critical(self.model.test.tail, self.df)
+        (treatment, control), units = self._terms(shift)
+        df = planned_df((treatment, control), units) if self.model.welch else self.df
+        beyond = critical(self.model.test.tail, df)
         if not beyond < abs(away) < math.inf:
             return away
-        control, treatment = (math.exp(one) for one in self.log_variances(shift.log_ratio))
         variance, full = control + treatment, abs(shift.distance)
         way = 2.0 * math.copysign(1.0, shift.distance) / variance
 
@@ -307,6 +311,13 @@ def chance(away: float, test: Test, df: float | None) -> float:
     return min(1.0, sum(_student_tail(beyond, df, one) for one in sides))
 
 
+def planned_df(terms: tuple[float, float], units: tuple[float, float]) -> float:
+    """Welch's degrees of freedom of the planned terms: treatment's and control's parts of the
+    variance, and their units."""
+    (a, b), (u_t, u_c) = terms, units
+    return welch_df(math.sqrt(a), u_t - 1, math.sqrt(b), u_c - 1)
+
+
 def welch_chance(
     gap: float, terms: tuple[float, float], units: tuple[float, float], tail: float
 ) -> float:
@@ -320,7 +331,7 @@ def welch_chance(
     (a, b), (u_t, u_c) = terms, units
     error = math.sqrt(a + b)
     if min(units) >= SMALL_ARM:
-        df = welch_df(math.sqrt(a), u_t - 1, math.sqrt(b), u_c - 1)
+        df = planned_df(terms, units)
         return chance(gap / error, Test(tail, "greater"), df)
     critical(tail, min(units) - 1)  # refuses a level that no quantile serves
     x, w_x = _variances(u_t)
