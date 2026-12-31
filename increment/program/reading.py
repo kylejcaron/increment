@@ -13,7 +13,7 @@ from increment.result import Result, ResultRow
 from increment.sample_ratio import mismatch_code
 
 SCALES = ("lift", "diff")
-READ_DESIGNS = ("randomized", "sequential", "switchback")  # a switchback's windows are randomized
+READ_DESIGNS = ("randomized", "switchback")  # a switchback's windows are randomized
 SMALL_ARMS = 2000  # a smaller arm with fewer units than this makes its estimate noisy
 
 REASONS = {
