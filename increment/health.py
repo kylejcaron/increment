@@ -446,7 +446,7 @@ def _counted_there(data: Any, spec: Spec, count: str | None) -> tuple[object, Sp
         refuse("conflicting_option", field="count", value=count, route=route, reason=reason)
     named = {name: getattr(spec, name) for name in ("arm", "unit", "exposed", "date")}
     named = {name: one for name, one in named.items() if one is not None}
-    asked = unmeasured(Spec(control="(any)", **named))  # nothing is compared with it
+    asked = unmeasured(Spec(**named))
     entered = summary_of(replace(data, trigger=None), asked).arms.entered
     table = {
         "exposed": [date.fromordinal(EPOCH + int(day)) for day, _ in entered],

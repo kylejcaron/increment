@@ -388,6 +388,7 @@ FAULTS = {
         "arm",
         (MANY, spec(Y)),
     ),
+    "no control": ((USERS, spec(Y, control=None)), "missing_option", "control", (USERS, spec(Y))),
     "no rows": ((USERS[:0], spec(Y)), "too_few_arms", "data", (USERS, spec(Y))),
     "missing outcome": (
         (USERS, spec(mean("spend"))),
@@ -896,6 +897,24 @@ def test_a_summary_knows_its_control_unless_the_analysis_names_another():
     other = summary_of(USERS[3:], spec(Y, control="t"))
     with pytest.raises(IncrementError) as caught:
         read(parts[0] + other, Spec())
+    assert (caught.value.code, caught.value.field) == ("missing_option", "control")
+
+
+def test_totals_saved_without_a_control_analyze_as_those_saved_with_one():
+    table = big(600)
+    named = {"arm": "arm", "unit": "user", "metrics": [mean("y"), conversion("k")], "by": "w"}
+    held = incr.summarize(table, **named)
+    assert held.control is None
+    assert held == replace(incr.summarize(table, **named, control="c"), control=None)
+    told = incr.analyze(table, control="c", **named).rows
+    found = incr.analyze(held, control="c", by="w").rows
+    assert len(found) == len(told) and len(found) > 0
+    for one, other in zip(found, told, strict=True):
+        assert one.effect == pytest.approx(other.effect, rel=1e-9)
+        assert one.effect_lower == pytest.approx(other.effect_lower, rel=1e-9)
+        assert one.effect_upper == pytest.approx(other.effect_upper, rel=1e-9)
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(held)
     assert (caught.value.code, caught.value.field) == ("missing_option", "control")
 
 
