@@ -4,6 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- `incr.sample_size`, `incr.power` and `incr.mde` size an interleaved experiment from a pilot.
 - `incr.assignment.interleave` merges two rankers' lists into one, by a coin for each competing pair that can be drawn again from the ids. In Python. An addition to protocol 1: no decision changes.
 - `incr.assignment.bandit_weights` now also reads a table with a row for each unit, a table in a warehouse or a saved `Summary`, with the keywords of `incr.summarize` and no control; it says how many units it learned from (`units`) and passes on the reader's cautions (`notes`). A mapping of sums gives the weights and chances it gave, with empty `notes` and no `units`; a keyword it does not know, beside a mapping, is now refused with the code `invalid_option`, where it was Python's `TypeError`.
 - `BanditWeights` says which part of its weights is the evenly split tenth (`even_bps`, `steered`) and what the rule believes of each arm (`expected`). Its record, `to_dict()`, gains these fields and `notes`; the values it had are unchanged.
