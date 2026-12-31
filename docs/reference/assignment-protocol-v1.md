@@ -64,7 +64,9 @@ The record does not include the unit ID or delivery metadata. Assignment is not 
 
 ## Merged lists
 
-`interleave` takes an experiment key, a unit ID, a request ID and a mapping from ranker names to lists of items. The Python SDK merges lists; the JavaScript SDK does not yet. The same inputs always give the same list.
+`interleave` takes an experiment key, a unit ID, a request ID and exactly two lists, one per ranker. The Python SDK merges lists; the JavaScript SDK does not yet. The same ids and the same two lists always give the same merged list.
+
+Text here means a string UTF-8 can encode, with no lone surrogates. The experiment key, unit ID, request ID, every ranker name and every item must be text that is not empty. Each merged row has exactly `experiment`, `request`, `item`, `position`, `ranker` and `pair`. It has no unit ID and no time; the log adds those.
 
 1. Sort the ranker names by their UTF-8 bytes. Call the first two `first` and `second`. Either list may be empty.
 2. Keep one position in each list. At each step, move each position past items already placed. Then:
@@ -74,7 +76,19 @@ The record does not include the unit ID or delivery metadata. Assignment is not 
 
 A coin is drawn as in [Buckets](#buckets), with stage `interleave` and the experiment key, then the unit ID, then the request ID as a fourth string, then the pair number as a four-byte unsigned big-endian integer, then the attempt counter.
 
-Example: vector `interleave-lists-that-disagree`, with `current` as `a b c d`, `candidate` as `b a e c`, request `req-81` and user `user-6`:
+Worked example: vector `interleave-lists-that-disagree`. The experiment is `ranking`, the user `user-6` and the request `req-81`. `current` is `a b c d` and `candidate` is `b a e c`. The sorted names are `candidate` (`first`) and `current` (`second`).
+
+The frame of pair 0, in hex. Its last eight bytes are pair 0 and attempt 0:
+
+```text
+696e6372656d656e742e616c6c6f632e7631000000000a696e7465726c656176650000000772616e6b696e6700000006757365722d36000000067265712d38310000000000000000
+```
+
+Its digest starts `7b637cbf`, which is 2,070,117,567. Its bucket, mod 10,000, is 7,567. That is not below 5,000, so `second`'s item goes first: `a`.
+
+Pair 1 ends in `00000001 00000000`. Its digest starts `4e5732a1`, a bucket of 7,441. Also not below 5,000, so `current`'s `c` goes before `candidate`'s `e`.
+
+The merged rows:
 
 | `position` | `item` | `ranker` | `pair` |
 |---|---|---|---|
@@ -91,10 +105,10 @@ Pair 0 places `a` before `b`, and pair 1 places `c` before `e`. Item `d` is left
 | Code | Meaning |
 |---|---|
 | `allocation.invalid_config` | Input violates a configuration rule above |
-| `allocation.invalid_target` | Target is not a valid string of the required kind or is unknown; includes a direct decision request for a layered experiment |
+| `allocation.invalid_target` | Target is not a valid string of the required kind or is unknown; includes a direct decision request for a layered experiment, and a merge's experiment key that is not text |
 | `allocation.invalid_unit` | Unit ID is not a valid string for this protocol |
 | `allocation.invalid_request` | A merge's request ID or lists are not valid; see [merged lists](#merged-lists) |
 
 The first three codes are those of the vectors and of the JavaScript SDK. `allocation.invalid_request` is a code of the vectors for merged lists; the JavaScript SDK does not merge yet. Python has its own: `invalid_definition` for a configuration, and `invalid_option` for a target, a holdout, a unit ID, or a merge's experiment, request or lists, with `field` naming which.
 
-Errors must not include raw unit IDs. If several fields are invalid, the order or wording of refusals is not part of the protocol. The [vectors](assignment-v1-vectors.json) include exact frames and digests, expected JSON decisions and membership records, and stable error codes. In a checkout, run `python3 scripts/check_assignment_vectors.py` to verify the successful records against the underlying draws without importing an SDK.
+Errors must not include raw unit IDs, items or ranker names. If several fields are invalid, the order or wording of refusals is not part of the protocol. A merge's refusal names the field and gives a route to a valid call. The [vectors](assignment-v1-vectors.json) include exact frames and digests, expected JSON decisions and membership records, and stable error codes. In a checkout, run `python3 scripts/check_assignment_vectors.py` to verify the successful records against the underlying draws without importing an SDK.

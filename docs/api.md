@@ -403,7 +403,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Would another policy have earned more? | `incr.logged_policy.compare(trace, target=new, reference=old)` | [logged policies](guides/logged-policies.md) |
 | Which arm does this user get? | `incr.assignment.compile(config).assign("checkout", "user-42")` | [assignment](guides/assignment.md) |
 | Where should a bandit send traffic? | `incr.assignment.bandit_weights(arms, minimize="cost")` | [assignment](guides/assignment.md) |
-| Which ranker's item comes next, for each user? | `incr.assignment.interleave("ranking", "user-6", "req-81", {"current": current_items, "candidate": candidate_items})` | [interleaving](guides/interleaving.md) |
+| Which ranker's item comes next, for each user? | `incr.assignment.interleave("ranking", "user-6", "req-81", {"current": current_items, "new": new_items})` | [interleaving](guides/interleaving.md) |
 | I only have averages, not users | `incr.Summary.from_stats(stats, metrics=[incr.mean("revenue")])`, then `analyze` it | [summaries](guides/summaries.md) |
 
 ## The options

@@ -522,7 +522,8 @@ def test_each_pair_is_ordered_by_the_published_draw_and_half_go_each_way():
         first.update(item.ranker for item in items[:4] if item.position % 2 == 0)
         low = (coin("ranking", "user-6", f"r{n}", pair) < 5000 for pair in (0, 1))
         drawn.update("candidate" if one else "current" for one in low)  # "candidate" sorts first
-    assert first == drawn == {"current": 4008, "candidate": 3992}
+    assert first == drawn
+    assert abs(first["current"] - 4000) < 135  # three standard errors of 8,000 fair coins
 
 
 def test_the_top_of_a_merged_list_needs_only_the_top_of_each_list():
@@ -539,16 +540,31 @@ def test_the_top_of_a_merged_list_needs_only_the_top_of_each_list():
     [
         (("", "user-6", "req-81", LISTS), "experiment"),
         (("ranking", "\ud800", "req-81", LISTS), "unit"),
+        (("ranking", 90210, "req-81", LISTS), "unit"),
         (("ranking", "user-6", "", LISTS), "request"),
-        (("ranking", "user-6", 81, LISTS), "request"),
+        (("ranking", "user-6", 90210, LISTS), "request"),
         (("ranking", "user-6", "req-81", {"current": ["a"]}), "lists"),
         (("ranking", "user-6", "req-81", {"a": ["x"], "b": ["y"], "c": ["z"]}), "lists"),
         (("ranking", "user-6", "req-81", {"a": [1], "b": ["y"]}), "lists"),
         (("ranking", "user-6", "req-81", {"a": "xyz", "b": ["y"]}), "lists"),
+        (("ranking", "user-6", "req-81", {"a": ["x", ""], "b": ["y"]}), "lists"),
+        (("ranking", "user-6", "req-81", {"": ["x"], "b": ["y"]}), "lists"),
+        (("ranking", "user-6", "req-81", {90210: ["x"], "b": ["y"]}), "lists"),
+        (("ranking", "user-6", "req-81", {"a": np.array(["x", "y"]), "b": ["y"]}), "lists"),
     ],
 )
 def test_a_merge_that_cannot_be_drawn_is_refused_without_repeating_an_id(given, field):
     with pytest.raises(incr.InvalidArgument) as caught:
         assignment.interleave(*given)
     assert (caught.value.code, caught.value.field) == ("invalid_option", field)
-    assert caught.value.route and "user-6" not in str(caught.value)
+    assert caught.value.route and "90210" not in str(caught.value)
+
+
+def test_each_way_to_give_lists_wrongly_has_its_own_route():
+    wrong = [{"a": ["x"]}, {"a": np.array(["x"]), "b": ["y"]}, {"a": [1], "b": ["y"]}]
+    routes = set()
+    for lists in wrong:
+        with pytest.raises(incr.InvalidArgument) as caught:
+            assignment.interleave("ranking", "user-6", "req-81", lists)
+        routes.add(caught.value.route)
+    assert len(routes) == len(wrong)

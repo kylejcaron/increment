@@ -16,7 +16,7 @@ ROOT = Path(__file__).parents[1]
 def test_a_valid_case_that_is_refused_fails_the_check(tmp_path, monkeypatch):
     """Also when the protocol has no code for that refusal."""
     vectors = json.loads((ROOT / "docs/reference/assignment-v1-vectors.json").read_text("utf-8"))
-    vectors["cases"] = [case for case in vectors["cases"] if case.get("op") == "decide"][:1]
+    vectors["cases"] = [case for case in vectors["cases"] if "expected" in case][:1]
     (tmp_path / "vectors.json").write_text(json.dumps(vectors))
 
     def refuse(config: object) -> None:

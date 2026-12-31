@@ -118,13 +118,9 @@ def _named(name: str, steps: Mapping[str, Draw | str], asked: object) -> Draw | 
     return steps[asked]
 
 
-def _is_plain(value: object) -> bool:
-    """Text that UTF-8 can hold; an item may be empty, an id may not."""
-    return type(value) is str and SURROGATE.search(value) is None
-
-
 def _is_text(value: object) -> bool:
-    return _is_plain(value) and value != ""
+    """Text that UTF-8 can hold and is not empty: an id, a name or an item."""
+    return type(value) is str and value != "" and SURROGATE.search(value) is None
 
 
 def _framed_unit(unit: object) -> bytes:
@@ -358,7 +354,7 @@ class Placed(NamedTuple):
     pair: int | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Merged:
     """The list to show, and what to log for each item of it."""
 
@@ -379,20 +375,19 @@ class Merged:
 
 
 def interleave(
-    experiment: str, unit: str, request: str, lists: Mapping[str, Sequence[str]]
+    experiment: str, unit: str, request: str, lists: Mapping[str, list[str] | tuple[str, ...]]
 ) -> Merged:
-    """Merge two rankers' lists into one. The same ids always give the same list.
+    """Merge two rankers' lists into one. The same ids and the same two lists give the same list.
 
     Each place where the two lists disagree is a pair, and a coin drawn from the ids decides
     which ranker's item goes first. Items already placed are skipped, so an item is shown once.
     """
     if not _is_text(experiment):
-        value = experiment if type(experiment) is str else hidden(experiment)
         refuse(
             "invalid_option",
             field="experiment",
-            value=value,
-            route="experiment=<the key, as text>",
+            value=hidden(experiment),
+            route="the experiment's key as text that is not empty, such as str(key)",
         )
     framed_unit = _framed_unit(unit)
     if not _is_text(request):
@@ -400,23 +395,34 @@ def interleave(
             "invalid_option",
             field="request",
             value=hidden(request),
-            route="request=<an id for this list, as text>",
+            route="the request's id as text that is not empty, such as str(id)",
         )
-    if not (
-        isinstance(lists, Mapping)
-        and len(lists) == 2
-        and all(_is_plain(name) for name in lists)
-        and all(
-            isinstance(items, list | tuple) and all(_is_plain(one) for one in items)
-            for items in lists.values()
-        )
-    ):
+    if not (isinstance(lists, Mapping) and len(lists) == 2):
         refuse(
             "invalid_option",
             field="lists",
             value=hidden(lists),
             route="lists={<ranker>: [<item>, ...], <ranker>: [<item>, ...]}",
-            reason="a merge needs two rankers, each with a list of text items",
+            reason="a merge needs exactly two rankers",
+        )
+    if not all(isinstance(items, list | tuple) for items in lists.values()):
+        refuse(
+            "invalid_option",
+            field="lists",
+            value=hidden(lists),
+            route="a list for each ranker, such as df['item'].to_list() or array.tolist()",
+            reason="each ranker's items must be a list or a tuple",
+        )
+    if not (
+        all(_is_text(name) for name in lists)
+        and all(_is_text(one) for items in lists.values() for one in items)
+    ):
+        refuse(
+            "invalid_option",
+            field="lists",
+            value=hidden(lists),
+            route="text that is not empty for each name and item, such as str(item)",
+            reason="each ranker's name and each item must be text that is not empty",
         )
     first, second = sorted(lists)  # code point order is UTF-8 byte order
     a, b = lists[first], lists[second]
