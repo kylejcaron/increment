@@ -285,6 +285,35 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
         "unsupported",
         "window_days: [",
     ),
+    "a conversion from day 0 with a window": (
+        swap(
+            "purchase_conversion: {entity: customer, window_days: 1,",
+            "purchase_conversion: {entity: customer, window_days: [0, 7],",
+        ),
+        "unsupported",
+        "window_days: 7",
+    ),
+    "a conversion from a later day": (
+        swap(
+            "purchase_conversion: {entity: customer, window_days: 1,",
+            "purchase_conversion: {entity: customer, window_days: [7, 14],",
+        ),
+        "unsupported",
+        "threshold_days: [7, 14]",
+    ),
+    "a conversion with a pair that is no window": (
+        swap(
+            "purchase_conversion: {entity: customer, window_days: 1,",
+            "purchase_conversion: {entity: customer, window_days: [7, 1],",
+        ),
+        "invalid_definition",
+        "such as [21, 28]",
+    ),
+    "a window of three numbers": (
+        swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [1, 2, 3],"),
+        "invalid_definition",
+        "a pair such as [21, 28]",
+    ),
     "a window left out": (
         swap("{entity: customer, window_days: 1,", "{entity: customer,"),
         "invalid_definition",

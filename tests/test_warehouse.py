@@ -1867,6 +1867,7 @@ metrics:
   - {name: a, entity: user, fact: seen}
   - {name: b, type: mean, entity: user, fact: seen, filters: [{property: kind, op: like, values: [x]}]}
   - {name: c, type: mean, entity: user, fact: seen, window_days: 0}
+  - {name: j, type: mean, entity: user, fact: seen, window_days: [7]}
 fact_sources:
   - {name: d, sql: " ", timestamp_column: ts, entities: user, facts: []}
   - {name: e, sql: SELECT 1, timestamp_column: ts, entities: user, facts: []}
@@ -1880,6 +1881,7 @@ OF_SHAPE = {
     "metrics[0] (a).type": "'type' is missing",
     "metrics[1] (b).filters[0].op": "none of equals",
     "metrics[2] (c).window_days": "below 1",
+    "metrics[3] (j).window_days": "a pair such as [21, 28]",
     "fact_sources[0] (d).sql": "empty",
     "fact_sources[1] (e).entities": "not a list",
     "experiments[0] (f).start": "not a day",
@@ -1913,6 +1915,8 @@ metrics:
   - {name: m7, type: total, fact: seen}
   - {name: m8, type: conversion, entity: user, fact: seen, window_days: [7, 14]}
   - {name: m9, type: mean, entity: user, fact: paid, aggregation: sum, window_days: [14, 7]}
+  - {name: m10, type: conversion, entity: user, fact: seen, window_days: [7, 7]}
+  - {name: m11, type: conversion, entity: user, fact: seen, window_days: [0, 7]}
 experiments:
   - &e {name: e, exposure: log, unit: user, start: 2025-03-03, control_group: a, plan: {primary: m}}
   - {<<: *e, name: e0, trigger: nope}
@@ -1944,6 +1948,8 @@ OF_MEANING = {
     "(m6)": "does not go with type: active",
     "(m8)": "type: retention with threshold_days: [7, 14]",
     "(m9)": "such as [21, 28]",
+    "(m10)": "such as [21, 28]",
+    "(m11)": "window_days: 7",
     "(e0)": "no exposure 'nope'",
     "(e1)": "ends before it starts",
     "(e2)": "needs an end",

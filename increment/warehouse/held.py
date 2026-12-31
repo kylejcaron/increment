@@ -8,7 +8,8 @@ from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta, timezone
 
 from increment.errors import refuse
-from increment.warehouse.files import SECTIONS, Faults, Item
+from increment.metrics import band_days
+from increment.warehouse.files import SECTIONS, WINDOW_WORDS, Faults, Item
 
 RESERVED = ("ts", "unit_id", "event", "experiment_id")
 VALIDITY = ("valid_from", "valid_to")
@@ -193,8 +194,7 @@ class Held:
             )
         later = [one["window_days"] for one in parts if isinstance(one.get("window_days"), tuple)]
         if kind == "conversion" and later:
-            words = "a conversion from a later day on is type: retention"
-            blame(faults, metric, f"{words} with threshold_days: {list(later[0])}")
+            blame(faults, metric, _conversion_window(later[0]))
         elif any(not in_days(days) for days in later):
             blame(faults, metric, WINDOW_WORDS)
         if kind not in REPORTS:
@@ -503,9 +503,17 @@ def better(metric: Mapping) -> str | None:
     return BETTER[metric["preferred_direction"]] if said else None
 
 
-WINDOW_WORDS = (
-    "window_days must be a number of days, such as 7, or a day and a later one, such as [21, 28]"
-)
+def _conversion_window(pair: tuple) -> str:
+    """The route for a conversion's pair: window_days from day 0, retention from a later day."""
+    window = band_days(pair)
+    if window is None:
+        return WINDOW_WORDS
+    first, after = window
+    if first > 0:
+        return (
+            f"a conversion from a later day on is type: retention with threshold_days: {list(pair)}"
+        )
+    return f"a conversion's window from the day of entry is window_days: {after}"
 
 
 def in_days(days: int | tuple) -> bool:

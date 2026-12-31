@@ -332,12 +332,23 @@ PROPERTY = Record(
 )
 
 
+WINDOW_WORDS = (
+    "window_days must be a number of days, such as 7, or a day and a later one, such as [21, 28]"
+)
+
+
 def days(least: int | None = None) -> Shape:
     """A whole number of days, or a list of two whole numbers: a day and a later one."""
     number, pair = whole(least), many(whole(), 2)
 
     def shape(value: object) -> int | tuple:
-        return pair(value) if isinstance(value, list | tuple) else number(value)
+        if not isinstance(value, list | tuple):
+            return number(value)
+        if len(value) != 2:
+            raise Faulty(
+                f"it is a list of {len(value)}; a window is one number, or a pair such as [21, 28]"
+            )
+        return pair(value)
 
     return shape
 

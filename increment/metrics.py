@@ -679,6 +679,16 @@ def conflict(field: str, value: object, route: str, reason: str | None = None) -
     refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
 
 
+def band_days(value: object) -> tuple[int, int | None] | None:
+    """A band as its first day and its end, when it holds a day: `a`, or `a` and a later `b`."""
+    first, after = value if isinstance(value, list | tuple) and len(value) == 2 else (value, None)
+    if not isinstance(first, Integral):
+        return None
+    if after is None or (isinstance(after, Integral) and after > first):
+        return first, after
+    return None
+
+
 def _refuse_option(made_by: str, column: object, option: str, value: object) -> NoReturn:
     """Refuse an option its function does not take: one of another kind, or no option at all."""
     allowed = tuple(signature(KINDS[made_by]).parameters)[:-1]
@@ -693,18 +703,13 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
             "invalid_option", field=option, value=value, allowed=allowed, route=route, reason=reason
         )
     route, reason = f"without {option}=", f"incr.{made_by} does not take it"
-    if made_by == "conversion" and option == "band":
-        first, after = (
-            value if isinstance(value, list | tuple) and len(value) == 2 else (value, None)
-        )
-        # A route names a window only where the band holds a day.
-        held = isinstance(first, Integral) and (
-            after is None or (isinstance(after, Integral) and after > first)
-        )
-        if held and first > 0:
+    window = band_days(value) if made_by == "conversion" and option == "band" else None
+    if window is not None:
+        first, after = window
+        if first > 0:
             reason = "a conversion from a later day on is retention"
             route = f"incr.retention({column!r}, band={value!r}) or {route}"
-        elif held and first == 0 and after is not None:  # a window from the day of entry on
+        elif after is not None:  # a window from the day of entry on
             route = f"days={after!r} {route}"
     elif made_by == "quantile" and option in ("role", *_MARGINS):
         reason = "a quantile has no test against a margin; count the units over a limit instead"
