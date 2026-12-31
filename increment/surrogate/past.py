@@ -25,7 +25,7 @@ from increment.spec import Spec
 from increment.summary import Summary
 from increment.surrogate import unit
 from increment.surrogate.index import MISSING, Index
-from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck, LevelGap
+from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck, TenthGap
 
 EXPERIMENTS = "experiments={'<name>': <the experiment's table>, ...}"
 APART = "; if the other experiments are read otherwise, check this one in a call of its own and add them with +"
@@ -79,16 +79,16 @@ def check(
     arms: list[ArmGap] = []
     gaps: list[ExperimentGap] = []
     notes: list[Note] = []
-    levels: list[LevelGap] = []
+    tenths: list[TenthGap] = []
     for name, table in experiments.items():
         try:
-            found, gap, told, tenths = _experiment(name, table, spec, index, test)
+            found, gap, told, held = _experiment(name, table, spec, index, test)
         except IncrementError as fault:
             _refuse_in(name, table, fault)
         arms += found
         gaps.append(gap)
         notes += told
-        levels += tenths
+        tenths += held
     return IndexCheck(
         outcome=index.outcome,
         columns=index.columns,
@@ -99,7 +99,7 @@ def check(
         arms=tuple(arms),
         experiments=tuple(gaps),
         notes=tuple(notes),
-        levels=tuple(levels),
+        tenths=tuple(tenths),
     )
 
 
@@ -172,7 +172,7 @@ def _refuse_in(name: str, table: object, fault: IncrementError) -> NoReturn:
 
 def _experiment(
     name: str, table: object, spec: Spec, index: Index, test: Test
-) -> tuple[list[ArmGap], ExperimentGap, list[Note], list[LevelGap]]:
+) -> tuple[list[ArmGap], ExperimentGap, list[Note], list[TenthGap]]:
     """Each treatment arm's gap, the experiment's, its tenths of the index, and what the reader
     left out or doubts."""
     needs = needs_of(table, spec)
@@ -184,10 +184,10 @@ def _experiment(
     kept = [pair for pair, arm in zip(pairs, arms, strict=True) if arm.gap_diff_se is not None]
     total = reduce(add, [pair[2] for pair in kept]) if kept else None
     gap = _gap(name, key, control, total, index, len(kept))
-    levels: list[LevelGap] = []
+    tenths: list[TenthGap] = []
     if kept:
         labels = [reading.control, *(pair[0].arm for pair in kept)]
-        levels = _by_tenth(name, table, spec, index, needs, labels)
+        tenths = _by_tenth(name, table, spec, index, needs, labels)
     else:
         gap = gap._replace(reason=arms[0].reason, n_treatment=sum(arm.n_treatment for arm in arms))
     sizes = check_all(reading.arms, reading.trigger)
@@ -195,12 +195,12 @@ def _experiment(
     notes = [
         replace(note, metric=None, details={**note.details, "experiment": name}) for note in told
     ]
-    return arms, gap, notes, levels
+    return arms, gap, notes, tenths
 
 
 def _by_tenth(
     name: str, table: object, spec: Spec, index: Index, needs: Any, labels: list[str]
-) -> list[LevelGap]:
+) -> list[TenthGap]:
     """Each tenth of the index's gap, from the users the experiment's reading counted.
 
     An Exposures gives the units its spec needs, as the whole reading does; a table is read as it
@@ -214,10 +214,10 @@ def _by_tenth(
         given = spec.replace(**kept)
         table = table.units(given)  # type: ignore[attr-defined]
     tenthed, tenth = index.tenths_of(table, given.names()["arm"], labels)
-    return _level_gaps(name, read(tenthed, given.replace(by=tenth), needs), index)
+    return _gaps_of_tenths(name, read(tenthed, given.replace(by=tenth), needs), index)
 
 
-def _level_gaps(name: str, reading: Reading, index: Index) -> list[LevelGap]:
+def _gaps_of_tenths(name: str, reading: Reading, index: Index) -> list[TenthGap]:
     """Each tenth's gap: its control, its treatment arms added up, and the index of its users."""
     residual = [(0, 1.0), *((at, -weight) for at, weight in _fitted(index))], -index.constant
     tenths: dict[str | None, list[tuple[Key, Moments | None, Moments | None]]] = {}
@@ -238,7 +238,7 @@ def _level_gaps(name: str, reading: Reading, index: Index) -> list[LevelGap]:
             error = None, str(estimate.reason)
         else:
             error = estimate[2].se, None
-        found.append(LevelGap(name, int(key.segment or 0), *n, index_mean, own, gap, *error))
+        found.append(TenthGap(name, int(key.segment or 0), *n, index_mean, own, gap, *error))
     return found
 
 

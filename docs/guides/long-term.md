@@ -146,7 +146,7 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **The gap**: how much larger the outcome's lift was than the index's; `diff gap` the same for differences. Several treatment arms get a row each; the experiment's row, average, spread and allowance add them up, so two arms' opposite gaps cancel: read each arm's row and the share beyond its error.
 - **The level**: control's mean outcome over its mean index, less one.
 - **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
-- **The tenths** (`check.to_frame(of="levels")`): users grouped by the index they ended at, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
+- **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
 
 To judge a check, look at four things:
@@ -154,7 +154,7 @@ To judge a check, look at four things:
 1. Whether a new experiment may be off by enough to flip the finding, as the sentence under a [verdict](#what-should-decide) says. If so, the past experiments do not secure it.
 2. The spread. Where experiments differ beyond chance, a new one can be off that much either way.
 3. The share of arms beyond their error. Far above 5% of many arms, the index is wrong for some changes.
-4. Whether the gap depends on the index. If tenths differ in clearly more experiments than chance gives, the average and the allowance hold only for users spread over the index as they were there. See which users in `check.to_frame(of="levels")`; add a column that tells them apart and fit again, or do not read such a change through the index.
+4. Whether the gap depends on the index. If tenths differ in clearly more experiments than chance gives, the average and the allowance hold only for users spread over the index as they were there. See which users in `check.to_frame(of="tenths")`; add a column that tells them apart and fit again, or do not read such a change through the index.
 
 Without a role, compare the two yourself:
 

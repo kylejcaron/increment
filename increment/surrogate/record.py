@@ -63,7 +63,7 @@ class ExperimentGap(NamedTuple):
         return None if self.log is None else math.expm1(self.log)
 
 
-class LevelGap(NamedTuple):
+class TenthGap(NamedTuple):
     """One tenth of the index in one experiment: its control's gap, with the treatment's beside it.
 
     The tenths add up to the experiment's gap only where each tenth has users of both arms. A gap
@@ -71,7 +71,7 @@ class LevelGap(NamedTuple):
     """
 
     experiment: str
-    tenth: int
+    tenth: int  # of the index, from 0 (the lowest) to 9
     n_control: int
     n_treatment: int  # the treatment arms added up, as ExperimentGap has them
     index: float  # the tenth's mean index, all arms
@@ -95,6 +95,13 @@ class Pooled(NamedTuple):
 
 # Fewer experiments cannot say how much the gaps vary, so no allowance is given.
 _NEW_FEWEST = 4
+# Fewer users in an arm estimate a tenth's error too poorly to weigh it by.
+_TENTH_FEWEST = 20
+
+
+def _compared(one: TenthGap) -> bool:
+    """Whether `uneven` and `trend` count this tenth."""
+    return one.gap_se is not None and min(one.n_control, one.n_treatment) >= _TENTH_FEWEST
 
 
 def _pooled(
@@ -125,7 +132,7 @@ class IndexCheck(Printed):
     experiments: tuple[ExperimentGap, ...]
     # What reading the experiments had to say, each with its experiment in `details`.
     notes: tuple[Note, ...] = field(default=(), hash=False)
-    levels: tuple[LevelGap, ...] = ()  # each experiment's tenths of the index, as read
+    tenths: tuple[TenthGap, ...] = ()  # each experiment's tenths of the index, as read
 
     def is_of(self, index: Any) -> bool:  # an Index, or another check of one
         """Whether this is a check of that index: its names, and its numbers to nine digits."""
@@ -154,8 +161,8 @@ class IndexCheck(Printed):
             conflict("experiments", ", ".join(twice), route, reason)
         both = self.experiments + other.experiments
         arms, notes = self.arms + other.arms, self.notes + other.notes
-        levels = self.levels + other.levels
-        return replace(self, arms=arms, experiments=both, notes=notes, levels=levels)
+        tenths = self.tenths + other.tenths
+        return replace(self, arms=arms, experiments=both, notes=notes, tenths=tenths)
 
     def _experiment_gaps(self, scale: str) -> list[tuple[float, float]]:
         """Each experiment's gap and its error, on the log scale for a lift, where it has one."""
@@ -207,11 +214,11 @@ class IndexCheck(Printed):
         return Pooled(len(slopes), *_pooled(slopes, self.alpha), None)
 
     def _tenth_gaps(self) -> list[np.ndarray]:
-        """The index, gap and gap's error of each experiment's tenths that have all three, for the
+        """The index, gap and gap's error of each experiment's tenths that are compared, for the
         experiments with two such tenths or more."""
         found: dict[str, list[tuple[float, float, float]]] = {}
-        for one in self.levels:
-            if one.gap_se is not None:
+        for one in self.tenths:
+            if _compared(one):
                 found.setdefault(one.experiment, []).append((one.index, one.gap, one.gap_se))
         return [np.array(tenths).T for tenths in found.values() if len(tenths) > 1]
 
@@ -251,7 +258,8 @@ class IndexCheck(Printed):
         doubted = len({note.details["experiment"] for note in self.notes})
         carry = "carries" if doubted == 1 else "carry"
         more = f"{doubted} of {len(self.experiments)} checked {carry} a note of the reading: print(index.check)"
-        parts = (self.finding(), self._tenths_said(), self._trend_said(beyond_zero=True))
+        tenths = self._tenths_said() if self.uneven()[1] >= pool.FEWEST else ""
+        parts = (self.finding(), tenths, self._trend_said(beyond_zero=True))
         return "; ".join(filter(None, (*parts, doubted and more, self.outliers())))
 
     def _tenths_said(self) -> str:
@@ -292,11 +300,11 @@ class IndexCheck(Printed):
         return "lift" if self._beyond("lift")[1] else "diff"
 
     def to_frame(self, of: str = "experiments", backend: str | None = None) -> Any:
-        """One row per experiment, with its gap on both scales, or with `of="levels"` one row per
+        """One row per experiment, with its gap on both scales, or with `of="tenths"` one row per
         tenth of the index in each experiment, as a dataframe."""
-        check_choice("of", of, ("experiments", "levels"))
-        if of == "levels":
-            return as_frame(self.levels, LevelGap._fields, backend, LevelGap)
+        check_choice("of", of, ("experiments", "tenths"))
+        if of == "tenths":
+            return as_frame(self.tenths, TenthGap._fields, backend, TenthGap)
         names = ("experiment", "arms", "n_control", "n_treatment", "lift", "log_lift_se")
         names += ("diff", "diff_se", "level", "level_se", "reason", "shift")
         return as_frame(self.experiments, names, backend, ExperimentGap)
@@ -372,10 +380,11 @@ class IndexCheck(Printed):
                 f"({diff.lower:+.3g} to {diff.upper:+.3g}), and "
                 f"{_differ(diff, self.alpha, f'{diff.spread:.3g}')} (p = {diff.q_p_value:.2g})"
             )
-        left = sum(one.gap is not None and one.gap_se is None for one in self.levels)
         if tenths := self._tenths_said():
-            note = f"; {_counted(left, 'tenth')} left out for want of an error" if left else ""
-            lines.append(tenths + note)
+            if left := sum(not _compared(one) for one in self.tenths):
+                tenths += f"; {_counted(left, 'tenth')} left out, with fewer than {_TENTH_FEWEST} "
+                tenths += "users in an arm, or no spread"
+            lines.append(tenths)
         if trend := self._trend_said():
             lines.append(trend)
         if outliers := self.outliers():

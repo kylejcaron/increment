@@ -325,17 +325,28 @@ def _past(metric: str, notes: "Sequence[cells.Note]", scale: str, gap: float) ->
     details = {} if check is None else check.details
     count = details.get("experiments" if scale == "lift" else "experiments_diff")
     if not count:
+        if details.get("experiments") or details.get("experiments_diff"):  # on the other scale
+            return (
+                f"no past experiment has a gap of the {'lift' if scale == 'lift' else 'difference'}"
+            )
         return "no past experiment shows how large the gap has been"
     if (ends := details[f"new_gap_{scale}"]) is None:
         few = "one past experiment is" if count == 1 else f"{count} past experiments are"
         return f"{few} too few to show how large the gap has been"
     low, high = (_way(end, scale) for end in ends)
-    flips = ends[0] < gap if gap < 0 else ends[1] > gap
+    if ends[0] < gap if gap < 0 else ends[1] > gap:
+        verdict = "that is enough to flip it"
+    elif details["depends_on_index"]:  # the range is of average gaps, which can cancel
+        verdict = (
+            f"but in {details['uneven']} of {details['with_tenths']} of them the gap depends on "
+            "the index, so it may be off by more"
+        )
+    else:
+        verdict = "that would not flip it"
     return (
         f"for a change like those checked, allowing for what {count} past experiments cannot rule "
         f"out, a new experiment's {'ratio' if scale == 'lift' else 'difference'} lies between "
-        f"{low} and {high} than it; "
-        f"{'that is enough to flip it' if flips else 'that would not flip it'}"
+        f"{low} and {high} than it; {verdict}"
     )
 
 
@@ -350,7 +361,8 @@ def on_prediction(result: "Result") -> list[str]:
     found = [f"{explain('verdict_on_prediction')} Predicted: {', '.join(predicted)}."]
     for row in result.rows:
         gap = row.extra.get("tipping_gap")
-        if row.role not in roles or row.finding not in ("better", "worse", "no_worse") or not gap:
+        concluding = ("better", "worse", "no_worse", "higher", "lower")
+        if row.role not in roles or row.finding not in concluding or not gap:
             continue
         if decision.arms.get(row.arm, decision).verdict == "not_evaluated":
             continue

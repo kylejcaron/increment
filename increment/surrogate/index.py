@@ -13,6 +13,7 @@ from typing import Any, ClassVar, NamedTuple, NoReturn, cast
 import narwhals as nw
 import numpy as np
 from narwhals.dependencies import is_ibis_table
+from scipy.special import bdtrc
 
 from increment import compare
 from increment.cells import Note
@@ -180,9 +181,13 @@ class Index(Printed):
             message = f"{conditions}; {self.check.said()}"
             if self.check.outliers():
                 message += "; this row's interval does not allow for these gaps"
+            # More uneven experiments than chance gives among those compared.
+            alpha = self.check.alpha
+            depends = uneven > 0 and bool(bdtrc(uneven - 1, with_tenths, alpha) < alpha)
             details = {
                 "uneven": uneven,
                 "with_tenths": with_tenths,
+                "depends_on_index": depends,
                 "experiments": pooled.experiments,
                 "experiments_diff": self.check.pooled("diff").experiments,
                 "gap": None if pooled.mean is None else math.expm1(pooled.mean),

@@ -1,6 +1,6 @@
 # Surrogate index: the method
 
-How `incr.surrogate` fits a prediction of a long-term outcome, how `incr.long_term` reads an experiment through it, and how `incr.surrogate.check` tests it on past experiments. The guide is [long-term effects](../../guides/long-term.md); what the method cannot show is in [limitations](../../limitations.md#surrogate-indexes). Code: `increment/surrogate/index.py` (fit, file, score), `unit.py` (the row), `past.py` and `record.py` (the check), `increment/pool.py` and `increment/least_squares.py`.
+How `incr.surrogate` fits a prediction of a long-term outcome, how `incr.long_term` reads an experiment through it, and how `incr.surrogate.check` tests it on past experiments. The guide is [long-term effects](../../guides/long-term.md); what the method cannot show is in [limitations](../../limitations.md#surrogate-indexes). Code: `increment/surrogate/index.py` (fit, file, score), `unit.py` (the row), `past.py` and `record.py` (the check), `users.py` (other users), `slope.py` (the spread's mean), `increment/pool.py` and `increment/least_squares.py`.
 
 **Notation.** A past user `i` of `n` has `p` inputs `z_i` (the short-term columns, then the index's own covariates) and a long-term outcome `y_i`. An experiment has arms `c` and `t`, of `n_c` and `n_t` users. `m_a` is arm `a`'s mean of the inputs, `z̄` the past users' mean of them, `b_0` and `b` the fitted constant and weights, and `I_a = b_0 + b·m_a` the arm's mean index. `V` is the covariance of `(b_0 + b·z̄, b)`: of the index at the past means, then of the weights.
 
@@ -32,7 +32,7 @@ A column with `s_j ≤ 1e−12 · max_i |z_ij|` is constant and becomes zeros. C
 
 **Tenths.** For each input, a user's middle rank is `r_i = (#{x < x_i} + #{x ≤ x_i}) / 2`, and the group is `⌊10 r_i / n⌋`. Equal values share a rank and so a group; empty groups are dropped. Each group reports its users, mean input, mean outcome and mean index. No test of straightness is made.
 
-The fit also keeps each input's mean and standard deviation among past users.
+The fit also keeps each input's mean among past users, and the inputs' covariance.
 
 ## 2. The long-term row
 
@@ -125,7 +125,7 @@ on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% 
 
 **The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. Wherever the interval leaves out the null, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown.
 
-**On the row.** The note of a checked index and `print(index)` give the lifts' average and spread, the tenths count below whenever an experiment has two tenths to compare, the trend where its interval leaves out zero, and the arms beyond their own error. Under a verdict, the allowance is set beside the tipping gap `g`: it is enough to flip the finding where its lower end lies below `g < 0`, or its upper end above `g > 0`.
+**On the row.** The note of a checked index and `print(index)` give the lifts' average and spread, the tenths count below from three experiments with two tenths to compare, the trend where its interval leaves out zero, and the arms beyond their own error. Under a verdict of a row that is `better`, `worse`, `no_worse`, `higher` or `lower`, the allowance is set beside the tipping gap `g`: it is enough to flip the finding where its lower end lies below `g < 0`, or its upper end above `g > 0`. The allowance is of average gaps, which can cancel across tenths. So where `u` of `m` experiments are uneven and `P(X ≥ u) < α` for `X` binomial `(m, α)`, a range that would not flip the finding says that the gap depends on the index.
 
 **Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
 
@@ -141,7 +141,7 @@ Each experiment is read a second time, with each user's tenth of the index as a 
 
 What is ranked is `round(i / max|i| · 10⁹)`, with `i` the user's index. A table in memory and a warehouse add the same terms in another order and can differ in the last digits. The key gives such totals, and any within a billionth of the largest, one rank, so both ways in form the same tenths.
 
-In tenth `k`, `control_gap` is `c_k`, control's mean outcome less its mean index, and `gap` is `g_k`, the effect on `y − I` with the treatment arms added up, with the error of its users alone. `index` is the mean index of all the tenth's users. A tenth with both arms but no error (too few users, no spread) keeps its gap and reason, and is left out of both sums below.
+`tenth` runs from 0, the lowest index, to 9. In tenth `k`, `control_gap` is `c_k`, control's mean outcome less its mean index, and `gap` is `g_k`, the effect on `y − I` with the treatment arms added up, with the error of its users alone. `index` is the mean index of all the tenth's users. Both sums below take a tenth only with an error and 20 users or more in each arm: a variance estimated on fewer is too poor to weigh by, and under a valid index the share of uneven experiments then exceeds `α`. A tenth left out keeps its own gap, error and reason.
 
 - **Where they add up.** Wherever every tenth with users has both arms, the experiment's gap is `Σ_k (n_tk / n_t)(g_k + c_k) − Σ_k (n_ck / n_c) c_k`. It is not an average of the `g_k` alone, since a change can move users between tenths.
 - **Uneven** (`uneven`). Cochran's test of one gap across the tenths, per experiment (`pool.spread_of`), counted over the experiments with two tenths or more.

@@ -13,7 +13,7 @@ from scipy import stats
 import increment as incr
 from increment import words
 from increment.surrogate import slope
-from increment.surrogate.record import ExperimentGap, IndexCheck, LevelGap
+from increment.surrogate.record import ExperimentGap, IndexCheck, TenthGap
 from tests.surrogate_support import (
     ARMS,
     FIT,
@@ -98,30 +98,30 @@ def _offset(n, seed, buyers=-4.0):
     return pl.DataFrame(columns)
 
 
-def _levels(table, index=SCORED, **given):
+def _tenths(table, index=SCORED, **given):
     check = incr.surrogate.check(index, {"a": table}, **{**ARMS, **given})
-    return check.to_frame(of="levels", backend="polars")
+    return check.to_frame(of="tenths", backend="polars")
 
 
 def _adds_up(check):
     """The tenths hold the experiment's users and add up to its difference, with no tenth left out."""
-    levels, whole = check.to_frame(of="levels", backend="polars"), check.experiments[0]
-    assert levels["gap"].null_count() == 0  # each tenth has both arms
-    assert (levels["n_control"].sum(), levels["n_treatment"].sum()) == (
+    tenths, whole = check.to_frame(of="tenths", backend="polars"), check.experiments[0]
+    assert tenths["gap"].null_count() == 0  # each tenth has both arms
+    assert (tenths["n_control"].sum(), tenths["n_treatment"].sum()) == (
         whole.n_control,
         whole.n_treatment,
     )
-    treatment = np.average(levels["control_gap"] + levels["gap"], weights=levels["n_treatment"])
-    control = np.average(levels["control_gap"], weights=levels["n_control"])
+    treatment = np.average(tenths["control_gap"] + tenths["gap"], weights=tenths["n_treatment"])
+    control = np.average(tenths["control_gap"], weights=tenths["n_control"])
     assert treatment - control == pytest.approx(whole.diff, rel=1e-9)
 
 
 def test_a_gap_that_cancels_on_average_shows_by_tenth():
     check = incr.surrogate.check(SCORED, {"a": _offset(40_000, 1)}, **ARMS)
     assert abs(check.experiments[0].diff) < 3 * check.experiments[0].diff_se  # the average hides it
-    levels = check.to_frame(of="levels", backend="polars")
-    levels = levels.with_columns(users=pl.col("n_control") + pl.col("n_treatment"))
-    low, high = levels.filter(pl.col("index") == 0.0), levels.filter(pl.col("index") > 0.0)
+    tenths = check.to_frame(of="tenths", backend="polars")
+    tenths = tenths.with_columns(users=pl.col("n_control") + pl.col("n_treatment"))
+    low, high = tenths.filter(pl.col("index") == 0.0), tenths.filter(pl.col("index") > 0.0)
     assert low["users"].sum() == pytest.approx(0.8 * 40_000, rel=0.02) and len(low) == 1
     assert low["gap"][0] == pytest.approx(1.0, abs=4 * low["gap_se"][0])
     assert np.average(high["gap"], weights=high["users"]) == pytest.approx(-4.0, abs=0.3)
@@ -140,10 +140,10 @@ def test_users_of_one_index_share_a_tenth_in_any_order():
     # Non-buyers' index is 0.3 or 1e-12 more, as sums in another order can be: they are one rank.
     near = 0.3 + 1e-12 * (pl.col("user") % 2)
     table = _offset(20_000, 2).with_columns(s1=pl.when(pl.col("s1") > 0).then("s1").otherwise(near))
-    levels = _levels(table)
-    assert (levels["n_control"] + levels["n_treatment"]).max() > 15_000
-    assert_frame_equal(_levels(table.sample(fraction=1.0, shuffle=True, seed=5)), levels)
-    assert_frame_equal(_levels(duckdb(table), unit="user"), levels, check_exact=False)
+    tenths = _tenths(table)
+    assert (tenths["n_control"] + tenths["n_treatment"]).max() > 15_000
+    assert_frame_equal(_tenths(table.sample(fraction=1.0, shuffle=True, seed=5)), tenths)
+    assert_frame_equal(_tenths(duckdb(table), unit="user"), tenths, check_exact=False)
 
 
 FEW = pl.int_range(pl.len())
@@ -183,10 +183,10 @@ def test_a_fitted_index_has_tenths_that_add_up_as_the_scored_one_does():
 
 def test_a_tenth_with_one_arm_keeps_its_users_and_no_gap():
     check = incr.surrogate.check(SCORED, {"a": _offset(20_000, 2)}, **ARMS)
-    (one,) = [level for level in check.levels if level.gap is None]
+    (one,) = [tenth for tenth in check.tenths if tenth.gap is None]
     assert (one.n_control, one.n_treatment) == (0, 3) and one.reason is not None
-    kept = [level for level in check.levels if level.gap is not None]
-    assert check.uneven() == replace(check, levels=kept).uneven()
+    kept = [tenth for tenth in check.tenths if tenth.gap is not None]
+    assert check.uneven() == replace(check, tenths=kept).uneven()
 
 
 @pytest.mark.integration
@@ -220,8 +220,8 @@ def test_an_exposures_table_with_windows_not_over_gives_tenths_that_add_up():
 @pytest.mark.parametrize(("arm", "control"), [(pl.Float64, "0"), (pl.Boolean, "false")])
 def test_arms_stored_as_numbers_or_booleans_are_read_by_their_labels(arm, control):
     table = _offset(20_000, 2).with_columns(arm=pl.col("arm").eq("t").cast(arm))
-    want = _levels(table, control=control)
-    got = _levels(duckdb(table), unit="user", control=control)
+    want = _tenths(table, control=control)
+    got = _tenths(duckdb(table), unit="user", control=control)
     assert len(want) > 0
     assert_frame_equal(got, want, check_exact=False)
 
@@ -230,7 +230,7 @@ def test_arms_stored_as_numbers_or_booleans_are_read_by_their_labels(arm, contro
 def test_a_table_with_a_column_named_like_a_tenth_keeps_its_tenths():
     table = _offset(20_000, 2)
     housed = duckdb(table).mutate(**{"(TENTH)": ibis._.user})  # PostgreSQL loads no such name
-    assert_frame_equal(_levels(housed, unit="user"), _levels(table), check_exact=False)
+    assert_frame_equal(_tenths(housed, unit="user"), _tenths(table), check_exact=False)
 
 
 @pytest.mark.parametrize("sd", [0.0, 1.0])
@@ -243,14 +243,14 @@ def test_a_tenth_gap_is_the_difference_of_its_arms_means_with_welch_error(sd):
     s1 = np.where(bought, rng.gamma(2.0, 25.0, n), 0.0)
     noise = rng.normal(0.0, 1.0, n) * np.where(treated, 2.0, 1.0)
     y = np.where(bought, s1 + noise, sd * noise + 0.5 * treated)
-    levels = _levels(pl.DataFrame({"arm": np.where(treated, "t", "c"), "s1": s1, "y": y}))
-    level = levels.filter(pl.col("index") == 0.0).row(0, named=True)
+    tenths = _tenths(pl.DataFrame({"arm": np.where(treated, "t", "c"), "s1": s1, "y": y}))
+    tenth = tenths.filter(pl.col("index") == 0.0).row(0, named=True)
     t, c = y[~bought & treated], y[~bought & ~treated]
     se = math.sqrt(t.var(ddof=1) / len(t) + c.var(ddof=1) / len(c))
-    assert (level["n_control"], level["n_treatment"]) == (1000, 1000)
-    assert level["gap"] == pytest.approx(t.mean() - c.mean(), rel=1e-9)
-    assert level["gap_se"] == (pytest.approx(se, rel=1e-9) if sd else None)
-    assert (level["reason"] is None) is (sd > 0.0)
+    assert (tenth["n_control"], tenth["n_treatment"]) == (1000, 1000)
+    assert tenth["gap"] == pytest.approx(t.mean() - c.mean(), rel=1e-9)
+    assert tenth["gap_se"] == (pytest.approx(se, rel=1e-9) if sd else None)
+    assert (tenth["reason"] is None) is (sd > 0.0)
 
 
 def test_the_trend_weights_each_tenth_by_its_precision_and_pools_its_error():
@@ -260,12 +260,12 @@ def test_the_trend_weights_each_tenth_by_its_precision_and_pools_its_error():
     x = np.array([0.0, 1.0, 2.0, 3.0])
     y = np.array([0.2, -0.1, 0.3, -0.4])
     se = np.array([0.1, 0.2, 0.4, 0.05])
-    levels = [
-        LevelGap(name, tenth, 10, 10, float(x[tenth]), 0.0, y[tenth], se[tenth], None)
+    tenths = [
+        TenthGap(name, tenth, 20, 20, float(x[tenth]), 0.0, y[tenth], se[tenth], None)
         for name in named
         for tenth in range(4)
     ]
-    trend = replace(check, levels=levels).trend()
+    trend = replace(check, tenths=tenths).trend()
     w = 1 / se**2
     xbar, ybar = np.average(x, weights=w), np.average(y, weights=w)
     sxx = np.sum(w * (x - xbar) ** 2)
@@ -280,7 +280,7 @@ def test_checks_of_two_sets_of_experiments_hold_the_tenths_of_both():
         incr.surrogate.check(SCORED, {name: _offset(20_000, seed)}, **ARMS)
         for name, seed in (("a", 1), ("b", 2))
     )
-    assert (one + two).levels == one.levels + two.levels
+    assert (one + two).tenths == one.tenths + two.tenths
 
 
 # statsmodels: OLS(y ~ (s1 + s2 + x) * newer).fit(cov_type="HC2") on the stacked 8,000 rows,
@@ -580,6 +580,9 @@ def test_the_diff_clause_counts_the_experiments_its_range_rests_on():
     (found,) = index.notes("y")
     assert found.details["experiments"] == 4 and found.details["experiments_diff"] == 5
     assert "allowing for what 5 past experiments" in words._past("y", [found], "diff", -1.0)
+    # With a gap on the other scale only, it does not say that there is none at all.
+    other = replace(found, details={**found.details, "experiments": 0})
+    assert words._past("y", [other], "lift", -1.0) != words._past("y", [], "lift", -1.0)
 
 
 @pytest.mark.parametrize(
@@ -620,28 +623,37 @@ def test_a_saved_result_with_four_checked_experiments_loads_equal(tmp_path):
 
 
 @functools.cache
-def _cancelling():
-    """The index checked on four experiments whose gaps cancel on average."""
-    named = {f"e{seed}": _offset(40_000, seed) for seed in (1, 2, 3, 4)}
+def _checked_offsets(cancelling, constant=0):
+    """The index checked on experiments whose gaps cancel on average, and on `constant` more with
+    one gap in every tenth."""
+    named = {f"e{seed}": _offset(40_000, seed) for seed in range(1, cancelling + 1)}
+    named |= {f"k{seed}": _offset(40_000, seed, buyers=1.0) for seed in range(11, 11 + constant)}
     return SCORED.with_check(incr.surrogate.check(SCORED, named, **ARMS))
+
+
+def _new_result(index, spend):
+    """A new experiment whose treatment's spend is `spend` times control's: its result, the
+    `checked` note and how the sentence under the verdict ends."""
+    s1 = pl.when(pl.col("arm") == "t").then(pl.col("s1") * spend).otherwise("s1")
+    metric = incr.long_term(index, role="primary", better="higher")
+    table = _offset(40_000, 9).with_columns(s1=s1)
+    result = incr.analyze(table, metrics=[metric], design=HALF, **ARMS)
+    (note,) = [one for one in result.notes if one.code == "checked"]
+    return result, note, words.on_prediction(result)[-1].split("than it; ")[1]
 
 
 # The treatment's spend on the new result, as a multiple: two large effects and two near the flip.
 @pytest.mark.parametrize(
-    ("spend", "flips"), [(1.5, False), (1.12, True), (0.93, True), (0.6, False)]
+    ("spend", "flips"), [(1.5, False), (1.1, True), (0.95, True), (0.6, False)]
 )
 def test_a_new_result_says_what_the_tenths_showed_and_whether_it_can_flip(spend, flips):
-    index = _cancelling()
-    s1 = pl.when(pl.col("arm") == "t").then(pl.col("s1") * spend).otherwise("s1")
-    metric = incr.long_term(index, role="primary", better="higher")
+    index = _checked_offsets(6)
 
-    result = incr.analyze(
-        _offset(40_000, 9).with_columns(s1=s1), metrics=[metric], design=HALF, **ARMS
-    )
+    result, note, ending = _new_result(index, spend)
 
     check = index.check
-    (note,) = [one for one in result.notes if one.code == "checked"]
-    assert (note.details["uneven"], note.details["with_tenths"]) == check.uneven() == (4, 4)
+    assert (note.details["uneven"], note.details["with_tenths"]) == check.uneven() == (6, 6)
+    assert note.details["depends_on_index"] is True
     printed = " ".join(str(check).split())
     for sentence in ("past experiments the gap differs between tenths", "for each 1.00 more"):
         line = next(part for part in note.message.split("; ") if sentence in part)
@@ -650,8 +662,62 @@ def test_a_new_result_says_what_the_tenths_showed_and_whether_it_can_flip(spend,
     gap, (low, high) = row.extra["tipping_gap"], check.new_gap()
     assert (row.finding, gap < 0) == (("better", True) if spend > 1 else ("worse", False))
     assert flips == (low < gap if gap < 0 else high > gap)
-    end = "that is enough to flip it" if flips else "that would not flip it"
-    assert words.on_prediction(result)[-1].endswith(f"than it; {end}.")
+    assert (ending == "that is enough to flip it.") == flips
+
+
+def test_a_range_that_would_not_flip_does_not_reassure_where_the_gap_depends_on_the_index():
+    _, one_in_four, alike = _new_result(_checked_offsets(1, constant=3), 1.5)
+    _, all_six, doubted = _new_result(_checked_offsets(6), 1.5)
+
+    # One uneven experiment in four is what chance gives.
+    assert (one_in_four.details["uneven"], one_in_four.details["with_tenths"]) == (1, 4)
+    assert one_in_four.details["depends_on_index"] is False
+    assert all_six.details["depends_on_index"] is True
+    assert doubted != alike
+
+
+def test_a_primary_without_better_that_passes_has_its_sentence():
+    metric = incr.long_term(_past_index(), role="primary")
+    table = experiment(moved=0.6)
+
+    result = incr.analyze(table, metrics=[metric], design=HALF, alternative="greater", **ARMS)
+
+    (row,) = result.rows
+    assert (row.finding, result.decision.verdict) == ("higher", "pass")
+    assert row.extra["tipping_gap"] < 0
+    assert len(words.on_prediction(result)) == 2
+
+
+def _by_ranks(seed, few):
+    """Three tenths of a scored index: 400 users, 40, and `few` in treatment beside 20 in control.
+    The last tenth's treatment is 100 higher, the others' arms differ by chance alone."""
+    rng = np.random.default_rng(seed)
+    sizes = [(200, 200), (20, 20), (20, few)]
+    s1 = np.repeat([0.0, 1.0, 2.0], [sum(one) for one in sizes])
+    treated = np.concatenate([np.repeat([False, True], one) for one in sizes])
+    y = s1 + rng.normal(0.0, 1.0, s1.size) + 100.0 * (treated & (s1 == 2.0))
+    return pl.DataFrame({"arm": np.where(treated, "t", "c"), "s1": s1, "y": y})
+
+
+@pytest.mark.parametrize(("few", "counted"), [(19, False), (20, True)])
+def test_a_tenth_is_compared_from_twenty_users_in_each_arm(few, counted):
+    named = {f"e{seed}": _by_ranks(seed, few) for seed in (1, 2, 3)}
+
+    check = incr.surrogate.check(SCORED, named, **ARMS)
+
+    assert [one.n_treatment for one in check.tenths] == [200, 20, few] * 3
+    assert all(one.gap is not None and one.gap_se is not None for one in check.tenths)
+    assert check.uneven() == (3 if counted else 0, 3)
+    assert check.trend().experiments == 3
+    assert (check.trend().mean > 10) == counted
+
+
+def test_the_tenths_are_counted_on_the_row_from_three_experiments():
+    two = {f"e{seed}": _offset(40_000, seed) for seed in (1, 2)}
+    check = incr.surrogate.check(SCORED, two, **ARMS)
+    (note,) = [one for one in SCORED.with_check(check).notes("y") if one.code == "checked"]
+    assert (note.details["uneven"], note.details["with_tenths"]) == check.uneven() == (2, 2)
+    assert "between tenths" not in note.message and "between tenths" in str(check)
 
 
 def test_a_note_leaves_out_a_trend_that_may_be_none():
