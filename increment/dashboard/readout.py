@@ -13,7 +13,6 @@ def tab(page: Page) -> Html | None:
         return None
     return h(
         "section",
-        h("div", h("h2", "Experiment results"), class_="section-head"),
         h("div", tables.results(page.words, whole), class_="card"),
         _about(page, whole),
         id="readout",
@@ -24,9 +23,7 @@ def _about(page: Page, result: incr.Result) -> Html:
     shares = result.sample_ratio.expected or {}
     planned = ", ".join(f"{arm} {share:g}" for arm, share in shares.items())
     saved = page.views.saved or result.provenance.get("plan_saved")
-    said = (
-        f"{saved}; its file says so, which is no proof" if saved else "This page does not show it"
-    )
+    said = f"{saved}, by its own file" if saved else "Not known"
     parts = {
         "Plan": facts([*page.about.items(), ("Planned shares", planned), ("Plan saved", said)]),
         "How to read the intervals": listed(reading(result.rows, result.spec)),

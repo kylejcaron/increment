@@ -307,18 +307,15 @@ def _metric(words: Words, row: ResultRow, *, page: bool) -> Html:
         button = h("button", title(name), type="button", class_="metric", data_metric=name)
     else:
         button = h("span", title(name))
-    # In a notebook the name as written is of use only where the title does not show it.
-    code = h("small", name, class_="code", style=f"{MUTED};display:block")
-    code = code if page or "_" in name else None
     # Two estimands of one metric are told apart by the line under its name.
     line = f"{MUTED};display:block"
     estimand = h("small", ESTIMANDS[row.estimand], style=line) if row.estimand else None
     # A margin is about the effect of assignment; uptake and late have none to state.
     if row.role != "guardrail" or row.estimand in NO_MARGIN:
-        return joined([button, code, estimand])
+        return joined([button, estimand])
     label = h("b", "Guardrail", style=f"color:{LIGHT['guardrail']}")
     guard = h("small", label, f": {words.margin(row)}", class_="guardrail")
-    return joined([button, code, estimand, h("div", guard, style=MUTED)])
+    return joined([button, estimand, h("div", guard, style=MUTED)])
 
 
 def brackets(words: Words, row: ResultRow) -> str:

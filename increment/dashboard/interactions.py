@@ -49,13 +49,7 @@ def opening(overlap: Any) -> str:
 def tab(overlap: Any) -> Html:
     """Each metric's pairs with the change in its effect; one pair open beneath its table."""
     metrics = _metrics(overlap)
-    others = len({row.other for row in overlap.rows})
-    head = h(
-        "div",
-        h("h3", "Did another experiment change this effect?"),
-        h("span", f"{others} other experiment{'s' * (others != 1)}", class_="ix-muted"),
-        class_="ix-head",
-    )
+    head = h("h3", "Did another experiment change this effect?")
     names = dict(enumerate(map(title, metrics)))
     control = choice("ixmetric", names, 0) if len(metrics) > 1 else None
     cards = [_metric(overlap, index, metric) for index, metric in enumerate(metrics)]

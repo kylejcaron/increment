@@ -24,7 +24,6 @@ def hero(page: Page, title: str, description: str, interactions: Any) -> Html:
     doubts = [one for one in health.flagged(page, "warning") if one != health.CHECKS["arm_sizes"]]
     about = h(
         "div",
-        h("p", "Experiment", class_="kicker"),
         h("div", h("h1", title), *_badges(page, interactions), class_="hero-titleline"),
         h("p", description, class_="said") if description else None,
         h("p", meta(page.first, page.views.shares), class_="meta"),
@@ -92,16 +91,13 @@ def predicted(result: incr.Result) -> bool:
 def primary(words: Words, result: incr.Result, class_: str) -> Html | None:
     """A card for each arm's effect of being assigned to it on a primary metric, if there is one."""
     rows = [r for r in result.rows if r.role == "primary" and r.estimand not in NO_MARGIN]
-    cards = (_card(words, result, row, many=len(rows) > 1) for row in rows)
+    cards = (_card(words, row, many=len(rows) > 1) for row in rows)
     return h("div", *cards, class_=class_) if rows else None
 
 
-def _card(words: Words, result: incr.Result, row: ResultRow, *, many: bool) -> Html:
+def _card(words: Words, row: ResultRow, *, many: bool) -> Html:
     """An estimate; one of several names its arm."""
     level = f"{confidence(row.confidence)} CI · " if row.confidence is not None else ""
-    method = ("sequential" if result.spec.sequential else "fixed-horizon") + " interval"
-    if row.alternative is not None:
-        method += f" · {'two' if row.alternative == 'two-sided' else 'one'}-sided test"
     arm = f" · {row.arm}" if many else ""
     label = f"Primary · {tables.title(row.metric or '')}{arm} · {tables.outcome(words, row)}"
     return h(
@@ -109,7 +105,6 @@ def _card(words: Words, result: incr.Result, row: ResultRow, *, many: bool) -> H
         h("p", label, class_="primary-label"),
         h("p", words.effect(row), class_="primary-value"),
         h("p", f"{level}{tables.brackets(words, row)}", class_="primary-interval"),
-        h("p", method, class_="primary-method"),
         class_=f"primary-box {words.tone(row)}",
     )
 

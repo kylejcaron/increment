@@ -39,24 +39,25 @@ CHECKS = {
     "trigger_feed": "Events behind the trigger",
 }
 SHARED = ("planned", "rates")
+HIDDEN = ("log_e_value",)  # the finding says what it means
 SHOWN = 3  # messages per metric before folding
 
 
 def tab(page: Page) -> Html:
     sizes = page.first.sample_ratio
-    head = h("div", h("h2", "Experiment health"), class_="section-head")
     parts = [_status(sizes), _sizes(page, sizes), _others(page), _caution(page)]
-    return h("section", head, *parts, id="health")
+    return h("section", *parts, id="health")
 
 
-def _status(sizes: Any) -> Html:
+def _status(sizes: Any) -> Html | None:
+    """What the header's badge on arm sizes leaves to say; nothing when they fit."""
     label, tone = ALLOCATION.get(sizes.finding, ALLOCATION_OPEN)
     note = None
     if sizes.finding == "mismatch":
         note = misfit(sizes)
     elif sizes.finding not in ALLOCATION and sizes.reason:
         note = incr.explain(sizes.reason)
-    return h("p", h("strong", label), f" {note}" if note else None, class_=f"health-status {tone}")
+    return h("p", h("strong", label), f" {note}", class_=f"health-status {tone}") if note else None
 
 
 def flagged(page: Page, *also: str) -> list[str]:
@@ -91,6 +92,8 @@ def _sizes(page: Page, sizes: Any) -> Html | None:
 def _arm(page: Page, arm: str) -> Html:
     colour = page.arms.get(arm, LIGHT["muted"])
     label = "Control" if colour == CONTROL else "Treatment"
+    if arm.lower() == label.lower():
+        return joined([arm])
     return joined([arm, h("span", label, class_="tag", style=f"--tone:{colour}")])
 
 
@@ -138,7 +141,7 @@ def _check(row: Any) -> Html:
     numbers = [
         f"{_detail(v, PERCENT if k in SHARED else PLAIN)} {k.replace('_', ' ')}"
         for k, v in (row.details or {}).items()
-        if v is not None and not isinstance(v, bool)
+        if v is not None and not isinstance(v, bool) and k not in HIDDEN
     ]
     tag = h("span", label, class_=f"badge {tone}", title=why)
     shown = h("span", "; ".join(numbers), class_="muted") if numbers else None

@@ -57,7 +57,6 @@ def tab(page: Page, title: str) -> Html | None:
     foot = [f"{arms} vs {whole.rows[0].control_arm}", made and f"made {str(made)[:10]}"]
     sheet = h(
         "article",
-        h("p", h("strong", "Increment"), " / experiment report", class_="sheet-kicker"),
         h("header", about, cards, class_="sheet-head"),
         tables.results(page.words, whole, width=260),
         h("p", " ".join(said), class_="sheet-note") if said else None,

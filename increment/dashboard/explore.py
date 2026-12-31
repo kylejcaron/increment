@@ -32,7 +32,6 @@ def tab(page: Page, interactions: object | None) -> Html | None:
     }
     return h(
         "section",
-        h("h2", "Explore results", class_="explore-title"),
         choice("view", {key: VIEWS[key] for key in held}, held[0]) if len(held) > 1 else None,
         *(_block(f"view:{key}", draw[key]()) for key in held),
         class_="explore",
@@ -89,7 +88,7 @@ def _series(page: Page) -> Html:
     ]
     cards = (_metric_card(page, at, metric.name, slices) for at, metric in enumerate(metrics))
     layout = h("div", _metric_list(metrics), h("div", *cards), class_="explore-layout")
-    watched = h("p", "For watching: nothing is concluded from a single day.", class_="card-head")
+    watched = h("p", "For watching only", class_="card-head")  # the Readout's fold says why
     return joined([_compare(columns, "slice", whole=bool(found.days)), watched, layout])
 
 

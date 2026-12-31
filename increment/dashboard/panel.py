@@ -33,8 +33,8 @@ def drawer(page: Page) -> Html:
 def _metric(words: Words, name: str, rows: Sequence[ResultRow]) -> Html:
     heading = h(
         "div",
-        h("small", "Metric evidence", class_="kicker"),
         h("h3", title(name), tabindex=-1),
+        h("small", name, class_="code"),
     )
     close = h("button", "×", type="button", class_="close", aria_label="Close")
     return h(

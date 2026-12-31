@@ -62,7 +62,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 h1, h2, h3, p { margin-top: 0; }
 h1, h2, h3 { font-family: var(--heading); font-weight: 400; }
 [hidden] { display: none !important; }
-.kicker { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; font-weight: 650; color: var(--muted); margin: 0; }
 
 .shell { max-width: 1368px; margin: 0 auto; padding: 0 36px 36px; }
 
@@ -110,8 +109,7 @@ button.badge { font-family: inherit; cursor: pointer; }
 }
 .primary-label { font-size: 10px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; line-height: 1.5; margin: 0 0 8px; overflow-wrap: anywhere; color: var(--muted); }
 .primary-value { font-family: var(--heading); font-size: 38px; line-height: 1.1; font-variant-numeric: tabular-nums; margin: 0 0 8px; overflow-wrap: anywhere; }
-.primary-interval, .primary-method { font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; margin: 0; overflow-wrap: anywhere; }
-.primary-method { margin-top: 4px; opacity: .85; }
+.primary-interval { font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; margin: 0; overflow-wrap: anywhere; }
 
 /* Tabs. */
 .navigation { display: flex; align-items: center; border-bottom: 1px solid var(--rule); margin-bottom: 27px; }
@@ -128,10 +126,6 @@ button.badge { font-family: inherit; cursor: pointer; }
   .card { overflow: visible; } .card table { font-size: 11px; } .card .interval { white-space: normal; }
 }
 
-/* Section heading shared by the views. */
-.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin: 0 0 17px; }
-.section-head h2 { font-size: 26px; letter-spacing: -.5px; margin: 0; }
-
 /* The results card. */
 .card { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 12px 18px; overflow-x: auto; }
 .gt .gt_table { width: 100% !important; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -147,7 +141,7 @@ button.badge { font-family: inherit; cursor: pointer; }
 .gt .metric { display: block; text-align: left; border: 0; background: none; padding: 0; font-size: 14px; font-weight: 600; color: var(--text); cursor: pointer; }
 .gt .metric::after { content: " ›"; color: var(--muted); font-weight: 400; }
 .gt .metric:hover { color: var(--accent); text-decoration: underline; }
-.gt .code { display: block; font-family: var(--mono); font-size: 9px; color: var(--muted); overflow-wrap: anywhere; }
+.panel .code { display: block; font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .gt .guardrail { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
 .gt .guardrail b { font-weight: 400; }
 .gt .interval { font-size: 12px; color: var(--muted); white-space: nowrap; }
@@ -193,15 +187,12 @@ button.badge { font-family: inherit; cursor: pointer; }
   .brand { font-size: 26px; }
   .experiment-hero { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 8px 0 25px; }
   .hero-titleline h1 { font-size: 33px; }
-  .section-head { align-items: flex-start; flex-direction: column; gap: 8px; }
-  .section-head h2 { font-size: 24px; }
   .tabs { gap: 23px; }
   .tabs [role="tab"] { font-size: 13px; }
   .panel { top: 0; right: 0; left: 0; width: auto; max-height: 80dvh; }
 }
 
 /* Explore. */
-.explore-title { font-size: 26px; letter-spacing: -.5px; margin: 0 0 17px; }
 .segmented { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--rule); border-radius: 6px; background: var(--column); }
 .explore > .segmented { margin-bottom: 14px; }
 .segmented button, .compare button {
@@ -238,8 +229,7 @@ button.badge { font-family: inherit; cursor: pointer; }
 .series-note { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 
 /* Interactions. */
-.ix-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 0 12px; }
-.ix-head h3 { font-size: 20px; margin: 0; }
+.ix > h3 { font-size: 20px; margin: 0 0 12px; }
 .ix-muted, .ix-label { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
 .ix > .segmented { margin: 0 0 12px; }
 .ix .card { margin-bottom: 12px; }
@@ -258,7 +248,6 @@ button.badge { font-family: inherit; cursor: pointer; }
 
 /* Health. */
 #health > * + * { margin-top: 18px; }
-#health .section-head { margin-bottom: 17px; }
 #health .health-status { font-size: 14px; line-height: 1.5; margin: 0; padding: 12px 16px; border-left: 3px solid var(--tone); border-radius: 6px; background: var(--tone-bg, var(--band)); color: var(--text); }
 #health .health-status strong { color: var(--tone, var(--text)); font-weight: 600; }
 #health .card h3 { font-size: 16px; margin: 0 0 6px; }
@@ -292,8 +281,6 @@ button.badge { font-family: inherit; cursor: pointer; }
   border: 1px solid var(--rule); border-radius: 6px; font-size: 13px;
 }
 .sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 28px; border-bottom: 1px solid var(--rule); padding-bottom: 16px; margin-bottom: 18px; }
-.sheet-kicker { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; padding-bottom: 8px; border-bottom: 2px solid var(--text); }
-.sheet-kicker strong { color: var(--text); font-weight: 650; }
 .sheet-title { font-family: var(--heading); font-size: 30px; font-weight: 400; letter-spacing: -.6px; line-height: 1.15; margin: 0 0 8px; overflow-wrap: anywhere; }
 .sheet-head .meta { margin: 0; }
 .sheet-primary { flex: 0 0 240px; min-width: 0; }
@@ -305,7 +292,6 @@ button.badge { font-family: inherit; cursor: pointer; }
 .report-sheet .gt_group_heading { background: var(--header) !important; color: var(--header-text); font-size: 12px !important; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; text-align: left; padding: 6px 8px; }
 .report-sheet .metric { display: block; text-align: left; border: 0; background: none; padding: 0; font-size: 12px; font-weight: 600; color: var(--text); cursor: default; }
 .report-sheet .metric::after { content: none; }
-.report-sheet .code { display: block; font-family: var(--mono); font-size: 9px; color: var(--muted); overflow-wrap: anywhere; }
 .report-sheet .guardrail b { font-weight: 400; }
 .report-sheet .guardrail { display: block; font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 2px; }
 .report-sheet .interval { font-size: 12px; color: var(--muted); white-space: nowrap; }

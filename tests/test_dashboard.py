@@ -250,9 +250,9 @@ def test_the_days_of_six_arms_have_lines_that_differ_and_a_gap_where_there_is_no
 
 
 def test_the_checks_say_whether_the_data_is_in_order_and_when_it_was_not():
-    said = read(table(), spec()).held["health"]
-    assert "Allocation check passed" in said
-    assert "Units without an arm In order 0 units" in said
+    page = read(table(), spec())
+    assert "Allocation check passed" in page.said["header"]
+    assert "Units without an arm In order 0 units" in page.held["health"]
     first = [["new", "new", "new", "old"][n % 4] for n in range(200)]
     then = [["old", "old", "old", "new"][n % 4] for n in range(200)]
     day = pl.lit(START) + pl.duration(days=pl.col("id") // 50)
@@ -289,7 +289,7 @@ def test_a_statistic_of_your_own_is_reported_as_it_is():
 
 
 def test_the_page_says_when_the_plan_was_saved_or_that_nothing_shows_it(tmp_path):
-    assert "Plan saved This page does not show it" in everything(read(table(), spec()))
+    assert "Plan saved Not known" in everything(read(table(), spec()))
     for by in (None, "country"):
         spec(by=by).save(tmp_path / "plan")
         plan = incr.load(tmp_path / "plan")
@@ -565,7 +565,7 @@ def test_completed_days_that_cannot_be_are_said_only_when_they_were_asked_for():
 def test_a_reader_is_told_that_no_day_and_no_early_look_decides():
     page = incr.dashboard.html(*panel())
     assert "The results hold for one look" in page
-    assert "nothing is concluded from a single day" in page
+    assert "For watching only" in page
     looks = incr.Sequential(method="asymptotic", expected_units=400)
     assert "for one look" not in incr.dashboard.html(table(), spec(sequential=looks))
     second = [incr.mean("spend", name=name, role="secondary") for name in ("one", "two")]
