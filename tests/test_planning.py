@@ -320,6 +320,29 @@ def test_a_power_joins_both_tests_where_only_some_counts_are_large(
     assert methods == {"welch", "exact"} and plan.power == pytest.approx(expected, abs=1e-4)
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("better", "margin", "side", "null"),
+    [
+        ("lower", 0.3, "less", 0.3),
+        ("higher", 0.35, "greater", -0.35),  # all of control's rate, so the null rate is 0
+    ],
+)
+def test_a_counted_conversion_with_a_margin_on_the_difference_is_sized_by_its_tables(
+    better, margin, side, null
+):
+    guard = incr.conversion("y", role="guardrail", better=better, margin_diff=margin)
+    spec, rate = incr.Spec(metrics=[guard]), Baseline.conversion(0.35)
+    plan = incr.sample_size(rate, spec)
+    sizes = {"n_control": plan.n_control, "n_treatment": plan.n_treatment}
+    test = cells.Test(0.05, side, null, "diff")
+    expected = by_the_verdicts(test, 0.35, 0.0, *sizes.values())
+    assert plan.power == pytest.approx(expected, abs=1e-5)
+    fewer = incr.power(rate, spec, n_treatment=plan.n_treatment - 1)
+    assert plan.power >= 0.8 > fewer.power
+    assert incr.mde(rate, spec, **sizes, power=plan.power).lift == pytest.approx(0.0, abs=1e-6)
+
+
 def test_a_conversion_is_sized_for_the_test_its_counts_will_get():
     rate = Baseline.conversion(0.1)
     plan = incr.sample_size(rate, lift=0.25)
