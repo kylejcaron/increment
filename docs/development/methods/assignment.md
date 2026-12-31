@@ -134,9 +134,9 @@ If `Σ fall > 0`, `right_k += (Π_j miss_j) · fall_k / Σ fall`; the scaling ta
 
 Groups are made only for a yes or no goal with no bar, and only on text columns. Each split is one value of one column against the rest. A unit with no value (missing or not text) is in neither side of the split, and a unit in no group gets the call's own weights.
 
-For each leaf and each column, the split tests every value present (two values give one split). A split's test is Cochran's over the arms with at least `NEEDED` = 10 results on each side. Each side's rate adds one yes and one no. The chance is the p-value of the difference over its variance, and the arms tested are the ones with enough results. The best split is kept when its chance, times the number of splits tested in all, is under `LIMIT` = 0.01: a Bonferroni limit over every split tested, not only the chosen one.
+For each leaf and each column, the split tests every value present (two values give one split). A split's test is Cochran's over the arms with at least `OWN` = 10 results on each side, the count at which an arm is judged on its own. Each side's rate adds one yes and one no. The chance is that of Cochran's Q of the arms' differences between the two sides, each side with its own variance, and the arms tested are the ones with enough results. The best split is kept when its chance, times the number of splits tested in that step, is under `LIMIT` = 0.01: a Bonferroni limit over every split tested in that step, not only the chosen one.
 
-Once no split passes, the two sides of each split join again when one arm leads on both: the leader is the arm with the largest chance to be the right pick on the units, over the arms the split tested. A group is what remains, with the values of its properties in `when`.
+Once no split passes, the two sides of each split join again when one arm leads on both. The leader is the arm, among those the split tested, with the largest chance to be the right pick on the units; the chances are judged over all arms. A group is what remains. Its name lists each property with its values joined by `|`, the properties joined by ` & ` in the order of `vary_by`, such as `plan=free|team` or `os=app & plan=pro`; `when` holds the same values.
 
 ## 3. The metric kinds
 
