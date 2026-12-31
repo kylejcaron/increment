@@ -163,7 +163,7 @@ def occurred(
         route = "without pre_days= or without after="
         reason = "a step happens after exposure"
         refuse("conflicting_option", field="pre_days", value=pre_days, route=route, reason=reason)
-    if after.kind != "occurred" or after.pre_days is not None:
+    if not isinstance(after, Measure) or after.kind != "occurred" or after.pre_days is not None:
         route = "after=incr.measure.occurred(<events>, days=<days>, where=...) without pre_days="
         reason = "a step follows a step taken after exposure"
         refuse("invalid_option", field="after", value=after, route=route, reason=reason)

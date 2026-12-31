@@ -1777,6 +1777,34 @@ def test_uptake_is_measured_as_whether_it_ever_occurred(made, logs):
         assert (caught.value.code, caught.value.field) == ("invalid_option", "uptake")
 
 
+def test_a_step_follows_a_measure_on_a_table_with_no_other_step(con):
+    """The step before can sit on a table that holds no other step."""
+    steps = steps_of(con)
+    named = {"viewed": steps["viewed"], "seen_paid": steps["seen_paid"]}
+    assert step_values(con, named, ["seen_paid"]) == {"seen_paid": STEPS_BY_HAND["seen_paid"]}
+
+
+def test_a_step_cannot_follow_the_uptake_measure(logs):
+    """The uptake measure's rows are not kept for a step to read, so the step is refused."""
+    took = measure.occurred(logs[1])
+    bought = measure.occurred(logs[1], days=7, after=took)
+    data = exposures(logs, {"n": measure.count(logs[1]), "took": took, "bought": bought})
+    spec = incr.Spec(
+        control="a",
+        metrics=[incr.mean("n"), incr.mean("bought")],
+        design=incr.Encouragement(uptake="took"),
+    )
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, spec)
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "uptake")
+
+
+def test_a_step_after_what_is_not_a_measure_is_refused(logs):
+    with pytest.raises(IncrementError) as caught:
+        measure.occurred(logs[1], after=7)
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "after")
+
+
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_a_quantile_of_very_large_totals_is_read_without_a_warning(con):
     users = LOG.unique("user", keep="first", maintain_order=True)

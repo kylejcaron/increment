@@ -17,7 +17,14 @@ from increment.segments import split_by
 from increment.spec import Spec
 from increment.stored import TAKEN_DAY, connection
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import Events, Measure, counts_from_zero, followed, plain_occurred
+from increment.warehouse.measure import (
+    Events,
+    Measure,
+    counts_from_zero,
+    earlier,
+    followed,
+    plain_occurred,
+)
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day
 
 NEVER = date(1, 1, 1)
@@ -57,7 +64,12 @@ class UnitSteps:
         self.measures = followed(named, said.measures)
         took_up = uptake[0] if uptake else None
         if took_up in self.measures:
-            _check_uptake(took_up, self.measures[took_up])
+            took = self.measures[took_up]
+            _check_uptake(took_up, took)
+            if any(step is took for one in self.measures.values() for step in earlier(one)):
+                route = "a measure of its own, without after= naming the uptake measure"
+                reason = "a step cannot follow the uptake measure"
+                refuse("invalid_option", field="uptake", value=took_up, route=route, reason=reason)
         # The measures that add up the rows of a window: after the unit's start, or before exposure.
         self.windows = {
             name: one
@@ -263,7 +275,7 @@ class UnitSteps:
             rows.day.delta(rows.start_day, unit="day"),
             rows.day.delta(rows.exposed_day, unit="day"),
         )
-        steps = any(one.follows is not None for one in measures.values())
+        steps = any(one.follows is not None for one in self.windows.values())
         kept = {"day": rows.day, "at": rows["at"]} if steps else {}
         rows = step(f"dated_{at}", rows.select("unit", *columns, after=after, since=since, **kept))
         self.rows_of[at], self.columns_of[at] = rows, columns
