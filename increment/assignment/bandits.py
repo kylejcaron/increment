@@ -46,6 +46,12 @@ MOST_ARMS = 50  # the time grows with the square of the number
 MOST_UNITS = 10**12
 ARMS = f"arms: a mapping of 2 to {MOST_ARMS} arms to their results"
 NEITHER = (str, bytes, Number, list, tuple, set, type(None))  # no mapping of arms and no table
+# What a spec may declare for a test between arms, which a bandit does not make.
+OF_A_TEST = ("alpha", "alternative", "fdr", "segment_correction", "segment_fdr")
+REASONS = {
+    "missing_property": "{units} units have no value of {property}: they count for everybody and "
+    "for no group that asks about it",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +163,8 @@ def bandit_weights(
     if isinstance(arms, NEITHER):
         route = f"{ARMS}, or a table with a row for each unit, in memory or in a warehouse"
         refuse("invalid_option", field="arms", value=arms, route=f"{route}, or a Summary")
+    if vary_by is not None:
+        _check_vary_by(vary_by)
     if vary_by is not None and (isinstance(arms, (Mapping, Summary)) or source_of(arms)):
         route = "arms=<a dataframe with a row for each unit>"
         reason = "groups are read from the rows of a dataframe in memory"
@@ -174,7 +182,8 @@ def bandit_weights(
         keys, on_goal, on_bar = table.keys, table.on_goal, table.on_bar
         units, notes, unit = table.units, table.notes, table.unit
         if vary_by is not None:
-            segments = _groups_of(table, lower=lower, bar=bar, vary_by=vary_by)
+            segments, lacking = _groups_of(table, lower=lower, bar=bar, vary_by=vary_by)
+            notes += lacking
     if on_bar and isinstance(on_bar[0], _Rate):
         _check_share(bar)
     return _weights_of(
@@ -253,8 +262,10 @@ def _groups_of(
     lower: bool,
     bar: tuple[str, str, float] | None,
     vary_by: Sequence[str],
-) -> tuple[BanditWeights, ...]:
-    """The groups `find_groups` splits off by `vary_by`, each with the weights of its results."""
+) -> tuple[tuple[BanditWeights, ...], tuple[Note, ...]]:
+    """The groups `find_groups` splits off by `vary_by`, each with the weights of its results,
+    and a note for each property that some unit lacks.
+    """
     rows, needs = table.rows, table.needs
     if rows is None or needs is None:
         raise InternalError("groups are read from the rows of their table")
@@ -284,12 +295,13 @@ def _groups_of(
         right, _ = _chances([each[0][k] for k in have], lower, on_bar, side == "at_least", at)
         return have[int(np.argmax(right))]
 
+    properties = {name: found[goal.name][name] for name in vary_by}
     groups = find_groups(
         arm,
         [found[metric.name][metric.outcome] for metric in metrics],
         [metric.kind == "conversion" for metric in metrics],
         enough,
-        {name: found[goal.name][name] for name in vary_by},
+        properties,
         leading,
     )
     weights = []
@@ -309,7 +321,22 @@ def _groups_of(
         )
         when = _in_order(when, vary_by)
         weights.append(replace(group, segment=key_of(when, vary_by), when=when))
-    return tuple(weights)
+    return tuple(weights), _lacking(properties)
+
+
+def _lacking(properties: Mapping[str, np.ndarray]) -> tuple[Note, ...]:
+    """A note for each property some unit has no value of: none, NaN or infinite (§2.5)."""
+    notes = []
+    for name, column in properties.items():
+        if column.dtype.kind == "f":
+            units = int(np.count_nonzero(~np.isfinite(column)))
+        else:  # text, None where missing
+            units = sum(value is None for value in column)
+        if units:
+            message = REASONS["missing_property"].format(units=units, property=name)
+            details = {"property": name, "units": units}
+            notes.append(Note("missing_property", message, details=details))
+    return tuple(notes)
 
 
 def _in_order(when: Mapping[str, object], vary_by: Sequence[str]) -> dict[str, object]:
@@ -494,12 +521,35 @@ class _TableResults(NamedTuple):
     bar_metric: Metric | None  # the metric of the bar, which the groups are split on beside it
 
 
-def _check_properties(data: object, names: Sequence[str]) -> None:
-    """Refuse a `vary_by=` column that holds a date, a decimal or nothing a group can split on."""
+def _check_vary_by(names: object) -> None:
+    """Refuse a `vary_by=` that is no list of different names; a bare text is not one."""
+    if (
+        isinstance(names, (str, bytes))
+        or not isinstance(names, Sequence)
+        or not names
+        or not all(isinstance(name, str) for name in names)
+        or len(set(names)) != len(names)
+    ):
+        route = "vary_by=<a list of different column names>"
+        refuse("invalid_option", field="vary_by", value=names, route=route)
+
+
+def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
+    """Refuse a `vary_by=` column that the call reads for something else or the table lacks, or
+    that holds a date, a decimal or nothing a group can split on.
+    """
     frame = open_table(data, "arms")
+    metric_columns = (column for metric in spec.metrics or () for column in metric.columns)
+    taken = {spec.arm, spec.unit, *metric_columns}
     for name in names:
+        if name in taken:
+            route = "vary_by=<columns other than the arm's, the unit's, the goal's and the bar's>"
+            reason = "the call already reads it as the arm, the unit or a metric"
+            refuse("conflicting_option", field="vary_by", value=name, route=route, reason=reason)
         if name not in frame.columns:
-            continue
+            columns = tuple(frame.columns)
+            route = one_of("vary_by", columns)
+            refuse("unknown_column", field="vary_by", value=name, allowed=columns, route=route)
         column = frame[name]
         kind = holds(column)
         decimal = column.dtype == nw.Decimal or (
@@ -546,7 +596,7 @@ def _table(
     else:
         spec = _as_read(spec, used)
         if vary_by is not None:
-            _check_properties(data, vary_by)
+            _check_properties(data, vary_by, spec)
             needs = {name: Needs(columns=tuple(vary_by), values=True) for _, name in named}
         try:
             summary = summary_of(data, spec)
@@ -586,12 +636,19 @@ def _table(
 
 
 def _check_options(spec: Spec, data: object) -> None:
-    """Refuse, before data is read, what says to read more than one total per arm."""
+    """Refuse, before data is read, what says to read more than one total per arm, and what
+    says how to test a difference between arms.
+    """
     for name in ("by", "trend", "sequential", "date"):
         if (value := getattr(spec, name)) is not None:
             value = value.method if name == "sequential" else value
             reason = "a bandit reads one total per arm"
             route = _without_days(data) if name == "date" else f"without {name}="
+            refuse("unsupported", field=name, value=value, route=route, reason=reason)
+    for name in OF_A_TEST:
+        if name in spec.declared:
+            reason = "a bandit tests no difference between arms"
+            value, route = getattr(spec, name), f"without {name}="
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
     if spec.design.kind != "randomized":
         _refuse_design(spec.design.kind, "without design=")

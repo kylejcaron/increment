@@ -699,6 +699,12 @@ BAD_TABLE_CALLS = [
     (said(require={"clean": {"at_least": 90}}), "out_of_range", "require.clean.at_least"),
     (said(spec="cost"), "invalid_option", "spec"),
     (said(metric=[]), "invalid_option", "metric"),
+    (said(alpha=0.01), "unsupported", "alpha"),
+    (said(alternative="greater"), "unsupported", "alternative"),
+    (said(fdr=0.2), "unsupported", "fdr"),
+    (said(segment_correction="none"), "unsupported", "segment_correction"),
+    (said(segment_fdr=0.2), "unsupported", "segment_fdr"),
+    ({"spec": incr.Spec(**SAID, alpha=0.01)} | GOAL, "unsupported", "alpha"),
 ]
 
 
@@ -732,6 +738,28 @@ def test_a_table_that_gives_no_weights_is_refused(table, call, code, field):
     assert caught.value.route
     for refused in ("data=", "date="):  # the table is `arms` here, and a bandit reads no days
         assert refused not in caught.value.route
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        {"alpha": 0.01},
+        {"alternative": "greater"},
+        {"fdr": 0.2},
+        {"segment_correction": "none"},
+        {"segment_fdr": 0.2},
+    ],
+)
+def test_a_summary_is_refused_the_keywords_of_a_test_between_arms(declared):
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(incr.summarize(TASKS, **SAID), **GOAL, **declared)
+    assert (caught.value.code, caught.value.field) == ("unsupported", *declared)
+    assert caught.value.route
+
+
+def test_a_spec_that_declares_no_keyword_of_a_test_is_accepted():
+    spec = incr.Spec(**SAID)
+    assert bandit_weights(TASKS, spec, **GOAL) == bandit_weights(TASKS, **SAID, **GOAL)
 
 
 def test_a_summary_is_refused_what_it_does_not_hold():

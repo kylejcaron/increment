@@ -757,3 +757,74 @@ def test_groups_stop_at_the_most(monkeypatch):
     monkeypatch.setattr("increment.assignment.groups.MOST_GROUPS", 2)
 
     assert len(bandit_weights(table, **SAID, vary_by=["plan"]).segments) == 2
+
+
+def test_units_without_a_value_count_for_everybody_and_for_no_group():
+    cells = [("free", "a", 200, 40), ("free", "b", 200, 120)]
+    cells += [("pro", "a", 200, 120), ("pro", "b", 200, 40)]
+    table = frame([*cells, (None, "a", 50, 25), (None, "b", 50, 25)])
+    without = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+
+    w = bandit_weights(table, **SAID, vary_by=["plan"])
+
+    assert [(one.segment, one.units, one.arms) for one in w.segments] == [
+        (one.segment, one.units, one.arms) for one in without.segments
+    ]
+    assert w.units == 900
+    assert [(note.code, note.details) for note in w.notes] == [
+        ("missing_property", {"property": "plan", "units": 100})
+    ]
+    assert without.notes == ()
+
+
+def test_each_property_that_some_unit_lacks_has_a_note():
+    missing = [None, float("nan"), float("inf")]
+    visits = missing + [1.0] * (TABLE.height - 3)
+    table = TABLE.with_columns(visits=pl.Series(visits, strict=False))
+
+    w = bandit_weights(table, **SAID, vary_by=["visits", "plan"])
+
+    assert w.segments == ()  # said also where no group is found
+    assert [note.details for note in w.notes] == [{"property": "visits", "units": 3}]
+    assert "3 units" in w.notes[0].message
+
+
+@pytest.mark.parametrize(
+    ("vary_by", "code"),
+    [
+        ("plan", "invalid_option"),
+        ([], "invalid_option"),
+        (["plan", "plan"], "invalid_option"),
+        (["plan", 3], "invalid_option"),
+        (["region"], "unknown_column"),
+        (["arm"], "conflicting_option"),
+        (["id"], "conflicting_option"),
+        (["y"], "conflicting_option"),
+        (["clean"], "conflicting_option"),
+    ],
+)
+def test_what_vary_by_cannot_be_is_refused(vary_by, code):
+    table = TABLE.with_columns(clean=pl.col("y"))
+    said = SAID | {
+        "metrics": [incr.conversion("y"), incr.conversion("clean")],
+        "require": {"clean": {"at_least": 0.1}},
+    }
+
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(table, **said, vary_by=vary_by)
+    assert (caught.value.code, caught.value.field) == (code, "vary_by")
+    assert caught.value.route
+    if code == "unknown_column":
+        assert set(caught.value.allowed) == set(table.columns)
+
+
+def test_groups_that_differ_have_different_revisions():
+    swapped = frame(
+        [("free", "a", 200, 120), ("free", "b", 200, 40)]
+        + [("pro", "a", 200, 40), ("pro", "b", 200, 120)]
+    )
+    first = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    second = bandit_weights(swapped, **SAID, vary_by=["plan"])
+
+    assert first.arms == second.arms
+    assert first.revision != second.revision
