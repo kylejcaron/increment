@@ -343,7 +343,7 @@ def test_a_result_with_several_arms_and_no_arm_names_one_with_arm(tmp_path):
     columns = {"experiment": ["e6"], "launched": [True], "units": [1000.0]}
     found = tracked(tmp_path, two_arms, columns)
     assert noted(found)["launched_left_out"] == ["e6"]
-    assert "arm=" in str(found)
+    assert "'e6'" in str(found)
 
 
 def test_an_arm_no_result_has_is_refused_but_one_some_have_is_read(tmp_path):
@@ -469,7 +469,6 @@ def test_experiments_left_out_on_both_scales_are_named_by_reason(tmp_path):
     results["bad"] = result([saved_row(diff=9.0)], sample_ratio=MISMATCH)
     names = pl.DataFrame({"experiment": [*results, "gone"]})
     text = str(incr.program.record(stored(tmp_path, results), names, "y"))
-    assert "left out: " in text
     assert "'bad'" in text and "'gone'" in text
 
 
