@@ -16,40 +16,39 @@ uv run python -m validation caps --runs 300
 A name is the file's name without `.py`: `caps` runs every study of `studies/caps.py`.
 
 ```text
-Each row is a number that a docs page prints, measured again by this run.
+docs/guides/caps.md
 
-  Page says  Measured             Result  What was measured
-  ---------  -------------------  ------  -----------------
-caps.false_alarms, 3,000 runs, 37 s
-  docs/guides/caps.md
-  9.8%       11.0% ± 0.6          same    false alarms, cap taken in each arm
-  5%         4.9% ± 0.4           same    false alarms, cap fixed beforehand
-caps.accuracy, 3,000 runs, 33 s
-  docs/guides/caps.md
-  +17.6%     +17.26% ± 0.19       same    capped estimate of a true +20%
-  42%        39.6% ± 0.9          same    effect found with the cap
-  31%        29.8% ± 0.8          same    effect found without the cap
+| What was measured                   | Docs say | We measured    | Match |
+|-------------------------------------|----------|----------------|-------|
+| False alarms, cap taken in each arm | 9.8%     | 11.0% ± 0.6    | yes   |
+| False alarms, cap fixed beforehand  | 5%       | 4.9% ± 0.4     | yes   |
+| Capped estimate of a true +20%      | +17.6%   | +17.26% ± 0.19 | yes   |
+| Effect found with the cap           | 42%      | 39.6% ± 0.9    | yes   |
+| Effect found without the cap        | 31%      | 29.8% ± 0.8    | yes   |
 
-5 figures: 5 same.
-  same         the page is within the simulation's noise of the measurement:
-               4.9 x the ± shown, plus the page's rounding
-  ±            one standard error of the measurement; an exact sum has none
+All 5 numbers match the docs.
+
+"yes" means the difference is small enough to be simulation noise.
+"±" is that noise: one standard error.
 ```
 
-Each row is one figure: what the page says, what the study measured in the same unit, the
-result, and what the figure is, under the page it is on. `±` is one standard error; an exact
-sum has none. Where the page prints words, `Page says` is the number they stand for and the
-description ends with the words.
+Each table is one page. A row is a number the page prints and the study measures. `Docs say` is
+the page's number, or the number its words stand for. `We measured` is this run's number in the
+same unit; `±` is one standard error, and an exact sum has none. `Match` is:
 
-- `same`: within five errors plus the page's rounding, at the study's own number of runs. A
+- `yes`: within five errors plus the page's rounding, at the study's own number of runs. A
   bound gets no rounding.
-- `moved`: not within them. The page and the code disagree, or the code changed.
-- `not on page`: the page no longer shows that text.
+- `NO`: not within them. The page and the code disagree, or the code changed.
+- `not in docs`: the page no longer shows that text.
 
-The command exits 0 when every figure is `same`, 1 otherwise, and 2 for an unknown name or a
-`--runs` below 2. `--runs` is a quick look: its `same` can miss a real change, and an exact sum
-ignores it. No test measures a figure, so a study can stop matching its page unseen: run the
-ones your change touches, and all of them before a release.
+Progress goes to stderr. Each figure that is not `yes`, and each study that failed, is repeated
+under `Needs a look:` with its study.
+
+The command exits 0 when every figure is `yes`, 1 when a figure is `NO` or `not in docs` or a
+study failed, and 2 for an unknown name or a `--runs` below 2. `--runs` is a quick look: its
+`yes` can miss a real change, and an exact sum ignores it. No test measures a figure, so a
+study can stop matching its page unseen: run the ones your change touches, and all of them
+before a release.
 
 ## Add a study
 
@@ -68,12 +67,12 @@ when a page no longer shows a declared figure.
 
 ## A figure that moved
 
-`not on page`: the page's text and the study's declared text differ. Correct whichever one
+`not in docs`: the page's text and the study's declared text differ. Correct whichever one
 disagrees with the measurement. Editing only the page gives this.
 
-`moved`: the two agree with each other but not with the measurement. Run the study at the
-commit that last changed the figure. If it was `same` there, the code or the study changed
-since, and an intended change updates the page and the study together. If it was `moved`
+`NO`: the two agree with each other but not with the measurement. Run the study at the
+commit that last changed the figure. If it was `yes` there, the code or the study changed
+since, and an intended change updates the page and the study together. If it was `NO`
 there too, the page or the study was wrong from the start. Say which in the pull request.
 
 ## Reference cases
