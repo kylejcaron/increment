@@ -348,11 +348,13 @@ Decision(verdict='pass', reasons=(), metrics={}, arms={'treatment': Verdict(verd
 frame = result.to_frame()  # at most 12 columns; detail="full" has them all
 result.save("checkout.result")  # incr.load("checkout.result") gives it back, with its spec
 incr.dashboard.html(
-    df, spec, path="checkout.html", parts=["answer", "results"]
-)  # the board: the answer and the effects; .show(df, spec) in a notebook
+    df, spec, path="checkout.html", parts=["readout", "report"]
+)  # the readout and the report; .show(df, spec) in a notebook
+# in a notebook: the effects with their intervals drawn
+table = incr.dashboard.table(result, symbols={"revenue": "$"})
 ```
 
-For a slide, copy the page's Results table, which says `+5.6%` and not `0.0561`; every table there is also a CSV.
+For a slide, copy the Readout's table, which says `+5.6%` and not `0.0561`; the Report has every number as CSV. `incr.dashboard.table` is that table, with interval bars, for a notebook. The dashboard needs `pip install "increment[dashboard]"`.
 
 To keep every run of an experiment, with what was decided and by whom, use a [store](guides/store.md).
 
@@ -388,6 +390,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Only users who saw the page can react | `incr.Exposures(..., trigger=incr.measure.occurred(views))` | [warehouse](guides/warehouse.md) |
 | We could only encourage people | `design=incr.Encouragement(uptake="clicked", exclusion="...")` | [encouragement](guides/encouragement.md) |
 | People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
+| Which of two rankers do users choose from? | `incr.analyze(df, unit="user", arm="ranker", control="current", design=incr.Interleaved(first_picks={"current": 5012, "new": 4988}), metrics=[...])` | [interleaving](guides/interleaving.md) |
 | How does it develop day by day? | `trend="cumulative"` | [days](guides/days.md) |
 | Is the data in order? | `incr.health.check(df, spec)` | [data checks](guides/health.md) |
 | **Beyond one result** | | |
@@ -402,37 +405,38 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Do two experiments disturb each other? | `incr.overlap.analyze(df, arms=["checkout", "banner"], controls=["off", "off"], metrics=[...])` | [overlap](guides/overlap.md) |
 | Would another policy have earned more? | `incr.logged_policy.compare(trace, target=new, reference=old)` | [logged policies](guides/logged-policies.md) |
 | Which arm does this user get? | `incr.assignment.compile(config).assign("checkout", "user-42")` | [assignment](guides/assignment.md) |
-| Where should a bandit send traffic? | `incr.assignment.bandit_weights(arms, minimize="cost")` | [assignment](guides/assignment.md) |
+| Where should a bandit send traffic? | `incr.assignment.bandit_weights(df, arm="model", metrics=[incr.mean("cost")], minimize="cost")`, on a row for each unit, or on each arm's sums without the keywords of a table | [assignment](guides/assignment.md) |
 | I only have averages, not users | `incr.Summary.from_stats(stats, metrics=[incr.mean("revenue")])`, then `analyze` it | [summaries](guides/summaries.md) |
 
 ## The options
 
 A unit is what was assigned to an arm: a user, a device, a store. Column names are text. "Required" says when leaving an option out is refused.
 
-**`incr.analyze(data, spec=None, *, ...)`.** `data` is a dataframe or an Ibis table with one row per user (or per user and day), an `incr.Exposures`, or a summary. The other keywords are also those of `incr.Spec(...)`; a keyword the spec already sets is refused.
+**`incr.analyze(data, spec=None, *, ...)`.** `data` is a dataframe or an Ibis table with one row per user (or per user and day, or per user and ranker with `incr.Interleaved(...)`), an `incr.Exposures`, or a summary. The other keywords are also those of `incr.Spec(...)`; a keyword the spec already sets is refused.
 
 | Keyword | Values | Default | Required |
 |---|---|---|---|
 | `metrics` | a list of metrics with different names | | always |
 | `arm`, `control` | the column of arms; the arm the others are compared with, which can be any arm | | always, unless `data` or `design` names them |
-| `unit` | the column of user ids | every row is one unit | with `date=` or `sequential=` |
+| `unit` | the column of user ids | every row is one unit | with `date=`, `sequential=` or `incr.Interleaved` |
 | `by` | one column to split by, known before the experiment | no split | |
-| `design` | `incr.Randomized(...)`, a switchback schedule, `incr.Encouragement(...)`, `incr.Observational(...)` | `incr.Randomized()` | |
+| `design` | `incr.Randomized(...)`, a switchback schedule, `incr.Encouragement(...)`, `incr.Observational(...)`, `incr.Interleaved(...)` | `incr.Randomized()` | |
 | `alpha` | the chance of a false alarm, shared by the primaries and arms | `0.05` | |
 | `alternative` | `"two-sided"`; `"greater"` or `"less"` looks for a change in that direction only, in every metric without a margin | `"two-sided"` | |
 | `fdr` | the share of false alarms allowed among selected secondaries | `0.10` | |
-| `segment_correction`, `segment_fdr` | how segments are selected: `"fdr"`, `"bonferroni"`, `"none"`; the share for `"fdr"` | `"fdr"`, `0.10`; with `trend=` or an encouragement `"none"`; with `"asymptotic"` looks `"bonferroni"` | |
+| `segment_correction`, `segment_fdr` | how segments are selected: `"fdr"`, `"bonferroni"`, `"none"`; the share for `"fdr"` | `"fdr"`, `0.10` or with looks what `fdr` is; with `trend=` or an encouragement `"none"`; with `"asymptotic"` looks `"bonferroni"` | |
 | `exposed` | the column of when a unit entered | | with `sequential=`, `trend=`, `days=`, `incr.retention` |
 | `date` | the column of each row's day, when rows are per user and day. A user without any row [is not counted](guides/days.md) | | with `trend=`, `days=`, `incr.retention` |
 | `trend` | `"cumulative"`, `"daily"` or `"completed"`: a row per day, to watch | one row | |
 | `sequential` | `incr.Sequential(...)`: a plan of several looks | one look | |
 | `previous`, `freeze` | the look before; metrics that keep to its units from now on. Only for `analyze` | | `previous` from the second look on |
 
-**A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
+**A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), `description`, one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
 
 | Keyword | Values | Default |
 |---|---|---|
 | `name` | what its row is called | the column, or `numerator/denominator` |
+| `description` | what it measures, in your words. The dashboard shows it when a reader clicks the metric | the dashboard says it from the options |
 | `role` | `"primary"` and `"guardrail"` decide, `"secondary"` informs | reported as it is, and decides nothing |
 | `better` | `"higher"` or `"lower"`; required for a guardrail, and for a primary to `pass` | findings read `higher` or `lower` |
 | `margin_lift`, `margin_diff` | the loss you accept, as a fraction of control or in the metric's units. A guardrail needs one of them; any other metric with one is tested for being no worse, too, instead of for a change | |
@@ -478,6 +482,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
 | `Encouragement(...)` | yes | no | yes | no | no | no | no |
 | `Observational(...)` | yes | no | yes | yes | no | no | no |
+| `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.

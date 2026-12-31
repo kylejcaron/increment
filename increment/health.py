@@ -41,6 +41,8 @@ def __dir__() -> list[str]:
 MOST = 2**53  # units a count may hold: beyond it a float skips whole numbers
 SPARSE = 5  # planned units in an arm below which the test of a single look is only rough
 REASONS = UNTESTED | {  # the words of `Check.reason`
+    "no_first_picks": "no competing pair was counted: give first_picks=, the pairs in which each "
+    "ranker's item was placed first",
     "sparse_arms": f"an arm was planned fewer than {SPARSE} units, so the p-value is only rough",
     "not_recorded": "the source cannot tell, such as a table without unit=",
     "not_dated": "no day of entry could be read, so only the arm sizes in all were checked",
@@ -140,8 +142,9 @@ def _numbers(row: Check) -> str | None:
         rates = (f"{arm} {rate:.3g}" for arm, rate in held["rates"].items())
         return f"the trigger fired for this share of {', '.join(rates)}"
     if held.get("planned"):
-        grain = "clusters" if "clusters" in held else "units"
+        grain = next((word for word in ("clusters", "pairs") if word in held), "units")
         counts = ", ".join(f"{arm} {held[grain].get(arm, 0):,}" for arm in held["planned"])
+        grain = "competing pairs" if grain == "pairs" else grain
         planned = ", ".join(f"{100.0 * share:.4g}%" for share in held["planned"].values())
         first = f"; {held['plainest']}" if "plainest" in held else ""
         return f"{counts} {grain}; planned {planned}{first}"
@@ -166,6 +169,8 @@ def check(data: object, spec: Spec | None = None, **given: Unpack[Given]) -> Hea
     reading = (own_read or read)(data, spec, {} if own_read else needs)
     arms = reading.arms if armless is None else replace(reading.arms, unassigned=armless)
     rows = [_tested("arm_sizes", arms)]
+    if spec.design.kind == "interleaved":  # what it counts are pairs, not users
+        rows = [_of_pairs(rows[0])]
     if spec.by is not None and rows[0].finding in ("consistent", "mismatch"):
         rows += _by_segment(data, spec, reading, arms)
     rows += [
@@ -321,6 +326,14 @@ def _tested(
         details["chi_square"] = square
     finding = "mismatch" if failed else "consistent"
     return Check(name, finding, p, reason, segment, details=details)
+
+
+def _of_pairs(row: Check) -> Check:
+    """The row of a merged list, whose counts are competing pairs placed first."""
+    if row.reason == "not_counted":
+        return replace(row, reason="no_first_picks", details={})
+    details = {"pairs" if name == "units" else name: held for name, held in row.details.items()}
+    return replace(row, details=details)
 
 
 def _by_segment(data: object, spec: Spec, reading: Reading, assigned: Arms) -> list[Check]:

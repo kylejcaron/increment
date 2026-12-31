@@ -239,6 +239,10 @@ def _metric(spec: Spec, name: str | None) -> Metric:
         if (value := getattr(metric, name)) is not None:
             route = f"{written(metric)} without {name}="
             _unsummed(name, value, route, "the site's total has no such limit")
+    if spec.design.kind == "interleaved":
+        route = "incr.sitewide.impact(<an ordinary experiment on the winner>)"
+        reason = "the effect inside one merged list is not the effect of a rollout"
+        _unsummed("design", spec.design.kind, route, reason)
     if spec.design.kind != "randomized":
         route = (
             "incr.analyze(data, spec), whose diff you multiply by the units or windows of the site"
