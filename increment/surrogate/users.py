@@ -92,8 +92,8 @@ class UsersCheck(Printed):
         else:
             low, high = self.level - z * self.level_se, self.level + z * self.level_se
             lines.append(
-                f"level, mean outcome over mean index less one: {self.level:.4g}, "
-                f"{label} interval {low:.4g} to {high:.4g}"
+                f"level, mean outcome over mean index less one: {self.level:+.1%}, "
+                f"{label} interval {low:+.1%} to {high:+.1%}"
             )
         if self.weights:
             lines += ["", "weights fitted again on these users beside the index's"]
@@ -107,14 +107,14 @@ class UsersCheck(Printed):
             ]
             if spans:
                 beyond = sum(abs(change) > z * se for change, se in spans)
+                compared = "" if self.weights[0].change is None else ", the constant included"
                 lines.append(
                     f"the change's {label} interval leaves out zero in {beyond} of {len(spans)} "
-                    "numbers, the constant included; by chance about "
-                    f"{self.alpha:.0%} of them would"
+                    f"numbers{compared}; by chance about {self.alpha:.0%} of them would"
                 )
         if self.tenths:
             lines += ["", "users in tenths of the index: mean outcome beside mean index"]
-            lines.append(as_text(self.tenths, Tenth._fields))
+            lines.append(as_text(self.tenths, ("users", "index", "outcome")))
         return lines
 
     def _weights_table(self, z: float) -> Table:
