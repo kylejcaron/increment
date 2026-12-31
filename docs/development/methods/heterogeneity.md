@@ -32,15 +32,18 @@ What 0.1 (tag `answer-key-2026-12-25`) computes from the rows of a comparison by
 
 ## Where 0.2 differs on purpose
 
-Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the comparison with 0.1 ran with them switched on; these replace them for a user.
+Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the comparison with 0.1 ran with them switched on; these replace them for a user. The exception is the errors measured on few units: §2, §5 and §7 give 0.2's rules, and the first three rows below say what 0.1 did.
 
 | 0.1 | New | Why |
 |---|---|---|
+| the p-value of `Q` is chi-square, errors known (§2) | Welch's F, by each segment's degrees of freedom | known errors against Welch's: a difference found in 17.0% against 4.9% of experiments without one, at 10 segments of 5 units an arm (10,000 experiments) |
+| the contrast is Normal, errors known (§5) | Student's t at Welch–Satterthwaite degrees of freedom | known errors against Welch's: with two segments it is the test above, which at 10 segments of 5 an arm finds 4.9% where known errors find 17.0% (10,000 experiments) |
+| the pair is planned Normal, errors known (§7) | the noncentral t at the planned degrees of freedom | known errors against Welch's: the analysis uses Welch's, as it must where known errors find 17.0% against 4.9% at 10 segments of 5 an arm (10,000 experiments) |
 | the prior scale `S = 0.30` is read in the unit of each scale (§4) | a share of control's mean on both. On the additive scale `S = 0.30·|m|`, `m` the mean of the segments' control values weighted by their units (equal weights if any count is missing). `prior_spread={"diff": s}` gives `s` in the metric's units | the shrunken differences changed with the unit; 95% intervals covered 24% (four segments, spread 10, error 2.5, control 200), now 95.0% |
 | | no shrunken differences, reason `no_scale`, when a control value is unknown; or `√(Σn²v)/Σn ≥ |m|/2`; or `|m| < ½ Σn|m_k|/Σn`, where segments above and below zero cancel | a mean at or near zero is no scale |
 | a rollout says no more than its verdict (§6) | each segment has the chance `E[Φ((m_k − c)/hypot(√V_k, h_k))]` over `p(τ)` that it gains more than the cost, with `h_k` the shared error of §4. The words say "gains" from 95% on, "expected to gain" from 50%, else nothing. The verdict says the same: `gains` with a value above zero and a chosen segment at 95%, `expected_gain` with such a value and none, `no_gain` for `no_net_benefit`, `not_evaluated` for `refuse` | with no effect anywhere the value is above zero about half of the time |
 | a metric without a direction is priced as if higher were better | refused; uptake, which has no good side, is left out | a slower page was recommended |
-| a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain, and Q is then too large |
+| a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain; the shrunken effects and the rollout take them as known |
 | the pooled interval of two segments (§3) | none, reason `interval_needs_three_segments` | it has one degree of freedom: +10% and +5% with errors of 0.02 give −20% to +44% |
 | a reason beside a missing `I²` | none | nobody misses a number that is not shown |
 | a contrast of rows that the exact test decided is refused (§5) | the error from the counts, as in §2, on both scales | conversions could not be contrasted at any size. From 10 expected conversions per cell the 95% interval held the truth in 94.3 to 95.7% of 400,000 draws, and with 2 to 5 in 94.5 to 99.7% |
@@ -56,11 +59,12 @@ One row per metric, treatment arm, segment, and under an encouragement estimand.
 
 What is read of a row (`be:2196-2221`, `het:985-998`):
 
-| Scale | Row | `y`, `s` |
+| Scale | Row | `y`, `s`, `ν` |
 |---|---|---|
 | relative | an ordinary one | the log ratio and its standard error, as estimated: before any prior, whatever the level, side, null, role or selection of the row |
 | relative | a conversion decided by the exact test, `x_t` of `n_t` and `x_c` of `n_c` | `y = ln x_t − ln n_t − ln x_c + ln n_c`, `v = 1/x_t − 1/n_t + 1/x_c − 1/n_c`, both summed exactly. No `y` if `x_t = 0`, `x_c = 0` or `v ≤ 0` |
 | additive | any | the difference and its standard error; for a conversion decided by the exact test `s² = r_t(1−r_t)/(n_t−1) + r_c(1−r_c)/(n_c−1)` |
+| either | any | `ν`, the degrees of freedom of `s`: the row's `log_lift_df` or `diff_df`; for a long-term row that of its users' own error. Infinite where none is held: a conversion decided by the exact test, an encouragement's effect on takers and uptake over single units, a table without the column or with a blank cell, a result saved without it |
 
 Under an encouragement the effect on takers (`late`) and uptake are read the same way. 0.1 keeps the two scales of `late` as two families; the numbers are the same.
 
@@ -70,6 +74,8 @@ Under an encouragement the effect on takers (`late`) and uptake are read the sam
 - *lost to outcomes*: any other reason, or no usable variance on this scale. Leaving these out depends on what was measured, so what describes the spread over **all** segments is withheld (§2).
 
 Estimates made elsewhere enter as the same rows: a point and its standard error for each segment, one row a segment for each metric, estimand and arm.
+
+A table of estimates may hold `log_lift_df` and `diff_df`, each at least 1 or empty. A segment's `log_lift_df` is the counterpart of `lift_df` in `incr.sitewide`, the degrees of freedom of the lift's error; the two names coexist.
 
 In a result's full detail and in a table of estimates, `log_lift_se` is the standard error of `ln(1 + lift)`, not of the lift. From the lift's own error: `log_lift_se = se(lift)/(1 + lift)`, to first order.
 
@@ -81,10 +87,16 @@ For each group and scale with `K ≥ 2` segments taking part (`meta:160-203`), `
 |---|---|
 | fixed-effect mean | `m = Σ w y / Σ w` |
 | `Q` | `Σ w (y − m)²` |
-| p-value | `P(χ²_{K−1} > Q)`. Under equal effects, with known variances and Normal estimates |
+| `h_k` | `1 − w_k/W`, `W = Σw` |
+| `Λ` | `Σ h_k²/ν_k` |
+| statistic | `F = Q / ((K−1) + 2(K−2)Λ/(K+1))` (Welch 1951) |
+| second degrees of freedom | `f = (K²−1)/(3Λ)` |
+| p-value | `P(F_{K−1, f} > F)`, under equal effects and Normal estimates. `P(χ²_{K−1} > Q)`, the known-error value, where `Λ = 0` or `f > 1e100` |
 | `τ²` (DerSimonian and Laird) | `max(0, (Q − (K−1)) / (Σw − Σw²/Σw))` |
 | `I²` | `max(0, (Q − (K−1))/Q)`, 0 when `Q = 0`. Only for `K ≥ 5`: with equal effects it exceeds 25% in 21 to 26 of 100 experiments |
 | ends of `I²` (Higgins and Thompson 2002) | none for `K = 2`. `H = max(1, √(Q/(K−1)))`; `e = ½(ln Q − ln(K−1))/(√(2Q) − √(2K−3))` if `Q > K`, else `e = √( (1/(2(K−2))) (1 − 1/(3(K−2)²)) )`. Ends of `H`: `max(1, exp(ln H − z e))` and `exp(ln H + z e)`, `z = z(alpha/2)`; each becomes `max(0, 1 − 1/H²)` |
+
+With two segments `F = Q` and `f = (v_1+v_2)²/(v_1²/ν_1 + v_2²/ν_2)`: the t test of §5. The row shows `q`, on which `F` is built, so `p_value` is not the chi-square tail of `q`. `τ²`, `I²` and its ends take the errors as known.
 
 If a segment was lost to outcomes, `τ²`, `I²` and its ends are withheld; `Q`, its p-value and the pooled effect stay (`het:1024-1027`). The reason recorded for a missing `I²` is that, or else fewer than five segments.
 
@@ -119,7 +131,7 @@ A segment that does not take part has neither its own effect here nor a shrunken
 
 ## 5. Two segments against each other
 
-`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.
+`y_a − y_b ± t(alpha/2, ν_ab) √(v_a + v_b)` (0.1: `meta:208-232`, `het:287-437`), `ν_ab = (v_a+v_b)²/(v_a²/ν_a + v_b²/ν_b)` (`welch_df`); Normal where neither row has degrees of freedom. Segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one.
 
 It is refused where the exact test decided a row: its set of lifts comes with no error, and counts that small are not Normal. The test of §2 does use the approximate error of §1 there, because it is an approximation throughout.
 
@@ -163,13 +175,15 @@ Segment `a` holds the share `q_a` of the whole experiment, `b` holds `q_b`; `q_a
 
 `var = V_a(1/n_at + 1/n_ac) + V_b(1/n_bt + 1/n_bc)`
 
+The degrees of freedom are Welch–Satterthwaite's over the four cells: with `c = V/n` of a cell and `m` its units, or its clusters `ceil(n/size)` when clusters were assigned, `ν = (Σc)² / Σ c²/(m−1)`. A clustered pair is analysed on the difference, as the lift of a row over clusters has no error.
+
 The four cells are whole units: each arm is divided over `a`, `b` and the rest by highest averages (Jefferson): start from `floor(n q)` in exact fractions, then give the units left one at a time to the largest `q/(count+1)`, the earlier on a tie (`pw:246-262`). Treatment has `n_t` units and control `max(2, ceil(n_t(1−p)/p))` for a treatment share `p`.
 
 Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigned; and for a conversion decided by counts `2·max(412, ceil(145 z(tail)⁴))` units, so that the segment's rows are not decided by the exact test, which §5 cannot contrast (`pw:437-456`, `cr:161-167`).
 
 ### 7.3 The three questions
 
-- **Power:** Normal at `θ/√var` standard errors, both tails when two-sided.
+- **Power:** the noncentral t at `ν`, centred `θ/√var` standard errors from 0, both tails when two-sided. At 5 units an arm a segment a plan promises 3.6 to 3.8 points more than the contrast gives.
 - **Size:** the smallest `n_t` with the power, searched up or down in doubling steps, then by halving, from the closed form `(z(tail) + z(1−power))² (V_a/q_a + V_b/q_b)(1 + p/(1−p))/θ²` (both tails counted, when two-sided). Because cells are whole units the power is not quite monotone in `n_t`, so another start can end a few units away.
 - **Smallest effect:** the first float `r` with `ln(1+r)` found with the power; an increase, or a decrease when the test looks for one. None when the power asked for is at most the power at no difference, or when no float is large enough.
 
@@ -208,6 +222,7 @@ Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigne
 | size: the effect is too small for any number of units | `power.segment_pairwise_contrast_range` | I |
 | arms too small for the cells of §7.2 | `power.segment_pairwise_achieved_n_per_arm_too_small`, `.segment_clustered_baseline`, `.segment_pairwise_reference_floor` | V |
 | a baseline with an uptake or an eligible share | `power.segment_pairwise_solvers` | V |
+| a table's `diff_df` or `log_lift_df` below 1 or not finite | `out_of_range` (new in 0.2) | I |
 | a variance that is zero as a float | `power.segment_pairwise_variance_underflow` | I |
 | sequential, additive scale, shifted null, quantile, exact test forced, percentile cap | `power.supports_fixed_horizon`, `.power_solvers_relative`, `.segment_pairwise_*`, `readout.metric.*` | V |
 | conversion: a lift that takes a rate to 1 or above | `power.segment_pairwise_reference_degenerate`, `power.bounded_metric.rate_above_one` | V |
@@ -230,3 +245,37 @@ Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigne
 | costs and directions declared in definitions | `cost=`, and `better=` on the metric |
 | the array functions `cochran_q`, `hksj_pooled_mean`, `marginalized_segment_intervals`, `segment_rollout` and their classes | the same calls on a table of estimates, a row for each segment: `segment`, and `lift` with `log_lift_se` or `diff` with `diff_se` |
 | a refusal when the two lifts of a pairwise plan take a rate above 1 | only their ratio is asked for; the user checks the rates |
+
+## 12. Does it hold
+
+Share of experiments without an effect in which a difference is found, at `alpha=0.05`: known errors (chi-square) / Welch's. Values close to Normal, 10,000 experiments a cell (standard error 0.2 points at 5%, 0.4 at 17%); "1:4" is control four times treatment.
+
+| units an arm a segment | arms | scale | K=2 | K=5 | K=10 |
+|---|---|---|---|---|---|
+| 5 | equal | diff | 6.8 / 4.5 | 11.6 / 4.3 | 17.0 / 4.9 |
+| 5 | equal | lift | 6.6 / 4.3 | 11.1 / 3.9 | 16.1 / 4.5 |
+| 5 | 1:4 | diff | 7.1 / 4.7 | 12.4 / 5.0 | 17.9 / 5.7 |
+| 5 | 1:4 | lift | 6.9 / 4.5 | 11.9 / 4.7 | 17.1 / 5.3 |
+| 20 | equal | diff | 5.1 / 4.7 | 6.0 / 4.8 | 6.6 / 4.8 |
+| 20 | 1:4 | diff | 5.2 / 4.8 | 6.7 / 5.1 | 7.3 / 4.9 |
+| 200 | equal | diff | 5.1 / 5.0 | 5.3 / 5.2 | 5.2 / 5.1 |
+| 5000 | equal | diff | 5.0 / 5.0 | 5.2 / 5.2 | 5.1 / 5.1 |
+
+Power against an effect that a test with known errors finds in 80% (4,000 experiments a cell; equal arms, `diff`; the known-error figure includes its excess false findings): at 5 units an arm 79.0 / 72.0, 82.2 / 65.2 and 86.9 / 63.5 for K = 2, 5 and 10; at 20, 78.0 / 77.0, 79.4 / 76.7 and 80.8 / 76.4; from 200 within 0.5 point.
+
+**Revenue-like values** (lognormal(0, 1), skewness 6.2; 10,000 experiments, standard error up to 0.4) are not fixed, on the lift:
+
+| units an arm a segment | arms | K=2 | K=5 | K=10 |
+|---|---|---|---|---|
+| 5 | equal | 13.2 / 9.5 | 26.4 / 12.6 | 41.5 / 17.3 |
+| 20 | equal | 8.5 / 7.9 | 12.2 / 10.2 | 17.5 / 13.6 |
+| 200 | equal | 5.7 / 5.6 | 6.2 / 6.2 | 6.5 / 6.3 |
+
+At 5 and 20 units Welch's test on `diff` is then conservative (1.2 to 4.0%). The excess on the lift lies in each segment's own log-ratio estimate. Where the small arm varies three times as much as the large one (5 treated beside 20, ten segments, Normal values, 10,000 experiments) Welch's finds 7.8%.
+
+**How far a p-value moves** against the known-error one, for those between 0.01 and 0.10: at 200 units an arm the median is 1.007 to 1.044 times as large over K = 2 to 10, and a finding is lost in 0.05 to 0.29% of experiments; at 5,000 the median is 1.0003 to 1.0017 times as large.
+
+## References
+
+- Welch, B. L. (1951). On the comparison of several mean values: an alternative approach. *Biometrika* 38, 330–336.
+- R, `oneway.test(var.equal = FALSE)`, and statsmodels, `anova_generic(..., use_var="unequal")`: the same test on group means, variances and sizes, here with `ν + 1` for the size.

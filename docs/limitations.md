@@ -65,7 +65,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 ### Segments
 
 - About 10% of the segments reported as changed are false alarms, if values are close to normal. With revenue-like values and 900 against 100 users in each of ten segments, some segment is reported in 34% of experiments without any effect; with 180 against 20, in 50%.
-- The test for a difference between segments takes each segment's error as known. With ten segments of 5 users an arm it finds a difference in 16.5% of experiments that have none.
+- The test for a difference between segments and the comparison of two segments allow for errors measured on few units, by each segment's degrees of freedom; rows without them, such as a table without `diff_df`, a conversion decided by its counts or an encouragement's effect on takers over single users, are taken as known. With revenue-like values a difference in lift is still found too often in small segments: in 13.6% of experiments without one, at ten segments of 20 users an arm. Where a small arm varies three times as much as a large one (5 against 20 users, ten segments), the test finds one in 7.8%. `incr.heterogeneity.test_power` takes errors as known, and a pair's plan promises 3.6 to 3.8 points too much at 5 users an arm a segment.
 - A segment must be known before the experiment. A split by something the treatment changed compares unlike users.
 - Few segments hide real differences.
 
