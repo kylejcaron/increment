@@ -25,7 +25,7 @@ from increment.closed_form import (
 )
 from increment.compare import DENSE
 from increment.errors import check_alpha, check_fraction, check_number, keep, refuse
-from increment.numerics import LOG_LARGEST
+from increment.numerics import LOG_LARGEST, welch_df
 from increment.pilot import Pilot, refuse_other
 from increment.planning import Baseline, Plan, Request, arm_sizes, plan_for, refuse_effect
 
@@ -97,8 +97,8 @@ def solve(request: Request) -> Plan:
 
     def power(arms: SizedPlan, lift: float) -> float | None:
         """None where a cell is too small to be analysed."""
-        variance = _variance(pair, arms, test.tail)
-        return None if variance is None else _power(math.log1p(lift), variance, request)
+        found = _variance(pair, arms, test.tail)
+        return None if found is None else _power(math.log1p(lift), *found, request)
 
     if request.question == "size":
         lift = _check_lift(request)
@@ -169,13 +169,13 @@ def _check_lift(request: Request) -> float:
     return lift
 
 
-def _power(distance: float, variance: float, request: Request) -> float:
-    """The chance to tell the segments apart at a log distance."""
+def _power(distance: float, variance: float, df: float, request: Request) -> float:
+    """The chance to tell the segments apart at a log distance, by Student's t at `df`."""
     if not distance:
         return request.test.level
     size = math.log(abs(distance)) - math.log(variance) / 2.0
     away = math.exp(size) if size < LOG_LARGEST else math.inf
-    return chance(math.copysign(away, distance), request.test, None)
+    return chance(math.copysign(away, distance), request.test, df)
 
 
 def _unit_variance(baseline: Baseline) -> float:
@@ -188,12 +188,14 @@ def _unit_variance(baseline: Baseline) -> float:
     return found
 
 
-def _variance(pair: Pair, arms: SizedPlan, tail: float) -> float | None:
-    """The variance of the log ratio of the two changes; None where a cell is too small (§7.2)."""
+def _variance(pair: Pair, arms: SizedPlan, tail: float) -> tuple[float, float] | None:
+    """The variance of the log ratio of the two changes and its Welch-Satterthwaite degrees of
+    freedom over the four cells; None where a cell is too small (§7.2).
+    """
     cells = zip(
         *(_divided(n, pair.shares) for n in (arms.n_control, arms.n_treatment)), strict=True
     )
-    total = 0.0
+    total, df = 0.0, math.inf
     for baseline, (control, treatment) in zip(pair.baseline.values(), cells, strict=True):
         size, least = baseline.cluster_size, 2
         adjusted = baseline.rho or baseline.absorbed or size is not None
@@ -204,8 +206,14 @@ def _variance(pair: Pair, arms: SizedPlan, tail: float) -> float | None:
         few = min(control, treatment)
         if few < least or (size is not None and math.ceil(few / size) < 2):
             return None
-        total += _unit_variance(baseline) * (1.0 / treatment + 1.0 / control)
-    return total
+        unit = _unit_variance(baseline)
+        for n in (treatment, control):
+            # Its error rests on as many independent values as the cell has units or clusters.
+            count = n if size is None else math.ceil(n / size)
+            variance = unit / n
+            df = welch_df(math.sqrt(total), df, math.sqrt(variance), count - 1)
+            total += variance
+    return total, df
 
 
 def _divided(n: int, shares: Mapping[str, float]) -> list[int]:
@@ -252,6 +260,9 @@ def test_power(
     alpha: float = 0.05,
 ) -> float:
     """The chance that `test` finds a difference between segments.
+
+    It plans the test with each error taken as known, while `test` allows for errors measured on few
+    units: below about 50 units an arm the chance is too high.
 
     `errors` are the standard errors the segments' effects would have: a result by segment of an
     earlier experiment has them as `log_lift_se`, of log(1 + lift), and `diff_se`. Say what is true of

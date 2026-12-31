@@ -56,7 +56,7 @@ data + spec
 | `summary.py` | `incr.Summary`: sums per arm without the rows, from a table or typed by the user |
 | `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the notes on covariate balance, few clusters and a skewed denominator |
 | `exact.py` | the finite-sample conversion test |
-| `pool.py` | estimates with known errors read together: their spread, their pooled mean and each shrunk toward it |
+| `pool.py` | estimates read together, each with its error, known or of given degrees of freedom: whether they differ, their spread, their pooled mean and each shrunk toward it |
 | `least_squares.py` | least squares with HC2 or CR2 errors, and the columns the others do not already say |
 | `plan.py` | roles, the split of the level over metrics and arms, families with and without segments, margins, selection, the verdict |
 | `sample_ratio.py` | the arm-size check, which every result and every verdict uses |

@@ -15,7 +15,7 @@ from scipy import integrate, stats
 
 import increment as incr
 from increment.plan import Decision
-from increment.result import Result, ResultRow
+from increment.result import DEGREES, Result, ResultRow
 from increment.sample_ratio import SampleRatio
 
 HET = incr.heterogeneity
@@ -23,7 +23,7 @@ SAME = pytest.approx
 
 
 def by_segment(
-    diffs=None, errors=None, *, lifts=None, shared=None, better="higher", row=None, **spec
+    diffs=None, errors=None, *, lifts=None, shared=None, better="higher", row=None, df=None, **spec
 ):
     """A result with one row for each segment "a", "b", ...: lifts or diffs, and their errors.
 
@@ -39,7 +39,8 @@ def by_segment(
             arm="t",
             **{scale: point, error_of: math.hypot(error, shared[i] if shared else 0.0)},
             **{name: held[i] for name, held in (row or {}).items()},
-            extra={f"_users_{error_of}": error, "_shared_df": 9} if shared else {},
+            extra=({f"_users_{error_of}": error, "_shared_df": 9} if shared else {})
+            | ({DEGREES[scale]: df[i]} if df else {}),
         )
         for i, (point, error) in enumerate(zip(points, errors, strict=True))
     ]
@@ -105,6 +106,90 @@ def test_the_numbers_of_two_unlike_segments_by_hand():
     """Q = 4 around a mean of 1, spread^2 = 6, and the weights of the pooled mean are 1/7 and 1/9."""
     row, _ = asked(by_segment([0.0, 4.0], [1.0, math.sqrt(3.0)]))
     assert (row.q, row.spread, row.pooled) == SAME((4.0, math.sqrt(6.0), 1.75))
+
+
+def welch_p(y, v, df):
+    """Welch (1951) on estimates with variances v, each on df degrees of freedom (inf: known)."""
+    y, v, df = (np.asarray(one, dtype=float) for one in (y, v, df))
+    w, k = 1.0 / v, len(y)
+    q = (w * (y - w @ y / w.sum()) ** 2).sum()
+    lam = ((1.0 - w / w.sum()) ** 2 / df).sum()
+    return stats.f.sf(q / ((k - 1) + 2 * (k - 2) * lam / (k + 1)), k - 1, (k * k - 1) / (3 * lam))
+
+
+# Four groups that R's oneway.test(var.equal = FALSE) gives F 0.262858582649788 on 3 and
+# 13.5694626558992 degrees of freedom, and p 0.850952203956762: their means, variances and sizes.
+R_MEANS = [-0.390403996437171, -0.32792386539069623, -0.16481399365209595, 0.10589485383108019]
+R_VARIANCES = [0.42038023287866499, 3.7024659025688087, 0.13684072694171673, 8.9269646742407467]
+R_SIZES = [5, 8, 12, 30]
+R_W = np.array(R_SIZES) / R_VARIANCES
+CHI_SQUARE = stats.chi2.sf((R_W * (R_MEANS - R_W @ R_MEANS / R_W.sum()) ** 2).sum(), 3)
+
+
+@pytest.mark.parametrize(
+    ("df", "expected"),
+    [
+        ([4.0, 7.0, 11.0, 29.0], 0.850952203956762),  # R's
+        ([4.0, 7.0, 11.0, None], None),  # an empty cell is an error taken as known
+        ([1e200] * 4, CHI_SQUARE),  # so many are as good as known
+    ],
+)
+def test_welchs_test_takes_each_segments_degrees_of_freedom(df, expected):
+    errors = [math.sqrt(v / n) for v, n in zip(R_VARIANCES, R_SIZES, strict=True)]
+    table = pl.DataFrame({"segment": [*"abcd"], "diff": R_MEANS, "diff_se": errors, "diff_df": df})
+    _, row = HET.test(table).rows
+    known = [math.inf if one is None else one for one in df]
+    expected = expected or welch_p(R_MEANS, [e * e for e in errors], known)
+    assert row.p_value == SAME(expected, rel=1e-9)
+
+
+TWO_SEGMENTS = pl.DataFrame(
+    {
+        "s": ["a"] * 10 + ["b"] * 10,
+        "arm": (["c"] * 5 + ["t"] * 5) * 2,
+        "y": [8.0, 10, 9, 12, 11, 13, 16, 12, 15, 14, 10, 9, 11, 10, 12, 10, 13, 9, 12, 11],
+    }
+)
+
+
+def two_by_hand(scale):
+    """Each segment's estimate, its variance, and Welch and Satterthwaite's degrees of freedom;
+    for a lift, the log of the ratio of the means with the delta method's variance."""
+    found = []
+    for s in "ab":
+        c, t = (
+            TWO_SEGMENTS.filter((pl.col("s") == s) & (pl.col("arm") == arm))["y"].to_numpy()
+            for arm in ("c", "t")
+        )
+        if scale == "diff":
+            point, parts = t.mean() - c.mean(), (t.var(ddof=1) / 5, c.var(ddof=1) / 5)
+        else:
+            point = math.log(t.mean() / c.mean())
+            parts = (t.var(ddof=1) / (5 * t.mean() ** 2), c.var(ddof=1) / (5 * c.mean() ** 2))
+        found.append((point, sum(parts), sum(parts) ** 2 / sum(one * one / 4 for one in parts)))
+    return found
+
+
+@pytest.mark.parametrize("scale", ["lift", "diff"])
+def test_two_small_segments_are_compared_by_welchs_t(scale):
+    """At alpha 0.02 the Normal finds a difference (p 0.0182 on lift, 0.0104 on diff); Student's t
+    at 14.6 and 15.2 degrees of freedom does not (0.0325, 0.0215)."""
+    given = {"arm": "arm", "control": "c", "metrics": [incr.mean("y")]}
+    result = incr.analyze(TWO_SEGMENTS, by="s", **given)
+    (y_a, v_a, df_a), (y_b, v_b, df_b) = two_by_hand(scale)
+    apart, variance = y_a - y_b, v_a + v_b
+    df = variance**2 / (v_a**2 / df_a + v_b**2 / df_b)
+    row, _ = asked(result, scale, alpha=0.02)
+    assert row.p_value == SAME(2 * stats.t.sf(abs(apart) / math.sqrt(variance), df), rel=1e-9)
+    assert row.finding == "inconclusive"
+    assert {"diff_df", "log_lift_df"} <= {*result.columns("full")}
+    assert not {"diff_df", "log_lift_df"} & {*incr.analyze(TWO_SEGMENTS, **given).columns("full")}
+    half = stats.t.isf(0.01, df) * math.sqrt(variance)
+    ends = np.array([apart - half, apart + half])
+    pair = HET.contrast(result, "a", "b", scale=scale, alpha=0.02)
+    shown = np.expm1(ends) if scale == "lift" else ends
+    assert (pair.effect_lower, pair.effect_upper) == SAME(tuple(shown), rel=1e-9)
+    assert pair.effect_lower < 0.0 < pair.effect_upper  # the test's answer, inconclusive
 
 
 def test_i2_of_few_segments_and_of_little_difference():
@@ -358,6 +443,27 @@ def test_small_segments_are_cautioned_about_wherever_they_are_used():
     assert HET.contrast(result, "x", "z").notes == ()
 
 
+def test_a_contrast_asks_for_no_more_than_its_scale_needs():
+    table = pl.DataFrame(
+        {"segment": ["a", "b"], "diff": [0.0, 1.0], "diff_se": 1.0, "lift": [0.0, 0.1]}
+    ).with_columns(log_lift_se=pl.lit(0.1), n_control=pl.lit(5), n_treatment=pl.lit(5))
+
+    def said(given):
+        (note,) = HET.contrast(given, "a", "b", scale="diff").notes
+        return note.message
+
+    without = said(table)
+    assert said(table.with_columns(diff_df=pl.lit(8.0))) != without
+    assert said(table.with_columns(diff_df=pl.lit(None, pl.Float64))) != without
+
+
+def test_a_rollout_says_the_same_of_errors_with_degrees_of_freedom_or_without():
+    table = pl.DataFrame({"segment": ["a", "b"], "diff": [0.0, 1.0], "diff_se": 1.0}).with_columns(
+        better=pl.lit("higher"), n_control=pl.lit(5), n_treatment=pl.lit(5)
+    )
+    assert HET.rollout(table.with_columns(diff_df=pl.lit(8.0))).notes == HET.rollout(table).notes
+
+
 def test_an_end_that_no_number_holds_costs_only_its_own_row():
     """At this level t on 2 degrees of freedom puts the pooled lift's upper end past the floats."""
     y, z = [0.0, 0.2, 0.9], {"metric": "z"}
@@ -381,7 +487,9 @@ def test_estimates_whose_squares_no_number_holds_are_given_no_test(size):
 def test_one_segment_with_nearly_all_the_weight_leaves_the_spread_right():
     """With two segments spread^2 is (y1 - y2)^2 / 2 less the mean of their variances."""
     for error in (1e-3, 1e-9, 1e-12):
-        row, _ = asked(by_segment([5.0, 1.0], [error, 1.0]))
+        row, _ = asked(by_segment([5.0, 1.0], [error, 1.0], df=[4.0, 4.0]))
+        df = (1.0 + error**2) ** 2 / ((error**4 + 1.0) / 4.0)
+        assert row.p_value == SAME(2 * stats.t.sf(4.0 / math.sqrt(1.0 + error**2), df), rel=1e-9)
         assert row.spread == SAME(math.sqrt(8.0 - (1.0 + error**2) / 2.0), rel=1e-9)
 
 
@@ -453,7 +561,8 @@ def test_segments_that_share_no_cluster_are_compared_on_their_differences():
     row, _ = asked(result)
     assert row.q == SAME(apart**2 / variance)
     found = HET.contrast(result, "x", "y", scale="diff")
-    half = stats.norm.isf(0.025) * math.sqrt(variance)
+    df = variance**2 / (x.diff_se**4 / x.diff_df + y.diff_se**4 / y.diff_df)
+    half = stats.t.isf(0.025, df) * math.sqrt(variance)
     assert (found.effect, found.effect_upper) == SAME((apart, apart + half))
     free = HET.rollout(result).rows[0]
     assert (free.scale, free.verdict) == ("diff", "gains")
@@ -569,6 +678,9 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
     found, expected = HET.test(long_term), HET.test(scored)
 
     assert [row.q for row in found.rows] == SAME([row.q for row in expected.rows], rel=1e-9)
+    assert [row.p_value for row in found.rows] == SAME(
+        [row.p_value for row in expected.rows], rel=1e-9
+    )
     lost = [(row.lost_to_counts, row.lost_to_outcomes) for row in expected.rows]
     assert [(row.lost_to_counts, row.lost_to_outcomes) for row in found.rows] == lost
     reasons = [one.reason for one in expected.segments]
@@ -910,6 +1022,16 @@ def normal_power(lift, variance, level=0.05):
     return stats.norm.sf(beyond - away) + stats.norm.sf(beyond + away)
 
 
+def t_power(lift, cells, level=0.05):
+    """Student's t moved by the distance at Welch and Satterthwaite's degrees of freedom over the
+    four cells, each (variance of one unit over the mean squared, units, units or clusters)."""
+    c = np.array([u / n for u, n, _ in cells])
+    m = np.array([one for _, _, one in cells], dtype=float)
+    df = c.sum() ** 2 / (c * c / (m - 1)).sum()
+    away, beyond = math.log1p(lift) / math.sqrt(c.sum()), stats.t.isf(level / 2.0, df)
+    return stats.nct.sf(beyond, df, away) + stats.nct.cdf(-beyond, df, away)
+
+
 def test_a_pair_of_typed_baselines_is_sized_beside_a_long_term_metric():
     """It takes a lift alone, which the metric of the plan does not change."""
     pair = HET.Pair(MEAN, shares=HALVES)
@@ -924,7 +1046,7 @@ def test_a_pair_of_segments_is_sized_on_whole_cells():
 
     def by_hand(n):  # an odd unit goes to the first segment
         first, second = n - n // 2, n // 2
-        return normal_power(0.10, 0.25 * 2 / first + 1.0 * 2 / second)
+        return t_power(0.10, [(0.25, first, first)] * 2 + [(1.0, second, second)] * 2)
 
     plan = incr.sample_size(pair, lift=0.10)
     n = plan.n_treatment
@@ -932,8 +1054,9 @@ def test_a_pair_of_segments_is_sized_on_whole_cells():
     assert by_hand(n) >= 0.8 > by_hand(n - 1)
     assert incr.power(pair, lift=0.10, n_control=101).power == SAME(by_hand(101))
     plan = incr.power(pair, lift=0.10, n_control=300, n_treatment=100)
-    variance = (0.25 + 1.0) * (1 / 50 + 1 / 150)
-    assert plan.power == SAME(normal_power(0.10, variance))
+    assert plan.power == SAME(
+        t_power(0.10, [(0.25, 50, 50), (0.25, 150, 150), (1.0, 50, 50), (1.0, 150, 150)])
+    )
     either = incr.mde(pair, n_control=500)
     assert either.lift > 0.0 and either.power == SAME(0.8)
     found = incr.mde(pair, n_control=500, alternative="less")
@@ -942,6 +1065,12 @@ def test_a_pair_of_segments_is_sized_on_whole_cells():
         incr.power(pair, lift=found.lift * (1 - 1e-6), n_control=500, alternative="less").power
         < 0.8
     )
+    few = incr.power(pair, lift=2.0, n_control=10, n_treatment=10).power  # the Normal says 0.3425
+    assert few == SAME(t_power(2.0, [(0.25, 5, 5)] * 2 + [(1.0, 5, 5)] * 2))  # 0.2977
+    shops = incr.Baseline.mean(10.0, 5.0, cluster_size=20.0, icc=0.1)
+    unit = shops.effective_variance / shops.average**2
+    found = incr.power(HET.Pair(shops, shares=HALVES), lift=0.5, n_control=84).power
+    assert found == SAME(t_power(0.5, [(unit, 42, 3)] * 4))  # 0.2751, on 8 degrees of freedom
 
 
 @pytest.mark.parametrize(
@@ -1064,6 +1193,15 @@ REFUSED = {
         lambda: HET.test(pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": -1.0})),
         "out_of_range",
         "diff_se",
+    ),
+    "degrees of freedom below 1": (
+        lambda: HET.test(
+            pl.DataFrame(
+                {"segment": ["a", "b"], "diff": [0.0, 1.0], "diff_se": 1.0, "diff_df": [0.5, 3.0]}
+            )
+        ),
+        "out_of_range",
+        "diff_df",
     ),
     "the error of the lift itself": (
         lambda: HET.test(pl.DataFrame({"segment": ["a", "b"], "lift": 0.5, "lift_se": 0.1})),

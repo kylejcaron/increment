@@ -32,11 +32,11 @@ by_country = incr.analyze(
 incr.heterogeneity.test(by_country)
 ```
 ```text
-revenue, treatment: the effect differs between segments (p = 2.1e-06 on lift and 1.28e-06 on diff)
+revenue, treatment: the effect differs between segments (p = 2.25e-06 on lift and 1.37e-06 on diff)
 
 metric   arm        scale  segments  finding  p_value   spread  pooled  pooled_lower  pooled_upper
-revenue  treatment  lift   3         differs  2.1e-06   0.0566  0.0375  -0.1021       0.1989
-revenue  treatment  diff   3         differs  1.28e-06  1.1685  0.7654  -2.2501       3.7810
+revenue  treatment  lift   3         differs  2.25e-06  0.0566  0.0375  -0.1021       0.1989
+revenue  treatment  diff   3         differs  1.37e-06  1.1685  0.7654  -2.2501       3.7810
 
 metric   arm        segment  scale  effect   effect_lower  effect_upper  confidence  shrunk   shrunk_lower  shrunk_upper
 revenue  treatment  apac     lift   -0.0087  -0.0425       0.0264        0.95        -0.0059  -0.0397       0.0290
@@ -56,7 +56,7 @@ incr.heterogeneity.contrast(by_country, "us", "eu")  # two segments chosen befor
 incr.heterogeneity.rollout(by_country, cost_diff=0.60)  # it costs 60 cents a user
 ```
 ```text
-revenue, treatment: the effect is higher in us than in eu, lift 0.0898 (0.0437 to 0.138, confidence 0.95)
+revenue, treatment: the effect is higher in us than in eu, lift 0.0898 (0.0436 to 0.138, confidence 0.95)
 revenue, treatment, cost 0.6 per unit (3.02% of control): gains in us (chance 99%)
 
 metric   arm        scale  verdict  cost    segments  chosen  value   value_uncorrected  selection_bias
@@ -71,11 +71,11 @@ revenue  treatment  us       diff   2.1342   True    1.0000
 **What to know**
 
 - **Act on `gains`, not on `expected_gain`.** `gains` means that a segment gains more than it costs with a chance of at least 95%; with no effect anywhere it was still the verdict in 4 to 9 of 100 experiments. `expected_gain` is no evidence: in such experiments it is the verdict about half of the time.
-- **Few segments hide a real difference.** Not found is not absent; `incr.heterogeneity.test_power([0.017, 0.016, 0.017], spread=0.05)` gives the chance of finding a spread, from the errors (`log_lift_se`) you expect.
-- **Small or skewed segments raise false alarms.** With ten segments of 180 against 20 users and skewed revenue, `test` claimed a difference in 19% of experiments that had none, on the lift.
+- **Few segments hide a real difference.** Not found is not absent; `incr.heterogeneity.test_power([0.017, 0.016, 0.017], spread=0.05)` gives the chance of finding a spread, from the errors (`log_lift_se`) you expect. It takes errors as known, so below about 50 units an arm it promises too much: by 1 to 3 points at 20, 8 to 16 at 5.
+- **Small or skewed segments raise false alarms.** With ten segments of 180 against 20 users and skewed revenue, `test` claimed a difference in 14% of experiments that had none, on the lift (6% on the difference). With values close to normal, `test` claims a difference that is not there in about 5% of experiments, even at 5 users an arm: it allows for errors measured on few units, as `contrast` does.
 - **A shrunk interval is slightly narrow:** 93% held the truth with twelve segments, not 95%.
 - **Shrinking assumes that effects typically vary by 30% of control's average.** `prior_spread=` changes that share; where the average is near zero, as for a profit, give it in the metric's units: `prior_spread={"diff": 5.0}`.
-- Estimates from elsewhere work too: pass a table with `segment`, `lift` and `log_lift_se`, or `diff` and `diff_se`. `log_lift_se` is the error of `log(1 + lift)`; from the error of the lift itself it is `se / (1 + lift)`. With a column `experiment` in place of `segment`, the rows are experiments and `test` says so.
+- Estimates from elsewhere work too: pass a table with `segment`, `lift` and `log_lift_se`, or `diff` and `diff_se`. `log_lift_se` is the error of `log(1 + lift)`; from the error of the lift itself it is `se / (1 + lift)`. With a column `experiment` in place of `segment`, the rows are experiments and `test` says so. Give each segment's degrees of freedom as `diff_df` and `log_lift_df` where you have them. Without them the errors are taken as known, which finds differences too often in segments of few units. `min(n_control, n_treatment) - 1` is a safe value when nothing better is known.
 
 To plan for a difference of 10% between two segments, size a pair: `incr.sample_size(incr.heterogeneity.Pair(incr.Baseline.mean(20, 6), shares={"us": 0.4, "eu": 0.3}), lift=0.10)`.
 

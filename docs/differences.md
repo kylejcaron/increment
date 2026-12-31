@@ -123,7 +123,7 @@ The answer of 0.1 is wrong, or wrong in some cases. Mostly it gives no warning.
 | You | 0.1 | 0.2 |
 |---|---|---|
 | have one segment with nearly all of the information | the spread between segments can read 0 | right |
-| test small segments for a difference | up to 15% false alarms at 5 units per arm, without a word | the same test, with a note that it finds too much |
+| test small segments for a difference | up to 15% false alarms at 5 units per arm, without a word | Welch's test, by each segment's degrees of freedom: about 5% at 5 units per arm with values close to normal |
 | shrink segment differences in a metric's own units | dollars and cents give different answers; the "95%" intervals covered 23.5% | the default spread is a share of control's average |
 | ask which segments to roll out when no direction is declared | higher is taken as better, so slower segments are recommended | refused until the metric has `better=` |
 

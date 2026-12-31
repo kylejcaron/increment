@@ -6,6 +6,7 @@ Section numbers are those of docs/development/methods/heterogeneity.md.
 import math
 import sys
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, fields, replace
 from functools import partial
 from typing import Any, ClassVar, NamedTuple
@@ -19,12 +20,13 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.numerics import critical
+from increment.numerics import critical, welch_df
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
-from increment.result import Result, ResultRow
+from increment.result import DEGREES, Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
 from increment.tables import Piece, Printed, as_frame, as_text
+from increment.words import FEW_MEASURED
 
 SCALES = ("lift", "diff")
 PRIOR = 0.30  # typical spread between segments, as a share of control's mean, before looking (§4)
@@ -199,6 +201,7 @@ LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
 ALONE = {"lift": "_users_log_lift_se", "diff": "_users_diff_se"}
+ALONE_DEGREES = {"lift": "_users_log_lift_df", "diff": "_users_diff_df"}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
@@ -275,11 +278,12 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     column = "experiment" if "experiment" in given and "segment" not in given else "segment"
     if column in given:
         frame = frame.rename({column: "segment"})
-    held = [
-        name
-        for name in (*WORDS, *ENDS, *ERRORS.values(), *LEVELS, *COUNTS)
-        if name in frame.columns
-    ]
+    degree_routes = {
+        name: f"{name}=<degrees of freedom of at least 1, or empty where the error is known>"
+        for name in DEGREES.values()
+    }
+    wanted = (*WORDS, *ENDS, *ERRORS.values(), *DEGREES.values(), *LEVELS, *COUNTS)
+    held = [name for name in wanted if name in frame.columns]
     if "lift_se" in frame.columns and "log_lift_se" not in held:
         reason = "the error of log(1 + lift) is needed, and lift_se may be that of the lift itself"
         route = "a column log_lift_se: the error of the lift divided by 1 + lift"
@@ -295,14 +299,23 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        read = label if name in WORDS else partial(check_number, name)
+        number = partial(check_number, name, route=degree_routes.get(name))
+        read = label if name in WORDS else number
         columns[name] = [None if gone else read(value) for value, gone in cells]
+    degrees = {name: columns.pop(name) for name in DEGREES.values() if name in columns}
+    for name, cells in degrees.items():
+        if (least := min((one for one in cells if one is not None), default=1.0)) < 1.0:
+            refuse("out_of_range", field=name, value=least, route=degree_routes[name])
     for name in ERRORS.values():
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
     cells = zip(*columns.values(), strict=True)
     blank = {"metric": None, "arm": None}
-    rows = [ResultRow(**blank | dict(zip(held, line, strict=True))) for line in cells]
+    rows = []
+    for i, line in enumerate(cells):
+        # A blank cell stays: the error is known by intent, unlike a table without the column.
+        extra = {name: one[i] for name, one in degrees.items()}
+        rows.append(ResultRow(**blank | dict(zip(columns, line, strict=True)), extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
         reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
@@ -362,6 +375,17 @@ def _error(row: ResultRow, scale: str) -> float | None:
     return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
 
 
+def _df_name(row: ResultRow, scale: str) -> str:
+    """The column of `extra` for the degrees of freedom of the error `_error` reads."""
+    return (ALONE_DEGREES if ALONE[scale] in row.extra else DEGREES)[scale]
+
+
+def _df(row: ResultRow, scale: str) -> float:
+    """The degrees of freedom of the error a segment is compared by; inf where it is known."""
+    df = row.extra.get(_df_name(row, scale))
+    return math.inf if df is None else df
+
+
 def _shared(row: ResultRow, scale: str) -> float:
     """The error a long-term row shares with its segments: its own, beyond its users' part."""
     own, alone = getattr(row, ERRORS[scale]), row.extra.get(ALONE[scale])
@@ -397,6 +421,7 @@ class _Siblings:
     used: list[ResultRow]
     y: np.ndarray
     v: np.ndarray
+    df: np.ndarray
     shared: np.ndarray
     lost: dict[str, int]
 
@@ -406,10 +431,11 @@ class _Siblings:
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
         shared = np.array([_shared(row, scale) for row, _ in used])
+        df = np.array([_df(row, scale) for row, _ in used])
         few = sum(one is None and row.reason in NEVER_MEMBER for row, one in found)
         lost = {"lost_to_counts": few, "lost_to_outcomes": len(rows) - len(used) - few}
         return cls(
-            dict(zip(KEYS, key, strict=True)), rows, [r for r, _ in used], y, v, shared, lost
+            dict(zip(KEYS, key, strict=True)), rows, [r for r, _ in used], y, v, df, shared, lost
         )
 
     @property
@@ -433,10 +459,53 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
+def _with_an_error(row: ResultRow, scales: Iterable[str]) -> list[str]:
+    """The scales on which the row has an error."""
+    return [scale for scale in scales if getattr(row, ERRORS[scale]) is not None]
+
+
+def _taken_as_known(row: ResultRow, scales: Iterable[str]) -> bool:
+    """Whether an error of the row lacks the degrees of freedom it should have."""
+    return row.method != "exact" and any(
+        math.isinf(_df(row, scale)) for scale in _with_an_error(row, scales)
+    )
+
+
+def _can_be_given(row: ResultRow, scales: Iterable[str]) -> bool:
+    """Whether the key is absent; None means that the error is known by intent.
+
+    A Wald row, an effect on takers or uptake, is Normal over single units however old it is.
+    """
+    return row.method not in ("exact", "wald") and any(
+        _df_name(row, scale) not in row.extra for scale in _with_an_error(row, scales)
+    )
+
+
+def _of_errors(rows: Sequence[ResultRow], scales: Sequence[str]) -> str:
+    """What a note says of the errors of these rows, compared on `scales`."""
+    if all(row.method == "exact" for row in rows):
+        return FEW_MEASURED["counted"]
+    if not any(_taken_as_known(row, scales) for row in rows):
+        return FEW_MEASURED["allowed"]
+    said = FEW_MEASURED["known"]
+    if any(_can_be_given(row, scales) for row in rows):
+        said = f"{said}: {FEW_MEASURED['mend']}"
+    return said
+
+
 def _small(
-    key: tuple, members: Collection[ResultRow], word: str = "segments", omit: str | None = None
+    key: tuple,
+    members: Collection[ResultRow],
+    word: str = "segments",
+    omit: str | None = None,
+    scales: Sequence[str] = SCALES,
+    fixed: str | None = None,
 ) -> list[Note]:
-    """The cautions about a group: small segments, and an error its rows share; not that of `omit`."""
+    """The cautions about a group: small segments, and an error its rows share; not that of `omit`.
+
+    Whether errors were taken as known is judged on `scales`, those compared; `fixed` names a
+    sentence that holds whatever the rows hold.
+    """
     units, clusters = {}, {}
     for row in members:
         n = [row.n_control, row.n_treatment]
@@ -458,15 +527,16 @@ def _small(
     notes = []
     for code, (found, what, words) in said.items():
         if found:
-            message = (
-                f"{words} in {listed(map(_plain, found), word)}: errors measured on so few {what} are themselves uncertain, "
-                "so differences are found too often"
-            )
+            shown = [row for row in members if row.segment in found]
+            said = FEW_MEASURED[fixed] if fixed else _of_errors(shown, scales)
+            said = said.format(what=what, word=word)
+            message = f"{words} in {listed(map(_plain, found), word)}: {said}"
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     if any(ALONE["diff"] in row.extra for row in members):
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
-    # A table's row has no `extra`, where a result's says what an index's weights add.
-    if any(row.method == "index" and not row.extra for row in members):
+    # A result's `extra` says what an index's weights add; a table's holds degrees of freedom alone.
+    degrees = set(DEGREES.values())
+    if any(row.method == "index" and not row.extra.keys() - degrees for row in members):
         notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
     return [note for note in notes if note.code != omit]
 
@@ -481,7 +551,7 @@ def test(
     alpha: float | None = None,
     prior_spread: float | Mapping[str, float] = PRIOR,
 ) -> Answer:
-    """Whether effects differ between the segments of a result, by Cochran's test.
+    """Whether effects differ between the segments of a result, by Welch's test on Cochran's Q.
 
     Each metric is tested on its lift and on its difference, because equal lifts are not equal
     differences where segments have different averages. A noisy segment's effect is also drawn
@@ -493,7 +563,8 @@ def test(
     `result` may also be a table of estimates made elsewhere, a row for each segment, with columns
     named as in a result's full detail: `segment`, and `lift` with `log_lift_se`, or `diff` with
     `diff_se`. `log_lift_se` is the error of log(1 + lift): if your tool gives the error of the lift
-    itself, divide it by 1 + lift. `metric` and `arm` tell several apart;
+    itself, divide it by 1 + lift. The table may hold `diff_df` and `log_lift_df`, the degrees of
+    freedom of its errors; an error without them is taken as known. `metric` and `arm` tell several apart;
     `alpha` is then 0.05, and shrunk differences need `control`, each segment's mean there.
     Rows named by `experiment` instead of `segment` are experiments, and the answer says so.
     """
@@ -579,7 +650,7 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     known = {**group.key, "scale": scale, "segments": len(group.y), **group.lost}
     if len(group.y) < 2:
         return Difference(**known, reason="too_few_segments"), False
-    found = spread_of(group.y, group.v, alpha)
+    found = spread_of(group.y, group.v, alpha, group.df)
     # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
     df = next((row.extra["_shared_df"] for row in group.used if "_shared_df" in row.extra), None)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df)
@@ -723,7 +794,9 @@ def contrast(
 
     To look at every pair, use `test`: some pair of many is always far apart. `metric`, `arm` and
     `estimand` are needed where the result has more than one. `result` and `alpha` are as in
-    `test`, and so is the error of a conversion's lift: that of its counts.
+    `test`, and so is the error of a conversion's lift: that of its counts. The interval is
+    Student's t at the two segments' degrees of freedom, so that it agrees with `test` on two
+    segments.
     """
     _not_arms(result, label(segment), label(against))
     source = _opened(result)
@@ -763,7 +836,12 @@ def contrast(
         refuse("conflicting_option", field="against", value=against, route=route, reason=reason)
     (one, var_one), (other, var_other) = pair
     apart, se = one - other, math.sqrt(var_one + var_other)
-    half = critical(alpha / 2.0, None) * se
+    one_df, other_df = (_df(rows[label(name)], scale) for name in (segment, against))
+    df = None  # Normal where both errors are known
+    if min(one_df, other_df) < math.inf:
+        with suppress(ZeroDivisionError):  # a term too small for a float adds nothing: Normal
+            df = welch_df(math.sqrt(var_one), one_df, math.sqrt(var_other), other_df)
+    half = critical(alpha / 2.0, df) * se
     (effect, lower, upper), lost = _shown((apart, apart - half, apart + half), scale)
     if lost:
         route = "alpha=<a larger level>, or the metric in larger units"
@@ -778,7 +856,13 @@ def contrast(
         effect_upper=upper,
         confidence=1.0 - alpha,
         notes=tuple(
-            _small(key, (rows[label(segment)], rows[label(against)]), omit="shared_error_unknown")
+            _small(
+                key,
+                (rows[label(segment)], rows[label(against)]),
+                source.word,
+                omit="shared_error_unknown",
+                scales=(scale,),
+            )
         ),
     )
 
@@ -832,12 +916,9 @@ def rollout(
     priors = _checked_priors(prior_spread)
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
-        notes += [
-            note
-            for note in _small(key, members, source.word, omit="weights_error_left_out")
-            if note not in notes
-        ]
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
+        said = _small(key, members, source.word, "weights_error_left_out", fixed="rollout")
+        notes += [note for note in said if note not in notes]
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
         row, ones, chances = _rollout(group, scale, cost, prior)

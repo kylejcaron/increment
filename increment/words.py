@@ -53,6 +53,11 @@ _TABLE = {
     ("log_lift_se",): "the standard error of log(1 + lift), the scale on which a lift is tested",
     ("diff_se",): "the standard error of the diff, in the metric's units",
     ("df",): "the degrees of freedom of the test: the fewer, the wider the interval",
+    (
+        "log_lift_df",
+        "diff_df",
+    ): "the degrees of freedom of a segment's log_lift_se and diff_se, by which segments are "
+    "compared; empty where the error is taken as known",
     ("role",): "what the metric is for: a primary or a guardrail decides, a secondary informs",
     (
         "alternative",
@@ -168,6 +173,20 @@ VERDICTS = {
     "pass": "every primary metric and guardrail is shown to be as declared, and the arm sizes fit",
     "block": "a primary metric, a guardrail or the arm sizes stand in the way",
     "not_evaluated": "something a decision needs is missing",
+}
+# What a note on segments with few units or clusters says of their errors.
+FEW_MEASURED = {
+    "allowed": "errors measured on so few {what} are themselves uncertain: the test and the "
+    "comparison of two {word} allow for that, the shrunken effects and the rollout do not, and "
+    "with skewed values a difference in lift is still found too often",
+    "known": "errors measured on so few {what} are themselves uncertain, and these were taken as "
+    "known, so differences are found too often",
+    "counted": "the errors of these conversions come from their counts and are taken as known",
+    "rollout": "errors measured on so few {what} are themselves uncertain, and the chances of a "
+    "rollout take them as known: more {what} are the remedy",
+    # Added only where the degrees of freedom can still be given.
+    "mend": "give each row's degrees of freedom as diff_df and log_lift_df, or analyze the data "
+    "again if this result was saved without them",
 }
 
 _WAIT = "Wait for more units."

@@ -181,6 +181,7 @@ def estimates(
         # The errors of these users alone, which segments of one index are compared by.
         df = cast(int, index.units) - len(weights) - 1
         users = {"_users_diff_se": diff.se, "_users_log_lift_se": log and log.se, "_shared_df": df}
+        users |= {"_users_diff_df": diff.df, "_users_log_lift_df": log and log.df}
         known = replace(known, extra=users)
         log, diff = log and _with_error(log, errors[0], df), _with_error(diff, errors[1], df)
         if log and log.se >= compare.UNRELIABLE:
