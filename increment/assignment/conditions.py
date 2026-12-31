@@ -16,17 +16,17 @@ def kind_of(value: object) -> str | None:
     """``"text"``, ``"truth"``, ``"number"`` (finite), or ``None`` for any other value."""
     if isinstance(value, str):
         return "text"
+    # NumPy's own kinds, by name: its truth value ("bool" or "bool_" by version) is no bool,
+    # and its duration passes for a Real.
     kind = type(value)
-    # NumPy's truth value is no bool and no Real; its name differs between NumPy 1 and 2.
-    if isinstance(value, bool) or (
-        kind.__module__ == "numpy" and kind.__name__ in ("bool", "bool_")
-    ):
+    numpy_kind = kind.__name__ if kind.__module__ == "numpy" else None
+    if isinstance(value, bool) or numpy_kind in ("bool", "bool_"):
         return "truth"
-    if not isinstance(value, (numbers.Real, Decimal)):
+    if numpy_kind == "timedelta64" or not isinstance(value, (numbers.Real, Decimal)):
         return None
     try:
         finite = math.isfinite(float(value))
-    except (OverflowError, TypeError, ValueError):
+    except (OverflowError, ValueError):
         return None
     return "number" if finite else None
 
