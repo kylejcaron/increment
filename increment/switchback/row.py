@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping
 from fractions import Fraction
 
 from increment.cells import Effect, Key, Note, Row, Test
+from increment.compare import weak
 from increment.metrics import Metric
 from increment.numerics import fieller_set, interval, p_value, t_quantile
 from increment.switchback.schedule import counts, kept
@@ -52,7 +53,7 @@ def untested(found: SwitchbackEstimate, test: Test) -> str | None:
     """Why the estimate has no test; at this level an arm's mean denominator may be too close to
     zero for its own error (§3.1)."""
     for _, relative, df in found.denominators:
-        if relative and Fraction(t_quantile(test.level / 2.0, df)) ** 2 * relative >= 1:
+        if relative and weak(relative, Fraction(t_quantile(test.level / 2.0, df)) ** 2):
             return "weak_denominator"
     return found.reason
 

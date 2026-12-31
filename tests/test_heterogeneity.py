@@ -517,6 +517,25 @@ def test_lost_segments_are_counted_by_what_lost_them():
     assert reasons == {"lone": "too_few_units", "x": None, "y": None, "z": None}
 
 
+def test_a_segment_whose_denominator_is_too_close_to_zero_is_lost_with_that_reason():
+    """In "z" treatment's mean denominator lies 1.5 of its errors above zero, below t(0.025, 9)."""
+    steady = {"y": [3.0, 8.0] * 5, "w": [1.0, 2.0] * 5}
+    arms = {"x": (steady, steady), "y": (steady, {"y": [4.0, 9.0] * 5, "w": [1.0, 2.0] * 5})}
+    arms["z"] = steady, {"y": [15.0, 20.0, *[0.0] * 8], "w": [5.0, 5.0, *[0.0] * 8]}
+    parts = [
+        pl.DataFrame({"place": place, "arm": arm, **values})
+        for place, pair in arms.items()
+        for arm, values in zip(("c", "t"), pair, strict=True)
+    ]
+    result = incr.analyze(
+        pl.concat(parts), arm="arm", control="c", metrics=[incr.ratio("y", "w")], by="place"
+    )
+    for row in HET.test(result).rows:
+        assert (row.lost_to_outcomes, row.reason) == (1, "lost_to_outcomes")
+    reasons = {(one.segment, one.scale): one.reason for one in HET.test(result).segments}
+    assert reasons["z", "lift"] == reasons["z", "diff"] == "weak_denominator"
+
+
 def test_a_segment_without_one_of_the_arms_is_lost_to_counts():
     lone = USERS.filter(~((pl.col("place") == "lone") & (pl.col("arm") == "t")))
     row = HET.test(analyzed(lone, metrics=METRICS[:1])).rows[0]

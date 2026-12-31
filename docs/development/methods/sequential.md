@@ -135,7 +135,7 @@ State per arm: `n`, the means, the centred scatter `S`. Variances divide by `n²
 
 the last entry only with a covariate: `x̄` moves with both arms. `V(r) = Σ_a h_a(r)' S_a h_a(r) / n_a²`; collect the constant, cross and square terms as `v0`, `v1`, `v2`.
 
-**Reasons after readiness**, first that holds: no arm's `X` varies → `zero_covariate_variance`; a denominator mean is 0 → `zero_denominator_mean`; a denominator is not positive, or `M_D² <= K · var(M_D)` → `denominator_near_zero`; an arm's own variance or `V(r0)` is 0 → `zero_arm_variance` (`aj:467-503`). `var(M_D)` uses the gradient `(0, 1, -θ_D n_other/N)` in its arm and `(0, 0, θ_D n_other/N)` in the other (`aj:203-214`). The strict test on `M_D` uses the same `K` as the set, so a wider level can make a row available: ran `threshold.ratio_denominators.near_zero_wide_alpha`.
+**Reasons after readiness**, first that holds: no arm's `X` varies → `zero_covariate_variance`; a denominator mean is 0 → `zero_denominator_mean`; a denominator is not positive, or `M_D² <= K · var(M_D)` (the plain comparison's rule of `plain.md` §6.4, with the boundary's square as the critical value's) → `denominator_near_zero`; an arm's own variance or `V(r0)` is 0 → `zero_arm_variance` (`aj:467-503`). `var(M_D)` uses the gradient `(0, 1, -θ_D n_other/N)` in its arm and `(0, 0, θ_D n_other/N)` in the other (`aj:203-214`). The strict test on `M_D` uses the same `K` as the set, so a wider level can make a row available: ran `threshold.ratio_denominators.near_zero_wide_alpha`.
 
 A conversion's count is exact; everything else follows from it. A ratio's two parts come from the same units, and a missing part refuses.
 

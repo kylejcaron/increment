@@ -430,6 +430,8 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     """Why a segment does not take part."""
     if getattr(row, scale) is not None and _error(row, scale):
         return "not_representable"  # it has an error, whose square no float holds
+    if row.reason == "weak_denominator":  # its error is withheld, not missing
+        return row.reason
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 

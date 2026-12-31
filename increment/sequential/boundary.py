@@ -17,7 +17,7 @@ from typing import NamedTuple
 from scipy import special
 
 from increment.cells import Test
-from increment.compare import slope
+from increment.compare import slope, weak
 from increment.moments import Moments, covariance, exact_mean, spread
 from increment.numerics import Ends, quadratic_set, up
 
@@ -131,8 +131,8 @@ class JointArms:
         square = gap * gap / variance
         return self.boundary.log_e(square if self.steady is None else min(square, self.steady))
 
-    def _resolved(self, square: Fraction) -> bool:
-        return self.steady is None or self.steady > square
+    def _resolved(self, square: Fraction | float) -> bool:
+        return self.steady is None or not weak(1 / self.steady, Fraction(square))
 
     def cut(self, test: Test) -> LiftBounds:
         """The lifts not ruled out at the level of a test, and its verdict (§2.2, §4.1)."""
