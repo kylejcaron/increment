@@ -37,7 +37,7 @@ The 27 that do not agree are pairs of headlines without a single click: SciPy gi
 
 ## Conversions: every table that can occur
 
-Below about 2,100 conversions in an arm Increment uses an exact test of its own. No other tool gives its numbers, but the reference cases below hold its p-value to exact2x2, which should agree on the verdict. Its false alarms can be computed instead of simulated: give it every table that can occur, and add up the chance of those it calls a finding.
+Below about 2,100 conversions in an arm Increment uses an exact test of its own. No other tool gives its numbers, but the reference cases below hold its p-value of no effect to exact2x2's, on the same side of each level. Its false alarms can be computed instead of simulated: give it every table that can occur, and add up the chance of those it calls a finding.
 
 - For 24 real pairs of headlines, at five rates each, that chance was at most 4.95% at a level of 5%.
 - On 118,325 real pairs it has 29,718 findings where Fisher's exact test has 28,512. It gives the same verdict in 117,095.
