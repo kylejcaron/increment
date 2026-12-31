@@ -171,7 +171,10 @@ def _subtitle(page: Page) -> str:
     arms = list(dict.fromkeys(row.arm for row in result.rows))
     held = [f"{', '.join(arms)} against {result.rows[0].control_arm}"] if arms else []
     sizes, shares = result.sample_ratio, page.views.shares
-    if straddled(sizes):
+    if result.spec.design.kind == "interleaved":  # its arm sizes are pairs, not users
+        users = next((row.n_control for row in result.rows if row.n_control is not None), None)
+        held += [] if users is None else [f"{users:,} users"]
+    elif straddled(sizes):
         held.append(", ".join(f"{n:,} clusters in {arm}" for arm, n in sizes.counts.items()))
     elif sizes.counts:
         held.append(f"{sum(sizes.counts.values()):,} {'clusters' if sizes.clusters else 'units'}")

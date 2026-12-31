@@ -293,6 +293,7 @@ COMBINED = {  # a row, by how it begins: the options of the metric, and those of
         {"design": incr.Encouragement(uptake="took", exclusion="nothing else")},
     ),
     "`Observational(...)`": ({}, {"design": incr.Observational(adjust=["age"])}),
+    "`Interleaved(...)`": ({}, {"design": incr.Interleaved()}),
     "a switchback schedule": (
         {},
         {

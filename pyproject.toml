@@ -83,6 +83,7 @@ core-test = [
 dev = [
     { include-group = "core-test" },
     "altair>=6.3.0",
+    "coeftable>=0.16.0",
     "marimo>=0.25.2",
     "nox>=2026.10.20",
     "packaging>=24.0",

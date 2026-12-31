@@ -46,6 +46,7 @@ That shows what changed. To ask whether you can ship, say what has to be true on
 |---|---|
 | Stores or cities take turns | [Switchbacks](guides/switchbacks.md) |
 | We can offer it, not make people use it | [Encouragement](guides/encouragement.md) |
+| Every user sees two rankers' results in one list | [Interleaving](guides/interleaving.md) |
 | People chose for themselves | [Not randomized](guides/not-randomized.md) |
 | Users are in two experiments at once | [Overlap](guides/overlap.md) |
 
