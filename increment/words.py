@@ -180,8 +180,10 @@ FEW_MEASURED = {
     "comparison of two segments allow for that, the shrunken effects and the rollout do not, and "
     "with skewed values a difference in lift is still found too often",
     "known": "errors measured on so few {what} are themselves uncertain, and these were taken as "
-    "known, so differences are found too often: give each row's degrees of freedom as diff_df "
-    "and log_lift_df, or analyze the data again if this result was saved without them",
+    "known, so differences are found too often",
+    # Added only where the degrees of freedom can still be given.
+    "mend": "give each row's degrees of freedom as diff_df and log_lift_df, or analyze the data "
+    "again if this result was saved without them",
 }
 
 _WAIT = "Wait for more units."

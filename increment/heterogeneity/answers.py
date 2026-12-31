@@ -6,6 +6,7 @@ Section numbers are those of docs/development/methods/heterogeneity.md.
 import math
 import sys
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, fields, replace
 from functools import partial
 from typing import Any, ClassVar, NamedTuple
@@ -369,10 +370,14 @@ def _error(row: ResultRow, scale: str) -> float | None:
     return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
 
 
+def _df_name(row: ResultRow, scale: str) -> str:
+    """The column of `extra` for the degrees of freedom of the error `_error` reads."""
+    return (ALONE_DEGREES if ALONE[scale] in row.extra else DEGREES)[scale]
+
+
 def _df(row: ResultRow, scale: str) -> float:
     """The degrees of freedom of the error a segment is compared by; inf where it is known."""
-    names = ALONE_DEGREES if ALONE[scale] in row.extra else DEGREES
-    df = row.extra.get(names[scale])
+    df = row.extra.get(_df_name(row, scale))
     return math.inf if df is None else df
 
 
@@ -456,6 +461,14 @@ def _taken_as_known(row: ResultRow) -> bool:
     )
 
 
+def _can_be_given(row: ResultRow) -> bool:
+    """Whether degrees of freedom were never told, unlike None: the analysis itself uses the Normal."""
+    return row.method != "exact" and any(
+        getattr(row, ERRORS[scale]) is not None and _df_name(row, scale) not in row.extra
+        for scale in SCALES
+    )
+
+
 def _small(
     key: tuple, members: Collection[ResultRow], word: str = "segments", omit: str | None = None
 ) -> list[Note]:
@@ -481,8 +494,11 @@ def _small(
     notes = []
     for code, (found, what, words) in said.items():
         if found:
-            known = any(_taken_as_known(row) for row in members if row.segment in found)
+            shown = [row for row in members if row.segment in found]
+            known = any(map(_taken_as_known, shown))
             said_of = FEW_MEASURED["known" if known else "allowed"].format(what=what)
+            if any(map(_can_be_given, shown)):
+                said_of = f"{said_of}: {FEW_MEASURED['mend']}"
             message = f"{words} in {listed(map(_plain, found), word)}: {said_of}"
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     if any(ALONE["diff"] in row.extra for row in members):
@@ -790,7 +806,8 @@ def contrast(
     one_df, other_df = (_df(rows[label(name)], scale) for name in (segment, against))
     df = None  # Normal where both errors are known
     if min(one_df, other_df) < math.inf:
-        df = welch_df(math.sqrt(var_one), one_df, math.sqrt(var_other), other_df)
+        with suppress(ZeroDivisionError):  # a term too small for a float adds nothing: Normal
+            df = welch_df(math.sqrt(var_one), one_df, math.sqrt(var_other), other_df)
     half = critical(alpha / 2.0, df) * se
     (effect, lower, upper), lost = _shown((apart, apart - half, apart + half), scale)
     if lost:
