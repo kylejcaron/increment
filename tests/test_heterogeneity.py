@@ -122,6 +122,8 @@ def welch_p(y, v, df):
 R_MEANS = [-0.390403996437171, -0.32792386539069623, -0.16481399365209595, 0.10589485383108019]
 R_VARIANCES = [0.42038023287866499, 3.7024659025688087, 0.13684072694171673, 8.9269646742407467]
 R_SIZES = [5, 8, 12, 30]
+R_W = np.array(R_SIZES) / R_VARIANCES
+CHI_SQUARE = stats.chi2.sf((R_W * (R_MEANS - R_W @ R_MEANS / R_W.sum()) ** 2).sum(), 3)
 
 
 @pytest.mark.parametrize(
@@ -129,6 +131,7 @@ R_SIZES = [5, 8, 12, 30]
     [
         ([4.0, 7.0, 11.0, 29.0], 0.850952203956762),  # R's
         ([4.0, 7.0, 11.0, None], None),  # an empty cell is an error taken as known
+        ([1e200] * 4, CHI_SQUARE),  # so many are as good as known
     ],
 )
 def test_welchs_test_takes_each_segments_degrees_of_freedom(df, expected):

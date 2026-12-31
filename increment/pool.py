@@ -56,7 +56,8 @@ def _p_of_q(q: float, shares: np.ndarray, df: np.ndarray | None) -> float:
     k = len(shares)
     lam = 0.0 if df is None else float(((1.0 - shares) ** 2 / df).sum())
     second = (k * k - 1) / (3.0 * lam) if lam else math.inf
-    if not math.isfinite(second):
+    # F is chi-square to rounding long before this, and fdtrc gives NaN near 1e160.
+    if second > 1e100:
         return float(special.chdtrc(k - 1, q))
     f = q / ((k - 1) + 2.0 * (k - 2) * lam / (k + 1))
     return float(special.fdtrc(k - 1, second, f))

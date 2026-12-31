@@ -276,11 +276,8 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     column = "experiment" if "experiment" in given and "segment" not in given else "segment"
     if column in given:
         frame = frame.rename({column: "segment"})
-    held = [
-        name
-        for name in (*WORDS, *ENDS, *ERRORS.values(), *LEVELS, *COUNTS)
-        if name in frame.columns
-    ]
+    wanted = (*WORDS, *ENDS, *ERRORS.values(), *DEGREES.values(), *LEVELS, *COUNTS)
+    held = [name for name in wanted if name in frame.columns]
     if "lift_se" in frame.columns and "log_lift_se" not in held:
         reason = "the error of log(1 + lift) is needed, and lift_se may be that of the lift itself"
         route = "a column log_lift_se: the error of the lift divided by 1 + lift"
@@ -298,14 +295,9 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
         read = label if name in WORDS else partial(check_number, name)
         columns[name] = [None if gone else read(value) for value, gone in cells]
-    degrees = {}
-    for name in DEGREES.values():
-        if name not in given:
-            continue
-        cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        degrees[name] = [None if gone else check_number(name, value) for value, gone in cells]
-        least = min((one for one in degrees[name] if one is not None), default=1.0)
-        if least < 1.0:
+    degrees = {name: columns.pop(name) for name in DEGREES.values() if name in columns}
+    for name, cells in degrees.items():
+        if (least := min((one for one in cells if one is not None), default=1.0)) < 1.0:
             route = f"{name}=<degrees of freedom of at least 1, or empty where the error is known>"
             refuse("out_of_range", field=name, value=least, route=route)
     for name in ERRORS.values():
@@ -316,7 +308,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     rows = []
     for i, line in enumerate(cells):
         extra = {name: one[i] for name, one in degrees.items() if one[i] is not None}
-        rows.append(ResultRow(**blank | dict(zip(held, line, strict=True)), extra=extra))
+        rows.append(ResultRow(**blank | dict(zip(columns, line, strict=True)), extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
         reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
@@ -517,7 +509,8 @@ def test(
     `result` may also be a table of estimates made elsewhere, a row for each segment, with columns
     named as in a result's full detail: `segment`, and `lift` with `log_lift_se`, or `diff` with
     `diff_se`. `log_lift_se` is the error of log(1 + lift): if your tool gives the error of the lift
-    itself, divide it by 1 + lift. `metric` and `arm` tell several apart;
+    itself, divide it by 1 + lift. The table may hold `diff_df` and `log_lift_df`, the degrees of
+    freedom of its errors; an error without them is taken as known. `metric` and `arm` tell several apart;
     `alpha` is then 0.05, and shrunk differences need `control`, each segment's mean there.
     Rows named by `experiment` instead of `segment` are experiments, and the answer says so.
     """
