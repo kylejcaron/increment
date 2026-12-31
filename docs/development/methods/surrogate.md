@@ -125,6 +125,14 @@ on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% 
 
 **The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. Wherever the interval leaves out the null, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown. The sentence under a verdict is written for a primary or a guardrail that is `better`, `worse` or `no_worse`.
 
+**Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
+
+**Calls.** For each arm, the outcome's own test and the test the row of §2 would have, two-sided, weights' error included: `higher`, `lower` or `inconclusive` at `α`, on the lift where both have one and else on the difference. The check prints the 3×3 table; the share that agree; the share that would agree by chance, `Σ_c p_c q_c` over the three calls, with `p` the outcome's shares and `q` the index's; and with `better=`, the precision and recall of the call to launch. A wrong weight shows only where the index's columns move; the print says in how many arms the index itself is seen to.
+
+**An arm or experiment without an estimate** (too few users, or none) keeps its reason and is left out of the average, the share and the calls. An arm without one is not added into its experiment's gap.
+
+**The same index.** `+` and `with_check` require the same outcome and columns, and the same constant and weights to nine digits (`math.isclose`, `rel_tol=1e-9`, `abs_tol=1e-12`); otherwise `conflicting_option`. The outcome counts because every scored column has constant 0 and weight 1. `+` also wants the same `alpha` and `better`, and no experiment named twice.
+
 ### By tenths of the index
 
 Each experiment is read a second time, with each user's tenth of the index as a segment. The users are those the experiment counts: control and every treatment arm with an estimate, with a value in the outcome and in each column. A tenth is the user's middle rank over all of them, arms together, as in §1: `⌊10 r_i / n⌋`. So equal values share a tenth, and there may be fewer than ten.
@@ -143,14 +151,6 @@ Tenths are formed after the change. A tenth's gap compares users at the same ind
 ### The joint shift
 
 Each experiment's `shift` is `inputs_shift` of its control users (§2). It is empty for a scored column and for fewer than two control users.
-
-**Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
-
-**Calls.** For each arm, the outcome's own test and the test the row of §2 would have, two-sided, weights' error included: `higher`, `lower` or `inconclusive` at `α`, on the lift where both have one and else on the difference. The check prints the 3×3 table; the share that agree; the share that would agree by chance, `Σ_c p_c q_c` over the three calls, with `p` the outcome's shares and `q` the index's; and with `better=`, the precision and recall of the call to launch. A wrong weight shows only where the index's columns move; the print says in how many arms the index itself is seen to.
-
-**An arm or experiment without an estimate** (too few users, or none) keeps its reason and is left out of the average, the share and the calls. An arm without one is not added into its experiment's gap.
-
-**The same index.** `+` and `with_check` require the same outcome and columns, and the same constant and weights to nine digits (`math.isclose`, `rel_tol=1e-9`, `abs_tol=1e-12`); otherwise `conflicting_option`. The outcome counts because every scored column has constant 0 and weight 1. `+` also wants the same `alpha` and `better`, and no experiment named twice.
 
 ## 4. Other users whose outcome is known
 
