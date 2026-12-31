@@ -233,7 +233,11 @@ A note says when fewer than 20 users are compared, or when a yes or no differs w
 
 ## How many users
 
-Size the test from a pilot: a short interleaved experiment of **the two rankers you want to test**. `per_user` is the table that `incr.analyze` reads. Here it is simulated:
+Size the test from a pilot: a small experiment with **the two rankers you want to test**, run for as long as the test will run. Users seen for longer click more, and the plan counts users like the pilot's. The [setup check](#check-the-setup-first) is not a pilot, as its two lists differ in another way than your rankers: it can ask for far too many users or too few.
+
+Some hundreds of users are enough. In simulations with about two clicks per ranker and 300 pilot users, for eight pilots in ten the users needed were 0.8 to 1.1 times the number planned; with 50 pilot users, 0.6 to 1.2 times. A note says so when the pilot is too small.
+
+`per_user` is the table that `incr.analyze` reads. Here it is simulated:
 
 ```python
 rng = np.random.default_rng(2)
@@ -256,7 +260,7 @@ pilot = incr.Baseline.from_data(
 incr.mde(pilot, n_total=5000)
 ```
 ```text
-InterleavedPlan(n_total=5000, lift=0.04203 (+4.203%) in the merged list, power=0.8, alpha=0.05,
+InterleavedPlan(n_total=5000, lift=0.04271 (+4.271%) in the merged list, power=0.8, alpha=0.05,
                 alternative='two-sided', pilot_units=2000)
 ```
 
@@ -267,18 +271,18 @@ incr.sample_size(pilot, lift=0.03)
 incr.power(pilot, lift=0.03, n_total=5000)
 ```
 ```text
-InterleavedPlan(n_total=9700, lift=0.03 (+3%) in the merged list, power=0.8, alpha=0.05,
+InterleavedPlan(n_total=10066, lift=0.03 (+3%) in the merged list, power=0.8, alpha=0.05,
                 alternative='two-sided', pilot_units=2000)
-InterleavedPlan(n_total=5000, lift=0.03 (+3%) in the merged list, power=0.5205, alpha=0.05,
+InterleavedPlan(n_total=5000, lift=0.03 (+3%) in the merged list, power=0.5058, alpha=0.05,
                 alternative='two-sided', pilot_units=2000)
 ```
 
 `diff=` takes the effect in clicks per user instead. `n_total` counts users, and each sees both rankers, so there is no `allocation=`. With a spec, the size is for the test the metric gets there.
 
-- **The lift is the one in the merged list**, not what a rollout would change. In the [simulations](#how-it-was-checked) it was 1.6 to 9 times a rollout's.
-- **Pilot the two rankers themselves.** The [setup check](#check-the-setup-first) is not a pilot: it can ask for far too many users or too few.
-- **Observe the pilot's users as long as the test's.** The plan counts users like the pilot's, and users seen for longer click more.
-- The pilot's own lift is taken out, so a pilot that had a winner serves too.
+- **The lift is the one in the merged list**, not what a rollout would change. In the [simulations](#how-it-was-checked) it was 1.6 to more than 20 times a rollout's.
+- A pilot that had a winner serves too. Its lift is taken out of a count; for a yes or no it is allowed for, not taken out.
+- A plan for a large lift, or for a yes or no, asks for more users than needed.
+- For ["earned more than the other"](#yes-or-no-and-one-vote-per-user), give `diff=`: a win for one ranker lowers control's average, so a lift of it is not what it seems.
 
 ### Before a pilot
 
@@ -305,6 +309,8 @@ shown = pl.DataFrame(
     ],
     infer_schema_length=None,
 )
+# As in the table above: a list that was logged twice would count its clicks twice.
+shown = shown.unique(["user", "request", "item"])
 counted = shown.filter(pl.col("ranker").is_not_null()).join(clicked, on=["user", "request", "item"])
 k = len(counted) / shown["user"].n_unique()  # counted clicks per user
 lift = 0.03
@@ -314,7 +320,7 @@ k, round(31 / (k * lift**2))  # users needed, roughly
 (1.0, 34444)
 ```
 
-Use the requests of as many days as the test will run. `31 / (k * lift**2)` is for an 80% chance to find the lift at `alpha=0.05`, two-sided. It asked for about a third to two thirds more users than needed in simulations, and never for too few. Replace it with a pilot when you have one.
+Use the requests of as many days as the test will run. `31 / (k * lift**2)` is for an 80% chance to find the lift at `alpha=0.05`, two-sided. In the eight simulated cases it asked for about a third to two thirds more users than needed. Replace it with a pilot when you have one.
 
 ## How it was checked
 
