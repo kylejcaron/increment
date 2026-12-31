@@ -3,19 +3,21 @@
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import NamedTuple, NoReturn
+from typing import Any, NamedTuple, NoReturn
 
 import increment as incr
 
 WHOLE, SEGMENTS, DAYS = "Results", "Effects by segment", "Effects by day"
 SHARES = "Arm sizes by day"
+SPLIT_DAYS = "Effects by segment and day"
+TREND = ("cumulative", "daily", "completed")  # the days shown unless some are named
 GIVEN = "only results were given, and this needs the data"
 
 
 class Missing(NamedTuple):
     """A view the page lacks: which, why, and the call or change that brings it."""
 
-    view: str
+    views: tuple[str, ...]  # every view this why and route refuse, each named once
     why: str
     route: str
 
@@ -25,7 +27,7 @@ class SegmentEffects:
     """The effects by the segments of one column."""
 
     result: incr.Result
-    differences: object = None  # what `incr.heterogeneity.test` says of them; None: it refused
+    differences: Any = None  # what `incr.heterogeneity.test` says of them; None: it refused
 
     @property
     def column(self) -> str:
@@ -39,6 +41,7 @@ class Views:
     whole: incr.Result | None = None
     splits: list[SegmentEffects] = field(default_factory=list)
     days: list[incr.Result] = field(default_factory=list)
+    split_days: list[incr.Result] = field(default_factory=list)
     checks: object = None  # `incr.health.check`
     shares: object = None  # `incr.health.by_day`
     missing: list[Missing] = field(default_factory=list)
@@ -47,7 +50,12 @@ class Views:
     @property
     def results(self) -> list[incr.Result]:
         """Every result, the one without segments and days first."""
-        return [*filter(None, [self.whole]), *(one.result for one in self.splits), *self.days]
+        return [
+            *filter(None, [self.whole]),
+            *(one.result for one in self.splits),
+            *self.split_days,
+            *self.days,
+        ]
 
     @property
     def metrics(self) -> dict[str, incr.Metric]:
@@ -67,7 +75,21 @@ class Views:
         why = refused.reason or incr.explain(refused.code)
         if refused.code == "missing_option":
             why = f"no {refused.field}= was given" + (f" ({why})" if refused.reason else "")
-        self.missing.append(Missing(view, why.rstrip("."), refused.route))
+        line = Missing((view,), why.rstrip("."), refused.route)
+        # Views refused for one reason and route share a line, which names each once.
+        for n, known in enumerate(self.missing):
+            if (known.why, known.route) == (line.why, line.route):
+                if view not in known.views:
+                    self.missing[n] = known._replace(views=(*known.views, view))
+                return
+        self.missing.append(line)
+
+    def forget(self, view: str) -> None:
+        """Take back that a view was refused, whole or for some metrics."""
+        for at, one in enumerate(self.missing):
+            kept = tuple(v for v in one.views if v.partition(":")[0] != view)
+            self.missing[at] = one._replace(views=kept)
+        self.missing = [one for one in self.missing if one.views]
 
     def split(self, result: incr.Result) -> None:
         """Take in a result by segment, and ask whether its segments differ."""
@@ -77,31 +99,49 @@ class Views:
         )
 
 
-def of_data(data: object, spec: incr.Spec | None, by: Sequence[str], trend: Sequence[str]) -> Views:
-    """Every reading the data allows. The one without segments and days must succeed."""
+def of_data(
+    data: object,
+    spec: incr.Spec | None,
+    by: Sequence[str],
+    trend: Sequence[str],
+    *,
+    explore: bool = True,
+) -> Views:
+    """Every reading the data allows. The one without segments and days must succeed, and is the only
+    one when the page does not `explore`.
+    """
     spec = spec or incr.Spec()
-    columns = dict.fromkeys([*filter(None, [spec.by]), *by])
+    columns = dict.fromkeys(filter(None, [spec.by, *by])) if explore else {}
     plan = spec.replace(by=None, trend=None)
     # How segments are corrected says nothing of rows for all units, where it can be refused.
     by_day = plan.replace(segment_correction=None, segment_fdr=None)
-    trends = [spec.trend] if spec.trend else [incr.Spec(trend=one).trend for one in trend]
+    asked = [spec.trend] if spec.trend else [incr.Spec(trend=one).trend for one in trend]
+    trends = (asked or list(TREND)) if explore else []
     source, summed = _read_once(data, by_day, list(columns), trends)
     views = Views(whole=incr.analyze(source, plan), saved=spec.saved)
     for column in columns:
         found = _most(views, f"{SEGMENTS} of {column}", source, plan, by=column)
         if found is not None:
             views.split(found)
-    for one in trends:
-        held = source if one == summed else data
-        found = _most(views, f"{DAYS}, {one}", held, by_day, trend=one)
-        if found is not None:
-            views.days.append(found)
-        elif len(views.missing) > 1 and views.missing[-1][1:] == views.missing[-2][1:]:
-            views.missing.pop()  # refused as the trend before it, such as for want of a date
+    for column in (None, *columns):
+        shown, view = views.days, DAYS
+        if column:
+            shown, view = views.split_days, f"{SEGMENTS} of {column} and by day"
+        for one in trends:
+            held = source if one == summed else data
+            found = _most(views, f"{view}, {one}", held, by_day, by=column, trend=one)
+            if found is not None:
+                shown.append(found)
+        # Without a window every unit is complete at once: no view of its own, unless it was named.
+        if trends and not (asked or column):
+            if _counted(shown, "completed") in ([], _counted(shown, "cumulative")):
+                trends.remove("completed")
+                shown[:] = [one for one in shown if one.spec.trend != "completed"]
+                views.forget(f"{view}, completed")
     views.checks = views.ask("Checks of the data", lambda: incr.health.check(source, plan))
     views.shares = views.ask(SHARES, lambda: incr.health.by_day(data, plan))
-    if not columns:
-        views.missing.append(Missing(SEGMENTS, "no column was named", "by='<column>'"))
+    if explore and not columns:
+        views.missing.append(Missing((SEGMENTS,), "no column was named", "by='<column>'"))
     return views
 
 
@@ -119,21 +159,27 @@ def of_results(results: Sequence[incr.Result]) -> Views:
         if not same or (spec.arm, spec.control) != (first.arm, first.control):
             reason = "the results do not share their metrics, arms and control"
             _refuse(reason, "the results of one experiment, or a page for each")
-        if spec.trend:
+        if spec.by and spec.trend:
+            views.split_days.append(result)
+        elif spec.trend:
             views.days.append(result)
         elif spec.by:
             views.split(result)
         else:
             views.whole = result
+    by, trend = ", by='<column>'", ", trend='cumulative'"
     calls = {
-        WHOLE: (views.whole, "incr.analyze(data, spec) among the results"),
-        SEGMENTS: (views.splits, "incr.analyze(data, spec, by='<column>') among the results"),
-        DAYS: (views.days, "incr.analyze(data, spec, trend='cumulative') among the results"),
-        SHARES: (None, "incr.dashboard.html(data, spec) in place of the results"),
+        WHOLE: (views.whole, ""),
+        SEGMENTS: (views.splits, by),
+        DAYS: (views.days, trend),
+        SPLIT_DAYS: (views.split_days, by + trend),
     }
-    views.missing += [
-        Missing(view, GIVEN, route) for view, (held, route) in calls.items() if not held
-    ]
+    for view, (held, options) in calls.items():
+        if not held:
+            route = f"incr.analyze(data, spec{options}) among the results"
+            views.missing.append(Missing((view,), GIVEN, route))
+    route = "incr.dashboard.html(data, spec) in place of the results"
+    views.missing.append(Missing((SHARES,), GIVEN, route))
     return views
 
 
@@ -154,7 +200,7 @@ def _read_once(
     return data, None
 
 
-def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str) -> object:
+def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str | None) -> Any:
     """The rows by segment or by day, of the metrics that have any: a quantile has none."""
     declared = views.whole.spec.metrics
 
@@ -182,24 +228,15 @@ def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str
     return views.ask(view, lambda: ask(kept))
 
 
+def _counted(days: Sequence[incr.Result], trend: str) -> list[tuple]:
+    """How many units each day of a trend counts."""
+    rows = [row for one in days if one.spec.trend == trend for row in one.rows]
+    return [(r.metric, r.arm, r.date, r.estimand, r.n_control, r.n_treatment) for r in rows]
+
+
 def _logged(data: object) -> bool:
     """Whether the data is an `incr.Exposures`; asking its class would load the warehouse."""
     return getattr(data, "kind", None) == "exposures"
-
-
-def check_parts(parts: Sequence[str], views: Views) -> None:
-    """Refuse a part that was named and would be empty, with the way to fill it."""
-    held = {
-        "results": (views.whole, WHOLE),
-        "segments": (views.splits, SEGMENTS),
-        "days": (views.days, DAYS),
-    }
-    for part, (found, view) in held.items():
-        if part in parts and not found:
-            route = "trend='cumulative', or parts=<without 'days'>"
-            unasked = Missing(view, "no trend is asked for", route)
-            lack = next((one for one in views.missing if one.view.startswith(view)), unasked)
-            _refuse(f"{part!r} has nothing to show: {lack.why}", lack.route, "parts", value=part)
 
 
 def check_symbols(symbols: Mapping[str, str] | None, views: Views) -> dict[str, str]:
@@ -211,6 +248,12 @@ def check_symbols(symbols: Mapping[str, str] | None, views: Views) -> dict[str, 
             reason = "it maps a metric's name to what its numbers are in"
             _refuse(reason, route, field="symbols", value=str(name), allowed=tuple(names))
     return dict(symbols or {})
+
+
+def refuse_empty(views: Views) -> NoReturn:
+    """Refuse a page on which nothing would stand, with the way to fill it."""
+    lack = next(iter(views.missing), Missing((DAYS,), "nothing was asked for", "by='<column>'"))
+    _refuse(f"the parts named have nothing to show: {lack.why}", lack.route, "parts")
 
 
 def _refuse(reason: str, route: str, field: str = "data", **about: object) -> NoReturn:

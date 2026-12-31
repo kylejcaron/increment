@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Any, NoReturn, TypedDict, Unpack
 
 from increment import __version__, _units
-from increment.design import Encouragement, Observational, Randomized, Sequential, label
+from increment.design import (
+    Encouragement,
+    Interleaved,
+    Observational,
+    Randomized,
+    Sequential,
+    label,
+)
 from increment.errors import (
     ALTERNATIVES,
     check_alpha,
@@ -32,7 +39,10 @@ GOOD = {"greater": "higher", "less": "lower"}  # the good side a one-sided `alte
 COLUMNS = ("arm", "unit", "by", "exposed", "date")
 FORMAT = 1  # of saved files; a file with another number is refused
 UNIT_VALUES = ("prior", "index")  # the options of a metric whose values are a unit's
-VALUES = {value.kind: value for value in (Randomized, Encouragement, Observational, Sequential)}
+VALUES = {
+    value.kind: value
+    for value in (Randomized, Encouragement, Interleaved, Observational, Sequential)
+}
 _UNSET: Any = None
 
 
@@ -112,7 +122,8 @@ class Spec:
     @property
     def segment_rule(self) -> tuple[str, float]:
         """How segments are selected together: the correction, and the rate "fdr" is held at."""
-        rate = 0.10 if self.segment_fdr is None else self.segment_fdr
+        by_plan = 0.10 if self.sequential is None else self.fdr
+        rate = by_plan if self.segment_fdr is None else self.segment_fdr
         if self.trend is not None:  # rows of days are for watching: none is selected
             return self.segment_correction or "none", rate
         by_design = "none" if self.design.kind == "encouragement" else "fdr"

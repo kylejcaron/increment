@@ -44,6 +44,20 @@ def same(found, expected) -> None:
             assert held == wanted, name
 
 
+@pytest.mark.parametrize("given", ["data", "result"])
+def test_a_merged_list_is_not_scaled_to_the_site(given):
+    data = tiny([0, 2, 4], [3, 5, 7]).with_columns(user=pl.int_range(pl.len()) % 3)
+    names = {"arm": "arm", "control": "a", "unit": "user", "design": incr.Interleaved()}
+    with pytest.raises(incr.Unsupported) as refused:
+        if given == "data":
+            impact(data, metrics=[MEAN], site_total=40, **names)
+        else:
+            impact(incr.analyze(data, metrics=[MEAN], **names), site_total=40)
+    assert refused.value.field == "design"
+    assert "rollout" in str(refused.value)
+    assert "you multiply" not in refused.value.route
+
+
 def test_a_mean_by_hand():
     """Means 2 and 5, both variances 4: six units gain 3 each, three of which are in the 40."""
     found = impact(tiny([0, 2, 4], [3, 5, 7]), metrics=[MEAN], site_total=40, **ASKED)

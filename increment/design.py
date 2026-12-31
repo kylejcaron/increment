@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from numbers import Number
+from numbers import Integral, Number
 from typing import Any, ClassVar
 
 from increment.errors import (
@@ -108,6 +108,34 @@ class Encouragement:
         least = check_number("min_first_stage_z", self.min_first_stage_z, above=0.0)
         keep(self, min_first_stage_z=least)
         _check_assignment(self)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Interleaved:
+    """Every unit saw both arms in one merged list; an outcome is credited to the arm that placed its item."""
+
+    first_picks: Mapping[Any, int] | None = field(default=None, hash=False)
+    # arm -> the competing pairs in which its item was placed first, over every merged list that is
+    # read, clicked or not
+    kind: ClassVar[str] = "interleaved"
+    __repr__ = _as_given
+
+    def __post_init__(self) -> None:
+        if self.first_picks is not None:
+            keep(self, first_picks=_picks(self.first_picks))
+
+
+def _picks(given: object) -> dict[str, int]:
+    """The two arms' counts under text labels."""
+    pairs = given.items() if isinstance(given, Mapping) else ()
+    picks = {label(arm): count for arm, count in pairs}
+    counts = picks.values()
+    whole = all(isinstance(n, Integral) and not isinstance(n, bool) and n >= 0 for n in counts)
+    if len(picks) != 2 or len(pairs) != 2 or None in picks or not whole:
+        route = "first_picks={'<control>': <pairs it placed first>, '<the other ranker>': <pairs>}"
+        reason = "it is the count, 0 or more, of each of the two rankers"
+        refuse("invalid_option", field="first_picks", value=given, route=route, reason=reason)
+    return {arm: int(count) for arm, count in picks.items()}
 
 
 @renamed

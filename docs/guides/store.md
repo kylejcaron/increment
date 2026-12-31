@@ -47,7 +47,7 @@ shape: (2, 5)
 
 `store.load("checkout")` gives the last run, `run="week 1"` a named one, `before="2025-03-01"` the last one before a day. A name is never overwritten; left out, it is the time. `verdict` is what the result concluded, `decided` what you did about it. Give the results by segment a name of their own, such as `"checkout by country"`, so that the last run stays the one that decides.
 
-**It changed since yesterday**
+## It changed since yesterday
 
 Two things move a result: new users come in, or old rows are corrected. Run yesterday's table cut to yesterday's days beside today's, and read the counts and the means side by side. `store.history` shows the effects run by run; this shows why they moved.
 
@@ -78,7 +78,7 @@ shape: (1, 6)
 
 The control count grew from 9,576 to 10,084: new users came in, and the means moved with them. A corrected row shows the other way round: the counts stay, and a mean moves. Then the earlier numbers are not comparable any more.
 
-**One page to send around**
+## One page to send around
 
 Readers see a metric's `name=`, so give it one they would use; `symbols=` goes by the same name.
 
@@ -92,11 +92,18 @@ incr.dashboard.html(
     path="checkout.html",
     by=["country"],
     title="New checkout",
-    parts=["answer", "results", "segments"],
+    parts=["readout", "explore", "report"],
     symbols={"Revenue per visitor": "$"},
 )
 ```
 
-The file opens anywhere and loads nothing from the network. Without `parts=` it has everything: the answer first, then the effects, the segments, the days when the data has them, the data checks, and every table as CSV. `incr.dashboard.show(df, spec)` puts the same page in a notebook. What it lacks, such as a percentile by segment, is named at its end, in the part `"about"`; `about={"Owner": "kyle"}` adds lines of your own there. Arm sizes that do not fit the plan are said on top whichever parts you name.
+The file opens anywhere and loads nothing from the network. It has four tabs, in this order, and `parts=` keeps the ones you name:
 
-`trend=` picks the rows by day: `("cumulative", "daily")` unless you say otherwise. In `symbols`, `$` goes before a number, `ms` after it, and `%` shows a share as a percentage. In place of data and spec, both take a finished result or a list of them, such as a look and the same call with `by=`; the page then names what it lacks, and the call that brings it.
+- **Readout**: the primary effect, whether the plan passes, and the table of effects. Click a metric to open its evidence. *About this experiment* under the table holds the plan, how to read the intervals, and what the page does not show. `about={"Owner": "kyle"}` adds your own lines to the plan.
+- **Explore**: effects by segment (`by=`), over time (`trend=`) and interactions (`interactions=incr.overlap.scan(..., experiment="checkout")`, with this experiment's column).
+- **Health**: arm sizes against the plan, shares by day, and the other data checks.
+- **Report**: the whole experiment on one sheet to print, with its CSV of every column. Each table by segment and each chart by day in Explore has its own.
+
+`by=`, `trend=` and `interactions=` need `explore` among the parts. Arm sizes that do not fit the plan and checks to look into are named on top, whichever tabs you choose. `incr.dashboard.show(df, spec)` puts the same page in a notebook.
+
+`trend=` picks the days to show: `cumulative` (everything up to each day), `daily` (each day alone) and `completed` (only units whose metric's window is over). The first two are shown unless you name others, and `completed` too when a window leaves users out. In `symbols`, `$` goes before a number, `ms` after it, and `%` shows a share as a percentage. In place of data and spec, both take a finished result or a list of them, such as a look and the same call with `by=`; the page then names what it lacks, and the call that brings it.
