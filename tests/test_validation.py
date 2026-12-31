@@ -255,3 +255,18 @@ def test_a_ranking_nobody_confirms_measures_nothing(monkeypatch, capsys):
     assert main(["targeting", "--runs", "2"], {"targeting": [targeting.curse]}) == 1
     lines = capsys.readouterr().out.splitlines()
     assert sum(line.split()[:1] == ["moved"] for line in lines) == 2
+
+
+def test_a_targeting_case_without_an_interval_is_not_passed_over(monkeypatch, capsys):
+    """Of six cases of two runs, the second shows no group's interval; the others hold."""
+    calls = iter(range(12))
+
+    def checked(*args, **kwargs):
+        lower, upper = (None, None) if next(calls) in (2, 3) else (-1.0, 1.0)
+        group = SimpleNamespace(effect_lower=lower, effect_upper=upper)
+        return SimpleNamespace(finding="not confirmed", groups=[group])
+
+    monkeypatch.setattr(incr.targeting, "validate", checked)
+    assert main(["targeting", "--runs", "2"], {"targeting": [targeting.skewed_nulls]}) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert sum(line.split()[:1] == ["moved"] for line in lines) == 2  # its lowest and highest
