@@ -7,13 +7,14 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import altair as alt
+    import coeftable as ct
     import marimo as mo
     import numpy as np
     import polars as pl
 
     import increment as incr
 
-    return alt, incr, mo, np, pl
+    return alt, ct, incr, mo, np, pl
 
 
 @app.cell(hide_code=True)
@@ -335,33 +336,36 @@ def _(ab_result, mo):
     one. And each user is compared with themselves, so it matters less that some click far
     more than others.
 
-    Here are both tests side by side. The estimate is the difference in clicks per user, new
-    minus current, with its 95% interval.
+    Here are both tests in one table, with 95% intervals.
     """)
 
 
 @app.cell(hide_code=True)
-def _(ab_result, mo, result):
-    def line(test, row):
-        return (
-            f"| {test} | {row.diff:.3f} | {row.diff_se:.3f} | {row.diff / row.diff_se:.2f} "
-            f"| {row.p_value:.3g} | {row.diff_lower:.3f} | {row.diff_upper:.3f} |"
-        )
-
-    mo.md(
-        "| test | estimate | std. error | t | p | lower | upper |\n"
-        "|:--|--:|--:|--:|--:|--:|--:|\n"
-        f"{line('interleaving', result.row())}\n{line('A/B test', ab_result.row())}"
+def _(ab_result, ct, mo, pl, result):
+    both = pl.concat([result.to_frame(), ab_result.to_frame()]).with_columns(
+        test=pl.Series(["Interleaving", "A/B test"])
     )
+    table = (
+        ct.CoefTable(both, rows="test")
+        .estimate(
+            "Lift",
+            "effect",
+            ci=("effect_lower", "effect_upper"),
+            fmt=ct.Percent(decimals=0, scale=100),
+        )
+        .forest("New over current", of="Lift", width=180)
+        .passthrough("Finding", "finding")
+    )
+    mo.show_code(table, position="above")
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Compare `t`, the estimate in standard errors. It is far from 0 for interleaving only. Do
-    not compare the estimates: they are not the same quantity. Interleaving says whose items
-    users choose when both are on the page. Only an A/B test says what a rollout would
-    change. This is one run; another draw of users gives other numbers.
+    Only the interleaved interval stays clear of 0. Do not compare the sizes of the two
+    lifts: they are not the same quantity. Interleaving says whose items users choose when
+    both are on the page. Only an A/B test says what a rollout would change. This is one run;
+    another draw of users gives other numbers.
 
     ## Before you use it
 
