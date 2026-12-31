@@ -12,6 +12,8 @@ Each scale (`lift`, `diff`) gets an average and a forecast; there is one total.
 
 It reads saved results through `store.runs` and `store.load` only. The table names each experiment (`experiment`) and may give `units` and `launched`; without `launched`, an experiment counts as launched where its units are above zero. `arm=` names the treatment arm where a result has several. `before=` reads each experiment as last saved before that day. `to_frame()` and `estimates()` return a table in the library the experiments table came in: pandas for a pandas table.
 
+Results are pooled by the metric's name. Each result's estimate of that metric is used as it is: the record does not compare its kind, cap, floor, quantile, band or days with the others', so a 7-day and a 28-day metric of one name are pooled without a word.
+
 ## 2. One estimate per experiment
 
 A saved result gives each scale an estimate `y`, an error variance `v` and degrees of freedom `df`.
@@ -56,11 +58,7 @@ A probe, not the package, draws 400,000 sets of averages directly (2,500 units a
 
 The rule rests on one derivation. An arm's average adjusted at the pooled covariate mean keeps `1 - R² × (the other arm's share of the units)` of its plain variance: `1 - R²/2` at even arms, so at least half. The plain errors therefore still set the limit.
 
-## 3. One metric, read by its name
-
-Results are pooled by the metric's name. Each result's estimate of that metric is used as it is: the record does not compare its kind, cap, floor, quantile, band or days with the others', so a 7-day and a 28-day metric of one name are pooled without a word.
-
-## 4. The average
+## 3. The average
 
 **Differences.** With `K` experiments, `average = sum(y) / K` and its error is `sqrt(sum v) / K`. The degrees of freedom are Satterthwaite's, `(sum v)² / sum(v² / df)`. A row without `df` adds to `sum v` and to nothing in the denominator. If no row has `df`, the ends are Normal.
 
@@ -70,13 +68,13 @@ The correction is for each experiment that has arm errors:
 
 `y = y - (q_c - q_t) / 2`
 
-The mean of the logarithm of an average sits below the logarithm of the mean by about `q / 2` (Lajeunesse 2015, "Bias and correction for the log response ratio in ecological meta-analysis", Ecology 96(8)). An experiment without arm errors keeps its `y`, and no note says so.
+The mean of the logarithm of an average sits below the logarithm of the mean by about `q / 2` (Lajeunesse 2015, "Bias and correction for the log response ratio in ecological meta-analysis", Ecology 96(8)). An experiment without arm errors keeps its `y`.
 
-The error is `sqrt(sum v) / K`, as for differences. The error is not widened for skew, and no note says when arms are skewed.
+The error is `sqrt(sum v) / K`, as for differences. The error is not widened for skew.
 
 The ends of a lift average are Student's t on the Satterthwaite degrees of freedom.
 
-## 5. The model
+## 4. The model
 
 `increment/program/effects.py` states the idea in its module docstring. Each true effect is Normal around a common mean `mu`, drawn from a narrow group with spread `s` or a wide group with spread `b`, where `b > s`. The wide group's share `p` is at most a half. The priors are:
 
@@ -90,21 +88,21 @@ The hyperparameters are integrated on a grid over `(mu, s, b - s, p)`. Axes `s` 
 
 Given the hyperparameters, each true effect is a two-part Normal mixture with a closed-form mean and variance. Each node's posterior share weights those. `mu` is summarised by its mean and variance over the grid. The next effect's ends are the quantiles of the mixture over all nodes. The total's point is the weighted sum of the effects, and given the hyperparameters the total is taken as Normal with the variance of that sum; its ends are the quantiles of that Normal mixed over the grid.
 
-Measured against the dense grid's three reference programmes (`tests/program_effects.json`): next ends within 0.07% of the width, chance above zero within 0.13 points, total's point within 0.01% of the width, total's ends within 13%. Measured against the exact integration this replaced, on 3,800 simulated programmes: next ends within 0.3% of the width at the 95th percentile and 2.4% at worst; the total's point within 0.1% and 1.2%; the total's ends within 12% and 29%. `fit` raises `ArithmeticError` when the density is not a number anywhere on the grid or an end of the next effect cannot be bracketed; the record then gives `model_not_integrated`. If only the total's numbers are not finite, the total is left out and the forecast stays. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`.
+Measured against the dense grid's three reference programmes (`tests/program_effects.json`): next ends within 0.07% of the width, chance above zero within 0.13 points, total's point within 0.01% of the width, total's ends within 13%. Measured against the exact integration this replaced, on 3,800 simulated programmes: next ends within 0.3% of the width at the 95th percentile and 2.4% at worst; the total's point within 0.1% and 1.2%; the total's ends within 12% and 29%. `fit` raises `ArithmeticError` when the density is not a number anywhere on the grid or an end of the next effect cannot be bracketed; the record then gives `model_not_integrated`. If only the total's numbers are not finite, the total is left out and the forecast stays. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`. One fit of the model alone takes a median 0.08 s on programmes of 2 to 25 experiments, and 3.3 s at 400 experiments.
 
-## 6. Experiments with looks
+## 5. Experiments with looks
 
 An experiment with looks is read plain (section 2) and enters every average as measured, whatever the count. The note `monitored` names it on each scale it is in.
 
 A scale with fewer than ten included experiments (`FEW = 10`) also gets the note `few_experiments`. Ten is a design judgement, not a measurement.
 
-The model is fitted to every included experiment (on lifts, to the corrected values). It gives the forecast and the total, and does not change an average.
+The model is fitted to every included experiment (on lifts, to the values after the lean correction). It gives the forecast and the total, and does not change an average.
 
-## 7. Wins
+## 6. Wins
 
 A result is judged only where the metric has a direction. Among the experiments with an estimate on a scale, the record counts `wins` (findings `better`), `losses` (`worse`) and `judged` (`better`, `worse`, `no_worse` or `inconclusive`).
 
-## 8. What the launched experiments added up to
+## 7. What the launched experiments added up to
 
 An experiment counts where it launched, its units are above zero, and it has a difference.
 
@@ -114,7 +112,7 @@ An experiment counts where it launched, its units are above zero, and it has a d
 
 The total assumes effects add without overlap and that each unit is counted once over the metric's window. On a scale's line the average is the plain mean. A failed fit leaves out the next-experiment fields and the total. `launched_without_units` and `launched_left_out` name launched experiments that do not count.
 
-## 9. Reasons and notes
+## 8. Reasons and notes
 
 A reason ends an experiment's estimate or a line; a note names experiments and changes no number.
 
@@ -145,24 +143,22 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 
 **Refusals**, each raised by `record` with its code, in the order the call makes them. Before the store is read: `invalid_option` for a `store` with no `runs` and `load`, and for a `before` that is not a day or a moment. Then the table: `invalid_option` for an `experiments` that is not a polars, pandas or pyarrow table, or has two columns of one name; `unknown_column` for no `experiment` column; `ambiguous_labels` for a missing or repeated name; `invalid_option` for a unit that is not a number (a boolean included); `out_of_range` for a unit that is negative or not finite; `invalid_option` for a `launched` that is not true, false or missing. The table refusals name the experiments at fault, five at most. After the results are read, and only when at least one was read: `unknown_metric` when none declares the metric; `invalid_option` for an `arm` that is not a name or that no result has as a treatment arm.
 
-## 10. How it combines
+## 9. How it combines
 
 - Covariates: even arms are read as estimated; uneven arms plain. The lift limit applies to both.
 - Ratios: the same rules as an ordinary mean.
-- Clusters: no cluster rule. Without arm errors the lift is averaged uncorrected, and no note says so; read plain, it gets `no_plain_estimate`.
+- Clusters: no cluster rule. Without arm errors the lift is averaged without the lean correction; read plain, it gets `no_plain_estimate`.
 - Segments: the row with no segment is read; a result whose rows all have a segment gives `no_row`.
-- Looks: read plain and entered as measured (section 6), noted `monitored`.
-- Caps, floors, percentiles and retention: read like any other metric, and pooled without a check that they match (section 3).
+- Looks: read plain and entered as measured (section 5), noted `monitored`.
+- Caps, floors, percentiles and retention: read like any other metric, and pooled without a check that they match (section 1).
 - Long-term metrics (`shared_index`) and encouragement designs (`no_row`) are left out.
 - Observational designs are left out (`not_randomized`) before any other rule.
 - Several arms: `arm=` names the treatment arm; without it, several treatment arms give `no_row`.
 - A warehouse: the same saved result, read like any other.
 
-## 11. What was measured
+## 10. What was measured
 
-The Next and Total columns below were measured under the exact integration that the grid replaced; section 5 gives how far the grid moves those numbers. They were not re-run on the grid. The lift columns (Average lift, Next lift) were measured with the widened error and the bands that the lift change removed, and have not been measured since.
-
-The simulation is [simulate_track_record.py at d7195c0da](https://github.com/kylejcaron/increment/blob/d7195c0daa7050d120b92cfd0e27b944ebb48f5d/scripts/simulate_track_record.py). It ran with seed 20261230 and 200 programmes a setting, each through `incr.analyze`, `incr.Store` and `incr.program.record`: the first fourteen settings at package commit `d0a94356c`, the five added at `6eb5060ac`. No package code changed between them. The rows with looks were run under the look correction that the record applied from ten experiments on, before it was removed (section 6). They describe that method. The plain averages with looks at ten or more experiments have not been simulated since.
+The simulation is [simulate_track_record.py at d7195c0da](https://github.com/kylejcaron/increment/blob/d7195c0daa7050d120b92cfd0e27b944ebb48f5d/scripts/simulate_track_record.py). It ran with seed 20261230 and 200 programmes a setting, 19 settings in all, each through `incr.analyze`, `incr.Store` and `incr.program.record`, at package commit `abf8a31aa`. The commits after it change no number.
 
 Experiments have 10,000 units unless a row says otherwise; "2,000 to 50,000 units" draws each size evenly on the log scale. Values are lognormal with a standard deviation three times the mean, so a typical lift error is 0.06 at even arms and 0.10 at 9,000 : 1,000. True lifts are "alike", Normal(0.005, 0.06), or "a few very large", Normal(0.005, 0.015) for 95% of experiments and Normal(0.005, 0.48) for 5%, redrawn where at or below -0.9. Launched experiments all found `better`, with 20,000 units each. "With a covariate": a pre-period value correlated 0.7 on the log scale. "With looks": 30% of experiments were read at five looks and stopped at the first that concluded.
 
@@ -172,65 +168,82 @@ Share of programmes whose range held:
 
 | Experiments | True effects | Arms | Average lift | Average difference | Next lift | Next difference | Total | Programmes with a total |
 |---|---|---|---|---|---|---|---|---|
-| 5 | alike | 5,000 : 5,000 | 92.0% | 91.5% | 99.5% | 99.5% | 94.3% | 70 |
-| 5 | alike | 9,000 : 1,000 | 96.0% | 96.0% | 100.0% | 100.0% | 97.1% | 34 |
-| 5 | a few very large | 5,000 : 5,000 | 96.0% | 96.5% | 96.5% | 96.0% | 87.3% | 55 |
-| 5 | alike | 5,000 : 5,000, with looks | 93.5% | 93.5% | 100.0% | 99.5% | 95.6% | 68 |
-| 10 | alike | 5,000 : 5,000 | 94.0% | 94.0% | 98.0% | 98.0% | 95.0% | 121 |
-| 10 | alike | 9,000 : 1,000 | 97.5% | 97.5% | 99.0% | 98.5% | 98.5% | 67 |
-| 10 | a few very large | 5,000 : 5,000 | 94.5% | 95.5% | 95.5% | 96.0% | 89.2% | 83 |
-| 10 | a few very large | 9,000 : 1,000 | 93.0% | 93.0% | 97.0% | 96.0% | 95.7% | 46 |
-| 30 | alike | 5,000 : 5,000 | 92.0% | 91.5% | 97.0% | 97.0% | 97.4% | 192 |
-| 30 | alike | 9,000 : 1,000 | 93.5% | 94.0% | 98.0% | 97.5% | 99.2% | 127 |
-| 30 | a few very large | 5,000 : 5,000 | 96.0% | 95.5% | 98.0% | 98.0% | 93.7% | 159 |
-| 30 | a few very large | 9,000 : 1,000 | 94.0% | 93.5% | 97.0% | 97.5% | 86.2% | 123 |
-| 30 | alike | 5,000 : 5,000, with a covariate | 94.5% | 94.0% | 96.5% | 95.5% | 96.9% | 195 |
-| 30 | alike | 5,000 : 5,000, with looks | 95.0% | 93.0% | 97.5% | 97.5% | 97.3% | 187 |
-| 30 | alike | even, 2,000 to 50,000 units an experiment | 95.5% | 96.0% | 95.5% | 95.5% | 98.5% | 198 |
-| 100 | alike | 5,000 : 5,000 | 94.5% | 94.0% | 93.0% | 92.5% | 97.0% | 200 |
-| 100 | alike | 9,000 : 1,000 | 96.0% | 95.5% | 96.5% | 90.5% | 95.4% | 196 |
-| 100 | a few very large | 5,000 : 5,000 | 94.5% | 93.0% | 94.0% | 94.0% | 97.5% | 200 |
-| 100 | a few very large | 9,000 : 1,000 | 95.5% | 95.5% | 95.0% | 94.5% | 85.3% | 191 |
+| 5 | alike | 5,000 : 5,000 | 91.5% | 91.5% | 99.5% | 99.5% | 94.3% | 70 |
+| 5 | alike | 9,000 : 1,000 | 95.5% | 96.0% | 100.0% | 100.0% | 97.1% | 34 |
+| 5 | a few very large | 5,000 : 5,000 | 96.0% | 96.5% | 96.5% | 96.0% | 90.9% | 55 |
+| 5 | alike | 5,000 : 5,000, with looks | 93.0% | 93.5% | 100.0% | 99.5% | 95.6% | 68 |
+| 10 | alike | 5,000 : 5,000 | 94.0% | 94.0% | 98.0% | 98.0% | 95.9% | 121 |
+| 10 | alike | 9,000 : 1,000 | 97.0% | 97.5% | 99.0% | 98.5% | 98.5% | 67 |
+| 10 | a few very large | 5,000 : 5,000 | 94.5% | 95.5% | 95.5% | 95.5% | 89.2% | 83 |
+| 10 | a few very large | 9,000 : 1,000 | 93.0% | 93.0% | 97.0% | 96.0% | 97.8% | 46 |
+| 30 | alike | 5,000 : 5,000 | 91.0% | 91.5% | 97.0% | 97.0% | 96.4% | 192 |
+| 30 | alike | 9,000 : 1,000 | 93.0% | 94.0% | 98.0% | 97.5% | 100.0% | 127 |
+| 30 | a few very large | 5,000 : 5,000 | 95.5% | 95.5% | 98.0% | 98.0% | 94.3% | 159 |
+| 30 | a few very large | 9,000 : 1,000 | 93.0% | 93.5% | 97.0% | 97.5% | 87.0% | 123 |
+| 30 | alike | 5,000 : 5,000, with a covariate | 94.0% | 94.0% | 96.5% | 95.5% | 96.9% | 195 |
+| 30 | alike | 5,000 : 5,000, with looks | 94.0% | 95.0% | 97.5% | 97.5% | 97.3% | 187 |
+| 30 | alike | even, 2,000 to 50,000 units an experiment | 95.0% | 96.0% | 95.5% | 95.5% | 98.5% | 198 |
+| 100 | alike | 5,000 : 5,000 | 93.5% | 94.0% | 93.0% | 93.0% | 97.0% | 200 |
+| 100 | alike | 9,000 : 1,000 | 94.5% | 95.5% | 96.5% | 90.5% | 94.4% | 196 |
+| 100 | a few very large | 5,000 : 5,000 | 94.0% | 93.0% | 94.0% | 94.0% | 97.5% | 200 |
+| 100 | a few very large | 9,000 : 1,000 | 95.0% | 95.5% | 95.0% | 95.0% | 85.3% | 191 |
 
 Programmes whose truth was above or below the range:
 
 | Experiments | True effects | Arms | Average lift | Average difference | Next lift | Next difference | Total |
 |---|---|---|---|---|---|---|---|
-| 5 | alike | 5,000 : 5,000 | 9 above, 7 below | 10 above, 7 below | 0 above, 1 below | 0 above, 1 below | 0 above, 4 below |
-| 5 | alike | 9,000 : 1,000 | 6 above, 2 below | 6 above, 2 below | 0 above, 0 below | 0 above, 0 below | 0 above, 1 below |
-| 5 | a few very large | 5,000 : 5,000 | 6 above, 2 below | 6 above, 1 below | 5 above, 2 below | 6 above, 2 below | 1 above, 6 below |
-| 5 | alike | 5,000 : 5,000, with looks | 6 above, 7 below | 5 above, 8 below | 0 above, 0 below | 1 above, 0 below | 0 above, 3 below |
-| 10 | alike | 5,000 : 5,000 | 4 above, 8 below | 4 above, 8 below | 1 above, 3 below | 2 above, 2 below | 0 above, 6 below |
-| 10 | alike | 9,000 : 1,000 | 2 above, 3 below | 2 above, 3 below | 1 above, 1 below | 2 above, 1 below | 0 above, 1 below |
-| 10 | a few very large | 5,000 : 5,000 | 6 above, 5 below | 4 above, 5 below | 4 above, 5 below | 4 above, 4 below | 4 above, 5 below |
-| 10 | a few very large | 9,000 : 1,000 | 9 above, 5 below | 9 above, 5 below | 2 above, 4 below | 4 above, 4 below | 2 above, 0 below |
-| 30 | alike | 5,000 : 5,000 | 9 above, 7 below | 10 above, 7 below | 0 above, 6 below | 1 above, 5 below | 1 above, 4 below |
-| 30 | alike | 9,000 : 1,000 | 9 above, 4 below | 8 above, 4 below | 3 above, 1 below | 4 above, 1 below | 0 above, 1 below |
-| 30 | a few very large | 5,000 : 5,000 | 3 above, 5 below | 4 above, 5 below | 1 above, 3 below | 1 above, 3 below | 6 above, 4 below |
-| 30 | a few very large | 9,000 : 1,000 | 8 above, 4 below | 8 above, 5 below | 2 above, 4 below | 3 above, 2 below | 16 above, 1 below |
-| 30 | alike | 5,000 : 5,000, with a covariate | 3 above, 8 below | 3 above, 9 below | 3 above, 4 below | 5 above, 4 below | 2 above, 4 below |
-| 30 | alike | 5,000 : 5,000, with looks | 3 above, 7 below | 6 above, 8 below | 3 above, 2 below | 4 above, 1 below | 0 above, 5 below |
-| 30 | alike | even, 2,000 to 50,000 units an experiment | 2 above, 7 below | 1 above, 7 below | 2 above, 7 below | 4 above, 5 below | 0 above, 3 below |
-| 100 | alike | 5,000 : 5,000 | 4 above, 7 below | 5 above, 7 below | 6 above, 8 below | 7 above, 8 below | 2 above, 4 below |
-| 100 | alike | 9,000 : 1,000 | 6 above, 2 below | 7 above, 2 below | 7 above, 0 below | 19 above, 0 below | 9 above, 0 below |
-| 100 | a few very large | 5,000 : 5,000 | 4 above, 7 below | 4 above, 10 below | 5 above, 7 below | 5 above, 7 below | 4 above, 1 below |
-| 100 | a few very large | 9,000 : 1,000 | 6 above, 3 below | 6 above, 3 below | 4 above, 6 below | 5 above, 6 below | 28 above, 0 below |
+| 5 | alike | 5,000 : 5,000 | 10 above, 7 below | 10 above, 7 below | 0 above, 1 below | 0 above, 1 below | 0 above, 4 below |
+| 5 | alike | 9,000 : 1,000 | 7 above, 2 below | 6 above, 2 below | 0 above, 0 below | 0 above, 0 below | 0 above, 1 below |
+| 5 | a few very large | 5,000 : 5,000 | 6 above, 2 below | 6 above, 1 below | 5 above, 2 below | 6 above, 2 below | 1 above, 4 below |
+| 5 | alike | 5,000 : 5,000, with looks | 6 above, 8 below | 5 above, 8 below | 0 above, 0 below | 1 above, 0 below | 0 above, 3 below |
+| 10 | alike | 5,000 : 5,000 | 4 above, 8 below | 4 above, 8 below | 1 above, 3 below | 2 above, 2 below | 0 above, 5 below |
+| 10 | alike | 9,000 : 1,000 | 3 above, 3 below | 2 above, 3 below | 1 above, 1 below | 2 above, 1 below | 0 above, 1 below |
+| 10 | a few very large | 5,000 : 5,000 | 6 above, 5 below | 4 above, 5 below | 4 above, 5 below | 4 above, 5 below | 4 above, 5 below |
+| 10 | a few very large | 9,000 : 1,000 | 9 above, 5 below | 9 above, 5 below | 2 above, 4 below | 4 above, 4 below | 1 above, 0 below |
+| 30 | alike | 5,000 : 5,000 | 10 above, 8 below | 10 above, 7 below | 0 above, 6 below | 1 above, 5 below | 3 above, 4 below |
+| 30 | alike | 9,000 : 1,000 | 9 above, 5 below | 8 above, 4 below | 3 above, 1 below | 4 above, 1 below | 0 above, 0 below |
+| 30 | a few very large | 5,000 : 5,000 | 3 above, 6 below | 4 above, 5 below | 1 above, 3 below | 1 above, 3 below | 5 above, 4 below |
+| 30 | a few very large | 9,000 : 1,000 | 8 above, 6 below | 8 above, 5 below | 2 above, 4 below | 3 above, 2 below | 16 above, 0 below |
+| 30 | alike | 5,000 : 5,000, with a covariate | 3 above, 9 below | 3 above, 9 below | 3 above, 4 below | 5 above, 4 below | 3 above, 3 below |
+| 30 | alike | 5,000 : 5,000, with looks | 5 above, 7 below | 5 above, 5 below | 3 above, 2 below | 4 above, 1 below | 0 above, 5 below |
+| 30 | alike | even, 2,000 to 50,000 units an experiment | 2 above, 8 below | 1 above, 7 below | 2 above, 7 below | 4 above, 5 below | 0 above, 3 below |
+| 100 | alike | 5,000 : 5,000 | 6 above, 7 below | 5 above, 7 below | 6 above, 8 below | 7 above, 7 below | 2 above, 4 below |
+| 100 | alike | 9,000 : 1,000 | 8 above, 3 below | 7 above, 2 below | 7 above, 0 below | 19 above, 0 below | 11 above, 0 below |
+| 100 | a few very large | 5,000 : 5,000 | 4 above, 8 below | 4 above, 10 below | 5 above, 7 below | 5 above, 7 below | 4 above, 1 below |
+| 100 | a few very large | 9,000 : 1,000 | 6 above, 4 below | 6 above, 3 below | 4 above, 6 below | 4 above, 6 below | 28 above, 0 below |
+
+Settings taken together, with the share of ranges that held:
+
+| Settings | Average lift | Average difference | Next lift | Next difference | Total |
+|---|---|---|---|---|---|
+| effects alike (12 settings) | 93.8% | 94.4% | 97.5% | 96.8% | 96.9% |
+| a few very large (7 settings) | 94.4% | 94.6% | 96.1% | 96.0% | 91.5% |
+| arms of 9,000 : 1,000 (7 settings) | 94.4% | 95.0% | 97.5% | 96.4% | 92.6% |
+| with looks (2 settings) | 93.5% | 94.3% | 98.8% | 98.5% | 96.9% |
+| all 19 | 94.1% | 94.5% | 97.0% | 96.5% | 95.0% |
 
 **Which way the ranges missed**
 
-- The total, with a few very large effects, ranged from 85.3% to 97.5% over seven settings and was below 90% in four: 5 experiments at 5,000 : 5,000 (87.3%), 10 at 5,000 : 5,000 (89.2%), 30 at 9,000 : 1,000 (86.2%) and 100 at 9,000 : 1,000 (85.3%).
-- At uneven arms (9,000 : 1,000) with a few very large effects, at 10, 30 and 100 experiments, the truth was above the total's range in 46 of the 47 misses. With even arms the misses fell on both sides. A likely cause, not tested, is that the model pulls a rare, very large winner towards the others, so the total understates.
-- The next difference at 100 experiments and uneven arms, with alike effects, was 90.5%; the truth was above the range in all 19 misses.
-- Averages held 91.5% to 97.5% on differences and 92.0% to 97.5% on lifts (measured before the widening of a lift's error was removed), and next experiments 90.5% to 100%, across the eleven settings with alike effects. The 30-experiment setting with looks is left out: it was measured under the old rule, and its values lie within these ranges too.
-- With looks, every programme at 30 experiments carried a look correction when these rows were measured; the record now enters looks as measured (section 6).
+- The total, with a few very large effects, ranged from 85.3% to 97.8% over seven settings and was below 90% in three: 10 experiments at 5,000 : 5,000 (89.2%), 30 at 9,000 : 1,000 (87.0%) and 100 at 9,000 : 1,000 (85.3%).
+- At uneven arms (9,000 : 1,000) the total's misses lie almost all above the range: 56 above and 2 below over the seven settings. A likely cause, not tested, is that the model pulls a rare, very large winner towards the others, so the total understates.
+- The next difference at 100 experiments and uneven arms, with alike effects, was 90.5%, the lowest forecast; the truth was above the range in all 19 misses.
+- Averages held 91.0% to 97.5% on differences and lifts over all settings. The lowest was 91.0%, the average lift at 30 experiments, 5,000 : 5,000, with alike effects. Next experiments held 90.5% to 100%.
+- With looks, the averages held 93.0% to 95.0%, and every experiment with looks carried `monitored`.
+- Over all 19 settings, the misses were 115 above and 111 below for the average lift, and 78 above and 47 below for the total.
 
-Reasons and notes: every programme with uneven arms carried `small_arms`; at the commit above, a lean note (since removed) appeared in 1 to 23 of 200 programmes at uneven arms and in one mixed-size programme. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, and 0 to 77 at 30 and 100. A programme took 0.3 to 2.3 seconds, analyses included.
+Notes over the 3,800 programmes: `small_arms` in 1,610 (every programme with uneven or mixed arms), `few_experiments` in 800 (the settings of five experiments), `monitored` in 366 and `no_lift` in 7. `model_not_integrated` in none. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, 2 to 77 at 30 and 0 to 9 at 100.
+
+On a loaded machine, a programme took, analyses included, 0.2 to 0.7 s at five experiments (median 0.26), 0.3 to 1.5 s at ten (0.45), 1.0 to 3.7 s at thirty (1.5) and 2.3 to 7.0 s at a hundred (3.3).
 
 The lift limit was checked with the probe in section 2, which draws averages directly, not through the package's own code.
 
-## 12. Not carried
+## 11. Not carried
 
 - An archive of experiments. The caller's table says which were launched.
 - Traffic scaling of units. The caller says how many units each experiment had.
 - Counts by team.
 - An avoided loss for experiments that were not launched.
+- A correction for an experiment stopped at a look. Its estimate enters as measured; with looks, the averages held 93.0% to 95.0%.
+- A widening of an average lift's error for skew, and a note for skewed arms.
+- A check that results measured a metric the same way before they are pooled.
+- An exact distribution for the total's sum. Given the hyperparameters, its ends are Normal, as in section 4.

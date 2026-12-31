@@ -1,7 +1,7 @@
 """The programme's model of its effects, fitted on a plain grid.
 
 Each true effect is Normal around a common mean `mu`, from a narrow group (spread `s`) or a wide
-group (spread `b > s`); the wide share `p` is at most a half. The method note, section 5, has why.
+group (spread `b > s`); the wide share `p` is at most a half. The method note, section 4, has why.
 """
 
 import math
