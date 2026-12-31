@@ -247,7 +247,7 @@ def _answer(
         blocks.append(_table(head, rows, width))
     # A closing sentence may name a figure of any of the studies.
     if section.closing and len(done) == len(section.studies):
-        blocks.append(_wrap(section.closing.format_map(got), width))
+        blocks.append(_wrap(section.closing.format_map(got | {"runs": f"{runs:,}"}), width))
     print("\n\n".join(blocks), end="\n\n", flush=True)
 
 
@@ -306,12 +306,13 @@ def _measure(label: str, one: Study, runs: int, root: Path) -> list[Entry]:
         number, error = _rounded(figure, measured, unit)
         text = f"{number} ± {error}" if error else number
         # A bare share reads as a percentage, and so does "4 of 100" beside a right answer in one.
-        said = read(figure.shown)[1] if figure.value is None else figure.value
+        low, high = read(figure.shown)[:2] if figure.value is None else (figure.value, figure.value)
         percent = not unit[1] if figure.right is None else "%" in figure.right
         says = was = _says(figure)
-        if abs(said) <= 1 and percent and unit[1] != "%":
+        if abs(high) <= 1 and percent and unit[1] != "%":
             number, error = _rounded(figure, measured, (100.0, "%"))
-            was = f"{'' if figure.kind == 'about' else f'{figure.kind} '}{_digits(said * 100)}%"
+            ends = " to ".join(dict.fromkeys(_digits(end * 100) for end in (low, high)))
+            was = f"{'' if figure.kind == 'about' else f'{figure.kind} '}{ends}%"
         noise = error if runs < one.runs else ""
         entries.append(Entry(label, figure.page, claim, says, text, kind, number, noise, was))
     return entries

@@ -516,8 +516,8 @@ SECTIONS = (
         "90% of users treated, changes of -50% to +50%, up to 60,000 users. The rows are the "
         "plans that first came out weakest and strongest, each made up at least {runs} times.",
         (end_plans, seventy_seven_plans),
-        "We also made up 200 experiments for each of the 77 plans: the weakest found its "
-        "change in {least} of them. By luck alone the lowest of 77 would come out near 73%, "
-        "even if every plan had exactly 80%.",
+        "We also made up {runs} experiments for each of the 77 plans: the weakest found its "
+        "change in {least} of them. At 200 experiments each, luck alone would put the lowest of "
+        "77 near 73%, even if every plan had exactly 80%.",
     ),
 )

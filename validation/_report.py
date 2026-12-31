@@ -123,4 +123,4 @@ class Section:
     question: str  # "Caps: is a result still right when extreme values are cut off?"
     how: str  # what was made up and what was done; "{runs}" is filled in
     studies: tuple[Study, ...]
-    closing: str = ""  # under the table; "{found capped}" is that figure as measured
+    closing: str = ""  # under the table; "{found capped}" is that figure as measured; also "{runs}"

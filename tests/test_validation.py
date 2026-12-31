@@ -239,7 +239,8 @@ def test_the_texts_of_a_section_can_be_filled_in():
         for asked in module.SECTIONS:
             figures = Counter(key for one in asked.studies for key in one.figures)
             asked.how.format(runs="1")
-            asked.closing.format_map({key: "" for key, times in figures.items() if times == 1})
+            once = {key: "" for key, times in figures.items() if times == 1}
+            asked.closing.format_map(once | {"runs": "1"})
 
 
 @pytest.mark.parametrize("width", [60, 80])
