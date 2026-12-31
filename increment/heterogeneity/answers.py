@@ -275,9 +275,11 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     column = "experiment" if "experiment" in given and "segment" not in given else "segment"
     if column in given:
         frame = frame.rename({column: "segment"})
+    # Experiments may come from separate indexes, so their errors are compared whole.
+    shared = (*ALONE.values(), WEIGHTS_DF) if column == "segment" else ()
     held = [
         name
-        for name in (*WORDS, *ENDS, *ERRORS.values(), *ALONE.values(), WEIGHTS_DF, *LEVELS, *COUNTS)
+        for name in (*WORDS, *ENDS, *ERRORS.values(), *shared, *LEVELS, *COUNTS)
         if name in frame.columns
     ]
     if "lift_se" in frame.columns and "log_lift_se" not in held:
@@ -301,7 +303,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     for name in (*ERRORS.values(), *ALONE.values()):
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
-    blank, shared = {"metric": None, "arm": None}, (*ALONE.values(), WEIGHTS_DF)
+    blank = {"metric": None, "arm": None}
     rows = []
     for line in zip(*columns.values(), strict=True):
         named = dict(zip(columns, line, strict=True))

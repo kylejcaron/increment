@@ -552,9 +552,7 @@ def test_a_segment_of_small_counts_has_the_error_of_large_ones():
 
 
 def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_error():
-    noise = pl.Series(np.random.default_rng(5).normal(0.0, 30.0, N))
-    past = USERS.with_columns(later=2 * pl.col("spend") + noise)
-    index = incr.surrogate.fit(past, outcome="later", short_term=["spend"])
+    index = index_of_later()
     wide = replace(index, covariance=tuple(map(tuple, 400 * np.array(index.covariance))))
     users = USERS.with_columns(  # one segment in which nobody differs
         spend=pl.when(pl.col("place") == "y").then(5.0).otherwise("spend")
@@ -631,8 +629,8 @@ def test_a_saved_result_gives_the_same_answers(tmp_path):
 
 
 @functools.cache
-def index_of_later():
-    noise = pl.Series(np.random.default_rng(5).normal(0.0, 30.0, N))
+def index_of_later(seed: int = 5):
+    noise = pl.Series(np.random.default_rng(seed).normal(0.0, 30.0, N))
     past = USERS.with_columns(later=2 * pl.col("spend") + noise)
     return incr.surrogate.fit(past, outcome="later", short_term=["spend"])
 
@@ -686,6 +684,18 @@ def test_a_table_needs_no_more_than_segments_estimates_and_errors():
         with pytest.raises(incr.IncrementError) as refused:
             HET.test(wrong)
         assert "experiment" in refused.value.route and "segment" not in str(refused.value)
+    # Experiments of separate indexes share no error: stacked, they answer as without the columns.
+    stacked = []
+    for name, seed in (("a", 5), ("b", 6)):
+        result = analyzed(metrics=[incr.long_term(index_of_later(seed), better="higher")])
+        frame = result.to_frame(detail="full", backend="polars")
+        named = pl.format("{}-{}", pl.lit(name), pl.col("segment"))
+        stacked.append(frame.with_columns(experiment=named).drop("segment"))
+    table = pl.concat(stacked)
+    plain = table.drop("users_diff_se", "users_log_lift_se", "weights_df")
+    found = HET.test(table)
+    assert found.rows == HET.test(plain).rows
+    assert "shared_error_unknown" in [note.code for note in found.notes]
 
 
 # Two segments
