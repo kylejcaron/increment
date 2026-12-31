@@ -37,7 +37,6 @@ NOTES = {
     "no_lift": "there is no lift, so the experiment counts on differences alone",
     "launched_without_units": "the experiment launched but has no units, so it adds nothing to the total",
     "launched_left_out": "the experiment launched with units but has no difference to count, so it adds nothing to the total",
-    "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
 }
 REASONS = (
     reading.REASONS
@@ -50,6 +49,7 @@ REASONS = (
         "too_few_experiments": "fewer than two experiments have an estimate on this scale",
         "lifts_too_skewed": "no range is given for the average lift, because the arms are too skewed",
         "no_launches": "no launched experiment has units and a difference to count, so there is no total",
+        "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
     }
 )
 # What `to_frame()` gives
@@ -250,8 +250,9 @@ def record(
         _line(name, reads.get(name), launched=did, units=size)
         for name, did, size in zip(names, launched, units, strict=True)
     )
-    scales = [_scale(scale, names, reads) for scale in reading.SCALES]
-    shipped, corrected = _shipped(found, scales[-1], reads)
+    counted = _counted(found)
+    scales = [_scale(scale, names, reads, counted) for scale in reading.SCALES]
+    shipped, corrected = _shipped(found, counted, scales[-1], reads)
     found = tuple(replace(line, corrected=corrected.get(line.experiment)) for line in found)
     return TrackRecord(
         metric=metric,
@@ -435,7 +436,12 @@ class _Scale:
     model: effects.ProgramEffects | None = None
 
 
-def _scale(scale: str, names: Sequence[str], reads: Mapping[str, reading.Read]) -> _Scale:
+def _scale(
+    scale: str,
+    names: Sequence[str],
+    reads: Mapping[str, reading.Read],
+    counted: Mapping[str, ExperimentLine],
+) -> _Scale:
     """The line of one scale, and by note the experiments that it gives cause to name."""
     used = {name: read for name, read in reads.items() if read.estimates[scale].y is not None}
     findings = [read.row.finding for read in used.values() if read.directed]
@@ -461,9 +467,11 @@ def _scale(scale: str, names: Sequence[str], reads: Mapping[str, reading.Read]) 
     lifts, q = [at for _, at, _ in armed], [one for _, _, one in armed]
     v = [one.v for one in estimates]
 
-    fit = _resolved(effects.fit, y, [math.sqrt(one) for one in v])
-    forecast = fit and _resolved(fit.next_effect)
-    reason = "model_not_integrated" if forecast is None else None
+    weights = None  # the total counts the launches that are counted, on the difference alone
+    if scale == "diff" and counted:
+        weights = [counted[name].units if name in counted else 0.0 for name in used]
+    fit = _resolved(effects.fit, y, [math.sqrt(one) for one in v], weights)
+    reason = "model_not_integrated" if fit is None else None
 
     mean = math.fsum(y) / len(y)
     error = averages.average_error(lifts, q, v)
@@ -473,8 +481,6 @@ def _scale(scale: str, names: Sequence[str], reads: Mapping[str, reading.Read]) 
         mean, lower, upper = lift_interval(mean, error, degrees, 0.025)
         if lean > NOTED:
             lower = upper = None
-            if forecast is None:  # a note says why the range is withheld
-                made["model_not_integrated"] = list(used)
             reason = "lifts_too_skewed"
         elif lean > SHOWN:
             made["skewed_lifts"] = [name for name, _, _ in armed]
@@ -486,7 +492,7 @@ def _scale(scale: str, names: Sequence[str], reads: Mapping[str, reading.Read]) 
         average_lower=lower,
         average_upper=upper,
         reason=reason,
-        **_next(scale, forecast),
+        **_next(scale, fit),
     )
     return _Scale(line, made, list(used), fit)
 
@@ -499,11 +505,11 @@ def _resolved(call: Callable[..., Any], *given: object) -> Any:
         return None
 
 
-def _next(scale: str, forecast: effects.NextEffect | None) -> dict[str, float]:
+def _next(scale: str, forecast: effects.ProgramEffects | None) -> dict[str, float]:
     """The forecast's fields of a line, turned back into lifts on "lift"."""
     if forecast is None:
         return {}
-    ends = (forecast.lower, forecast.upper)
+    ends = (forecast.next_lower, forecast.next_upper)
     lower, upper = map(math.expm1, ends) if scale == "lift" else ends
     return {
         "chance_above_zero": min(max(forecast.chance_above_zero, 0.0), 1.0),
@@ -522,17 +528,24 @@ def _forecast(line: RecordLine) -> str:
     )
 
 
-def _shipped(
-    lines: Sequence[ExperimentLine], scale: _Scale, reads: Mapping[str, reading.Read]
-) -> tuple[Shipped, dict[str, float]]:
-    """What the launched experiments added, from the model of the differences, and the model's
-    effect of each experiment counted."""
-    launched = sum(line.launched is True for line in lines)
-    counted = {
+def _counted(lines: Sequence[ExperimentLine]) -> dict[str, ExperimentLine]:
+    """The launched experiments with units and a difference: the ones the total counts."""
+    return {
         line.experiment: line
         for line in lines
         if line.launched and line.units and line.diff is not None
     }
+
+
+def _shipped(
+    lines: Sequence[ExperimentLine],
+    counted: Mapping[str, ExperimentLine],
+    scale: _Scale,
+    reads: Mapping[str, reading.Read],
+) -> tuple[Shipped, dict[str, float]]:
+    """What the launched experiments added, from the model of the differences, and the model's
+    effect of each experiment counted."""
+    launched = sum(line.launched is True for line in lines)
     if not counted:
         return Shipped(reason="no_launches", launched=launched), {}
     measured = 0.0
@@ -547,13 +560,12 @@ def _shipped(
     )
     if len(scale.names) < 2:
         return replace(found, reason="too_few_experiments"), {}
-    weights = [counted[name].units if name in counted else 0.0 for name in scale.names]
-    total = scale.model and _resolved(scale.model.weighted_total, weights)
-    if total is None:
+    if scale.model is None or scale.model.total is None:
         return replace(found, reason="model_not_integrated"), {}
-    corrected = dict(zip(scale.names, total.effects, strict=True))
+    model = scale.model
+    corrected = dict(zip(scale.names, model.effects, strict=True))
     return (
-        replace(found, total=total.total, lower=total.lower, upper=total.upper),
+        replace(found, total=model.total, lower=model.total_lower, upper=model.total_upper),
         {name: corrected[name] for name in counted},
     )
 
@@ -602,7 +614,7 @@ def _notes(
             named["no_lift"].append(name)
             why["no_lift"][name] = lift.reason
     # Each scale has its own: it may be few, or have looks, where the other does not.
-    of_scales = ("few_experiments", "monitored", "model_not_integrated")
+    of_scales = ("few_experiments", "monitored")
     for code in (*of_scales, "skewed_lifts"):
         held = {name for scale in scales for name in scale.made.get(code, ())}
         named[code] = [line.experiment for line in lines if line.experiment in held]

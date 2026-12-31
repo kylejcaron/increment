@@ -114,9 +114,11 @@ The ends of a lift average are Student's t on the Satterthwaite degrees of freed
 
 The scale follows the experiments' precision, `a = 3 * median(se)`, and the factor 3 is chosen, not derived.
 
-The hyperparameters are integrated on a nested lattice. Each true effect is then a two-part Normal mixture, read from its characteristic function where a part is narrower than the lattice. A line holds at most 2,049 nodes (`_LINE_NODES`). Past that, `fit` raises `ArithmeticError` and the record gives `model_not_integrated`. Measured on pairs of experiments whose standard errors are 300 and 400 times apart, a fit with its reads (`next_effect` and `weighted_total`) took about 8 and 9 seconds on one scale; a pair 440 times apart was refused (no forecast and no total, `model_not_integrated`).
+The hyperparameters are integrated on a grid over `(mu, s, b - s, p)`. Each axis is Gauss and Legendre's rule in a transformed variable: `mu` is its centre plus a scale times `sinh(t)`, with the precision-weighted mean and its standard error as the centre and scale, and `s` and `b - s` use the same spacing about zero with the smallest standard error as scale. The sinh spacing is fine near the centre and wide far off. Ten narrowing passes fit a coarse grid of `(13, 9, 9, 9)` nodes, keep each axis's range where the density is within 12 (log) of its top, and shrink the box to that range. The last grid is `(24, 12, 12, 12)` on the shrunk box.
 
-`next_effect()` and `weighted_total()` give the forecast and the total, with each experiment's effect. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`.
+Given the hyperparameters, each true effect is a two-part Normal mixture with a closed-form mean and variance. Each node's posterior share weights those. `mu` is summarised by its mean and variance over the grid. The next effect's ends are the quantiles of the mixture over all nodes. The total's point is the weighted sum of the effects, and given the hyperparameters the total is taken as Normal with the variance of that sum; its ends are the quantiles of that Normal mixed over the grid.
+
+Measured against a dense grid, the next effect's ends are within 0.07% of their width, its chance above zero within 0.13 points, the total's point within 0.01%, and the total's ends within 13%. `fit` raises `ArithmeticError` when the density is not a number anywhere on the grid or an end of the next effect cannot be bracketed; the record then gives `model_not_integrated`. If only the total's numbers are not finite, the total is left out and the forecast stays. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`.
 
 ## 6. Experiments with looks
 
@@ -134,7 +136,7 @@ A result is judged only where the metric has a direction. Among the experiments 
 
 An experiment counts where it launched, its units are above zero, and it has a difference.
 
-- `total` is `weighted_total` of the forecast's fitted model, with the counted units as weights; its ends are the model's ends.
+- `total` is the fitted model's total, with the counted units as weights; its ends are the model's ends.
 - `corrected`, in the experiments table, is each counted experiment's effect from that model.
 - `measured` is the sum of units times the plain difference.
 - `days` is `definition["days"]` (section 3) where the included results agree on one whole number of days; a band or `all` is not shown there, and otherwise it is missing.
@@ -171,8 +173,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 | `launched_left_out` | note | launched with units; no difference |
 | `too_few_experiments` | scale or total | fewer than two experiments have an estimate on the scale |
 | `lifts_too_skewed` | lift line | lean above 0.15; range withheld, mean kept |
-| `model_not_integrated` | note | the lift's range is withheld (`lifts_too_skewed`) and the model could not be integrated on the lift's scale |
-| `model_not_integrated` | scale or total | the model did not integrate. On a line, a failed fit leaves out the forecast, so the plain average and its range stay; a failed forecast leaves out only itself. On the total, `total`, `lower`, `upper` and each `corrected` are left out, while `measured` and the counts stay; a failed forecast does not withhold the total |
+| `model_not_integrated` | scale or total | the model could not be integrated: the forecast and the total are left out, and the plain average and its range stay. Where only the total cannot be made, the total alone is left out. `total`, `lower`, `upper` and each `corrected` go with it; averages, counts and `measured` stay |
 | `no_launches` | total | no launched experiment counted |
 
 **Refusals**, each raised by `record` with its code, in the order the call makes them. Before any experiment is read: `invalid_option` for a `store` with no `runs` and `load`, for a `before` that is not a day or a moment (checked by the rule the store uses), for a `metric` that is not text, and for an `arm` that is not a name. Then for the table: `invalid_option` for an `experiments` that is not a polars, pandas or pyarrow table, or that has two columns with one name; `unknown_column` for no `experiment` column; `ambiguous_labels` for an experiment name that is missing or repeated; `invalid_option` for a unit that is not a number (a boolean included); `out_of_range` for a unit that is negative or not finite; `invalid_option` for a `launched` that is not true, false or missing. After the results are read: `unknown_metric`, naming the declared metrics, when at least one result was read and none declares the metric. It is not raised when no result was read. Then `invalid_option` for an `arm` that no result read has as a treatment arm, naming the arms the results have, when at least one result was read and `arm` is given; an arm some results have is not refused.

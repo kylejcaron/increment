@@ -92,8 +92,8 @@ scale  average  average_lower  average_upper  wins  losses  judged
 lift   0.0426   0.0372         0.0481         5     3       12
 diff   0.9465   0.8396         1.0534         5     3       12
 average_lower and average_upper are a 95% range
-lift: the next experiment's true effect is above zero with a chance of 65%, and lies between -11.5% and +17.6% with a chance of 95%
-diff: the next experiment's true effect is above zero with a chance of 65%, and lies between -2.55 and +3.4 with a chance of 95%
+lift: the next experiment's true effect is above zero with a chance of 66%, and lies between -11.0% and +17.2% with a chance of 95%
+diff: the next experiment's true effect is above zero with a chance of 66%, and lies between -2.44 and +3.31 with a chance of 95%
 shipped: units times each launched experiment's modelled difference add up to +204,000 in all, with a 95% range between +173,000 and +234,000; units times measured difference add up to +206,000; 5 of 5 launched experiments are counted
 left out: the store holds no run of this experiment, or none before the day asked: 'checkout 10'
 ```
@@ -126,8 +126,8 @@ scale  average  average_lower  average_upper  wins  losses  judged
 lift   0.0132   0.0056         0.0208         2     1       6
 diff   0.3108   0.1598         0.4619         2     1       6
 average_lower and average_upper are a 95% range
-lift: the next experiment's true effect is above zero with a chance of 62%, and lies between -8.8% and +11.6% with a chance of 95%
-diff: the next experiment's true effect is above zero with a chance of 62%, and lies between -1.84 and +2.24 with a chance of 95%
+lift: the next experiment's true effect is above zero with a chance of 62%, and lies between -8.7% and +11.6% with a chance of 95%
+diff: the next experiment's true effect is above zero with a chance of 63%, and lies between -1.84 and +2.24 with a chance of 95%
 shipped: units times each launched experiment's modelled difference add up to +135,000 in all, with a 95% range between +107,000 and +162,000; units times measured difference add up to +139,000; 3 of 3 launched experiments are counted
 note: there are fewer than ten experiments, so the average is noisy: 'checkout 01', 'checkout 02', 'checkout 03', 'checkout 04', 'checkout 05' and 1 more
 ```
@@ -155,11 +155,11 @@ shape: (5, 3)
 │ ---                  ┆ ---      ┆ ---       │
 │ str                  ┆ f64      ┆ f64       │
 ╞══════════════════════╪══════════╪═══════════╡
-│ checkout 01          ┆ 2.346487 ┆ 2.31539   │
-│ checkout 03          ┆ 1.192357 ┆ 1.16364   │
-│ checkout 05          ┆ 0.260739 ┆ 0.259084  │
-│ checkout 08          ┆ 0.244553 ┆ 0.245035  │
-│ free shipping, run 3 ┆ 3.976966 ┆ 3.930189  │
+│ checkout 01          ┆ 2.346487 ┆ 2.314352  │
+│ checkout 03          ┆ 1.192357 ┆ 1.164729  │
+│ checkout 05          ┆ 0.260739 ┆ 0.259553  │
+│ checkout 08          ┆ 0.244553 ┆ 0.245489  │
+│ free shipping, run 3 ┆ 3.976966 ┆ 3.927215  │
 └──────────────────────┴──────────┴───────────┘
 ```
 
@@ -245,7 +245,7 @@ record.shipped.days, record.shipped.reason
 ```
 
 ```text
-('203,555', '173,102', '234,161')
+('203,538', '173,081', '234,118')
 '206,304'
 (5, 5)
 (None, None)
@@ -351,4 +351,4 @@ At uneven arms with a few very large effects, the truth lay above the total's ra
 
 Long-term metrics, encouragement designs, and results that are not of a randomized experiment are not read.
 
-When the experiments' errors differ too much for the model to be fitted to the precision it needs, the forecast and the total are missing, with the reason `model_not_integrated`, and the averages and the plain sum stay. A forecast that cannot be integrated on its own is missing alone, and the total stays. The limits of the record are in [the limitations](../limitations.md#track-record).
+When the experiments' errors differ too much for the model to be fitted, the forecast and the total are missing, with the reason `model_not_integrated`, and the averages and the plain sum stay. If only the total cannot be made, the total alone is missing. The limits of the record are in [the limitations](../limitations.md#track-record).
