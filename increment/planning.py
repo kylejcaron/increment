@@ -22,6 +22,7 @@ from increment.closed_form import (
     PlannedTest,
     Shift,
     SizedPlan,
+    at_most,
     lift_of,
     smallest_size,
 )
@@ -795,7 +796,7 @@ def model_for(request: Request) -> PlannedTest:
         moves=not rate,
     )
     if rate and model.treated_rate(0.0, test.null) > 1:
-        route = written(metric, f"margin_lift=<at most {1.0 / model.average - 1.0:.6g}>")
+        route = written(metric, f"margin_lift=<at most {at_most(1.0 / model.average - 1.0)}>")
         reason = "the margin allows a rate above 1"
         value = metric.margin_lift
         refuse("out_of_range", field="margin_lift", value=value, route=route, reason=reason)
@@ -827,7 +828,7 @@ def _shift(model: PlannedTest, request: Request) -> Shift:
     shift = model.shift(lift)
     if shift is None:
         most = (1.0 / model.average - 1.0) / model.uptake
-        route = f"lift=<at most {math.floor(1e6 * most) / 1e6}>"  # rounded up it is refused too
+        route = f"lift=<at most {at_most(most)}>"
         reason = "the rate would be above 1"
         refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
     return shift

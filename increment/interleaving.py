@@ -18,6 +18,7 @@ from increment.closed_form import (
     MOST_LIFT,
     MOST_UNITS,
     NoEffect,
+    at_most,
     chance,
     first_float,
     first_whole,
@@ -247,7 +248,7 @@ def _lift(base: InterleavedBaseline, request: Request) -> float:
         reason = f"a lift is planned up to {MOST_LIFT:g} times control's average"
         refuse("out_of_range", field="diff", value=lift * average, route=route, reason=reason)
     if base.differ is not None and exact_mean(base.moments, 1) * (1 + Fraction(repr(lift))) > 1:
-        route = f"lift=<at most {math.floor(1e6 * lift_of(1.0 - average, average)) / 1e6}>"
+        route = f"lift=<at most {at_most(lift_of(1.0 - average, average))}>"
         reason = "the rate would be above 1"
         refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
     return lift
