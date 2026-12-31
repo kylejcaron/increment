@@ -186,7 +186,7 @@ class Definitions:
             options |= {"margin_lift": margins["margin"], "margin_diff": margins["margin_abs"]}
         if kind == "mean":
             options |= {"cap": limits.get("upper_value"), "floor": limits.get("lower_value")}
-        if held["description"]:
+        if held["description"].strip():
             options["description"] = held["description"]
         if method.get("conversion_inference") == "finite_sample":
             options["method"] = "exact"

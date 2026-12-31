@@ -1606,7 +1606,8 @@ metrics:
      preferred_direction: increase, description: "Spend per unit over four days"}
   - {name: bought, type: conversion, entity: user, fact: paid, window_days: 2,
      preferred_direction: decrease}
-  - {name: back, type: retention, entity: user, fact: seen, threshold_days: [2, 4]}
+  - {name: back, type: retention, entity: user, fact: seen, threshold_days: [2, 4],
+     description: " "}
   - name: per_visit
     type: ratio
     preferred_direction: increase
