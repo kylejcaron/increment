@@ -242,6 +242,13 @@ REFUSALS = [
     ("unsupported", "days", 7, Spec, {"design": CLUSTERS, "metrics": [mean("y", days=7)]}),
     (
         "unsupported",
+        "band",
+        7,
+        names,
+        {"arm": "a", "control": "c", "design": CLUSTERS, "metrics": [mean("y", band=7)]},
+    ),
+    (
+        "unsupported",
         "method",
         "exact",
         Spec,
