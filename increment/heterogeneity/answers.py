@@ -899,12 +899,9 @@ def rollout(
     priors = _checked_priors(prior_spread)
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
-        notes += [
-            note
-            for note in _small(key, members, source.word, omit="weights_error_left_out")
-            if note not in notes
-        ]
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
+        said = _small(key, members, source.word, "weights_error_left_out", scales=(scale,))
+        notes += [note for note in said if note not in notes]
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
         row, ones, chances = _rollout(group, scale, cost, prior)
