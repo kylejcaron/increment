@@ -37,13 +37,10 @@ class ProgramEffects:
     total_upper: float | None = None
 
 
+@np.errstate(divide="ignore", invalid="ignore")  # the log of a zero share is -inf
 def fit(y: Seq, se: Seq, weights: Seq | None = None) -> ProgramEffects:
     """The model fitted to estimates `y` with standard errors `se`, and their weighted total."""
-    with np.errstate(divide="ignore", invalid="ignore"):  # the log of a zero share is -inf
-        return _fit(np.asarray(y, dtype=float), np.asarray(se, dtype=float), weights)
-
-
-def _fit(y: np.ndarray, se: np.ndarray, weights: Seq | None) -> ProgramEffects:
+    y, se = np.asarray(y, dtype=float), np.asarray(se, dtype=float)
     v = se * se
     use = np.zeros(len(y)) if weights is None else np.asarray(weights, dtype=float)
     a = 3.0 * float(np.median(se))
@@ -58,7 +55,7 @@ def _fit(y: np.ndarray, se: np.ndarray, weights: Seq | None) -> ProgramEffects:
     effects = np.zeros(len(y))
     for i in range(0, len(weight), per):
         at = slice(i, i + per)
-        density, mean, variance = _given(y, v, a, [one[at] for one in nodes])
+        density, mean, variance = _given(y, v, a, [one[at] for one in nodes], moments=True)
         share[at] = weight[at] * np.exp(density - top)
         effects += share[at] @ mean
         totals[at] = mean @ use
@@ -94,13 +91,7 @@ def _fit(y: np.ndarray, se: np.ndarray, weights: Seq | None) -> ProgramEffects:
             total, (total_lower, total_upper) = point, ends
 
     return ProgramEffects(
-        chance_above_zero=chance,
-        next_lower=lower,
-        next_upper=upper,
-        effects=tuple(float(e) for e in effects),
-        total=total,
-        total_lower=total_lower,
-        total_upper=total_upper,
+        chance, lower, upper, tuple(map(float, effects)), total, total_lower, total_upper
     )
 
 
@@ -120,18 +111,25 @@ def _grid(box: Box, sizes: Seq, maps: Maps) -> tuple[list[np.ndarray], Nodes, np
     return axes, nodes, np.prod(np.meshgrid(*weights, indexing="ij"), axis=0).ravel()
 
 
-def _given(y: np.ndarray, v: np.ndarray, a: float, nodes: Nodes) -> Trio:
-    """Each node's log density, and each effect's mean and variance there."""
+def _given(
+    y: np.ndarray, v: np.ndarray, a: float, nodes: Nodes, *, moments: bool
+) -> np.ndarray | Trio:
+    """Each node's log density; with `moments`, also each effect's mean and variance there."""
     mu, s, more, p = nodes
     b = s + more
     away = y - mu[:, None]
-    keeps, logs = [], []
-    for spread, share in ((s, 1.0 - p), (b, p)):
-        total = v + (spread * spread)[:, None]
-        logs.append(np.log(share)[:, None] - 0.5 * (away * away / total + np.log(total)))
-        keeps.append((spread * spread)[:, None] / total)
+    totals = [v + (spread * spread)[:, None] for spread in (s, b)]
+    logs = [
+        np.log(share)[:, None] - 0.5 * (away * away / total + np.log(total))
+        for share, total in zip((1.0 - p, p), totals, strict=True)
+    ]
     both = np.logaddexp(*logs)
     density = both.sum(axis=1) - 0.5 * (mu * mu + s * s + b * b) / (a * a)
+    if not moments:
+        return density
+    keeps = [
+        (spread * spread)[:, None] / total for spread, total in zip((s, b), totals, strict=True)
+    ]
     wide = np.exp(logs[1] - both)  # the chance that each effect is of the wide group
     narrow_mean, wide_mean = (mu[:, None] + keep * away for keep in keeps)
     mean = (1.0 - wide) * narrow_mean + wide * wide_mean
@@ -147,7 +145,8 @@ def _narrow(
     for _ in range(PASSES):
         axes, nodes, _ = _grid(box, COARSE, maps)
         blocks = [[one[i : i + per] for one in nodes] for i in range(0, len(nodes[0]), per)]
-        density = np.concatenate([_given(y, v, a, block)[0] for block in blocks]).reshape(COARSE)
+        density = np.concatenate([_given(y, v, a, block, moments=False) for block in blocks])
+        density = density.reshape(COARSE)
         top = density.max()
         if not math.isfinite(top):
             raise ArithmeticError(NOT_A_NUMBER)
