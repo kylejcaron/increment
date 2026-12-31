@@ -827,7 +827,8 @@ def _shift(model: PlannedTest, request: Request) -> Shift:
     shift = model.shift(lift)
     if shift is None:
         most = (1.0 / model.average - 1.0) / model.uptake
-        route, reason = f"lift=<at most {most:.6g}>", "the rate would be above 1"
+        route = f"lift=<at most {math.floor(1e6 * most) / 1e6}>"  # rounded up it is refused too
+        reason = "the rate would be above 1"
         refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
     return shift
 

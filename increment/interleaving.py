@@ -246,7 +246,7 @@ def _lift(base: InterleavedBaseline, request: Request) -> float:
         route = f"diff=<at most {MOST_LIFT * average:g}>"
         refuse("out_of_range", field="diff", value=request.diff, route=route)
     if base.differ is not None and exact_mean(base.moments, 1) * (1 + Fraction(repr(lift))) > 1:
-        route = f"lift=<at most {lift_of(1.0 - average, average):.6g}>"
+        route = f"lift=<at most {math.floor(1e6 * lift_of(1.0 - average, average)) / 1e6}>"
         reason = "the rate would be above 1"
         refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
     return lift
@@ -309,35 +309,13 @@ def _smallest_lift(base: InterleavedBaseline, request: Request) -> float:
         farthest = min(lift_of(1.0 - base.average, base.average), MOST_LIFT)
     else:
         farthest = MOST_LIFT
-    if not found(farthest):  # noise can outgrow the lift: the easiest to find is then nearer
-        nearer = _easiest(base, farthest)
-        passing = next(filter(found, nearer), None)
-        if passing is None:
-            reached = max(_power(base, test, one, users) for one in (farthest, *nearer))
-            refuse_effect(request, NoEffect("unattainable", reached=reached))
-        farthest = passing
-    return first_float(0.0, farthest, found)
-
-
-def _easiest(base: InterleavedBaseline, farthest: float) -> list[float]:
-    """The lifts short of `farthest` among which the most power of a count lies, nearest first.
-
-    With `g` as in `_variance`, L²/V peaks where one of its two quadratics in `g` peaks, where one
-    reaches V(0), or at g = 1, where they meet. A yes or no has its most at the farthest lift.
-    """
-    if base.differ is not None:
-        return []
-    both = base.moments
-    t, c = float(exact_mean(both, 0)), float(exact_mean(both, 1))
-    gain, level = c / t, _variance(base, 0.0)
-    vt, cov, vc = (covariance(both, *pair) for pair in ((0, 0), (0, 1), (1, 1)))
-    shares = [1.0]
-    for square, line in ((vt, -2.0 * cov), (vt - t, t - 2.0 * cov)):  # g from 1, then below
-        if slope := line + 2.0 * square * gain:
-            shares.append(-(2.0 * vc + gain * line) / slope)
-        shares += [one.real for one in np.roots([square, line, vc - level]) if not one.imag]
-    lifts = (one / gain - 1.0 for one in shares)
-    return sorted((one for one in lifts if 0.0 < one / farthest < 1.0), key=abs)
+    # Outwards in steps of a tenth: noise can outgrow the lift, so the farthest may not pass.
+    tried = [farthest * 0.9**step for step in reversed(range(300))]
+    passing = next(filter(found, tried), None)
+    if passing is None:
+        reached = max(_power(base, test, one, users) for one in tried)
+        refuse_effect(request, NoEffect("unattainable", reached=reached))
+    return first_float(0.0, passing, found)
 
 
 def sql(data: object, spec: Spec) -> str:
