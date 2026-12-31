@@ -1389,6 +1389,12 @@ def ratio(**given):
     return Baseline.ratio(**dict.fromkeys(names, 1.0) | {"correlation": 0.0} | given)
 
 
+def guarding(better, margin):
+    """A spec whose one metric is an adjusted rate with a margin on the difference."""
+    rate = incr.conversion("y", covariate="x", better=better, margin_diff=margin)
+    return incr.Spec(metrics=[rate])
+
+
 def size(baseline=SPEND, *spec, lift=0.05, **options):
     return incr.sample_size(baseline, *spec, lift=lift, **options)
 
@@ -1429,6 +1435,28 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
             Unsupported,
             "uptake",
             "without uptake=",
+        ),
+        # No rate falls below 0 or rises above 1.
+        (
+            lambda: size(Baseline.conversion(0.01, rho=0.1), guarding("higher", 0.02), lift=None),
+            OutOfRange,
+            "margin_diff",
+            "at most 0.01",
+        ),
+        (
+            lambda: size(Baseline.conversion(0.8, rho=0.5), guarding("lower", 0.3), lift=None),
+            OutOfRange,
+            "margin_diff",
+            "at most 0.2",
+        ),
+        (
+            lambda: size(
+                Baseline.mean(1e-5, 1.0),
+                incr.Spec(metrics=[incr.mean("y", better="higher", margin_diff=1e305)]),
+            ),
+            OutOfRange,
+            "margin_diff",
+            "power of ten",
         ),
         (lambda: size(replace(SPEND, rho=0.5), SPEC, metric="y"), InvalidArgument, "rho", "covar"),
         (lambda: size(CLUSTERS, SPEC, metric="y"), InvalidArgument, "cluster_size", "Randomized"),

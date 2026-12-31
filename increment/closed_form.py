@@ -206,22 +206,24 @@ class SizedPlan:
         """The chance that the test rejects."""
         if self.model.chance is not None:
             return self.model.chance(self, shift)
-        away = self.away(shift)
         if self.model.test.scale == "diff":
-            return self._welch(shift, away)
+            return self._welch(shift)
+        away = self.away(shift)
         if self.model.moves:
             away = self._at_the_edge(shift, away)
         return chance(away, self.model.test, self.df) if away else self.model.test.level
 
-    def _welch(self, shift: Shift, away: float) -> float:
-        """The chance of Welch's test of the difference, with `away` standard errors to the truth."""
-        control, treatment = self.log_variances(shift.log_ratio)
-        total = float(np.logaddexp(control, treatment))
-        # Over the whole variance, so that no extreme scale of the metric overflows.
-        terms = math.exp(treatment - total), math.exp(control - total)
+    def _welch(self, shift: Shift) -> float:
+        """The chance of Welch's test of the difference."""
+        logs = self.log_variances(shift.log_ratio)
+        # A common unit, other than 1 only where a float could not hold the larger term.
+        most, held = max(logs), LOG_LARGEST / 2.0
+        unit = (most - min(max(most, -held), held)) / 2.0
+        control, treatment = (math.exp(one - 2.0 * unit) for one in logs)
+        distance = shift.distance if self.model.test.side == "greater" else -shift.distance
+        gap = distance * math.exp(min(-unit, LOG_LARGEST))
         units_c, units_t = self.units
-        gap = away if self.model.test.side == "greater" else -away
-        return welch_chance(gap, terms, (units_t, units_c), self.model.test.tail)
+        return welch_chance(gap, (treatment, control), (units_t, units_c), self.model.test.tail)
 
     def _at_the_edge(self, shift: Shift, away: float) -> float:
         """`away` where it is less by the error that the analysis has when it just rejects.
@@ -271,7 +273,7 @@ class SizedPlan:
         return not self.model.guarded or self.error(shift) < UNRELIABLE
 
     def error(self, shift: Shift) -> float:
-        """The standard error of the log ratio."""
+        """The standard error of the estimate over control's mean: of the log ratio by logarithms."""
         half = self.log_variance(shift.log_ratio) / 2.0
         return math.exp(half) if half < LOG_LARGEST else math.inf
 

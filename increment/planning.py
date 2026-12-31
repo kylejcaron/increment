@@ -789,15 +789,22 @@ def model_for(request: Request) -> PlannedTest:
         target=request.power or 0.8,
         share=request.share,
         moves=not (rate or on_difference),
-        rising=on_difference,  # a decrease keeps the spread
+        # On the difference a decrease keeps the spread of a mean or a ratio. A rate's null lies
+        # within 0 and 1, where a larger rate is always further from it in standard errors.
+        rising=on_difference,
     )
-    if rate and model.treated_rate(0.0, model.null_lift) > 1:
-        if on_difference:
+    null_rate = model.treated_rate(0.0, model.null_lift) if rate else 0
+    if not 0 <= null_rate <= 1:
+        reason = "the margin allows a rate above 1"
+        if not on_difference:
+            field, most = "margin_lift", 1.0 / model.average - 1.0
+        elif null_rate > 1:
             field, most = "margin_diff", 1.0 - model.average
         else:
-            field, most = "margin_lift", 1.0 / model.average - 1.0
+            field, most = "margin_diff", model.average
+            reason = f"a rate of {model.average:g} cannot fall by {metric.margin_diff:g}, "
+            reason += "so nothing could fail this margin"
         route = written(metric, f"{field}=<at most {most:.6g}>")
-        reason = "the margin allows a rate above 1"
         value = getattr(metric, field)
         refuse("out_of_range", field=field, value=value, route=route, reason=reason)
     return model
@@ -813,6 +820,10 @@ def _check_difference(baseline: Baseline, metric: Metric, spec: Spec, *, by_coun
         route = "a baseline without uptake="
         reason = "a margin on the difference is not sized for an encouragement"
         refuse("unsupported", field="uptake", value=baseline.uptake, route=route, reason=reason)
+    if not math.isfinite(metric.margin_diff / baseline.average):
+        route = "the mean and the margin divided by the same power of ten"
+        value = metric.margin_diff
+        refuse("not_representable", field="margin_diff", value=value, route=route)
     if by_counts or spec.sequential is not None:
         margin = metric.margin_diff
         route = written(metric, f"margin_lift={margin / baseline.average:.6g}")
