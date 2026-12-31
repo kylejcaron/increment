@@ -6,7 +6,7 @@ docs/development/methods/plain.md.
 """
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 
@@ -193,21 +193,7 @@ def read_summary(
     if control is None:
         route, reason = "control='<the control arm>'", "it is the arm others are compared with"
         refuse("missing_option", field="control", value=None, route=route, reason=reason)
-    given = {role: getattr(spec, role) for role in ("arm", "unit", "exposed", "date")}
-    given["cluster"] = getattr(spec.design, "cluster", None)
-    for role, column in given.items():
-        if column is not None and column != summary.columns.get(role):
-            route = f"incr.summarize(<the table>, ..., {role}={column!r}) or without {role}="
-            reason = f"the summary was made with {role}={summary.columns.get(role)!r}"
-            refuse("conflicting_option", field=role, value=column, route=route, reason=reason)
-    uptake = uptake_of(spec)
-    if uptake not in (None, summary.uptake):
-        value, days = uptake
-        design = f"design=incr.Encouragement(uptake={value!r}, uptake_days={days})"
-        route = f"incr.summarize(<the table>, ..., {design})"
-        reason = "the summary was made without this uptake"
-        refuse("conflicting_option", field="uptake", value=value, route=route, reason=reason)
-    metrics = _held(summary, spec.metrics or summary.metrics)
+    metrics = check_summary(summary, spec)
     arms, control = _arms(summary.arms, spec, control)
     for metric in metrics:
         # Rows always give an arm its sums; a table of your own may lack control's.
@@ -227,17 +213,6 @@ def read_summary(
         moved = _segments_by_arm(counted, arms)
     if spec.trend is not None:
         held = _by_day(summary, spec.trend, spec.by)
-    left = {
-        metric.name: {
-            arm: units - units_of(summary.moments[Slice(metric.name, arm)])
-            for arm, units in told.units.items()
-        }
-        for metric in metrics
-        # A warehouse leaves units out without `missing=`: those whose window is not over. By day
-        # they count on the days they have.
-        if (spec.trend is None if summary.source else metric.missing == "skip")
-        and told.unchecked != "not_counted"
-    }
     return Reading(
         metrics,
         control,
@@ -245,21 +220,65 @@ def read_summary(
         held,
         segments=segments,
         dates=() if spec.trend is None else summary.days,
-        notes=told_once(
-            (
-                *(note for note in summary.notes if _is_shown(note, spec)),
-                *_notes(
-                    metrics, arms, left, summary.fills, held, told.units, _way(spec, units=units)
-                ),
-                *moved,
-                *_without_value(spec.by, segments),
-            ),
-            clustered=arms.clusters is not None,
+        notes=(
+            *summary_notes(summary, spec, metrics, arms, held, units=units),
+            *moved,
+            *_without_value(spec.by, segments),
         ),
         backend=summary.backend,
         source=summary.source,
         trigger=triggered(summary.trigger, arms),
         segment_arms=assigned,
+    )
+
+
+def check_summary(summary: Summary, spec: Spec) -> tuple[Metric, ...]:
+    """The metrics to read, refused where the summary was made from other columns or options."""
+    given = {role: getattr(spec, role) for role in ("arm", "unit", "exposed", "date")}
+    given["cluster"] = getattr(spec.design, "cluster", None)
+    for role, column in given.items():
+        if column is not None and column != summary.columns.get(role):
+            route = f"incr.summarize(<the table>, ..., {role}={column!r}) or without {role}="
+            reason = f"the summary was made with {role}={summary.columns.get(role)!r}"
+            refuse("conflicting_option", field=role, value=column, route=route, reason=reason)
+    uptake = uptake_of(spec)
+    if uptake not in (None, summary.uptake):
+        value, days = uptake
+        design = f"design=incr.Encouragement(uptake={value!r}, uptake_days={days})"
+        route = f"incr.summarize(<the table>, ..., {design})"
+        reason = "the summary was made without this uptake"
+        refuse("conflicting_option", field="uptake", value=value, route=route, reason=reason)
+    return _held(summary, spec.metrics or summary.metrics)
+
+
+def summary_notes(
+    summary: Summary,
+    spec: Spec,
+    metrics: Sequence[Metric],
+    arms: Arms,
+    held: Mapping[Slice, Moments],
+    *,
+    units: bool = False,
+) -> tuple[Note, ...]:
+    """The notes on a summary's values: its own, and those on values left out, filled or limited."""
+    told = (summary.trigger or summary).arms
+    left = {
+        metric.name: {
+            arm: n - units_of(summary.moments[Slice(metric.name, arm)])
+            for arm, n in told.units.items()
+        }
+        for metric in metrics
+        # A warehouse leaves units out without `missing=`: those whose window is not over. By day
+        # they count on the days they have.
+        if (spec.trend is None if summary.source else metric.missing == "skip")
+        and told.unchecked != "not_counted"
+    }
+    return told_once(
+        (
+            *(note for note in summary.notes if _is_shown(note, spec)),
+            *_notes(metrics, arms, left, summary.fills, held, told.units, _way(spec, units=units)),
+        ),
+        clustered=arms.clusters is not None,
     )
 
 
@@ -322,6 +341,27 @@ def _by_day(summary: Summary, trend: str, by: str | None) -> Mapping[Slice, Mome
 # What both say of the arms
 
 
+def spelled_allocation(
+    arms: Collection[str],
+    allocation: Mapping[str, float] | None,
+    design: str,
+    argument: str = "data",
+) -> dict[str, float] | None:
+    """The allocation with its arms spelled as the arms of the data are; refused for an arm of the
+    data that it lacks, with the route through `design` or `argument`.
+    """
+    if allocation is None:
+        return None
+    shares = {as_spelled(arm, arms): share for arm, share in allocation.items()}
+    for arm in arms:
+        if arm not in shares:
+            route = f"design=incr.{design}(..., allocation={{..., {arm!r}: <its share>}})"
+            route += f" or {argument}=<the table without that arm>" + spelling_route(arm, shares)
+            allowed = tuple(shares)
+            refuse("undeclared_arm", field="allocation", value=arm, allowed=allowed, route=route)
+    return shares
+
+
 def _arms(counted: Arms, spec: Spec, control: str) -> tuple[Arms, str]:
     """The counts beside what was planned, and the control; refused without two arms to compare,
     except at a look, whose other arm may not have come yet.
@@ -332,18 +372,9 @@ def _arms(counted: Arms, spec: Spec, control: str) -> tuple[Arms, str]:
         route = f"data=<the table with the units of an arm beside {control!r}>"
         reason = "a lift compares another arm with control"
         refuse("too_few_arms", field="arm", value=control, route=route, reason=reason)
-    shares = getattr(spec.design, "allocation", None)
-    if shares is not None:
-        shares = {as_spelled(arm, counted.units): share for arm, share in shares.items()}
-        for arm in counted.units:
-            if arm not in shares:
-                route = f"design=incr.{type(spec.design).__name__}(..., allocation="
-                route += f"{{..., {arm!r}: <its share>}}) or data=<the table without that arm>"
-                route += spelling_route(arm, shares)
-                allowed = tuple(shares)
-                refuse(
-                    "undeclared_arm", field="allocation", value=arm, allowed=allowed, route=route
-                )
+    shares = spelled_allocation(
+        counted.units, getattr(spec.design, "allocation", None), type(spec.design).__name__
+    )
     every = in_order({*counted.units, *(shares or ())})
     clusters = counted.clusters
     observed = "observational" if spec.design.kind == "observational" else None

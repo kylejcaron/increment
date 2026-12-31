@@ -1,6 +1,7 @@
 """Assignment and bandit weights: the published protocol, and chances anyone can draw."""
 
 import copy
+import dataclasses
 import hashlib
 import json
 import math
@@ -10,12 +11,14 @@ import re
 from pathlib import Path
 
 import numpy as np
+import polars as pl
 import pytest
 from scipy import stats
 
 import increment as incr
 from increment import assignment
 from increment.assignment import bandit_weights
+from increment.cells import Note
 
 FULL = 10_000
 
@@ -251,10 +254,42 @@ def test_the_guides_example():
         "arms": arms(haiku=8644, opus=1356),
         "chance_clears_bar": {"haiku": 0.9048, "opus": 0.9992},
         "chance_right_pick": {"haiku": 0.9049, "opus": 0.0951},
+        "even_bps": 1000,
+        "steered": arms(haiku=9049, opus=951),
+        "expected": {"haiku": 0.23, "opus": 8.93},
+        "notes": [],
     }
     experiment = {"key": "model", "enrollment_bps": FULL, "arms": found.arms}
     config = CONFIG | {"experiments": [experiment], "layers": [], "holdouts": []}
     assert assignment.compile(config).assign("model", "task-118").arm == "haiku"
+
+
+def test_the_steered_weights_and_the_even_share_give_the_arms():
+    found = bandit_weights(GUIDE, minimize="cost", require=BAR)
+    steered = {one["key"]: one["weight_bps"] for one in found.steered}
+    assert found.even_bps == 1000 and sum(steered.values()) == FULL
+    chances = found.chance_right_pick
+    assert list(steered.values()) == pytest.approx([FULL * chances[k] for k in steered], abs=1.5)
+    for arm in found.arms:  # an even tenth, then the steered weights, is the published weight
+        both = 1000 / len(steered) + 0.9 * steered[arm["key"]]
+        assert arm["weight_bps"] == pytest.approx(both, abs=2.0)  # the two lists are rounded apart
+    lost = bandit_weights({"a": {"y": rate(1000, 900)}, "b": {"y": rate(1000, 100)}}, maximize="y")
+    assert lost.steered == arms(a=9999, b=1)  # no arm is steered to nothing
+    swapped = bandit_weights(
+        {"a": {"y": rate(1000, 100)}, "b": {"y": rate(1000, 900)}}, maximize="y"
+    )
+    assert swapped.steered == arms(a=1, b=9999)
+    four = dict(zip("abcd", (900, 900, 100, 100), strict=True))
+    tied = bandit_weights({k: {"y": rate(1000, n)} for k, n in four.items()}, maximize="y")
+    assert tied.steered == arms(a=4999, b=4999, c=1, d=1)  # a point from each leader in turn
+
+
+def test_the_expected_value_is_the_centre_of_what_the_rule_believes():
+    found = bandit_weights({"a": {"y": rate(40, 30)}, "b": {"y": rate(0, 0)}}, maximize="y")
+    assert found.expected == {"a": pytest.approx(30.5 / 41), "b": None}
+    found = bandit_weights({k: {"y": number(*v)} for k, v in NUMBERS.items()}, minimize="y")
+    start = (40 * 1.0 + 12 * 1.2 + 4 * 0.7) / 56  # nine results or fewer lean on the rest
+    assert found.expected == pytest.approx({"a": 1.0, "b": 1.2, "c": (start + 4 * 0.7) / 5})
 
 
 def test_the_javascript_guide_shows_what_its_configuration_gives():
@@ -450,6 +485,7 @@ BAD_CALLS = [
         "require.clean.at_least",
     ),
     ([GUIDE], GOAL, "invalid_option", "arms"),
+    ("tasks.csv", GOAL, "invalid_option", "arms"),
     ({"opus": GUIDE["opus"]}, GOAL, "out_of_range", "arms"),
     (GUIDE | {7: GUIDE["opus"]}, GOAL, "invalid_option", "arms"),
     (GUIDE | {"new": None}, GOAL, "invalid_option", "arms.new"),
@@ -476,6 +512,343 @@ def test_results_or_a_goal_that_cannot_be_read_are_refused(results, goal, code, 
         bandit_weights(results, **goal)
     assert (caught.value.code, caught.value.field) == (code, field)
     assert caught.value.route
+
+
+# A table of units in place of the sums
+
+MODELS = ("haiku", "opus", "sonnet")
+COSTS = [0.2, 0.4, 0.1, 0.3, 0.2, 0.5, 0.3, 0.1, 0.2, 0.4, 0.3, 0.2]  # haiku's
+COSTS += [4.0, 9.0, 7.5, 6.0, 8.5, 5.0, 9.5, 7.0, 6.5, 8.0, 5.5, 7.0]  # opus's
+COSTS += [1.5, 2.5, 1.0, 3.0, 2.0, 1.5, 2.5, 3.5, 1.0, 2.0, 1.5, 2.0]  # sonnet's
+CLEAN = [1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 1]
+CLEAN += [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+CLEAN += [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1]
+TASKS = pl.DataFrame(
+    {
+        "task_id": range(36),
+        "model": [model for model in MODELS for _ in range(12)],
+        "cost": COSTS,
+        "clean": CLEAN,
+    }
+)
+SAID = {
+    "arm": "model",
+    "unit": "task_id",
+    "metrics": [incr.mean("cost"), incr.conversion("clean")],
+}
+
+
+def sums(table):
+    """The mapping of a table, made with NumPy; a task without a cost is left out of the cost."""
+    found = {}
+    for model in sorted(set(table["model"])):
+        rows = table.filter(pl.col("model") == model)
+        cost, clean = rows["cost"].drop_nulls().to_numpy(), rows["clean"].to_numpy()
+        spread = float(np.std(cost, ddof=1)) if len(cost) > 1 else None
+        found[model] = {
+            "cost": number(len(cost), float(np.mean(cost)) if len(cost) else 0.0, spread),
+            "clean": rate(len(clean), int(clean.sum())),
+        }
+    return found
+
+
+def agree(found, wanted):
+    assert found.arms == wanted.arms and found.steered == wanted.steered
+    assert found.chance_right_pick == pytest.approx(wanted.chance_right_pick, abs=1e-4)
+    assert found.chance_clears_bar == pytest.approx(wanted.chance_clears_bar, abs=1e-4)
+    assert found.expected == pytest.approx(wanted.expected)
+
+
+@pytest.fixture
+def tasks(library):
+    return library(TASKS)
+
+
+@pytest.fixture
+def mapping():
+    return sums(TASKS)
+
+
+def test_a_table_its_summary_and_the_mapping_give_the_same_weights(tasks, mapping):
+    wanted = bandit_weights(mapping, **GOAL)
+    for found in (
+        bandit_weights(tasks, **SAID, **GOAL),  # no control: a bandit has none
+        bandit_weights(tasks, incr.Spec(**SAID), **GOAL),
+        bandit_weights(incr.summarize(tasks, **SAID, control="haiku"), **GOAL),
+    ):
+        agree(found, wanted)
+        assert found.units == 36 and wanted.units is None
+        assert found.to_dict()["units"] == 36 and "units" not in wanted.to_dict()
+
+
+def test_an_arm_with_no_row_enters_through_the_design(tasks, mapping):
+    design = incr.Randomized(allocation={"a_new": 1, "haiku": 1, "opus": 1, "sonnet": 1})
+    found = bandit_weights(
+        tasks,
+        arm="model",
+        unit="task_id",
+        design=design,
+        metrics=[incr.conversion("clean")],
+        maximize="clean",
+    )
+    known = {k: {"clean": v["clean"]} for k, v in mapping.items()}
+    # `a_new` sorts first, and the rule takes its path from the first arm: it must be read as yes or no
+    wanted = bandit_weights({"a_new": {"clean": rate(0, 0)}} | known, maximize="clean")
+    assert found.arms == wanted.arms and found.units == 36
+
+
+def test_saved_totals_are_a_table_too(mapping):
+    stats_ = [
+        {"metric": metric, "arm": arm, **results}
+        for arm, by_metric in mapping.items()
+        for metric, results in by_metric.items()
+    ]
+    totals = incr.Summary.from_stats(
+        pl.DataFrame(stats_), metrics=[incr.mean("cost"), incr.conversion("clean")]
+    )
+    agree(bandit_weights(totals, **GOAL), bandit_weights(mapping, **GOAL))
+
+
+def test_tasks_without_a_cost_are_left_out_of_the_cost(library):
+    gaps = TASKS.with_columns(
+        pl.when(pl.col("task_id").is_in([1, 14])).then(None).otherwise("cost").alias("cost")
+    )
+    metrics = [incr.mean("cost", missing="skip"), incr.conversion("clean")]
+    found = bandit_weights(library(gaps), arm="model", metrics=metrics, **GOAL)
+    agree(found, bandit_weights(sums(gaps), **GOAL))
+
+
+def test_an_arm_without_one_cost_is_an_arm_with_no_results():
+    none = TASKS.with_columns(
+        pl.when(pl.col("model") != "opus").then("cost").alias("cost")  # all of opus's are empty
+    )
+    metrics = [incr.mean("cost", missing="skip"), incr.conversion("clean")]
+    found = bandit_weights(none, arm="model", metrics=metrics, **GOAL)
+    agree(found, bandit_weights(sums(none), **GOAL))
+
+
+def test_a_cap_is_applied_before_the_rule_sees_a_value(tasks):
+    metrics = [incr.mean("cost", cap=5.0), incr.conversion("clean")]
+    found = bandit_weights(tasks, arm="model", metrics=metrics, **GOAL)
+    capped = TASKS.with_columns(pl.Series("cost", np.minimum(COSTS, 5.0)))
+    agree(found, bandit_weights(sums(capped), **GOAL))
+
+
+def test_a_note_of_the_summary_is_in_the_record_with_what_it_is_about():
+    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    note = Note(
+        "values_skipped",
+        "two units without a value are left out",
+        metric="cost",
+        details={"units": 2},
+    )
+    found = bandit_weights(dataclasses.replace(summary, notes=(note,)), **GOAL)
+    assert found.notes == (note,)
+    assert found.to_dict()["notes"] == [
+        {
+            "code": "values_skipped",
+            "message": "two units without a value are left out",
+            "metric": "cost",
+            "arm": None,
+            "details": {"units": 2},
+        }
+    ]
+
+
+def said(**changes):
+    return SAID | GOAL | changes
+
+
+def goal_of(metric):
+    return said(metrics=[metric, incr.conversion("clean")])
+
+
+def bar_of(metric):
+    return said(metrics=[incr.mean("cost"), metric])
+
+
+SHARES = incr.Randomized(allocation=dict.fromkeys(MODELS, 1))
+
+
+class Unread:
+    """In the place of a table: reading it would refuse it, as data."""
+
+
+# Each is refused before any data is read: there is none here to read.
+BAD_TABLE_CALLS = [
+    (goal_of(incr.ratio("cost", "clean", name="cost")), "unsupported", "minimize"),
+    (bar_of(incr.retention("clean", 7)), "unsupported", "require"),
+    (goal_of(incr.mean("cost", covariate="past")), "unsupported", "covariate"),
+    (goal_of(incr.mean("cost", prior=incr.bayes.Normal(0, 0.05))), "unsupported", "prior"),
+    (goal_of(incr.mean("cost", days=7)), "unsupported", "days"),
+    (bar_of(incr.conversion("clean", method="exact")), "unsupported", "method"),
+    (goal_of(incr.mean("cost", better="lower", margin_lift=0.1)), "unsupported", "margin_lift"),
+    (goal_of(incr.mean("cost", better="lower", margin_diff=0.1)), "unsupported", "margin_diff"),
+    (said(by="clean_before"), "unsupported", "by"),
+    (said(trend="daily"), "unsupported", "trend"),
+    (
+        said(
+            design=SHARES, sequential=incr.Sequential(method="exact"), metrics=SAID["metrics"][1:]
+        ),
+        "unsupported",
+        "sequential",
+    ),
+    (said(date="day"), "unsupported", "date"),
+    (said(design=incr.Encouragement(uptake="took", exclusion="none")), "unsupported", "design"),
+    (said(design=incr.Randomized(cluster="team")), "unsupported", "cluster"),
+    (said(minimize="price"), "unknown_metric", "minimize"),
+    (said(require={"price": {"at_most": 1}}), "unknown_metric", "require"),
+    (said(require={"clean": {"at_least": 90}}), "out_of_range", "require.clean.at_least"),
+    (said(spec="cost"), "invalid_option", "spec"),
+    (said(metric=[]), "invalid_option", "metric"),
+]
+
+
+@pytest.mark.parametrize(("call", "code", "field"), BAD_TABLE_CALLS)
+def test_what_a_bandit_cannot_use_is_refused_before_a_table_is_read(call, code, field):
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(Unread(), **call)
+    assert (caught.value.code, caught.value.field) == (code, field)
+    assert caught.value.route
+
+
+def lacking():
+    return incr.Randomized(allocation={"haiku": 1, "opus": 1})
+
+
+BAD_TABLES = [
+    (TASKS, said(design=lacking()), "undeclared_arm", "allocation"),
+    (TASKS.filter(model="haiku"), said(), "out_of_range", "arms"),
+    (pl.concat([TASKS, TASKS[:1]]), said(), "duplicate_units", "unit"),
+    (TASKS.lazy(), said(), "invalid_option", "arms"),
+    (TASKS.with_columns(pl.col("cost") * 1e120), said(), "out_of_range", "metrics"),  # as §1.4
+    (TASKS.with_columns(pl.col("model").replace("opus", "")), said(), "invalid_option", "arms"),
+]
+
+
+@pytest.mark.parametrize(("table", "call", "code", "field"), BAD_TABLES)
+def test_a_table_that_gives_no_weights_is_refused(table, call, code, field):
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(table, **call)
+    assert (caught.value.code, caught.value.field) == (code, field)
+    assert caught.value.route
+    for refused in ("data=", "date="):  # the table is `arms` here, and a bandit reads no days
+        assert refused not in caught.value.route
+
+
+def test_a_summary_is_refused_what_it_does_not_hold():
+    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(summary, minimize="absent")
+    assert (caught.value.code, caught.value.field) == ("unknown_metric", "minimize")
+    assert set(caught.value.allowed) == {"cost", "clean"}
+    with pytest.raises(incr.IncrementError) as caught:  # its sums are of uncapped costs
+        bandit_weights(summary, metrics=[incr.mean("cost", cap=5.0)], minimize="cost")
+    assert (caught.value.code, caught.value.field) == ("unknown_metric", "metrics")
+    stores = TASKS.with_columns(store=pl.col("task_id") // 2)
+    clustered = incr.summarize(
+        stores, **SAID, control="haiku", design=incr.Randomized(cluster="store")
+    )
+    with pytest.raises(incr.IncrementError) as caught:  # its sums count stores, not tasks
+        bandit_weights(clustered, **GOAL)
+    assert (caught.value.code, caught.value.field) == ("unsupported", "cluster")
+    design = incr.Encouragement(uptake="clean", exclusion="none")
+    encouraged = incr.summarize(
+        TASKS, arm="model", control="haiku", metrics=[incr.mean("cost")], design=design
+    )
+    with pytest.raises(incr.IncrementError) as caught:  # as the table with that design is
+        bandit_weights(encouraged, minimize="cost")
+    assert (caught.value.code, caught.value.field) == ("unsupported", "design")
+
+
+def test_saved_totals_without_a_spread_are_refused_as_sums_without_one_are():
+    stats_ = pl.DataFrame(
+        {"metric": ["cost"] * 2, "arm": ["a", "b"], "n": [12, 12], "mean": [1.0, 9.0]}
+    ).with_columns(sd=pl.Series([0.5, None]))
+    totals = incr.Summary.from_stats(stats_, metrics=[incr.mean("cost")])
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(totals, minimize="cost")
+    assert (caught.value.code, caught.value.field) == ("missing_values", "arms.b.cost.sd")
+
+
+@pytest.mark.parametrize(
+    ("given", "field"),
+    [({"spec": incr.Spec()}, "spec"), ({"metrics": SAID["metrics"]}, "metrics")],
+)
+def test_a_mapping_takes_nothing_that_says_how_to_read_a_table(given, field, mapping):
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(mapping, **GOAL, **given)
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", field)
+    assert caught.value.route
+
+
+def test_values_left_out_are_said_as_an_analysis_says_them():
+    gaps = TASKS.with_columns(
+        pl.when(pl.col("task_id").is_in([0, 1, 2, 3])).then(None).otherwise("cost").alias("cost")
+    )
+    metric = incr.mean("cost", missing="skip")
+    found = bandit_weights(gaps, arm="model", metrics=[metric], minimize="cost")
+    (note,) = found.notes
+    # 4 of 36 are missing, 1.3 expected in an arm: too few to test whether the arms differ
+    assert (note.code, note.metric) == ("values_skipped", "cost")
+    assert note.details["missing"] == {"haiku": 4, "opus": 0, "sonnet": 0}
+    assert note.details["units"] == {"haiku": 12, "opus": 12, "sonnet": 12}
+    analyzed = incr.analyze(gaps, arm="model", control="haiku", metrics=[metric])
+    assert {note.code} == {one.code for one in analyzed.notes if one.metric == "cost"}
+    summary = incr.summarize(gaps, arm="model", control="haiku", metrics=[metric])
+    assert bandit_weights(summary, minimize="cost").notes == found.notes
+
+
+def test_values_cut_to_a_cap_are_said():
+    metrics = [incr.mean("cost", cap=5.0)]
+    found = bandit_weights(TASKS, arm="model", metrics=metrics, minimize="cost")
+    assert [(note.code, note.metric) for note in found.notes] == [("values_limited", "cost")]
+
+
+@pytest.mark.parametrize("role", ["arm", "unit", "exposed"])
+def test_a_summary_made_from_another_column_is_refused(role):
+    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(summary, **{role: "other"}, **GOAL)
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", role)
+
+
+def test_an_arm_with_statistics_of_one_metric_only_is_refused_as_a_mapping_of_it_is():
+    stats_ = pl.DataFrame(
+        {
+            "metric": ["cost"] * 3 + ["clean"] * 2,
+            "arm": ["a", "b", "c", "a", "b"],
+            "n": [20] * 5,
+            "mean": [1.0, 2.0, 3.0, None, None],
+            "sd": [0.5, 0.5, 0.5, None, None],
+            "successes": [None, None, None, 19, 19],
+        }
+    )
+    totals = incr.Summary.from_stats(stats_, metrics=[incr.mean("cost"), incr.conversion("clean")])
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(totals, **GOAL)
+    assert (caught.value.code, caught.value.field) == ("missing_values", "arms.c")
+    assert caught.value.route
+
+
+def test_a_table_of_one_arm_gives_weights_once_the_design_names_a_second():
+    design = incr.Randomized(allocation={"haiku": 1, "new": 1})  # an arm without a row yet
+    found = bandit_weights(TASKS.filter(model="haiku"), design=design, **SAID, **GOAL)
+    assert [arm["key"] for arm in found.arms] == ["haiku", "new"]
+
+
+def test_a_summary_says_nothing_about_a_metric_the_bandit_does_not_use():
+    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    notes = tuple(Note("values_skipped", "left out", metric=name) for name in ("cost", "clean"))
+    found = bandit_weights(dataclasses.replace(summary, notes=notes), maximize="clean")
+    assert [note.metric for note in found.notes] == ["clean"]
+
+
+def test_rows_by_day_give_weights_once_they_are_summarized():
+    days = pl.concat([TASKS.with_columns(day=pl.lit(day)) for day in (1, 2)])
+    summary = incr.summarize(days, **SAID, date="day", control="haiku")
+    found = bandit_weights(summary, **GOAL)
+    assert found.units == 36 and len(found.arms) == 3
 
 
 LISTS = {"current": ["a", "b", "c", "d"], "candidate": ["b", "a", "e", "c"]}

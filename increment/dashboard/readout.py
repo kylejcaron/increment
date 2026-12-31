@@ -1,0 +1,46 @@
+"""The Readout tab: the results table, and one fold with the rest."""
+
+import increment as incr
+from increment.dashboard import tables
+from increment.dashboard.layout import Page, jump, lacking, note
+from increment.dashboard.markup import Html, facts, h, joined, listed
+from increment.dashboard.panel import reading
+
+
+def tab(page: Page) -> Html | None:
+    whole = page.views.whole
+    if whole is None:
+        return None
+    return h(
+        "section",
+        h("div", tables.results(page.words, whole), class_="card"),
+        _about(page, whole),
+        id="readout",
+    )
+
+
+def _about(page: Page, result: incr.Result) -> Html:
+    shares = result.sample_ratio.expected or {}
+    planned = ", ".join(f"{arm} {share:g}" for arm, share in shares.items())
+    saved = page.views.saved or result.provenance.get("plan_saved")
+    said = f"{saved}, by its own file" if saved else "Not known"
+    parts = {
+        "Plan": facts([*page.about.items(), ("Planned shares", planned), ("Plan saved", said)]),
+        "How to read the intervals": listed(reading(result.rows, result.spec)),
+        "Cautions": None if "health" in page.parts else listed([note(one) for one in result.notes]),
+        "Not on this page": lacking(page),
+    }
+    noted = len(result.notes)
+    many = f"{noted} caution{'s' * (noted != 1)}"
+    link = noted and "health" in page.parts
+    return h(
+        "div",
+        h(
+            "details",
+            h("summary", "About this experiment"),
+            *(joined([h("h3", name), inside]) for name, inside in parts.items() if inside),
+            class_="readout-details",
+        ),
+        jump(page, "health", many, "caution-link", fold="cautions") if link else None,
+        class_="about-line",
+    )

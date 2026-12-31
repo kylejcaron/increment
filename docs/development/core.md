@@ -99,12 +99,14 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 - A value that belongs to a unit, such as a schedule or a prior, carries a `kind` word. The core stores the word and never imports the class.
 - A saved result carries the names and types of its extra columns, so it reads back without the unit.
 
+A unit that reads sums and compares no arm calls `reading.summary_of` for a table, or, given a `Summary`, `reading.check_summary`; then `reading.summary_notes`. `read_summary` shares the last two. `increment/assignment/bandits.py` is the example.
+
 **Why a table in the core and not a registry units add themselves to.** With a registry a spec's meaning, and a saved spec's, would depend on what had been imported before. Letting the schedule or the prior carry its own methods removes some rows of the table, but cannot rebuild a saved spec in a new process or serve an option that is a plain word. The cost is one line in a core file per unit.
 
 ## Who may import what
 
 1. No core file imports a unit. `_units.py`, and `__init__.py` for its lazy public names, alone may call `importlib`, each on names in its own table. A test loads every entry.
-2. A unit imports the core and itself. The dashboard imports `increment` as a user does, and only its public names. `increment_metrics`, which not every install has, is imported by `increment/warehouse/shared.py` alone, and only for a definitions file with `metric_definitions:`.
+2. A unit imports the core and itself. The dashboard reaches the other units as a user does, by the public names of `increment`. `increment_metrics`, which not every install has, is imported by `increment/warehouse/shared.py` alone, and only for a definitions file with `metric_definitions:`.
 3. What two units need goes one of three ways: it becomes a core file; it is handed over as an argument by the core or the user; or the two are one unit in one folder.
 
 4. A class name means one thing in the whole package. A unit's own kind of a core word says whose it is: `PeriodValues`, `GroupWeights`, `SwitchbackEstimate`. The one exception is a public word, `Baseline`, which a switchback has of its own under `incr.switchback`.
@@ -124,7 +126,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `encouragement`, `observational`, `heterogeneity`, sizing of conversions | the exact conversion test | a core file, `exact.py` |
 | `winsor` | nothing | a clip and two counts in `unit_table.py` and in the warehouse's SQL; no unit of its own |
 | `sitewide` | site totals; the sample-ratio test | takes an `Exposures`; the test is `sample_ratio.py` |
-| `overlap` | assignment's evaluator; warehouse reading; the dashboard's theme | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
+| `overlap` | assignment's evaluator; warehouse reading | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
 | `quantile` | nothing: its note (§11) shows that exact bounds on a logarithm change no result | `quantiles.py`, one file; a module named `quantile` would replace the function |
 | `srm-health` | `switchback`: the laws, to check a schedule; `sequential`: the boundary of the balance check | the schedule's `Arms` carry the counts and shares its law plans; the balance check is always-valid by a rule of its own, which the health note states |
 | `cuped` | `observational`: the test for a null cell | a core function in `columns.py` |

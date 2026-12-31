@@ -1,4 +1,4 @@
-"""What every section draws from and leans on: the page, a note, a legend, a table to save."""
+"""What every section draws from: the page, its arm colours, and the helpers the sections share."""
 
 import csv
 import dataclasses
@@ -6,22 +6,15 @@ import io
 from base64 import b64encode
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
 
 import increment as incr
-from increment.dashboard.charts import Line
-from increment.dashboard.markup import Html, h, joined
+from increment.dashboard.markup import Html, h, joined, listed
 from increment.dashboard.text import Words
 from increment.dashboard.views import Views
 
-ARM_TONES = 5  # colours for arms; a sixth takes the first again, with a broken line
-
-
-class Section(NamedTuple):
-    """A part of the page with a heading and a link to it."""
-
-    title: str
-    inside: Html
+# The control's colour, then one per arm in order; a ninth arm takes the first colour again.
+CONTROL = "#8170b1"
+ARMS = ("#3776b9", "#17897c", "#c2415d", "#bd6a14", "#6f8f1e", "#b0479a", "#2f8f5b", "#a88412")
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,19 +31,20 @@ class Page:
         return self.views.results[0]
 
     @property
-    def several_arms(self) -> bool:
-        return len(self.arms) > 2
-
-    @property
     def arms(self) -> dict[str, str]:
-        """Each arm and the class that colours it, control first."""
+        """Each arm and its colour, control first."""
         rows = [row for one in self.views.results for row in one.rows]
         treated = dict.fromkeys(row.arm for row in rows)
-        tones = {
-            arm: f"arm{n % ARM_TONES + 1}{' again' if n >= ARM_TONES else ''}"
-            for n, arm in enumerate(treated)
-        }
-        return dict.fromkeys((row.control_arm for row in rows[:1]), "control") | tones
+        colours = {arm: ARMS[n % len(ARMS)] for n, arm in enumerate(treated)}
+        return dict.fromkeys((row.control_arm for row in rows[:1]), CONTROL) | colours
+
+
+def lacking(page: Page) -> Html | None:
+    """The views that were refused, each with its reason and the way to it."""
+    return listed(
+        joined([h("strong", f"{'; '.join(one.views)}: "), f"{one.why}. ", h("code", one.route)])
+        for one in page.views.missing
+    )
 
 
 def straddled(sizes: object) -> bool:
@@ -74,21 +68,36 @@ def note(note: object) -> Html:
     return joined([h("strong", f"{about}: ") if about else None, f"{note.message}."])
 
 
+def pick(label: object, key: str, value: object, *, on: bool = False) -> Html:
+    """A button that chooses what the page shows; see `data-when` in the script."""
+    given = {"type": "button", "data_set": f"{key}:{value}", "aria_pressed": str(on).lower()}
+    return h("button", label, **given)
+
+
+def choice(
+    key: str, options: Mapping[object, str], on: object, *before: object, class_="segmented"
+) -> Html:
+    """The buttons for the values of a key, the one that is `on` pressed."""
+    buttons = (pick(label, key, value, on=value == on) for value, label in options.items())
+    return h("div", *before, *buttons, class_=class_)
+
+
+def jump(
+    page: Page, tab: str, label: str, class_: str, view: str | None = None, fold: str | None = None
+) -> Html:
+    """A control that opens a tab, and a view or fold in it, where the page has it; text otherwise."""
+    if tab not in page.parts:
+        return h("span", label, class_=class_)
+    target = f"tab:{tab}" + (f" view:{view}" if view else "")
+    return h("button", label, type="button", class_=class_, data_set=target, data_open=fold)
+
+
 def segment_name(name: str | None) -> str:
     return {None: "All units", "__null__": "(missing)"}.get(name, name)
 
 
-def legend(lines: Sequence[Line]) -> Html:
-    keys = (h("span", line.name, class_=f"key {line.tone}") for line in lines)
-    return h("p", *keys, class_="legend")
-
-
-def download(result: incr.Result, name: str) -> Html:
-    """A link that saves every column of a result, unrounded."""
-    return csv_link(result.rows, name, result.columns("full"))
-
-
 def csv_link(rows: Sequence[object], name: str, names: Sequence[str] | None = None) -> Html:
+    """A link that saves these columns of the rows, or all, unrounded."""
     names = names or [one.name for one in dataclasses.fields(rows[0])]
     held = io.StringIO()
     writer = csv.writer(held)
