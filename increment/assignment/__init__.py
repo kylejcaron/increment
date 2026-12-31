@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from increment.assignment.bandits import BanditWeights as BanditWeights
     from increment.assignment.bandits import bandit_weights as bandit_weights
 
-__all__ = ["BanditWeights", "Compiled", "bandit_weights", "compile"]
+__all__ = ["BanditWeights", "Compiled", "Merged", "bandit_weights", "compile", "interleave"]
 
 
 def __dir__() -> list[str]:
@@ -118,8 +118,13 @@ def _named(name: str, steps: Mapping[str, Draw | str], asked: object) -> Draw | 
     return steps[asked]
 
 
+def _is_plain(value: object) -> bool:
+    """Text that UTF-8 can hold; an item may be empty, an id may not."""
+    return type(value) is str and SURROGATE.search(value) is None
+
+
 def _is_text(value: object) -> bool:
-    return type(value) is str and value != "" and SURROGATE.search(value) is None
+    return _is_plain(value) and value != ""
 
 
 def _framed_unit(unit: object) -> bytes:
@@ -342,6 +347,107 @@ def _whole(value: object, where: str, least: int, most: int) -> int:
     if not whole or not least <= value <= most:
         _bad(where, value, f"a whole number from {least} through {most}")
     return int(value)
+
+
+class Placed(NamedTuple):
+    """One item of a merged list: its place, its ranker, and its pair if it had one."""
+
+    item: str
+    position: int
+    ranker: str | None  # None when the item was in both lists, or only one still had it
+    pair: int | None
+
+
+@dataclass(frozen=True)
+class Merged:
+    """The list to show, and what to log for each item of it."""
+
+    experiment: str
+    request: str
+    items: tuple[Placed, ...]
+
+    @property
+    def shown(self) -> tuple[str, ...]:
+        return tuple(one.item for one in self.items)
+
+    def rows(self) -> list[dict[str, object]]:
+        """One row per shown item, in the columns of the log."""
+        return [
+            {"experiment": self.experiment, "request": self.request, **one._asdict()}
+            for one in self.items
+        ]
+
+
+def interleave(
+    experiment: str, unit: str, request: str, lists: Mapping[str, Sequence[str]]
+) -> Merged:
+    """Merge two rankers' lists into one. The same ids always give the same list.
+
+    Each place where the two lists disagree is a pair, and a coin drawn from the ids decides
+    which ranker's item goes first. Items already placed are skipped, so an item is shown once.
+    """
+    if not _is_text(experiment):
+        value = experiment if type(experiment) is str else hidden(experiment)
+        refuse(
+            "invalid_option",
+            field="experiment",
+            value=value,
+            route="experiment=<the key, as text>",
+        )
+    framed_unit = _framed_unit(unit)
+    if not _is_text(request):
+        refuse(
+            "invalid_option",
+            field="request",
+            value=hidden(request),
+            route="request=<an id for this list, as text>",
+        )
+    if not (
+        isinstance(lists, Mapping)
+        and len(lists) == 2
+        and all(_is_plain(name) for name in lists)
+        and all(
+            isinstance(items, list | tuple) and all(_is_plain(one) for one in items)
+            for items in lists.values()
+        )
+    ):
+        refuse(
+            "invalid_option",
+            field="lists",
+            value=hidden(lists),
+            route="lists={<ranker>: [<item>, ...], <ranker>: [<item>, ...]}",
+            reason="a merge needs two rankers, each with a list of text items",
+        )
+    first, second = sorted(lists)  # code point order is UTF-8 byte order
+    a, b = lists[first], lists[second]
+    prefix = _prefix("interleave", experiment)
+    ids = framed_unit + _framed(request.encode())
+    found: list[Placed] = []
+    placed: set[str] = set()
+    i = j = pair = 0
+    while True:
+        i, j = _unplaced(a, i, placed), _unplaced(b, j, placed)
+        if i == len(a) and j == len(b):
+            break
+        if i < len(a) and j < len(b) and a[i] != b[j]:
+            below = _bucket(prefix, ids + pair.to_bytes(4, "big")) < FULL // 2
+            x, y = (a[i], first), (b[j], second)
+            for item, ranker in (x, y) if below else (y, x):
+                found.append(Placed(item, len(found), ranker, pair))
+                placed.add(item)
+            pair += 1
+        else:  # one list has run out, or both have the same next item
+            head = a[i] if i < len(a) else b[j]
+            found.append(Placed(head, len(found), None, None))
+            placed.add(head)
+    return Merged(experiment, request, tuple(found))
+
+
+def _unplaced(items: Sequence[str], at: int, placed: set[str]) -> int:
+    """The first place from `at` on whose item is not placed yet."""
+    while at < len(items) and items[at] in placed:
+        at += 1
+    return at
 
 
 if not TYPE_CHECKING:

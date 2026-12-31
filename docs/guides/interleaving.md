@@ -6,6 +6,38 @@ You have two rankers and want to know which one users choose from. Mix their res
 
 Credit a click to the ranker that placed the item, by [the steps of the merge](#what-first_picks-is-for). An item that both rankers would place next belongs to neither: leave its clicks out. So does an item added after the other list has run out. A user who clicked only such items has 0 for both.
 
+## Mix the lists
+
+An ordinary experiment decides who gets a merged list. Give some users arms such as `alone` and `mixed` ([assignment](assignment.md) shows how). `incr.assignment.interleave` merges the two rankers' lists for a user in `mixed`. It takes the experiment, the user, a request id (one per list you show) and the two lists:
+
+```python
+merged = incr.assignment.interleave(
+    "ranking",
+    "user-6",
+    "req-81",
+    {"current": ["a", "b", "c", "d"], "candidate": ["b", "a", "e", "c"]},
+)
+merged.shown
+```
+```text
+('a', 'b', 'c', 'e', 'd')
+```
+
+`shown` is the list to show, in order.
+
+## What to log
+
+Log every row of `merged.rows()` with the user's id added, since a row does not hold it. A row names the experiment, the request, the item, its position from 0, its ranker (`None` for an item that belongs to neither) and its pair:
+
+```python
+merged.rows()[1]
+```
+```text
+{'experiment': 'ranking', 'request': 'req-81', 'item': 'b', 'position': 1, 'ranker': 'candidate', 'pair': 0}
+```
+
+Log the request id on every click too. The same ids give the same list again, so a reload or a second page can use them. [The steps of the merge](#what-first_picks-is-for) say what a ranker and a pair are. The counts cannot be rebuilt later, so log before you read.
+
 ## The table
 
 One row per user and ranker, and one column per metric: what that ranker's items earned from that user.
@@ -27,8 +59,6 @@ A metric is a count, `incr.mean(column)`, or a yes or no, `incr.conversion(colum
 
 ## From your log to the table
 
-For every item you show, log the user, the list's id, the position, the item, its ranker (or none) and its pair, numbered within the list. For every click, log the user, the list's id and the item. The counts cannot be rebuilt later. [The steps of the merge](#what-first_picks-is-for) say what a ranker and a pair are.
-
 Here are three users who saw one list each. `cat` clicked nothing:
 
 ```python
@@ -44,18 +74,18 @@ shown = pl.DataFrame(
         ("cat", 3, 0, "b", "new", 0),
         ("cat", 3, 1, "a", "current", 0),
     ],
-    schema=["user", "list", "position", "item", "ranker", "pair"],
+    schema=["user", "request", "position", "item", "ranker", "pair"],
     orient="row",
 )
 clicked = pl.DataFrame(
     [("ann", 1, "b"), ("ann", 1, "c"), ("bob", 2, "a"), ("bob", 2, "e"), ("bob", 2, "b")],
-    schema=["user", "list", "item"],
+    schema=["user", "request", "item"],
     orient="row",
 )
 
-per_item = clicked.group_by("user", "list", "item").len("clicks")
+per_item = clicked.group_by("user", "request", "item").len("clicks")
 per_user = (
-    shown.join(per_item, on=["user", "list", "item"], how="left")
+    shown.join(per_item, on=["user", "request", "item"], how="left")
     .filter(pl.col("ranker").is_not_null())
     .group_by("user", "ranker")
     .agg(pl.col("clicks").sum())
@@ -64,7 +94,7 @@ per_user = (
 first_picks = {"current": 0, "new": 0} | dict(
     shown.filter(pl.col("pair").is_not_null())
     .sort("position")
-    .group_by("user", "list", "pair")
+    .group_by("user", "request", "pair")
     .agg(pl.col("ranker").first())
     .group_by("ranker")
     .len()
@@ -134,13 +164,13 @@ The `new` ranker's items earned 2.27 clicks per user against 1.93 for `current`:
 
 ## What `first_picks` is for
 
-To merge, take at each step the next item of each list that is not placed yet:
+`incr.assignment.interleave` does these steps. At each step, take the next item of each list that is not placed yet:
 
 - If the two differ, they are a competing pair. Both are placed, a coin decides which is first, and each belongs to its ranker.
 - If they are the same item, place it once. It belongs to neither, and there is no pair to count.
 - When one list has run out, place the rest of the other. Those items belong to neither.
 
-Toss a new coin for every pair. The check of `first_picks` takes the pairs to be drawn one by one, so with one coin for a whole list a fair merge can be flagged. If your merge works another way, for example gives an item both agree on to one side, change it to these steps first.
+Toss a new coin for every pair. The check of `first_picks` takes the pairs to be drawn one by one, so with one coin for a whole list a fair merge can be flagged. If you merge another way, for example one that gives an item both agree on to one side, use `interleave` or change your merge to these steps first.
 
 A fair merge puts each ranker's item first in half of the pairs. Items higher up are chosen more often, so a merge that favours one ranker makes that ranker look better.
 

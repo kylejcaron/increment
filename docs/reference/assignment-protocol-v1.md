@@ -37,6 +37,7 @@ Hash the frame with SHA-256. Interpret the first four digest bytes as an unsigne
 | `layer` | Layer key |
 | `enroll` | Experiment key |
 | `arm` | Experiment key |
+| `interleave` | Experiment key; a merge's coin also takes the request ID and a pair number, see [merged lists](#merged-lists) |
 
 Revision, rates, weights, and array order are not hash inputs. For example, `enroll/e/1285995` first gives `fffffdd3` (4,294,966,739), which must be rejected. Attempt 1 gives `cd1eda00` (3,441,351,168), hence bucket 1168. An enrollment threshold of 5000 includes the unit.
 
@@ -61,6 +62,30 @@ A decision has exactly `protocol` (1), `revision`, `target` (key), `membership` 
 
 The record does not include the unit ID or delivery metadata. Assignment is not exposure, and a held-out unit is not assigned to the control arm. Increasing only enrollment leaves prior members' arms unchanged. Changing an occupied range or arm weights can move existing members; mutual exclusion is only within one common configuration and layer.
 
+## Merged lists
+
+`interleave` takes an experiment key, a unit ID, a request ID and a mapping from ranker names to lists of items. The Python SDK merges lists; the JavaScript SDK does not yet. The same inputs always give the same list.
+
+1. Sort the ranker names by their UTF-8 bytes. Call the first two `first` and `second`. Either list may be empty.
+2. Keep one position in each list. At each step, move each position past items already placed. Then:
+   - If both lists still have an item and the two differ, they form a pair. Draw a coin for the pair. A bucket below 5,000 places `first`'s item first; otherwise `second`'s item is first. Each item keeps its ranker and the pair's number.
+   - Otherwise place the next item of the list that has one, once, with ranker and pair both `null`. This covers equal items, and the rest of a list after the other has run out.
+3. Stop when both lists are used up. Pairs are numbered from 0 in the order drawn. Positions count from 0.
+
+A coin is drawn as in [Buckets](#buckets), with stage `interleave` and the experiment key, then the unit ID, then the request ID as a fourth string, then the pair number as a four-byte unsigned big-endian integer, then the attempt counter.
+
+Example: vector `interleave-lists-that-disagree`, with `current` as `a b c d`, `candidate` as `b a e c`, request `req-81` and user `user-6`:
+
+| `position` | `item` | `ranker` | `pair` |
+|---|---|---|---|
+| 0 | a | current | 0 |
+| 1 | b | candidate | 0 |
+| 2 | c | current | 1 |
+| 3 | e | candidate | 1 |
+| 4 | d | null | null |
+
+Pair 0 places `a` before `b`, and pair 1 places `c` before `e`. Item `d` is left after `candidate` has run out.
+
 ## Refusals and conformance
 
 | Code | Meaning |
@@ -68,7 +93,8 @@ The record does not include the unit ID or delivery metadata. Assignment is not 
 | `allocation.invalid_config` | Input violates a configuration rule above |
 | `allocation.invalid_target` | Target is not a valid string of the required kind or is unknown; includes a direct decision request for a layered experiment |
 | `allocation.invalid_unit` | Unit ID is not a valid string for this protocol |
+| `allocation.invalid_request` | A merge's request ID or lists are not valid; see [merged lists](#merged-lists) |
 
-These are the codes of the vectors and of the JavaScript SDK. Python has its own: `invalid_definition` for a configuration, and `invalid_option` for a target, a holdout or a unit ID, with `field` naming which.
+The first three codes are those of the vectors and of the JavaScript SDK. `allocation.invalid_request` is a code of the vectors for merged lists; the JavaScript SDK does not merge yet. Python has its own: `invalid_definition` for a configuration, and `invalid_option` for a target, a holdout, a unit ID, or a merge's experiment, request or lists, with `field` naming which.
 
 Errors must not include raw unit IDs. If several fields are invalid, the order or wording of refusals is not part of the protocol. The [vectors](assignment-v1-vectors.json) include exact frames and digests, expected JSON decisions and membership records, and stable error codes. In a checkout, run `python3 scripts/check_assignment_vectors.py` to verify the successful records against the underlying draws without importing an SDK.

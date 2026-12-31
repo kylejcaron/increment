@@ -66,3 +66,5 @@ weights.chance_right_pick
 ```
 
 A tenth of the traffic is always split evenly. The weights steer traffic; they do not measure how much better an arm is, and data collected while they change are not an ordinary experiment. With few or mostly-zero results `chance_right_pick` is too sure: with 12 results in simulations it said 0.65 and was right half of the time. New weights also move some returning users to another arm.
+
+To show two rankers' lists as one, merge them with `incr.assignment.interleave`; [interleaving](interleaving.md) has the example.
