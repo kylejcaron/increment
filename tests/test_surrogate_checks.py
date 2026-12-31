@@ -1,9 +1,12 @@
 import math
 from dataclasses import replace
+from datetime import datetime
 
 import numpy as np
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
+from scipy import stats
 
 import increment as incr
 from increment.surrogate.record import LevelGap
@@ -196,6 +199,17 @@ def test_a_gap_that_cancels_on_average_shows_by_tenth():
     assert check.trend().experiments == 1 and check.trend().mean is None  # pooled from three on
 
 
+@pytest.mark.integration
+def test_users_in_an_arm_without_an_estimate_do_not_move_the_tenths():
+    # A lone user's arm has no estimate, so it is left out of the tenths; that user must not shift
+    # the other arms' tenths.
+    base = _offset(4_000, 2)
+    other = pl.DataFrame({"user": [4_000], "arm": "x", "s1": [0.0], "y": [0.0]})
+    want = incr.surrogate.check(SCORED, {"a": base}, **ARMS).to_frame(of="levels", backend="polars")
+    got = incr.surrogate.check(SCORED, {"a": pl.concat([base, other])}, **ARMS)
+    assert_frame_equal(got.to_frame(of="levels", backend="polars"), want, check_exact=False)
+
+
 def test_one_gap_in_every_tenth_is_no_uneven_gap():
     # the same +1.0 for everybody in treatment: the experiment's gap is far from zero, the tenths agree
     rng = np.random.default_rng(3)
@@ -261,7 +275,7 @@ def test_the_tenths_count_the_users_the_whole_reading_counts():
 
 def test_users_the_whole_reading_leaves_out_are_left_out_of_the_tenths():
     table = _offset(40_000, 1).with_columns(
-        arm=pl.when(pl.int_range(pl.len()) < 300).then(pl.lit("z")).otherwise(pl.col("arm")),
+        arm=pl.when(pl.int_range(pl.len()) < 1).then(pl.lit("z")).otherwise(pl.col("arm")),
         y=pl.when(pl.int_range(pl.len()) < 200).then(None).otherwise(pl.col("y")),
     )
     check = incr.surrogate.check(SCORED, {"a": table}, missing="skip", **ARMS)
@@ -308,7 +322,7 @@ def test_a_trend_interval_that_holds_zero_is_stated_with_its_signs():
     checked = replace(check, levels=levels)
     trend = checked.trend()
     assert trend.mean < 0 and trend.lower < 0 < trend.upper
-    assert f"({trend.lower:+.3g} to {trend.upper:+.3g})" in str(checked)
+    assert f"(from {-trend.lower:.3g} lower to {trend.upper:.3g} higher)" in str(checked)
 
 
 def test_three_experiments_give_the_trend_with_an_interval():
@@ -337,3 +351,151 @@ def test_a_saved_index_keeps_the_tenths_of_its_check(tmp_path):
 def test_a_fitted_index_has_tenths_that_add_up_as_the_scored_one_does():
     fitted = incr.surrogate.fit(past(20_000, seed=5), **FIT)
     _adds_up(incr.surrogate.check(fitted, {"a": experiment(4_000, seed=6, moved=0.0)}, **ARMS))
+
+
+def _tenths(check):
+    return check.to_frame(of="levels", backend="polars").select("tenth", "n_control", "n_treatment")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("arm", "control"), [("double", "0"), ("boolean", "false")])
+def test_arms_stored_as_numbers_or_booleans_are_read_by_their_labels(arm, control):
+    table = _offset(20_000, 2)
+    stored = pl.col("arm").eq("t").cast(pl.Float64) if arm == "double" else pl.col("arm").eq("t")
+    table = table.with_columns(arm=stored)
+    want = incr.surrogate.check(SCORED, {"a": table}, arm="arm", control=control)
+    got = incr.surrogate.check(
+        SCORED, {"a": duckdb(table)}, unit="user", arm="arm", control=control
+    )
+    assert len(want.levels) > 0 and _tenths(got).equals(_tenths(want))
+
+
+@pytest.mark.integration
+def test_users_with_one_total_share_a_tenth_of_the_index():
+    # 0.1 + 0.2 + 0.3 and 0.3 + 0.2 + 0.1 are 0.6000000000000001 and 0.6 in floats, and 0.6 on one
+    # day is 0.6: the reader reports all three as 0.6, so the 200 users who reach it share a tenth.
+    rng = np.random.default_rng(11)
+    users = np.arange(400)
+    noise = rng.normal(0.0, 1.0, 400)
+    early, late, one_day = (
+        ((2, 0.1), (3, 0.2), (4, 0.3)),
+        ((2, 0.3), (3, 0.2), (4, 0.1)),
+        ((2, 0.6),),
+    )
+    pieces = {u: (early, late, one_day)[u % 3] for u in range(200)}
+    pieces |= {u: ((2, float(1 + u % 10)),) for u in range(200, 400)}
+    events = [
+        {"user": u, "at": datetime(2025, 1, day), "s1": s1, "y": s1 + (noise[u] if i == 0 else 0.0)}
+        for u, found in pieces.items()
+        for i, (day, s1) in enumerate(found)
+    ]
+    events.append({"user": 399, "at": datetime(2025, 1, 7), "s1": 0.0, "y": 0.0})
+    log = pl.DataFrame(
+        {
+            "user": users,
+            "arm": np.where(users % 2 == 1, "t", "c"),
+            "since": [datetime(2025, 1, 1)] * 400,
+        }
+    )
+    con = connect()
+    con.create_table("log", log.to_arrow())
+    con.create_table("events", pl.DataFrame(events).to_arrow())
+    measures = {
+        name: incr.measure.total(incr.measure.Events(con.table("events"), time="at"), name)
+        for name in ("y", "s1")
+    }
+    exposures = incr.Exposures(
+        con.table("log"),
+        unit="user",
+        arm="arm",
+        exposed="since",
+        start="2025-01-01",
+        end="2025-01-05",
+        observed_through="2025-01-08",
+        measures=measures,
+    )
+    totals = [0.6 if u < 200 else float(1 + u % 10) for u in users]
+    table = pl.DataFrame(
+        {
+            "user": users,
+            "arm": log["arm"],
+            "s1": totals,
+            "y": [total + noise[u] for u, total in zip(users, totals, strict=True)],
+        }
+    )
+    got = incr.surrogate.check(SCORED, {"a": exposures}, **ARMS)
+    want = incr.surrogate.check(SCORED, {"a": table}, **ARMS)
+    assert max(level.n_control + level.n_treatment for level in got.levels) >= 200
+    assert_frame_equal(
+        got.to_frame(of="levels", backend="polars"),
+        want.to_frame(of="levels", backend="polars"),
+        check_exact=False,
+    )
+
+
+def test_a_tenth_whose_arms_differ_by_a_constant_keeps_its_gap_and_has_no_error():
+    # Non-buyers have index 0 and outcome 0 or 1 by arm: their tenth has no spread in either arm.
+    rng = np.random.default_rng(8)
+    n = 4000
+    treated, bought = np.arange(n) % 2 == 1, np.arange(n) >= 2000
+    s1 = np.where(bought, rng.gamma(2.0, 25.0, n), 0.0)
+    y = np.where(bought, s1 + rng.normal(0.0, 1.0, n), treated.astype(float))
+    table = pl.DataFrame(
+        {"user": np.arange(n), "arm": np.where(treated, "t", "c"), "s1": s1, "y": y}
+    )
+    levels = incr.surrogate.check(SCORED, {"a": table}, **ARMS).levels
+    (level,) = [one for one in levels if one.index == 0.0]
+    assert (level.n_control, level.n_treatment) == (1000, 1000)
+    assert level.gap == pytest.approx(1.0, abs=1e-12) and level.gap_se is None
+    assert level.reason is not None
+
+
+def test_a_tenth_gap_is_the_difference_of_its_arms_means_with_welch_error():
+    # Non-buyers have index 0, so their tenth is the outcome itself: treatment has sd 2, control 1.
+    rng = np.random.default_rng(7)
+    n = 4000
+    treated, bought = np.arange(n) % 2 == 1, np.arange(n) >= 2000
+    s1 = np.where(bought, rng.gamma(2.0, 25.0, n), 0.0)
+    noise = rng.normal(0.0, 1.0, n) * np.where(treated, 2.0, 1.0)
+    y = np.where(bought, s1 + noise, noise + 0.5 * treated)
+    table = pl.DataFrame(
+        {"user": np.arange(n), "arm": np.where(treated, "t", "c"), "s1": s1, "y": y}
+    )
+    levels = incr.surrogate.check(SCORED, {"a": table}, **ARMS).levels
+    (level,) = [one for one in levels if one.index == 0.0]
+    low = ~bought
+    t, c = y[low & treated], y[low & ~treated]
+    se = math.sqrt(t.var(ddof=1) / len(t) + c.var(ddof=1) / len(c))
+    assert level.gap == pytest.approx(t.mean() - c.mean(), rel=1e-9)
+    assert level.gap_se == pytest.approx(se, rel=1e-9)
+
+
+def test_the_trend_weights_each_tenth_by_its_precision_and_pools_its_error():
+    named = {f"e{seed}": _offset(40_000, seed) for seed in (1, 2, 3)}
+    check = incr.surrogate.check(SCORED, named, **ARMS)
+    x = np.array([0.0, 1.0, 2.0, 3.0])
+    y = np.array([0.2, -0.1, 0.3, -0.4])
+    se = np.array([0.1, 0.2, 0.4, 0.05])
+    levels = [
+        LevelGap(name, tenth, 10, 10, float(x[tenth]), 0.0, y[tenth], se[tenth], None)
+        for name in named
+        for tenth in range(4)
+    ]
+    trend = replace(check, levels=levels).trend()
+    w = 1 / se**2
+    xbar, ybar = np.average(x, weights=w), np.average(y, weights=w)
+    sxx = np.sum(w * (x - xbar) ** 2)
+    slope = np.sum(w * (x - xbar) * (y - ybar)) / sxx
+    half = stats.norm.ppf(1 - check.alpha / 2) * sxx**-0.5 / math.sqrt(3)
+    assert trend.mean == pytest.approx(slope, rel=1e-9)
+    assert (trend.lower, trend.upper) == pytest.approx((slope - half, slope + half), rel=1e-6)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name", ["(index)", "(INDEX)", "(tenth)"])
+def test_a_table_with_a_column_named_like_a_check_column_keeps_its_tenths(name):
+    table = _offset(20_000, 2)
+    want = incr.surrogate.check(SCORED, {"a": table}, **ARMS)
+    housed = table.with_columns(pl.col("user").alias(name))
+    got = incr.surrogate.check(SCORED, {"a": duckdb(housed)}, unit="user", **ARMS)
+    assert _tenths(got).equals(_tenths(want))

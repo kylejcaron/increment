@@ -12,7 +12,7 @@ from functools import reduce
 from operator import add
 from typing import Any, NamedTuple, NoReturn
 
-from increment import compare
+from increment import _units, compare
 from increment.analysis import needs_of
 from increment.cells import Cell, Key, Note, Reading, Test
 from increment.errors import CODES, IncrementError, check_choice, check_text, refuse
@@ -42,7 +42,7 @@ class _Sides(NamedTuple):
     no_lift: str | None  # why not, else
 
 
-TENTH = "(tenth)"  # the column a tenth of the index is read by; no data holds this name
+TENTH = "(tenth)"  # the name a tenth is read by, made free of the table's own columns
 
 
 def check(
@@ -215,9 +215,14 @@ def _by_tenth(
         # A units table has a row per unit; the log's days do not read it.
         kept = {key: value for key, value in found.items() if value is not None and key != "date"}
         given = spec.replace(**kept)
-        table = table.units(given)  # type: ignore[attr-defined]
-    tenthed = index.tenths_of(table, given.names()["arm"], labels, TENTH)  # type: ignore[arg-type]
-    return _level_gaps(name, read(tenthed, given.replace(by=TENTH), needs), index)
+        table, given = _units.require(source_of(table), "units")(table, given)
+    tenthed, tenth = index.tenths_of(
+        table,
+        given.names()["arm"],
+        labels,
+        TENTH,
+    )
+    return _level_gaps(name, read(tenthed, given.replace(by=tenth), needs), index)
 
 
 def _level_gaps(name: str, reading: Reading, index: Index) -> list[LevelGap]:
@@ -234,7 +239,7 @@ def _level_gaps(name: str, reading: Reading, index: Index) -> list[LevelGap]:
         held = [one for one in (control, treatment) if one is not None]  # a tenth has users
         index_mean = mean(weighted(reduce(add, held), "index", _fitted(index), index.constant))
         control_gap = None
-        if control is not None and control.n > 1:
+        if control is not None:
             index_of = weighted(control, "index", _fitted(index), index.constant)
             control_gap = mean(control) - mean(index_of)
         residual = [(0, 1.0), *((at, -weight) for at, weight in _fitted(index))]
@@ -242,6 +247,8 @@ def _level_gaps(name: str, reading: Reading, index: Index) -> list[LevelGap]:
         estimate = unit.estimates(key, control, treatment, residual, -index.constant)
         if isinstance(estimate, Cell):
             reason = str(estimate.reason)
+            if control is not None and treatment is not None:  # no spread, but a gap
+                gap = _difference(metric, control, treatment, residual, -index.constant)
         else:
             gap, gap_se = estimate[2].point, estimate[2].se
         n_control = 0 if control is None else control.n
@@ -259,6 +266,15 @@ def _level_gaps(name: str, reading: Reading, index: Index) -> list[LevelGap]:
         )
         found.append(level)
     return found
+
+
+def _difference(
+    metric: str, control: Moments, treatment: Moments, weights: Weights, constant: float
+) -> float:
+    """The treatment's mean of the weighted column less the control's, for a tenth with no error."""
+    return mean(weighted(treatment, metric, weights, constant)) - mean(
+        weighted(control, metric, weights, constant)
+    )
 
 
 def _fitted(index: Index) -> Weights:

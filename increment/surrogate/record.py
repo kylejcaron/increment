@@ -65,7 +65,8 @@ class ExperimentGap(NamedTuple):
 class LevelGap(NamedTuple):
     """One tenth of the index in one experiment: its control's gap, with the treatment's beside it.
 
-    The tenths add up to the experiment's gap only where each tenth has users of both arms.
+    The tenths add up to the experiment's gap only where each tenth has users of both arms. A gap
+    is None only where an arm is missing; with no spread its `gap_se` is None, and `reason` says why.
     """
 
     experiment: str
@@ -338,18 +339,27 @@ class IndexCheck(Printed):
                 f"{_differ(diff, self.alpha, f'{diff.spread:.3g}')} (p = {diff.q_p_value:.2g})"
             )
         uneven, several = self.uneven()
+        left = sum(one.gap is not None and one.gap_se is None for one in self.levels)
         if several:
+            note = f"; {_counted(left, 'tenth')} left out for want of an error" if left else ""
             lines.append(
                 f"in {uneven} of {several} past experiments the gap differs between tenths of users "
-                f"by the index beyond chance; by chance about {self.alpha:.0%} of experiments would"
+                f"by the index beyond chance; by chance about {self.alpha:.0%} of experiments "
+                f"would{note}"
             )
         trend = self.trend()
         if trend.mean is not None and trend.lower is not None and trend.upper is not None:
             word = "lower" if trend.mean < 0 else "higher"
+            low, high = trend.lower, trend.upper
+            if high < 0:
+                span = f"{-high:.3g} to {-low:.3g} lower"
+            elif low > 0:
+                span = f"{low:.3g} to {high:.3g} higher"
+            else:
+                span = f"from {-low:.3g} lower to {high:.3g} higher"
             lines.append(
                 f"among users who ended at a higher index the gap was {word}: for each 1.00 more "
-                f"of the index, by {abs(trend.mean):.3g} on average "
-                f"({trend.lower:+.3g} to {trend.upper:+.3g})"
+                f"of the index, by {abs(trend.mean):.3g} on average ({span})"
             )
         if outliers := self.outliers():
             lines.append(f"{outliers}; by chance about {self.alpha:.0%} of arms would")

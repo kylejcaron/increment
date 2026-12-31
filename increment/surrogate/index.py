@@ -238,9 +238,12 @@ class Index(Printed):
         added = nw.new_series(name, total, nw.Float64, backend=frame.implementation)
         return frame.with_columns(added.fill_nan(None)).to_native()
 
-    def tenths_of(self, table: Any, arm: str, labels: Collection[str], name: str) -> Any:
+    def tenths_of(
+        self, table: Any, arm: str, labels: Collection[str], name: str
+    ) -> tuple[Any, str]:
         """The table's users in the arms `labels` with no null or NaN in the outcome or index
-        columns, each with its tenth of the index in the column `name`.
+        columns, and the column of each one's tenth of the index: `name`, with underscores added
+        where the table holds that name.
 
         A dataframe comes back as one of the same library; an Ibis table gets an expression.
         """
@@ -253,20 +256,22 @@ class Index(Printed):
             present.append(~nw.col(column).is_null())
             if held[column].is_float():
                 present.append(~nw.col(column).is_nan())
+        arms = frame.select(arm).unique()
         if lazy:
-            chosen = nw.col(arm).cast(nw.String).is_in(sorted(labels))
-        else:
-            values = [one for one in frame[arm].unique().to_list() if label(one) in labels]
-            chosen = nw.col(arm).is_in(values)
+            arms = arms.collect()
+        values = [one for one in arms[arm].to_list() if label(one) in labels]
+        chosen = nw.col(arm).is_in(values)
         frame = frame.filter(nw.all_horizontal(*present, chosen, ignore_nulls=False))
+        index_name = _free("(index)", held.names())
+        tenth = _free(name, [*held.names(), index_name])
         if lazy:
-            scored = nw.from_native(self.score(frame.to_native(), "(index)"))
-            return scored.with_columns(tenth_in("(index)").alias(name)).to_native()
+            scored = nw.from_native(self.score(frame.to_native(), index_name))
+            return scored.with_columns(tenth_in(index_name).alias(tenth)).to_native(), tenth
         values = self.values(
             {column: _numbers(frame, column, "table", "table") for column in self.columns}
         )
-        tenths = nw.new_series(name, tenth_of(values), nw.Int64, backend=frame.implementation)
-        return frame.with_columns(tenths).to_native()
+        tenths = nw.new_series(tenth, tenth_of(values), nw.Int64, backend=frame.implementation)
+        return frame.with_columns(tenths).to_native(), tenth
 
     def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
         """The constant and the weights with their errors and each column's past mean and spread,
@@ -536,6 +541,14 @@ def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -
     field, name = "short_term" if at < short else "covariate", columns[at]
     route = f"{field}=[<the columns without {name!r}>]"
     refuse("unusable_model", field=field, value=name, route=route, reason=reason)
+
+
+def _free(name: str, taken: Collection[str]) -> str:
+    """`name` with underscores added until no name in `taken` is it, ignoring case."""
+    names = {one.lower() for one in taken}
+    while name.lower() in names:
+        name += "_"
+    return name
 
 
 def tenth_of(values: np.ndarray) -> np.ndarray:
