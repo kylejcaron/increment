@@ -20,6 +20,7 @@ from increment.warehouse.files import (
     Faulty,
     Item,
     Record,
+    days,
     faulty,
     filled,
     many,
@@ -28,12 +29,11 @@ from increment.warehouse.files import (
     read_file,
     shaped,
     text,
-    whole,
     within,
 )
 
 KEY = "metric_definitions"
-OPTIONS = Record({"entity": text, "window_days": whole(1)}, JUDGED, empty=("window_days",))
+OPTIONS = Record({"entity": text, "window_days": days(1)}, JUDGED, empty=("window_days",))
 BLOCK = Record(
     {"file": filled, "use": many(text, 1)},
     {
@@ -156,6 +156,12 @@ class _Translation:
         names = () if formula is None else self._sides(formula)
         if options is None:
             raise Faulty("it is missing, and says the entity and the window_days")
+        if isinstance(options["window_days"], tuple):
+            route = (
+                "the metric under metrics:, with window_days: [<first day>, <first day left out>]"
+            )
+            reason = "the shared format has no window that starts after the day of entry"
+            self._unsupported(reason, route)
         judged = {one: options[one] for one in options["given"] if one in JUDGED}
         if names:
             (top, unit, key), (bottom, other, second) = (

@@ -1643,8 +1643,8 @@ metrics:
     type: ratio
     preferred_direction: increase
     entity: user
-    numerator: {fact: paid, aggregation: sum, window_days: 4}
-    denominator: {fact: seen, window_days: 4}
+    numerator: {fact: paid, aggregation: sum, window_days: [1, 4]}
+    denominator: {fact: seen, window_days: [1, 4]}
 experiments:
   - name: checkout
     description: Whether the new checkout changes spend
@@ -1696,7 +1696,8 @@ def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs
             "before": measure.total(paid, pre_days=5, **AMOUNT),
             "bought": measure.occurred(paid, days=2, **AMOUNT),
             "back": measure.occurred(seen, band=(2, 4)),
-            "visits": measure.count(seen, days=4),
+            "spend_later": measure.total(paid, band=(1, 4), **AMOUNT),
+            "visits": measure.count(seen, band=(1, 4)),
         },
         utc_offset=-5.5,
         observed_through="latest_event",
@@ -1719,7 +1720,7 @@ def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs
             incr.conversion("bought", role="secondary", better="lower"),
             incr.conversion("back", role="secondary"),
             incr.ratio(
-                "spend",
+                "spend_later",
                 "visits",
                 name="per_visit",
                 role="guardrail",
@@ -1910,6 +1911,8 @@ metrics:
   - {name: m5, type: retention, entity: user, fact: seen, threshold_days: [4, 2]}
   - {name: m6, type: active, entity: user, fact: seen, window_days: 3}
   - {name: m7, type: total, fact: seen}
+  - {name: m8, type: conversion, entity: user, fact: seen, window_days: [7, 14]}
+  - {name: m9, type: mean, entity: user, fact: paid, aggregation: sum, window_days: [14, 7]}
 experiments:
   - &e {name: e, exposure: log, unit: user, start: 2025-03-03, control_group: a, plan: {primary: m}}
   - {<<: *e, name: e0, trigger: nope}
@@ -1939,6 +1942,8 @@ OF_MEANING = {
     "(m4)": "no property 'age'",
     "(m5)": "such as [7, 14]",
     "(m6)": "does not go with type: active",
+    "(m8)": "type: retention with threshold_days: [7, 14]",
+    "(m9)": "such as [21, 28]",
     "(e0)": "no exposure 'nope'",
     "(e1)": "ends before it starts",
     "(e2)": "needs an end",

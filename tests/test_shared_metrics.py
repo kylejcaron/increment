@@ -280,6 +280,11 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
         "invalid_definition",
         "revenue_per_customer.margins",
     ),
+    "a window from a later day": (
+        swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [1, 2],"),
+        "unsupported",
+        "window_days: [",
+    ),
     "a window left out": (
         swap("{entity: customer, window_days: 1,", "{entity: customer,"),
         "invalid_definition",
