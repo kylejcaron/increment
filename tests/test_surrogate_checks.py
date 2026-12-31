@@ -614,13 +614,13 @@ def test_too_few_users_to_fit_again_stay_refused():
     assert refused.value.code == "unusable_model" and refused.value.route == "users=<more users>"
 
 
-def test_an_index_zero_for_every_user_gives_no_tenths_and_no_warning():
+def test_an_index_zero_for_every_user_puts_them_in_one_tenth_and_no_warning():
     _, newer = _split()
     found = incr.surrogate.check_users(
         incr.surrogate.scored("s1", outcome="y"), newer.with_columns(s1=pl.lit(0.0))
     )
     assert found.level is None and found.reason == "nonpositive_index_mean"
-    assert found.tenths == ()
+    assert [one.users for one in found.tenths] == [len(newer)]
 
 
 def test_users_with_a_gap_are_left_out_only_when_asked():

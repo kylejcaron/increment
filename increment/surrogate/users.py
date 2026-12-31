@@ -221,9 +221,8 @@ def _refitted(fitted: tuple[np.ndarray, ...] | None, free: np.ndarray) -> tuple[
 
 def _index_tenths(i: np.ndarray, y: np.ndarray) -> tuple[Tenth, ...]:
     """The users in tenths of the index, grouped by its rank as the table path groups them."""
-    if not i.any():
-        return ()
-    group = tenth_of(rank_keys(i))
+    # An all-zero index has no rank; the table path groups every user together, without a warning.
+    group = tenth_of(rank_keys(i)) if i.any() else np.zeros(len(i), dtype=int)
     found = []
     for number in np.unique(group):
         inside = group == number

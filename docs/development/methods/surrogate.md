@@ -140,7 +140,8 @@ construction.
   outcome) leaves every weight with no change and the reason `refit_refused`; the level and the
   tenths stay. Too few users are still refused.
 - Tenths: the index's tenths over these users, grouped by rank as the table path groups them.
-  Each reports its users, mean outcome and mean index. An index of zero for every user gives none.
+  Each reports its users, mean outcome and mean index. An index of zero for every user puts them all
+  in one tenth, as the table path does.
 
 ## 4. What segments and summaries answer
 
