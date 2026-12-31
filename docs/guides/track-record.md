@@ -97,9 +97,9 @@ Each line is explained in [What each line says](#what-each-line-says).
 
 **The first line** counts the experiments included on each scale. Here 12 of 13.
 
-**The table** has one row per scale. A lift is a fraction: `0.0426` is 4.3%. `diff` is in the metric's unit, here revenue per user, so `0.9465` is 95 cents. Each average has a 95% range, and is the mean effect of these experiments, not a forecast. `wins` and `losses` count `better` and `worse` findings; `judged` counts experiments with a finding.
+**The table** has one row per scale. A lift is a fraction: `0.0426` is 4.3%. `diff` is in the metric's unit, here revenue per user, so `0.9465` is 95 cents. Each average has a 95% range, and is the mean effect of these experiments, not a forecast. `wins` and `losses` count `better` and `worse` findings; `judged` counts experiments with a finding: `better`, `worse`, `no_worse` or `inconclusive`.
 
-**The forecast** gives the chance that the next experiment's true effect is above zero, with a range that holds it with a chance of 95%. It is about the next experiment's true effect, not its measured result.
+**The forecast** gives the chance that the next experiment's true effect is above zero, with a range that holds it with a chance of 95%.
 
 **The shipped line** adds up units times each launch's modelled difference, in the metric's unit; the difference is measured over the days the metric was read. The total assumes the launched effects add up without overlap. If no launch has both units and a difference, the line says there is no total, and `record.shipped.reason` is `none_counted`.
 
@@ -203,7 +203,7 @@ shape: (1, 2)
 | `other_design` | The design measures another effect than giving the change to everyone, so it is not averaged with ordinary experiments. | Leave it out of the record. |
 | `shared_index` | The experiments are scored by one long-term index and share its error, which an average does not shrink. | Leave it out of the record. |
 | `no_plain_estimate` | The result keeps no arm averages, arm errors or counts, or an arm has under two units. | Analyse again with this release, or leave it out. |
-| `no_error_on_scale` | The result has no error on this scale, so there is no estimate here. | Nothing to fix if the other scale has one; otherwise analyse again, or leave it out. |
+| `no_error_on_scale` | The result has no error on this scale, so there is no estimate here. | Nothing to fix if the other scale has one, which it then counts on; otherwise leave it out. |
 | any other | The result's own reason is shown. | Read it there. |
 
 Most notes need nothing from you:
