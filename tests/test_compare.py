@@ -232,9 +232,14 @@ def test_a_ratio_shows_only_its_points_where_a_denominator_is_too_close_to_zero(
 def test_a_weak_ratio_keeps_its_row_where_no_float_would_hold_its_interval():
     """At 1e-4, with about one degree of freedom, the unused upper end of the lift overflows."""
     data = pl.DataFrame(
-        {"arm": ["c", "c", "t", "t"], "y": [3.0, 4.5, 3.0, 5.0], "w": [1.0, 2.9, 1.0, 1.1]}
+        {
+            "arm": ["c", "c", "t", "t"],
+            "y": [3.0, 4.5, 3.0, 5.0],
+            "w": [1.0, 2.9, 1.0, 1.1],
+            "sound": [10.0, 10.1, 10.0, 10.2],  # so little spread that its interval is held
+        }
     )
-    metrics = [incr.ratio("y", "w"), incr.mean("y", name="sound")]
+    metrics = [incr.ratio("y", "w"), incr.mean("sound")]
     result = incr.analyze(data, arm="arm", control="c", metrics=metrics, alpha=1e-4)
     weak, sound = result.rows
     assert (weak.reason, weak.effect_lower, sound.reason) == ("weak_denominator", None, None)
