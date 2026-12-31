@@ -300,7 +300,7 @@ The row compares users who were assigned at random, one by one. Not read yet:
 
 - **Leave the metric out** with whole clusters, an encouragement, units that chose their arm, a switchback, `incr.overlap` or `incr.sitewide`.
 - **Leave the option out:** `trend=`, `cap=`, `prior=`.
-- **At looks**, use `method="asymptotic"` and one treatment arm.
+- **At looks**, use `method="asymptotic"`.
 - **To size an experiment**, plan on a short-term metric.
 
 | Also refused | What to do |

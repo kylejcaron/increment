@@ -131,7 +131,7 @@ For each metric in order, for each segment in order (`brk:119-299`): the three e
 |---|---|---|
 | exact, BH | `min(c_m, q/(M·A·L))` | yes: e-BH |
 | exact, Bonferroni | `c_m / L` | no |
-| asymptotic, Bonferroni | `min(c_m, q/M) / L` (one treatment arm only) | yes: each cell on its own |
+| asymptotic, Bonferroni | `min(c_m, q/M) / L` | yes: each cell on its own |
 | either, none | `c_m` | no |
 
 All in exact fractions (`sqs:393-431`, `sqs:523-545`). `q` is the view's under `"bh"`, else the plan's (`sqs:360-390`).
@@ -374,7 +374,7 @@ Rows 5, 6, 10 to 12 and 15 to 18 protect validity; the rest is hygiene. Saved mo
 | an arm's sums are not finite or impossible | `InvalidRequestError` | `estimation.armstats.arm_stats.group_summary_moment` |
 | encouragement: an arm with one unit; a constant covariate | " | `estimation.armstats.arm_stats.least_compute_metric`; `estimation.cuped.covariate_zero_variance` |
 
-Registered plans, all `sequential.*`: `registration.invalid` (no level, a repeated one, one that is not text, two columns, a Boolean column none of whose levels is `true`, `false` or `__null__`, `fv:1940-1965`), `route.unsupported` (a triggered view; a view of another column, `sqs:1006-1031`; an asymptotic mean with `"bh"`, `sqs:381-385`; more than one treatment arm with an asymptotic mean, run once but not saved), `source.invalid` (a level or `q` that differs from the registration, `sqs:1148-1184`).
+Registered plans, all `sequential.*`: `registration.invalid` (no level, a repeated one, one that is not text, two columns, a Boolean column none of whose levels is `true`, `false` or `__null__`, `fv:1940-1965`), `route.unsupported` (a triggered view; a view of another column, `sqs:1006-1031`; an asymptotic mean with `"bh"`, `sqs:381-385`), `source.invalid` (a level or `q` that differs from the registration, `sqs:1148-1184`).
 
 ### 7.4 Summary tables and results
 

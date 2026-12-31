@@ -46,6 +46,8 @@ user-9 held_out None
 
 Serve the usual product unless `status` is `assigned`. Experiments of one layer never share a user; a holdout keeps its users out of all its targets. Raising only `enrollment_bps` keeps everyone who was already in.
 
+**Turning one arm off.** Keep its weight and serve its users the usual product: the shares do not move, so [looks](looks.md) go on. An arm's weight cannot be zero, and new weights move some users to another arm.
+
 **A bandit's weights.** Pass a table with a row for each unit so far; the weights are ready to be an experiment's `arms`.
 
 ```python
