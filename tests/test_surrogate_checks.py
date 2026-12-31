@@ -261,7 +261,7 @@ def test_the_trend_weights_each_tenth_by_its_precision_and_pools_its_error():
     y = np.array([0.2, -0.1, 0.3, -0.4])
     se = np.array([0.1, 0.2, 0.4, 0.05])
     tenths = [
-        TenthGap(name, tenth, 20, 20, float(x[tenth]), 0.0, y[tenth], se[tenth], None)
+        TenthGap(name, tenth, 50, 50, float(x[tenth]), 0.0, y[tenth], se[tenth], None)
         for name in named
         for tenth in range(4)
     ]
@@ -689,23 +689,23 @@ def test_a_primary_without_better_that_passes_has_its_sentence():
 
 
 def _by_ranks(seed, few):
-    """Three tenths of a scored index: 400 users, 40, and `few` in treatment beside 20 in control.
+    """Three tenths of a scored index: 400 users, 100, and `few` in treatment beside 50 in control.
     The last tenth's treatment is 100 higher, the others' arms differ by chance alone."""
     rng = np.random.default_rng(seed)
-    sizes = [(200, 200), (20, 20), (20, few)]
+    sizes = [(200, 200), (50, 50), (50, few)]
     s1 = np.repeat([0.0, 1.0, 2.0], [sum(one) for one in sizes])
     treated = np.concatenate([np.repeat([False, True], one) for one in sizes])
     y = s1 + rng.normal(0.0, 1.0, s1.size) + 100.0 * (treated & (s1 == 2.0))
     return pl.DataFrame({"arm": np.where(treated, "t", "c"), "s1": s1, "y": y})
 
 
-@pytest.mark.parametrize(("few", "counted"), [(19, False), (20, True)])
-def test_a_tenth_is_compared_from_twenty_users_in_each_arm(few, counted):
+@pytest.mark.parametrize(("few", "counted"), [(49, False), (50, True)])
+def test_a_tenth_is_compared_from_fifty_users_in_each_arm(few, counted):
     named = {f"e{seed}": _by_ranks(seed, few) for seed in (1, 2, 3)}
 
     check = incr.surrogate.check(SCORED, named, **ARMS)
 
-    assert [one.n_treatment for one in check.tenths] == [200, 20, few] * 3
+    assert [one.n_treatment for one in check.tenths] == [200, 50, few] * 3
     assert all(one.gap is not None and one.gap_se is not None for one in check.tenths)
     assert check.uneven() == (3 if counted else 0, 3)
     assert check.trend().experiments == 3

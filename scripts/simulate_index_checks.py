@@ -77,11 +77,11 @@ SETTINGS: dict[str, Setting] = {
     "tenths-constant-gap": Setting(
         "tenths", 1000, (), {"law": "normal", "treated": 0.5, "lift": 0.1}
     ),
-    "tenths-normal-10-90-1000": Setting(
-        "tenths", 5000, TENTHS, {"law": "normal", "treated": 0.1, "users": 1_000}
+    "tenths-normal-10-90-5000": Setting(
+        "tenths", 5000, TENTHS, {"law": "normal", "treated": 0.1, "users": 5_000}
     ),
-    "tenths-zero-10-90-1000": Setting(
-        "tenths", 5000, TENTHS, {"law": "zero", "treated": 0.1, "users": 1_000}
+    "tenths-zero-equal-2000": Setting(
+        "tenths", 5000, TENTHS, {"law": "zero", "treated": 0.5, "users": 2_000}
     ),
     "tenths-zero-10-90-5000": Setting(
         "tenths", 5000, TENTHS, {"law": "zero", "treated": 0.1, "users": 5_000}

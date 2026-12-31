@@ -96,7 +96,7 @@ class Pooled(NamedTuple):
 # Fewer experiments cannot say how much the gaps vary, so no allowance is given.
 _NEW_FEWEST = 4
 # Fewer users in an arm estimate a tenth's error too poorly to weigh it by.
-_TENTH_FEWEST = 20
+_TENTH_FEWEST = 50
 
 
 def _compared(one: TenthGap) -> bool:
