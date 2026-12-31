@@ -138,6 +138,13 @@ def costed(cells):
     return pl.DataFrame(rows)
 
 
+def barred(cells):
+    """A table from (plan, arm, costs, clean) cells: a unit for each cost, `clean` of them clean."""
+    table = costed([(plan, arm, costs) for plan, arm, costs, _ in cells])
+    clean = [flag for _, _, costs, yes in cells for flag in cell(len(costs), yes)]
+    return table.with_columns(clean=pl.Series(clean))
+
+
 COST = {"arm": "arm", "unit": "id", "metrics": [incr.mean("cost")], "minimize": "cost"}
 
 
@@ -172,6 +179,37 @@ def test_results_with_no_spread_do_not_divide_by_zero():
     assert varied == plain
 
 
+def test_an_arm_with_no_spread_on_a_side_is_tested_at_the_floor():
+    cells = [
+        ("free", "a", [1.0] * 50),
+        ("free", "b", [2.0] * 50),
+        ("pro", "a", [2.0] * 50),
+        ("pro", "b", [1.0] * 50),
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        w = bandit_weights(costed(cells), **COST, vary_by=["plan"])
+
+    assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
+    assert leader(w.for_unit({"plan": "free"})) == "a"
+    assert leader(w.for_unit({"plan": "pro"})) == "b"
+
+
+def test_costs_that_differ_only_by_rounding_make_no_group():
+    """0.1 + 0.2 is 0.30000000000000004: the plans' costs differ by rounding and nothing else."""
+    rounded = 0.1 + 0.2
+    table = barred(
+        [
+            ("free", "a", [0.3] * 200, 181),
+            ("free", "b", [rounded] * 200, 180),
+            ("pro", "a", [rounded] * 200, 180),
+            ("pro", "b", [0.3] * 200, 181),
+        ]
+    )
+
+    assert bandit_weights(table, **BAR, vary_by=["plan"]).segments == ()
+
+
 def bar_table(hard, hard_a, hard_b):
     """Easy: 190 of 200 clean for a, 194 for b. Hard: `hard` units an arm, `hard_a` and `hard_b` clean."""
     cells = [
@@ -201,13 +239,43 @@ BAR = {
 
 
 def test_a_bar_that_differs_by_group_is_found():
-    """On hard units a clears the bar 60% of the time and b 97%, so b leads hard; a leads easy."""
+    """On hard units 60% of a's are clean and 97% of b's, so b leads hard; a leads easy.
+
+    The short table has 48% of a's hard units clean.
+    """
     for hard, hard_a, hard_b in [(200, 120, 194), (25, 12, 24)]:
         w = bandit_weights(bar_table(hard, hard_a, hard_b), **BAR, vary_by=["kind"])
 
         assert [one.segment for one in w.segments] == ["kind=easy", "kind=hard"]
         assert leader(w.for_unit({"kind": "easy"})) == "a"
         assert leader(w.for_unit({"kind": "hard"})) == "b"
+
+
+def test_the_chance_of_a_bar_split_is_doubled_before_the_limit():
+    """Hard: a 168 of 200 clean, b 192. The bar's chance is 0.0062 by hand; doubled, 0.0124 is over 0.01."""
+    table = bar_table(200, 168, 192)
+    bar_chance = chance_of_split(table.with_columns(y=pl.col("clean")), "kind")
+
+    assert bar_chance == pytest.approx(0.0062, abs=1e-4)
+    assert 2 * bar_chance > 0.01
+    assert bandit_weights(table, **BAR, vary_by=["kind"]).segments == ()
+
+
+def test_a_bar_does_not_hide_a_cost_that_flips_by_group():
+    """Both arms clear the bar on 190 of 200 units in each group; only the cost flips."""
+    table = barred(
+        [
+            ("easy", "a", alternating(1.0, 1.2, 200), 190),
+            ("easy", "b", alternating(2.0, 2.2, 200), 190),
+            ("hard", "a", alternating(2.0, 2.2, 200), 190),
+            ("hard", "b", alternating(1.0, 1.2, 200), 190),
+        ]
+    )
+    w = bandit_weights(table, **BAR, vary_by=["plan"])
+
+    assert [one.segment for one in w.segments] == ["plan=easy", "plan=hard"]
+    assert leader(w.for_unit({"plan": "easy"})) == "a"
+    assert leader(w.for_unit({"plan": "hard"})) == "b"
 
 
 def frame(cells, labels=None):
@@ -456,3 +524,23 @@ def test_the_record_lists_the_groups_and_the_revision_names_them():
     text = json.dumps(rule, ensure_ascii=False, separators=(",", ":"))
     assert w.revision == "bandit-" + hashlib.sha256(text.encode()).hexdigest()[:16]
     assert w.revision != bandit_weights(FLIPPED, **SAID).revision
+
+
+def test_two_splits_at_zero_chance_do_not_depend_on_the_order_of_vary_by():
+    """os flips the leader and plan only changes the gap: both splits' chances underflow to 0."""
+    rows = {"id": [], "plan": [], "os": [], "arm": [], "cost": []}
+    for plan, gap in (("free", 0.2), ("pro", 1.5)):
+        for os_, flip in (("app", 2.0), ("web", -2.0)):
+            for arm, sign in (("a", -1), ("b", 1)):
+                centre = 10 + sign * (gap + flip) / 2  # b costs gap + flip more than a
+                first = len(rows["id"])
+                rows["id"] += range(first, first + 2000)
+                rows["plan"] += [plan] * 2000
+                rows["os"] += [os_] * 2000
+                rows["arm"] += [arm] * 2000
+                rows["cost"] += alternating(centre - 0.1, centre + 0.1, 2000)
+    table = pl.DataFrame(rows)
+
+    for order in (["os", "plan"], ["plan", "os"]):
+        w = bandit_weights(table, **COST, vary_by=order)
+        assert [one.segment for one in w.segments] == ["os=app", "os=web"]

@@ -1,10 +1,13 @@
 """The groups of units that get their own weights, found by splitting on text properties."""
 
+import math
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
+from scipy import special
 
 from increment.pool import spread_of
 
@@ -21,21 +24,20 @@ class _Node:
 class _Tally(NamedTuple):
     """One metric's results by value and arm on a node, with their totals over the values."""
 
-    n: np.ndarray  # units with a value and a goal, by value then arm
-    s: np.ndarray  # the sums of their goal, in the same shape
+    n: np.ndarray  # units with a value and a metric (the goal, or the bar), by value then arm
+    s: np.ndarray  # the sums of the metric, in the same shape; a number's about its mean
     n_all: np.ndarray  # by arm: the totals of n over the values
     s_all: np.ndarray  # by arm: the totals of s over the values
     need: int  # results an arm needs on each side of a split to be tested
-    q: np.ndarray | None = (
-        None  # a number: each value's sums of squares of the goal, about the mean
-    )
+    # a number: each value's sums of squares of the metric, about the group's mean
+    q: np.ndarray | None = None
     q_all: np.ndarray | None = None  # a number: by arm, the totals of q over the values
     floor: float = 0.0  # a number: the least variance an arm's results may have, per unit
 
 
 @dataclass(frozen=True, slots=True)
 class _Chosen:
-    chance: float
+    log_chance: float  # the log of the chance: the chance itself underflows to 0 for a large Q
     node: _Node
     name: str
     labels: tuple[str, ...]  # the values of the property, sorted
@@ -64,7 +66,7 @@ def find_groups(
     root = _Node({}, np.ones(arm.shape, dtype=bool))
     while True:
         best, tested = _cheapest(_leaves(root), texts, arm, arms, values, rates, enough)
-        if best is None or best.chance * tested >= LIMIT:
+        if best is None or best.log_chance + math.log(tested) >= math.log(LIMIT):
             break
         _grow(best)
     groups = _settle(root, leading)
@@ -95,7 +97,7 @@ def _cheapest(
 ) -> tuple[_Chosen | None, int]:
     """The split with the smallest chance, and how many splits were tested in all."""
     best, tested = None, 0
-    twice = 2 if len(values) == 2 else 1  # with a bar, the chance of a split is doubled
+    log_twice = math.log(2) if len(values) == 2 else 0.0  # with a bar, a split's chance doubles
     for node in leaves:
         rows = np.flatnonzero(node.rows)
         for name, (labels, codes) in texts.items():
@@ -115,13 +117,13 @@ def _cheapest(
             ]
             # with two values, one split: the first value's side against the other
             for value in present[:1] if present.size == 2 else present:
-                chance = _chance_of(int(value), tests)
-                if chance is None:
+                log_chance = _chance_of(int(value), tests)
+                if log_chance is None:
                     continue
-                chance = min(1.0, twice * chance)
+                log_chance = min(0.0, log_twice + log_chance)  # a chance is at most 1
                 tested += 1
-                if best is None or chance < best.chance:
-                    best = _Chosen(chance, node, name, labels, codes, int(value), present)
+                if best is None or log_chance < best.log_chance:
+                    best = _Chosen(log_chance, node, name, labels, codes, int(value), present)
     return best, tested
 
 
@@ -146,17 +148,22 @@ def _counts(
     if rate:
         s = np.bincount(cell, weights=y, minlength=width * arms).reshape(width, arms)
         return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need)
-    if y.size == 0 or np.ptp(y) == 0:
+    # a spread within rounding of the results' size is no spread: the tolerance of
+    # bandits._rounding, copied here because bandits imports this module
+    if y.size == 0 or np.ptp(y) <= min(y.size * sys.float_info.epsilon, 1e-6) * np.abs(y).max():
+        return None
+    floor = 1e-12 * y.var()
+    # deviations under about 1e-155 square to a floor of 0, deep in the tree: nothing to test
+    if floor == 0:
         return None
     z = y - y.mean()
     s = np.bincount(cell, weights=z, minlength=width * arms).reshape(width, arms)
     q = np.bincount(cell, weights=z * z, minlength=width * arms).reshape(width, arms)
-    floor = 1e-12 * y.var()
     return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need, q, q.sum(axis=0), floor)
 
 
 def _chance_of(value: int, tests: list[_Tally]) -> float | None:
-    """The smallest chance over the metrics tested on this split; None when none is tested."""
+    """The smallest log chance over the metrics tested on this split; None when none is tested."""
     found = None
     for tally in tests:
         n_side, s_side = tally.n[value], tally.s[value]
@@ -164,57 +171,67 @@ def _chance_of(value: int, tests: list[_Tally]) -> float | None:
         arms = np.flatnonzero((n_side >= tally.need) & (n_rest >= tally.need))
         if arms.size < 2:
             continue
-        if tally.q is None:
-            chance = _chance(n_side[arms], s_side[arms], n_rest[arms], s_rest[arms])
-        else:
-            q_side = tally.q[value]
-            q_rest = tally.q_all - q_side
-            chance = _number_chance(
-                n_side[arms],
-                s_side[arms],
-                q_side[arms],
-                n_rest[arms],
-                s_rest[arms],
-                q_rest[arms],
-                tally.floor,
-            )
-        if found is None or chance < found:
-            found = chance
+        q_side = q_rest = None
+        if tally.q is not None:
+            q_side = tally.q[value][arms]
+            q_rest = (tally.q_all - tally.q[value])[arms]
+        side, side_var = _side(n_side[arms], s_side[arms], q_side, tally.floor)
+        rest, rest_var = _side(n_rest[arms], s_rest[arms], q_rest, tally.floor)
+        spread = spread_of(side - rest, side_var + rest_var, 0.05)
+        log_chance = _log_chance(spread.q, arms.size - 1)
+        if found is None or log_chance < found:
+            found = log_chance
     return found
 
 
-def _number_chance(
-    n_side: np.ndarray,
-    s_side: np.ndarray,
-    q_side: np.ndarray,
-    n_rest: np.ndarray,
-    s_rest: np.ndarray,
-    q_rest: np.ndarray,
-    floor: float,
-) -> float:
-    """The chance of Cochran's test over the arms, for a number: each side's own variance (§2.5)."""
-    side, side_var = _average(n_side, s_side, q_side, floor)
-    rest, rest_var = _average(n_rest, s_rest, q_rest, floor)
-    return spread_of(side - rest, side_var + rest_var, 0.05).p_value
-
-
-def _average(
-    n: np.ndarray, s: np.ndarray, q: np.ndarray, floor: float
+def _side(
+    n: np.ndarray, s: np.ndarray, q: np.ndarray | None, floor: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Each arm's average on one side, and the variance of that average, from its sums about the mean."""
+    """Each arm's average on one side of a split, and the variance of that average (§2.5).
+
+    A yes or no metric adds one yes and one no. A number's variance comes from its sums of
+    squares about the mean, floored: an arm with no spread on a side is tested at the floor.
+    """
+    if q is None:
+        mean = (s + 1) / (n + 2)
+        return mean, mean * (1 - mean) / (n + 2)
     mean = s / n
     variance = np.maximum((q - s * mean) / (n - 1), floor)
     return mean, variance / n
 
 
-def _chance(
-    n_side: np.ndarray, s_side: np.ndarray, n_rest: np.ndarray, s_rest: np.ndarray
-) -> float:
-    """The chance of Cochran's test over the arms, each side's rate with one yes and one no added."""
-    side = (s_side + 1) / (n_side + 2)
-    rest = (s_rest + 1) / (n_rest + 2)
-    variance = side * (1 - side) / (n_side + 2) + rest * (1 - rest) / (n_rest + 2)
-    return spread_of(side - rest, variance, 0.05).p_value
+def _log_chance(q: float, df: int) -> float:
+    """The log of the chance of Cochran's Q on df degrees of freedom (§2.5).
+
+    The chi-square tail is exact while it is a normal float. Past that it underflows to 0, and
+    the log comes from the continued fraction of the upper incomplete gamma, which converges there.
+    """
+    tail = special.chdtrc(df, q)
+    if tail >= sys.float_info.min:
+        return math.log(tail)
+    a, x = df / 2, q / 2
+    return -x + a * math.log(x) - special.gammaln(a) + math.log(_gamma_fraction(a, x))
+
+
+def _gamma_fraction(a: float, x: float) -> float:
+    """The continued fraction of the upper incomplete gamma, by Lentz's method, for x above a + 1."""
+    tiny = 1e-300
+    b = x + 1 - a
+    c, d = 1 / tiny, 1 / b
+    h = d
+    for i in range(1, 1000):
+        an = -i * (i - a)
+        b += 2
+        d = an * d + b
+        d = d if abs(d) > tiny else tiny
+        c = b + an / c
+        c = c if abs(c) > tiny else tiny
+        d = 1 / d
+        step = d * c
+        h *= step
+        if abs(step - 1) < 1e-15:
+            break
+    return h
 
 
 def _grow(split: _Chosen) -> None:
