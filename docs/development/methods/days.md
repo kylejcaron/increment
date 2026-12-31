@@ -186,7 +186,7 @@ How often the ratio of week 4 to week 1 reads a change where there is none, simu
 - Calendar day `c` has the factor `f(c) = (1.3 if c % 7 in (5, 6) else 1) * 1.015 ** c`.
 - `week_1 ~ Poisson(μ u g Σ f(E + k), k = 0..6)`, `week_4 ~ Poisson(μ u g 0.6 Σ f(E + k), k = 21..27)`, with `g = 1.05` in treatment and 1 in control.
 - `μ` gives the share `z` of users at zero in the first week: the mean over `E` of `(1 + 2 μ Σ f(E + k)) ** -0.5` is `z`.
-- For amounts, each week's total is the sum of that many orders, each log-normal with 0 and 1.5 as the mean and standard deviation of its log.
+- For amounts, each week's total is the sum of that many orders, each log-normal with 0 and 1.5 as the mean and standard deviation of its log. "Amount, 2" has a standard deviation of 2.
 
 `numpy.random.default_rng` seeds from 0, 4,000 experiments a row for counts and 2,000 for amounts. Withheld: the row has no interval. Wrong: of the rows with an interval, the finding is `higher` or `lower`. Interval holds: of the same rows, it holds 0.
 
@@ -200,6 +200,8 @@ How often the ratio of week 4 to week 1 reads a change where there is none, simu
 | count | 400 | 0.9 | 5.1% | 95.0% | 0% |
 | amount | 60 | 0.5 | 10.8% | 89.2% | 52.6% |
 | amount | 400 | 0.5 | 5.7% | 94.3% | 0.2% |
+| amount, 2 | 60 | 0.5 | 21 of 92 | 71 of 92 | 95.4% |
+| amount, 2 | 400 | 0.5 | 8.4% | 91.6% | 15.7% |
 
 The ratio moves when the baseline changes with age under a constant amount added, and the difference in amounts when it changes under a constant percentage. Each answers its own question, and neither is the judge of the other.
 
