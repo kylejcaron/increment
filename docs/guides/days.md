@@ -46,7 +46,7 @@ effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
-`days=7` and `band=(0, 7)` are one window, which a mean saves and prints as `days=7`. On a mean, a ratio and `incr.custom`, `band=0` is no window at all. `days=` counts each user's first days, `band=` from one day up to another, on a mean, a ratio and `incr.custom` as on retention.
+`days=7` and `band=(0, 7)` are one window, which a mean saves and prints as `days=7`. On a mean, a ratio and `incr.custom`, `band=0` is no window at all. `days=` counts each user's first days, `band=` from one day up to another, on a mean, a ratio and `incr.custom` as on retention. In `band=(a, b)` the second number is the first day left out: `band=(7, 14)` is days 7 to 13.
 
 A user whose window is not over by the last day in the table is left out of that metric. With a window that ends, every user counted had the same number of days; `band=7` has no end, and who entered earlier had more days to come back. A note says so when more than one in ten is left out.
 
