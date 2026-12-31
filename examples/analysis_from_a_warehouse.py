@@ -9,15 +9,13 @@ def _():
     import tempfile
     from pathlib import Path
 
-    import altair as alt
     import ibis
     import marimo as mo
-    import polars as pl
     from realistic_demo.generate import generate
 
     import increment as incr
 
-    return Path, alt, generate, ibis, incr, mo, pl, tempfile
+    return Path, generate, ibis, incr, mo, tempfile
 
 
 @app.cell(hide_code=True)
@@ -196,7 +194,7 @@ def _(mo):
 @app.cell
 def _(incr, plan, shoppers):
     result = incr.analyze(shoppers, plan)
-    result
+    incr.dashboard.table(result, symbols={"revenue": "$", "order_value": "$", "load_time": "ms"})
     return (result,)
 
 
@@ -210,12 +208,12 @@ def _(mo, result):
       {_ordered.treatment:.1%} with the new one, a lift of {_ordered.lift:.0%}. The
       interval says how sure that is: any lift from {_ordered.lift_lower:.0%} to
       {_ordered.lift_upper:.0%} fits the data.
-    - **Loading is not much slower, if at all:** `no_worse` means that a slowdown of 5%
-      is ruled out; the data allows at most {_load.lift_upper:.1%}.
+    - **Loading is not much slower, if at all:** its guardrail passed, so a slowdown of
+      5% is ruled out; the data allows at most {_load.lift_upper:.1%}.
     - **Coming back is open.** The estimate is a small gain, but a loss of up to
       {-_back.lift_lower:.1%} still fits the data, more than the 2% allowed.
 
-    So the decision is `{result.decision.verdict}`. It does not say that the new
+    So `result.decision` is `{result.decision.verdict}`. It does not say that the new
     checkout does harm. It says that one thing you asked for has not been shown.
     """)
     return
@@ -272,14 +270,14 @@ def _(Path, incr, plan, shoppers, tempfile):
         by="country",
         metrics=[incr.conversion("ordered", better="higher")],
     )
-    by_country
+    incr.dashboard.table(by_country)
     return (by_country,)
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Only one country reads `better`. That does not show that the countries differ; ask
+    Only one country has a green bar. That does not show that the countries differ; ask
     for the difference itself:
     """)
     return
@@ -309,27 +307,18 @@ def _(mo):
     mo.md(r"""
     ## How it developed
 
-    `trend="cumulative"` gives a row per day, each with everything up to that day. The
-    rows read `monitoring`: they are for watching, not for stopping early.
+    `trend="cumulative"` gives a row per day, each with everything up to that day. They
+    are for watching, not for stopping early.
     """)
     return
 
 
 @app.cell
-def _(alt, incr, pl, shoppers):
+def _(incr, shoppers):
     watched = incr.analyze(
         shoppers, control="control", metrics=[incr.conversion("ordered")], trend="cumulative"
-    ).to_frame()
-
-    _base = alt.Chart(watched.filter(pl.col("date") >= pl.date(2025, 1, 22))).encode(
-        x=alt.X("date:T", title=None, axis=alt.Axis(format="%b %d"))
     )
-    _band = _base.mark_area(opacity=0.2).encode(
-        y=alt.Y("effect_lower:Q", title="lift in shoppers who order", axis=alt.Axis(format="+%")),
-        y2="effect_upper:Q",
-    )
-    _zero = alt.Chart().mark_rule(strokeDash=[4, 4]).encode(y=alt.datum(0))
-    (_band + _base.mark_line().encode(y="effect:Q") + _zero).properties(width=640, height=260)
+    incr.dashboard.table(watched)
     return
 
 
@@ -337,8 +326,8 @@ def _(alt, incr, pl, shoppers):
 def _(mo):
     mo.md(r"""
     The band is the 95% interval; it narrows while shoppers and orders come in, and
-    stands still once everyone's 14 days are over. The first week is left out, because
-    its intervals are too wide to draw.
+    stands still once everyone's 14 days are over. It is cut off where the first days are
+    too wide to draw.
 
     ## The query
 

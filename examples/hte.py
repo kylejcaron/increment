@@ -6,14 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    import altair as alt
     import marimo as mo
     import numpy as np
     import polars as pl
+    from coeftable import CoefTable, Estimate, Forest
 
     import increment as incr
 
-    return alt, incr, mo, np, pl
+    return CoefTable, Estimate, Forest, incr, mo, np, pl
 
 
 @app.cell(hide_code=True)
@@ -89,7 +89,7 @@ def _(incr, users):
         metrics=[incr.mean("revenue", better="higher")],
     )
     result = incr.analyze(users, spec)
-    result
+    incr.dashboard.table(result)
     return result, spec
 
 
@@ -139,32 +139,27 @@ def _(fit, mo):
 @app.cell
 def _(incr, spec, traits, users):
     validation = incr.targeting.validate(users, spec, vary_by=traits)
-    validation
     return (validation,)
 
 
 @app.cell(hide_code=True)
-def _(alt, validation):
-    _base = alt.Chart(validation.to_frame()).encode(
-        x=alt.X("group:N", title="group, by predicted gain", axis=alt.Axis(labelAngle=0))
+def _(CoefTable, Estimate, Forest, validation):
+    CoefTable(
+        validation.to_frame().to_pandas(),
+        rows="group",
+        direction="neutral",
+        columns=[
+            Estimate("Gain", "effect", ("effect_lower", "effect_upper")),
+            Forest("Interval", of="Gain", ref=validation.average.effect),
+        ],
     )
-    _average = alt.Chart().mark_rule(strokeDash=[4, 4])
-    (
-        _base.mark_rule(strokeWidth=2).encode(
-            y=alt.Y("effect_lower:Q", title="measured gain"), y2="effect_upper:Q"
-        )
-        + _base.mark_point(filled=True, size=90, opacity=1).encode(y="effect:Q")
-        + _average.encode(y=alt.datum(validation.average.effect))
-    ).properties(width=420, height=240)
-    return
 
 
 @app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    The measured gain climbs from group 1 to group 5, so the ranking is `confirmed`. The
-    dashed line is the average of all. The end of the print says who they are: group 5
-    spends more and has more iOS users than group 1.
+def _(mo, validation):
+    mo.md(f"""
+    The measured gain climbs from group 1 to group 5, so `validate` calls the ranking
+    `{validation.finding}`. The dashed line is the average of all.
 
     ## The trap: a best group where there is none
 
@@ -191,7 +186,6 @@ def _(incr, np, pl, simulate, spec, traits):
             }
         )
     tries = pl.DataFrame(_tries)
-    tries.select(pl.exclude("confirmed").mean().round(3), pl.col("confirmed").sum())
     return (tries,)
 
 
