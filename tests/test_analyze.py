@@ -176,7 +176,8 @@ def test_a_further_key_moves_a_column_to_full_detail(keys, moved, tmp_path):
     result = keyed(**keys)
     default = ["metric", *keys, "arm", *(name for name in DEFAULT[2:] if name not in moved)]
     assert len(default) == 12 and result.to_frame().columns == default
-    assert result.to_frame("full").columns == [*default, *moved, *FURTHER, "posterior"]
+    degrees = ["log_lift_df", "diff_df"] if "segment" in keys else []
+    assert result.to_frame("full").columns == [*default, *moved, *FURTHER, *degrees, "posterior"]
     assert result.to_frame("full")["posterior"].to_list() == [None, 0.1]
     assert result.rows[1].posterior == 0.1 and not hasattr(result.rows[0], "posterior")
     assert result.row(arm="c", **keys) == result.rows[1]
