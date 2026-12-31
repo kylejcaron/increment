@@ -570,6 +570,8 @@ def test_a_segment_is_compared_whatever_the_selection_withholds(tmp_path):
         own = [one for one in found.segments if one.segment == "z"]
         assert [(one.effect_lower, one.reason) for one in own] == [(None, "weak_denominator")] * 2
     assert HET.rollout(picked).rows == HET.rollout(plain).rows
+    alone = HET.test(frame.filter(pl.col("segment") == "z")).segments
+    assert [(one.shrunk, one.reason) for one in alone] == [(None, "too_few_segments")] * 2
 
 
 def test_a_segment_without_one_of_the_arms_is_lost_to_counts():

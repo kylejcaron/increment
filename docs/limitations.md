@@ -22,7 +22,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 |---|---|---|
 | a skewed mean, 300 users against 60 | 92% | no |
 | a ratio whose denominator is zero for 30% of users, 400 an arm | 93 to 94% | not always |
-| a ratio whose average denominator is within the critical value of zero | no interval, reason `weak_denominator` | yes |
+| a ratio whose average denominator is within the critical value of zero | no interval, reason `weak_denominator` | the row's reason |
 | a ratio whose average denominator is 2 to 4 of its standard errors from zero, 60 an arm | 85 to 90% | yes |
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
@@ -72,7 +72,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - The test for a difference between segments takes each segment's error as known. With ten segments of 5 users an arm it finds a difference in 16.5% of experiments that have none.
 - A segment must be known before the experiment. A split by something the treatment changed compares unlike users.
 - Few segments hide real differences.
-- A ratio's segment whose average denominator is within the critical value of zero shows no interval. `incr.heterogeneity` leaves it out, with the reason `weak_denominator`, where that is so at the row's own level, before any selection; the spread over all segments is then not known (`lost_to_outcomes`), and a difference that only such a segment shows is missed.
+- A ratio's segment whose average denominator is within the critical value of zero shows no interval. `incr.heterogeneity` leaves it out, with the reason `weak_denominator`, where that is so at the row's own level, before any selection; the spread over all segments is then not known (`lost_to_outcomes`), and a difference that only such a segment shows is missed. A segment left out has no `shrunk`; one that takes part can carry the same reason for its own interval, where only the selection withheld that.
 
 ### Days and windows
 

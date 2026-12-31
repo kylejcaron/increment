@@ -642,7 +642,7 @@ def _effects(
     def without(row: ResultRow) -> list[object]:
         if row.segment in used:
             return [*[None] * 4, reason]
-        return [*[None] * 4, _withheld(row) or _why_lost(row, scale)]
+        return [*[None] * 4, _why_lost(row, scale)]
 
     names = ("shrunk", "shrunk_lower", "shrunk_upper", "weight", "reason")
     return [
