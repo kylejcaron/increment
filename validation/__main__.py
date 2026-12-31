@@ -12,10 +12,11 @@ import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 
+from validation import _tools
 from validation import studies as study_modules
 from validation._report import Figure, Measured, Study, verdict
 
@@ -35,6 +36,7 @@ NOISE = '"±" is that noise: one standard error.'
 QUICK = "This was a quick run with fewer simulations than usual, so it can miss a real change."
 RUN_HEAD = ("What was measured", "Docs say", "We measured", "Match")
 LIST_HEAD = ("What is measured", "Docs say", "In docs")
+REFERENCE_HEAD = ("What we compared", "Other tool", "Theirs", "Ours", "Same")
 
 
 class Entry(NamedTuple):
@@ -156,10 +158,16 @@ def _wrap(text: str, width: int, rest: str = "") -> str:
 
 
 def _table(headers: Sequence[str], rows: Sequence[Sequence[str]], width: int) -> str:
-    """A table as wide as its cells; its first column wraps to fit the width, never under 16."""
+    """A table as wide as its cells, fitted to the width: the first column wraps first, never
+    under 16; then the widest other columns wrap, never under their heading or 8."""
     sizes = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]
-    rest = sum(sizes) - sizes[0] + 3 * len(sizes) + 1  # the borders and the gaps
-    sizes[0] = max(16, min(sizes[0], width - rest))
+    room = width - (3 * len(sizes) + 1)  # the borders and the gaps
+    sizes[0] = max(16, min(sizes[0], room - sum(sizes[1:])))
+    while sum(sizes) > room:
+        narrowable = [i for i in range(1, len(sizes)) if sizes[i] > max(8, len(headers[i]))]
+        if not narrowable:
+            break
+        sizes[max(narrowable, key=sizes.__getitem__)] -= 1
 
     def line(cells: Sequence[str]) -> str:
         return (
@@ -170,11 +178,12 @@ def _table(headers: Sequence[str], rows: Sequence[Sequence[str]], width: int) ->
 
     lines = [line(headers), "|" + "|".join("-" * (size + 2) for size in sizes) + "|"]
     for row in rows:
-        parts = _wrap(row[0], sizes[0], rest="  ").split("\n")
-        for number, part in enumerate(parts):
-            cells = list(row) if number == 0 else [""] * len(row)
-            cells[0] = part
-            lines.append(line(cells))
+        parts = [
+            _wrap(cell, size, rest="  ").split("\n") if len(cell) > size else [cell]
+            for cell, size in zip(row, sizes, strict=True)
+        ]
+        for number in range(max(map(len, parts))):
+            lines.append(line([part[number] if number < len(part) else "" for part in parts]))
     return "\n".join(lines)
 
 
@@ -299,6 +308,59 @@ def _legend(entries: Sequence[Entry], *, quick: bool, listing: bool) -> list[str
     return lines
 
 
+def _number(value: Any) -> str:
+    if value is None:
+        return "missing"
+    if isinstance(value, float):
+        return f"{value:.9g}"
+    return str(value)
+
+
+def _value(line: _tools.Line, values: dict[str, Any]) -> str:
+    if line.picked:
+        flags = list(values.values())
+        return f"{sum(flags)} of {len(flags)} picked"
+    return " to ".join(_number(values.get(name)) for name in line.shown)
+
+
+def _reference(width: int) -> int:
+    """The package's numbers beside those of other tools, for every reference case."""
+    report = _tools.check_all()
+    table = []
+    needs: list[str] = []
+    for row in report.rows:
+        claim = row.line.claim.strip()
+        if row.failure:
+            needs.append(f"{claim}, {row.failure}")
+        for miss in row.mismatches:
+            needs.append(
+                f"{claim}, case {miss.case}, saved {miss.name}: "
+                f"theirs {_number(miss.theirs)}, ours {_number(miss.ours)}"
+            )
+        same = "NO" if row.mismatches or row.failure else "yes"
+        ours = "failed" if row.failure else _value(row.line, row.ours)
+        table.append((row.line.claim, row.line.tool, _value(row.line, row.theirs), ours, same))
+    needs += report.unplaced
+    differing = sum(len(row.mismatches) for row in report.rows)
+    same = report.numbers - report.failed - differing - len(report.unplaced)
+    count = f"All {report.numbers}" if same == report.numbers else f"{same} of {report.numbers}"
+    footer = (
+        f"{count} numbers of {report.cases} cases are the same, to 9 digits. "
+        "The table shows the first case of each method."
+    )
+    blocks = [
+        _wrap("The same data through Increment and through other tools.", width),
+        _table(REFERENCE_HEAD, table, width),
+    ]
+    if needs:
+        blocks.append(
+            "Needs a look:\n" + "\n".join(_wrap(line, width, rest="    ") for line in needs)
+        )
+    blocks.append(_wrap(footer, width))
+    print("\n\n".join(blocks))
+    return 1 if needs else 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     studies: Mapping[str, Sequence[Study] | Exception] | None = None,
@@ -306,21 +368,29 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m validation", description=__doc__)
     parser.add_argument(
-        "names", nargs="*", type=_topic, help="the studies to run; all of them if none"
+        "names",
+        nargs="*",
+        type=_topic,
+        help="the studies to run, 'all' for every one; with none, the reference table",
     )
     parser.add_argument("--list", action="store_true", help="print every figure; run nothing")
     parser.add_argument("--runs", type=_runs, help="replace each study's own number of runs")
     args = parser.parse_args(argv)
+    if args.runs is not None and not args.names:
+        parser.error("--runs needs a study name: the reference table runs nothing")
+    width = max(60, shutil.get_terminal_size((80, 24)).columns)
+    if not args.names and not args.list:
+        return _reference(width)
     if studies is None:
         studies = _found()
-    if unknown := [name for name in args.names if name not in studies]:
+    if unknown := [name for name in args.names if name != "all" and name not in studies]:
         parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(studies))}")
-    width = max(60, shutil.get_terminal_size((80, 24)).columns)
+    names = list(studies) if "all" in args.names or not args.names else args.names
     headers = LIST_HEAD if args.list else RUN_HEAD
     entries: list[Entry] = []
     failures: list[tuple[str, str]] = []  # each failed study, with its reason
     quick = False  # whether a study ran at fewer runs than its own
-    for name in args.names or studies:
+    for name in names:
         found = studies[name]
         if isinstance(found, Exception):
             failures.append((name, _reason(found)))
