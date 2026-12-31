@@ -1,11 +1,6 @@
-"""Simulate interleaved experiments from the merge to the verdict, beside A/B tests.
+"""Simulate interleaved experiments, beside A/B tests, from the merge to the verdict.
 
-Each user's visits come from that user's own random stream, so every world and fault sees the
-same people. A pool holds each user's clicks and first picks; an experiment draws users from a
-pool and runs `incr.analyze`. Faults break the page or the log, to see which checks catch them.
-
-    uv run python scripts/simulate_interleaving.py           # the full run
-    uv run python scripts/simulate_interleaving.py --small   # a quick run of the code
+Use `--small` for a quick run and `--new` to add only the cells the results file lacks.
 """
 
 from __future__ import annotations
@@ -33,24 +28,21 @@ CONTINUE_NO_CLICK, CONTINUE_CLICK = 0.9, 0.5
 SIZES = (100, 300, 1000, 3000, 10_000)
 MODES = ("place", "top")
 POOL_USERS, EXPERIMENTS, WORKERS, CHUNK = 200_000, 2000, 4, 20_000
+PRE_USERS, PRE_SEED = 60_000, 99  # the pre-period of the adjusted A/B test
+POWER_Z = (1.96 + 0.84) ** 2  # 5% two-sided and 80% power, squared
 # The bars, set before the first full run.
 FALSE_WINNER_BAR, COVERAGE_BAR, BLOCKED_BAR, POWER = 0.075, 0.925, 0.005, 0.8
-# (shared error sd, current's own error sd, new's own error sd). Lower own error ranks better.
-# Slightly and clearly better give about +2% and +6% place-mode A/B lift; mostly agree the same +2%.
-# Mostly agree shares the error of the list (shared 1.0), so its top-10 overlap is about 6, not 9.
+# (shared error sd, current's own error sd, new's own error sd); lower own error ranks better.
 WORLDS = {
-    "equal": (0.0, 1.0, 1.0),
-    "slightly better": (0.0, 1.0, 0.913),
-    "clearly better": (0.0, 1.0, 0.747),
-    "mostly agree": (1.0, 1.0, 0.85),
-}
+    "equal": (0.0, 1.0, 1.0), "slightly better": (0.0, 1.0, 0.913),
+    "clearly better": (0.0, 1.0, 0.747), "mostly agree": (1.0, 1.0, 0.85),
+    "almost the same": (1.0, 0.272, 0.05),
+}  # fmt: skip
 TMP_DIR = pathlib.Path("/tmp/simulate-interleaving")
 OUT_DIR = pathlib.Path(__file__).resolve().parents[1] / ".superpowers/sdd/2026-12-30-interleaving"
 SMALL_DIR = pathlib.Path("/tmp/simulate-interleaving-small")
-SHOWN_SCHEMA = {
-    "user": pl.Int64, "request": pl.String, "position": pl.Int64,
-    "item": pl.Int64, "ranker": pl.String, "pair": pl.Int64,
-}  # fmt: skip
+SHOWN_SCHEMA = {"user": pl.Int64, "request": pl.String, "position": pl.Int64,
+                "item": pl.Int64, "ranker": pl.String, "pair": pl.Int64}  # fmt: skip
 CLICK_SCHEMA = {"user": pl.Int64, "request": pl.String, "item": pl.Int64}
 KEY = ["user", "request", "item"]
 PLACE_LOOK = np.arange(1, SHOWN + 1) ** -LOOK_EXPONENT
@@ -58,10 +50,8 @@ PLACE_LOOK = np.arange(1, SHOWN + 1) ** -LOOK_EXPONENT
 
 @dataclass(frozen=True)
 class Fault:
-    """What is broken in the page or the log. The default is a clean run."""
-
     new_first: float = 0.5  # above one half, new is first in this share of pairs
-    one_coin: bool = False  # one coin per page, the two lists merged by hand
+    one_coin: bool = False  # one coin per page; the two lists are merged by hand
     lose_clicks: float = 0.0  # share of all clicks lost
     lose_new_clicks: float = 0.0  # share of clicks on new's rows lost
     lose_new_rows: float = 0.0  # share of new's shown rows missing from the log
@@ -71,22 +61,16 @@ class Fault:
 
 DUPLICATE = Fault(duplicate=0.2)
 FAULTS = {
-    "swap-55": Fault(new_first=0.55),
-    "swap-60": Fault(new_first=0.60),
-    "swap-80": Fault(new_first=0.80),
-    "one-coin": Fault(one_coin=True),
-    "lose-clicks": Fault(lose_clicks=0.1),
-    "lose-new-clicks": Fault(lose_new_clicks=0.1),
-    "lose-new-rows": Fault(lose_new_rows=0.1),
-    "agreed-to-new": Fault(agreed_to_new=True),
+    "swap-55": Fault(new_first=0.55), "swap-60": Fault(new_first=0.60),
+    "swap-80": Fault(new_first=0.80), "one-coin": Fault(one_coin=True),
+    "lose-clicks": Fault(lose_clicks=0.1), "lose-new-clicks": Fault(lose_new_clicks=0.1),
+    "lose-new-rows": Fault(lose_new_rows=0.1), "agreed-to-new": Fault(agreed_to_new=True),
     "duplicate-unique": DUPLICATE,
-}
-# (label, pool label, users with no clicks left out of the log)
+}  # fmt: skip
+# (label, pool label, whether users with no clicks are left out of the log)
 FAULT_CASES = (
-    ("new first 55% (swap)", "swap-55", False),
-    ("new first 60% (swap)", "swap-60", False),
-    ("new first 80% (swap)", "swap-80", False),
-    ("one coin per page", "one-coin", False),
+    ("new first 55% (swap)", "swap-55", False), ("new first 60% (swap)", "swap-60", False),
+    ("new first 80% (swap)", "swap-80", False), ("one coin per page", "one-coin", False),
     ("10% of all clicks lost", "lose-clicks", False),
     ("10% of clicks on new lost", "lose-new-clicks", False),
     ("10% of new's rows missing from the log", "lose-new-rows", False),
@@ -94,13 +78,11 @@ FAULT_CASES = (
     ("20% of visits logged twice, with unique", "duplicate-unique", False),
     ("20% of visits logged twice, without unique", "duplicate-no-unique", False),
     ("clicks on agreed items credited to new", "agreed-to-new", False),
-)
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
 class Pool:
-    """One pool: the world, the way users read the page, the fault, and whether counting dedupes."""
-
     world: str
     mode: str
     label: str
@@ -115,8 +97,6 @@ class Pool:
 
 @dataclass(frozen=True)
 class Cell:
-    """Experiments with `size` users drawn from one pool."""
-
     name: str
     pool: str
     size: int
@@ -128,8 +108,6 @@ class Cell:
 
 @dataclass
 class User:
-    """One user's taste and visits, drawn from the user's own stream, shared by every world."""
-
     pref: np.ndarray
     factor: float
     topic: np.ndarray  # (visits, items)
@@ -202,7 +180,7 @@ def one_coin(order: dict, lead: str, follow: str) -> list[tuple]:
 
 
 def swap_pairs(rows: list, unif: np.ndarray, share: float) -> list:
-    """The fault: a pair with current first is swapped with chance `share`, so new leads more often."""
+    """A pair with current first is swapped with chance `share`, so new leads more often."""
     rows = list(rows)
     for k in range(len(rows) - 1):
         (_, ranker, pair), (_, _, after) = rows[k], rows[k + 1]
@@ -353,6 +331,48 @@ def run_checks(name: str) -> dict:
     }
 
 
+def before(args: tuple[int, str, str]) -> int:
+    """Clicks in a pre-period: the user's visit count, fresh items, and rankers not in the test."""
+    user, world, mode = args
+    u = draw_user(user)
+    rng = np.random.default_rng([PRE_SEED, user])
+    c, s_current, _ = WORLDS[world]
+    clicks = 0
+    for _ in range(len(u.topic)):
+        topic = rng.integers(0, TOPICS, ITEMS)
+        util = u.pref[topic] + rng.normal(size=ITEMS)
+        order = np.argsort(
+            -(util + c * rng.normal(size=ITEMS) + s_current * rng.normal(size=ITEMS))
+        )
+        look, click = rng.random(SHOWN), rng.random(SHOWN)
+        clicks += int(page_clicks(chance(u, util, order[:SHOWN]), mode, look, click).sum())
+    return clicks
+
+
+def adjusted_stats(frame: pl.DataFrame, world: str, mode: str, executor) -> dict[str, float]:
+    """A/B users with the pre-period as a covariate: each arm's variance shrinks by 1 - r^2."""
+    n = min(PRE_USERS, frame.height)
+    pre = executor.map(before, [(u, world, mode) for u in range(n)], chunksize=500)
+    pre = np.array(list(pre), float)
+    ac, an = frame["ab_current"], frame["ab_new"]
+    ra = np.corrcoef(pre, ac.to_numpy()[:n])[0, 1]
+    rb = np.corrcoef(pre, an.to_numpy()[:n])[0, 1]
+    diff = float((an - ac).mean())
+    users = POWER_Z * 2 * (ac.var() * (1 - ra**2) + an.var() * (1 - rb**2)) / diff**2
+    return {"corr_current": float(ra), "corr_new": float(rb), "users": float(users)}
+
+
+def top_overlap(world: str, users: int = 1500) -> float:
+    """Shared items in the top 10 of current and new, over each user's first three visits."""
+    shared = []
+    for user in range(users):
+        u = draw_user(user)
+        for visit in range(min(3, len(u.topic))):
+            _, order = orders(u, visit, WORLDS[world])
+            shared.append(len(set(order[CURRENT].tolist()) & set(order[NEW].tolist())))
+    return float(np.mean(shared))
+
+
 def lift(new, current) -> tuple[float, float]:
     """The lift of the means and its standard error, by the delta method."""
     new, current = np.asarray(new, float), np.asarray(current, float)
@@ -364,19 +384,18 @@ def lift(new, current) -> tuple[float, float]:
 
 def closed_form_users(cols: dict[str, np.ndarray]) -> dict[str, float]:
     """Users for 80% power at 5%, from the pool's own moments: n = z^2 V / D^2."""
-    z = (1.96 + 0.84) ** 2
     cc, cn, ac, an = (
         np.asarray(cols[k], float) for k in ("clicks_current", "clicks_new", "ab_current", "ab_new")
     )
     diff, ab_diff = cn - cc, an - ac
     return {
-        "interleaved": z * diff.var(ddof=1) / diff.mean() ** 2,
-        "ab": z * 2 * (ac.var(ddof=1) + an.var(ddof=1)) / ab_diff.mean() ** 2,
+        "interleaved": POWER_Z * diff.var(ddof=1) / diff.mean() ** 2,
+        "ab": POWER_Z * 2 * (ac.var(ddof=1) + an.var(ddof=1)) / ab_diff.mean() ** 2,
     }
 
 
 def truths(cols: dict[str, np.ndarray]) -> dict[str, dict[str, tuple[float, float]]]:
-    """The true lifts and their standard errors, each on its method's own estimand, from the pool's means."""
+    """True lifts and standard errors, each on its method's own estimand, from the pool means."""
     cc, cn = cols["clicks_current"], cols["clicks_new"]
     ac, an = cols["ab_current"], cols["ab_new"]
     return {
@@ -411,10 +430,8 @@ def experiment(cell: Cell, cols: dict[str, np.ndarray], rng: np.random.Generator
     cc, cn = cols["clicks_current"][idx], cols["clicks_new"][idx]
     clicks, other = np.concatenate([cc, cn]), np.concatenate([cn, cc])
     table = pl.DataFrame({
-        "user": np.tile(np.arange(m), 2),
-        "ranker": np.repeat([CURRENT, NEW], m),
-        "clicks": clicks,
-        "any_click": (clicks > 0).astype(np.int64),
+        "user": np.tile(np.arange(m), 2), "ranker": np.repeat([CURRENT, NEW], m),
+        "clicks": clicks, "any_click": (clicks > 0).astype(np.int64),
         "earned_more": (clicks > other).astype(np.int64),
     })  # fmt: skip
     picks = {CURRENT: int(cols["picks_current"][idx].sum()), NEW: int(cols["picks_new"][idx].sum())}
@@ -428,9 +445,7 @@ def experiment(cell: Cell, cols: dict[str, np.ndarray], rng: np.random.Generator
     coin = rng.random(m) < 0.5
     arm_clicks = np.where(coin, cols["ab_new"][idx], cols["ab_current"][idx])
     ab_table = pl.DataFrame({
-        "user": np.arange(m),
-        "ranker": np.where(coin, NEW, CURRENT),
-        "clicks": arm_clicks,
+        "user": np.arange(m), "ranker": np.where(coin, NEW, CURRENT), "clicks": arm_clicks,
         "any_click": (arm_clicks > 0).astype(np.int64),
     })  # fmt: skip
     ab = incr.analyze(
@@ -447,7 +462,7 @@ def experiment(cell: Cell, cols: dict[str, np.ndarray], rng: np.random.Generator
 
 
 def summarise(records: list[dict], truth: dict[str, tuple[float, float]]) -> dict:
-    """Shares over the experiments: findings, false winners, and whether intervals hold the truth."""
+    """Shares over the experiments: findings, false winners, and whether intervals cover the truth."""
     out: dict = {
         "experiments": len(records),
         "verdict_pass": float(np.mean([r["verdict"] == "pass" for r in records])),
@@ -541,9 +556,7 @@ def failures(cell: dict) -> list[str]:
         return []
     found = []
     for method in ("interleaved", "ab"):
-        summary = cell[method]
-        for name in (k for k, v in summary.items() if isinstance(v, dict)):
-            stats = summary[name]
+        for name, stats in ((k, v) for k, v in cell[method].items() if isinstance(v, dict)):
             if cell["equal"] and stats["false_winner"] > FALSE_WINNER_BAR:
                 found.append(f"{method} {name} false winner {stats['false_winner']:.1%}")
             if not stats["coverage"] >= COVERAGE_BAR:
@@ -557,78 +570,144 @@ def pct(x: float) -> str:
     return f"{x:.1%}"
 
 
-def markdown(cells: list[dict], meta: dict) -> str:
-    lines = ["# Simulation of interleaved experiments", "", f"Settings: `{json.dumps(meta)}`", ""]
-    lines += ["## Failing cells", ""] + [f"- {t}" for c in cells for t in failures(c)]
-    lines += ["" if any(failures(c) for c in cells) else "None.", ""]
+def cover(stats: dict) -> str:
+    return f"{pct(stats['coverage'])} ({pct(stats['no_interval'])})"
+
+
+def users_text(value) -> str:
+    return f"{math.ceil(value):,}" if isinstance(value, float | int) else value
+
+
+def markdown(cells: list[dict], meta: dict, adjusted: dict, overlap: dict) -> str:
     main = [c for c in cells if not c["fault"]]
+    failing = [t for c in cells for t in failures(c)]
+    head = "| n | I better | I worse | I cover | I pass | I blocked | A/B better | A/B worse | A/B cover | A/B pass |"
+    lines = ["# Simulation of interleaved experiments", "", f"Settings: `{json.dumps(meta)}`", ""]
+    lines += ["## Failing cells", "", *([f"- {t}" for t in failing] or ["None."])]
     for name in dict.fromkeys(c["name"] for c in main):
         rows = sorted((c for c in main if c["name"] == name), key=lambda c: c["size"])
-        note = "On equal rankers, `better` is a false winner." if rows[0]["equal"] else ""
-        lines += [f"## {name}", "", note, ""]
-        lines += ["| n | I better | I worse | I incon. | I cover (no int.) | I pass | I blocked | "
-                  "A/B better | A/B worse | A/B incon. | A/B cover (no int.) | A/B pass |",
-                  "|" + "---|" * 12]  # fmt: skip
+        lines += ["", f"## {name}", "", head, "|" + "---|" * 10]
         for c in rows:
             i, a = c["interleaved"]["clicks"], c["ab"]["clicks"]
-            row = [str(c["size"]), pct(i["better"]), pct(i["worse"]), pct(i["inconclusive"]),
-                   f"{pct(i['coverage'])} ({pct(i['no_interval'])})", pct(c["interleaved"]["verdict_pass"]),
-                   pct(c["interleaved"]["blocked"]), pct(a["better"]), pct(a["worse"]),
-                   pct(a["inconclusive"]), f"{pct(a['coverage'])} ({pct(a['no_interval'])})",
-                   pct(c["ab"]["verdict_pass"])]  # fmt: skip
-            lines.append("| " + " | ".join(row) + " |")
-        for method, label in (("interleaved", "interleaved"), ("ab", "A/B")):
-            metrics = {k: v for k, v in rows[0][method].items() if isinstance(v, dict)}
-            parts = [f"{k} {v['truth']:+.2%} (SE {v['truth_se']:.2%})" for k, v in metrics.items()]
-            lines += ["", f"True lift, {label}: " + "; ".join(parts) + "."]
-        lines.append("")
-    lines += ["## Users needed for an 80% chance of naming the better ranker", ""]
-    lines += ["| scenario | I formula | I curve | A/B formula | A/B curve | A/B ÷ I (formula) |",
-              "|---|---|---|---|---|---|"]  # fmt: skip
+            values = [
+                c["size"],
+                pct(i["better"]),
+                pct(i["worse"]),
+                cover(i),
+                pct(c["interleaved"]["verdict_pass"]),
+                pct(c["interleaved"]["blocked"]),
+                pct(a["better"]),
+                pct(a["worse"]),
+                cover(a),
+                pct(c["ab"]["verdict_pass"]),
+            ]
+            lines.append("| " + " | ".join(str(v) for v in values) + " |")
+    lines += [
+        "",
+        "## Users needed for 80% power",
+        "",
+        "| scenario | I formula | I curve | A/B formula | A/B curve | A/B adjusted | r |",
+        "|---|---|---|---|---|---|---|",
+    ]
     gaps = []
     for name in dict.fromkeys(c["name"] for c in main if not c["equal"]):
         rows = sorted((c for c in main if c["name"] == name), key=lambda c: c["size"])
-        formula = rows[0]["formula"]
+        f, adj = rows[0]["formula"], adjusted[name]
         curve_i = users_needed([c["interleaved"]["clicks"]["better"] for c in rows])
         curve_a = users_needed([c["ab"]["clicks"]["better"] for c in rows])
-        lines.append(f"| {name} | {math.ceil(formula['interleaved']):,} | {curve_i} "
-                     f"| {math.ceil(formula['ab']):,} | {curve_a} "
-                     f"| {formula['ab'] / formula['interleaved']:.1f} |")  # fmt: skip
-        gaps += [abs(curve / formula[method] - 1) for curve, method in
-                 ((curve_i, "interleaved"), (curve_a, "ab")) if isinstance(curve, int)]  # fmt: skip
-    lines += ["", f"The curve and the formula differ by at most {max(gaps, default=0):.0%}."]
-    lines += ["", "## Faults (equal rankers, by place, n=1,000)", ""]
-    lines += ["| fault | names new | names current | pass | blocked |", "|---|---|---|---|---|"]
+        r = f"{adj['corr_current']:.2f}, {adj['corr_new']:.2f}"
+        values = [name, f["interleaved"], curve_i, f["ab"], curve_a, adj["users"], r]
+        lines.append("| " + " | ".join(users_text(v) for v in values) + " |")
+        gaps += [
+            abs(curve / f[m] - 1)
+            for curve, m in ((curve_i, "interleaved"), (curve_a, "ab"))
+            if isinstance(curve, int)
+        ]
+    overlap_text = ", ".join(f"{w} {overlap[w]:.1f}" for w in WORLDS)
+    lines += [
+        "",
+        f"The curve and the formula differ by at most {max(gaps, default=0):.0%}.",
+        "",
+        f"Shared items in the top 10 (first three visits): {overlap_text}.",
+        "",
+        "A/B adjusted uses pre-period clicks as a covariate; r is their correlation (current, new).",
+        "",
+        "## Faults (equal rankers, by place, n=1,000)",
+        "",
+        "| fault | names new | names current | pass | blocked |",
+        "|---|---|---|---|---|",
+    ]
     for c in (c for c in cells if c["fault"]):
         i = c["interleaved"]
-        lines.append(f"| {c['name']} | {pct(i['clicks']['better'])} | {pct(i['clicks']['worse'])} "
-                     f"| {pct(i['verdict_pass'])} | {pct(i['blocked'])} |")  # fmt: skip
+        lines.append(
+            f"| {c['name']} | {pct(i['clicks']['better'])} | {pct(i['clicks']['worse'])} "
+            f"| {pct(i['verdict_pass'])} | {pct(i['blocked'])} |"
+        )
     return "\n".join(lines) + "\n"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Simulate interleaved experiments.")
     parser.add_argument("--small", action="store_true", help="5,000 users, 100 experiments")
+    parser.add_argument("--new", action="store_true", help="run only what the results file lacks")
     args = parser.parse_args()
     users, experiments = (5_000, 100) if args.small else (POOL_USERS, EXPERIMENTS)
     out = SMALL_DIR if args.small else OUT_DIR
     out.mkdir(parents=True, exist_ok=True)
     TMP_DIR.mkdir(parents=True, exist_ok=True)
-    timings = {}
+    path = out / "simulation-results.json"
+    old = json.loads(path.read_text()) if args.new else {}
+    if old and (old["meta"]["pool_users"], old["meta"]["experiments"]) != (users, experiments):
+        raise SystemExit(f"{path} has other settings; run without --new")
+    plan = cells_for(users, experiments)
+    have = {(c["name"], c["size"]) for c in old.get("cells", [])}
+    todo = [cell for cell in plan if (cell.name, cell.size) not in have]
+    adjusted, overlap = old.get("adjusted", {}), old.get("overlap", {})
+    lacking = [(w, m) for w in WORLDS if w != "equal" for m in MODES if f"{w}, {m}" not in adjusted]
+    check = Pool("equal", "place", "clean", users=users)
+    needed = {cell.pool for cell in todo} | {
+        Pool(w, m, "clean", users=users).name for w, m in lacking
+    }
+    if "checks" not in old:
+        needed.add(check.name)
+    timings = old.get("timings", {})
     started = time.perf_counter()
     with ProcessPoolExecutor(WORKERS) as executor:
-        list(executor.map(build_pool, pool_specs(users)))
+        list(executor.map(build_pool, [p for p in pool_specs(users) if p.name in needed]))
     timings["pools_seconds"] = round(time.perf_counter() - started, 1)
-    checks = run_checks(Pool("equal", "place", "clean", users=users).name)
+    checks = old.get("checks") or run_checks(check.name)
     started = time.perf_counter()
     with ProcessPoolExecutor(WORKERS) as executor:
-        cells = list(executor.map(run_cell, cells_for(users, experiments)))
-    timings["experiments_seconds"] = round(time.perf_counter() - started, 1)
-    meta = {"seed": SEED, "pool_users": users, "experiments": experiments, "sizes": SIZES,
-            "worlds": WORLDS, "bars": [FALSE_WINNER_BAR, COVERAGE_BAR, BLOCKED_BAR]}  # fmt: skip
-    results = {"meta": meta, "checks": checks, "timings": timings, "cells": cells}
-    (out / "simulation-results.json").write_text(json.dumps(results, indent=2))
-    (out / "simulation-results.md").write_text(markdown(cells, meta))
+        fresh = list(executor.map(run_cell, todo))
+        timings["experiments_seconds"] = round(time.perf_counter() - started, 1)
+        started = time.perf_counter()
+        for w, m in lacking:
+            frame = pl.read_parquet(pool_path(Pool(w, m, "clean", users=users).name))
+            adjusted[f"{w}, {m}"] = adjusted_stats(frame, w, m, executor)
+    timings["adjusted_seconds"] = round(time.perf_counter() - started, 1)
+    overlap |= {w: top_overlap(w) for w in WORLDS if w not in overlap}
+    rank = {(cell.name, cell.size): i for i, cell in enumerate(plan)}
+    cells = sorted([*old.get("cells", []), *fresh], key=lambda c: rank[(c["name"], c["size"])])
+    meta = {
+        "seed": SEED,
+        "pool_users": users,
+        "experiments": experiments,
+        "sizes": SIZES,
+        "worlds": WORLDS,
+        "bars": [FALSE_WINNER_BAR, COVERAGE_BAR, BLOCKED_BAR],
+        "pre_users": PRE_USERS,
+        "pre_seed": PRE_SEED,
+    }
+    results = {
+        "meta": meta,
+        "checks": checks,
+        "timings": timings,
+        "cells": cells,
+        "adjusted": adjusted,
+        "overlap": overlap,
+    }
+    path.write_text(json.dumps(results, indent=2))
+    (out / "simulation-results.md").write_text(markdown(cells, meta, adjusted, overlap))
     print(json.dumps({"checks": checks, "timings": timings}, indent=2))
 
 
