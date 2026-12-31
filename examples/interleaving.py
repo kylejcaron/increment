@@ -218,17 +218,16 @@ def _(first_picks, incr, mo, per_user):
 
 @app.cell(hide_code=True)
 def _(mo, result):
-    row = result.to_frame().row(0, named=True)
+    _row = result.row()
     mo.md(f"""
-    New's items earned {row["treatment"]:.2f} clicks per user, and current's
-    {row["control"]:.2f}. That is a lift of {row["effect"]:.0%}, and anything from
-    {row["effect_lower"]:.0%} to {row["effect_upper"]:.0%} fits the data. The verdict is
+    New's items earned {_row.treatment:.2f} clicks per user, and current's
+    {_row.control:.2f}. That is a lift of {_row.effect:.0%}, and anything from
+    {_row.effect_lower:.0%} to {_row.effect_upper:.0%} fits the data. The verdict is
     `{result.decision.verdict}`.
 
     The chart counts users by their gap: clicks on new's items minus clicks on current's.
     Orange bars are users who clicked more on new.
     """)
-    return (row,)
 
 
 @app.cell(hide_code=True)
@@ -328,44 +327,41 @@ def _(ab_result, mo):
     _ab = ab_result.to_frame().row(0, named=True)
     mo.md(f"""
     The A/B test's lift is {_ab["effect"]:.0%}, with an interval from
-    {_ab["effect_lower"]:.0%} to {_ab["effect_upper"]:.0%}: `{_ab["finding"]}`. Some users click
-    far more than others, and that hides a difference between two groups of users.
-    Interleaving compares each user with themselves. The verdict `{ab_result.decision.verdict}`
-    means here only that the primary metric is not shown to be better.
+    {_ab["effect_lower"]:.0%} to {_ab["effect_upper"]:.0%}: `{_ab["finding"]}`. The verdict
+    `{ab_result.decision.verdict}` means here only that the primary metric is not shown to be
+    better.
 
-    Both lifts are below, with their intervals. The dashed line marks no change.
+    Interleaving gets more from the same number of users. Every user tests both rankers, not
+    one. And each user is compared with themselves, so it matters less that some click far
+    more than others.
+
+    Here are both tests side by side. The estimate is the difference in clicks per user, new
+    minus current, with its 95% interval.
     """)
 
 
 @app.cell(hide_code=True)
-def _(ab_result, alt, pl, row):
-    _ab = ab_result.to_frame().row(0, named=True)
-    lifts = pl.DataFrame(
-        {
-            "test": ["interleaving", "A/B test"],
-            "lift": [row["effect"], _ab["effect"]],
-            "lower": [row["effect_lower"], _ab["effect_lower"]],
-            "upper": [row["effect_upper"], _ab["effect_upper"]],
-        }
-    )
-    _base = alt.Chart(lifts).encode(y=alt.Y("test:N", title=None, sort=None))
-    axis = alt.Axis(format="%")
-    (
-        _base.mark_rule(strokeWidth=2).encode(
-            x=alt.X("lower:Q", title="lift in clicks, new over current", axis=axis),
-            x2="upper:Q",
+def _(ab_result, mo, result):
+    def line(test, row):
+        return (
+            f"| {test} | {row.diff:.3f} | {row.diff_se:.3f} | {row.diff / row.diff_se:.2f} "
+            f"| {row.p_value:.3g} | {row.diff_lower:.3f} | {row.diff_upper:.3f} |"
         )
-        + _base.mark_point(filled=True, size=90).encode(x=alt.X("lift:Q", axis=axis))
-        + alt.Chart().mark_rule(strokeDash=[4, 4]).encode(x=alt.datum(0))
-    ).properties(width=380, height=100)
+
+    mo.md(
+        "| test | estimate | std. error | t | p | lower | upper |\n"
+        "|:--|--:|--:|--:|--:|--:|--:|\n"
+        f"{line('interleaving', result.row())}\n{line('A/B test', ab_result.row())}"
+    )
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The two lifts are not the same quantity. Interleaving says whose items users choose when
-    both are on the page. Only an A/B test says what a rollout would change. This is one run;
-    another draw of users gives other numbers.
+    Compare `t`, the estimate in standard errors. It is far from 0 for interleaving only. Do
+    not compare the estimates: they are not the same quantity. Interleaving says whose items
+    users choose when both are on the page. Only an A/B test says what a rollout would
+    change. This is one run; another draw of users gives other numbers.
 
     ## Before you use it
 
