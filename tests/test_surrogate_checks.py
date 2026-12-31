@@ -153,6 +153,15 @@ FEW = pl.int_range(pl.len())
     ("changes", "given"),
     [
         ({"exposed": pl.when(FEW % 3 > 0).then(pl.lit("d1"))}, {"exposed": "exposed"}),
+        # two treatment arms, added up in each tenth
+        (
+            {
+                "arm": pl.when((FEW % 3 > 0) | (pl.col("arm") == "c"))
+                .then("arm")
+                .otherwise(pl.lit("u"))
+            },
+            {},
+        ),
         (  # a gap, and an arm of one user, who has no estimate
             {
                 "arm": pl.when(FEW == 200).then(pl.lit("z")).otherwise("arm"),

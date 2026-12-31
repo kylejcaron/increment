@@ -374,7 +374,7 @@ In a simulation where the true effect is known, the 95% interval of the lift at 
 | A line through spend alone, where revenue is no line | 200,000 | 100,000 | 0.015 ±0.006 |
 | Users 30% above the past users' level | 200,000 | 16,000 | 0.725 ±0.022 |
 
-With Normal inputs the interval was about three quarters as wide as waiting's. Skew asks for more past users. A failed condition's error stays as users are added while the interval shrinks, so a larger experiment holds the truth less often.
+With Normal inputs the interval was about three quarters as wide as waiting's. Skew asks for more past users. A failed condition's error stays as users are added while the interval shrinks, so a larger experiment holds the truth less often. With no effect, the interval left out zero in about 0.05 of runs, as it should.
 
 In six worlds with a wrong index, with 16,000 users in each past experiment, twelve experiments showed the fault, in the average gap or the spread, in 79% of checks or more; three in 37% to 74%. For scale, one of the faults added 0.10 on average to an outcome with a mean of 8. Smaller faults, noisier outcomes or smaller experiments are seen less often.
 
