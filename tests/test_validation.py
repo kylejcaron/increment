@@ -328,29 +328,6 @@ def test_a_targeting_case_without_an_interval_is_not_passed_over(monkeypatch, ca
     assert "2 do not match" in capsys.readouterr().out  # its lowest and highest
 
 
-@pytest.mark.parametrize(
-    ("name", "case"),
-    [
-        pytest.param(name, case, id=f"{name}-{case['name']}")
-        for name, spec in _tools.METHODS.items()
-        for case in _tools.cases(spec.file)
-    ],
-)
-def test_a_saved_number_is_the_packages_number(name, case):
-    """Each saved number of a case is the package's, to 1e-9 relative, and no name is missing.
-    The aipw error is not saved or compared: both sides normalise the weights, but the package
-    also centres the residual in the influence (section 2.2 of the method note), which DoubleML
-    does not."""
-    saved = _tools.saved(name, case)
-    ours = _tools.package(name, case)
-    assert ours.keys() == saved.keys()
-    for key, value in saved.items():
-        if isinstance(value, float):
-            assert ours[key] == pytest.approx(value, rel=1e-9, abs=0.0), key
-        else:
-            assert ours[key] == value, key
-
-
 def test_a_saved_number_moved_by_a_millionth_is_a_mismatch(tmp_path, monkeypatch, capsys):
     for path in _tools.REFERENCES.glob("*.json"):
         shutil.copy(path, tmp_path)
@@ -363,3 +340,16 @@ def test_a_saved_number_moved_by_a_millionth_is_a_mismatch(tmp_path, monkeypatch
     assert main([]) == 1
     out = capsys.readouterr().out
     assert "NO" in out and "saved difference" in out
+
+
+def test_a_number_the_package_does_not_give_is_a_mismatch(monkeypatch, capsys):
+    package = _tools.package
+
+    def missing(name, case):
+        got = package(name, case)
+        return {**got, "difference": None} if name == "plain" else got
+
+    monkeypatch.setattr(_tools, "package", missing)
+    monkeypatch.setenv("COLUMNS", "200")
+    assert main([]) == 1
+    assert "NO" in capsys.readouterr().out

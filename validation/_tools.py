@@ -194,7 +194,8 @@ class Linear:
         return np.column_stack([np.ones(len(x)), x]) @ self.b
 
 
-# The aipw error is not saved or compared; see test_observational.py.
+# The aipw error is not saved or compared: the package also centres the residual in the
+# influence (section 2.2 of the method note), which DoubleML does not.
 ADJUSTED = {
     "dml": ("diff", "diff_se", "diff_lower", "diff_upper"),
     "aipw": ("diff",),
@@ -269,6 +270,8 @@ def _mine(line: Line, leaf: str) -> bool:
 
 
 def _same(theirs: Any, ours: Any) -> bool:
+    if theirs is None or ours is None:
+        return theirs is ours
     if isinstance(theirs, float) or isinstance(ours, float):
         return math.isclose(theirs, ours, rel_tol=1e-9, abs_tol=0.0)
     return theirs == ours
@@ -293,7 +296,7 @@ class Row(NamedTuple):
 class Report(NamedTuple):
     rows: list[Row]
     numbers: int  # saved numbers, in every case of every method
-    failed: int  # saved numbers of the cases a method raised on
+    same: int  # saved numbers that agree with the package, in cases that ran
     cases: int  # cases of every file
     unplaced: list[str]  # saved numbers no row shows, or that more than one row shows
 
@@ -324,7 +327,7 @@ def _row(line: Line, runs: list[tuple[str, dict[str, Any], dict[str, Any] | Exce
 def check_all() -> Report:
     """Every line of `LINES` against the package, in every case of its method."""
     runs: dict[str, list[tuple[str, dict[str, Any], dict[str, Any] | Exception]]] = {}
-    numbers = failed = 0
+    numbers = same = 0
     unplaced: list[str] = []
     for method, spec in METHODS.items():
         runs[method] = []
@@ -335,15 +338,16 @@ def check_all() -> Report:
                 got: dict[str, Any] | Exception = package(method, case)
             except Exception as error:
                 got = error
-                failed += len(expected)
             runs[method].append((case["name"], expected, got))
             for leaf in expected:
                 owners = sum(1 for line in LINES if line.method == method and _mine(line, leaf))
                 if owners != 1:
                     unplaced.append(f"{method} case {case['name']}: {leaf} is in {owners} rows")
+                elif not isinstance(got, Exception) and leaf in got:
+                    same += _same(expected[leaf], got[leaf])
     rows = [_row(line, runs[line.method]) for line in LINES]
     total_cases = sum(len(cases(file)) for file in {spec.file for spec in METHODS.values()})
-    return Report(rows, numbers, failed, total_cases, unplaced)
+    return Report(rows, numbers, same, total_cases, unplaced)
 
 
 LINES = (

@@ -341,12 +341,14 @@ def _reference(width: int) -> int:
         ours = "failed" if row.failure else _value(row.line, row.ours)
         table.append((row.line.claim, row.line.tool, _value(row.line, row.theirs), ours, same))
     needs += report.unplaced
-    differing = sum(len(row.mismatches) for row in report.rows)
-    same = report.numbers - report.failed - differing - len(report.unplaced)
-    count = f"All {report.numbers}" if same == report.numbers else f"{same} of {report.numbers}"
+    count = (
+        f"All {report.numbers}"
+        if report.same == report.numbers
+        else f"{report.same} of {report.numbers}"
+    )
     footer = (
         f"{count} numbers of {report.cases} cases are the same, to 9 digits. "
-        "The table shows the first case of each method."
+        "Each row shows its first case that differs, else the first case."
     )
     blocks = [
         _wrap("The same data through Increment and through other tools.", width),
