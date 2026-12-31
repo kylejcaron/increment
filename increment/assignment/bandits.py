@@ -542,11 +542,10 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
     source, frame, declared = source_of(data), None, {}
     if source:
         kinds = schema(data)
-        if source == "ibis":
-            held = data.columns
+        if source == "ibis":  # the schema leaves out a column of no use, which the table still has
+            columns = tuple(data.columns)
         else:  # an `Exposures` names its own arm and unit
-            held, declared = data.table.columns, data.declares
-        columns = tuple(dict.fromkeys([*held, *kinds]))
+            columns, declared = tuple(kinds), data.declares
     else:
         frame = open_table(data, "arms")
         columns = tuple(frame.columns)

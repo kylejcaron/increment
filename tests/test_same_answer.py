@@ -225,17 +225,18 @@ def _varied() -> pl.DataFrame:
     for paid, high_visits, high_price, arm in product(
         (False, True), (False, True), (False, True), ("a", "b")
     ):
-        visits, price = 6 if high_visits else 2, 0.57 if high_price else 0.56
+        visits, price = 6 if high_visits else 2, 3.78 if high_price else 3.77
         said = yes[paid, "visits", high_visits] if paid else yes[paid, "price", high_price]
         said = 60 if arm == "a" else said
         rows += [(arm, visits, paid, price, int(at < said)) for at in range(200)]
     for at in range(12):
-        lacking = [2, False, 0.56]
+        lacking = [2, False, 3.77]
         lacking[at % 3] = None
         rows.append(("ab"[at % 2], *lacking, at % 4 == 0))
     arm, visits, paid, price, y = zip(*rows, strict=True)
     columns = {"arm": arm, "visits": visits, "paid": paid, "price": price}
-    return pl.DataFrame(columns | {"y": [int(one) for one in y]}).with_row_index("user")
+    frame = pl.DataFrame(columns | {"y": [int(one) for one in y]}).with_row_index("user")
+    return frame.with_columns(pl.col("user").cast(pl.Int64))  # PostgreSQL has no unsigned type
 
 
 VARIED = {"arm": "arm", "unit": "user", "metrics": [incr.conversion("y")], "maximize": "y"}
@@ -244,7 +245,8 @@ VARIED = {"arm": "arm", "unit": "user", "metrics": [incr.conversion("y")], "maxi
 @pytest.mark.integration
 def test_a_bandit_finds_in_a_warehouse_the_groups_of_a_dataframe(con):
     frame = _varied()
-    stored = _stored(con, "varied", frame.with_columns(pl.col("price").cast(pl.Decimal(10, 2))))
+    # Digits without the point pass 2^53, where a direct cast to double is a last digit off.
+    stored = _stored(con, "varied", frame.with_columns(pl.col("price").cast(pl.Decimal(38, 18))))
     said = VARIED | {"vary_by": ["visits", "paid", "price"]}
     wanted = incr.assignment.bandit_weights(frame, **said)
     found = incr.assignment.bandit_weights(stored, **said)
@@ -259,10 +261,10 @@ def test_a_bandit_finds_in_a_warehouse_the_groups_of_a_dataframe(con):
         [n.details for n in one.notes if n.code == "missing_property"] for one in (found, wanted)
     ]
     assert len(lacking[0]) == 3 and lacking[0] == lacking[1]
-    at_cut = {"visits": 6, "paid": False, "price": 0.57}
+    at_cut = {"visits": 6, "paid": False, "price": 3.78}
     group = wanted.for_unit(at_cut).segment
     assert found.for_unit(at_cut).segment == group
-    assert found.for_unit(at_cut | {"price": 0.56}).segment != group
+    assert found.for_unit(at_cut | {"price": 3.77}).segment != group
 
 
 @pytest.mark.integration

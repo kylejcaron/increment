@@ -967,11 +967,13 @@ class _Exposed(_UnitStatement):
 
 
 def _doubled(table: object, names: Collection[str]) -> object:
-    """The table with its decimal columns among `names` as doubles."""
+    """The table with its decimal columns among `names` as doubles, each read from its text: a
+    direct cast is a last digit off on DuckDB where the digits pass 2^53.
+    """
     decimals = [name for name in names if table[name].type().is_decimal()]
     if not decimals:
         return table
-    return table.mutate(**{name: table[name].cast("float64") for name in decimals})
+    return table.mutate(**{name: table[name].cast("string").cast("float64") for name in decimals})
 
 
 def _shortened(values: pa.ChunkedArray) -> np.ndarray:
