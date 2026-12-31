@@ -345,7 +345,7 @@ def end_plans(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         "least": Figure(
             "docs/differences.md",
             "least power over 77 plans with unequal arms and skewed values, 200 experiments each",
-            "79.6%",
+            "79%",
             kind="at least",
             near="77 simulated plans",
         ),

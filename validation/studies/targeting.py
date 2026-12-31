@@ -92,7 +92,7 @@ def _experiment(
             DIFFERENCES,
             "confirmed with 40 shops, a strong ranking",
             "61%",
-            near="of 40 shops with a strong ranking",
+            near="with 40 shops and a strong ranking",
         ),
         "80 shops": Figure(GUIDE, "confirmed with 80 shops and 2,000 users", "9 of 10"),
     },

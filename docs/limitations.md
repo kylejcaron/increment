@@ -22,7 +22,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 |---|---|---|
 | a skewed mean, 300 users against 60 | 92% | no |
 | a ratio whose denominator is zero for 30% of users, 400 an arm | 93 to 94% | not always |
-| the same with half zeros, 60 an arm | 76% | yes |
+| the same with half zeros and far more skewed values, 60 an arm | 76% | yes |
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
@@ -30,9 +30,10 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | the same, with the order drawn at 0.8 and not 0.5 | 59% | the same note |
 | a coin at 0.2 with an event in 1 of 20 windows | 92% | yes, below 10 windows with an event |
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
+| few conversions where control almost never converts, 30 an arm | 93% | no |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
-Conversions with few events are not on this list: they are tested exactly and hold at every size.
+Conversions with few events are tested exactly, so the verdict keeps its promise at every size. The interval can hold less where control almost never converts.
 
 [Small samples](guides/small-samples.md) says what to do in each case. Equal arms and more users help everywhere.
 
@@ -42,7 +43,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - They rest on averages being close to normal. A few huge values break that, most of all in arms of unequal size. A [cap](guides/caps.md) from earlier data helps, and then the answer is about capped values.
 - A lift needs a control average above zero. At or below zero the row shows the difference.
-- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At stricter levels even 50 are few: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 6.1% of experiments without an effect, not 5%, and no note says so.
+- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At a stricter level 50 came close: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 5.2% of experiments without an effect, about two of the simulation's errors above the 5% allowed, and no note says so.
 
 ### Conversions
 
@@ -130,7 +131,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - A confirmed ranking looks better than it is. In a small experiment the chosen users can seem to gain two or three times as much above the average as they do. Only a new experiment on them settles it.
 - With few shops it seldom confirms: 6 of 10 real rankings with 20 or 40 shops.
-- With skewed values and unequal arms the intervals of five groups hold together only 50 to 80% of the time. A note says so.
+- With skewed values and unequal arms the intervals of five groups can hold together only 50 to 80% of the time. A note says so.
 
 ### Surrogate indexes
 

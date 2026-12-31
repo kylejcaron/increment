@@ -106,14 +106,14 @@ def noisy_ratio(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     figures={
         "half zeros": Figure(
             PAGE,
-            "coverage of a ratio, half zeros, 60 per arm, where there is an interval",
+            "coverage of a ratio, half zeros, sigma 2, 60 per arm, where there is an interval",
             "76%",
             near="half zeros",
             also=((LIMITS, "half zeros"),),
         ),
         "half zeros, later": Figure(
             LATER,
-            "coverage of a ratio, half zeros, 60 per arm, where there is an interval",
+            "coverage of a ratio, half zeros, sigma 2, 60 per arm, where there is an interval",
             "0.76",
         ),
     },
@@ -124,13 +124,15 @@ def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 
 
 @study(
-    runs=4_000,
+    runs=40_000,
     figures={
         "primary": Figure(
             PAGE,
             "some primary found without an effect, two arms, 25 clusters each",
-            "6.1%",
-            also=(LIMITS, (LATER, "25 unequal clusters")),
+            "5.2%",
+            kind="about",
+            near="clusters of unequal size",
+            also=((LIMITS, "25 unequal clusters"), (LATER, "25 unequal clusters")),
         ),
     },
 )
