@@ -95,6 +95,8 @@ def _digits(value: float) -> str:
 
 def _measured(figure: Figure, measured: Measured) -> str:
     """A measurement in the page's unit, to the digits its error supports."""
+    if math.isnan(measured.value):
+        return "nothing: no run gave a value"
     scale, suffix = _unit(figure)
     value = measured.value * scale
     error = None if measured.error is None else measured.error * scale
