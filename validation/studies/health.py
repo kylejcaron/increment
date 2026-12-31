@@ -62,7 +62,7 @@ def _check_bound(counts: np.ndarray, bound: np.ndarray, plan: dict[str, float]) 
 
 
 @study(
-    runs=10_000,
+    runs=100_000,  # 2 false alarms in 1,000 then read `moved`; at 10,000 even 3 read `same`
     figures={
         "sound": Figure(
             "docs/guides/health.md",
