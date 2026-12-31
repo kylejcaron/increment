@@ -380,7 +380,7 @@ def fit(
         covariance=tuple(map(tuple, covariance.tolist())),
         units=len(y),
         left_out=int((~kept).sum()),
-        tenths=column_tenths(columns, x, y, constant + x @ weights),
+        tenths=_tenths(columns, x, y, constant + x @ weights),
         means=tuple(means.tolist()),
         scatter=tuple(map(tuple, scatter.tolist())),
     )
@@ -596,7 +596,7 @@ def tenth_in(column: str) -> nw.Expr:
     return (TENTHS * middle) // (2 * nw.len())
 
 
-def column_tenths(
+def _tenths(
     columns: tuple[str, ...], x: np.ndarray, y: np.ndarray, index: np.ndarray
 ) -> tuple[Tenth, ...]:
     """Each column's past users in ten groups by its order, equal values by their middle rank."""

@@ -139,9 +139,8 @@ construction.
 - A refit the users cannot support (collinear columns, a weight one user decides, a constant
   outcome) leaves every weight with no change and the reason `refit_refused`; the level and the
   tenths stay. Too few users are still refused.
-- Tenths: the fit's tenths of the index over these users (equal values share a group). Each
-  reports its users, mean outcome and mean index. An index of zero for every user puts them all in
-  one tenth.
+- Tenths: the index's tenths over these users, grouped by rank as the table path groups them.
+  Each reports its users, mean outcome and mean index. An index of zero for every user gives none.
 
 ## 4. What segments and summaries answer
 

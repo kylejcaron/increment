@@ -18,9 +18,10 @@ from increment.surrogate.index import (
     MISSING,
     Index,
     Tenth,
-    column_tenths,
     fit_weights,
+    rank_keys,
     read_rows,
+    tenth_of,
 )
 from increment.tables import Piece, Printed, Table, as_frame, as_text
 
@@ -121,8 +122,9 @@ class UsersCheck(Printed):
 def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCheck:
     """Check `index` on other users: a table with a row per user, whose outcome is known.
 
-    Give users other than those `index` was fitted on; a table that only contains them is not
-    caught. `missing="skip"` leaves out users with a gap in the outcome or a column.
+    Give users other than those `index` was fitted on. Exactly the fitted users are named as such;
+    a subset or a mix of them is checked as any other users. `missing="skip"` leaves out users with
+    a gap in the outcome or a column.
     """
     check_choice("missing", missing, MISSING)
     named = [(index.outcome, "outcome"), *((name, "short_term") for name in index.short_term)]
@@ -158,7 +160,7 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
         level=level,
         level_se=level_se,
         weights=_changes(index, own, again, var_again, dropped=dropped, refused=fitted is None),
-        tenths=column_tenths(("(index)",), i[:, None], y, i),
+        tenths=_index_tenths(i, y),
         reason=reason,
     )
 
@@ -215,6 +217,21 @@ def _refitted(fitted: tuple[np.ndarray, ...] | None, free: np.ndarray) -> tuple[
         again[where] = np.r_[constant, weights]
         var_again[where] = _variances(covariance, means)
     return again, var_again
+
+
+def _index_tenths(i: np.ndarray, y: np.ndarray) -> tuple[Tenth, ...]:
+    """The users in tenths of the index, grouped by its rank as the table path groups them."""
+    if not i.any():
+        return ()
+    group = tenth_of(rank_keys(i))
+    found = []
+    for number in np.unique(group):
+        inside = group == number
+        mean_index = float(i[inside].mean())
+        found.append(
+            Tenth("(index)", int(inside.sum()), mean_index, float(y[inside].mean()), mean_index)
+        )
+    return tuple(found)
 
 
 def _refit(
