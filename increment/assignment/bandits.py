@@ -19,8 +19,9 @@ from scipy import special
 
 from increment.assignment import FULL, _is_text
 from increment.assignment.conditions import meets
+from increment.assignment.groups import NEEDED, find_groups
 from increment.cells import Arms, Needs, Note, Slice
-from increment.errors import IncrementError, one_of, refuse
+from increment.errors import IncrementError, InternalError, one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
 from increment.moments import mean as mean_of
@@ -88,6 +89,10 @@ class BanditWeights:
         }
         if self.units is not None:
             record["units"] = self.units
+        if self.segments:
+            record["segments"] = [
+                {"segment": one.segment, "when": one.when, **one.to_dict()} for one in self.segments
+            ]
         return copy.deepcopy(record)  # as `asdict` gave: a caller's change reaches no field
 
     def for_unit(self, properties: Mapping[str, object]) -> "BanditWeights":
@@ -146,7 +151,7 @@ def bandit_weights(
     lower, goal, bar = _goal(minimize, maximize, require)
     named = [("minimize" if lower else "maximize", goal)]
     named += [("require", bar[0])] if bar else []
-    units, notes, unit = None, (), None
+    units, notes, unit, segments = None, (), None, ()
     if isinstance(arms, NEITHER):
         route = f"{ARMS}, or a table with a row for each unit, in memory or in a warehouse"
         refuse("invalid_option", field="arms", value=arms, route=f"{route}, or a Summary")
@@ -166,6 +171,8 @@ def bandit_weights(
         table = _table(arms, spec, given, named, bar, vary_by)
         keys, on_goal, on_bar = table.keys, table.on_goal, table.on_bar
         units, notes, unit = table.units, table.notes, table.unit
+        if vary_by is not None:
+            segments = _groups_of(table, lower=lower, vary_by=vary_by)
     if on_bar and isinstance(on_bar[0], _Rate):
         _check_share(bar)
     return _weights_of(
@@ -178,6 +185,7 @@ def bandit_weights(
         notes=notes,
         unit=unit,
         vary_by=vary_by,
+        segments=segments,
     )
 
 
@@ -192,6 +200,7 @@ def _weights_of(
     notes: tuple[Note, ...],
     unit: str | None,
     vary_by: Sequence[str] | None,
+    segments: tuple[BanditWeights, ...] = (),
 ) -> BanditWeights:
     """The weights of these arms, from each arm's chance to be the right pick."""
     side, at = bar[1:] if bar else (None, None)
@@ -205,6 +214,17 @@ def _weights_of(
         for key, weight in zip(keys, _steered(right), strict=True)
     ]
     text = json.dumps(weights, ensure_ascii=False, separators=(",", ":"))
+    if segments:  # the groups are part of the weights' name
+        rule = {
+            "arms": weights,
+            "even_bps": round(EVEN * FULL),
+            "steered": steered,
+            "segments": [
+                {"key": one.segment, "when": one.when, "arms": one.arms, "steered": one.steered}
+                for one in segments
+            ],
+        }
+        text = json.dumps(rule, ensure_ascii=False, separators=(",", ":"))
     shown = None
     if on_bar:
         found = zip(keys, on_bar, clears, strict=True)
@@ -221,7 +241,65 @@ def _weights_of(
         units=units,
         vary_by=() if vary_by is None else tuple(vary_by),
         unit=None if vary_by is None else unit,
+        segments=tuple(segments),
     )
+
+
+def _groups_of(
+    table: "_Table", *, lower: bool, vary_by: Sequence[str]
+) -> tuple[BanditWeights, ...]:
+    """The groups `find_groups` splits off by `vary_by`, each with the weights of its results."""
+    rows, needs = table.rows, table.needs
+    if rows is None or needs is None:
+        raise InternalError("groups are read from the rows of their table")
+    goal, keys, count = table.goal, table.keys, len(table.keys)
+    found = rows.values(None, goal, needs=needs)
+    arm = np.array([keys.index(label) for label in rows.arms], dtype=np.intp)[rows.arm]
+    value = found[goal.outcome]
+
+    def leading(units: np.ndarray, among: tuple[int, ...]) -> int:
+        """The arm among `among` with the largest chance to be the right pick on these units."""
+        rates = _rates_of(arm[units], value[units], count)
+        right, _ = _chances([rates[k] for k in among], lower, None, False, None)
+        return among[int(np.argmax(right))]
+
+    groups = find_groups(
+        arm,
+        [value],
+        [goal.kind == "conversion"],
+        [NEEDED],
+        {name: found[name] for name in vary_by},
+        leading,
+    )
+    weights = []
+    for when, mask in groups:
+        units = np.flatnonzero(mask)
+        group = _weights_of(
+            keys,
+            _rates_of(arm[units], value[units], count),
+            None,
+            lower=lower,
+            bar=None,
+            units=units.size,
+            notes=(),
+            unit=None,
+            vary_by=None,
+        )
+        weights.append(replace(group, segment=_segment_of(when), when=when))
+    return tuple(weights)
+
+
+def _segment_of(when: Mapping[str, object]) -> str:
+    """A group's name: each property and its values, as `plan=free or pro`."""
+    return " and ".join(f"{name}={' or '.join(values)}" for name, values in when.items())
+
+
+def _rates_of(arm: np.ndarray, goal: np.ndarray, count: int) -> list[_Rate]:
+    """Each arm's results from its units: those with a goal value, counted and summed."""
+    ok = ~np.isnan(goal)
+    n = np.bincount(arm[ok], minlength=count)
+    s = np.bincount(arm[ok], weights=goal[ok], minlength=count)
+    return [_Rate(int(a), int(round(b))) for a, b in zip(n, s, strict=True)]
 
 
 def _chances(
@@ -378,6 +456,7 @@ class _Table(NamedTuple):
     unit: str | None
     rows: UnitTable | None  # None without `vary_by=`
     needs: dict[str, Needs] | None  # what `rows` were read for; None without `vary_by=`
+    goal: Metric  # the metric of the goal: its values are what the groups are split on
 
 
 def _table(
@@ -440,6 +519,7 @@ def _table(
         spec.unit,
         rows,
         needs,
+        used[0],
     )
 
 

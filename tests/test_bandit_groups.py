@@ -1,10 +1,13 @@
 """A condition on a unit's properties, and whether a unit meets it."""
 
+import hashlib
+import json
 from decimal import Decimal
 
 import numpy as np
 import polars as pl
 import pytest
+from scipy.stats import chi2
 
 import increment as incr
 from increment.assignment import bandit_weights
@@ -105,3 +108,162 @@ def test_vary_by_beside_sums_or_a_summary_is_refused():
             bandit_weights(arms, maximize="y", vary_by=["plan"])
         assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
         assert caught.value.route
+
+
+def frame(cells, labels=None):
+    """A table from (plan, arm, n, yes) cells; with `labels`, a text column `noise` dealt in turn."""
+    rows = {"id": [], "plan": [], "arm": [], "y": []}
+    if labels:
+        rows["noise"] = []
+    for plan, arm, n, yes in cells:
+        first = len(rows["id"])
+        rows["id"] += range(first, first + n)
+        rows["plan"] += [plan] * n
+        rows["arm"] += [arm] * n
+        rows["y"] += cell(n, yes)
+        if labels:
+            dealt = [i % labels for i in range(yes)] + [i % labels for i in range(n - yes)]
+            rows["noise"] += [f"label {k}" for k in dealt]
+    return pl.DataFrame(rows)
+
+
+def chance_of_split(table, prop, *, naive=False):
+    """The chance of Cochran's Q over the arms, by hand: the first value of `prop` against the second.
+
+    With `naive`, plain averages whose variance comes from `(successes + 0.5) / (n + 1)`.
+    """
+    left, right = sorted(table[prop].unique().to_list())
+    d, v = [], []
+    for arm in sorted(table["arm"].unique().to_list()):
+        p, s2 = [], []
+        for value in (left, right):
+            side = table.filter((pl.col(prop) == value) & (pl.col("arm") == arm))["y"]
+            n, y = side.len(), side.sum()
+            if naive:
+                q = (y + 0.5) / (n + 1)
+                p.append(y / n)
+                s2.append(q * (1 - q) / n)
+            else:
+                q = (y + 1) / (n + 2)
+                p.append(q)
+                s2.append(q * (1 - q) / (n + 2))
+        d.append(p[0] - p[1])
+        v.append(s2[0] + s2[1])
+    d, w = np.array(d), 1 / np.array(v)
+    mean = (w * d).sum() / w.sum()
+    return chi2.sf((w * (d - mean) ** 2).sum(), len(d) - 1)
+
+
+FLIPPED = frame(
+    [("free", "a", 200, 40), ("free", "b", 200, 120), ("pro", "a", 200, 120), ("pro", "b", 200, 40)]
+)
+
+
+def test_each_group_has_the_weights_of_its_own_results():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+
+    assert [(one.segment, one.when, one.units) for one in w.segments] == [
+        ("plan=free", {"plan": ["free"]}, 400),
+        ("plan=pro", {"plan": ["pro"]}, 400),
+    ]
+    free = bandit_weights({"a": {"y": rate(200, 40)}, "b": {"y": rate(200, 120)}}, maximize="y")
+    assert w.segments[0].arms == free.arms and w.segments[0].expected == free.expected
+    even = {"a": {"y": rate(400, 160)}, "b": {"y": rate(400, 160)}}
+    assert w.arms == bandit_weights(even, maximize="y").arms
+    assert w.for_unit({"plan": "free"}).segment == "plan=free"
+    for nobody in ({}, {"plan": "team"}, {"plan": None}, {"plan": 3}):
+        assert w.for_unit(nobody) is w
+
+
+def test_a_property_that_moves_every_arm_alike_makes_no_group():
+    # free: a 200 of 2,000, b 400 of 2,000; pro: a 400 of 2,000, b 800 of 2,000
+    assert chance_of_split(TABLE, "plan") < 1e-6  # step 3 alone would split
+    assert bandit_weights(TABLE, **SAID, vary_by=["plan"]) == bandit_weights(TABLE, **SAID)
+
+
+def test_two_arms_with_ten_results_on_each_side_are_needed():
+    cells = [("free", "a", 200, 20), ("free", "b", 200, 180), ("pro", "a", 10, 10)]
+    nine = frame([*cells, ("pro", "b", 9, 0)])
+    ten = frame([*cells, ("pro", "b", 10, 0)])
+
+    assert bandit_weights(nine, **SAID, vary_by=["plan"]).segments == ()
+    w = bandit_weights(ten, **SAID, vary_by=["plan"])
+    assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
+
+
+def test_no_yes_on_a_thin_side_is_no_evidence():
+    thin = frame(
+        [
+            ("free", "a", 1500, 300),
+            ("free", "b", 1500, 300),
+            ("pro", "a", 11, 0),
+            ("pro", "b", 300, 60),
+        ]
+    )
+
+    # the plain averages would split, at about 0.003; step 3 does not, at about 0.11
+    assert chance_of_split(thin, "plan", naive=True) == pytest.approx(0.003, abs=0.001)
+    assert chance_of_split(thin, "plan") == pytest.approx(0.11, abs=0.01)
+    assert bandit_weights(thin, **SAID, vary_by=["plan"]).segments == ()
+
+
+def test_an_arm_with_no_results_yet_does_not_undo_the_groups():
+    table = frame(
+        [
+            ("free", "a", 2000, 160),
+            ("free", "b", 2000, 280),
+            ("pro", "a", 2000, 280),
+            ("pro", "b", 2000, 160),
+        ]
+    )
+    design = incr.Randomized(allocation={"a": 1, "b": 1, "new": 1})
+
+    w = bandit_weights(table, **SAID, vary_by=["plan"], design=design)
+
+    for one in w.segments:  # the arm with no results would join the two groups
+        assert max(one.chance_right_pick, key=one.chance_right_pick.get) == "new"
+    plain = bandit_weights(table, **SAID, vary_by=["plan"])
+    assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
+    assert [one.segment for one in plain.segments] == ["plan=free", "plan=pro"]
+
+
+def test_the_limit_counts_every_split_tested():
+    cells = [
+        ("free", "a", 400, 100),
+        ("free", "b", 400, 128),
+        ("pro", "a", 400, 128),
+        ("pro", "b", 400, 100),
+    ]
+    p = chance_of_split(frame(cells), "plan")
+    assert p < 0.01 <= 7 * p  # the plan split alone grows; with six more splits tested, it does not
+
+    keys = ["plan=free", "plan=pro"]
+    assert [
+        one.segment for one in bandit_weights(frame(cells), **SAID, vary_by=["plan"]).segments
+    ] == keys
+    six = bandit_weights(frame(cells, labels=6), **SAID, vary_by=["plan", "noise"])
+    assert six.segments == ()
+    many = bandit_weights(frame(cells, labels=400), **SAID, vary_by=["plan", "noise"])
+    assert [one.segment for one in many.segments] == keys
+
+
+def test_the_record_lists_the_groups_and_the_revision_names_them():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    record = w.to_dict()
+
+    assert [(one["segment"], one["when"]) for one in record["segments"]] == [
+        ("plan=free", {"plan": ["free"]}),
+        ("plan=pro", {"plan": ["pro"]}),
+    ]
+    rule = {
+        "arms": record["arms"],
+        "even_bps": 1000,
+        "steered": record["steered"],
+        "segments": [
+            {"key": one.segment, "when": one.when, "arms": one.arms, "steered": one.steered}
+            for one in w.segments
+        ],
+    }
+    text = json.dumps(rule, ensure_ascii=False, separators=(",", ":"))
+    assert w.revision == "bandit-" + hashlib.sha256(text.encode()).hexdigest()[:16]
+    assert w.revision != bandit_weights(FLIPPED, **SAID).revision
