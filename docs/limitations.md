@@ -148,7 +148,7 @@ What a check cannot show:
 - A weight that is off by a proportion, where most past experiments moved nothing: the gap is in proportion to the effect.
 - Effects of both signs, which cancel in the average; the spread and the share beyond their error still show them.
 - Anything about changes unlike those checked, or experiments picked for how they came out.
-- An experiment the index was fitted on, whose gap is too small.
+- An index fitted on users of an experiment it is then checked on: the gap comes out too small, and nothing catches it.
 - A clean check of few or small experiments shows little; read the interval of the gap.
 - A failed condition apart from a small history, since the fitted weights' own error is a gap too.
 - Gaps with heavy tails, which the average's interval takes as Normal.

@@ -251,7 +251,30 @@ class IndexCheck(Printed):
         doubted = len({note.details["experiment"] for note in self.notes})
         carry = "carries" if doubted == 1 else "carry"
         more = f"{doubted} of {len(self.experiments)} checked {carry} a note of the reading: print(index.check)"
-        return "; ".join(filter(None, (self.finding(), doubted and more, self.outliers())))
+        parts = (self.finding(), self._tenths_said(), self._trend_said(beyond_zero=True))
+        return "; ".join(filter(None, (*parts, doubted and more, self.outliers())))
+
+    def _tenths_said(self) -> str:
+        """In how many experiments the gap differs between tenths; "" with none to compare."""
+        uneven, several = self.uneven()
+        if not several:
+            return ""
+        return (
+            f"in {uneven} of {several} past experiments the gap differs between tenths of users "
+            f"by the index beyond chance; by chance about {self.alpha:.0%} of experiments would"
+        )
+
+    def _trend_said(self, *, beyond_zero: bool = False) -> str:
+        """How the gap changes with the index, or ""; `beyond_zero` also leaves out a trend whose
+        interval holds none."""
+        trend = self.trend()
+        if trend.mean is None or (beyond_zero and trend.lower <= 0 <= trend.upper):
+            return ""
+        return (
+            f"among users who ended at a higher index the gap was "
+            f"{'lower' if trend.mean < 0 else 'higher'}: for each 1.00 more of the index, by "
+            f"{abs(trend.mean):.3g} on average ({_ends(trend.lower, trend.upper, '.3g')})"
+        )
 
     def outliers(self) -> str:
         """In how many arms the gap is more than chance, on the lift where any arm has it."""
@@ -349,21 +372,12 @@ class IndexCheck(Printed):
                 f"({diff.lower:+.3g} to {diff.upper:+.3g}), and "
                 f"{_differ(diff, self.alpha, f'{diff.spread:.3g}')} (p = {diff.q_p_value:.2g})"
             )
-        uneven, several = self.uneven()
         left = sum(one.gap is not None and one.gap_se is None for one in self.levels)
-        if several:
+        if tenths := self._tenths_said():
             note = f"; {_counted(left, 'tenth')} left out for want of an error" if left else ""
-            lines.append(
-                f"in {uneven} of {several} past experiments the gap differs between tenths of users "
-                f"by the index beyond chance; by chance about {self.alpha:.0%} of experiments "
-                f"would{note}"
-            )
-        if (trend := self.trend()).mean is not None:
-            lines.append(
-                f"among users who ended at a higher index the gap was "
-                f"{'lower' if trend.mean < 0 else 'higher'}: for each 1.00 more of the index, by "
-                f"{abs(trend.mean):.3g} on average ({_ends(trend.lower, trend.upper, '.3g')})"
-            )
+            lines.append(tenths + note)
+        if trend := self._trend_said():
+            lines.append(trend)
         if outliers := self.outliers():
             lines.append(f"{outliers}; by chance about {self.alpha:.0%} of arms would")
         return lines

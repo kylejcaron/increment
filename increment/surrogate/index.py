@@ -176,10 +176,13 @@ class Index(Printed):
             notes = [Note("not_checked", message, metric)]
         else:
             pooled = self.check.pooled("lift")
+            uneven, with_tenths = self.check.uneven()
             message = f"{conditions}; {self.check.said()}"
             if self.check.outliers():
-                message += "; this row's interval includes none of it"
+                message += "; this row's interval does not allow for these gaps"
             details = {
+                "uneven": uneven,
+                "with_tenths": with_tenths,
                 "experiments": pooled.experiments,
                 "experiments_diff": self.check.pooled("diff").experiments,
                 "gap": None if pooled.mean is None else math.expm1(pooled.mean),

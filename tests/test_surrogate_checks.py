@@ -11,6 +11,7 @@ from polars.testing import assert_frame_equal
 from scipy import stats
 
 import increment as incr
+from increment import words
 from increment.surrogate import slope
 from increment.surrogate.record import ExperimentGap, IndexCheck, LevelGap
 from tests.surrogate_support import (
@@ -573,7 +574,7 @@ def test_the_diff_clause_counts_the_experiments_its_range_rests_on():
     index = _past_index().with_check(incr.surrogate.check(_past_index(), named, **ARMS))
     (found,) = index.notes("y")
     assert found.details["experiments"] == 4 and found.details["experiments_diff"] == 5
-    assert "allowing for what 5 past experiments" in words._past("y", [found], "diff")
+    assert "allowing for what 5 past experiments" in words._past("y", [found], "diff", -1.0)
 
 
 @pytest.mark.parametrize(
@@ -615,3 +616,45 @@ def test_a_saved_result_with_four_checked_experiments_loads_equal(tmp_path):
 
     result.save(tmp_path / "checked.json")
     assert incr.load(tmp_path / "checked.json") == result
+
+
+@functools.cache
+def _cancelling():
+    """The index checked on four experiments whose gaps cancel on average."""
+    named = {f"e{seed}": _offset(40_000, seed) for seed in (1, 2, 3, 4)}
+    return SCORED.with_check(incr.surrogate.check(SCORED, named, **ARMS))
+
+
+# The treatment's spend on the new result, as a multiple: two large effects and two near the flip.
+@pytest.mark.parametrize(
+    ("spend", "flips"), [(1.5, False), (1.12, True), (0.93, True), (0.6, False)]
+)
+def test_a_new_result_says_what_the_tenths_showed_and_whether_it_can_flip(spend, flips):
+    index = _cancelling()
+    s1 = pl.when(pl.col("arm") == "t").then(pl.col("s1") * spend).otherwise("s1")
+    metric = incr.long_term(index, role="primary", better="higher")
+
+    result = incr.analyze(
+        _offset(40_000, 9).with_columns(s1=s1), metrics=[metric], design=HALF, **ARMS
+    )
+
+    check = index.check
+    (note,) = [one for one in result.notes if one.code == "checked"]
+    assert (note.details["uneven"], note.details["with_tenths"]) == check.uneven() == (4, 4)
+    printed = " ".join(str(check).split())
+    for sentence in ("past experiments the gap differs between tenths", "for each 1.00 more"):
+        line = next(part for part in note.message.split("; ") if sentence in part)
+        assert line in printed
+    (row,) = result.rows
+    gap, (low, high) = row.extra["tipping_gap"], check.new_gap()
+    assert (row.finding, gap < 0) == (("better", True) if spend > 1 else ("worse", False))
+    assert flips == (low < gap if gap < 0 else high > gap)
+    end = "that is enough to flip it" if flips else "that would not flip it"
+    assert words.on_prediction(result)[-1].endswith(f"than it; {end}.")
+
+
+def test_a_note_leaves_out_a_trend_that_may_be_none():
+    named = {f"e{seed}": _offset(20_000, seed, buyers=1.0) for seed in (1, 2, 3)}
+    check = incr.surrogate.check(SCORED, named, **ARMS)
+    (note,) = [one for one in SCORED.with_check(check).notes("y") if one.code == "checked"]
+    assert check.trend().lower < 0 < check.trend().upper and "for each 1.00" not in note.message

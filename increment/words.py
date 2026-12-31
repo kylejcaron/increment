@@ -316,8 +316,9 @@ def _way(share: float, scale: str) -> str:
     return f"{size:f}{'%' if scale == 'lift' else ''} {'lower' if share < 0 else 'higher'}"
 
 
-def _past(metric: str, notes: "Sequence[cells.Note]", scale: str) -> str:
-    """What the past experiments say of the gap on its scale, or why they say nothing."""
+def _past(metric: str, notes: "Sequence[cells.Note]", scale: str, gap: float) -> str:
+    """What the past experiments say of the gap on its scale, and whether that reaches past the
+    tipping gap `gap` on the side of the flip; or why they say nothing."""
     check = next((one for one in notes if one.code == "checked" and one.metric == metric), None)
     details = {} if check is None else check.details
     count = details.get("experiments" if scale == "lift" else "experiments_diff")
@@ -327,9 +328,12 @@ def _past(metric: str, notes: "Sequence[cells.Note]", scale: str) -> str:
         few = "one past experiment is" if count == 1 else f"{count} past experiments are"
         return f"{few} too few to show how large the gap has been"
     low, high = (_way(end, scale) for end in ends)
+    flips = ends[0] < gap if gap < 0 else ends[1] > gap
     return (
-        f"allowing for what {count} past experiments cannot rule out, a new experiment's "
-        f"{'ratio' if scale == 'lift' else 'difference'} lies between {low} and {high} than it"
+        f"for a change like those checked, allowing for what {count} past experiments cannot rule "
+        f"out, a new experiment's {'ratio' if scale == 'lift' else 'difference'} lies between "
+        f"{low} and {high} than it; "
+        f"{'that is enough to flip it' if flips else 'that would not flip it'}"
     )
 
 
@@ -353,7 +357,7 @@ def on_prediction(result: "Result") -> list[str]:
         found.append(
             f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's {what} "
             f"is more than {_way(gap, row.scale)} than the predicted one; "
-            f"{_past(row.metric, result.notes, row.scale)}."
+            f"{_past(row.metric, result.notes, row.scale, gap)}."
         )
     return found
 

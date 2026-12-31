@@ -1354,7 +1354,9 @@ def test_a_checked_index_says_so_on_its_row(experiments):
     assert ("too few" in repr(check)) == few == ("too few" in repr(checked))
     assert ("could be compared" in note.message) == few
     # However few the experiments, the arms beyond their own error are said.
-    assert f"; {check.outliers()}; this row's interval includes none of it" in note.message
+    assert (
+        f"; {check.outliers()}; this row's interval does not allow for these gaps" in note.message
+    )
     assert check.outliers() in repr(checked)
 
 
