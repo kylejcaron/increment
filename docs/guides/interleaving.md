@@ -271,7 +271,7 @@ So use it to pick the ranker, and an A/B test to learn what the change is worth.
 
 The check of `first_picks` sees which ranker was placed first. It cannot see clicks that are lost or credited to the wrong side. [Comparing the present ranker with itself](#check-the-setup-first) can: a fault like those two then names a winner where there is none.
 
-False winners, intervals and faults are from 2,000 experiments a case. The users needed are computed from the simulated users' spread; for interleaving the experiments agreed within 15%. The lifts are those of all 200,000 simulated users. All ran in December 2026 with [this script](https://github.com/kylejcaron/increment/blob/59dda059f2f35ba5efbc620538f6a8e43e22e7be/scripts/simulate_interleaving.py). The [method note](../development/methods/interleaving.md#simulations) has every case.
+False winners, intervals and faults are from 2,000 experiments a case. The users needed are computed from the simulated users' spread; for interleaving the experiments agreed within 15%. The lifts are those of all 200,000 simulated users of a case. All ran in December 2026 with [this script](https://github.com/kylejcaron/increment/blob/59dda059f2f35ba5efbc620538f6a8e43e22e7be/scripts/simulate_interleaving.py). The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/interleaving.md#simulations) has every case.
 
 ## What it does not do yet
 
