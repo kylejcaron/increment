@@ -128,7 +128,6 @@ def test_a_record_averages_its_experiments_as_differences(tmp_path):
     half = Z * 0.263523138347365
     assert averaged(line) == pytest.approx((0.8, 0.8 - half, 0.8 + half), rel=1e-12)
     assert (line.experiments, line.included, line.reason) == (6, 6, None)
-    assert line.measured is None
     assert found.metric == "y"
     assert found.shipped.reason == "no_launches"
 
@@ -181,24 +180,27 @@ def with_looks(quiet):
     return out
 
 
-@pytest.mark.parametrize(("quiet", "corrected"), [(8, True), (7, True), (6, False)])
-def test_monitored_experiments_are_corrected_from_ten_on(tmp_path, quiet, corrected):
-    found = recorded(tmp_path, with_looks(quiet))
-    line = lines(found)["diff"]
-    plain = (sum(QUIET[:quiet]) + sum(STOPPED)) / (quiet + 3)
-    stopped = [f"e{k}" for k in range(quiet + 1, quiet + 4)]
-    if corrected:
-        assert line.measured == pytest.approx(plain, rel=1e-12)
-        assert sum(QUIET[:quiet]) / quiet < line.average < line.measured
-        assert line.average_lower < line.average < line.average_upper
-        assert lines(found)["lift"].measured is not None
-        assert noted(found)["monitored_corrected"] == stopped
-        assert "monitored" not in noted(found)
-    else:
-        assert line.measured is None
-        assert line.average == pytest.approx(plain, rel=1e-12)
-        assert noted(found)["monitored"] == stopped
-        assert "monitored_corrected" not in noted(found)
+def test_monitored_experiments_enter_as_measured(tmp_path):
+    diffs = [2.0, 2.5, 3.0] * 4
+    results = {
+        f"e{k}": result(
+            [saved_row(treatment=10.0 + d, diff=d, lift=d / 10)],
+            sequential=incr.Sequential(method="asymptotic"),
+        )
+        for k, d in enumerate(diffs, 1)
+    }
+    columns = {
+        "experiment": list(results),
+        "launched": [True] * 4 + [False] * 8,
+        "units": [10.0] * 4 + [None] * 8,
+    }
+    found = tracked(tmp_path, results, columns)
+    for line in found.lines:
+        assert line.next_lower is not None and line.next_upper is not None
+    assert lines(found)["diff"].average == pytest.approx(sum(diffs) / 12, rel=1e-12)
+    assert found.shipped.total is not None
+    assert set(noted(found)["monitored"]) == set(results)
+    assert "monitored_corrected" not in noted(found)
 
 
 def test_a_note_on_looks_says_which_scale_it_is_of(tmp_path):
@@ -210,7 +212,7 @@ def test_a_note_on_looks_says_which_scale_it_is_of(tmp_path):
         results[name] = result([no_lift])
     found = recorded(tmp_path, results)
     scales = {note.code: note.details.get("scales") for note in found.notes}
-    assert (scales["monitored_corrected"], scales["monitored"]) == (["diff"], ["lift"])
+    assert sorted(scales["monitored"]) == ["diff", "lift"]
     assert scales["few_experiments"] == ["lift"]
 
 
@@ -223,8 +225,6 @@ def test_a_model_that_cannot_integrate_costs_only_its_own_fields(tmp_path, monke
     assert line.average_lower < plain < line.average_upper
     assert line.reason == "model_not_integrated"
     assert (line.chance_above_zero, line.next_lower, line.next_upper) == (None, None, None)
-    assert line.measured is None
-    assert "monitored_corrected" not in noted(found)
     assert noted(found)["monitored"] == ["e9", "e10", "e11"]
 
 
@@ -280,23 +280,7 @@ def looked(controls, treatments, ses):
     return out
 
 
-def test_a_corrected_difference_is_the_models(tmp_path):
-    case = fixture_case("ten")
-    arm = [se / math.sqrt(2) for se in case["se"]]
-    results = looked([10.0] * 10, [10.0 + y for y in case["y"]], list(zip(arm, arm, strict=True)))
-    line = lines(recorded(tmp_path, results))["diff"]
-    expected = case["average_effect"]
-    width = expected["upper"] - expected["lower"]
-    assert line.average == pytest.approx(expected["estimate"], abs=1e-3 * width)
-    # The ends are a Normal range around it, which the fixture does not hold.
-    mean, se = effects.fit(case["y"], case["se"]).average_with_monitored([True] * 10)
-    assert (line.average_lower, line.average_upper) == pytest.approx(
-        (mean - Z * se, mean + Z * se), abs=1e-3 * width
-    )
-    assert line.measured == pytest.approx(sum(case["y"]) / 10, rel=1e-9)
-
-
-def test_a_corrected_lift_is_given_as_a_lift(tmp_path):
+def test_a_lift_forecast_is_given_as_a_lift(tmp_path):
     case = fixture_case("ten")
     corrected = [y / 10 for y in case["y"]]  # a tenth, as the model scales: errors a lift can have
     # (control, treatment) relative variances summing to 0.01; the excess is positive, so it widens
@@ -308,20 +292,6 @@ def test_a_corrected_lift_is_given_as_a_lift(tmp_path):
         for t, (q_c, q_t) in zip(treatments, q, strict=True)
     ]
     line = lines(recorded(tmp_path, looked([10.0] * 10, treatments, ses)))["lift"]
-    assert line.measured == pytest.approx(math.expm1(np.mean(corrected)), rel=1e-9)
-    q_c, q_t = (np.array(one) for one in zip(*q, strict=True))
-    added = max(0.0, 2 * np.cov(corrected, q_t - q_c)[0, 1] + 1.5 * np.mean(q_c**2 + q_t**2))
-    model, model_se = effects.fit(
-        corrected, [math.sqrt(a + b) for a, b in q]
-    ).average_with_monitored([True] * 10)
-    se = math.sqrt(model_se**2 + added / 10)
-    centre = case["average_effect"]
-    width = (centre["upper"] - centre["lower"]) / 10
-    assert model == pytest.approx(centre["estimate"] / 10, abs=1e-3 * width)
-    z = 1.959964
-    assert (line.average, line.average_lower, line.average_upper) == pytest.approx(
-        (math.expm1(model), math.expm1(model - z * se), math.expm1(model + z * se)), rel=1e-6
-    )
     expected = case["next_effect"]
     width = (expected["upper"] - expected["lower"]) / 10
     assert line.chance_above_zero == pytest.approx(expected["probability_increase"], abs=3e-4)

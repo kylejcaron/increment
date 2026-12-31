@@ -102,7 +102,7 @@ Because `y = log(treatment average) - log(control average)` and the arms are ind
 
 Replacing `k` by the covariances across experiments gives `S` and `V` as `averages.py` computes them. The expansion assumes that true lifts are unrelated to the `q`s. Here `y` is the corrected log lift, the value `averages.py` passes to `excess` and `leftover`; `q` must come from the same averages as `y`, so the derivation does not cover an experiment estimated with a covariate, whose `q` is of the plain averages. The Lajeunesse correction is from the paper; the bands 0.05 and 0.15 are chosen, not derived.
 
-The ends of a lift average are Student's t on the Satterthwaite degrees of freedom. From ten experiments on, where any had looks, they are Normal (section 6).
+The ends of a lift average are Student's t on the Satterthwaite degrees of freedom.
 
 ## 5. The model
 
@@ -114,19 +114,17 @@ The ends of a lift average are Student's t on the Satterthwaite degrees of freed
 
 The scale follows the experiments' precision, `a = 3 * median(se)`, and the factor 3 is chosen, not derived.
 
-The hyperparameters are integrated on a nested lattice. Each true effect is then a two-part Normal mixture, read from its characteristic function where a part is narrower than the lattice. A line holds at most 2,049 nodes (`_LINE_NODES`). Past that, `fit` raises `ArithmeticError` and the record gives `model_not_integrated`. Measured on pairs of experiments whose standard errors are 300 and 400 times apart, a fit with its three reads (`next_effect`, `average_with_monitored`, `weighted_total`) took about 8 and 9 seconds on one scale; a pair 440 times apart was refused (no forecast and no total, `model_not_integrated`).
+The hyperparameters are integrated on a nested lattice. Each true effect is then a two-part Normal mixture, read from its characteristic function where a part is narrower than the lattice. A line holds at most 2,049 nodes (`_LINE_NODES`). Past that, `fit` raises `ArithmeticError` and the record gives `model_not_integrated`. Measured on pairs of experiments whose standard errors are 300 and 400 times apart, a fit with its reads (`next_effect` and `weighted_total`) took about 8 and 9 seconds on one scale; a pair 440 times apart was refused (no forecast and no total, `model_not_integrated`).
 
-`next_effect()`, `average_with_monitored` and `weighted_total` give the forecast, the mean with its error, and the total with each experiment's effect; the record makes the mean's Normal ends itself (section 6). The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`.
+`next_effect()` and `weighted_total()` give the forecast and the total, with each experiment's effect. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`.
 
 ## 6. Experiments with looks
 
-An experiment with looks is read plain (section 2). Where fewer than ten experiments are included on a scale, the note `monitored` names it on that scale. From ten on, the note is `monitored_corrected` instead. If the model cannot be integrated, the experiments enter as measured and the note stays `monitored`.
+An experiment with looks is read plain (section 2) and enters every average as measured, whatever the count. The note `monitored` names it on each scale it is in.
 
-Under ten experiments on a scale (`FEW = 10`), they enter the average as measured. The model is still fitted and gives the forecast.
+A scale with fewer than ten included experiments (`FEW = 10`) also gets the note `few_experiments`. Ten is a design judgement, not a measurement.
 
-From ten on, the model is fitted to every included experiment (on lifts, to the corrected values). `average_with_monitored` enters a monitored experiment by the model's estimate of its effect, named `monitored_corrected`; `measured` keeps the plain mean for comparison. The ends are Normal, the estimate ± 1.96 error; on lifts, `V / K` is added to the variance.
-
-Ten is a design judgement, not a measurement: below about ten experiments, the estimate leans on its prior.
+The model is fitted to every included experiment (on lifts, to the corrected values). It gives the forecast and the total, and does not change an average.
 
 ## 7. Wins
 
@@ -141,7 +139,7 @@ An experiment counts where it launched, its units are above zero, and it has a d
 - `measured` is the sum of units times the plain difference.
 - `days` is `definition["days"]` (section 3) where the included results agree on one whole number of days; a band or `all` is not shown there, and otherwise it is missing.
 
-The total assumes effects add without overlap and that each unit is counted once over the metric's window. On a scale's line the average is the plain mean and `measured` is not given, unless a look-corrected average was made. A failed forecast leaves out the next-experiment fields. `launched_without_units` and `launched_left_out` name launched experiments that do not count.
+The total assumes effects add without overlap and that each unit is counted once over the metric's window. On a scale's line the average is the plain mean. A failed forecast leaves out the next-experiment fields. `launched_without_units` and `launched_left_out` name launched experiments that do not count.
 
 ## 9. Reasons and notes
 
@@ -161,13 +159,12 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 | `unreliable_lift` | lift (`no_lift`) | log error 0.5 or more; the arms' plain errors that large; or an arm's average at or below zero with known errors |
 | `nonpositive_mean` | lift | on the plain path, an arm's average at or below zero; or the analysis's reason for a lift with no value |
 | `zero_variance` | lift | the analysis's reason for a lift with no value: an arm's values are all the same |
-| `monitored` | note | had looks, read plain: under ten included on a scale, or the model not integrated |
+| `monitored` | note | had looks, read plain and entered as measured |
 | `read_plain` | note | with a covariate, and the smaller arm under 45% of the units |
 | `ratio_unchecked` | note | sample ratio not checked; split taken as set |
 | `small_arms` | note | one arm under 2,000 units |
 | `few_experiments` | note, scale | fewer than ten experiments on the scale |
 | `skewed_lifts` | note | lean above 0.05, up to 0.15 |
-| `monitored_corrected` | note | from ten on, the scale's average is the model's, looks corrected |
 | `lifts_uncorrected` | note | no arm errors, so no lift correction |
 | `no_lift` | note | difference has a value, lift withheld; the note gives its reason |
 | `launched_without_units` | note | launched; no units above zero |
@@ -175,7 +172,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 | `too_few_experiments` | scale or total | fewer than two experiments have an estimate on the scale |
 | `lifts_too_skewed` | lift line | lean above 0.15; range withheld, mean kept |
 | `model_not_integrated` | note | the lift's range is withheld (`lifts_too_skewed`) and the model could not be integrated on the lift's scale |
-| `model_not_integrated` | scale or total | the model did not integrate. On a line, a failed fit leaves out the forecast and the look correction, so the plain average and its range stay; a failed forecast or look correction leaves out only itself. On the total, `total`, `lower`, `upper` and each `corrected` are left out, while `measured` and the counts stay; a failed forecast or look correction does not withhold the total |
+| `model_not_integrated` | scale or total | the model did not integrate. On a line, a failed fit leaves out the forecast, so the plain average and its range stay; a failed forecast leaves out only itself. On the total, `total`, `lower`, `upper` and each `corrected` are left out, while `measured` and the counts stay; a failed forecast does not withhold the total |
 | `no_launches` | total | no launched experiment counted |
 
 **Refusals**, each raised by `record` with its code, in the order the call makes them. Before any experiment is read: `invalid_option` for a `store` with no `runs` and `load`, for a `before` that is not a day or a moment (checked by the rule the store uses), for a `metric` that is not text, and for an `arm` that is not a name. Then for the table: `invalid_option` for an `experiments` that is not a polars, pandas or pyarrow table, or that has two columns with one name; `unknown_column` for no `experiment` column; `ambiguous_labels` for an experiment name that is missing or repeated; `invalid_option` for a unit that is not a number (a boolean included); `out_of_range` for a unit that is negative or not finite; `invalid_option` for a `launched` that is not true, false or missing. After the results are read: `unknown_metric`, naming the declared metrics, when at least one result was read and none declares the metric. It is not raised when no result was read. Then `invalid_option` for an `arm` that no result read has as a treatment arm, naming the arms the results have, when at least one result was read and `arm` is given; an arm some results have is not refused.
@@ -186,7 +183,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 - Ratios: the same rules, with each measured column compared.
 - Clusters: no cluster rule. Without arm errors the lift is not corrected (`lifts_uncorrected`); read plain, it gets `no_plain_estimate`.
 - Segments: the row with no segment is read; a result whose rows all have a segment gives `no_row`.
-- Looks: section 6. Monitored experiments are corrected only from ten on.
+- Looks: read plain and entered as measured (section 6), noted `monitored`.
 - Caps and floors: part of the definition (`other_definition`). Percentiles and retention: the same rules, with `q` and the band compared.
 - Long-term metrics (`shared_index`) and encouragement designs (`no_row`) are left out.
 - Observational designs are left out (`not_randomized`) before any other rule.
@@ -255,7 +252,7 @@ Programmes whose truth was above or below the range:
 - At uneven arms (9,000 : 1,000) with a few very large effects, at 10, 30 and 100 experiments, the truth was above the total's range in 46 of the 47 misses. With even arms the misses fell on both sides. A likely cause, not tested, is that the model pulls a rare, very large winner towards the others, so the total understates.
 - The next difference at 100 experiments and uneven arms, with alike effects, was 90.5%; the truth was above the range in all 19 misses.
 - Averages held 91.5% to 97.5% on differences and 92.0% to 97.5% on lifts, and next experiments 90.5% to 100%, across the twelve settings with alike effects.
-- With looks, every programme at 30 experiments carried `monitored_corrected`.
+- With looks, every programme at 30 experiments carried a look correction when these rows were measured; the record now enters looks as measured (section 6).
 
 Reasons and notes: every programme with uneven arms carried `small_arms`; `skewed_lifts` appeared in 1 to 23 of 200 programmes at uneven arms and in one mixed-size programme; `lifts_too_skewed` never. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, and 0 to 77 at 30 and 100. A programme took 0.3 to 2.3 seconds, analyses included.
 

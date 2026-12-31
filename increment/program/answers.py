@@ -27,13 +27,12 @@ from increment.numerics import interval, lift_interval
 from increment.program import averages, effects, reading
 from increment.tables import Piece, Printed, as_frame, as_text
 
-FEW = 10  # fewer on a scale: noted, and monitored experiments enter as measured
+FEW = 10  # fewer on a scale: noted as noisy
 SHOWN, NOTED = 0.05, 0.15  # leftover lean of lifts: range shown, shown with a note, or withheld
 FINDINGS = ("better", "worse", "no_worse", "inconclusive")  # the findings that judge an experiment
 NOTES = {
     "few_experiments": "there are fewer than ten experiments, so the average is noisy",
     "skewed_lifts": "the arms are skewed enough that a range of the average lift may hold less often than stated",
-    "monitored_corrected": "these experiments had looks, so they enter the average by the model's estimate of their effects, not as measured",
     "lifts_uncorrected": "the result keeps no arm errors, so its lift is averaged without a correction for skew",
     "no_lift": "there is no lift, so the experiment counts on differences alone",
     "launched_without_units": "the experiment launched but has no units, so it adds nothing to the total",
@@ -91,7 +90,6 @@ class RecordLine:
     average: float | None = None  # a lift on "lift"
     average_lower: float | None = None
     average_upper: float | None = None
-    measured: float | None = None  # the plain mean, where monitored ones were corrected
     chance_above_zero: float | None = None
     next_lower: float | None = None
     next_upper: float | None = None
@@ -465,25 +463,17 @@ def _scale(scale: str, names: Sequence[str], reads: Mapping[str, reading.Read]) 
 
     fit = _resolved(effects.fit, y, [math.sqrt(one) for one in v])
     forecast = fit and _resolved(fit.next_effect)
-    correct = bool(monitored) and len(used) >= FEW
-    model = _resolved(fit.average_with_monitored, flags) if fit and correct else None
-    unresolved = forecast is None or (correct and model is None)
-    reason = "model_not_integrated" if unresolved else None
+    reason = "model_not_integrated" if forecast is None else None
 
-    mean, measured = math.fsum(y) / len(y), None
+    mean = math.fsum(y) / len(y)
     error = averages.average_error(lifts, q, v)
     degrees = averages.reference(v, [one.df for one in estimates])
-    if model is not None:
-        made = {"monitored_corrected": monitored}
-        measured, (mean, error), degrees = mean, model, None
-        error = math.hypot(error, math.sqrt(averages.excess(lifts, q) / len(y)))
     if scale == "lift":
         lean = averages.leftover(lifts, error, q)
         mean, lower, upper = lift_interval(mean, error, degrees, 0.025)
-        measured = None if measured is None else math.expm1(measured)
         if lean > NOTED:
             lower = upper = None
-            if unresolved:  # the line's reason says why the range is withheld, so a note says this
+            if forecast is None:  # a note says why the range is withheld
                 made["model_not_integrated"] = list(used)
             reason = "lifts_too_skewed"
         elif lean > SHOWN:
@@ -495,7 +485,6 @@ def _scale(scale: str, names: Sequence[str], reads: Mapping[str, reading.Read]) 
         average=mean,
         average_lower=lower,
         average_upper=upper,
-        measured=measured,
         reason=reason,
         **_next(scale, forecast),
     )
@@ -612,8 +601,8 @@ def _notes(
         if lift.y is None and diff.y is not None:
             named["no_lift"].append(name)
             why["no_lift"][name] = lift.reason
-    # Each scale has its own: it may be few, or corrected for looks, where the other is not.
-    of_scales = ("few_experiments", "monitored", "monitored_corrected", "model_not_integrated")
+    # Each scale has its own: it may be few, or have looks, where the other does not.
+    of_scales = ("few_experiments", "monitored", "model_not_integrated")
     for code in (*of_scales, "skewed_lifts"):
         held = {name for scale in scales for name in scale.made.get(code, ())}
         named[code] = [line.experiment for line in lines if line.experiment in held]

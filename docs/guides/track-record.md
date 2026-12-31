@@ -214,7 +214,7 @@ A few notes do not remove an experiment. `small_arms` says one arm has fewer tha
 
 ## Experiments with looks
 
-A look is a check of a result before its planned end. An experiment stopped at a look that happened to show a good result measures high, so the plain average of such experiments runs high too. An experiment with looks is read by its arms' plain averages and errors, which do not allow for stopping at a look. Its `monitored` column is true. Under ten included experiments on a scale, nothing corrects that: the experiment enters as measured, the note `monitored` says which, and `few_experiments` says the average is noisy. From ten on, it enters by the model's estimate, with the note `monitored_corrected`, and `measured` holds the plain mean beside it. In the simulation, programmes of five experiments, about 30% of them with looks, alike effects and even arms, had an average difference whose range held 93.5% of the time, against 95% stated.
+A look is a check of a result before its planned end. An experiment stopped at a look that happened to show a good result measures high, so the plain average of such experiments runs high too. An experiment with looks is read by its arms' plain averages and errors, which do not allow for stopping at a look. Its `monitored` column is true. It enters the average as measured, whatever the count. The note `monitored` names it on each scale it is in, and `few_experiments` says the average is noisy under ten included experiments on a scale. In the simulation, programmes of five experiments, about 30% of them with looks, alike effects and even arms, had an average difference whose range held 93.5% of the time, against 95% stated.
 
 ### A result saved by an earlier release
 
