@@ -45,11 +45,12 @@ SHOWN = 3  # messages per metric before folding
 
 def tab(page: Page) -> Html:
     sizes = page.first.sample_ratio
-    parts = [_status(sizes), _sizes(page, sizes), _others(page), _caution(page)]
+    pairs = page.first.spec.design.kind == "interleaved"
+    parts = [_status(sizes, pairs=pairs), _sizes(page, sizes), _others(page), _caution(page)]
     return h("section", *parts, id="health")
 
 
-def _status(sizes: Any) -> Html | None:
+def _status(sizes: Any, *, pairs: bool) -> Html | None:
     """What the header's badge on arm sizes leaves to say; nothing when they fit."""
     label, tone = ALLOCATION.get(sizes.finding, ALLOCATION_OPEN)
     note = None
@@ -57,6 +58,8 @@ def _status(sizes: Any) -> Html | None:
         note = misfit(sizes)
     elif sizes.finding not in ALLOCATION and sizes.reason:
         note = incr.explain(sizes.reason)
+        if pairs and sizes.reason == "not_counted":
+            note = sentence(incr.health.REASONS["no_first_picks"])
     return h("p", h("strong", label), f" {note}", class_=f"health-status {tone}") if note else None
 
 

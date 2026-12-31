@@ -277,6 +277,8 @@ def test_a_merged_list_counts_users_not_pairs(picks):
     if picks:
         assert "First picks" in page.held["health"]
         assert "Enrolled units" not in page.held["health"]
+    else:
+        assert "first_picks=" in page.held["health"]
 
 
 def test_clusters_that_both_arms_may_hold_are_not_added_up():
