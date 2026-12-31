@@ -1,0 +1,122 @@
+"""What a user notices of `covariate=` when whole clusters were assigned: the row and its error, what
+costs a row, and the notes. The numbers are R's, as in tests/test_compare.py."""
+
+import numpy as np
+import polars as pl
+import pytest
+
+import increment as incr
+
+from .test_compare import STORE, USER_S, USER_X, USER_Y
+
+STORES = pl.DataFrame(
+    {"arm": np.where(STORE >= 4, "t", "c"), "store": STORE, "y": USER_Y, "x": USER_X, "s": USER_S}
+)
+BY_STORE = incr.Randomized(cluster="store")
+
+
+def analyze(*metrics, data=STORES, **given):
+    call = {"arm": "arm", "control": "c", "design": BY_STORE, **given}
+    return incr.analyze(data, metrics=list(metrics), **call)
+
+
+def test_one_covariate_gives_the_lifts_of_its_cr2_error():
+    mean, kept, per_s = analyze(
+        incr.mean("y", covariate="x"),
+        incr.mean(
+            "y", covariate="x", name="kept", role="guardrail", better="higher", margin_diff=1.0
+        ),
+        incr.ratio("y", "s", covariate="x", name="per_s"),
+    ).rows
+    assert (mean.method, mean.df) == ("fieller", pytest.approx(4.11516704835877, rel=1e-9))
+    assert (mean.lift_lower, mean.lift_upper) == pytest.approx(
+        (-0.0156006504964116, 0.258691162366283), rel=1e-9
+    )
+    # The arms as they are: the mean of control's users and of treatment's.
+    assert (mean.control, mean.treatment) == pytest.approx((124.4 / 12, 132.8 / 12), rel=1e-12)
+    # Tested on its difference, it names the regression, not Welch's test.
+    assert (kept.method, kept.df) == ("regression", pytest.approx(4.11516704835877, rel=1e-9))
+    assert per_s.lift == pytest.approx(0.650550854304033 / 3.69347457284798, rel=1e-9)
+    assert (per_s.control, per_s.treatment, per_s.reason) == (
+        None,
+        None,
+        "unsupported_construction",
+    )
+
+
+@pytest.mark.parametrize(
+    ("metric", "data", "field"),
+    [
+        (incr.mean("y", covariate="x", covariate_missing="indicator"), STORES, "covariate_missing"),
+        (incr.mean("y", covariate="land"), STORES.with_columns(land=pl.lit("eu")), "covariate"),
+    ],
+)
+def test_a_gap_marked_or_a_category_with_whole_clusters_is_refused(metric, data, field):
+    with pytest.raises(incr.Unsupported) as refused:
+        analyze(metric, data=data)
+    assert refused.value.field == field and "covariate" in refused.value.route
+
+
+def test_a_cluster_with_a_numerator_and_no_denominator_keeps_its_row():
+    none_in_one = STORES.with_columns(s=pl.when(pl.col("store") == 2).then(0.0).otherwise("s"))
+    for metric in (incr.ratio("y", "s"), incr.ratio("y", "s", covariate="x")):
+        (row,) = analyze(metric, data=none_in_one).rows
+        assert row.lift is not None and row.p_value is not None  # a row, not a reason alone
+
+
+def test_a_cluster_with_a_denominator_below_zero_costs_the_covariate_row_with_a_reason():
+    refunded = STORES.with_columns(s=pl.when(pl.col("store") == 2).then(-1.0).otherwise("s"))
+    (row,) = analyze(incr.ratio("y", "s", covariate="x"), data=refunded).rows
+    assert (row.lift, row.reason) == (None, "nonpositive_denominator")
+
+
+def test_a_gap_under_the_default_rule_offers_the_fills_that_clusters_take():
+    gapped = STORES.with_columns(x=pl.when(pl.int_range(pl.len()) == 5).then(None).otherwise("x"))
+    with pytest.raises(incr.IncrementError) as refused:
+        analyze(incr.mean("y", covariate="x"), data=gapped)
+    assert "'indicator'" not in refused.value.route
+    for rule in ("mean", "zero"):
+        assert f"covariate_missing='{rule}'" in refused.value.route
+        (row,) = analyze(incr.mean("y", covariate="x", covariate_missing=rule), data=gapped).rows
+        assert row.lift is not None
+
+
+def drawn(per_arm, arms=("c", "t"), users=20, seed=0, **columns):
+    """Stores of users whose covariate predicts their value; `columns` adds one per user."""
+    rng = np.random.default_rng(seed)
+    count = per_arm if isinstance(per_arm, tuple) else (per_arm,) * len(arms)
+    arm = np.repeat(np.repeat(arms, count), users)
+    store = np.repeat(np.arange(sum(count)), users)
+    level = rng.normal(0.0, 1.0, sum(count))[store]
+    x = 5.0 + level + rng.normal(0.0, 1.0, len(store))
+    table = {"arm": arm, "store": store, "x": x, "y": 10.0 + level + x + rng.normal(0, 1, len(x))}
+    return pl.DataFrame(table | {name: make(store, rng) for name, make in columns.items()})
+
+
+def test_a_covariate_with_one_mean_in_every_store_adjusts_nothing_and_one_of_the_arm_costs_the_row():
+    around = {2: [4.0, 6.0], 3: [4.0, 5.0, 6.0], 4: [4.0, 6.0, 4.0, 6.0]}  # each store's mean is 5
+    flat = STORES.with_columns(
+        flat=pl.Series([v for size in [3, 2, 4, 3, 2, 3, 3, 4] for v in around[size]]),
+        of_arm=(pl.col("arm") == "t").cast(float),
+    )
+    adjusted = analyze(incr.mean("y", covariate="flat"), data=flat)
+    assert adjusted.rows[0].lift == analyze(incr.mean("y"), data=flat).rows[0].lift
+    assert "constant_covariate" in {note.code for note in adjusted.notes}
+    copied = flat.with_columns(again=pl.col("x"))
+    for columns in (["x", "of_arm"], ["x", "again"]):
+        (row,) = analyze(incr.mean("y", covariate=columns), data=copied).rows
+        assert (row.lift, row.reason) == (None, "redundant_covariates")
+    unseen = flat.with_columns(gone=pl.lit(None, dtype=pl.Float64))
+    (row,) = analyze(incr.mean("y", covariate="gone", covariate_missing="mean"), data=unseen).rows
+    assert (row.lift, row.reason) == (None, "missing_covariate")
+
+
+def test_too_few_stores_for_the_columns_cost_that_row_alone():
+    data = drawn((5, 5, 2), arms=("c", "a", "b"), z=lambda store, rng: rng.normal(size=len(store)))
+    rows = analyze(incr.mean("y", covariate="x"), incr.mean("y", name="plain"), data=data).rows
+    found = {(row.metric, row.arm): row for row in rows}
+    assert found["y", "b"].reason == "too_many_covariates" and found["y", "b"].lift is None
+    assert found["y", "a"].lift_lower is not None and found["plain", "b"].lift_lower is not None
+    noise = {name: lambda store, rng: rng.normal(size=len(store)) for name in ("z", "w")}
+    three = analyze(incr.mean("y", covariate=["x", "z", "w"]), data=drawn(3, **noise)).rows
+    assert three[0].reason == "too_many_covariates"  # 6 stores, 3 columns: 7 are needed

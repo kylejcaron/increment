@@ -27,6 +27,7 @@ from increment.cells import (
     note_on,
 )
 from increment.columns import among
+from increment.cuped import clusters
 from increment.cuped.columns import Columns, Unfit, columns
 from increment.cuped.regression import Regression, fit
 from increment.errors import OutOfRange, refuse
@@ -49,13 +50,26 @@ def check(spec: Spec) -> None:
 
 def needs(metric: Metric, spec: Spec, schema: Schema) -> Needs:
     """Sums for one number, and beside them the values of every unit for anything else."""
-    category = any(schema.get(name) == "category" for name in metric.covariates)
+    categories = [name for name in metric.covariates if schema.get(name) == "category"]
+    if getattr(spec.design, "cluster", None):
+        if categories:
+            route = f"{written(metric, 'covariate=<a column of numbers>')} or {written(metric)}"
+            reason = "with whole clusters a covariate is a number, of which each cluster has a mean"
+            route += " without covariate="
+            if metric.covariate_missing != "refuse":  # a rule needs a covariate
+                route += " and covariate_missing="
+            refuse(
+                "unsupported", field="covariate", value=categories[0], route=route, reason=reason
+            )
+        return Needs(clusters=True)
     several = len(metric.covariates) > 1 or metric.covariate_missing == "indicator"
-    return Needs(values=category or several)
+    return Needs(values=bool(categories) or several)
 
 
 def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     """A metric's cells: by segment, then arm, each in the reading's order."""
+    if getattr(spec.design, "cluster", None):
+        return clusters.cells(reading, metric)
     summed = (sums.names for key, sums in reading.moments.items() if key.metric == metric.name)
     # Without rows per unit there are only sums, which may be of no day yet.
     if reading.units is None or metric.covariates[0] in next(summed, ()):

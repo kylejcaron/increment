@@ -510,9 +510,13 @@ def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -
     given = {name: getattr(spec, name) for name in ("date", "trend")}
     faults = [(name, value, f"without {name}=") for name, value in given.items() if value]
     for metric in spec.metrics or ():
-        if metric.adjusted:
+        if metric.adjusted and spec.design.kind != "randomized":
             columns = ", ".join(metric.covariates)
             faults.append(("covariate", columns, f"{written(metric)} without covariate="))
+        elif metric.covariate_missing == "indicator":  # a gap is a cluster's share, never a unit's
+            filled = written(metric, "covariate_missing='mean'")
+            route = f"{filled} or {written(metric)} without covariate= and covariate_missing="
+            faults.append(("covariate_missing", "indicator", route))
         if metric.kind == "quantile" or (metric.band and names and names["date"] is None):
             faults.append(("metrics", metric.name, f"without {written(metric)}"))
         if metric.method == "exact":

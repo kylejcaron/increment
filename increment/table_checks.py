@@ -298,9 +298,9 @@ def gap_routes(metric: Metric, spec: Spec, *, category: bool, summed: bool = Fal
     """The ways to say what a covariate's gap means that work beside the rest of a call, the one that
     also holds where the arms differ in their gaps first; `summed` if only sums per arm are kept.
     """
-    words = (
-        ("mean", "zero") if summed or spec.design.kind != "randomized" else ("indicator", "mean")
-    )
+    clustered = getattr(spec.design, "cluster", None) is not None
+    sums = summed or clustered or spec.design.kind != "randomized"
+    words = ("mean", "zero") if sums else ("indicator", "mean")
     if spec.sequential is not None:  # beside `previous` the metrics stay as they were declared
         gaps = " and ".join(metric.covariates)
         route = written(metric, "covariate_missing='zero'")
@@ -308,6 +308,8 @@ def gap_routes(metric: Metric, spec: Spec, *, category: bool, summed: bool = Fal
             f"{route} at the first look, or data=<the table with 0 for each missing {gaps}> later"
         )
     if category:
+        if clustered:
+            return written(metric, "covariate=<a column of numbers>")
         words = ("indicator",)
     return " or ".join(written(metric, f"covariate_missing={word!r}") for word in words)
 

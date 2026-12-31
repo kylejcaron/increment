@@ -129,7 +129,9 @@ class Baseline:
                 refuse("missing_option", field=name, value=None, route=route, reason=reason)
         if self.rho:
             route = "without rho= or without cluster_size= and icc="
-            reason = "a covariate has no estimate when whole clusters were assigned"
+            reason = (
+                "sizing does not count what a covariate removes when whole clusters were assigned"
+            )
             refuse("unsupported", field="rho", value=self.rho, route=route, reason=reason)
         route = "cluster_size=<a number above 1> or without cluster_size= and icc="
         size = check_number("cluster_size", self.cluster_size, above=1.0, route=route)

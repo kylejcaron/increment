@@ -350,6 +350,8 @@ def as_plain(value: object) -> object:
         return {name: as_plain(item) for name, item in value.items()}
     if isinstance(value, list | tuple):
         return list(map(as_plain, value))
+    if type(value).__name__ == "ndarray":
+        return value.tolist()
     return value.isoformat() if isinstance(value, Date) else value
 
 
@@ -370,9 +372,12 @@ def from_plain(saved: object, kind: type, name: str, *, gaps: bool = False) -> o
         return Spec.from_dict({"metrics": [saved]}).metrics[0]
     if is_dataclass(kind) and isinstance(saved, dict):
         types = {one.name: one.type for one in fields(kind) if one.init}
-        if wrong := sorted(types.keys() ^ saved.keys()):
+        # Moments saved before clusters kept their rows lack them, and have none.
+        if wrong := sorted((types.keys() ^ saved.keys()) - ({"by_cluster"} - saved.keys())):
             raise ValueError(f"{name} lacks a field, or has one too many: {', '.join(wrong)}")
-        return kind(**{field: made(saved[field], types[field], field) for field in types})
+        return kind(**{one: made(saved[one], types[one], one) for one in types if one in saved})
+    if isinstance(saved, list) and kind.__name__ == "ndarray":
+        return saved
     if isinstance(saved, list) and issubclass(kind, tuple):
         named = getattr(kind, "_fields", ())  # those of a NamedTuple
         parts = tuple(kind.__annotations__[one] for one in named) or parts
