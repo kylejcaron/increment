@@ -121,7 +121,9 @@ def _(alt, clicked, pl, shown):
     _base = alt.Chart(one).encode(y=alt.Y("position:O", title="place"))
     bars = _base.mark_bar(size=26, opacity=0.9).encode(
         x=alt.X("width:Q", axis=None, scale=alt.Scale(domain=[0, 1.4])),
-        color=alt.Color("placed:N", title="placed by", scale=_colours),
+        color=alt.Color(
+            "placed:N", title="placed by", scale=_colours, legend=alt.Legend(orient="top")
+        ),
     )
     names = _base.mark_text(align="left", dx=8, color="white", fontWeight="bold").encode(
         x=alt.value(0), text="name:N"
@@ -171,7 +173,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo, pl, shown):
     def count_first_picks(shown):
-        return dict(
+        return {"current": 0, "new": 0} | dict(
             shown.filter(pl.col("pair").is_not_null())
             .sort("position")
             .group_by("user", "pair")
@@ -252,8 +254,10 @@ def _(alt, per_user, pl):
             title="clicks on new minus clicks on current, per user",
         ),
         y=alt.Y("users:Q", title="users"),
-        color=alt.Color("ahead:N", scale=_colours, title="more clicks from"),
-    ).properties(width=520, height=260)
+        color=alt.Color(
+            "ahead:N", title="more clicks on", scale=_colours, legend=alt.Legend(orient="top")
+        ),
+    ).properties(width=420, height=240)
 
 
 @app.cell(hide_code=True)
@@ -338,7 +342,7 @@ def _(ab_result, alt, pl, row):
     _ab = ab_result.to_frame().row(0, named=True)
     lifts = pl.DataFrame(
         {
-            "test": ["interleaving: both lists on one page", "A/B test: one list each"],
+            "test": ["interleaving", "A/B test"],
             "lift": [row["effect"], _ab["effect"]],
             "lower": [row["effect_lower"], _ab["effect_lower"]],
             "upper": [row["effect_upper"], _ab["effect_upper"]],
@@ -353,7 +357,7 @@ def _(ab_result, alt, pl, row):
         )
         + _base.mark_point(filled=True, size=90).encode(x=alt.X("lift:Q", axis=axis))
         + alt.Chart().mark_rule(strokeDash=[4, 4]).encode(x=alt.datum(0))
-    ).properties(width=520, height=120)
+    ).properties(width=380, height=100)
 
 
 @app.cell(hide_code=True)
