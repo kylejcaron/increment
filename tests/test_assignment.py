@@ -719,6 +719,7 @@ BAD_TABLES = [
     (TASKS.filter(model="haiku"), said(), "out_of_range", "arms"),
     (pl.concat([TASKS, TASKS[:1]]), said(), "duplicate_units", "unit"),
     (TASKS.lazy(), said(), "invalid_option", "arms"),
+    (TASKS.with_columns(pl.col("cost") * 1e120), said(), "out_of_range", "metrics"),  # as §1.4
     (TASKS.with_columns(pl.col("model").replace("opus", "")), said(), "invalid_option", "arms"),
 ]
 

@@ -478,8 +478,9 @@ def _arms(summary: Summary, allocation: Mapping[str, float] | None) -> list[str]
 def _check_sums(
     summary: Summary, used: Sequence[Metric], arms: Sequence[str], counted: Arms
 ) -> None:
-    """Refuse an arm with units and no sums of a metric, and statistics of your own with no `sd`
-    where one is needed, which `from_stats` holds as NaN.
+    """Refuse an arm with units and no sums of a metric, statistics of your own with no `sd`
+    where one is needed, which `from_stats` holds as NaN, and a mean of a size a mapping may
+    not give (§1.4).
     """
     for metric in used:
         for arm in arms:
@@ -492,6 +493,13 @@ def _check_sums(
                 route = f"stats=<the table with the standard deviation of {arm!r} as 'sd'>"
                 field = f"arms.{arm}.{metric.name}.sd"
                 refuse("missing_values", field=field, value=None, route=route)
+            if metric.kind == "mean" and sums and sums.n:
+                sd = math.sqrt(covariance(sums)) if sums.n > 1 else 0.0
+                if not (_sized(mean_of(sums)) and _sized(sd)):
+                    route = f"{metric.name!r} in a unit that keeps each arm's average and "
+                    route += "standard deviation at 0, or of size 1e-100 to 1e100"
+                    given = {"field": "metrics", "value": metric.name, "details": {"arm": arm}}
+                    refuse("out_of_range", **given, route=route)
 
 
 def _results_of(
@@ -628,9 +636,14 @@ def _number(value: object, where: str) -> float:
         number = float(value)
     except (OverflowError, ValueError):  # a huge integer; a signalling NaN
         number = math.nan
-    if number and not 1e-100 <= abs(number) <= 1e100:
+    if not _sized(number):
         refuse("out_of_range", field=where, value=value, route=route)
     return number
+
+
+def _sized(number: float) -> bool:
+    """Whether a number is 0 or of a size whose squares the rule can add (§1.4)."""
+    return not number or 1e-100 <= abs(number) <= 1e100
 
 
 def _count(value: object, where: str, most: int) -> int:

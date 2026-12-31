@@ -79,7 +79,7 @@ Added after 0.1, as are `units` and the notes' `metric` and `arm` (§13): the ru
 - The arms are those of the table and those that only `design=`'s allocation names; its shares are not used. No arm is compared with another, so none needs to be the control.
 - A goal or bar is `incr.mean` or `incr.conversion` without `covariate=`, `prior=`, `days=`, `method=` or a margin; `by=`, `trend=`, `sequential=`, `date=`, whole clusters and other designs are refused (`unsupported`), before data is read. Other metrics of `metrics=` are not read. A `Summary` must hold each metric as the call declares it (`unknown_metric`) and be of neither clusters nor an encouragement; nor made with other `arm=`, `unit=` or `exposed=` than the call names (`conflicting_option`). In one from statistics, an arm with units and no row of the goal or the bar, or without the `sd` of two or more values, is `missing_values`.
 - An arm the allocation lacks is `undeclared_arm`; fewer than 2 or more than 50 arms is `out_of_range`; an empty arm label is `invalid_option`.
-- A table is held to the reader's limits on values, not to those of §1.4, which refuse a mean beyond `1e±100`.
+- A mean's average and standard deviation are held to the sizes of §1.4, as a mapping's are: beyond `1e±100` is `out_of_range`, on `metrics`. Sums that the reader cannot hold at all it refuses first, as `not_representable`.
 - The result also has `units`, those behind the sums (the triggered units where a source has a trigger), and `notes`: the reader's cautions about arm labels, about the units as a whole and about values left out or limited of the goal and the bar, as `incr.analyze` gives them.
 
 ## 2. The variants
