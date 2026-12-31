@@ -37,8 +37,8 @@ Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the com
 | 0.1 | New | Why |
 |---|---|---|
 | the p-value of `Q` is chi-square, errors known (§2) | Welch's F, by each segment's degrees of freedom | known errors against Welch's: a difference found in 17.0% against 4.9% of experiments without one, at 10 segments of 5 units an arm (10,000 experiments) |
-| the contrast is Normal, errors known (§5) | Student's t at Welch–Satterthwaite degrees of freedom | known errors against Welch's: with two segments it is the test above, which at 10 segments of 5 an arm finds 4.9% where known errors find 17.0% (10,000 experiments) |
-| the pair is planned Normal, errors known (§7) | the noncentral t at the planned degrees of freedom | known errors against Welch's: the analysis uses Welch's, as it must where known errors find 17.0% against 4.9% at 10 segments of 5 an arm (10,000 experiments) |
+| the contrast is Normal, errors known (§5) | Student's t at Welch–Satterthwaite degrees of freedom | known errors against Welch's: with two segments of 5 units an arm and no effect, a difference in 6.8% against 4.5% of experiments (10,000 experiments) |
+| the pair is planned Normal, errors known (§7) | the noncentral t at the planned degrees of freedom | known errors against Welch's: the analysis uses Student's t, which keeps false findings at 4.5% where known errors give 6.8% (two segments of 5 units an arm, 10,000 experiments) |
 | the prior scale `S = 0.30` is read in the unit of each scale (§4) | a share of control's mean on both. On the additive scale `S = 0.30·|m|`, `m` the mean of the segments' control values weighted by their units (equal weights if any count is missing). `prior_spread={"diff": s}` gives `s` in the metric's units | the shrunken differences changed with the unit; 95% intervals covered 24% (four segments, spread 10, error 2.5, control 200), now 95.0% |
 | | no shrunken differences, reason `no_scale`, when a control value is unknown; or `√(Σn²v)/Σn ≥ |m|/2`; or `|m| < ½ Σn|m_k|/Σn`, where segments above and below zero cancel | a mean at or near zero is no scale |
 | a rollout says no more than its verdict (§6) | each segment has the chance `E[Φ((m_k − c)/hypot(√V_k, h_k))]` over `p(τ)` that it gains more than the cost, with `h_k` the shared error of §4. The words say "gains" from 95% on, "expected to gain" from 50%, else nothing. The verdict says the same: `gains` with a value above zero and a chosen segment at 95%, `expected_gain` with such a value and none, `no_gain` for `no_net_benefit`, `not_evaluated` for `refuse` | with no effect anywhere the value is above zero about half of the time |
@@ -64,7 +64,7 @@ What is read of a row (`be:2196-2221`, `het:985-998`):
 | relative | an ordinary one | the log ratio and its standard error, as estimated: before any prior, whatever the level, side, null, role or selection of the row |
 | relative | a conversion decided by the exact test, `x_t` of `n_t` and `x_c` of `n_c` | `y = ln x_t − ln n_t − ln x_c + ln n_c`, `v = 1/x_t − 1/n_t + 1/x_c − 1/n_c`, both summed exactly. No `y` if `x_t = 0`, `x_c = 0` or `v ≤ 0` |
 | additive | any | the difference and its standard error; for a conversion decided by the exact test `s² = r_t(1−r_t)/(n_t−1) + r_c(1−r_c)/(n_c−1)` |
-| either | any | `ν`, the degrees of freedom of `s`: the row's `log_lift_df` or `diff_df`; for a long-term row that of its users' own error. Infinite where none is held: a conversion decided by the exact test, an encouragement's effect on takers and uptake over single units, a table without the column or with a blank cell, a result saved without it |
+| either | any | `ν`, the degrees of freedom of `s`: the row's `log_lift_df` or `diff_df`; for a long-term row that of its users' own error. Infinite where none is held: a conversion decided by the exact test, an encouragement's effect on takers over single units, uptake over single units where it has no lift, a table without the column or with a blank cell, a result saved without it |
 
 Under an encouragement the effect on takers (`late`) and uptake are read the same way. 0.1 keeps the two scales of `late` as two families; the numbers are the same.
 
@@ -169,6 +169,8 @@ Given the errors `s_k` a design would give (`pc:5073-5210`), and `x = χ²` valu
 | the effects are exactly `θ_k` | `P(χ'²_{K−1}(L) > x)`, `L = Σ w (θ − θ̄)²`, `θ̄` weighted by `w`. Exactly 1 when `√L ≥ √x + 40` or `L` is no float |
 | effects vary with standard deviation `τ` | equal variances (to 1e-12 relative): `P(χ²_{K−1} > x/(1 + τ²/v))`, exact. Otherwise `L = τ²(Σw − Σw²/Σw)` in the formula above, an approximation: see the first table |
 
+This plans the test with each error taken as known, while `test` allows for errors measured on few units (§2): below about 50 units an arm it promises too much.
+
 ### 7.2 Two segments: the variance
 
 Segment `a` holds the share `q_a` of the whole experiment, `b` holds `q_b`; `q_a + q_b ≤ 1` (to 1e-9). `θ = ln((1+r_a)/(1+r_b))` is the contrast of §5. With `V = v/m²` per unit from the segment's baseline (after covariate, factor and clusters, planning §1.5), used for **both** arms:
@@ -188,6 +190,15 @@ Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigne
 - **Smallest effect:** the first float `r` with `ln(1+r)` found with the power; an increase, or a decrease when the test looks for one. None when the power asked for is at most the power at no difference, or when no float is large enough.
 
 `r = (1+r_a)/(1+r_b) − 1` is what a plan reports. Quantiles, sequential plans, shifted nulls and forced exact tests have no such plan.
+
+The t plan asks for more units than 0.1's Normal one: 1 or 2 an arm where segments are of similar size, more with a small segment or a strict level, and most over few clusters. Units an arm for 80% power at `alpha=0.05`, equal arms, a mean with sd 0.3 of its average:
+
+| Pair | Normal | t |
+|---|---|---|
+| halves, clusters of 20, ICC 0.1, lift 0.5 | 100 | 122 |
+| halves, clusters of 100, ICC 0.05, lift 0.2 | 1,012 | 1,119 |
+| halves, clusters of 1,000, ICC 0.05, lift 0.3 | 4,183 | 5,461 |
+| shares 0.9 and 0.05, lift 0.1 | 3,298 | 3,312 |
 
 ## 8. Missing numbers
 

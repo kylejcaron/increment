@@ -261,6 +261,9 @@ def test_power(
 ) -> float:
     """The chance that `test` finds a difference between segments.
 
+    It plans the test with each error taken as known, while `test` allows for errors measured on few
+    units: below about 50 units an arm the chance is too high.
+
     `errors` are the standard errors the segments' effects would have: a result by segment of an
     earlier experiment has them as `log_lift_se`, of log(1 + lift), and `diff_se`. Say what is true of
     the segments in one of three ways: their `lifts`; their `diffs`; or the `spread` of their
