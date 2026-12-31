@@ -309,7 +309,8 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     blank = {"metric": None, "arm": None}
     rows = []
     for i, line in enumerate(cells):
-        extra = {name: one[i] for name, one in degrees.items() if one[i] is not None}
+        # A blank cell stays: the error is known by intent, unlike a table without the column.
+        extra = {name: one[i] for name, one in degrees.items()}
         rows.append(ResultRow(**blank | dict(zip(columns, line, strict=True)), extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
