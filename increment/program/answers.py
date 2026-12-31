@@ -2,6 +2,7 @@
 
 import math
 import numbers
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -17,7 +18,6 @@ from increment.design import label
 from increment.errors import (
     IncrementError,
     check_instant,
-    check_text,
     hidden,
     one_of,
     refuse,
@@ -207,10 +207,8 @@ def record(
         refuse("invalid_option", field="store", value=value, route=route)
     if before is not None:
         check_instant("before", before)
-    check_text("metric", metric, "a metric's name")
-    if arm is not None:
-        check_text("arm", label(arm), "an arm's name")
-        arm = label(arm)
+    asked = arm
+    arm = None if asked is None else label(asked)
     frame = open_table(experiments, "experiments")
     names, units, launched = _table(frame)
     reads = {}
@@ -230,7 +228,7 @@ def record(
             allowed=declared,
             route=one_of("metric", declared),
         )
-    if reads and arm is not None and arm not in treated:
+    if reads and asked is not None and arm not in treated:
         arms = sorted(treated)
         refuse(
             "invalid_option",
@@ -262,8 +260,8 @@ def _table(frame: Any) -> tuple[list[str], list[float | None], list[bool | None]
     """The table's experiments, the units each launched (None where missing) and whether it
     launched (None where the table can say neither).
 
-    Refused where a name is missing or repeated, a unit is negative or not finite, or a launch is
-    neither true nor false.
+    Refused where a name is missing or repeated, a unit is not a number, negative or not finite,
+    or a launch is neither true nor false.
     """
     names = _names(frame)
     units: list[float | None] = [None] * len(names)
@@ -272,84 +270,75 @@ def _table(frame: Any) -> tuple[list[str], list[float | None], list[bool | None]
         units = _units(frame["units"], names)
         launched = [one is not None and one > 0 for one in units]
     if "launched" in frame.columns:
-        given = _cells(
-            frame["launched"],
-            names,
-            "true, false or missing",
-            "the launch of {} is neither true nor false",
-            lambda one: isinstance(one, (bool, np.bool_)),
-        )
+        given = _launches(frame["launched"], names)
         launched = [bool(one) for one in given]
     return names, units, launched
 
 
-def _cells(
-    column: Any, names: Sequence[str], allowed: str, fault: str, fits: Callable[[Any], bool]
-) -> list[Any]:
-    """The cells of a column, None where missing; refused, all at once, where one does not fit."""
+def _values(column: Any) -> list[Any]:
+    """The cells of a column, None where missing."""
     gone = missing(column)
-    values = [None if no else one for one, no in zip(column.to_list(), gone, strict=True)]
-    bad = [row for row, one in enumerate(values, 1) if one is not None and not fits(one)]
+    return [None if no else one for one, no in zip(column.to_list(), gone, strict=True)]
+
+
+def _who(names: Sequence[str], one: str, many: str) -> str:
+    """The experiments at fault, at most five, and what is wrong with them: `one` for a single
+    experiment, `many` for more."""
+    named = _capped([repr(name) for name in names])
+    return f"{named} {one if len(names) == 1 else many}"
+
+
+def _launches(column: Any, names: Sequence[str]) -> list[Any]:
+    """The launch of each experiment, None where missing; refused, all at once, where one is not
+    true or false."""
+    values = _values(column)
+    bad = [
+        name
+        for name, one in zip(names, values, strict=True)
+        if one is not None and not isinstance(one, (bool, np.bool_))
+    ]
     if bad:
-        who = _capped([repr(names[row - 1]) for row in bad])
         refuse(
             "invalid_option",
-            field=column.name,
-            allowed=allowed,
-            reason=fault.format(who),
-            **_at(column.name, names, values, bad, allowed),
+            field="launched",
+            value=None,
+            route="experiments=<the table with launched as true, false or missing>",
+            reason=_who(
+                bad,
+                "has a launch that is neither true nor false",
+                "have launches that are neither true nor false",
+            ),
         )
     return values
-
-
-def _shown(value: Any) -> str:
-    """A unit as the user gave it, for a reason; an integer too large for a float says so."""
-    try:
-        return f"{value:g}"
-    except OverflowError:
-        return "a number too large for a float"
-
-
-SHOWN_ROWS = 5  # offending values a refusal of the table shows; the rest are counted in its reason
-
-
-def _as_written(value: Any) -> object:
-    """A cell as the user wrote it: a Decimal as a float, numbers and text as they are."""
-    if isinstance(value, Decimal):
-        return to_float(value)
-    return value if isinstance(value, str | numbers.Real) else hidden(value)
-
-
-def _at(
-    name: str, names: Sequence[str], values: Sequence[Any], rows: Sequence[int], allowed: str
-) -> dict[str, Any]:
-    """What a refusal says of the rows of a column at fault: the one value, or the first five in
-    the table's order, every row and experiment, and the way that works."""
-    shown = tuple(_as_written(values[row - 1]) for row in rows[:SHOWN_ROWS])
-    return {
-        "value": shown[0] if len(rows) == 1 else shown,
-        "route": f"experiments=<the table with {name} as {allowed}>",
-        "details": {"rows": list(rows), "experiments": [names[row - 1] for row in rows]},
-    }
 
 
 def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     """The units each experiment launched, None where missing; refused, all at once, where one is
     not a number, or is negative or not finite."""
-    allowed = "numbers at least 0, or missing"
-    values = _cells(
-        column,
-        names,
-        allowed,
-        "the units of {} are not numbers",
-        lambda one: isinstance(one, numbers.Real | Decimal) and not isinstance(one, bool),
-    )
-    units = [None if one is None else to_float(one) for one in values]
-    bad = [row for row, one in enumerate(units, 1) if one is not None and not 0 <= one < math.inf]
+    route = "experiments=<the table with units as numbers at least 0, or missing>"
+    values = _values(column)
+    bad = [
+        name
+        for name, one in zip(names, values, strict=True)
+        if one is not None
+        and (isinstance(one, bool) or not isinstance(one, numbers.Real | Decimal))
+    ]
     if bad:
-        said = _capped([f"{names[row - 1]!r} has {_shown(values[row - 1])}" for row in bad])
-        at = _at("units", names, values, bad, allowed)
-        refuse("out_of_range", field="units", reason=said, **at)
+        reason = _who(bad, "has a unit that is not a number", "have units that are not numbers")
+        refuse("invalid_option", field="units", value=None, route=route, reason=reason)
+    units = [None if one is None else to_float(one) for one in values]
+    bad = [
+        name
+        for name, one in zip(names, units, strict=True)
+        if one is not None and not 0 <= one < math.inf
+    ]
+    if bad:
+        reason = _who(
+            bad,
+            "has a unit that is negative or not finite",
+            "have units that are negative or not finite",
+        )
+        refuse("out_of_range", field="units", value=None, route=route, reason=reason)
     return units
 
 
@@ -366,22 +355,20 @@ def _names(frame: Any) -> list[str]:
         None if gone else label(value)
         for value, gone in zip(column.to_list(), missing(column), strict=True)
     ]
-    held: dict[str, list[int]] = {}
-    for number, name in enumerate(names, 1):
-        held.setdefault(name if name and name.strip() else "", []).append(number)
-    bad = {name: rows for name, rows in held.items() if not name or len(rows) > 1}
-    if bad:
-        said = "; ".join(
-            f"{'no name' if not name else repr(name)} in row{'s' if len(rows) > 1 else ''} {' and '.join(map(str, rows))}"
-            for name, rows in bad.items()
-        )
+    counts = Counter(one for one in names if one and one.strip())
+    repeated = [name for name, count in counts.items() if count > 1]
+    faults: list[str] = []
+    if any(not one or not one.strip() for one in names):
+        faults.append("a row has no name")
+    if repeated:
+        faults.append(_who(repeated, "is repeated", "are repeated"))
+    if faults:
         refuse(
             "ambiguous_labels",
             field="experiment",
-            value=", ".join(filter(None, bad)) or None,
+            value=None,
             route="experiments=<the table with one row, with its name, for each experiment>",
-            reason=said,
-            details={"rows": sorted(number for rows in bad.values() for number in rows)},
+            reason="; ".join(faults),
         )
     return names
 

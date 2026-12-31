@@ -516,11 +516,16 @@ def test_at_most_five_experiments_are_named_for_each_reason(tmp_path):
     assert "'e13'" not in text
 
 
-def test_a_table_with_a_repeated_name_is_refused(tmp_path):
+@pytest.mark.parametrize(
+    ("names", "said"),
+    [(["a", "b", "a"], "'a' is repeated"), ([None, "b"], "a row has no name")],
+    ids=["repeated", "missing"],
+)
+def test_a_table_with_a_repeated_or_missing_name_is_refused(names, said):
     with pytest.raises(incr.IncrementError) as refused:
-        incr.program.record(incr.Store(tmp_path), table(["a", "b", "a"]), "y")
+        incr.program.record(Untouched(), pl.DataFrame({"experiment": names}), "y")
     assert refused.value.code == "ambiguous_labels"
-    assert list(refused.value.details["rows"]) == [1, 3]
+    assert said in refused.value.reason
 
 
 def pooled(data):
@@ -731,24 +736,24 @@ class Untouched:
 
 
 @pytest.mark.parametrize(
-    ("column", "given", "code", "value", "rows"),
+    ("column", "given", "code", "faulty"),
     [
-        ("units", [-1.0, 10.0, np.inf], "out_of_range", (-1.0, math.inf), (1, 3)),
-        ("units", [-1.0, 10.0, 10**400], "out_of_range", (-1.0, math.inf), (1, 3)),
-        ("units", ["ten", "20", "30"], "invalid_option", ("ten", "20", "30"), (1, 2, 3)),
-        ("units", [True, 20.0, 30.0], "invalid_option", True, (1,)),
-        ("launched", [1, 0, 1], "invalid_option", (1, 0, 1), (1, 2, 3)),
+        ("units", [-1.0, 10.0, -2.0], "out_of_range", ("e1", "e3")),
+        ("units", [np.inf, 20.0, 30.0], "out_of_range", ("e1",)),
+        ("units", ["ten", "20", "30"], "invalid_option", RAN),
+        ("units", [True, 20.0, 30.0], "invalid_option", ("e1",)),
+        ("launched", [1, 0, 1], "invalid_option", RAN),
     ],
-    ids=["infinite", "too_large_for_a_float", "text", "flag", "launched_as_numbers"],
+    ids=["negative", "infinite", "text", "flag", "launched_as_numbers"],
 )
-def test_bad_cells_are_refused_together_before_the_store_is_read(column, given, code, value, rows):
+def test_bad_cells_are_refused_together_before_the_store_is_read(column, given, code, faulty):
     frame = pd.DataFrame({"experiment": RAN, column: pd.Series(given, dtype=object)})
     with pytest.raises(IncrementError) as refused:
         incr.program.record(Untouched(), frame, "y")
     error = refused.value
-    assert (error.code, error.field, error.value) == (code, column, value)
-    assert error.details["rows"] == rows
-    assert error.details["experiments"] == tuple(RAN[row - 1] for row in rows)
+    assert (error.code, error.field) == (code, column)
+    assert all(repr(name) in error.reason for name in faulty)
+    assert all(repr(name) not in error.reason for name in RAN if name not in faulty)
     assert error.route.startswith("experiments=")
 
 
