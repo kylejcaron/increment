@@ -5,7 +5,7 @@ A baseline says what the metric looks like today. Read it from past users, or ty
 | You know | Baseline |
 |---|---|
 | past users | `incr.Baseline.from_data(df, incr.mean("revenue", covariate="pre_revenue"))` |
-| past users, a row per day | `incr.Baseline.from_data(daily, incr.mean("spent", days=7), unit="user_id", date="day", exposed="exposed_on")`, as in [days](days.md) |
+| past users, a row per day | `incr.Baseline.from_data(daily, incr.mean("spent", days=7), arm="variant", control="control", unit="user_id", date="day", exposed="exposed_on")`, as in [days](days.md) |
 | a rate | `incr.Baseline.conversion(0.10)` |
 | an average and its spread | `incr.Baseline.mean(20, 20)` |
 | two averages, for a ratio | `incr.Baseline.ratio(numerator_mean=16.2, denominator_mean=1.2, numerator_sd=17, denominator_sd=1.1, correlation=0.6)` |
