@@ -46,6 +46,7 @@ That shows what changed. To ask whether you can ship, say what has to be true on
 |---|---|
 | Stores or cities take turns | [Switchbacks](guides/switchbacks.md) |
 | We can offer it, not make people use it | [Encouragement](guides/encouragement.md) |
+| Every user sees two rankers' results in one list | [Interleaving](guides/interleaving.md) |
 | People chose for themselves | [Not randomized](guides/not-randomized.md) |
 | Users are in two experiments at once | [Overlap](guides/overlap.md) |
 
@@ -59,6 +60,7 @@ Every question with its call, every option and every word in a result are on [th
 | a warehouse | `"increment[warehouse]"` and the Ibis backend for yours, such as `"ibis-framework[postgres]"` |
 | DuckDB | `"increment[warehouse]" "ibis-framework[duckdb]" "duckdb<2"`: DuckDB 2 does not work with Ibis yet |
 | a warehouse, with [metrics shared with other tools](guides/warehouse.md#metrics-shared-with-other-tools) | also `"increment[metric-definitions]"` |
+| the dashboard, with `show`, `html` and `table` | `"increment[dashboard]"` |
 | the [example notebooks](examples/analysis_from_a_dataframe.md), with DuckDB | `"increment[demo]"`, on Python 3.12 to 3.14: DuckDB has no wheel for 3.15 yet |
 
 ## Before you rely on it

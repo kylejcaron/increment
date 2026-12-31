@@ -6,7 +6,6 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    import altair as alt
     import ibis
     import marimo as mo
     import polars as pl
@@ -14,7 +13,7 @@ def _():
 
     import increment as incr
 
-    return alt, ibis, incr, mo, pl, seed_event_log
+    return ibis, incr, mo, pl, seed_event_log
 
 
 @app.cell(hide_code=True)
@@ -90,30 +89,16 @@ def _(data, incr):
         ],
     )
     result = incr.analyze(data, plan)
-    result
+    incr.dashboard.table(result)
     return plan, result
-
-
-@app.cell(hide_code=True)
-def _(alt, result):
-    _base = alt.Chart(result.to_frame()).encode(y=alt.Y("metric:N", sort=None, title=None))
-    alt.layer(
-        _base.mark_rule(strokeWidth=3).encode(
-            x=alt.X("effect_lower:Q", title="Lift over control", axis=alt.Axis(format="+.0%")),
-            x2="effect_upper:Q",
-        ),
-        _base.mark_point(filled=True, size=80, opacity=1).encode(x="effect:Q"),
-    ).properties(width=480, height=130)
-    return
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     The averages of the arms stay as they are. What changes is the effect and its interval:
-    much narrower for `seconds`, about the same for `purchased`. The note says that a
-    conversion with a covariate gets the usual test for large samples, where a plain one is
-    tested exactly.
+    much narrower for `seconds`, about the same for `purchased`. A conversion with a
+    covariate gets the usual test for large samples, where a plain one is tested exactly.
 
     ## Why it helps one metric and not the other
 

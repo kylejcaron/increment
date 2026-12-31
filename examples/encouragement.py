@@ -6,14 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    import altair as alt
     import marimo as mo
     import numpy as np
     import polars as pl
 
     import increment as incr
 
-    return alt, incr, mo, np, pl
+    return incr, mo, np, pl
 
 
 @app.cell(hide_code=True)
@@ -52,7 +51,7 @@ def _(np, pl):
             }
         )
 
-    return WORTH, simulate
+    return (simulate,)
 
 
 @app.cell
@@ -78,7 +77,7 @@ def _(mo, pl, users):
     names the column of who clicked. `exclusion` is a reason in your own words, and it is
     kept with the result.
     """)
-    return (naive,)
+    return
 
 
 @app.cell
@@ -94,7 +93,7 @@ def _(incr, users):
         metrics=[incr.mean("revenue", better="higher")],
         design=design,
     )
-    result
+    incr.dashboard.table(result, symbols={"revenue": "$"})
     return design, result
 
 
@@ -102,55 +101,21 @@ def _(incr, users):
 def _(mo, result):
     _uptake = result.row(estimand="uptake")
     _itt = result.row(estimand="itt")
-    _late = result.row(estimand="late")
     mo.md(f"""
-    Three questions, three rows. The column `estimand` says which effect it is.
+    Three questions, three rows. In `result.row(estimand=)` they are `"uptake"`, `"itt"` and
+    `"late"`.
 
-    - **`uptake`: does the prompt make people click?** Yes: {_uptake.treatment:.0%} click
-      with it and {_uptake.control:.0%} without.
-    - **`itt`: what does the prompt do to revenue?** It adds {_itt.lift:.1%} over
-      everyone who got it, whether they clicked or not. Read this row to decide about the
-      prompt.
-    - **`late`: what is a click worth?** {_late.effect:.1f}, and anything from
-      {_late.effect_lower:.1f} to {_late.effect_upper:.1f} fits the data. It holds for
-      those who click *because* of the prompt; the big spenders who click anyway, and those
-      who never do, tell nothing about it.
+    - **Uptake: does the prompt make people click?** Yes, far more of them click with it.
+    - **Effect of the encouragement: what does the prompt do to revenue?** It adds to revenue
+      across everyone who got it, whether they clicked or not. Read this row to decide about
+      the prompt.
+    - **Effect on those it moved: what is a click worth?** It holds for those who click
+      *because* of the prompt; the big spenders who click anyway, and those who never do,
+      tell nothing about it.
 
-    In short, `late` is the effect of the prompt on revenue, {_itt.diff:.2f}, divided by
-    its effect on clicking, {_uptake.effect:.2f}.
+    The third is the effect of the prompt on revenue, {_itt.diff:.2f}, divided by its effect
+    on clicking, {_uptake.effect:.2f}.
     """)
-    return
-
-
-@app.cell(hide_code=True)
-def _(WORTH, alt, mo, naive, pl, result):
-    _late = result.row(estimand="late")
-    _shown = pl.DataFrame(
-        {
-            "comparison": ["clickers minus the rest", "late, from the prompt"],
-            "effect": [naive, _late.effect],
-            "lower": [None, _late.effect_lower],
-            "upper": [None, _late.effect_upper],
-        }
-    )
-    _base = alt.Chart(_shown).encode(y=alt.Y("comparison:N", title=None, sort=None))
-    _truth = alt.Chart().mark_rule(strokeDash=[4, 4]).encode(x=alt.datum(WORTH))
-    mo.vstack(
-        [
-            (
-                _base.mark_rule(strokeWidth=2).encode(x="lower:Q", x2="upper:Q")
-                + _base.mark_point(filled=True, size=90).encode(
-                    x=alt.X(
-                        "effect:Q",
-                        title="revenue added by a click",
-                        scale=alt.Scale(domain=[0, 8]),
-                    )
-                )
-                + _truth
-            ).properties(width=520, height=90),
-            mo.md("Dashed: the true worth of a click."),
-        ]
-    )
     return
 
 
@@ -162,8 +127,8 @@ def _(mo):
     The numbers cannot check either of these for you.
 
     - **The prompt works through the click alone.** If it also reminds people to buy,
-      that gain is counted as if clicks had made it, and `late` is too large. Without a
-      reason in `exclusion=` you get the first two rows and no `late`.
+      that gain is counted as if clicks had made it, and a click seems worth too much.
+      Without a reason in `exclusion=` you get the first two rows only.
     - **The prompt puts nobody off.** Nobody who would have clicked stays away because of
       it.
 
@@ -176,7 +141,7 @@ def _(mo):
 
 @app.cell
 def _(design, incr, simulate):
-    incr.analyze(
+    small = incr.analyze(
         simulate(seed=7, per_arm=40, needs_prompt=0.04),
         arm="variant",
         control="control",
@@ -184,14 +149,14 @@ def _(design, incr, simulate):
         metrics=[incr.mean("revenue", better="higher")],
         design=design,
     )
-    return
+    incr.dashboard.table(small)
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `late` has no number: to divide by a change in clicking that may well be zero gives
-    anything. The effect of the prompt itself, `itt`, stands as ever.
+    The last row has no number: to divide by a change in clicking that may well be zero
+    gives anything. The effect of the prompt itself stands as ever.
 
     ## Watch it while users come in
 
@@ -240,32 +205,16 @@ def _(days, incr):
             exclusion="the prompt changes spending only through the click",
         ),
         trend="completed",
-    ).to_frame()
-    return (watched,)
-
-
-@app.cell(hide_code=True)
-def _(WORTH, alt, pl, watched):
-    _late = watched.filter(pl.col("estimand") == "late", pl.col("effect").is_not_null())
-    _base = alt.Chart(_late).encode(x=alt.X("date:T", title=None, axis=alt.Axis(format="%b %d")))
-    _truth = alt.Chart().mark_rule(strokeDash=[4, 4]).encode(y=alt.datum(WORTH))
-    (
-        _base.mark_area(opacity=0.2).encode(
-            y=alt.Y("effect_lower:Q", title="revenue added by a click"), y2="effect_upper:Q"
-        )
-        + _base.mark_line().encode(y="effect:Q")
-        + _truth
-    ).properties(width=640, height=260)
-    return
+    )
+    incr.dashboard.table(watched)
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The band is the 95% interval over all users whose 7 days are over by that day. It
-    narrows as more users finish. These rows read `monitoring`: watch them, and decide
-    when the planned number of users is in. Whoever looks every day and stops at a good
-    one is often fooled.
+    Each day's row is the 95% interval over all users whose 7 days are over by that day. It
+    narrows as more users finish. Watch these lines, and decide when the planned number of
+    users is in. Whoever looks every day and stops at a good one is often fooled.
     """)
     return
 
