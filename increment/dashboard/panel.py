@@ -40,7 +40,10 @@ def _metric(words: Words, name: str, rows: Sequence[ResultRow]) -> Html:
     return h(
         "section",
         h("header", heading, close, class_="panel-head"),
-        h("p", text.sentence(definition(words.metrics[name])), class_="panel-definition"),
+        *(
+            h("p", text.sentence(line), class_="panel-definition")
+            for line in definition(words.metrics[name])
+        ),
         *(_arm(row, words, several=len(rows) > 1) for row in rows),
         folded("Every number", *(_exact(words, row) for row in rows)),
         data_metric=name,
@@ -89,8 +92,23 @@ def _groups(words: Words, row: ResultRow) -> Html | None:
     return h("details", h("summary", "Data by group"), made, open=True)
 
 
-def definition(metric: incr.Metric) -> str:
-    """What a metric is, from the options it was declared with."""
+def definition(metric: incr.Metric) -> list[str]:
+    """What a metric is: the author's words when it has them, else a line from its options."""
+    first, after = metric.band or (None, None)
+    until = "or later" if after is None else f"to {after - 1}"
+    options = [
+        metric.band and f"on day {first} {until}, counted from entering as day 0",
+        metric.days and f"over the first {metric.days} days of each unit",
+        None if metric.floor is None else f"values below {metric.floor:g} raised to it",
+        None if metric.cap is None else f"values above {metric.cap:g} cut to it",
+        {"zero": "a missing value counts as 0", "skip": "a unit without a value is left out"}.get(
+            metric.missing
+        ),
+        metric.covariates and f"adjusted for {text.listing(metric.covariates)}",
+    ]
+    line = "; ".join(filter(None, options))
+    if metric.description is not None:
+        return [metric.description, line] if line else [metric.description]
     column, below = metric.outcome, metric.denominator
     base = {
         "mean": f"average of {column} per unit",
@@ -102,21 +120,8 @@ def definition(metric: incr.Metric) -> str:
         and f"what {metric.index.outcome} is expected to be in the long term, by an index of "
         f"{text.listing(metric.measured)}",
     }[metric.kind]
-    first, after = metric.band or (None, None)
-    until = "or later" if after is None else f"to {after - 1}"
-    parts = [
-        base,
-        metric.better and f"{metric.better} is better",
-        metric.band and f"on day {first} {until}, counted from entering as day 0",
-        metric.days and f"over the first {metric.days} days of each unit",
-        None if metric.floor is None else f"values below {metric.floor:g} raised to it",
-        None if metric.cap is None else f"values above {metric.cap:g} cut to it",
-        {"zero": "a missing value counts as 0", "skip": "a unit without a value is left out"}.get(
-            metric.missing
-        ),
-        metric.covariates and f"adjusted for {text.listing(metric.covariates)}",
-    ]
-    return "; ".join(filter(None, parts))
+    better = metric.better and f"{metric.better} is better"
+    return ["; ".join(filter(None, [base, better, *options]))]
 
 
 def _exact(words: Words, row: ResultRow) -> Html:

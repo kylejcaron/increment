@@ -430,11 +430,12 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `sequential` | `incr.Sequential(...)`: a plan of several looks | one look | |
 | `previous`, `freeze` | the look before; metrics that keep to its units from now on. Only for `analyze` | | `previous` from the second look on |
 
-**A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
+**A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), `description`, one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
 
 | Keyword | Values | Default |
 |---|---|---|
 | `name` | what its row is called | the column, or `numerator/denominator` |
+| `description` | what it measures, in your words. The dashboard shows it when a reader clicks the metric | the dashboard says it from the options |
 | `role` | `"primary"` and `"guardrail"` decide, `"secondary"` informs | reported as it is, and decides nothing |
 | `better` | `"higher"` or `"lower"`; required for a guardrail, and for a primary to `pass` | findings read `higher` or `lower` |
 | `margin_lift`, `margin_diff` | the loss you accept, as a fraction of control or in the metric's units. A guardrail needs one of them; any other metric with one is tested for being no worse, too, instead of for a change | |

@@ -139,6 +139,10 @@ class Definitions:
 
     # What an experiment is as a spec (§4)
 
+    def description(self, name: str | None = None) -> str | None:
+        """What an experiment is for, in its author's words; None when its file gives none."""
+        return self._held.named(name)["description"]
+
     def spec(self, name: str | None = None) -> Spec:
         """The analysis of an experiment: its metrics by role, its design and its levels.
 
@@ -182,6 +186,8 @@ class Definitions:
             options |= {"margin_lift": margins["margin"], "margin_diff": margins["margin_abs"]}
         if kind == "mean":
             options |= {"cap": limits.get("upper_value"), "floor": limits.get("lower_value")}
+        if held["description"]:
+            options["description"] = held["description"]
         if method.get("conversion_inference") == "finite_sample":
             options["method"] = "exact"
         if method.get("variance_reduction", "none") != "none":
