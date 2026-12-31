@@ -1,4 +1,4 @@
-"""One estimate per experiment: what a saved result gives a program, and which definitions agree."""
+"""One estimate per experiment: what a saved result gives a program, or why not."""
 
 import dataclasses
 import math
@@ -6,20 +6,10 @@ import math
 import pytest
 
 import increment as incr
-from increment import measure
-from increment.program.reading import agree, read
+from increment.program.reading import read
 from increment.sample_ratio import SampleRatio
 
-from .program_support import (
-    CONSISTENT,
-    MISMATCH,
-    UNAVAILABLE,
-    arms_row,
-    result,
-    row,
-    warehouse,
-)
-from .warehouse_support import connect
+from .program_support import MISMATCH, UNAVAILABLE, arms_row, result, row
 
 
 def arm_variance(c=10.0, se_c=0.3, t=11.0, se_t=0.4):
@@ -396,101 +386,3 @@ def test_an_experiment_is_read_as_one_estimate(source, metric, arm, expected):
                 assert actual == pytest.approx(value, rel=1e-12), (scale, name)
             else:
                 assert actual == value, (scale, name)
-
-
-def measured(days=None, *, cap=None, metric=None, sample_ratio=CONSISTENT, design=None, **measures):
-    """A read of one metric: its days and cap in the plan, or what each column counts in a
-    warehouse."""
-    made = measures.pop("made", "2026-01-01")
-    counted = {column: {"kind": "total", **window} for column, window in measures.items()}
-    return read(
-        result(
-            [arms_row()],
-            [metric or incr.mean("y", days=days, cap=cap)],
-            created=made,
-            sample_ratio=sample_ratio,
-            measures=counted or None,
-            design=design,
-        ),
-        "y",
-    )
-
-
-LAST = "2026-01-09"  # an outvoted read is made last, so that only its few votes leave it out
-PER_N = incr.ratio("y", "n", name="y")
-WEEK = {"days": 7}
-FOURTEEN, SEVEN = measured(14), measured(7)
-TOTAL, BAND = measured(y=WEEK), measured(y={"band": [1, 8]})
-RATIO, OTHER_RATIO = (measured(metric=PER_N, y=WEEK, n=n, made=LAST) for n in (WEEK, {"days": 3}))
-DAILY = {"kind": "daily_average", "days": 7}
-
-
-@pytest.mark.parametrize(
-    ("reads", "out"),
-    [
-        pytest.param([FOURTEEN] * 3 + [measured(7, made=LAST)], [3], id="days"),
-        pytest.param([measured()] * 3 + [measured(cap=100.0)], [3], id="cap"),
-        pytest.param([FOURTEEN, measured(y={"days": 14}), measured()], [], id="same_days"),
-        pytest.param([TOTAL] * 3 + [measured(y={"days": None})], [3], id="no_end"),
-        pytest.param([BAND] * 2 + [measured(y={"band": [1, 15]}, made=LAST)], [2], id="bands"),
-        pytest.param([BAND] * 2 + [measured(8, made=LAST)], [2], id="a_band_is_not_days"),
-        pytest.param([TOTAL] * 2 + [measured(y=DAILY, made=LAST)], [2], id="total_or_average"),
-        pytest.param([RATIO] * 2 + [OTHER_RATIO], [2], id="denominators_of_other_days"),
-        pytest.param([TOTAL] * 2 + [measured(z=DAILY, made=LAST)], [], id="no_saved_window"),
-        pytest.param([TOTAL] * 2 + [measured(made=LAST)], [], id="no_warehouse"),
-        pytest.param(
-            [measured(14, made="2026-01-02"), FOURTEEN, measured(7, made="2026-01-03"), SEVEN],
-            [0, 1],
-            id="a_tie_goes_to_the_one_made_last",
-        ),
-    ],
-)
-def test_experiments_measured_otherwise_than_most_are_left_out(reads, out):
-    for k, one in agree(dict(enumerate(reads))).items():
-        for estimate in one.estimates.values():
-            assert estimate.reason == ("other_definition" if k in out else None)
-            assert (estimate.y is None) == (k in out)
-
-
-def test_a_ratio_whose_columns_count_other_days_says_no_days():
-    assert "days" not in OTHER_RATIO.definition
-    assert RATIO.definition["days"] == 7
-
-
-@pytest.mark.parametrize(
-    ("reason", "given"),
-    [
-        ("allocation_mismatch", {"sample_ratio": MISMATCH}),
-        ("not_randomized", {"design": incr.Observational(adjust=["x"])}),
-    ],
-)
-def test_results_that_are_not_read_do_not_vote(reason, given):
-    bad = measured(7, **given)
-    out = agree(dict(enumerate([bad, bad, bad, FOURTEEN, FOURTEEN])))
-    for scale in ("lift", "diff"):
-        said = [one.estimates[scale] for one in out.values()]
-        assert [one.reason for one in said] == [reason] * 3 + [None] * 2
-        assert [one.y is None for one in said] == [True] * 3 + [False] * 2
-
-
-def test_a_measure_with_only_pre_days_says_nothing_of_days():
-    assert "days" not in measured(y={"pre_days": 7}).definition
-
-
-def test_a_metric_read_by_day_has_all_days():
-    assert read(result([arms_row()], date="day"), "y").definition["days"] == "all"
-
-
-def test_a_saved_measure_window_is_read_back_as_its_days(tmp_path, con):
-    events, exposures = warehouse(con)
-    window = measure.total(events, column="amount", days=14, missing="skip")
-    data = exposures(measures={"spend": window})
-    result_ = incr.analyze(data, control="a", metrics=[incr.mean("spend", missing="skip")])
-    result_.save(tmp_path / "saved.json")
-    loaded = incr.load(tmp_path / "saved.json")
-    assert read(loaded, "spend").definition["days"] == 14
-
-
-@pytest.fixture
-def con():
-    return connect()

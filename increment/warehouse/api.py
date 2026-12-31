@@ -39,7 +39,7 @@ from increment.table_checks import (
     value_routes,
 )
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import UNDEFINED, counted
+from increment.warehouse.measure import UNDEFINED
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
 from increment.warehouse.sums import Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
@@ -71,12 +71,8 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     """The data of one analysis."""
     source = _source(data, spec, needs, split_by(None, spec), (spec.trend,) if spec.trend else ())
     if source.fetched:
-        found = source.reading()
-    else:
-        found = read_summary(source.summary(), source.spec, needs, units=True)
-    if isinstance(data, Exposures):
-        return replace(found, provenance={"measures": counted(data.measures)})
-    return found
+        return source.reading()
+    return read_summary(source.summary(), source.spec, needs, units=True)
 
 
 def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) -> Summary:

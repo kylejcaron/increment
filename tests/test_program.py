@@ -14,12 +14,10 @@ import pytest
 from scipy import stats
 
 import increment as incr
-from increment import measure
 from increment.errors import IncrementError, refuse
 from increment.program import effects
 
-from .program_support import MISMATCH, arms_row, result, warehouse
-from .warehouse_support import connect
+from .program_support import MISMATCH, arms_row, result
 
 DIFFS = [0.9, -0.3, 1.6, 0.2, 0.0, 2.4]
 ERRORS = [0.5, 0.4, 0.8, 0.3, 0.6, 1.0]
@@ -722,33 +720,6 @@ def test_one_experiment_on_diff_is_too_few_for_a_total(tmp_path):
     assert (shipped.launched, shipped.counted) == (1, 1)
 
 
-def windowed(windows):
-    """Six experiments, each read over the window given: 7 days, "all" (a date), or nothing said."""
-    out = {}
-    for k, (d, s, window) in enumerate(zip(DIFFS, ERRORS, windows, strict=True), 1):
-        metric = incr.mean("y", days=window) if isinstance(window, int) else incr.mean("y")
-        out[f"e{k}"] = result(
-            [saved_row(arm_errors=False, diff=d, diff_se=s)],
-            metrics=[metric],
-            date="day" if window == "all" else None,
-        )
-    return out
-
-
-@pytest.mark.parametrize(
-    ("windows", "days"),
-    [
-        pytest.param([7] * 6, 7, id="all_say_seven"),
-        pytest.param([7, 7, 7, 7, 7, None], 7, id="one_says_nothing"),
-        pytest.param(["all"] * 6, None, id="no_whole_number"),
-    ],
-)
-def test_shipped_days_is_the_one_whole_number_the_results_say(tmp_path, windows, days):
-    results = windowed(windows)
-    found = tracked(tmp_path, results, {"experiment": list(results), "units": [10.0] * 6})
-    assert found.shipped.days == days
-
-
 class Untouched:
     """A store that must not be read: a refused table is refused before any result is."""
 
@@ -779,31 +750,6 @@ def test_bad_cells_are_refused_together_before_the_store_is_read(column, given, 
     assert error.details["rows"] == rows
     assert error.details["experiments"] == tuple(RAN[row - 1] for row in rows)
     assert error.route.startswith("experiments=")
-
-
-def test_a_warehouse_measure_of_another_kind_is_left_out_of_the_record(tmp_path, con):
-    events, exposures = warehouse(con)
-    total = measure.total(events, column="amount", days=14, missing="skip")
-    average = measure.daily_average(events, column="amount", days=14, missing="skip")
-
-    def analysed(window):
-        data = exposures(measures={"y": window})
-        return incr.analyze(data, control="a", metrics=[incr.mean("y", missing="skip")])
-
-    results = {"total_a": analysed(total), "total_b": analysed(total), "average": analysed(average)}
-    found = incr.program.record(stored(tmp_path, results), table(results), "y")
-    assert lines(found)["diff"].included == 2
-    expected = [row.diff for row in results["total_a"].rows if row.arm == "b"][0]
-    assert lines(found)["diff"].average == pytest.approx(expected, rel=1e-12)
-    frame = found.to_frame(backend="polars")
-    assert frame.filter(pl.col("experiment") == "average")["reason"].to_list() == [
-        "other_definition"
-    ]
-
-
-@pytest.fixture
-def con():
-    return connect()
 
 
 def test_a_total_that_cannot_be_made_costs_only_the_total(tmp_path, monkeypatch):

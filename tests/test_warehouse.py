@@ -1268,46 +1268,6 @@ def test_one_spec_reads_a_warehouse_and_the_units_saved_from_it(con, logs):
         assert route.index("skip") < route.index("zero")
 
 
-@pytest.mark.parametrize("days", [7, 14, None])
-def test_a_measures_window_is_saved_with_the_result(days, tmp_path, con, logs):
-    events = logs[1]
-    data = exposures(logs, {"spend": measure.total(events, days=days, **AMOUNT)})
-    # A mean is read from sums in the warehouse, a quantile from a row per unit.
-    for metric in (incr.mean("spend", missing="skip"), incr.quantile("spend", 0.5, missing="skip")):
-        spec = incr.Spec(arm="arm", control="a", metrics=[metric])
-        result = incr.analyze(data, spec)
-        saved = json.loads(result.provenance["measures"])
-        assert saved == {"spend": {"kind": "total", "days": days}}
-        result.save(tmp_path / "saved.json")
-        loaded = incr.load(tmp_path / "saved.json")
-        assert loaded.provenance["measures"] == result.provenance["measures"]
-        assert "measures" not in incr.analyze(data.units(spec).to_polars(), spec).provenance
-
-
-def test_a_saved_window_says_which_side_of_exposure_and_from_which_day(con, logs):
-    events = logs[1]
-    data = exposures(
-        logs,
-        {
-            "spend": measure.total(events, days=7, where=events.table["amount"] > 0, **AMOUNT),
-            "before": measure.total(events, pre_days=5, **AMOUNT),
-            "week_two": measure.occurred(events, band=(7, 14)),
-            "later": measure.occurred(events, band=7),
-            "kind_before": measure.latest(events, "kind"),
-            "kind_ever": measure.latest(events, "kind", ever=True),
-        },
-    )
-    result = incr.analyze(data, control="a", metrics=[incr.mean("spend", missing="skip")])
-    assert result.provenance["measures"] == (
-        '{"before": {"kind": "total", "pre_days": 5}, '
-        '"kind_before": {"kind": "latest", "pre_days": null}, '
-        '"kind_ever": {"kind": "latest"}, '
-        '"later": {"band": [7, null], "kind": "occurred"}, '
-        '"spend": {"days": 7, "kind": "total"}, '
-        '"week_two": {"band": [7, 14], "kind": "occurred"}}'
-    )
-
-
 HALF = pl.col("user").str.slice(1).cast(pl.Int64) % 3 == 0
 
 

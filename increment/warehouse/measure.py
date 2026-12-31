@@ -7,8 +7,6 @@ day of exposure counts whole, as after it. Rows are matched by the unit's column
 name in the events table as in the exposures.
 """
 
-import json
-from collections.abc import Mapping
 from dataclasses import KW_ONLY, dataclass
 
 from increment.errors import check_choice, check_count, refuse
@@ -269,20 +267,6 @@ def _measure(
     if kind not in UNDEFINED:
         check_choice("no_rows", no_rows, NO_ROWS)
     return Measure(kind, events, column, 0, days, pre_days, where, missing, no_rows)
-
-
-def counted(measures: Mapping[str, Measure]) -> str:
-    """What each measure counts, its kind and window, as the JSON text a result keeps."""
-    found = {}
-    for name, one in measures.items():
-        said = found[name] = {"kind": one.kind}
-        if one.pre_days is not None:  # the 0 of `latest` says before exposure, however long before
-            said["pre_days"] = None if one.kind == "latest" else one.pre_days
-        elif one.first:
-            said["band"] = [one.first, one.after]
-        elif one.kind != "latest":
-            said["days"] = one.after
-    return json.dumps(found, sort_keys=True)
 
 
 def counts_from_zero(events: Events, column: str) -> bool:

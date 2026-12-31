@@ -1,9 +1,7 @@
 """One estimate per experiment and scale: what a saved result gives a program, or why not."""
 
-import json
 import math
 import sys
-from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
@@ -19,7 +17,6 @@ SMALL_ARMS = 2000  # a smaller arm with fewer units than this makes its estimate
 REASONS = {
     "no_row": "the result has no single row for this metric and arm: with several arms, say which with arm=; check the metric's name",
     "shared_index": "the experiments share the error of the index's weights, which an average does not shrink",
-    "other_definition": "the experiment measured this metric another way: its kind, cap, floor, q, band or days differ from most others",
     "no_plain_estimate": "the result keeps no arm averages, arm errors or counts, or an arm has under two units",
     "no_error_on_scale": "the result has no error on this scale, so no estimate is possible",
 }
@@ -47,20 +44,14 @@ class ExperimentEstimate:
 class Read:
     row: ResultRow | None
     estimates: Mapping[str, ExperimentEstimate]  # by scale
-    definition: Mapping[str, object]  # only what the result says of the metric
     directed: bool = False  # the metric says which way is better, so a finding can judge it
-    made: str | None = None  # when the result was created, to break a tie in agree
     metrics: tuple[str, ...] = ()  # the names of the metrics the result declares
 
 
 def read(result: Result, metric: str, arm: str | None = None) -> Read:
     """The estimate of one metric and arm on each scale, or the reason it is left out."""
     spec_metric = next((m for m in result.spec.metrics if m.name == metric), None)
-    known = {
-        "definition": {} if spec_metric is None else _definition(result, spec_metric),
-        "made": result.provenance.get("created"),
-        "metrics": tuple(m.name for m in result.spec.metrics),
-    }
+    metrics = tuple(m.name for m in result.spec.metrics)
     rows = [
         r
         for r in result.rows
@@ -79,7 +70,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         row, reason = None, "no_row"
     if reason is not None:
         none = {scale: ExperimentEstimate(reason=reason) for scale in SCALES}
-        return Read(row=row, estimates=none, **known)
+        return Read(row=row, estimates=none, metrics=metrics)
 
     looks = result.spec.sequential is not None
     counts = _counts(row)
@@ -107,35 +98,9 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         for scale in SCALES
     }
     estimates["lift"] = _limited(estimates["lift"], row)
-    return Read(row=row, estimates=estimates, directed=spec_metric.better is not None, **known)
-
-
-def agree(reads: Mapping[str, Read]) -> dict[str, Read]:
-    """Leave out the reads that measure a key another way than most of the voters do."""
-    voters = {
-        name: r for name, r in reads.items() if any(e.y is not None for e in r.estimates.values())
-    }
-    keys = sorted({key for r in voters.values() for key in r.definition})
-    standing = {}
-    for key in keys:
-        votes = [(r.made or "", r.definition[key]) for r in voters.values() if key in r.definition]
-        counts = Counter(value for _, value in votes)
-        # The most common value; on a tie, the value of the vote made last.
-        standing[key] = max(votes, key=lambda vote: (counts[vote[1]], vote[0]))[1]
-    out = {}
-    for name, r in reads.items():
-        differs = name in voters and any(
-            standing[key] != value for key, value in r.definition.items()
-        )
-        if not differs:
-            out[name] = r
-            continue
-        estimates = {
-            scale: ExperimentEstimate(reason="other_definition", monitored=e.monitored)
-            for scale, e in r.estimates.items()
-        }
-        out[name] = replace(r, estimates=estimates)
-    return out
+    return Read(
+        row=row, estimates=estimates, directed=spec_metric.better is not None, metrics=metrics
+    )
 
 
 def _one(
@@ -237,53 +202,3 @@ def _counts(row: ResultRow) -> tuple[int, int] | None:
     if row.n_control is None or row.n_treatment is None:
         return None
     return row.n_control, row.n_treatment
-
-
-def _definition(result: Result, metric) -> dict[str, object]:
-    out: dict[str, object] = {
-        key: getattr(metric, key) for key in ("kind", "cap", "floor", "q", "band")
-    }
-    windows = _windows(result, metric)
-    for i, window in enumerate(windows):
-        if window is not None:
-            out[f"measure {i}"] = window
-    days = _days(result, metric, windows)
-    if days is not None:
-        out["days"] = days
-    return out
-
-
-def _windows(result: Result, metric) -> list[tuple[object, ...] | None]:
-    """What each measured column of a warehouse metric counts, in order: its kind and window;
-    None where the result does not say, which differs from nothing."""
-    measures = result.provenance.get("measures")
-    if measures is None:
-        return [None] * len(metric.measured)
-    saved = json.loads(measures)
-    return [_window(saved[column]) if column in saved else None for column in metric.measured]
-
-
-def _window(measure: dict) -> tuple[object, ...]:
-    """The kind of one measure and its window: days ("all" for no end), a band, or days before
-    exposure."""
-    kind = measure["kind"]
-    if "days" in measure:
-        return (kind, "days", "all" if measure["days"] is None else measure["days"])
-    if measure.get("band") is not None:
-        return (kind, "band", tuple(measure["band"]))
-    if "pre_days" in measure:
-        return (kind, "pre_days", measure["pre_days"])
-    return (kind, None, None)
-
-
-def _days(result: Result, metric, windows: list) -> object | None:
-    """The metric's window: its days, "all" for no end, or a band (first, after), where every
-    measured column says the same. From the spec, or from the warehouse measures."""
-    if metric.days is not None:
-        return metric.days
-    if result.spec.date is not None:
-        return "all"
-    if not windows or None in windows or len({window[1:] for window in windows}) != 1:
-        return None
-    _, label, value = windows[0]
-    return value if label in ("days", "band") else None

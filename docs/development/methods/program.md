@@ -56,13 +56,9 @@ A probe, not the package, draws 400,000 sets of averages directly (2,500 units a
 
 The rule rests on one derivation. An arm's average adjusted at the pooled covariate mean keeps `1 - R² × (the other arm's share of the units)` of its plain variance: `1 - R²/2` at even arms, so at least half. The plain errors therefore still set the limit.
 
-## 3. The same metric everywhere
+## 3. One metric, read by its name
 
-Pooled results must share one definition: the kind, the cap, the floor, a percentile's `q`, the band and the days. `definition["days"]` is the metric's `days` where it has one; otherwise `all` for a dated result; otherwise the window that every measured column of a warehouse metric shares, which may be a count, `all`, or a band `(first, after)`. Where the window is not the same for every column, the result has no `days`. A result without `days` is not compared on it; one whose known days differ from the kept value is left out.
-
-A warehouse result also keeps, for each measured column, its kind and its window in `provenance["measures"]`: a count of days (`all` for no end), a band `(first, after)`, or the days before exposure. These are compared column by column, in the metric's order: a total of 7 days is not averaged with a daily average of 7 days, and a ratio whose denominator counts 3 days is not averaged with one counting 7. A column with no saved entry is unknown and is not compared. The days are kept only where every measured column says the same.
-
-Each result with an estimate on either scale votes field by field. The value most results share is kept; a tie goes to the result made last. A result that measured the metric another way is left out (`other_definition`).
+Results are pooled by the metric's name. Each result's estimate of that metric is used as it is: the record does not compare its kind, cap, floor, quantile, band or days with the others', so a 7-day and a 28-day metric of one name are pooled without a word.
 
 ## 4. The average
 
@@ -115,7 +111,6 @@ An experiment counts where it launched, its units are above zero, and it has a d
 - `total` is the fitted model's total, with the counted units as weights; its ends are the model's ends.
 - `corrected`, in the experiments table, is each counted experiment's effect from that model.
 - `measured` is the sum of units times the plain difference.
-- `days` is `definition["days"]` (section 3) where the included results agree on one whole number of days; a band or `all` is not shown there, and otherwise it is missing.
 
 The total assumes effects add without overlap and that each unit is counted once over the metric's window. On a scale's line the average is the plain mean. A failed fit leaves out the next-experiment fields and the total. `launched_without_units` and `launched_left_out` name launched experiments that do not count.
 
@@ -129,7 +124,6 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 | `allocation_mismatch` | experiment | the arm sizes do not fit the planned shares |
 | `trigger_mismatch` | experiment | all users fit the planned shares, and those the trigger picked do not |
 | `shared_index` | experiment | a long-term metric: its error shares the index's weights |
-| `other_definition` | experiment | kind, cap, floor, `q`, band, days, or a warehouse column's kind or window differ from most results |
 | `not_randomized` | experiment | units chose their arm (an observational design), so nothing is read |
 | `no_plain_estimate` | experiment | a plain read lacks an arm's average, error or count, or an arm has under two units |
 | `no_error_on_scale` | experiment | no usable error on this scale |
@@ -158,11 +152,11 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 - Clusters: no cluster rule. Without arm errors the lift is averaged uncorrected, and no note says so; read plain, it gets `no_plain_estimate`.
 - Segments: the row with no segment is read; a result whose rows all have a segment gives `no_row`.
 - Looks: read plain and entered as measured (section 6), noted `monitored`.
-- Caps and floors: part of the definition (`other_definition`). Percentiles and retention: the same rules, with `q` and the band compared.
+- Caps, floors, percentiles and retention: read like any other metric, and pooled without a check that they match (section 3).
 - Long-term metrics (`shared_index`) and encouragement designs (`no_row`) are left out.
 - Observational designs are left out (`not_randomized`) before any other rule.
 - Several arms: `arm=` names the treatment arm; without it, several treatment arms give `no_row`.
-- A warehouse: the same saved result; its measured days are in `provenance["measures"]`.
+- A warehouse: the same saved result, read like any other.
 
 ## 11. What was measured
 

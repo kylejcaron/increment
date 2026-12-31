@@ -126,7 +126,6 @@ class Shipped:
     measured: float | None = None  # sum of units times the measured difference
     launched: int = 0  # the experiments that launched
     counted: int = 0  # those launched with units above zero, included on diff
-    days: int | None = None  # the days the included results say, where they say one
     reason: str | None = None
 
 
@@ -241,14 +240,13 @@ def record(
             route=one_of("arm", arms),
             reason="none of the results read has this treatment arm",
         )
-    reads = reading.agree(reads)
     found = tuple(
         _line(name, reads.get(name), launched=did, units=size)
         for name, did, size in zip(names, launched, units, strict=True)
     )
     counted = _counted(found)
     scales = [_scale(scale, names, reads, counted) for scale in reading.SCALES]
-    shipped, corrected = _shipped(found, counted, scales[-1], reads)
+    shipped, corrected = _shipped(found, counted, scales[-1])
     found = tuple(replace(line, corrected=corrected.get(line.experiment)) for line in found)
     return TrackRecord(
         metric=metric,
@@ -538,7 +536,6 @@ def _shipped(
     lines: Sequence[ExperimentLine],
     counted: Mapping[str, ExperimentLine],
     scale: _Scale,
-    reads: Mapping[str, reading.Read],
 ) -> tuple[Shipped, dict[str, float]]:
     """What the launched experiments added, from the model of the differences, and the model's
     effect of each experiment counted."""
@@ -548,13 +545,7 @@ def _shipped(
     measured = 0.0
     for line in counted.values():
         measured += line.units * line.diff
-    days = [reads[name].definition.get("days") for name in scale.names]  # they agree
-    found = Shipped(
-        launched=launched,
-        counted=len(counted),
-        measured=measured,
-        days=next((one for one in days if type(one) is int), None),
-    )
+    found = Shipped(launched=launched, counted=len(counted), measured=measured)
     if len(scale.names) < 2:
         return replace(found, reason="too_few_experiments"), {}
     if scale.model is None or scale.model.total is None:
@@ -577,13 +568,12 @@ def _amount(value: float) -> str:
 
 def _total(shipped: Shipped) -> str:
     """The total of what was launched, its range, the plain sum, and how much of it was counted."""
-    days = "" if shipped.days is None else f", over {shipped.days} days"
     return (
         "shipped: units times each launched experiment's modelled difference add up to "
         f"{_amount(shipped.total)} in all, with a 95% range between {_amount(shipped.lower)} and "
         f"{_amount(shipped.upper)}; units times measured difference add up to "
         f"{_amount(shipped.measured)}; {shipped.counted} of {shipped.launched} launched "
-        f"experiments are counted{days}"
+        "experiments are counted"
     )
 
 

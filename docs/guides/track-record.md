@@ -204,7 +204,6 @@ shape: (1, 2)
 | `allocation_mismatch` | The arms were not split as planned. | Find the cause before you use the result. |
 | `trigger_mismatch` | The triggered units were not split as planned. The result's decision uses this word. | Find the cause before you use the result. |
 | `no_row` | The result has several treatment arms and `arm=` is not given, or the metric's name is wrong. | Pass `arm=`, or check the name. |
-| `other_definition` | The metric is measured another way: its kind, cap, floor, quantile, band or days differ from most others. For a metric read from a warehouse, also what each measure counts (a total, or a daily average) and over which days. | Measure it the same way, or leave it out. |
 | `shared_index` | The experiments share the error of the index's weights, which an average does not shrink. | Leave it out of the record. |
 | `no_plain_estimate` | The result keeps no arm averages, arm errors or counts, or an arm has under two units. | Analyse it again and save a new run, or leave it out. |
 | `no_error_on_scale` | The result has no error on this scale, so no estimate is possible. | Analyse it again, or leave it out. |
@@ -239,20 +238,18 @@ Each lift first loses the small lean that a ratio of two noisy averages has, whe
 f"{record.shipped.total:,.0f}", f"{record.shipped.lower:,.0f}", f"{record.shipped.upper:,.0f}"
 f"{record.shipped.measured:,.0f}"
 record.shipped.launched, record.shipped.counted
-record.shipped.days, record.shipped.reason
+record.shipped.reason
 ```
 
 ```text
 ('203,538', '173,081', '234,118')
 '206,304'
 (5, 5)
-(None, None)
 ```
 
 - `total`: the model's sum of units times each experiment's effect, with `lower` and `upper` as its 95% range. The model weighs each experiment by its units. Here the total is below `measured`. Launches are usually picked for doing well, so their measured effects run high, and the model allows for that, which can put the total below the plain sum.
 - `measured`: the plain sum of units times the measured difference. Use it to check `total` against your own count.
 - `launched` and `counted`: how many changes shipped, and how many have units and a difference.
-- `days`: the days of outcome each unit's effect covers, where the results say them. It is empty here, because the metric has no `days=`. Results that measured another window are left out as `other_definition`.
 - `reason`: why there is no total. `measured` and the counts are still given when there is no total, for want of experiments or of the model; with `no_launches`, only `launched` is given.
 
 Count units yourself: for 40,000 new users a week over 13 weeks, `units = 40_000 * 13`.
