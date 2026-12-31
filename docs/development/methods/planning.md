@@ -194,7 +194,7 @@ Run once on the built planner: Normal values with mean 20 (an effect multiplies 
 | 20 | 11 | two, 36% of the variance | 50% | 0 | 27, 27 | 0.802 | 0.787 | 4,000 |
 | refunds of 3.1% | 0.01 | none | 50% | 0 | 3,758, 3,758 | 0.800 | 0.792 | 4,000 |
 
-The row with two covariates is the one the plan approximates, as its test has fewer degrees of freedom than Welch's (§3.3.1). At about 11 units an arm the analysis withheld that row for `high_leverage` in 22.6% of experiments; no plan allows for a withheld row.
+The row with two covariates is the one the plan approximates, as its test has fewer degrees of freedom than Welch's (§3.3.1). Its read is 1.5 points under its plan, outside the 0.01 that the other rows hold to. The plan does not allow for that; the size is the one `incr.sample_size` gives, and the gap is not closed.
 
 Seconds for `incr.sample_size` of a rate by its counts, on a busy laptop (wall, CPU):
 
