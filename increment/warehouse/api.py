@@ -119,13 +119,20 @@ def _summed(
     return source
 
 
-def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
-    """A row per unit in memory with the columns a spec names, checked as an analysis checks them,
-    and the spec that reads those rows as one of a dataframe.
+def units(
+    data: object, spec: Spec, needs: Mapping[str, Needs] | None = None, *, control: bool = True
+) -> tuple[pa.Table, Spec]:
+    """A row per unit in memory with the columns a spec and `needs` name, checked as an analysis
+    checks them, and the spec that reads those rows as one of a dataframe. A decimal column that
+    `needs` alone name comes as a double: the nearest float, as a dataframe of floats holds.
     """
-    needs = {metric.name: Needs(values=True) for metric in spec.metrics or ()}
-    source = _source(data, spec, needs, split_by(None, spec), ())
+    if needs is None:
+        needs = {metric.name: Needs(values=True) for metric in spec.metrics or ()}
+    source = _source(data, spec, needs, split_by(None, spec), (), control=control)
     source.fetched = True  # without a metric too
+    measured = {name for metric in source.metrics for name in metric.columns}
+    asked = (name for need in needs.values() for name in need.columns)
+    source.floats = tuple(set(asked) - measured - {UPTAKE, TAKEN})
     return source.rows()
 
 
@@ -171,6 +178,7 @@ class _UnitStatement:
     cubed = False  # whether products of three columns are summed too, and by arm what they came to
     cubes: Mapping[str, dict[tuple[int, int, int], float]] = MappingProxyType({})
     kept = False  # whether the sums are for `incr.summarize`, which keeps nothing else
+    floats: tuple[str, ...] = ()  # columns to fetch as doubles where they are decimals
 
     def __init__(
         self,
@@ -242,6 +250,7 @@ class _UnitStatement:
             ready = units.counted if self.spec.sequential is None else units.settled
             wanted += ["exposed_day", "taken_day"] if self.uptake is not None else []
             rows = units.filter(ready).select("unit", "arm", "exposed", *wanted)
+            rows = _doubled(rows, [f"value_{name}" for name in self.floats])
             parts.append(step("rows", rows.mutate(part=ibis.literal("units"))))
         else:
             self.sums = Sums(
@@ -561,9 +570,8 @@ class _LazyTable(_UnitStatement):
     def fetching(self) -> Statement:
         """The statement for the rows of the columns that an analysis needs."""
         query = Statement(connection([self.data]))
-        query.step(
-            "rows", self.data.select(*dict.fromkeys([*self.columns.values(), *self.named()]))
-        )
+        rows = self.data.select(*dict.fromkeys([*self.columns.values(), *self.named()]))
+        query.step("rows", _doubled(rows, self.floats))
         return query
 
     def reading(self) -> Reading:
@@ -956,6 +964,14 @@ class _Exposed(_UnitStatement):
             trigger=triggered(self.trigger(), arms),
             segment_arms=split_arms(self.segment_arms, self.spec.by),
         )
+
+
+def _doubled(table: object, names: Collection[str]) -> object:
+    """The table with its decimal columns among `names` as doubles."""
+    decimals = [name for name in names if table[name].type().is_decimal()]
+    if not decimals:
+        return table
+    return table.mutate(**{name: table[name].cast("float64") for name in decimals})
 
 
 def _shortened(values: pa.ChunkedArray) -> np.ndarray:

@@ -215,6 +215,83 @@ def test_a_bandit_reads_a_table_in_a_warehouse_as_it_reads_a_dataframe(con):
     assert found.expected == pytest.approx(wanted.expected)
 
 
+def _varied() -> pl.DataFrame:
+    """Arm a says yes 60 times in 200 everywhere. Arm b depends on the price for a unit that has
+    not paid and on the visits for one that has. Twelve more units each lack one property.
+    """
+    yes = {(False, "price", False): 10, (False, "price", True): 90}
+    yes |= {(True, "visits", False): 50, (True, "visits", True): 130}
+    rows = []
+    for paid, high_visits, high_price, arm in product(
+        (False, True), (False, True), (False, True), ("a", "b")
+    ):
+        visits, price = 6 if high_visits else 2, 0.57 if high_price else 0.56
+        said = yes[paid, "visits", high_visits] if paid else yes[paid, "price", high_price]
+        said = 60 if arm == "a" else said
+        rows += [(arm, visits, paid, price, int(at < said)) for at in range(200)]
+    for at in range(12):
+        lacking = [2, False, 0.56]
+        lacking[at % 3] = None
+        rows.append(("ab"[at % 2], *lacking, at % 4 == 0))
+    arm, visits, paid, price, y = zip(*rows, strict=True)
+    columns = {"arm": arm, "visits": visits, "paid": paid, "price": price}
+    return pl.DataFrame(columns | {"y": [int(one) for one in y]}).with_row_index("user")
+
+
+VARIED = {"arm": "arm", "unit": "user", "metrics": [incr.conversion("y")], "maximize": "y"}
+
+
+@pytest.mark.integration
+def test_a_bandit_finds_in_a_warehouse_the_groups_of_a_dataframe(con):
+    frame = _varied()
+    stored = _stored(con, "varied", frame.with_columns(pl.col("price").cast(pl.Decimal(10, 2))))
+    said = VARIED | {"vary_by": ["visits", "paid", "price"]}
+    wanted = incr.assignment.bandit_weights(frame, **said)
+    found = incr.assignment.bandit_weights(stored, **said)
+    assert {name for group in wanted.segments for name in group.when} == set(said["vary_by"])
+    assert found.units == wanted.units == len(frame)
+    assert found.arms == wanted.arms and found.revision == wanted.revision
+    for mine, theirs in zip(found.segments, wanted.segments, strict=True):
+        assert (mine.segment, mine.when, mine.units) == (theirs.segment, theirs.when, theirs.units)
+        assert mine.arms == theirs.arms
+        assert mine.chance_right_pick == pytest.approx(theirs.chance_right_pick, abs=1e-4)
+    lacking = [
+        [n.details for n in one.notes if n.code == "missing_property"] for one in (found, wanted)
+    ]
+    assert len(lacking[0]) == 3 and lacking[0] == lacking[1]
+    at_cut = {"visits": 6, "paid": False, "price": 0.57}
+    group = wanted.for_unit(at_cut).segment
+    assert found.for_unit(at_cut).segment == group
+    assert found.for_unit(at_cut | {"price": 0.56}).segment != group
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("column", "code"),
+    [
+        ("plan", "unknown_column"),
+        ("arm", "conflicting_option"),
+        ("user", "conflicting_option"),
+        ("y", "conflicting_option"),
+        ("day", "unsupported"),
+        ("tags", "unsupported"),
+    ],
+)
+def test_a_bandit_refuses_a_column_of_a_warehouse_table_from_its_schema(column, code, con):
+    frame = _varied()
+    twice = pl.concat([frame, frame[:2]])  # any read of its rows would refuse these instead
+    twice = twice.with_columns(day=pl.lit(DAY), tags=pl.concat_list("visits"))
+    stored = _stored(con, "refused", twice)
+    refused = []
+    for table in (stored, twice):  # as the dataframe is refused
+        with pytest.raises(incr.IncrementError) as caught:
+            incr.assignment.bandit_weights(table, **VARIED, vary_by=[column])
+        found = caught.value
+        refused.append((found.code, found.field, found.route, set(found.allowed or ())))
+    assert refused[0][:2] == (code, "vary_by")
+    assert refused[0] == refused[1]
+
+
 @pytest.mark.integration
 def test_a_bandit_counts_the_units_a_trigger_picked(con):
     said = {"metrics": [incr.mean("y"), incr.conversion("hit")], "maximize": "y"}

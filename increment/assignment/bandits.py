@@ -28,6 +28,7 @@ from increment.moments import Moments, covariance
 from increment.moments import mean as mean_of
 from increment.reading import (
     check_summary,
+    schema,
     source_of,
     spelled_allocation,
     summary_notes,
@@ -164,9 +165,9 @@ def bandit_weights(
         refuse("invalid_option", field="arms", value=arms, route=f"{route}, or a Summary")
     if vary_by is not None:
         _check_vary_by(vary_by)
-    if vary_by is not None and (isinstance(arms, (Mapping, Summary)) or source_of(arms)):
-        route = "arms=<a dataframe with a row for each unit>"
-        reason = "groups are read from the rows of a dataframe in memory"
+    if vary_by is not None and isinstance(arms, (Mapping, Summary)):
+        route = "arms=<a table with a row for each unit>"
+        reason = "groups are read from the rows of a table"
         refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
     if isinstance(arms, Mapping):
         check_names(given)
@@ -535,25 +536,38 @@ def _check_vary_by(names: object) -> None:
 
 def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
     """Refuse a `vary_by=` column that the call reads for something else or the table lacks, or
-    that holds a date, a decimal or nothing a group can split on.
+    that holds a date, nothing a group can split on or, in memory, a decimal. A warehouse is
+    asked for its schema alone, and hands a decimal over as a float.
     """
-    frame = open_table(data, "arms")
+    source, frame, declared = source_of(data), None, {}
+    if source:
+        kinds = schema(data)
+        if source == "ibis":
+            held = data.columns
+        else:  # an `Exposures` names its own arm and unit
+            held, declared = data.table.columns, data.declares
+        columns = tuple(dict.fromkeys([*held, *kinds]))
+    else:
+        frame = open_table(data, "arms")
+        columns = tuple(frame.columns)
     metric_columns = (column for metric in spec.metrics or () for column in metric.columns)
-    taken = {spec.arm, spec.unit, *metric_columns}
+    taken = {spec.arm or declared.get("arm"), spec.unit or declared.get("unit"), *metric_columns}
     for name in names:
         if name in taken:
             route = "vary_by=<columns other than the arm's, the unit's, the goal's and the bar's>"
             reason = "the call already reads it as the arm, the unit or a metric"
             refuse("conflicting_option", field="vary_by", value=name, route=route, reason=reason)
-        if name not in frame.columns:
-            columns = tuple(frame.columns)
+        if name not in columns:
             route = one_of("vary_by", columns)
             refuse("unknown_column", field="vary_by", value=name, allowed=columns, route=route)
-        column = frame[name]
-        kind = holds(column)
-        decimal = column.dtype == nw.Decimal or (
-            column.dtype == nw.Object and any(isinstance(v, Decimal) for v in column.to_list())
-        )
+        if frame is None:
+            kind, decimal = kinds.get(name), False
+        else:
+            column = frame[name]
+            kind = holds(column)
+            decimal = column.dtype == nw.Decimal or (
+                column.dtype == nw.Object and any(isinstance(v, Decimal) for v in column.to_list())
+            )
         if decimal:
             route = f"arms=<the table with '{name}' as floats>"
             reason = "a decimal is read to within its last digit, which can move a unit over a cut"
@@ -626,7 +640,7 @@ def _table(
         read[1] if len(read) > 1 else None,
         units,
         notes,
-        spec.unit,
+        spec.unit if rows is None else rows.names["unit"],  # data may name its own
         rows,
         needs,
         used[0],

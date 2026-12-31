@@ -2202,6 +2202,42 @@ def test_a_dimension_holds_from_one_day_to_the_next(tmp_path, con):
         assert plan == expected
 
 
+def test_a_bandit_finds_the_groups_of_a_breakout_of_an_experiment(tmp_path, con):
+    """The property says of arm b's units who bought and of arm a's who did not, so that the arms
+    change places between its two values; every thirteenth unit has none.
+    """
+    units = incr.warehouse.load(written(tmp_path), con).exposures("checkout").units()
+    held = units.to_polars().select("user", "group_id", "bought")
+    plan = [
+        None if at % 13 == 0 else "pro" if (arm == "b") == bool(bought) else "free"
+        for at, (arm, bought) in enumerate(held.select("group_id", "bought").iter_rows())
+    ]
+    table = held.select("user").with_columns(plan=pl.Series(plan, dtype=pl.String))
+    con.create_table("picked", table.to_arrow(), overwrite=True)
+    text = FILES.replace("plan_known AS plan FROM users", "plan FROM picked").replace(
+        'SELECT id AS "user", plan', 'SELECT "user", plan'
+    )
+    text = text.replace("control_group: a", "control_group: a\n    breakouts: [{property: plan}]")
+    log = incr.warehouse.load(written(tmp_path, text), con).exposures("checkout")
+    said = {"metrics": [incr.conversion("bought", missing="skip")], "maximize": "bought"}
+    said |= {"vary_by": ["plan"]}
+    named = {"arm": log.arm, "unit": log.unit}
+    wanted = incr.assignment.bandit_weights(log.units().to_polars(), **named, **said)
+    found = incr.assignment.bandit_weights(log, **said)
+    assert [group.segment for group in wanted.segments] == ["plan=free", "plan=pro"]
+    assert found.unit == wanted.unit == log.unit and found.units == wanted.units
+    assert found.arms == wanted.arms
+    for mine, theirs in zip(found.segments, wanted.segments, strict=True):
+        assert (mine.segment, mine.when, mine.units) == (theirs.segment, theirs.when, theirs.units)
+        assert mine.arms == theirs.arms
+    assert [n.details for n in found.notes if n.code == "missing_property"] == [
+        n.details for n in wanted.notes if n.code == "missing_property"
+    ]
+    with pytest.raises(IncrementError) as caught:
+        incr.assignment.bandit_weights(log, **said | {"vary_by": [log.arm]})
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", "vary_by")
+
+
 def test_the_arms_are_checked_day_by_day_in_every_source(con):
     """2% treated for five days and then 18%, declared a tenth: the total fits and no day before."""
     rows = [

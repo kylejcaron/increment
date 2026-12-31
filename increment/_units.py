@@ -93,8 +93,9 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "schema": ("data",),  # of a data source -> cells.Schema, what each name of it holds
     # -> reading.Summary, split by each column of `by` and, as the spec says, by day
     "summary": ("data", "spec", "by", "needs"),
-    # of a warehouse's data -> (a row per unit in memory, the spec that reads those rows)
-    "units": ("data", "spec"),
+    # of a warehouse's data -> (a row per unit in memory, the spec that reads those rows);
+    # needs: what columns to fetch, None for each metric's values; control: whether arms are compared
+    "units": ("data", "spec", "needs", "control"),
     # of a warehouse's data and one metric -> (its Summary without needs, {arm: {(i, j, k): the sum
     # over units of three columns' distances from `Moments.ref`, i <= j <= k}}, {arm: its clusters
     # none of whose units has its window over}); of clusters the last alone, of units not that

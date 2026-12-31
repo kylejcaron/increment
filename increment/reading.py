@@ -157,10 +157,13 @@ def summary_of(
 
 
 def unit_table(data: object, spec: Spec, needs: Mapping[str, Needs]) -> UnitTable:
-    """The rows of a table with a row for each unit, checked as `summary_of` checks them.
+    """The rows of a table with a row for each unit, checked as `summary_of` checks them; a
+    warehouse hands them over first.
 
     No control is needed. The asked columns are read with the metric values.
     """
+    if word := source_of(data):
+        data, spec = _units.require(word, "units")(data, spec, needs, control=False)
     spec.names(control=False)
     return check_table(data, spec, needs, (), control=None)
 
