@@ -127,9 +127,10 @@ NOTES = {
     "weights_error_left_out": "the test for a difference, the spread and "
     "`incr.heterogeneity.contrast` leave out the error that a long-term metric's rows share; where "
     "segments move different inputs they find differences too often",
-    "shared_error_unknown": "the table does not show how much of a long-term row's error its "
-    "segments share, so pooled and shrunken effects and a rollout's chances can be too sure: give "
-    "the result, or a table of full detail from this release",
+    "shared_error_unknown": "the table lacks `users_diff_se`, `users_log_lift_se` or `weights_df`, "
+    "which show how much of a long-term row's error its segments share, so pooled and shrunken "
+    "effects and a rollout's chances can be too sure: analyze the experiment again and give its "
+    "full-detail table, or give the result",
     "few_clusters": "with so few clusters intervals can be too narrow",
     "imprecise_denominator": "a ratio's denominator is imprecise",
     "skewed_denominator": "a ratio's denominator is skewed for this many units",

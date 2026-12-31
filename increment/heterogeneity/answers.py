@@ -438,6 +438,15 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
+def _unread(row: ResultRow, *, weighted: bool) -> bool:
+    """Whether a long-term row's shared error is unread: a users' error or the df is missing."""
+    for scale in ALONE:
+        own, alone = getattr(row, ERRORS[scale]), row.extra.get(ALONE[scale])
+        if own is not None and (alone is None or (not weighted and own > alone)):
+            return True
+    return False
+
+
 def _small(
     key: tuple, members: Collection[ResultRow], word: str = "segments", omit: str | None = None
 ) -> list[Note]:
@@ -468,16 +477,10 @@ def _small(
                 "so differences are found too often"
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
-    if any(WEIGHTS_DF in row.extra for row in members):
+    weighted = any(WEIGHTS_DF in row.extra for row in members)
+    if weighted:
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
-    # Without a row's users' error, its error cannot be split into what its segments share.
-    if any(
-        row.method == "index"
-        and any(
-            getattr(row, ERRORS[s]) is not None and row.extra.get(ALONE[s]) is None for s in ALONE
-        )
-        for row in members
-    ):
+    if any(row.method == "index" and _unread(row, weighted=weighted) for row in members):
         notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
     return [note for note in notes if note.code != omit]
 
