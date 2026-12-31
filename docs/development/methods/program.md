@@ -76,7 +76,7 @@ The correction is for each experiment that has arm errors:
 
 The mean of the logarithm of an average sits below the logarithm of the mean by about `q / 2` (Lajeunesse 2015, "Bias and correction for the log response ratio in ecological meta-analysis", Ecology 96(8)). An experiment without arm errors keeps its `y`, and no note says so.
 
-The error is `sqrt(sum v) / K`, as for differences. The error is not widened for skew, and no note says when arms are skewed. Measured on the simulated programmes, the average lift's range held 93.8% of the time where effects were alike and 94.4% with a few very large effects, against 94.5% and 94.8% with the widening and the bands.
+The error is `sqrt(sum v) / K`, as for differences. The error is not widened for skew, and no note says when arms are skewed. Measured on the simulated programmes, the average lift's range held 93.8% of the time where effects were alike and 94.4% with a few very large effects, against 94.5% and 94.8% with the widening and the bands (section 11 gives the groups and their source).
 
 The ends of a lift average are Student's t on the Satterthwaite degrees of freedom.
 
@@ -166,7 +166,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 
 ## 11. What was measured
 
-The Next and Total columns below were measured under the exact integration that the grid replaced; section 5 gives how far the grid moves those numbers. They were not re-run on the grid. The lift columns (Average lift, Next lift) and the lift shares were measured with the widened error and the bands that the lift change removed, and have not been measured since.
+The Next and Total columns below were measured under the exact integration that the grid replaced; section 5 gives how far the grid moves those numbers. They were not re-run on the grid. The lift columns (Average lift, Next lift) were measured with the widened error and the bands that the lift change removed, and have not been measured since. The lift shares in section 4 were scored again on those same saved runs, with the first correction in place. The average lift's range held 93.8% of the time over the settings with alike effects (the `-a-` settings: 12 settings, 2,400 programmes) and 94.4% over the settings with a few very large effects (the `-b-` settings: 7 settings, 1,400 programmes). The widened code held 94.5% and 94.8% over the same groups (the `old` column of `.superpowers/measure/summary_final.md`). The package was not re-run. The scoring script is `.superpowers/measure/score_lift_shift.py` in the working tree, not committed; its output is `scores_lift.json`.
 
 The simulation is [simulate_track_record.py at d7195c0da](https://github.com/kylejcaron/increment/blob/d7195c0daa7050d120b92cfd0e27b944ebb48f5d/scripts/simulate_track_record.py). It ran with seed 20261230 and 200 programmes a setting, each through `incr.analyze`, `incr.Store` and `incr.program.record`: the first fourteen settings at package commit `d0a94356c`, the five added at `6eb5060ac`. No package code changed between them. The rows with looks were run under the look correction that the record applied from ten experiments on, before it was removed (section 6). They describe that method. The plain averages with looks at ten or more experiments have not been simulated since.
 
