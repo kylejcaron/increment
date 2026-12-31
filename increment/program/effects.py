@@ -20,8 +20,6 @@ NOT_A_NUMBER = "the model's density is not a number anywhere on its grid"
 Seq = Sequence[float]
 Box = list[tuple[float, float]]
 Maps = list[tuple[float, float] | None]  # per axis: a centre and a scale, or none
-Nodes = list[np.ndarray]  # mu, s, b - s, p at each node
-Trio = tuple[np.ndarray, np.ndarray, np.ndarray]
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +53,7 @@ def fit(y: Seq, se: Seq, weights: Seq | None = None) -> ProgramEffects:
     effects = np.zeros(len(y))
     for i in range(0, len(weight), per):
         at = slice(i, i + per)
-        density, mean, variance = _given(y, v, a, [one[at] for one in nodes], moments=True)
+        density, mean, variance = _given(y, v, a, nodes[:, at], moments=True)
         share[at] = weight[at] * np.exp(density - top)
         effects += share[at] @ mean
         totals[at] = mean @ use
@@ -64,14 +62,12 @@ def fit(y: Seq, se: Seq, weights: Seq | None = None) -> ProgramEffects:
     if not 0.0 < mass < math.inf:
         raise ArithmeticError(NOT_A_NUMBER)
     effects = effects / mass
-    shape = (FINE[0], -1)
-    share = (share / mass).reshape(shape)
-    mu, s, more, p, totals, variances = (one.reshape(shape) for one in (*nodes, totals, variances))
-    outer = share.sum(axis=0)
+    every = np.stack([share / mass, *nodes, totals, variances]).reshape(7, FINE[0], -1)
+    outer = every[0].sum(axis=0)
     kept = outer > 1e-12 * outer.max()
-    share, mu, totals, variances = (one[:, kept] for one in (share, mu, totals, variances))
-    s, more, p = (one[0, kept] for one in (s, more, p))
-    outer, b = outer[kept], s + more
+    outer = outer[kept]
+    share, mu, (s, *_), (more, *_), (p, *_), totals, variances = every[:, :, kept]
+    b = s + more
 
     centre, loose = _over_mu(share, outer, mu, 0.0)
     weight = np.concatenate([outer * (1.0 - p), outer * p])
@@ -95,9 +91,9 @@ def fit(y: Seq, se: Seq, weights: Seq | None = None) -> ProgramEffects:
     )
 
 
-def _grid(box: Box, sizes: Seq, maps: Maps) -> tuple[list[np.ndarray], Nodes, np.ndarray]:
-    """The nodes and weights of a box. Gauss-Legendre in t; an axis with a centre and a scale
-    is centre + scale sinh(t), fine near its centre and wide far off."""
+def _grid(box: Box, sizes: Seq, maps: Maps) -> tuple[list[np.ndarray], np.ndarray, np.ndarray]:
+    """The axes, nodes (rows mu, s, b - s, p) and weights of a box. Gauss-Legendre in t; an axis
+    with a centre and a scale is centre + scale sinh(t), fine near its centre and wide far off."""
     axes, weights = [], []
     for (low, high), size, about in zip(box, sizes, maps, strict=True):
         centre, scale = about or (0.0, 1.0)
@@ -107,13 +103,13 @@ def _grid(box: Box, sizes: Seq, maps: Maps) -> tuple[list[np.ndarray], Nodes, np
         t = ends[0] + (ends[1] - ends[0]) * (at + 1.0) / 2.0
         axes.append(centre + scale * (np.sinh(t) if about else t))
         weights.append(weight * (np.cosh(t) if about else 1.0))
-    nodes = [one.ravel() for one in np.meshgrid(*axes, indexing="ij")]
+    nodes = np.stack(np.meshgrid(*axes, indexing="ij")).reshape(len(axes), -1)
     return axes, nodes, np.prod(np.meshgrid(*weights, indexing="ij"), axis=0).ravel()
 
 
 def _given(
-    y: np.ndarray, v: np.ndarray, a: float, nodes: Nodes, *, moments: bool
-) -> np.ndarray | Trio:
+    y: np.ndarray, v: np.ndarray, a: float, nodes: np.ndarray, *, moments: bool
+) -> np.ndarray | tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Each node's log density; with `moments`, also each effect's mean and variance there."""
     mu, s, more, p = nodes
     b = s + more
@@ -144,8 +140,8 @@ def _narrow(
     per = max(1, ELEMENTS // len(y))
     for _ in range(PASSES):
         axes, nodes, _ = _grid(box, COARSE, maps)
-        blocks = [[one[i : i + per] for one in nodes] for i in range(0, len(nodes[0]), per)]
-        density = np.concatenate([_given(y, v, a, block, moments=False) for block in blocks])
+        blocks = [nodes[:, i : i + per] for i in range(0, nodes.shape[1], per)]
+        density = np.concatenate([_given(y, v, a, one, moments=False) for one in blocks])
         density = density.reshape(COARSE)
         top = density.max()
         if not math.isfinite(top):
@@ -167,10 +163,8 @@ def _over_mu(
     return centre, (share * (variance + mean * mean)).sum(axis=0) / outer - centre * centre
 
 
-def _ends(
-    weight: np.ndarray, mean: np.ndarray, sd: np.ndarray, alpha: float = 0.05
-) -> tuple[float, float]:
-    """The two ends of a mixture of Normals; NaN where an end cannot be bracketed."""
+def _ends(weight: np.ndarray, mean: np.ndarray, sd: np.ndarray) -> tuple[float, float]:
+    """The ends of 95% of a mixture of Normals; NaN where an end cannot be bracketed."""
     weight = weight / weight.sum()
     sd = np.maximum(sd, 1e-300)
     low, high = float((mean - 9.0 * sd).min()), float((mean + 9.0 * sd).max())
@@ -181,7 +175,7 @@ def _ends(
     try:
         return tuple(
             float(optimize.brentq(beyond, low, high, args=(level,), xtol=1e-12 * (high - low)))
-            for level in (alpha / 2, 1 - alpha / 2)
+            for level in (0.025, 0.975)
         )
     except ValueError:
         return math.nan, math.nan

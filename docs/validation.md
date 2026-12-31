@@ -73,7 +73,7 @@ To get a simulated number again, run `uv run python -m validation <topic>` in a 
 
 Adjusting for a number and a category together was simulated with equal arms, an outcome linear in the number and a fixed shift per category, in 4,000 experiments per figure: the 95% intervals of the lift held the true lift in 95.2% (normal noise) and 95.6% (skewed noise) with 50 users per arm, and in 94.9% and 95.1% with 500. Where treatment did nothing, false alarms at a level of 5% came up in 4.3% and 5.0% with 50 users per arm, and in 5.3% and 5.0% with 500, in the same order of noise.
 
-The track record was simulated on 200 programmes at each of 19 settings, each through `incr.analyze` and `incr.program.record` ([what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured)). Over all 19 settings, the averages held 91.0% to 97.5% of the time and the forecasts 90.5% to 100%, against 95% stated. Where effects were alike, the total held 94.3% to 100%. With a few very large effects, the total held 85.3% to 97.8%, and below 90% in three of the seven settings with those effects. At uneven arms (9,000 : 1,000) the total's misses lie almost all above the range: with a few very large effects, 45 above and none below over three settings; with alike effects, 11 above and 2 below over four.
+The track record was simulated on 200 programmes at each of 19 settings, each through `incr.analyze` and `incr.program.record` ([what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured)). Over all 19 settings, the averages held 91.0% to 97.5% of the time and the forecasts 90.5% to 100%, against 95% stated. Where effects were alike, the total held 94.3% to 100%. With a few very large effects, the total held 85.3% to 97.8%; [the limitations](limitations.md#track-record) say where each range falls short.
 
 ## With every change
 
@@ -100,7 +100,7 @@ Six methods are also held to numbers that another tool computed, saved in `tests
 - **Parts of adjustment where nobody was randomized.** DoubleML and statsmodels were given each person's chance of choosing the treatment, and used straight-line models of the outcome. They did not check the lifts, how Increment fits the chances and its own outcome model, the default error, or the error of `method="aipw"`.
 - **The width of a percentile's interval.** R gave the ranks and the percentiles; the formula for the width is ours, and no case has ties inside an interval.
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
-- **The track record beyond a skewed mean.** Its simulations covered a heavily skewed mean only. Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users and several treatment arms. The rule that leaves out a lift too noisy to report left out 7 of the 134,000 simulated experiments, too few to measure it; it rests on a probe that draws averages directly (method note, section 2).
+- **The track record beyond a skewed mean.** Its simulations covered a heavily skewed mean only; [the limitations](limitations.md#track-record) list what was not simulated.
 
 ## Tell us about a number that is wrong
 

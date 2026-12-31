@@ -4,6 +4,7 @@ import math
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 
 from increment import pool
 from increment.compare import UNRELIABLE
@@ -62,17 +63,17 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         and r.estimand is None
     ]
     row = rows[0] if len(rows) == 1 else None
-    design = result.spec.design
-    reason = None
+    design, looks = result.spec.design, result.spec.sequential is not None
     if design is not None and design.kind == "observational":
         reason = "not_randomized"
     elif spec_metric is None or row is None:
-        row, reason = None, "no_row"
+        row, reason, looks = None, "no_row", False
+    else:
+        reason = mismatch_code(result.sample_ratio)
     if reason is not None:
-        none = {scale: ExperimentEstimate(reason=reason) for scale in SCALES}
+        none = dict.fromkeys(SCALES, ExperimentEstimate(reason=reason, monitored=looks))
         return Read(row=row, estimates=none, metrics=metrics)
 
-    looks = result.spec.sequential is not None
     counts = _counts(row)
     uneven = bool(
         spec_metric.covariates and counts and min(counts) < pool.UNEVEN * sum(counts)
@@ -85,19 +86,9 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
     }
     notes = tuple(code for code, one in holds.items() if one)
 
-    estimates = {
-        scale: _one(
-            row,
-            scale,
-            mismatch=mismatch_code(result.sample_ratio),
-            long_term=spec_metric.kind == "long_term",
-            looks=looks,
-            plain=uneven,
-            notes=notes,
-        )
-        for scale in SCALES
-    }
-    estimates["lift"] = _limited(estimates["lift"], row)
+    long_term = spec_metric.kind == "long_term"
+    one = partial(_one, row, long_term=long_term, looks=looks, plain=uneven, notes=notes)
+    estimates = {"lift": _limited(one("lift"), row), "diff": one("diff")}
     return Read(
         row=row, estimates=estimates, directed=spec_metric.better is not None, metrics=metrics
     )
@@ -107,7 +98,6 @@ def _one(
     row: ResultRow,
     scale: str,
     *,
-    mismatch: str | None,
     long_term: bool,
     looks: bool,
     plain: bool,
@@ -116,10 +106,10 @@ def _one(
     """The estimate of one scale. A row with looks is always read plain, and gives its own reason
     only where it has no point on either scale."""
     found = pool.estimate(row, scale)
-    reason = mismatch
-    if reason is None and looks:
+    reason = None
+    if looks:
         reason = row.reason if row.lift is None and row.diff is None else None
-    elif reason is None and found is None:
+    elif found is None:
         reason = _lost(row, scale, "no_error_on_scale")
     if reason is None and long_term:
         reason = "shared_index"
@@ -199,6 +189,5 @@ def _errors(row: ResultRow, scale: str) -> tuple[float, float] | None:
 
 def _counts(row: ResultRow) -> tuple[int, int] | None:
     """The arms' unit counts, or None where the result does not keep them."""
-    if row.n_control is None or row.n_treatment is None:
-        return None
-    return row.n_control, row.n_treatment
+    counts = row.n_control, row.n_treatment
+    return None if None in counts else counts

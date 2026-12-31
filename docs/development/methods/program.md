@@ -116,30 +116,7 @@ The total assumes effects add without overlap and that each unit is counted once
 
 A reason ends an experiment's estimate or a line; a note names experiments and changes no number.
 
-| Code | Where | When |
-|---|---|---|
-| `no_row` | experiment | no single whole-experiment row for this metric and arm (no segment, date or estimand). The usual causes: several arms with no `arm=`, or a metric name that is not declared. Encouragement designs give this, since their rows carry an estimand |
-| `allocation_mismatch` | experiment | the arm sizes do not fit the planned shares |
-| `trigger_mismatch` | experiment | all users fit the planned shares, and those the trigger picked do not |
-| `shared_index` | experiment | a long-term metric: its error shares the index's weights |
-| `not_randomized` | experiment | units chose their arm (an observational design), so nothing is read |
-| `no_plain_estimate` | experiment | a plain read lacks an arm's average, error or count, or an arm has under two units |
-| `no_error_on_scale` | experiment | no usable error on this scale |
-| `no_run` | experiment | no run in the store, or none before the day asked |
-| `unreliable_lift` | lift (`no_lift`) | log error 0.5 or more; the arms' plain errors that large; or an arm's average at or below zero with known errors |
-| `nonpositive_mean` | lift | on the plain path, an arm's average at or below zero; or the analysis's reason for a lift with no value |
-| `zero_variance` | lift | the analysis's reason for a lift with no value: an arm's values are all the same |
-| `monitored` | note | had looks, read plain and entered as measured |
-| `read_plain` | note | with a covariate, and the smaller arm under 45% of the units |
-| `ratio_unchecked` | note | sample ratio not checked; split taken as set |
-| `small_arms` | note | one arm under 2,000 units |
-| `few_experiments` | note, scale | fewer than ten experiments on the scale |
-| `no_lift` | note | difference has a value, lift withheld; the note gives its reason |
-| `launched_without_units` | note | launched; no units above zero |
-| `launched_left_out` | note | launched with units; no difference |
-| `too_few_experiments` | scale or total | fewer than two experiments have an estimate on the scale |
-| `model_not_integrated` | scale or total | the model could not be integrated: the forecast and the total are left out, and the plain average and its range stay. Where only the total cannot be made, the total alone is left out. `total`, `lower`, `upper` and each `corrected` go with it; averages, counts and `measured` stay |
-| `no_launches` | total | no launched experiment counted |
+Section 2 says which reason each rule gives an experiment, and [the guide](../../guides/track-record.md#which-experiments-count) lists every reason and note with its meaning. A line or the total has one of three reasons: `too_few_experiments`, fewer than two experiments with an estimate on the scale; `no_launches`, no launched experiment counted; `model_not_integrated`, as in section 4, which takes the forecast, the total and each `corrected` with it and leaves the averages, the counts and `measured`.
 
 **Refusals**, each raised by `record` with its code, in the order the call makes them. Before the store is read: `invalid_option` for a `store` with no `runs` and `load`, and for a `before` that is not a day or a moment. Then the table: `invalid_option` for an `experiments` that is not a polars, pandas or pyarrow table, or has two columns of one name; `unknown_column` for no `experiment` column; `ambiguous_labels` for a missing or repeated name; `invalid_option` for a unit that is not a number (a boolean included); `out_of_range` for a unit that is negative or not finite; `invalid_option` for a `launched` that is not true, false or missing. The table refusals name the experiments at fault, five at most. After the results are read, and only when at least one was read: `unknown_metric` when none declares the metric; `invalid_option` for an `arm` that is not a name or that no result has as a treatment arm.
 
@@ -164,53 +141,29 @@ Experiments have 10,000 units unless a row says otherwise; "2,000 to 50,000 unit
 
 A range held when it contained the truth: for the average difference, the mean true difference of the included experiments; for the average lift, `expm1(mean(log1p(lift)))` of their true lifts; for the next experiment, a fresh draw of a true effect; for the total, units times true difference summed over the counted experiments. With 200 programmes, a share near 95% is known to about 1.5 points either way. The total's share is over fewer programmes (last column), since a programme without a launched experiment has no total. No call raised, and no range was withheld except the total's. The simulation does not cover other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users, or several treatment arms. The rule that leaves out a lift too noisy to report left out 7 of the 134,000 simulated experiments, too few to measure it; it rests on a probe that draws averages directly (section 2).
 
-Share of programmes whose range held:
+Share of programmes whose range held, and in brackets in how many the truth was above the range and in how many below:
 
 | Experiments | True effects | Arms | Average lift | Average difference | Next lift | Next difference | Total | Programmes with a total |
 |---|---|---|---|---|---|---|---|---|
-| 5 | alike | 5,000 : 5,000 | 91.5% | 91.5% | 99.5% | 99.5% | 94.3% | 70 |
-| 5 | alike | 9,000 : 1,000 | 95.5% | 96.0% | 100.0% | 100.0% | 97.1% | 34 |
-| 5 | a few very large | 5,000 : 5,000 | 96.0% | 96.5% | 96.5% | 96.0% | 90.9% | 55 |
-| 5 | alike | 5,000 : 5,000, with looks | 93.0% | 93.5% | 100.0% | 99.5% | 95.6% | 68 |
-| 10 | alike | 5,000 : 5,000 | 94.0% | 94.0% | 98.0% | 98.0% | 95.9% | 121 |
-| 10 | alike | 9,000 : 1,000 | 97.0% | 97.5% | 99.0% | 98.5% | 98.5% | 67 |
-| 10 | a few very large | 5,000 : 5,000 | 94.5% | 95.5% | 95.5% | 95.5% | 89.2% | 83 |
-| 10 | a few very large | 9,000 : 1,000 | 93.0% | 93.0% | 97.0% | 96.0% | 97.8% | 46 |
-| 30 | alike | 5,000 : 5,000 | 91.0% | 91.5% | 97.0% | 97.0% | 96.4% | 192 |
-| 30 | alike | 9,000 : 1,000 | 93.0% | 94.0% | 98.0% | 97.5% | 100.0% | 127 |
-| 30 | a few very large | 5,000 : 5,000 | 95.5% | 95.5% | 98.0% | 98.0% | 94.3% | 159 |
-| 30 | a few very large | 9,000 : 1,000 | 93.0% | 93.5% | 97.0% | 97.5% | 87.0% | 123 |
-| 30 | alike | 5,000 : 5,000, with a covariate | 94.0% | 94.0% | 96.5% | 95.5% | 96.9% | 195 |
-| 30 | alike | 5,000 : 5,000, with looks | 94.0% | 95.0% | 97.5% | 97.5% | 97.3% | 187 |
-| 30 | alike | even, 2,000 to 50,000 units an experiment | 95.0% | 96.0% | 95.5% | 95.5% | 98.5% | 198 |
-| 100 | alike | 5,000 : 5,000 | 93.5% | 94.0% | 93.0% | 93.0% | 97.0% | 200 |
-| 100 | alike | 9,000 : 1,000 | 94.5% | 95.5% | 96.5% | 90.5% | 94.4% | 196 |
-| 100 | a few very large | 5,000 : 5,000 | 94.0% | 93.0% | 94.0% | 94.0% | 97.5% | 200 |
-| 100 | a few very large | 9,000 : 1,000 | 95.0% | 95.5% | 95.0% | 95.0% | 85.3% | 191 |
-
-Programmes whose truth was above or below the range:
-
-| Experiments | True effects | Arms | Average lift | Average difference | Next lift | Next difference | Total |
-|---|---|---|---|---|---|---|---|
-| 5 | alike | 5,000 : 5,000 | 10 above, 7 below | 10 above, 7 below | 0 above, 1 below | 0 above, 1 below | 0 above, 4 below |
-| 5 | alike | 9,000 : 1,000 | 7 above, 2 below | 6 above, 2 below | 0 above, 0 below | 0 above, 0 below | 0 above, 1 below |
-| 5 | a few very large | 5,000 : 5,000 | 6 above, 2 below | 6 above, 1 below | 5 above, 2 below | 6 above, 2 below | 1 above, 4 below |
-| 5 | alike | 5,000 : 5,000, with looks | 6 above, 8 below | 5 above, 8 below | 0 above, 0 below | 1 above, 0 below | 0 above, 3 below |
-| 10 | alike | 5,000 : 5,000 | 4 above, 8 below | 4 above, 8 below | 1 above, 3 below | 2 above, 2 below | 0 above, 5 below |
-| 10 | alike | 9,000 : 1,000 | 3 above, 3 below | 2 above, 3 below | 1 above, 1 below | 2 above, 1 below | 0 above, 1 below |
-| 10 | a few very large | 5,000 : 5,000 | 6 above, 5 below | 4 above, 5 below | 4 above, 5 below | 4 above, 5 below | 4 above, 5 below |
-| 10 | a few very large | 9,000 : 1,000 | 9 above, 5 below | 9 above, 5 below | 2 above, 4 below | 4 above, 4 below | 1 above, 0 below |
-| 30 | alike | 5,000 : 5,000 | 10 above, 8 below | 10 above, 7 below | 0 above, 6 below | 1 above, 5 below | 3 above, 4 below |
-| 30 | alike | 9,000 : 1,000 | 9 above, 5 below | 8 above, 4 below | 3 above, 1 below | 4 above, 1 below | 0 above, 0 below |
-| 30 | a few very large | 5,000 : 5,000 | 3 above, 6 below | 4 above, 5 below | 1 above, 3 below | 1 above, 3 below | 5 above, 4 below |
-| 30 | a few very large | 9,000 : 1,000 | 8 above, 6 below | 8 above, 5 below | 2 above, 4 below | 3 above, 2 below | 16 above, 0 below |
-| 30 | alike | 5,000 : 5,000, with a covariate | 3 above, 9 below | 3 above, 9 below | 3 above, 4 below | 5 above, 4 below | 3 above, 3 below |
-| 30 | alike | 5,000 : 5,000, with looks | 5 above, 7 below | 5 above, 5 below | 3 above, 2 below | 4 above, 1 below | 0 above, 5 below |
-| 30 | alike | even, 2,000 to 50,000 units an experiment | 2 above, 8 below | 1 above, 7 below | 2 above, 7 below | 4 above, 5 below | 0 above, 3 below |
-| 100 | alike | 5,000 : 5,000 | 6 above, 7 below | 5 above, 7 below | 6 above, 8 below | 7 above, 7 below | 2 above, 4 below |
-| 100 | alike | 9,000 : 1,000 | 8 above, 3 below | 7 above, 2 below | 7 above, 0 below | 19 above, 0 below | 11 above, 0 below |
-| 100 | a few very large | 5,000 : 5,000 | 4 above, 8 below | 4 above, 10 below | 5 above, 7 below | 5 above, 7 below | 4 above, 1 below |
-| 100 | a few very large | 9,000 : 1,000 | 6 above, 4 below | 6 above, 3 below | 4 above, 6 below | 4 above, 6 below | 28 above, 0 below |
+| 5 | alike | 5,000 : 5,000 | 91.5% (10, 7) | 91.5% (10, 7) | 99.5% (0, 1) | 99.5% (0, 1) | 94.3% (0, 4) | 70 |
+| 5 | alike | 9,000 : 1,000 | 95.5% (7, 2) | 96.0% (6, 2) | 100.0% (0, 0) | 100.0% (0, 0) | 97.1% (0, 1) | 34 |
+| 5 | a few very large | 5,000 : 5,000 | 96.0% (6, 2) | 96.5% (6, 1) | 96.5% (5, 2) | 96.0% (6, 2) | 90.9% (1, 4) | 55 |
+| 5 | alike | 5,000 : 5,000, with looks | 93.0% (6, 8) | 93.5% (5, 8) | 100.0% (0, 0) | 99.5% (1, 0) | 95.6% (0, 3) | 68 |
+| 10 | alike | 5,000 : 5,000 | 94.0% (4, 8) | 94.0% (4, 8) | 98.0% (1, 3) | 98.0% (2, 2) | 95.9% (0, 5) | 121 |
+| 10 | alike | 9,000 : 1,000 | 97.0% (3, 3) | 97.5% (2, 3) | 99.0% (1, 1) | 98.5% (2, 1) | 98.5% (0, 1) | 67 |
+| 10 | a few very large | 5,000 : 5,000 | 94.5% (6, 5) | 95.5% (4, 5) | 95.5% (4, 5) | 95.5% (4, 5) | 89.2% (4, 5) | 83 |
+| 10 | a few very large | 9,000 : 1,000 | 93.0% (9, 5) | 93.0% (9, 5) | 97.0% (2, 4) | 96.0% (4, 4) | 97.8% (1, 0) | 46 |
+| 30 | alike | 5,000 : 5,000 | 91.0% (10, 8) | 91.5% (10, 7) | 97.0% (0, 6) | 97.0% (1, 5) | 96.4% (3, 4) | 192 |
+| 30 | alike | 9,000 : 1,000 | 93.0% (9, 5) | 94.0% (8, 4) | 98.0% (3, 1) | 97.5% (4, 1) | 100.0% (0, 0) | 127 |
+| 30 | a few very large | 5,000 : 5,000 | 95.5% (3, 6) | 95.5% (4, 5) | 98.0% (1, 3) | 98.0% (1, 3) | 94.3% (5, 4) | 159 |
+| 30 | a few very large | 9,000 : 1,000 | 93.0% (8, 6) | 93.5% (8, 5) | 97.0% (2, 4) | 97.5% (3, 2) | 87.0% (16, 0) | 123 |
+| 30 | alike | 5,000 : 5,000, with a covariate | 94.0% (3, 9) | 94.0% (3, 9) | 96.5% (3, 4) | 95.5% (5, 4) | 96.9% (3, 3) | 195 |
+| 30 | alike | 5,000 : 5,000, with looks | 94.0% (5, 7) | 95.0% (5, 5) | 97.5% (3, 2) | 97.5% (4, 1) | 97.3% (0, 5) | 187 |
+| 30 | alike | even, 2,000 to 50,000 units an experiment | 95.0% (2, 8) | 96.0% (1, 7) | 95.5% (2, 7) | 95.5% (4, 5) | 98.5% (0, 3) | 198 |
+| 100 | alike | 5,000 : 5,000 | 93.5% (6, 7) | 94.0% (5, 7) | 93.0% (6, 8) | 93.0% (7, 7) | 97.0% (2, 4) | 200 |
+| 100 | alike | 9,000 : 1,000 | 94.5% (8, 3) | 95.5% (7, 2) | 96.5% (7, 0) | 90.5% (19, 0) | 94.4% (11, 0) | 196 |
+| 100 | a few very large | 5,000 : 5,000 | 94.0% (4, 8) | 93.0% (4, 10) | 94.0% (5, 7) | 94.0% (5, 7) | 97.5% (4, 1) | 200 |
+| 100 | a few very large | 9,000 : 1,000 | 95.0% (6, 4) | 95.5% (6, 3) | 95.0% (4, 6) | 95.0% (4, 6) | 85.3% (28, 0) | 191 |
 
 Settings taken together, with the share of ranges that held:
 
@@ -222,14 +175,7 @@ Settings taken together, with the share of ranges that held:
 | with looks (2 settings) | 93.5% | 94.3% | 98.8% | 98.5% | 96.9% |
 | all 19 | 94.1% | 94.5% | 97.0% | 96.5% | 95.0% |
 
-**Which way the ranges missed**
-
-- The total, with a few very large effects, ranged from 85.3% to 97.8% over seven settings and was below 90% in three: 10 experiments at 5,000 : 5,000 (89.2%), 30 at 9,000 : 1,000 (87.0%) and 100 at 9,000 : 1,000 (85.3%).
-- At uneven arms (9,000 : 1,000) the total's misses lie almost all above the range: with a few very large effects, 45 above and none below over three settings; with effects alike, 11 above and 2 below over four. A likely cause, not tested, is that the model pulls a rare, very large winner towards the others, so the total understates.
-- The next difference at 100 experiments and uneven arms, with alike effects, was 90.5%, the lowest forecast; the truth was above the range in all 19 misses.
-- Averages held 91.0% to 97.5% on differences and lifts over all settings. The lowest was 91.0%, the average lift at 30 experiments, 5,000 : 5,000, with alike effects. Next experiments held 90.5% to 100%.
-- With looks, the averages held 93.0% to 95.0%, and every experiment with looks carried `monitored`.
-- Over all 19 settings, the misses were 115 above and 111 below for the average lift, and 78 above and 47 below for the total.
+At uneven arms (9,000 : 1,000) the total's misses lie almost all above the range: with a few very large effects, 45 above and none below over three settings; with effects alike, 11 above and 2 below over four. A likely cause, not tested, is that the model pulls a rare, very large winner towards the others, so the total understates.
 
 Notes over the 3,800 programmes: `small_arms` in 1,610 (every programme with uneven or mixed arms), `few_experiments` in 800 (the settings of five experiments), `monitored` in 366 and `no_lift` in 7. `model_not_integrated` in none. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, 2 to 77 at 30 and 0 to 9 at 100.
 

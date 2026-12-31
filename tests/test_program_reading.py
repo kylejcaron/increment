@@ -12,11 +12,6 @@ from increment.sample_ratio import SampleRatio
 from .program_support import MISMATCH, UNAVAILABLE, arms_row, result, row
 
 
-def arm_variance(c=10.0, se_c=0.3, t=11.0, se_t=0.4):
-    """The variance of log(t / c) from the arms' errors: (se / average)^2 per arm."""
-    return (se_c / c) ** 2 + (se_t / t) ** 2
-
-
 def welch(se_c, n_c, se_t, n_t):
     """Welch-Satterthwaite degrees of freedom with arm degrees of freedom n - 1."""
     a, b = se_c**2, se_t**2
@@ -29,6 +24,12 @@ LONG_TERM = [dataclasses.replace(incr.mean("y"), kind="long_term")]
 UNEVEN = {"n_control": 9000, "n_treatment": 1000}
 NO_LIFT = {"lift": None, "log_lift_se": None}
 NO_DIFF = {"diff": None, "diff_se": None}
+Q = ((0.3 / 10) ** 2, (0.4 / 11) ** 2)
+# What the usual row gives as estimated, and what its arms' plain averages and errors give.
+OWN_LIFT = {"y": math.log(1.1), "v": 0.04**2, "q": Q, "plain": False, "reason": None}
+OWN_DIFF = {"y": 1.0, "v": 0.5**2, "plain": False, "reason": None}
+PLAIN_LIFT = {"y": math.log(1.1), "v": sum(Q), "q": Q, "plain": True, "reason": None}
+PLAIN_DIFF = {"y": 1.0, "v": 0.3**2 + 0.4**2, "plain": True, "reason": None}
 
 
 def case(name, source, *, metric="y", arm=None, both=None, **scales):
@@ -37,18 +38,7 @@ def case(name, source, *, metric="y", arm=None, both=None, **scales):
 
 
 CASES = [
-    case(
-        "plain-mean-as-estimated",
-        result([arms_row()]),
-        lift={
-            "y": math.log(1.1),
-            "v": 0.04**2,
-            "q": ((0.3 / 10) ** 2, (0.4 / 11) ** 2),
-            "plain": False,
-            "reason": None,
-        },
-        diff={"y": 1.0, "v": 0.5**2, "plain": False, "reason": None},
-    ),
+    case("plain-mean-as-estimated", result([arms_row()]), lift=OWN_LIFT, diff=OWN_DIFF),
     case(
         "observational-not-randomized",
         result([arms_row()], design=incr.Observational(adjust=["x"])),
@@ -57,35 +47,16 @@ CASES = [
     case(
         "covariate-even-as-estimated",
         result([arms_row()], COVARIATE),
-        lift={
-            "y": math.log(1.1),
-            "v": 0.04**2,
-            "q": ((0.3 / 10) ** 2, (0.4 / 11) ** 2),
-            "plain": False,
-            "reason": None,
-        },
-        diff={"y": 1.0, "v": 0.5**2, "plain": False, "reason": None},
+        lift=OWN_LIFT,
+        diff=OWN_DIFF,
     ),
     case(
         "covariate-uneven-plain",
         result([arms_row(**UNEVEN)], COVARIATE),
-        lift={
-            "y": math.log(1.1),
-            "v": arm_variance(),
-            "plain": True,
-            "reason": None,
-            "notes": ("read_plain", "small_arms"),
-            "df": welch(0.3 / 10, 9000, 0.4 / 11, 1000),
-            "q": ((0.3 / 10) ** 2, (0.4 / 11) ** 2),
-        },
-        diff={
-            "y": 1.0,
-            "v": 0.3**2 + 0.4**2,
-            "df": welch(0.3, 9000, 0.4, 1000),
-            "plain": True,
-            "reason": None,
-            "notes": ("read_plain", "small_arms"),
-        },
+        lift=PLAIN_LIFT
+        | {"notes": ("read_plain", "small_arms"), "df": welch(0.3 / 10, 9000, 0.4 / 11, 1000)},
+        diff=PLAIN_DIFF
+        | {"notes": ("read_plain", "small_arms"), "df": welch(0.3, 9000, 0.4, 1000)},
     ),
     case(
         "covariate-uneven-without-arm-errors",
@@ -95,25 +66,10 @@ CASES = [
     case(
         "looks-plain-estimate",
         result([arms_row()], sequential=LOOKS),
-        lift={
-            "y": math.log(1.1),
-            "v": arm_variance(),
-            "plain": True,
-            "monitored": True,
-            "notes": ("monitored",),
-            "reason": None,
-            "df": welch(0.3 / 10, 5000, 0.4 / 11, 5000),
-            "q": ((0.3 / 10) ** 2, (0.4 / 11) ** 2),
-        },
-        diff={
-            "y": 1.0,
-            "v": 0.3**2 + 0.4**2,
-            "df": welch(0.3, 5000, 0.4, 5000),
-            "plain": True,
-            "monitored": True,
-            "notes": ("monitored",),
-            "reason": None,
-        },
+        lift=PLAIN_LIFT
+        | {"monitored": True, "notes": ("monitored",), "df": welch(0.3 / 10, 5000, 0.4 / 11, 5000)},
+        diff=PLAIN_DIFF
+        | {"monitored": True, "notes": ("monitored",), "df": welch(0.3, 5000, 0.4, 5000)},
     ),
     case(
         "covariate-even-arms-noisy-plain-control",
@@ -154,8 +110,8 @@ CASES = [
     case(
         "sample-ratio-unchecked-included",
         result([arms_row()], sample_ratio=UNAVAILABLE),
-        lift={"y": math.log(1.1), "v": 0.04**2, "reason": None, "notes": ("ratio_unchecked",)},
-        diff={"y": 1.0, "v": 0.5**2, "reason": None, "notes": ("ratio_unchecked",)},
+        lift=OWN_LIFT | {"notes": ("ratio_unchecked",)},
+        diff=OWN_DIFF | {"notes": ("ratio_unchecked",)},
     ),
     case(
         "control-average-zero",
@@ -206,8 +162,8 @@ CASES = [
     case(
         "small-smaller-arm",
         result([arms_row(n_control=1500, n_treatment=8500)]),
-        lift={"y": math.log(1.1), "v": 0.04**2, "reason": None, "notes": ("small_arms",)},
-        diff={"y": 1.0, "v": 0.5**2, "reason": None, "notes": ("small_arms",)},
+        lift=OWN_LIFT | {"notes": ("small_arms",)},
+        diff=OWN_DIFF | {"notes": ("small_arms",)},
     ),
     case(
         "long-term-shared-index",
@@ -265,14 +221,7 @@ CASES = [
         "look-with-control-average-zero",
         result([arms_row(control=0.0, treatment=11.0)], sequential=LOOKS),
         lift={"reason": "nonpositive_mean", "y": None, "monitored": True},
-        diff={
-            "y": 11.0,
-            "v": 0.3**2 + 0.4**2,
-            "df": welch(0.3, 5000, 0.4, 5000),
-            "plain": True,
-            "monitored": True,
-            "reason": None,
-        },
+        diff=PLAIN_DIFF | {"y": 11.0, "monitored": True, "df": welch(0.3, 5000, 0.4, 5000)},
     ),
     case(
         "look-with-no-error-on-either-scale",

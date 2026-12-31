@@ -573,8 +573,7 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     if len(group.y) < 2:
         return Difference(**known, reason="too_few_segments"), False, None
     found = spread_of(group.y, group.v, alpha)
-    units = ([row.n_control for row in group.used], [row.n_treatment for row in group.used])
-    weights, counted = unit_weights(*units)
+    weights, counted = unit_weights(group.used)
     # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
     df = next((row.extra["_shared_df"] for row in group.used if "_shared_df" in row.extra), None)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df, weights)

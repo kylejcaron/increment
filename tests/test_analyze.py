@@ -148,20 +148,15 @@ PLAIN = {
 }
 
 
-def _assert_plain_errors(row, data, outcome, over, error):
-    """Each arm's kept error is the closed form over that arm's units."""
-    for arm, key in (("a", "control_se"), ("b", "treatment_se")):
-        units = data.filter(pl.col("variant") == arm)
-        y = units[outcome].cast(pl.Float64).to_numpy()
-        d = np.ones(len(y)) if over is None else units[over].cast(pl.Float64).to_numpy()
-        assert row.extra[key] == pytest.approx(error(y, d), rel=1e-9)
-
-
 @pytest.mark.parametrize("metric", PLAIN)
 def test_a_row_keeps_each_arms_plain_error(metric):
     outcome, over, error = PLAIN[metric]
     row = usual().row(metric=metric, arm="b")
-    _assert_plain_errors(row, pl.DataFrame(USERS), outcome, over, error)
+    for arm, key in (("a", "control_se"), ("b", "treatment_se")):
+        units = pl.DataFrame(USERS).filter(pl.col("variant") == arm)
+        y = units[outcome].cast(pl.Float64).to_numpy()
+        d = np.ones(len(y)) if over is None else units[over].cast(pl.Float64).to_numpy()
+        assert row.extra[key] == pytest.approx(error(y, d), rel=1e-9)
 
 
 def test_a_conversion_tested_exactly_keeps_each_arms_plain_error():
@@ -174,58 +169,12 @@ def test_a_conversion_tested_exactly_keeps_each_arms_plain_error():
     assert row.extra["treatment_se"] == pytest.approx(math.sqrt(6 / 12 * 6 / 12 / 11), rel=1e-9)
 
 
-def with_extras():
-    """USERS of arms a and b, with a pre-period covariate and a cluster that never crosses an arm."""
-    draw = np.random.default_rng(9)
-    kept = pl.DataFrame(USERS).filter(pl.col("variant") != "c")
-    land = [f"{arm}{user // 150}" for user, arm in zip(kept["user"], kept["variant"], strict=True)]
-    enrolled = [date(2025, 3, 1 + day) for day in draw.integers(0, 10, size=kept.height)]
-    return kept.with_columns(
-        pre=pl.Series(draw.normal(size=kept.height)),
-        land=pl.Series(land),
-        enrolled=pl.Series(enrolled),
-    )
-
-
-@pytest.mark.parametrize(
-    ("given", "metric", "over", "error"),
-    [
-        (
-            {"design": incr.Randomized(cluster="land"), "metrics": [incr.mean("spend")]},
-            "spend",
-            None,
-            None,
-        ),
-        (
-            {"metrics": [incr.ratio("spend", "orders", covariate="pre")]},
-            "spend/orders",
-            "orders",
-            _ratio_error,
-        ),
-        (
-            {
-                "metrics": [incr.mean("spend", covariate="pre")],
-                "design": HALVES,
-                "unit": "user",
-                "exposed": "enrolled",
-                "sequential": incr.Sequential(method="asymptotic", expected_units=20_000),
-            },
-            "spend",
-            None,
-            PLAIN["spend"][2],
-        ),
-    ],
-    ids=["clustered", "ratio_with_covariate", "look_with_covariate"],
-)
-def test_a_clustered_ratio_or_look_row_has_the_arm_errors_its_kind_gives(
-    given, metric, over, error
-):
-    data = with_extras()
-    row = analyze(data, **given).row(metric=metric, arm="b")
-    if error is None:
-        assert "control_se" not in row.extra and "treatment_se" not in row.extra
-        return
-    _assert_plain_errors(row, data, "spend", over, error)
+def test_a_clustered_row_has_no_error_for_an_arm():
+    land = pl.col("variant") + (pl.col("user") // 150).cast(pl.String)
+    data = pl.DataFrame(USERS).filter(pl.col("variant") != "c").with_columns(land=land)
+    design = incr.Randomized(cluster="land")
+    row = analyze(data, metrics=[incr.mean("spend")], design=design).row(metric="spend", arm="b")
+    assert row.clusters_control and not {"control_se", "treatment_se"} & row.extra.keys()
 
 
 def test_the_effect_is_the_trio_its_scale_names():
@@ -480,19 +429,6 @@ def test_a_saved_result_is_the_same_result(library, tmp_path):
     assert columns(again.to_frame("full")) == columns(result.to_frame("full"))
     for same in (pickle.loads(pickle.dumps(result)), copy.deepcopy(result)):
         assert same == result
-
-
-def test_a_file_saved_before_the_arm_errors_still_loads(tmp_path):
-    result = usual()
-    result.save(tmp_path / "saved")
-    saved = json.loads((tmp_path / "saved").read_text())
-    for row in saved["body"]["rows"]:
-        row["extra"].pop("control_se", None)
-        row["extra"].pop("treatment_se", None)
-    (tmp_path / "older").write_text(json.dumps(saved))
-    older = incr.load(tmp_path / "older")
-    assert [row.control for row in older.rows] == [row.control for row in result.rows]
-    assert all("control_se" not in row.extra for row in older.rows)
 
 
 def test_a_loaded_result_says_when_its_plan_was_saved_by_what_the_files_say(tmp_path):

@@ -442,19 +442,17 @@ def _plain_arms(cell: _PlannedCell) -> list[tuple[float | None, float | None]]:
         if arms[0] is None or arms[1] is None:
             return [(None, None)] * 2
         arms = metric.index.weighted_pair(arms, next(iter(metric.covariates), None))
-    return [_plain(arm, "conversion" if metric is None else metric.kind) for arm in arms]
+    ratio = metric is not None and metric.kind == "ratio"
+    return [_plain(arm, ratio=ratio) for arm in arms]
 
 
-def _plain(arm: Moments | None, kind: str) -> tuple[float | None, float | None]:
+def _plain(arm: Moments | None, *, ratio: bool) -> tuple[float | None, float | None]:
     """An arm's plain average and its standard error, the error none for one unit. A ratio is the
     arm's sum of its first column over its sum of its second, which has to be positive; the error is
     the delta method's.
     """
-    ratio = kind == "ratio"
     if arm is None or not arm.n or (ratio and mean(arm, 1) <= 0):
         return None, None
-    if kind == "conversion":
-        arm = bernoulli("", arm.n, arm.successes)
     if arm.n < 2:
         return float(exact_mean(arm) / (exact_mean(arm, 1) if ratio else 1)), None
     found = compare.ratio_of(arm) if ratio else compare.mean_of(arm)

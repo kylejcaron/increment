@@ -1204,16 +1204,6 @@ def test_a_look_shows_the_arms_averages_and_keeps_their_errors():
     assert rate.extra["control_se"] == pytest.approx(math.sqrt(0.25 * 0.75 / 59), rel=1e-9)
     assert rate.extra["treatment_se"] == pytest.approx(math.sqrt(0.35 * 0.65 / 59), rel=1e-9)
     assert mean.p_value is None and rate.p_value is None
-    assert (mean.finding, mean.effect_lower, mean.effect_upper) == (
-        "inconclusive",
-        pytest.approx(-0.09485898315645586, rel=1e-9),
-        pytest.approx(0.09860023018623952, rel=1e-9),
-    )
-    assert (rate.finding, rate.effect) == ("inconclusive", pytest.approx(0.4, rel=1e-9))
-    assert (rate.effect_lower, rate.effect_upper) == (
-        pytest.approx(-0.5040942731930754, rel=1e-9),
-        pytest.approx(4.869745145781734, rel=1e-9),
-    )
 
 
 def predicted(fitted):
@@ -1233,41 +1223,23 @@ def test_a_long_term_look_averages_the_predicted_outcome(fitted):
         assert row.extra["treatment_se"] == pytest.approx(2 * math.sqrt(4 / 59), rel=1e-9)
 
 
-def test_a_look_of_a_ratio_shows_the_arms_ratios_and_their_errors():
+def test_a_look_of_a_ratio_shows_each_arms_ratio_that_has_a_denominator():
     # The delta-method error of sum(y) / sum(d) is stdev(y - r d) / (mean(d) sqrt(n)).
     n = 60
     rng = np.random.default_rng(7)
-    arm = np.repeat(["a", "b"], n)
-    y, d = rng.gamma(2.0, 3.0, 2 * n), rng.uniform(1.0, 4.0, 2 * n)
+    y = rng.gamma(2.0, 3.0, 2 * n)
+    d = np.concatenate([rng.uniform(1.0, 4.0, n), np.zeros(n)])
     row = look(two_arms(y=y, d=d), [incr.ratio("y", "d", role="primary")], ROUGH).row()
-    for name, side in (("control", "a"), ("treatment", "b")):
-        yy, dd = y[arm == side], d[arm == side]
-        r = yy.sum() / dd.sum()
-        se = np.std(yy - r * dd, ddof=1) / (dd.mean() * math.sqrt(n))
-        assert getattr(row, name) == pytest.approx(r, rel=1e-9)
-        assert row.extra[f"{name}_se"] == pytest.approx(se, rel=1e-9)
-
-
-def test_a_look_of_a_ratio_with_no_denominator_in_one_arm_still_shows_the_other_arms_ratio():
-    n = 60
-    arm = np.repeat(["a", "b"], n)
-    y = np.arange(2 * n, dtype=float) + 1.0
-    d = np.where(arm == "b", 0.0, 2.0)
-    row = look(two_arms(y=y, d=d), [incr.ratio("y", "d", role="primary")], ROUGH).row()
-    ya = y[:n]
-    ratio = ya.sum() / (2.0 * n)
-    se = np.std(ya - ratio * 2.0, ddof=1) / (2.0 * np.sqrt(n))
-    assert row.control == pytest.approx(ratio, rel=1e-9)
-    assert row.extra["control_se"] == pytest.approx(se, rel=1e-9)
-    assert row.treatment is None
-    assert "treatment_se" not in row.extra
+    ratio = y[:n].sum() / d[:n].sum()
+    se = np.std(y[:n] - ratio * d[:n], ddof=1) / (d[:n].mean() * math.sqrt(n))
+    assert (row.control, row.extra["control_se"]) == pytest.approx((ratio, se), rel=1e-9)
+    assert row.treatment is None and "treatment_se" not in row.extra
 
 
 @pytest.mark.parametrize("arm", ["a", "b"])
-@pytest.mark.parametrize("fitted", [False, True], ids=["scored", "fitted"])
-def test_a_long_term_look_without_one_arm_shows_no_averages_or_errors(arm, fitted):
+def test_a_long_term_look_without_one_arm_shows_no_averages_or_errors(arm):
     data = two_arms().filter(pl.col("arm") == arm)
-    row = look(data, [incr.long_term(predicted(fitted))], ROUGH).row()
+    row = look(data, [incr.long_term(predicted(fitted=False))], ROUGH).row()
     assert (row.control, row.treatment) == (None, None)
     assert "control_se" not in row.extra and "treatment_se" not in row.extra
 

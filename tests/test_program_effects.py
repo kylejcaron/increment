@@ -1,14 +1,12 @@
 """The programme model matches a dense grid, and stays finite and stable."""
 
-import json
 from math import isfinite
-from pathlib import Path
 
 import pytest
 
 from increment.program import effects
 
-CASES = json.loads((Path(__file__).parent / "program_effects.json").read_text())["cases"]
+from .program_support import CASES
 
 
 def _fit(case, weights=None):

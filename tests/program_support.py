@@ -1,10 +1,15 @@
 """Saved results built by hand, for the tests of `incr.program`."""
 
+import json
+from pathlib import Path
+
 import increment as incr
 from increment.cells import Decision
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
 
+# Programmes integrated on a dense grid.
+CASES = json.loads((Path(__file__).parent / "program_effects.json").read_text())["cases"]
 HALVES = incr.Randomized(allocation={"a": 0.5, "b": 0.5}, scheme="independent")
 CONSISTENT = SampleRatio({}, None, "consistent")
 UNAVAILABLE = SampleRatio({}, None, "unavailable")
@@ -45,5 +50,9 @@ def arms_row(*, n_control=5000, n_treatment=5000, arm_errors=True, **fields):
         "lift": 0.1,
         "log_lift_se": 0.04,
         "extra": extra,
+        "scale": "lift",
+        "method": "welch",
+        "control_arm": "a",
+        "finding": "inconclusive",
     }
     return row(**{**base, **fields})

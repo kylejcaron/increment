@@ -8,7 +8,7 @@ docs/development/methods/heterogeneity.md.
 import math
 import sys
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from scipy import special
@@ -99,15 +99,14 @@ def _from_counts(row: "ResultRow") -> tuple[float, float] | None:
     return (log, variance) if variance > 0.0 else None
 
 
-def unit_weights(
-    n_control: Sequence[float | None], n_treatment: Sequence[float | None]
-) -> tuple[np.ndarray | None, bool]:
+def unit_weights(rows: Sequence[Any]) -> tuple[np.ndarray | None, bool]:
     """The rows' weights by their units, None where the arms are even, and whether every row has
     both counts; without them there are no weights (§3).
     """
-    if not all(n and n > 0 for n in (*n_control, *n_treatment)):
+    counts = [(row.n_control, row.n_treatment) for row in rows]
+    if not all(n and n > 0 for pair in counts for n in pair):
         return None, False
-    control, treated = np.array(n_control, dtype=float), np.array(n_treatment, dtype=float)
+    control, treated = np.array(counts, dtype=float).T
     sums = control.sum(), treated.sum()
     if min(sums) >= UNEVEN * sum(sums):
         return None, True
