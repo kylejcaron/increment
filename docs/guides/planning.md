@@ -27,7 +27,7 @@ Plan(n_total=27980, n_control=22384, n_treatment=5596, lift=0.05 (+5%), power=0.
      alternative='two-sided')
 ```
 
-`n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse.
+`n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse. For a guardrail, `incr.mde` gives the largest harm that still passes as often as asked, where `better=` says which way is a harm.
 
 **What a plan rests on.** An increase is planned as one that multiplies every value, so that the spread grows with it; a decrease keeps today's spread. Read from data, the spread of a mean is raised a little for what a pilot cannot know, and a rate is taken as measured. A plan prints how many users it rests on (`pilot_units=`). It carries the note `small_pilot` when they are too few, or when a few of them hold most of the value, and `plan.notes` says between which sizes the right one lies. With `missing="skip"` a plan counts everyone you enroll, and `eligible_control=` those with a value.
 

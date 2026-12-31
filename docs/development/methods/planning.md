@@ -161,11 +161,11 @@ A metric with `margin_diff=` is tested on the difference of the arms, so it is p
   - A metric fitted by regression is tested at Bell and McCaffrey's degrees of freedom. A baseline does not say how many columns are fitted, so its plan takes Welch's (§3.3.2).
 - **No guard** (§2.4): the verdict is read from the difference also where the lift is withheld.
 - **The smallest size** rises from the first size that passes, as in §2.2.
-- **The smallest effect.** A decrease keeps the spread, so a larger one is always easier to find. An increase multiplies treatment's spread and is easier to find the larger it is, but for a mean or a ratio with `better="higher"` and `L0 < -1`: there `g/√(a+b)` rises up to `1 + L = (b/a)/(-L0 - 1)`, `a` and `b` taken at no effect, and falls beyond. The search ends there, or at no effect when that is not an increase. With a margin up to the average and 3 or 4 treated units the power fell by up to 0.039 as the lift rose, in the designs tried, as Welch's degrees of freedom move too. Under looks with skewed units held back (the sequential sizing note §2.4) the power can peak away from that lift; then, when the power there falls short, the search covers every increase (sequential sizing note §5).
+- **The smallest effect.** A decrease keeps the spread, so a larger one is always easier to find. An increase multiplies treatment's spread and is easier to find the larger it is; the search covers the increases the power reaches, or ends at no effect when none is an increase. A mean or a ratio with a margin on the difference above its average has no smallest effect: `incr.mde` refuses it (`unsupported`, on `margin_diff`), and `incr.power` answers for no effect. With a margin up to the average and 3 or 4 treated units the power fell by up to 0.039 as the lift rose, in the designs tried, as Welch's degrees of freedom move too.
 - **A rate** is refused when its null rate `m0 + δ` is not from 0 to 1. Inside, a larger rate `p` is always further from the null rate `q` in standard errors, which the searches rely on. With `n` treated units and `c > 0` control's term, the derivative in `p` of `(p - q)/√(p(1-p)/n + c)` has the sign of `[2p(1-p) - (p-q)(1-2p)]/(2n) + c`. For `p < 1/2`, `(p-q)(1-2p) <= p(1-2p)`, so the bracket is at least `p > 0`; for `p >= 1/2` the second term only adds.
 - **A conversion by its counts** (§3.3) is summed over its tables with the null on the difference. Where its counts are large the usual test's statistic is `(p̂_t - p̂_c - δ)/√(p̂_t(1-p̂_t)/(n_t-1) + p̂_c(1-p̂_c)/(n_c-1))`. With `n_c·n_t <= 8192` the grid of rates holds both ends of every table's allowed rates: one table is much of the power there, and its chance can turn at an end.
 - **Looks** take the same scale (the looks sizing note §2.2). The exact method of looks tests the lift and takes no `margin_diff=`.
-- **Refused:** a `prior=` or a baseline with `uptake` below 1 (`unsupported`); a rate's null outside 0 to 1 (`out_of_range`); a margin over the average that no float holds (`not_representable`).
+- **Refused:** a `prior=` or a baseline with `uptake` below 1 (`unsupported`); a rate's null outside 0 to 1 (`out_of_range`); a margin over the average that no float holds (`not_representable`); for `incr.mde`, a mean's or ratio's margin on the difference above its average (`unsupported`, on `margin_diff`).
 
 **Why the sum.** Before this was built, with the formulas written out and the analysis run as it is, Normal values, no effect:
 
@@ -271,6 +271,7 @@ A size or power row keeps its answer; only `mde_relative` is null. `minimum_dete
 | Reason | When |
 |---|---|
 | `at_or_below_null_power` | the target is at or below the power at the null (§2.3 step 2) |
+| `at_or_below_margin_power` | the same, where the null is a margin on the difference |
 | `unattainable` | `noncentrality_peak`, `relative_lift_floor`, `bounded_rate_ceiling`, `empty_admissible_direction` |
 | `unrepresentable` | an answer exists, no float lift expresses it |
 | `numerical_resolution` | §2.3 step 6 |
@@ -345,6 +346,7 @@ Refusals while binding the pilot belong to plain §7.1 and the warehouse unit. S
 | `arm_planning.guardrail_requires_one_sided`, `.guardrail_neutral_requires_direction`, `.guardrail_preferred_direction_conflict` | a guardrail without a side, or with two | A | V | `options.role_guardrail` |
 | `arm_planning.sequential_secondary_one_arm`, `.inference_spec_segments_unplannable`, `.inference_spec_registration_unplannable`, `.inference_spec_expected_n_unplannable`, `.inference_spec_adjustments_unplannable`; `sequential.registration.invalid` | declarations planning cannot use | U | V | `options.inference`, `directed.registered_inference`, `options.compliance_policy` |
 | `sequential.route.unsupported` (C) | a null at or below -1; `always_valid`; a trigger under a sequential plan; a registered runtime policy; a signed ratio | U | V | `options.null_lift`, `refusals.unsupported_combinations` |
+| `unsupported` on `margin_diff` | a margin on the difference above a mean's or ratio's average, for `incr.mde` | U | V | `tests/test_planning.py` |
 | `decision.relative_decision.one_sided_nominal`, `allocation.alpha.underflow` | §4.1 | R | V | `options.alpha` |
 | `decision.family.axes_contain_unknown`, `.axes_contain_duplicates`, `.axes_use_canonical`, `.uncorrected_policy_empty`, `.policy_least_one`; `decision.arm_planning.scalar_power_unsupported_family`, `.uncorrected_family_size` | the full constructor's family | A/U | H | `refusals.procedure_fields` |
 | `conversion_inference.finite_sample.metric_type`, `.cuped`; `estimation.binomial.finite_sample_unavailable` | `finite_sample` on a non-rate; with CUPED; clustered, with a prior, sequential or adjusted | U | V | `options.conversion_inference`, `directed.finite_sample_declared_by_hand` |

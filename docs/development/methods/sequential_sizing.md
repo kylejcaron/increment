@@ -126,8 +126,6 @@ This is an approximation, checked by simulating counts: §7. It errs to the safe
 - The floor only adds looks as arms grow.
 - Where units are held back (§2.4) the larger arm's part rises with the units, but a larger increase also raises the skewness of both arms together and so lowers it. No argument covers that; it was computed: 67,200 powers over skewness -2 to 33, rates 0.01 to 0.9, shares 0.02 to 0.98, 1, 5 and 14 looks and each side, and none falls by more than 3e-12 from one size or lift to the next.
 
-On the difference, a mean or a ratio with a margin above control's average is an exception: where units are held back (§2.4) its power can peak away from the planning note's turning lift (§3.3.1), so when the power there falls short the peak is sought over all increases, on a grid refined around its best point.
-
 So bisection finds the first size and the smallest lift, by the planning note's search. For the exact method the cost of the prior moves too; there it was checked on each size from 20 to 499 of three plans, where power fell only below 0.0022, less than any level a plan asks for.
 
 | Question | Answer |

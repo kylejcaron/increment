@@ -391,6 +391,7 @@ class Request:
     cycles: object = None
     lift: float | None = None  # at most one of the two, and none for "effect"
     diff: float | Mapping[str, float] | None = None  # by treatment arm for a switchback only
+    typed: tuple[str, float] | None = None  # the keyword as given and its value, for a message
     power: float | None = None  # the power asked for; None for "power"
     metric: Metric | None = None  # None when asked without a spec
     spec: Spec
@@ -649,11 +650,11 @@ def _effect(
             route = f"diff=<a number above {-baseline.average:g}>"
             reason = "it is added to control's average, which has to stay above 0"
             refuse("out_of_range", field="diff", value=diff, route=route, reason=reason)
-        return {"lift": lift_of(diff, baseline.average)}
+        return {"lift": lift_of(diff, baseline.average), "typed": ("diff", diff)}
     lift = check_number("lift", lift, above=-1.0)
     if lift > MOST_LIFT:
         refuse("out_of_range", field="lift", value=lift, route=f"lift=<at most {MOST_LIFT:g}>")
-    return {"lift": lift}
+    return {"lift": lift, "typed": ("lift", lift)}
 
 
 def _sizes(
@@ -717,8 +718,26 @@ def _unit(words: Sequence[str], function: str) -> object:
     return None if word is None else _units.require(word, function)
 
 
+def _check_margin_average(request: Request) -> None:
+    """Refuse a smallest effect where a margin on the difference is above the average.
+
+    Past the average, treatment's spread moves with the effect in a way the search does not
+    follow, so no smallest effect is reported; `incr.power` still answers for no effect.
+    """
+    metric = request.metric
+    if metric is None or metric.margin_diff is None or metric.kind == "conversion":
+        return
+    if not isinstance(request.baseline, Baseline) or metric.margin_diff <= request.baseline.average:
+        return
+    route = "incr.power with the same baseline, spec and arm sizes and no lift="
+    reason = "an average this small against the margin does not say how the spread moves"
+    refuse("unsupported", field="margin_diff", value=metric.margin_diff, route=route, reason=reason)
+
+
 def _answer(request: Request) -> Plan:
     """The plan, from the unit that serves the request or from this module."""
+    if request.question == "effect":
+        _check_margin_average(request)
     words = [request.baseline.kind, request.spec.design.kind]
     if request.metric is not None:
         words += [request.metric.kind]
@@ -872,16 +891,17 @@ def _size(
     lift = request.lift
     toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
     if not shift.distance * toward > 0.0:
-        null = f"{model.test.null:g}"
-        field, value, word = "lift", lift, "lift"
-        if model.test.scale == "diff":
-            field, value, word = "diff", lift * model.average, "difference"
-        reason = f"the test asks whether the lift is away from {null}, and this one is not"
-        route = f"lift=<a number other than {null}>"
+        field, value = request.typed or ("lift", lift)
+        null = model.test.null
+        if (field == "diff") != (model.test.scale == "diff"):
+            null = null * model.average if field == "diff" else null / model.average
+        word = "difference" if field == "diff" else "lift"
+        reason = f"the test asks whether the {word} is away from {null:g}, and this one is not"
+        route = f"{field}=<a number other than {null:g}>"
         if model.test.side != "two-sided":
             way = "above" if model.test.side == "greater" else "below"
-            reason = f"the test looks for a {word} {way} {null}"
-            route = f"{field}=<a number {way} {null}>"
+            reason = f"the test looks for a {word} {way} {null:g}"
+            route = f"{field}=<a number {way} {null:g}>"
         refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
     if model.counted and model.average * (1.0 + lift * model.uptake) <= 0.0:
         found = None
@@ -973,7 +993,7 @@ def plan_for(
 def refuse_effect(request: Request, lost: NoEffect) -> NoReturn:
     """Say why arms of these sizes have no smallest effect (§6)."""
     route = "larger n_control= and n_treatment= or power=<a lower one>"
-    if lost.reason == "at_or_below_null_power":
+    if lost.reason in ("at_or_below_null_power", "at_or_below_margin_power"):
         route = f"power=<above {lost.details['reached']:.4g}>"
     details = {"reason": lost.reason, **lost.details}
     refuse(
