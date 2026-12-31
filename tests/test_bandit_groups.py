@@ -122,6 +122,13 @@ def test_vary_by_needs_a_yes_or_no_goal_and_a_text_property():
     with pytest.raises(incr.IncrementError) as caught:
         bandit_weights(TABLE, **mean, vary_by=["plan"])
     assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+    assert "maximize=" not in caught.value.route
+
+    lower = {"arm": "arm", "unit": "id", "metrics": [incr.mean("y")], "minimize": "y"}
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(TABLE, **lower, vary_by=["plan"])
+    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+    assert "maximize=" not in caught.value.route
 
     numbers = TABLE.with_columns(tier=pl.col("id") % 2)
     dates = TABLE.with_columns(day=pl.lit("2026-01-01").str.to_date())
@@ -247,6 +254,78 @@ def test_an_arm_with_no_results_yet_does_not_undo_the_groups():
     plain = bandit_weights(table, **SAID, vary_by=["plan"])
     assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
     assert [one.segment for one in plain.segments] == ["plan=free", "plan=pro"]
+
+
+def test_a_side_is_led_by_the_arm_that_leads_among_all_arms():
+    """Arm c has too few pro results to be tested, yet it leads free; a and b alone would not."""
+    cells = [
+        ("free", "a", 10, 5),
+        ("free", "b", 1000, 520),
+        ("free", "c", 1000, 600),
+        ("pro", "a", 1000, 600),
+        ("pro", "b", 1000, 200),
+        ("pro", "c", 5, 2),
+    ]
+    free = {"a": {"y": rate(10, 5)}, "b": {"y": rate(1000, 520)}, "c": {"y": rate(1000, 600)}}
+    pro = {"a": {"y": rate(1000, 600)}, "b": {"y": rate(1000, 200)}, "c": {"y": rate(5, 2)}}
+    for side in (free, pro):  # on each side, a has the better chance to be the right pick than b
+        chance = bandit_weights(side, maximize="y").chance_right_pick
+        assert chance["a"] > chance["b"]
+
+    w = bandit_weights(frame(cells), **SAID, vary_by=["plan"])
+
+    assert w.segments == ()
+
+
+def test_a_group_on_one_property_is_named_by_every_value_on_its_side():
+    cells = [
+        ("free", "a", 200, 40),
+        ("free", "b", 200, 120),
+        ("team", "a", 200, 40),
+        ("team", "b", 200, 120),
+        ("pro", "a", 200, 120),
+        ("pro", "b", 200, 40),
+    ]
+    w = bandit_weights(frame(cells), **SAID, vary_by=["plan"])
+
+    assert [one.segment for one in w.segments] == ["plan=pro", "plan=free|team"]
+    assert w.segments[1].when == {"plan": ["free", "team"]}
+    assert w.for_unit({"plan": "team"}).segment == "plan=free|team"
+
+
+def two_properties(cells):
+    """A table from (plan, os, arm, n, yes) cells, as `frame` makes one from (plan, arm, n, yes)."""
+    rows = {"id": [], "plan": [], "os": [], "arm": [], "y": []}
+    for plan, os_, arm, n, yes in cells:
+        first = len(rows["id"])
+        rows["id"] += range(first, first + n)
+        rows["plan"] += [plan] * n
+        rows["os"] += [os_] * n
+        rows["arm"] += [arm] * n
+        rows["y"] += cell(n, yes)
+    return pl.DataFrame(rows)
+
+
+def test_a_group_on_two_properties_names_both_in_the_order_given():
+    cells = [
+        ("free", "web", "a", 200, 40),
+        ("free", "web", "b", 200, 120),
+        ("free", "app", "a", 200, 40),
+        ("free", "app", "b", 200, 120),
+        ("pro", "web", "a", 200, 160),
+        ("pro", "web", "b", 200, 20),
+        ("pro", "app", "a", 200, 60),
+        ("pro", "app", "b", 200, 100),
+    ]
+    w = bandit_weights(two_properties(cells), **SAID, vary_by=["os", "plan"])
+
+    assert [one.segment for one in w.segments] == [
+        "plan=free",
+        "os=app & plan=pro",
+        "os=web & plan=pro",
+    ]
+    assert w.for_unit({"plan": "pro", "os": "web"}).segment == "os=web & plan=pro"
+    assert w.for_unit({"plan": "pro"}) is w
 
 
 def test_the_limit_counts_every_split_tested():

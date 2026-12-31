@@ -18,7 +18,7 @@ import numpy as np
 from scipy import special
 
 from increment.assignment import FULL, _is_text
-from increment.assignment.conditions import meets
+from increment.assignment.conditions import key_of, meets
 from increment.assignment.groups import NEEDED, find_groups
 from increment.cells import Arms, Needs, Note, Slice
 from increment.columns import holds, missing, open_table
@@ -265,10 +265,10 @@ def _groups_of(
     value = found[goal.outcome]
 
     def leading(units: np.ndarray, among: tuple[int, ...]) -> int:
-        """The arm among `among` with the largest chance to be the right pick on these units."""
+        """The arm among `among` with the largest chance to be the right pick, judged among all."""
         rates = _rates_of(arm[units], value[units], count)
-        right, _ = _chances([rates[k] for k in among], lower, None, False, None)
-        return among[int(np.argmax(right))]
+        right, _ = _chances(rates, lower, None, False, None)
+        return max(among, key=lambda k: right[k])
 
     groups = find_groups(
         arm,
@@ -292,13 +292,8 @@ def _groups_of(
             unit=None,
             vary_by=None,
         )
-        weights.append(replace(group, segment=_segment_of(when), when=when))
+        weights.append(replace(group, segment=key_of(when, vary_by), when=when))
     return tuple(weights)
-
-
-def _segment_of(when: Mapping[str, object]) -> str:
-    """A group's name: each property and its values, as `plan=free or pro`."""
-    return " and ".join(f"{name}={' or '.join(values)}" for name, values in when.items())
 
 
 def _rates_of(arm: np.ndarray, goal: np.ndarray, count: int) -> list[_Rate]:
@@ -468,7 +463,7 @@ class _Table(NamedTuple):
 
 def _refuse_goal(vary_by: Sequence[str]) -> NoReturn:
     """Refuse groups on a goal that is not a yes or no metric, before any row is read."""
-    route = "maximize=<a metric of incr.conversion>, or without vary_by="
+    route = "metrics=[incr.conversion(<the goal's column>)], or without vary_by="
     reason = "groups are split on a yes or no goal"
     refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
 
