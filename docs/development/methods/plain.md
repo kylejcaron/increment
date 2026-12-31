@@ -289,7 +289,7 @@ These codes are local to a cell; **every other refusal stops the whole run**, wh
 
 **The rule.** For each arm, `rel = se(w̄)²/w̄²`, with `se` as in §10, or with one covariate the adjusted relative error of cuped §10.1. The row is withheld when `rel · T(tail, n − 1)² >= 1` for either arm. `tail` is the tail of the row's own lift interval: half the level two-sided, the level one-sided. Equivalently, `m = w̄/se(w̄)` is at most the critical value. That is where Fieller's set for that arm's own ratio has no end.
 
-**What the row shows.** The arm values, the lift's point (none where §6.1 already withholds the lift), the difference's point, no ends and no p-value. The reason is `weak_denominator` and the finding `unavailable`.
+**What the row shows.** The arm values, the lift's point (none where §6.1 already withholds the lift, or where no float holds it), the difference's point, no ends and no p-value. The reason is `weak_denominator` and the finding `unavailable`.
 
 **The order.** This rule comes first, then §6.1's withholding of an imprecise denominator, then the row of §4.1.
 
