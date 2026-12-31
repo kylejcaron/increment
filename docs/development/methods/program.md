@@ -166,7 +166,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 
 ## 11. What was measured
 
-The Next and Total columns below were measured under the exact integration that the grid replaced; section 5 gives how far the grid moves those numbers. They were not re-run on the grid. The lift columns (Average lift, Next lift) and the lift shares were measured with the widened error and the bands that the lift change removed, and have not been measured since.
+The Next and Total columns below were measured under the exact integration that the grid replaced; section 5 gives how far the grid moves those numbers. They were not re-run on the grid. The lift columns (Average lift, Next lift) were measured with the widened error and the bands that the lift change removed, and have not been measured since.
 
 The simulation is [simulate_track_record.py at d7195c0da](https://github.com/kylejcaron/increment/blob/d7195c0daa7050d120b92cfd0e27b944ebb48f5d/scripts/simulate_track_record.py). It ran with seed 20261230 and 200 programmes a setting, each through `incr.analyze`, `incr.Store` and `incr.program.record`: the first fourteen settings at package commit `d0a94356c`, the five added at `6eb5060ac`. No package code changed between them. The rows with looks were run under the look correction that the record applied from ten experiments on, before it was removed (section 6). They describe that method. The plain averages with looks at ten or more experiments have not been simulated since.
 
