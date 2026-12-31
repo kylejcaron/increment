@@ -124,10 +124,12 @@ def test_vary_by_needs_a_yes_or_no_goal_and_a_text_property():
     assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
 
     numbers = TABLE.with_columns(tier=pl.col("id") % 2)
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(numbers, **SAID, vary_by=["tier"])
-    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
-    assert caught.value.route
+    dates = TABLE.with_columns(day=pl.lit("2026-01-01").str.to_date())
+    for table, column in ((numbers, "tier"), (dates, "day")):
+        with pytest.raises(incr.IncrementError) as caught:
+            bandit_weights(table, **SAID, vary_by=[column])
+        assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+        assert caught.value.route
 
 
 def frame(cells, labels=None):

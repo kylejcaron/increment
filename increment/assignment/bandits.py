@@ -21,6 +21,7 @@ from increment.assignment import FULL, _is_text
 from increment.assignment.conditions import meets
 from increment.assignment.groups import NEEDED, find_groups
 from increment.cells import Arms, Needs, Note, Slice
+from increment.columns import holds, missing, open_table
 from increment.errors import IncrementError, InternalError, one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
@@ -258,15 +259,8 @@ def _groups_of(
         raise InternalError("groups are read from the rows of their table")
     goal, keys, count = table.goal, table.keys, len(table.keys)
     if goal.kind != "conversion":
-        route = "maximize=<a metric of incr.conversion>, or without vary_by="
-        reason = "groups are split on a yes or no goal"
-        refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
+        _refuse_goal(vary_by)
     found = rows.values(None, goal, needs=needs)
-    for name in vary_by:
-        if found[name].dtype != object:
-            route = "a text column, or without vary_by="
-            reason = "groups are split on the values of text columns"
-            refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
     arm = np.array([keys.index(label) for label in rows.arms], dtype=np.intp)[rows.arm]
     value = found[goal.outcome]
 
@@ -472,6 +466,26 @@ class _Table(NamedTuple):
     goal: Metric  # the metric of the goal: its values are what the groups are split on
 
 
+def _refuse_goal(vary_by: Sequence[str]) -> NoReturn:
+    """Refuse groups on a goal that is not a yes or no metric, before any row is read."""
+    route = "maximize=<a metric of incr.conversion>, or without vary_by="
+    reason = "groups are split on a yes or no goal"
+    refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
+
+
+def _check_text(data: object, names: Sequence[str]) -> None:
+    """Refuse a `vary_by=` column that holds something other than text, before any is read."""
+    frame = open_table(data, "arms")
+    for name in names:
+        if name not in frame.columns:
+            continue
+        column = frame[name]
+        if holds(column) != "category" and not missing(column).all():
+            route = "a text column, or without vary_by="
+            reason = "groups are split on the values of text columns"
+            refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
+
+
 def _table(
     data: object,
     spec: object,
@@ -488,6 +502,8 @@ def _table(
     _check_options(spec, data)
     allocation = spec.design.allocation
     used = None if spec.metrics is None else _metrics(spec.metrics, named)
+    if vary_by is not None and used and used[0].kind != "conversion":
+        _refuse_goal(vary_by)
     if bar and used and not isinstance(data, Summary) and used[1].kind == "conversion":
         _check_share(bar)  # nothing in the data could change it
     rows: UnitTable | None = None
@@ -499,6 +515,7 @@ def _table(
     else:
         spec = _as_read(spec, used)
         if vary_by is not None:
+            _check_text(data, vary_by)
             needs = {named[0][1]: Needs(columns=tuple(vary_by), values=True)}
         try:
             summary = summary_of(data, spec)
