@@ -36,7 +36,25 @@ The code applies these rules in order:
 
 **Degrees of freedom.** A row read as estimated keeps its own `df` on the scale it shows. On the other scale it takes Welch's `df` from the arms' errors and counts (for a lift, from the relative errors) where it has them, else its own `df`. A plain read, monitored or with uneven covariate arms, takes Welch's `df` from the arms on both scales.
 
-**The limit on a lift.** The lift is left out (`unreliable_lift`; the difference is kept) when the error of its logarithm is 0.5 or more, `sqrt(v) >= 0.5` (`UNRELIABLE = 0.5` in `compare.py`). `v` is the variance the lift is read with: the plain one on the plain path, the adjusted one for a covariate row. A lift with no value can carry the analysis's own reason: `zero_variance`, or `nonpositive_mean` for an ordinary mean with a control average below zero. On the plain path, an arm at or below zero gives `nonpositive_mean`.
+**The limit on a lift.** The lift is left out (`unreliable_lift`; the difference is kept) when any of these holds:
+
+- the error of its logarithm is 0.5 or more, `sqrt(v) >= 0.5` (`UNRELIABLE = 0.5` in `compare.py`);
+- the arms' plain errors are that large, `sqrt(q_c + q_t) >= 0.5`;
+- an arm's average is at or below zero and both arm errors are known.
+
+For a covariate row the second test binds, because the adjusted error is smaller. A lift with no value can carry the analysis's own reason: `zero_variance`, or `nonpositive_mean` for an ordinary mean with a control average below zero. On the plain path, an arm at or below zero gives `nonpositive_mean`.
+
+A probe, not the package, draws 400,000 sets of averages directly (2,500 units an arm, a true lift of 5%, a covariate with R² of 0.9), with the slope known. Here `r` is one arm's plain relative error; at equal arms `r = 0.354` gives `sqrt(q_c + q_t) = 0.5`.
+
+| r | stated error of the log lift | its real spread | truth outside 1.96 stated errors |
+|---|---|---|---|
+| 0.05 | 0.022 | 0.022 | 5.1% |
+| 0.20 | 0.087 | 0.091 | 6.0% |
+| 0.354 (the limit) | 0.155 | 0.180 | 7.9% |
+| 0.5 | 0.218 | 0.314 | 10.4% |
+| 1.0 | 0.437 | 0.681 | 12.0% |
+
+The rule rests on one derivation. An arm's average adjusted at the pooled covariate mean keeps `1 - R² × (the other arm's share of the units)` of its plain variance: `1 - R²/2` at even arms, so at least half. The plain errors therefore still set the limit.
 
 ## 3. The same metric everywhere
 
@@ -50,9 +68,15 @@ Each result with an estimate on either scale votes field by field. The value mos
 
 **Differences.** With `K` experiments, `average = sum(y) / K` and its error is `sqrt(sum v) / K`. The degrees of freedom are Satterthwaite's, `(sum v)² / sum(v² / df)`. A row without `df` adds to `sum v` and to nothing in the denominator. If no row has `df`, the ends are Normal.
 
-**Lifts.** The average is taken on the logarithm of `1 + lift`, so it is the compound average `expm1(mean(log1p(lift)))`. Each experiment's `y` is its lift as its result shows it, with no correction. With `K` experiments, `mean = sum(y) / K` and its error is `sqrt(sum v) / K`. The degrees of freedom are Satterthwaite's, as for differences, and the interval is taken on the logarithm and returned as lifts.
+**Lifts.** The average is taken on the logarithm of `1 + lift`, so it is the compound average `expm1(mean(log1p(lift)))`, with one correction.
 
-A ratio of two noisy averages leans: each arm's average has a log mean below the log of its mean by about `q / 2`, where `q` is its relative variance (Lajeunesse 2015, Ecology 96(8)). The average is not corrected for this. The lean is larger when the arms are uneven, and it is not measured here.
+The correction is for each experiment that has arm errors:
+
+`y = y - (q_c - q_t) / 2`
+
+The mean of the logarithm of an average sits below the logarithm of the mean by about `q / 2` (Lajeunesse 2015, "Bias and correction for the log response ratio in ecological meta-analysis", Ecology 96(8)). An experiment without arm errors keeps its `y`, and no note says so.
+
+The error is `sqrt(sum v) / K`, as for differences. The error is not widened for skew, and no note says when arms are skewed. Measured on the simulated programmes, the average lift's range held 93.8% of the time where effects were alike and 94.4% with a few very large effects, against 94.5% and 94.8% with the widening and the bands.
 
 The ends of a lift average are Student's t on the Satterthwaite degrees of freedom.
 
@@ -78,7 +102,7 @@ An experiment with looks is read plain (section 2) and enters every average as m
 
 A scale with fewer than ten included experiments (`FEW = 10`) also gets the note `few_experiments`. Ten is a design judgement, not a measurement.
 
-The model is fitted to every included experiment (on lifts, to the values as read). It gives the forecast and the total, and does not change an average.
+The model is fitted to every included experiment (on lifts, to the corrected values). It gives the forecast and the total, and does not change an average.
 
 ## 7. Wins
 
@@ -110,7 +134,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 | `no_plain_estimate` | experiment | a plain read lacks an arm's average, error or count, or an arm has under two units |
 | `no_error_on_scale` | experiment | no usable error on this scale |
 | `no_run` | experiment | no run in the store, or none before the day asked |
-| `unreliable_lift` | lift (`no_lift`) | log error 0.5 or more |
+| `unreliable_lift` | lift (`no_lift`) | log error 0.5 or more; the arms' plain errors that large; or an arm's average at or below zero with known errors |
 | `nonpositive_mean` | lift | on the plain path, an arm's average at or below zero; or the analysis's reason for a lift with no value |
 | `zero_variance` | lift | the analysis's reason for a lift with no value: an arm's values are all the same |
 | `monitored` | note | had looks, read plain and entered as measured |
@@ -131,7 +155,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 
 - Covariates: even arms are read as estimated; uneven arms plain. The lift limit applies to both.
 - Ratios: the same rules, with each measured column compared.
-- Clusters: no cluster rule; read plain, an experiment without arm errors gets `no_plain_estimate`.
+- Clusters: no cluster rule. Without arm errors the lift is averaged uncorrected, and no note says so; read plain, it gets `no_plain_estimate`.
 - Segments: the row with no segment is read; a result whose rows all have a segment gives `no_row`.
 - Looks: read plain and entered as measured (section 6), noted `monitored`.
 - Caps and floors: part of the definition (`other_definition`). Percentiles and retention: the same rules, with `q` and the band compared.
@@ -142,13 +166,13 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 
 ## 11. What was measured
 
-The Next and Total columns below were measured under the exact integration that the grid replaced; section 5 gives how far the grid moves those numbers. They were not re-run on the grid. The lift columns (Average lift, Next lift) and the lift shares were measured with the lean correction that the lift change removed, and have not been measured since.
+The Next and Total columns below were measured under the exact integration that the grid replaced; section 5 gives how far the grid moves those numbers. They were not re-run on the grid. The lift columns (Average lift, Next lift) and the lift shares were measured with the widened error and the bands that the lift change removed, and have not been measured since.
 
 The simulation is [simulate_track_record.py at d7195c0da](https://github.com/kylejcaron/increment/blob/d7195c0daa7050d120b92cfd0e27b944ebb48f5d/scripts/simulate_track_record.py). It ran with seed 20261230 and 200 programmes a setting, each through `incr.analyze`, `incr.Store` and `incr.program.record`: the first fourteen settings at package commit `d0a94356c`, the five added at `6eb5060ac`. No package code changed between them. The rows with looks were run under the look correction that the record applied from ten experiments on, before it was removed (section 6). They describe that method. The plain averages with looks at ten or more experiments have not been simulated since.
 
 Experiments have 10,000 units unless a row says otherwise; "2,000 to 50,000 units" draws each size evenly on the log scale. Values are lognormal with a standard deviation three times the mean, so a typical lift error is 0.06 at even arms and 0.10 at 9,000 : 1,000. True lifts are "alike", Normal(0.005, 0.06), or "a few very large", Normal(0.005, 0.015) for 95% of experiments and Normal(0.005, 0.48) for 5%, redrawn where at or below -0.9. Launched experiments all found `better`, with 20,000 units each. "With a covariate": a pre-period value correlated 0.7 on the log scale. "With looks": 30% of experiments were read at five looks and stopped at the first that concluded.
 
-A range held when it contained the truth: for the average difference, the mean true difference of the included experiments; for the average lift, `expm1(mean(log1p(lift)))` of their true lifts; for the next experiment, a fresh draw of a true effect; for the total, units times true difference summed over the counted experiments. With 200 programmes, a share near 95% is known to about 1.5 points either way. The total's share is over fewer programmes (last column), since a programme without a launched experiment has no total. No call raised, and no range was withheld except the total's. The simulation does not cover other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users, or several treatment arms. Under an earlier rule that also left out lifts whose arms were too noisy, 7 of the 134,000 simulated experiments lost their lift; that rule has not been measured since.
+A range held when it contained the truth: for the average difference, the mean true difference of the included experiments; for the average lift, `expm1(mean(log1p(lift)))` of their true lifts; for the next experiment, a fresh draw of a true effect; for the total, units times true difference summed over the counted experiments. With 200 programmes, a share near 95% is known to about 1.5 points either way. The total's share is over fewer programmes (last column), since a programme without a launched experiment has no total. No call raised, and no range was withheld except the total's. The simulation does not cover other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users, or several treatment arms. The rule that leaves out a lift too noisy to report left out 7 of the 134,000 simulated experiments, too few to measure it; it rests on a probe that draws averages directly (section 2).
 
 Share of programmes whose range held:
 
@@ -203,10 +227,12 @@ Programmes whose truth was above or below the range:
 - The total, with a few very large effects, ranged from 85.3% to 97.5% over seven settings and was below 90% in four: 5 experiments at 5,000 : 5,000 (87.3%), 10 at 5,000 : 5,000 (89.2%), 30 at 9,000 : 1,000 (86.2%) and 100 at 9,000 : 1,000 (85.3%).
 - At uneven arms (9,000 : 1,000) with a few very large effects, at 10, 30 and 100 experiments, the truth was above the total's range in 46 of the 47 misses. With even arms the misses fell on both sides. A likely cause, not tested, is that the model pulls a rare, very large winner towards the others, so the total understates.
 - The next difference at 100 experiments and uneven arms, with alike effects, was 90.5%; the truth was above the range in all 19 misses.
-- Averages held 91.5% to 97.5% on differences and 92.0% to 97.5% on lifts (measured before the lean correction was removed), and next experiments 90.5% to 100%, across the eleven settings with alike effects. The 30-experiment setting with looks is left out: it was measured under the old rule, and its values lie within these ranges too.
+- Averages held 91.5% to 97.5% on differences and 92.0% to 97.5% on lifts (measured before the widening of a lift's error was removed), and next experiments 90.5% to 100%, across the eleven settings with alike effects. The 30-experiment setting with looks is left out: it was measured under the old rule, and its values lie within these ranges too.
 - With looks, every programme at 30 experiments carried a look correction when these rows were measured; the record now enters looks as measured (section 6).
 
 Reasons and notes: every programme with uneven arms carried `small_arms`; at the commit above, a lean note (since removed) appeared in 1 to 23 of 200 programmes at uneven arms and in one mixed-size programme. Programmes with no launched experiment, and so no total, were 130 to 166 of 200 at five experiments, 79 to 154 at ten, and 0 to 77 at 30 and 100. A programme took 0.3 to 2.3 seconds, analyses included.
+
+The lift limit was checked with the probe in section 2, which draws averages directly, not through the package's own code.
 
 ## 12. Not carried
 

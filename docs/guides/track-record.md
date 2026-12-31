@@ -224,9 +224,9 @@ An experiment with looks, or with a covariate and uneven arms, needs arm average
 
 A lift is the treatment's average relative to the control's.
 
-Each lift is averaged as its result shows it, with no correction for the small lean that a ratio of two noisy averages has. A lift is left out, and the experiment then counts on its difference alone, in two cases:
+Each lift first loses the small lean that a ratio of two noisy averages has, where its arms' errors are known, and the lean is larger when the arms are uneven. A lift is left out, and the experiment then counts on its difference alone, in two cases:
 
-- its standard error on the log scale is 0.5 or more. The note is `no_lift`, with the reason `unreliable_lift`.
+- its standard error on the log scale is 0.5 or more, or its arms' plain averages are too noisy for one. The note is `no_lift`, with the reason `unreliable_lift`.
 - its own result gives a reason, such as `nonpositive_mean` (an arm's plain average at or below zero) or `zero_variance`. The note is `no_lift`, with that reason.
 
 ## What the launched experiments added up to
@@ -337,11 +337,11 @@ The pooled effect differs from the record's average in its centre as well as its
 
 We simulated 19 settings, with 200 programmes at each. The metric was a heavily skewed mean. In most settings the true effects were alike. In the "a few very large" settings, 5% of experiments had effects drawn from a much wider spread. The settings varied the number of experiments, the arms, the sizes, looks and a covariate. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives them all.
 
-Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users, and several treatment arms. Under an earlier rule that also left out lifts whose arms were too noisy, 7 of the 134,000 simulated experiments lost their lift; that rule has not been measured since.
+Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users, and several treatment arms. The rule that leaves out a lift too noisy to report left out 7 of the 134,000 simulated experiments, too few to measure it; it rests on a probe that draws averages directly (method note, section 2).
 
 A range held when it contained the truth. Where effects were alike, the average's range held 91.5% to 97.5% of the time, the forecast's 90.5% to 100%, and the total's 94.3% to 99.2%, against 95% stated. With a few very large effects, the total's range held 85.3% to 97.5%, and below 90% in four settings.
 
-The lowest range for a next difference was in one setting: 100 experiments, arms of 9,000 and 1,000, with effects alike. It held 90.5%, and the range for the next lift held 96.5% in that setting, measured before the lean correction was removed and not measured since.
+The lowest range for a next difference was in one setting: 100 experiments, arms of 9,000 and 1,000, with effects alike. It held 90.5%, and the range for the next lift held 96.5% in that setting, measured before the widening of a lift's error was removed, and not measured since.
 
 At uneven arms with a few very large effects, the truth lay above the total's range in 46 of 47 misses. With even arms the misses fell on both sides.
 

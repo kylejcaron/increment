@@ -36,6 +36,7 @@ class ExperimentEstimate:
     y: float | None = None  # the difference, or the logarithm of the ratio of the arms
     v: float | None = None  # its variance
     df: float | None = None  # of its error; None: Normal
+    q: tuple[float, float] | None = None  # (se / average)**2 of control and of the arm, on "lift"
     monitored: bool = False  # the experiment had looks
     plain: bool = False  # read from the arms' plain averages and errors
     reason: str | None = None  # why it is left out: a word of REASONS, or the row's own
@@ -105,7 +106,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
         )
         for scale in SCALES
     }
-    estimates["lift"] = _limited(estimates["lift"])
+    estimates["lift"] = _limited(estimates["lift"], row)
     return Read(row=row, estimates=estimates, directed=spec_metric.better is not None, **known)
 
 
@@ -200,11 +201,23 @@ def _df(row: ResultRow, scale: str) -> float | None:
     return plain[2] if isinstance(plain, tuple) else row.df
 
 
-def _limited(lift: ExperimentEstimate) -> ExperimentEstimate:
-    """The lift, left out where its logarithm is too noisy for the core's rule."""
-    if lift.y is not None and math.sqrt(lift.v) >= UNRELIABLE:
+def _limited(lift: ExperimentEstimate, row: ResultRow) -> ExperimentEstimate:
+    """The lift with its arms' lean, or left out where its logarithm, or that lean, is too noisy for
+    the core's rule.
+
+    An arm average at or below zero leaves no lean to correct, so the lift is not kept either.
+    """
+    if lift.y is None:
+        return lift
+    errors = _errors(row, "lift")
+    q = errors and (errors[0] * errors[0], errors[1] * errors[1])
+    if (
+        (errors is None and _errors(row, "diff") is not None)
+        or math.sqrt(lift.v) >= UNRELIABLE
+        or (q and math.sqrt(sum(q)) >= UNRELIABLE)
+    ):
         return replace(lift, y=None, v=None, df=None, reason="unreliable_lift")
-    return lift
+    return replace(lift, q=q)
 
 
 def _errors(row: ResultRow, scale: str) -> tuple[float, float] | None:

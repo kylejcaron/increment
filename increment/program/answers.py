@@ -456,7 +456,8 @@ def _scale(
         return _Scale(replace(line, reason="too_few_experiments"), made, list(used))
     if len(used) < FEW:
         made["few_experiments"] = list(used)
-    y = [one.y for one in estimates]
+    # A lift loses the lean of its arms first (Lajeunesse 2015; method note, section 4).
+    y = [one.y if one.q is None else one.y - (one.q[0] - one.q[1]) / 2 for one in estimates]
     v = [one.v for one in estimates]
 
     weights = None  # the total counts the launches that are counted, on the difference alone

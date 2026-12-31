@@ -84,6 +84,12 @@ def lifted(logs, rel_control, rel_treatment):
     return out
 
 
+def lift_by_hand(logs, rel_control, rel_treatment):
+    """The mean of the log ratios, each less its lean, from the note's formula."""
+    q_c, q_t = np.array(rel_control) ** 2, np.array(rel_treatment) ** 2
+    return float((np.array(logs) - (q_c - q_t) / 2).mean())
+
+
 def fixture_case(name):
     path = Path(__file__).parent / "program_effects.json"
     return json.loads(path.read_text())["cases"][name]
@@ -125,6 +131,23 @@ def test_a_record_averages_its_experiments_by_their_degrees_of_freedom(tmp_path)
     df = v.sum() ** 2 / (v**2 / 10).sum()
     half = stats.t.isf(0.025, df) * math.sqrt(v.sum()) / 6
     assert averaged(line) == pytest.approx((0.8, 0.8 - half, 0.8 + half), rel=1e-12)
+
+
+def test_a_record_averages_its_experiments_as_corrected_lifts(tmp_path):
+    logs = [0.09, -0.03, 0.16, 0.02, 0.0, 0.24]
+    control = [0.05, 0.04, 0.08, 0.03, 0.06, 0.10]
+    treatment = [0.06, 0.03, 0.07, 0.05, 0.05, 0.12]
+    found = recorded(tmp_path, lifted(logs, control, treatment))
+    mean = lift_by_hand(logs, control, treatment)
+    error = math.sqrt(sum(c**2 + t**2 for c, t in zip(control, treatment, strict=True))) / 6
+    expected = (math.expm1(mean), math.expm1(mean - Z * error), math.expm1(mean + Z * error))
+    assert averaged(lines(found)["lift"]) == pytest.approx(expected, rel=1e-9)
+    # The rows of an experiment are what was used, before the correction.
+    first = found.experiments[0]
+    assert (first.lift, first.log_lift_se) == pytest.approx(
+        (math.expm1(0.09), math.hypot(0.05, 0.06)), rel=1e-12
+    )
+    assert first.corrected is None
 
 
 def test_a_record_forecasts_the_next_experiment_as_a_dense_grid_does(tmp_path):
@@ -206,12 +229,12 @@ def test_a_model_that_cannot_integrate_costs_only_the_forecast_and_the_total(tmp
     assert (shipped.launched, shipped.counted) == (2, 2)
 
 
-def test_a_record_averages_lifts_as_each_result_shows_them(tmp_path):
+def test_a_record_averages_mixed_lifts_with_their_degrees_of_freedom(tmp_path):
     logs = [0.09, -0.03, 0.16, 0.02, 0.05, 0.12]
     errors = [0.07, 0.05, 0.06, 0.06, 0.09, 0.04]
     df = [10.0, 30.0, 50.0, None, 8.0, 20.0]
     rel = {"e1": (0.05, 0.06), "e2": (0.04, 0.03), "e3": (0.08, 0.07), "e4": (0.03, 0.05)}
-    covariate = [incr.mean("y", covariate="x")]
+    covariate = [incr.mean("y", covariate="x")]  # e3: its error is below what its arms give
     results = {}
     for k, (y, error, d) in enumerate(zip(logs, errors, df, strict=True), 1):
         name = f"e{k}"
@@ -227,10 +250,13 @@ def test_a_record_averages_lifts_as_each_result_shows_them(tmp_path):
         results[name] = result([one], covariate if name == "e3" else None)
     found = recorded(tmp_path, results)
 
+    q_c, q_t = (np.array([pair[i] for pair in rel.values()]) ** 2 for i in (0, 1))
+    used = np.array(logs)
+    used[:4] -= (q_c - q_t) / 2
     v = np.array(errors) ** 2
     spread = sum(one**2 / d for one, d in zip(v, df, strict=True) if d)
     half = stats.t.isf(0.025, v.sum() ** 2 / spread) * math.sqrt(v.sum()) / 6
-    expected = tuple(math.expm1(np.mean(logs) + side) for side in (0.0, -half, half))
+    expected = tuple(math.expm1(used.mean() + side) for side in (0.0, -half, half))
     assert averaged(lines(found)["lift"]) == pytest.approx(expected, rel=1e-9)
 
 
@@ -246,10 +272,11 @@ def looked(controls, treatments, ses):
 
 def test_a_lift_forecast_is_given_as_a_lift(tmp_path):
     case = fixture_case("ten")
-    logs = [y / 10 for y in case["y"]]  # a tenth, as the model scales: errors a lift can have
+    corrected = [y / 10 for y in case["y"]]  # a tenth, as the model scales: errors a lift can have
     # (control, treatment) relative variances summing to 0.01
     q = [(0.009, 0.001), (0.001, 0.009)] * 5
-    treatments = [10.0 * math.exp(y) for y in logs]
+    lean = [(q_c - q_t) / 2 for q_c, q_t in q]
+    treatments = [10.0 * math.exp(y + d) for y, d in zip(corrected, lean, strict=True)]
     ses = [
         (10.0 * math.sqrt(q_c), t * math.sqrt(q_t))
         for t, (q_c, q_t) in zip(treatments, q, strict=True)
@@ -264,13 +291,19 @@ def test_a_lift_forecast_is_given_as_a_lift(tmp_path):
 
 
 NOISY = looked([0.001], [10.0], [(0.018, 0.3)])["e1"]  # its logarithm's error is too large
+ERRORS_OF_ARMS = {"control_se": 0.2, "treatment_se": 0.4}
+LEAN = result(  # its own error is small enough, its arms' are not
+    [saved_row(control=0.005, extra=ERRORS_OF_ARMS, log_lift_se=0.3)],
+    [incr.mean("y", covariate="x")],
+)
 
 
-def test_a_lift_too_noisy_to_read_costs_nothing_else(tmp_path):
+@pytest.mark.parametrize("sixth", [NOISY, LEAN], ids=["its_estimate", "its_arms"])
+def test_a_lift_too_noisy_to_read_costs_nothing_else(tmp_path, sixth):
     logs = [0.02, -0.01, 0.03, 0.0, 0.01]
     rel = [0.03, 0.04, 0.05, 0.03, 0.04]
     five = lifted(logs, rel, rel)
-    found = recorded(tmp_path / "six", five | {"e6": NOISY})
+    found = recorded(tmp_path / "six", five | {"e6": sixth})
     alone = recorded(tmp_path / "five", five)
     assert lines(found)["lift"].included == 5
     assert averaged(lines(found)["lift"]) == pytest.approx(averaged(lines(alone)["lift"]))
@@ -287,6 +320,30 @@ class Unreadable:
 
     def load(self, name, *, before=None):
         refuse("unreadable", field="path", value=name, route="the file incr saved")
+
+
+def test_a_lift_too_noisy_for_its_own_arms_costs_only_its_lift(tmp_path):
+    logs = [0.02, -0.01, 0.03, 0.0, 0.01]
+    rel = [0.03, 0.04, 0.05, 0.03, 0.04]
+    five = lifted(logs, rel, rel)
+    lean = result(
+        [
+            saved_row(
+                control=0.005,
+                extra={"control_se": 0.2, "treatment_se": 0.4},
+                log_lift_se=0.3,
+            )
+        ],
+        [incr.mean("y", covariate="x")],
+    )
+    found = recorded(tmp_path / "six", five | {"e6": lean})
+    alone = recorded(tmp_path / "five", five)
+    y = lift_by_hand(logs, rel, rel)
+    assert lines(found)["lift"].included == 5
+    assert lines(found)["lift"].average == pytest.approx(math.expm1(y))
+    assert averaged(lines(found)["lift"]) == pytest.approx(averaged(lines(alone)["lift"]))
+    assert lines(found)["diff"].included == 6
+    assert noted(found)["no_lift"] == ["e6"]
 
 
 def test_a_store_that_cannot_be_read_stops_the_call():

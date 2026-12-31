@@ -53,6 +53,7 @@ CASES = [
         lift={
             "y": math.log(1.1),
             "v": 0.04**2,
+            "q": ((0.3 / 10) ** 2, (0.4 / 11) ** 2),
             "plain": False,
             "reason": None,
         },
@@ -64,6 +65,7 @@ CASES = [
         lift={
             "y": math.log(1.1),
             "v": 0.04**2,
+            "q": ((0.3 / 10) ** 2, (0.4 / 11) ** 2),
             "plain": False,
             "reason": None,
         },
@@ -79,6 +81,7 @@ CASES = [
             "reason": None,
             "notes": ("read_plain", "small_arms"),
             "df": welch(0.3 / 10, 9000, 0.4 / 11, 1000),
+            "q": ((0.3 / 10) ** 2, (0.4 / 11) ** 2),
         },
         diff={
             "y": 1.0,
@@ -105,6 +108,7 @@ CASES = [
             "notes": ("monitored",),
             "reason": None,
             "df": welch(0.3 / 10, 5000, 0.4 / 11, 5000),
+            "q": ((0.3 / 10) ** 2, (0.4 / 11) ** 2),
         },
         diff={
             "y": 1.0,
@@ -137,7 +141,7 @@ CASES = [
             ],
             COVARIATE,
         ),
-        lift={"reason": None, "y": math.log(1.1), "v": 0.3**2},
+        lift={"reason": "unreliable_lift", "y": None},
         diff={"reason": None, "y": 1.0},
     ),
     case(
@@ -148,7 +152,7 @@ CASES = [
     case(
         "covariate-even-arms-small-plain-errors",
         result([arms_row(extra={"control_se": 3.0, "treatment_se": 4.0})], COVARIATE),
-        lift={"reason": None, "y": math.log(1.1)},
+        lift={"reason": None, "y": math.log(1.1), "q": (0.09, (4.0 / 11) ** 2)},
     ),
     case(
         "covariate-even-arms-nonpositive-plain-control",
@@ -160,7 +164,7 @@ CASES = [
             ],
             COVARIATE,
         ),
-        lift={"reason": None, "y": math.log(1.1), "v": 0.3**2},
+        lift={"reason": "unreliable_lift", "y": None},
         diff={"reason": None, "y": 1.0},
     ),
     case(
@@ -388,7 +392,7 @@ def test_an_experiment_is_read_as_one_estimate(source, metric, arm, expected):
         estimate = got.estimates[scale]
         for name, value in fields.items():
             actual = getattr(estimate, name)
-            if isinstance(value, float):
+            if isinstance(value, float) or name == "q":
                 assert actual == pytest.approx(value, rel=1e-12), (scale, name)
             else:
                 assert actual == value, (scale, name)
