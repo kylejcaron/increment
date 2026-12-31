@@ -13,6 +13,7 @@ from hashlib import sha256
 from numbers import Number, Real
 from typing import NamedTuple, NoReturn, Unpack
 
+import narwhals as nw
 import numpy as np
 from scipy import special
 
@@ -20,7 +21,7 @@ from increment.assignment import FULL, _is_text
 from increment.assignment.conditions import key_of, meets
 from increment.assignment.groups import find_groups, rounding_tolerance
 from increment.cells import Arms, Needs, Note, Slice
-from increment.columns import holds, missing, open_table
+from increment.columns import holds, open_table
 from increment.errors import IncrementError, InternalError, one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
@@ -306,8 +307,24 @@ def _groups_of(
             unit=None,
             vary_by=None,
         )
+        when = _in_order(when, vary_by)
         weights.append(replace(group, segment=key_of(when, vary_by), when=when))
     return tuple(weights)
+
+
+def _in_order(when: Mapping[str, object], vary_by: Sequence[str]) -> dict[str, object]:
+    """The conditions in `vary_by` order, a number's bounds as at_least, then below: one table
+    gives one record however its groups were cut."""
+    ordered: dict[str, object] = {}
+    for name in vary_by:
+        if name not in when:
+            continue
+        condition = when[name]
+        if isinstance(condition, dict):
+            sides = ("at_least", "below")
+            condition = {side: condition[side] for side in sides if side in condition}
+        ordered[name] = condition
+    return ordered
 
 
 def _sums_of(
@@ -478,16 +495,19 @@ class _TableResults(NamedTuple):
 
 
 def _check_properties(data: object, names: Sequence[str]) -> None:
-    """Refuse a `vary_by=` column that holds a date or nothing a group can split on."""
+    """Refuse a `vary_by=` column that holds a date, a decimal or nothing a group can split on."""
     frame = open_table(data, "arms")
     for name in names:
         if name not in frame.columns:
             continue
         column = frame[name]
         kind = holds(column)
-        if kind in ("category", "number", "boolean") or missing(column).all():
+        if column.dtype == nw.Decimal:
+            route = f"arms=<the table with '{name}' as floats>"
+            reason = "a decimal is read to within its last digit, which can move a unit over a cut"
+        elif kind in ("category", "number", "boolean"):
             continue
-        if kind == "time":
+        elif kind == "time":
             route = "the days since a fixed day, as a number, or without vary_by="
             reason = "groups are not split on dates"
         else:

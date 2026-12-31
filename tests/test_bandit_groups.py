@@ -119,6 +119,18 @@ def test_vary_by_refuses_a_date():
     assert caught.value.route
 
 
+@pytest.mark.parametrize("as_arrow", [False, True], ids=["polars", "pyarrow"])
+def test_vary_by_refuses_a_column_of_decimals(as_arrow):
+    prices = TABLE.with_columns(
+        price=pl.Series([Decimal("0.57")] * TABLE.height, dtype=pl.Decimal(10, 2))
+    )
+    table = prices.to_arrow() if as_arrow else prices
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(table, **SAID, vary_by=["price"])
+    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+    assert "as floats" in caught.value.route
+
+
 def alternating(low, high, n):
     """n values, low and high in turn."""
     return [low if i % 2 == 0 else high for i in range(n)]
@@ -527,6 +539,28 @@ def test_the_record_lists_the_groups_and_the_revision_names_them():
     assert w.revision != bandit_weights(FLIPPED, **SAID).revision
 
 
+def test_equal_groups_have_one_revision_whatever_order_they_were_cut_in():
+    def visits(low, high):
+        return planned(
+            [
+                ("all", 1, "a", 2000, low[0]),
+                ("all", 1, "b", 2000, low[1]),
+                ("all", 2, "a", 2000, 200),
+                ("all", 2, "b", 2000, 1800),
+                ("all", 3, "a", 2000, high[0]),
+                ("all", 3, "b", 2000, high[1]),
+            ]
+        )
+
+    p = bandit_weights(visits((1900, 100), (1400, 600)), **SAID, vary_by=["visits"])
+    q = bandit_weights(visits((1400, 600), (1900, 100)), **SAID, vary_by=["visits"])
+
+    assert [(one.segment, one.when) for one in p.segments] == [
+        (one.segment, one.when) for one in q.segments
+    ]
+    assert p.revision == q.revision
+
+
 def test_two_splits_at_zero_chance_do_not_depend_on_the_order_of_vary_by():
     """os flips the leader and plan only changes the gap: both splits' chances underflow to 0."""
     rows = {"id": [], "plan": [], "os": [], "arm": [], "cost": []}
@@ -585,16 +619,16 @@ def test_two_properties_together_are_found():
     assert unit.segment == "plan=pro & visits>=8"
 
 
-def by_visits(values, yes):
-    """A table with 100 units an arm at each value of `visits`; `yes(value, arm)` of them say yes."""
+def by_visits(values, yes, n=100):
+    """A table of `n` units an arm at each value of `visits`; `yes(value, arm)` of them say yes."""
     rows = {"id": [], "visits": [], "arm": [], "y": []}
     for value in values:
         for arm in ("a", "b"):
             first = len(rows["id"])
-            rows["id"] += range(first, first + 100)
-            rows["visits"] += [value] * 100
-            rows["arm"] += [arm] * 100
-            rows["y"] += cell(100, yes(value, arm))
+            rows["id"] += range(first, first + n)
+            rows["visits"] += [value] * n
+            rows["arm"] += [arm] * n
+            rows["y"] += cell(n, yes(value, arm))
     return pl.DataFrame(rows)
 
 
@@ -611,14 +645,65 @@ def test_a_number_of_few_values_is_cut_at_a_value():
     assert [one.segment for one in w.segments] == ["visits<6", "visits>=6"]
 
 
+def test_a_cut_at_minus_zero_is_named_zero():
+    w = bandit_weights(by_visits([-1.0, -0.0, 1.0], flips_at(-0.0)), **SAID, vary_by=["visits"])
+
+    assert [one.segment for one in w.segments] == ["visits<0", "visits>=0"]
+
+
 def test_a_number_of_many_values_is_cut_at_a_decile_of_all_units():
-    visits = np.repeat(np.arange(1, 21), 200)  # 100 units an arm at each value, 4,000 in all
+    visits = np.repeat(np.arange(1, 41), 20)  # 10 units an arm at each value, 800 in all
     deciles = np.unique(np.quantile(visits, np.arange(1, 10) / 10, method="lower"))
-    assert 10 in deciles and 11 not in deciles
+    assert deciles.tolist() == [4, 8, 12, 16, 20, 24, 28, 32, 36]
 
-    w = bandit_weights(by_visits(range(1, 21), flips_at(10)), **SAID, vary_by=["visits"])
+    def yes(value, arm):  # a: 8 of 10 say yes below 12 and from 29, 2 between; b the reverse
+        return 8 if (arm == "a") == (value < 12 or value >= 29) else 2
 
-    assert [one.segment for one in w.segments] == ["visits<10", "visits>=10"]
+    w = bandit_weights(by_visits(range(1, 41), yes, n=10), **SAID, vary_by=["visits"])
+
+    assert [one.segment for one in w.segments] == ["visits<12", "12<=visits<28", "visits>=28"]
+    assert [one.units for one in w.segments] == [220, 320, 260]
+
+
+def visited(cells):
+    """A table from (visits, n, cost_a, cost_b) cells: n units an arm; half of each arm's costs
+    are 3 under its average and half 3 over. `visits` may be None (missing)."""
+    rows = {"id": [], "visits": [], "arm": [], "cost": []}
+    for visits, n, cost_a, cost_b in cells:
+        for arm, average in (("a", cost_a), ("b", cost_b)):
+            first = len(rows["id"])
+            rows["id"] += range(first, first + n)
+            rows["visits"] += [visits] * n
+            rows["arm"] += [arm] * n
+            rows["cost"] += alternating(average - 3, average + 3, n)
+    return pl.DataFrame(rows)
+
+
+VISITED = [
+    (2.0, 30, 9, 11),
+    (4.0, 30, 9, 11),
+    (6.0, 40, 11, 9),
+    (7.0, 40, 11, 9),
+    (8.0, 40, 11, 9),
+    (9.0, 16, 9, 11),
+    (12.0, 16, 9, 11),
+    (None, 20, 9, 11),
+    (float("inf"), 20, 9, 11),
+]
+
+
+def test_a_number_cut_twice_leaves_out_the_missing_and_the_infinite():
+    w = bandit_weights(visited(VISITED), **COST, vary_by=["visits"])
+
+    assert [one.segment for one in w.segments] == ["visits<6", "6<=visits<9", "visits>=9"]
+    assert [one.units for one in w.segments] == [120, 240, 64]
+    assert w.segments[1].when == {"visits": {"at_least": 6.0, "below": 9.0}}
+    assert w.units == 504
+    assert [leader(one) for one in w.segments] == ["a", "b", "a"]
+    for value in (None, float("nan"), float("inf")):
+        assert w.for_unit({"visits": value}) is w
+    assert w.for_unit({"visits": 6}).segment == "6<=visits<9"
+    assert w.for_unit({"visits": 9}).segment == "visits>=9"
 
 
 def flagged(cells):
@@ -652,6 +737,8 @@ def test_a_truth_column_is_met_by_a_truth_value(library):
 
 def test_groups_stop_at_the_most(monkeypatch):
     # Of 200 units per cell: free is led strongly by a, team weakly by a, pro by b.
+    # Three groups split team from pro. Capped at two, they stay together: free is led by a,
+    # and team with pro together by b (210 to 190 of 400), so only free splits off.
     table = frame(
         [
             ("free", "a", 200, 190),

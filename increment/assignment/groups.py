@@ -25,14 +25,14 @@ class _Node:
 
 
 class _Tally(NamedTuple):
-    """One metric's results by value and arm on a node, with their totals over the values."""
+    """One metric's results by value or bin and arm on a node, with their totals over them."""
 
-    n: np.ndarray  # units with a value and a metric (the goal, or the bar), by value then arm
+    n: np.ndarray  # units with a value and a metric (the goal, or the bar), by value or bin, arm
     s: np.ndarray  # the sums of the metric, in the same shape; a number's about its mean
     n_all: np.ndarray  # by arm: the totals of n over the values
     s_all: np.ndarray  # by arm: the totals of s over the values
     need: int  # results an arm needs on each side of a split to be tested
-    # a number: each value's sums of squares of the metric, about the group's mean
+    # a number: each value's or bin's sums of squares of the metric, about the group's mean
     q: np.ndarray | None = None
     q_all: np.ndarray | None = None  # a number: by arm, the totals of q over the values
     floor: float = 0.0  # a number: the least variance an arm's results may have, per unit
@@ -124,6 +124,7 @@ def _numbers(column: np.ndarray) -> _Cuts:
         cuts = values[1:]
     else:
         cuts = np.unique(np.quantile(have, np.arange(1, 10) / 10, method="lower"))
+    cuts = cuts + 0.0  # -0.0 + 0.0 is 0.0, so a cut at zero is named as zero
     codes = np.searchsorted(cuts, column, side="right")
     codes[~finite] = -1
     return _Cuts(cuts, codes)
