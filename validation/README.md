@@ -16,7 +16,7 @@ uv run python -m validation caps --runs 300
 A name is the file's name without `.py`: `caps` runs every study of `studies/caps.py`.
 
 ```text
-docs/guides/caps.md
+caps: docs/guides/caps.md
 
 | What was measured                   | Docs say | We measured    | Match |
 |-------------------------------------|----------|----------------|-------|
