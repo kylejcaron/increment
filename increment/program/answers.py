@@ -217,8 +217,7 @@ def record(
         result = _load(store, name, before)
         if result is not None:
             reads[name] = reading.read(result, metric, arm)
-            if arm is not None:
-                treated.update(row.arm for row in result.rows)
+            treated.update(row.arm for row in result.rows)
     if reads and not any(metric in one.metrics for one in reads.values()):
         declared = sorted({name for one in reads.values() for name in one.metrics})
         refuse(
@@ -233,7 +232,7 @@ def record(
         refuse(
             "invalid_option",
             field="arm",
-            value=arm,
+            value=asked,
             allowed=arms,
             route=one_of("arm", arms),
             reason="none of the results read has this treatment arm",

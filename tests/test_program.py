@@ -397,6 +397,15 @@ def test_an_arm_no_result_has_is_refused_but_one_some_have_is_read(tmp_path):
     assert [line.reason for line in found.experiments] == [None, "no_row"]
 
 
+def test_an_arm_that_is_not_a_name_is_refused_with_the_arms_that_exist(tmp_path):
+    results = {"e1": result([saved_row(arm="b")]), "e2": result([saved_row(arm="c")])}
+    store = stored(tmp_path, results)
+    with pytest.raises(IncrementError) as refused:
+        incr.program.record(store, table(results), "y", arm=["b"])
+    assert (refused.value.code, refused.value.field) == ("invalid_option", "arm")
+    assert refused.value.route == "arm=<one of 'b', 'c'>"
+
+
 def unusable(kind):
     if kind == "allocation_mismatch":
         return {"e6": result([saved_row()], sample_ratio=MISMATCH)}
