@@ -775,6 +775,7 @@ def test_units_without_a_value_count_for_everybody_and_for_no_group():
         ("missing_property", {"property": "plan", "units": 100})
     ]
     assert without.notes == ()
+    assert "{" not in incr.explain("missing_property")  # a sentence, with no blanks to fill
 
 
 def test_each_property_that_some_unit_lacks_has_a_note():

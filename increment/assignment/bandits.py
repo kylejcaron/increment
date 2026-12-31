@@ -48,10 +48,9 @@ ARMS = f"arms: a mapping of 2 to {MOST_ARMS} arms to their results"
 NEITHER = (str, bytes, Number, list, tuple, set, type(None))  # no mapping of arms and no table
 # What a spec may declare for a test between arms, which a bandit does not make.
 OF_A_TEST = ("alpha", "alternative", "fdr", "segment_correction", "segment_fdr")
-REASONS = {
-    "missing_property": "{units} units have no value of {property}: they count for everybody and "
-    "for no group that asks about it",
-}
+LACKING = "{units} units have no value of {property}: they count for everybody and for no group "
+LACKING += "that asks about it"
+REASONS = {"missing_property": LACKING.format(units="some", property="a property")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,7 +332,7 @@ def _lacking(properties: Mapping[str, np.ndarray]) -> tuple[Note, ...]:
         else:  # text, None where missing
             units = sum(value is None for value in column)
         if units:
-            message = REASONS["missing_property"].format(units=units, property=name)
+            message = LACKING.format(units=units, property=name)
             details = {"property": name, "units": units}
             notes.append(Note("missing_property", message, details=details))
     return tuple(notes)
