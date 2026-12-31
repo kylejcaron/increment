@@ -57,7 +57,7 @@ A change too small for the counts goes unseen: 8% and then 12% treated, in more 
 **When one arm is turned off,** what to do depends on where its users go:
 
 - **They are still counted in the arm and see what control sees.** Nothing to do: the shares hold. From that day its rows mix both, so its result is its row in the look saved before. With [our assignment](assignment.md) this is the way, as an arm's weight cannot be zero.
-  - **It gets no more users, and the others keep their shares beside each other.** The looks soon block. Its result is its row in the last look before that day. Go on with the others as a plan of their own: the table without that arm, and `alpha` times the treatment arms that go on over all of them. Without one, take the users who entered before that day and read them with the old plan.
+- **It gets no more users, and the others keep their shares beside each other.** The looks soon block. Its result is its row in the last look before that day. Go on with the others as a plan of their own: the table without that arm, and `alpha` times the treatment arms that go on over all of them. Without one, take the users who entered before that day and read them with the old plan.
 - **Its users went to control, or to one other arm.** That changes the shares, so the last look before that day is the result. To go on, take a new plan at the new shares, of the users from that day on. Decide by one of the two, or divide `alpha` between them, as for a share that has to change (above); the arm that was turned off keeps its part of `alpha`.
 
 ```python
