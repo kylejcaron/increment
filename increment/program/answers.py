@@ -24,16 +24,13 @@ from increment.errors import (
     to_float,
 )
 from increment.numerics import interval, lift_interval
-from increment.program import averages, effects, reading
+from increment.program import effects, reading
 from increment.tables import Piece, Printed, as_frame, as_text
 
 FEW = 10  # fewer on a scale: noted as noisy
-SHOWN, NOTED = 0.05, 0.15  # leftover lean of lifts: range shown, shown with a note, or withheld
 FINDINGS = ("better", "worse", "no_worse", "inconclusive")  # the findings that judge an experiment
 NOTES = {
     "few_experiments": "there are fewer than ten experiments, so the average is noisy",
-    "skewed_lifts": "the arms are skewed enough that a range of the average lift may hold less often than stated",
-    "lifts_uncorrected": "the result keeps no arm errors, so its lift is averaged without a correction for skew",
     "no_lift": "there is no lift, so the experiment counts on differences alone",
     "launched_without_units": "the experiment launched but has no units, so it adds nothing to the total",
     "launched_left_out": "the experiment launched with units but has no difference to count, so it adds nothing to the total",
@@ -47,7 +44,6 @@ REASONS = (
     | {
         "no_run": "the store holds no run of this experiment, or none before the day asked",
         "too_few_experiments": "fewer than two experiments have an estimate on this scale",
-        "lifts_too_skewed": "no range is given for the average lift, because the arms are too skewed",
         "no_launches": "no launched experiment has units and a difference to count, so there is no total",
         "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
     }
@@ -104,7 +100,7 @@ class ExperimentLine:
     """One experiment of the table, with its estimates as used."""
 
     experiment: str
-    diff: float | None = None  # before any correction, like the next three
+    diff: float | None = None
     diff_se: float | None = None
     lift: float | None = None
     log_lift_se: float | None = None
@@ -460,10 +456,7 @@ def _scale(
         return _Scale(replace(line, reason="too_few_experiments"), made, list(used))
     if len(used) < FEW:
         made["few_experiments"] = list(used)
-    # Arm errors are kept on "lift" alone: a difference has no lean to correct.
-    y = [one.y if one.q is None else averages.corrected(one.y, *one.q) for one in estimates]
-    armed = [(name, at, one.q) for name, at, one in zip(used, y, estimates, strict=True) if one.q]
-    lifts, q = [at for _, at, _ in armed], [one for _, _, one in armed]
+    y = [one.y for one in estimates]
     v = [one.v for one in estimates]
 
     weights = None  # the total counts the launches that are counted, on the difference alone
@@ -473,16 +466,10 @@ def _scale(
     reason = "model_not_integrated" if fit is None else None
 
     mean = math.fsum(y) / len(y)
-    error = averages.average_error(lifts, q, v)
-    degrees = averages.reference(v, [one.df for one in estimates])
+    error = math.sqrt(math.fsum(v)) / len(y)
+    degrees = _degrees(v, [one.df for one in estimates])
     if scale == "lift":
-        lean = averages.leftover(lifts, error, q)
         mean, lower, upper = lift_interval(mean, error, degrees, 0.025)
-        if lean > NOTED:
-            lower = upper = None
-            reason = "lifts_too_skewed"
-        elif lean > SHOWN:
-            made["skewed_lifts"] = [name for name, _, _ in armed]
     else:
         lower, upper = interval(mean, error, degrees, 0.025)
     line = replace(
@@ -494,6 +481,16 @@ def _scale(
         **_next(scale, fit),
     )
     return _Scale(line, made, list(used), fit)
+
+
+def _degrees(v: Sequence[float], df: Sequence[float | None]) -> float | None:
+    """Satterthwaite's degrees of freedom of a sum of variances; None: Normal.
+
+    A variance without its own `df` adds nothing to the denominator.
+    """
+    largest = max(v)
+    spread = math.fsum((one / largest) ** 2 / d for one, d in zip(v, df, strict=True) if d)
+    return math.fsum(one / largest for one in v) ** 2 / spread if spread else None
 
 
 def _resolved(call: Callable[..., Any], *given: object) -> Any:
@@ -607,14 +604,12 @@ def _notes(
         diff, lift = read.estimates["diff"], read.estimates["lift"]
         for code in dict.fromkeys((*lift.notes, *diff.notes)):
             named[code].append(name)
-        if lift.y is not None and lift.q is None:
-            named["lifts_uncorrected"].append(name)
         if lift.y is None and diff.y is not None:
             named["no_lift"].append(name)
             why["no_lift"][name] = lift.reason
     # Each scale has its own: it may be few, or have looks, where the other does not.
     of_scales = ("few_experiments", "monitored")
-    for code in (*of_scales, "skewed_lifts"):
+    for code in of_scales:
         held = {name for scale in scales for name in scale.made.get(code, ())}
         named[code] = [line.experiment for line in lines if line.experiment in held]
     notes = []
