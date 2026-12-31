@@ -72,7 +72,8 @@ class ResultRow:
     successes_control: int | None = None
     successes_treatment: int | None = None
     extra: Mapping[str, object] = field(default_factory=dict)
-    # what one feature or test adds; a name that starts with "_" is saved and never shown
+    # what one feature or test adds; a name that starts with "_" is saved and never shown.
+    # A segment's row holds log_lift_df and diff_df.
 
     def __getattr__(self, name: str) -> object:
         """A column a feature added."""
@@ -91,6 +92,9 @@ def _shown(extra: Mapping[str, object]) -> dict[str, object]:
     return {name: value for name, value in extra.items() if not name.startswith("_")}
 
 
+# The columns of a segment's row that hold the degrees of freedom of its errors, by scale.
+DEGREES = {"lift": "log_lift_df", "diff": "diff_df"}
+
 # The columns after the keys, the default frame's first.
 COLUMNS = tuple(one.name for one in fields(ResultRow) if one.name not in (*KEYS, "extra"))
 DEFAULT = COLUMNS[: COLUMNS.index("reason") + 1]
@@ -104,6 +108,9 @@ def result_row(row: Row, control: str) -> ResultRow:
     lift, diff = row.lift or Effect(), row.diff or Effect()
     shown = {"lift": lift, "diff": diff, "own": row.own or Effect()}[row.scale]
     clusters, successes = row.clusters or (None, None), row.successes or (None, None)
+    extra = dict(row.extra)
+    if row.key.segment is not None:
+        extra |= {DEGREES["lift"]: lift.df, DEGREES["diff"]: diff.df}
     return ResultRow(
         **row.key._asdict(),
         control=row.control,
@@ -137,7 +144,7 @@ def result_row(row: Row, control: str) -> ResultRow:
         clusters_treatment=clusters[1],
         successes_control=successes[0],
         successes_treatment=successes[1],
-        extra=dict(row.extra),
+        extra=extra,
     )
 
 

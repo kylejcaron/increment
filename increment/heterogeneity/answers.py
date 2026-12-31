@@ -21,7 +21,7 @@ from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
 from increment.numerics import critical
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
-from increment.result import Result, ResultRow
+from increment.result import DEGREES, Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
 from increment.tables import Piece, Printed, as_frame, as_text
@@ -199,6 +199,7 @@ LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
 ALONE = {"lift": "_users_log_lift_se", "diff": "_users_diff_se"}
+ALONE_DEGREES = {"lift": "_users_log_lift_df", "diff": "_users_diff_df"}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
@@ -297,12 +298,25 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
         read = label if name in WORDS else partial(check_number, name)
         columns[name] = [None if gone else read(value) for value, gone in cells]
+    degrees = {}
+    for name in DEGREES.values():
+        if name not in given:
+            continue
+        cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
+        degrees[name] = [None if gone else check_number(name, value) for value, gone in cells]
+        least = min((one for one in degrees[name] if one is not None), default=1.0)
+        if least < 1.0:
+            route = f"{name}=<degrees of freedom of at least 1, or empty where the error is known>"
+            refuse("out_of_range", field=name, value=least, route=route)
     for name in ERRORS.values():
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
     cells = zip(*columns.values(), strict=True)
     blank = {"metric": None, "arm": None}
-    rows = [ResultRow(**blank | dict(zip(held, line, strict=True))) for line in cells]
+    rows = []
+    for i, line in enumerate(cells):
+        extra = {name: one[i] for name, one in degrees.items() if one[i] is not None}
+        rows.append(ResultRow(**blank | dict(zip(held, line, strict=True)), extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
         reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
@@ -362,6 +376,13 @@ def _error(row: ResultRow, scale: str) -> float | None:
     return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
 
 
+def _df(row: ResultRow, scale: str) -> float:
+    """The degrees of freedom of the error a segment is compared by; inf where it is known."""
+    names = ALONE_DEGREES if ALONE[scale] in row.extra else DEGREES
+    df = row.extra.get(names[scale])
+    return math.inf if df is None else df
+
+
 def _shared(row: ResultRow, scale: str) -> float:
     """The error a long-term row shares with its segments: its own, beyond its users' part."""
     own, alone = getattr(row, ERRORS[scale]), row.extra.get(ALONE[scale])
@@ -397,6 +418,7 @@ class _Siblings:
     used: list[ResultRow]
     y: np.ndarray
     v: np.ndarray
+    df: np.ndarray
     shared: np.ndarray
     lost: dict[str, int]
 
@@ -406,10 +428,11 @@ class _Siblings:
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
         shared = np.array([_shared(row, scale) for row, _ in used])
+        df = np.array([_df(row, scale) for row, _ in used])
         few = sum(one is None and row.reason in NEVER_MEMBER for row, one in found)
         lost = {"lost_to_counts": few, "lost_to_outcomes": len(rows) - len(used) - few}
         return cls(
-            dict(zip(KEYS, key, strict=True)), rows, [r for r, _ in used], y, v, shared, lost
+            dict(zip(KEYS, key, strict=True)), rows, [r for r, _ in used], y, v, df, shared, lost
         )
 
     @property
@@ -465,8 +488,9 @@ def _small(
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     if any(ALONE["diff"] in row.extra for row in members):
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
-    # A table's row has no `extra`, where a result's says what an index's weights add.
-    if any(row.method == "index" and not row.extra for row in members):
+    # A result's `extra` says what an index's weights add; a table's holds degrees of freedom alone.
+    degrees = set(DEGREES.values())
+    if any(row.method == "index" and not row.extra.keys() - degrees for row in members):
         notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
     return [note for note in notes if note.code != omit]
 
@@ -481,7 +505,7 @@ def test(
     alpha: float | None = None,
     prior_spread: float | Mapping[str, float] = PRIOR,
 ) -> Answer:
-    """Whether effects differ between the segments of a result, by Cochran's test.
+    """Whether effects differ between the segments of a result, by Welch's test on Cochran's Q.
 
     Each metric is tested on its lift and on its difference, because equal lifts are not equal
     differences where segments have different averages. A noisy segment's effect is also drawn
@@ -579,7 +603,7 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     known = {**group.key, "scale": scale, "segments": len(group.y), **group.lost}
     if len(group.y) < 2:
         return Difference(**known, reason="too_few_segments"), False
-    found = spread_of(group.y, group.v, alpha)
+    found = spread_of(group.y, group.v, alpha, group.df)
     # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
     df = next((row.extra["_shared_df"] for row in group.used if "_shared_df" in row.extra), None)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df)

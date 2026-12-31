@@ -32,18 +32,34 @@ class Spread(NamedTuple):
     i2_upper: float | None
 
 
-def spread_of(y: np.ndarray, v: np.ndarray, alpha: float) -> Spread:
-    """Cochran's test of equal effects, and how much they vary (§2)."""
-    w, df = 1.0 / v, len(y) - 1
+def spread_of(y: np.ndarray, v: np.ndarray, alpha: float, df: np.ndarray | None = None) -> Spread:
+    """Cochran's Q of equal effects, its p-value by Welch's F where errors have degrees of freedom,
+    and how much they vary (§2).
+
+    `df` holds each segment's degrees of freedom, inf where its error is known; None: all are.
+    """
+    w, free = 1.0 / v, len(y) - 1
     total = w.sum()
     q = float((w * (y - (w * y).sum() / total) ** 2).sum())
     # 1 less the sum of squared shares, by products of pairs: no overflow and no cancellation.
     shares = np.sort(w) / total
     spare = 2.0 * float(shares[1:] @ np.cumsum(shares)[:-1])
-    tau2 = max(0.0, float((q - df) / total / spare))
-    i2 = max(0.0, (q - df) / q) if q else 0.0
+    tau2 = max(0.0, float((q - free) / total / spare))
+    i2 = max(0.0, (q - free) / q) if q else 0.0
     ends = _i2_ends(q, len(y), critical(alpha / 2.0, None))
-    return Spread(q, float(special.chdtrc(df, q)), tau2, i2 if len(y) >= ENOUGH else None, *ends)
+    p_value = _p_of_q(q, w / total, df)
+    return Spread(q, p_value, tau2, i2 if len(y) >= ENOUGH else None, *ends)
+
+
+def _p_of_q(q: float, shares: np.ndarray, df: np.ndarray | None) -> float:
+    """The p-value of Cochran's Q by Welch (1951); by chi-square where all errors are known."""
+    k = len(shares)
+    lam = 0.0 if df is None else float(((1.0 - shares) ** 2 / df).sum())
+    second = (k * k - 1) / (3.0 * lam) if lam else math.inf
+    if not math.isfinite(second):
+        return float(special.chdtrc(k - 1, q))
+    f = q / ((k - 1) + 2.0 * (k - 2) * lam / (k + 1))
+    return float(special.fdtrc(k - 1, second, f))
 
 
 def _i2_ends(q: float, k: int, z: float) -> tuple[float | None, float | None]:
