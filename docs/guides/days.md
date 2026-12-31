@@ -116,23 +116,6 @@ shape: (2, 5)
 **Plan from the same table.** A baseline counts the users whose window is over by the last day, as the analysis does:
 
 ```python
-incr.Baseline.from_data(
-    daily,
-    incr.mean("spent", days=7),
-    arm="variant",
-    control="control",
-    unit="user_id",
-    date="day",
-    exposed="exposed_on",
-)
-```
-```text
-Baseline(mean=12.9376, sd=8.51657 (8.40167 measured), skewness=1.09815, pilot_units=1987)
-```
-
-Its mean is control's `spent_in_week_1` above.
-
-```python
 baseline = incr.Baseline.from_data(
     daily,
     incr.mean("spent", days=7),
@@ -142,6 +125,15 @@ baseline = incr.Baseline.from_data(
     date="day",
     exposed="exposed_on",
 )
+baseline
+```
+```text
+Baseline(mean=12.9376, sd=8.51657 (8.40167 measured), skewness=1.09815, pilot_units=1987)
+```
+
+Its mean is control's `spent_in_week_1` above.
+
+```python
 incr.sample_size(baseline, people.replace(metrics=[incr.mean("spent", days=7)]), lift=0.05)
 ```
 ```text
