@@ -1,6 +1,6 @@
 # Two rankers in one list: interleaving
 
-You have two rankers and want to know which one users choose from. Mix their results into one list, show it to every user, and count what each ranker's items earned. Each user is compared with themselves, so this needs far fewer users than an A/B test that gives each user one ranker. It names a winner, not [how much a rollout would change](../limitations.md#two-rankers-in-one-list).
+You have two rankers and want to know which one users choose from. Mix their results into one list, show it to every user, and count what each ranker's items earned. Each user is compared with themselves, so this needs [far fewer users](#how-it-was-checked) than an A/B test that gives each user one ranker. It names a winner, not [how much a rollout would change](../limitations.md#two-rankers-in-one-list).
 
 [An example notebook](../examples/interleaving.md) goes from a click log to a decision, with charts.
 
@@ -233,23 +233,45 @@ A note says when fewer than 20 users are compared, or when a yes or no differs w
 
 ## How it was checked
 
-These runs use this release's code on simulated experiments whose true answer is known. [Simulated experiments](../validation.md#simulated-experiments) lists the other checks. The script that ran them is [in the repository](https://github.com/kylejcaron/increment/blob/2caf5898c8e05623b18bddfded44414ba5b00102/scripts/simulate_interleaving.py). Each size runs 2,000 experiments, with 100, 300, 1,000, 3,000 or 10,000 users. Clicks follow one of two models. In `place`, each position is looked at on its own chance. In `top`, users read down the page and stop after a click or by chance.
+On simulated users, not on real ones. Each user has tastes of their own, some click far more than others, and most come back. Each visit has 40 new items, and the page shows 10. Both rankers try to guess what the user likes, and the better one errs less. Every list went through `interleave`, the counting code above and `incr.analyze`.
 
-**Two rankers that are equally good.** A winner was named in 3.7% to 5.9% of experiments, against a bar of 7.5%. The 95% intervals held the truth in 94.2% to 96.2%, against a bar of 92.5%. At 100 users a plain A/B test does worse on the same rankers: it names a winner in 7.8% (`place`) and 7.5% (`top`) of experiments, at or above the bar, and its intervals hold the truth in 92.2% and 92.4%, below it.
+**It seldom names a false winner.** With two equally good rankers, clicks named a winner in 4 to 6% of experiments, from 100 to 10,000 users; 5% is what a 95% interval allows. The interval held the true lift in 94 to 96%.
 
-**Two rankers that nearly agree.** In the "almost the same" world the rankers share about 9 of their top 10 items, averaged over each user's first three visits. The true lift measured by interleaving is 6.8% (`place`) and 7.5% (`top`). The A/B lift on the same rankers is 0.8% and 0.3%, as the two designs measure different things. At 1,000 users interleaving named the new ranker better in 53% (`place`) and 47% (`top`) of experiments, and at 10,000 users in every one. The A/B test named it in about 5% and about 3% at 10,000 users.
+**It needs far fewer users than an A/B test.** These are the users needed for an 80% chance to find the better ranker:
 
-**How many users.** The planning formula and the simulated count agree within 15%. For 80% power with rankers that are slightly better (`place`), interleaving needs 3,312 users and an A/B test needs 156,339. An A/B test that adjusts for each user's clicks before the test, using 60,000 users from before, needs 15,137.
+| The new ranker is | Interleaving | A/B test | A/B test, adjusted |
+|---|---|---|---|
+| slightly better | 3,300 | 156,000 | 15,000 |
+| clearly better | 370 | 18,600 | 1,800 |
+| almost the same: 9 of 10 results shared | 1,900 | 1,170,000 | 115,000 |
 
-**Faults.** Each fault was put into equal rankers at 1,000 users, by `place`, and read by the verdict:
+"Adjusted" is an A/B test that also uses each user's [earlier clicks](cuped.md). It is a best case, with as many earlier visits as visits in the test. Where users read the page from the top and often stop after a click, the A/B test needed still more.
 
-- A merge that puts the new ranker first in 55%, 60% or 80% of pairs is blocked in every run.
-- Losing 10% of the new ranker's rows from the log is blocked in every run.
-- Drawing one coin for a whole list, not one per pair, is blocked in only 3.4% of runs.
-- Crediting clicks on items both rankers share to the new ranker names the new ranker in every run, and the check passes.
-- Losing 10% of the new ranker's clicks names the current ranker in 99.9% of runs, and nothing blocks it.
+**A clear win can be a small gain.** The lift inside one list was always larger than what a rollout would give:
 
-The first-pick check guards the merge. It does not see a log that credits or drops clicks unevenly, so a clean merge does not protect against a log that is wrong in these ways.
+| The new ranker is | Lift in the merged list | Lift of a rollout |
+|---|---|---|
+| slightly better | +3.4% | +2.1% |
+| clearly better | +10.8% | +6.1% |
+| almost the same | +6.8% | +0.8% |
+
+So use it to pick the ranker, and an A/B test to learn what the change is worth.
+
+**It notices an unfair page, but not every faulty log.** Here two equally good rankers were compared with 1,000 users, and one thing was broken:
+
+| What is broken | Names a winner | Blocked |
+|---|---|---|
+| The page puts one ranker first in 55% of pairs | 27% | always |
+| The same in 60% of pairs | 80% | always |
+| 10% of one ranker's shown items are not logged | 100% | always |
+| **10% of the clicks on one ranker's items are lost** | 100% | **never** |
+| **Clicks on items both agree on are credited to one ranker** | 100% | **never** |
+| 10% of all clicks are lost | 5% | never |
+| Users who clicked nothing are not logged | 5% | never |
+
+The check of `first_picks` sees which ranker was placed first. It cannot see clicks that are lost or credited to the wrong side. [Comparing the present ranker with itself](#check-the-setup-first) can: a fault like those two then names a winner where there is none.
+
+Each number is from 2,000 experiments, run in December 2026 with [this script](https://github.com/kylejcaron/increment/blob/59dda059f2f35ba5efbc620538f6a8e43e22e7be/scripts/simulate_interleaving.py). The [method note](../development/methods/interleaving.md#simulations) has every case.
 
 ## What it does not do yet
 

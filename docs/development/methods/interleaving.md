@@ -38,9 +38,60 @@ With `n < 2` the row reads `too_few_units`.
 
 `tests/test_interleaving.py`: against SciPy's `ttest_rel`, for a two-sided count the difference, its standard error, interval and p-value, and for a yes or no and for one side the p-value; each end of the lift's set against the closed form, where `(t̄ - (1 + ℓ) c̄) / √(V_t - 2(1 + ℓ) V_tc + (1 + ℓ)² V_c)` equals `±q` (`V_t`, `V_tc`, `V_c` the variances and covariance of the two means).
 
-## What the simulations hold it to
+## Simulations
 
-`scripts/simulate_interleaving.py` draws users and clicks from a known model, for equal rankers and for four worlds that differ in how far apart the rankers are, under the `place` and `top` click models. The results are in [how it was checked](../../guides/interleaving.md#how-it-was-checked). The equal rows hold the false-winner rate and the interval's coverage to their bars. The faults hold the first-pick check and the log to what the verdict does with each. A fault that the verdict passes is a gap in the check, and that page lists it.
+[The script](https://github.com/kylejcaron/increment/blob/59dda059f2f35ba5efbc620538f6a8e43e22e7be/scripts/simulate_interleaving.py), seed 2026, 2,000 experiments a cell, drawn from 200,000 users a world. The bars, set beforehand for 100 users and more: at most 7.5% false winners with equal rankers, at least 92.5% coverage of the lift, at most 0.5% of fair merges blocked. Every interleaved cell met them; at most 0.1% of fair merges were blocked.
+
+**The world.** A user has a preference for each of 8 topics (normal, sd 0.7), a factor for how readily they click (log-normal, sigma 0.8) and a number of visits (log-normal, median 2, sigma 1, at most 50). A visit has 40 items with a topic and a quality (normal, sd 1); utility is preference plus quality. A ranker orders by utility plus an error both share (sd `c`) plus one of its own (`s`; `s_n` is the new ranker's). A click has the chance `factor · expit(utility - 2)`, at most 1, on a place the user looks at: *by place*, place `p` with chance `p^-0.7`; *top down*, going on with chance 0.9, or 0.5 after a click.
+
+| World | `c`, `s`, `s_n` | Shared of the top 10 | Lift in the list / of a rollout, by place | Top down |
+|---|---|---|---|---|
+| equal | 0, 1, 1 | 5.2 | -0.1% / +0.0% | +0.1% / +0.1% |
+| slightly better | 0, 1, 0.913 | 5.4 | +3.4% / +2.1% | +4.1% / +1.2% |
+| clearly better | 0, 1, 0.747 | 5.6 | +10.8% / +6.1% | +12.6% / +3.2% |
+| same mistakes | 1, 1, 0.85 | 6.2 | +4.4% / +2.1% | +5.1% / +1.1% |
+| almost the same | 1, 0.272, 0.05 | 9.0 | +6.8% / +0.8% | +7.5% / +0.3% |
+
+The true lifts are those of the 200,000 users. `s_n` was set from the rollout's lift alone, before any interleaved result was read.
+
+**Names a winner / holds the true lift**, in % of experiments, by number of users. With equal rankers the first is the share of false winners, elsewhere the power: the worse ranker won in at most 0.6%.
+
+| Metric | World | Clicks | 100 | 300 | 1,000 | 3,000 | 10,000 |
+|---|---|---|---|---|---|---|---|
+| clicks | equal | by place | 4.5 / 95.7 | 5.9 / 94.2 | 5.2 / 94.8 | 4.7 / 95.3 | 5.0 / 95.2 |
+| clicks | equal | top down | 3.7 / 96.2 | 5.3 / 94.6 | 5.1 / 94.9 | 4.8 / 95.6 | 5.3 / 94.8 |
+| clicks | slightly better | by place | 7.3 / 95.5 | 13.8 / 95.0 | 32.6 / 94.9 | 76.4 / 94.2 | 100.0 / 95.2 |
+| clicks | slightly better | top down | 7.6 / 95.2 | 14.8 / 95.0 | 38.1 / 95.0 | 79.1 / 94.7 | 99.9 / 95.3 |
+| clicks | clearly better | by place | 29.5 / 94.8 | 72.7 / 95.3 | 99.5 / 94.7 | 100.0 / 94.7 | 100.0 / 94.0 |
+| clicks | clearly better | top down | 30.3 / 95.2 | 75.1 / 95.5 | 99.8 / 95.0 | 100.0 / 94.6 | 100.0 / 94.4 |
+| clicks | same mistakes | by place | 7.5 / 95.4 | 16.4 / 95.2 | 42.2 / 95.8 | 86.6 / 95.7 | 100.0 / 95.2 |
+| clicks | same mistakes | top down | 8.4 / 95.3 | 17.1 / 95.0 | 46.1 / 95.2 | 89.4 / 94.4 | 100.0 / 94.2 |
+| clicks | almost the same | by place | 9.4 / 96.0 | 19.1 / 94.6 | 52.9 / 95.1 | 94.5 / 95.9 | 100.0 / 95.4 |
+| clicks | almost the same | top down | 7.9 / 96.0 | 19.0 / 95.7 | 47.4 / 94.5 | 92.2 / 95.0 | 100.0 / 94.9 |
+| any click | equal | by place | 6.6 / 93.4 | 5.5 / 94.6 | 4.9 / 95.0 | 4.7 / 95.3 | 4.8 / 95.3 |
+| any click | equal | top down | 5.5 / 94.8 | 4.7 / 95.3 | 4.2 / 95.8 | 5.5 / 94.5 | 4.9 / 95.2 |
+| any click | slightly better | by place | 5.3 / 95.0 | 5.9 / 95.0 | 10.7 / 95.3 | 20.2 / 94.5 | 53.8 / 95.0 |
+| any click | slightly better | top down | 5.1 / 95.8 | 5.5 / 95.7 | 9.0 / 95.5 | 20.1 / 94.7 | 52.1 / 94.9 |
+| any click | clearly better | by place | 9.7 / 94.9 | 17.3 / 95.2 | 48.5 / 95.7 | 90.8 / 95.8 | 100.0 / 94.8 |
+| any click | clearly better | top down | 10.2 / 95.3 | 20.2 / 95.0 | 51.7 / 94.1 | 92.5 / 95.2 | 100.0 / 95.3 |
+| any click | same mistakes | by place | 5.8 / 95.1 | 7.3 / 94.2 | 11.8 / 94.5 | 24.2 / 94.7 | 61.8 / 94.9 |
+| any click | same mistakes | top down | 5.6 / 95.1 | 6.5 / 95.0 | 11.2 / 94.1 | 24.2 / 94.2 | 56.9 / 94.7 |
+| any click | almost the same | by place | 7.0 / 94.7 | 10.2 / 95.3 | 21.7 / 95.1 | 52.6 / 95.2 | 94.8 / 94.4 |
+| any click | almost the same | top down | 6.2 / 95.2 | 10.4 / 94.8 | 20.8 / 94.3 | 51.0 / 94.9 | 95.8 / 95.0 |
+| earned more | equal | by place | 5.0 / 95.1 | 5.2 / 94.8 | 5.2 / 94.5 | 5.0 / 95.0 | 5.8 / 94.5 |
+| earned more | equal | top down | 5.2 / 94.8 | 4.6 / 95.7 | 4.4 / 95.5 | 4.2 / 95.8 | 5.1 / 94.7 |
+| earned more | slightly better | by place | 6.9 / 95.9 | 10.7 / 95.2 | 23.3 / 95.0 | 55.7 / 94.7 | 97.4 / 94.9 |
+| earned more | slightly better | top down | 7.0 / 94.7 | 11.8 / 95.0 | 26.4 / 94.4 | 61.6 / 95.0 | 98.6 / 95.2 |
+| earned more | clearly better | by place | 23.4 / 94.9 | 54.9 / 94.6 | 96.8 / 95.7 | 100.0 / 94.0 | 100.0 / 94.3 |
+| earned more | clearly better | top down | 23.1 / 95.8 | 57.7 / 94.7 | 97.2 / 94.5 | 100.0 / 94.3 | 100.0 / 95.3 |
+| earned more | same mistakes | by place | 6.6 / 95.2 | 12.7 / 95.5 | 29.9 / 95.7 | 67.0 / 95.0 | 99.4 / 94.9 |
+| earned more | same mistakes | top down | 6.5 / 95.4 | 11.7 / 94.6 | 28.7 / 94.8 | 67.4 / 94.5 | 98.9 / 94.5 |
+| earned more | almost the same | by place | 7.4 / 95.5 | 14.8 / 94.7 | 41.4 / 94.7 | 86.2 / 95.7 | 100.0 / 95.8 |
+| earned more | almost the same | top down | 7.5 / 95.7 | 14.8 / 96.0 | 37.3 / 94.6 | 81.0 / 95.5 | 100.0 / 95.5 |
+
+**Users needed** for 80% power are `(1.96 + 0.84)² V / D²`, with `D` the true difference in clicks per user and `V` the variance of a user's difference; for the A/B test `V` is twice the sum of the two pages' variances, and adjusted each variance is times `1 - r²`, with `r` (0.90 to 0.95) the correlation with the clicks of an earlier period of as many visits. For interleaving the formula and the simulated power agree within 15%.
+
+One coin for a whole list, in place of one a pair, named a false winner in 5.7% and was blocked in 3.4%, as the check takes pairs to be independent.
 
 ## What it does not combine with
 

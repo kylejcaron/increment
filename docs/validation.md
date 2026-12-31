@@ -64,7 +64,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [switchbacks](guides/switchbacks.md) with few stores
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 - [long-term effects](guides/long-term.md): a surrogate index checked on past experiments, and how often its interval holds
-- [interleaved experiments](guides/interleaving.md#how-it-was-checked): the false winners of equal rankers, and the faults that the first-pick check blocks and misses
+- [interleaving](guides/interleaving.md#how-it-was-checked): false winners, users needed beside an A/B test, and which faults of a page or a log are noticed
 
 ## With every change
 
@@ -78,7 +78,7 @@ The fast tests run on every change to the code. They hold results to SciPy, to f
 - **A strong covariate from before.** In the public sets the best one takes little off the error, or is not balanced.
 - **Percentiles, cross-fitted adjustment, shrunken segments and priors** have only 0.1, a bootstrap or simulations beside them. Agreement with 0.1 is weak evidence, as 0.2 was written to give its numbers.
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
-- **Interleaving on real logs.** No public set has two rankers merged for the same users with clicks logged by item. The simulations assume how users click, so they show the arithmetic and the faults above, not how well the method picks the better ranker in your product.
+- **Interleaving on real logs.** It rests on formulas and simulations. How users read a page is assumed there, so your saving over an A/B test will differ.
 
 ## Tell us about a number that is wrong
 
