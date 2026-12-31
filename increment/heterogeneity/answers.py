@@ -455,25 +455,39 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
-def _taken_as_known(row: ResultRow) -> bool:
+def _with_an_error(row: ResultRow, scales: Iterable[str]) -> list[str]:
+    """The scales on which the row has an error."""
+    return [scale for scale in scales if getattr(row, ERRORS[scale]) is not None]
+
+
+def _taken_as_known(row: ResultRow, scales: Iterable[str]) -> bool:
     """Whether an error of the row lacks the degrees of freedom it should have."""
     return row.method != "exact" and any(
-        getattr(row, ERRORS[scale]) is not None and math.isinf(_df(row, scale)) for scale in SCALES
+        math.isinf(_df(row, scale)) for scale in _with_an_error(row, scales)
     )
 
 
-def _can_be_given(row: ResultRow) -> bool:
-    """Whether degrees of freedom were never told, unlike None: the analysis itself uses the Normal."""
-    return row.method != "exact" and any(
-        getattr(row, ERRORS[scale]) is not None and _df_name(row, scale) not in row.extra
-        for scale in SCALES
+def _can_be_given(row: ResultRow, scales: Iterable[str]) -> bool:
+    """Whether the key is absent; None means that the error is known by intent.
+
+    A Wald row, an effect on takers or uptake, is Normal over single units however old it is.
+    """
+    return row.method not in ("exact", "wald") and any(
+        _df_name(row, scale) not in row.extra for scale in _with_an_error(row, scales)
     )
 
 
 def _small(
-    key: tuple, members: Collection[ResultRow], word: str = "segments", omit: str | None = None
+    key: tuple,
+    members: Collection[ResultRow],
+    word: str = "segments",
+    omit: str | None = None,
+    scales: Sequence[str] = SCALES,
 ) -> list[Note]:
-    """The cautions about a group: small segments, and an error its rows share; not that of `omit`."""
+    """The cautions about a group: small segments, and an error its rows share; not that of `omit`.
+
+    Whether errors were taken as known is judged on `scales`, those compared.
+    """
     units, clusters = {}, {}
     for row in members:
         n = [row.n_control, row.n_treatment]
@@ -496,9 +510,9 @@ def _small(
     for code, (found, what, words) in said.items():
         if found:
             shown = [row for row in members if row.segment in found]
-            known = any(map(_taken_as_known, shown))
+            known = any(_taken_as_known(row, scales) for row in shown)
             said_of = FEW_MEASURED["known" if known else "allowed"].format(what=what)
-            if any(map(_can_be_given, shown)):
+            if any(_can_be_given(row, scales) for row in shown):
                 said_of = f"{said_of}: {FEW_MEASURED['mend']}"
             message = f"{words} in {listed(map(_plain, found), word)}: {said_of}"
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
@@ -764,7 +778,9 @@ def contrast(
 
     To look at every pair, use `test`: some pair of many is always far apart. `metric`, `arm` and
     `estimand` are needed where the result has more than one. `result` and `alpha` are as in
-    `test`, and so is the error of a conversion's lift: that of its counts.
+    `test`, and so is the error of a conversion's lift: that of its counts. The interval is
+    Student's t at the two segments' degrees of freedom, so that it agrees with `test` on two
+    segments.
     """
     _not_arms(result, label(segment), label(against))
     source = _opened(result)
@@ -824,7 +840,12 @@ def contrast(
         effect_upper=upper,
         confidence=1.0 - alpha,
         notes=tuple(
-            _small(key, (rows[label(segment)], rows[label(against)]), omit="shared_error_unknown")
+            _small(
+                key,
+                (rows[label(segment)], rows[label(against)]),
+                omit="shared_error_unknown",
+                scales=(scale,),
+            )
         ),
     )
 
