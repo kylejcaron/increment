@@ -1373,7 +1373,14 @@ TABLE = pl.DataFrame(
         "x": [2.0, 4.0, 8.0] * 4,
     }
 )
-SPEC = incr.Spec(metrics=[incr.mean("y"), incr.mean("z", margin_diff=1.0, better="higher")])
+GUESS = incr.bayes.Normal(0, 0.05)
+SPEC = incr.Spec(
+    metrics=[
+        incr.mean("y"),
+        incr.mean("z", margin_diff=1.0, better="higher"),
+        incr.mean("p", margin_diff=1.0, better="higher", prior=GUESS),
+    ]
+)
 STORES = incr.Randomized(cluster="g")
 
 
@@ -1410,7 +1417,19 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
         (lambda: size(allocation={"a": 1, "b": 1}), InvalidArgument, "allocation", "'control'"),
         (lambda: size(SPEND, SPEC), InvalidArgument, "metric", "'y'"),
         (lambda: size(SPEND, SPEC, metric="q"), InvalidArgument, "metric", "'y'"),
-        (lambda: size(SPEND, SPEC, metric="z"), Unsupported, "margin_diff", "margin_lift=0.05"),
+        (
+            lambda: size(SPEND, SPEC, metric="z", lift=None, diff=-2.0),
+            InvalidArgument,
+            "diff",
+            "above -1",
+        ),
+        (lambda: size(SPEND, SPEC, metric="p"), Unsupported, "prior", "without prior="),
+        (
+            lambda: size(replace(SPEND, uptake=0.5), SPEC, metric="z"),
+            Unsupported,
+            "uptake",
+            "without uptake=",
+        ),
         (lambda: size(replace(SPEND, rho=0.5), SPEC, metric="y"), InvalidArgument, "rho", "covar"),
         (lambda: size(CLUSTERS, SPEC, metric="y"), InvalidArgument, "cluster_size", "Randomized"),
         (lambda: size(SPEND, SPEC.replace(by="k"), metric="y"), Unsupported, "by", "replace(by="),
@@ -1500,6 +1519,128 @@ def test_a_metric_with_a_margin_is_planned_for_no_effect_unless_one_is_given():
         with pytest.raises(incr.InvalidArgument) as raised_:
             solve(SPEND, spec, metric="b", **given)
         assert (raised_.value.code, raised_.value.field) == ("missing_option", "lift")
+
+
+def by_hand_on_the_difference(diff, null, v_c, v_t, n_c, n_t, side, clusters=None):
+    """The chance that Welch's one-sided test shows the difference beyond the margin, over what was
+    assigned: the units, or the clusters of control and of treatment. With 30 or more in both arms,
+    Student's t moved by the distance; below, a sum over what a small arm's variance can be."""
+    a, b = v_t / n_t, v_c / n_c
+    u_c, u_t = clusters or (n_c, n_t)
+    gap = (diff - null) * (1.0 if side == "greater" else -1.0)
+
+    def welch(x, y):
+        return (a * x + b * y) ** 2 / ((a * x) ** 2 / (u_t - 1) + (b * y) ** 2 / (u_c - 1))
+
+    if min(u_c, u_t) >= 30:
+        df = welch(1.0, 1.0)
+        return stats.nct.sf(stats.t.isf(0.05, df), df, gap / math.sqrt(a + b))
+
+    def variance(u):  # a sample variance over its truth: its values and their chances
+        if u >= 30:
+            return np.ones(1), np.ones(1)
+        nodes, weights = special.roots_genlaguerre(60, (u - 1) / 2 - 1)
+        return 2 * nodes / (u - 1), weights / weights.sum()
+
+    (x, w_x), (y, w_y) = variance(u_t), variance(u_c)
+    x, y = x[:, None], y[None, :]
+    reach = (gap - stats.t.isf(0.05, welch(x, y)) * np.sqrt(a * x + b * y)) / math.sqrt(a + b)
+    return float((w_x[:, None] * w_y[None, :] * special.ndtr(reach)).sum())
+
+
+COST = incr.mean("cost", role="guardrail", better="lower", margin_diff=5.0)
+KEPT = incr.mean("cost", role="guardrail", better="higher", margin_diff=5.0)
+ADJUSTED = incr.mean("cost", covariate="before", role="guardrail", better="lower", margin_diff=5.0)
+PER_ORDER = incr.ratio(
+    "paid", "orders", name="cost", role="guardrail", better="lower", margin_diff=0.5
+)
+SHARE = incr.conversion(
+    "cost", covariate="before", role="guardrail", better="lower", margin_diff=0.02
+)
+
+
+@pytest.mark.parametrize(
+    ("baseline", "metric", "options", "diff", "spread"),
+    [
+        (Baseline.mean(20, 20), COST, {}, 0.0, 1.0),
+        (Baseline.mean(20, 20), COST, {"allocation": {"control": 9, "treatment": 1}}, 0.0, 1.0),
+        (Baseline.mean(20, 20), COST, {"diff": 2.5}, 2.5, 22.5 / 20),  # an increase multiplies
+        (Baseline.mean(20, 20), KEPT, {"diff": -2.5}, -2.5, 1.0),  # a decrease keeps the spread
+        (Baseline.mean(20, 20, rho=0.6), ADJUSTED, {}, 0.0, 1.0),
+        (Baseline.mean(20, 2), COST, {}, 0.0, 1.0),  # a few units an arm
+        (Baseline.mean(20, 20, eligible=0.5), COST, {}, 0.0, 1.0),
+        (RATIO, PER_ORDER, {}, 0.0, 1.0),
+        # A rate planned by its estimate: treatment's spread is that of its own rate, 0.21.
+        (
+            Baseline.conversion(0.2, rho=0.5),
+            SHARE,
+            {"diff": 0.01},
+            0.01,
+            math.sqrt(0.21 * 0.79 / (0.2 * 0.8)),
+        ),
+    ],
+)
+def test_a_margin_on_the_difference_is_sized_for_the_test_of_the_difference(
+    baseline, metric, options, diff, spread
+):
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[metric])
+    asked = {"metric": "cost", **options}
+    plan = incr.sample_size(baseline, plan_of, **asked)
+    margin = metric.margin_diff
+    side, null = ("less", margin) if metric.better == "lower" else ("greater", -margin)
+    v_c = baseline.effective_variance
+    counted = [n * baseline.eligible for n in (plan.n_control, plan.n_treatment)]
+    expected = by_hand_on_the_difference(diff, null, v_c, v_c * spread**2, *counted, side)
+    assert plan.power == pytest.approx(expected, abs=1e-6)
+    assert (plan.margin_diff, plan.margin_lift) == (margin, None)
+    assert plan.diff == pytest.approx(diff, abs=1e-12)
+    fewer = incr.power(baseline, plan_of, **asked, n_treatment=plan.n_treatment - 1)
+    assert plan.power >= 0.8 > fewer.power
+    sizes = {"n_control": plan.n_control, "n_treatment": plan.n_treatment}
+    smallest = incr.mde(baseline, plan_of, metric="cost", **sizes, power=plan.power)
+    assert smallest.lift == pytest.approx(plan.lift, abs=1e-6)
+
+
+def test_three_units_an_arm_are_planned_as_welchs_test_does():
+    """4,000,000 simulated tests rejected in 0.7436. One Student's t says 0.805, the Normal 0.922."""
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[COST])
+    plan = incr.power(Baseline.mean(20, 2), plan_of, metric="cost", n_control=3, n_treatment=3)
+    assert plan.power == pytest.approx(0.7436, abs=0.002)
+
+
+def test_whole_clusters_give_a_margin_on_the_difference_welchs_degrees_of_freedom_over_clusters():
+    by_store = incr.Spec(
+        control="control", arm="variant", design=incr.Randomized(cluster="store"), metrics=[COST]
+    )
+    baseline = Baseline.mean(20, 20, cluster_size=50, icc=0.05)
+    plan = incr.sample_size(baseline, by_store, metric="cost")
+    v, n = baseline.effective_variance, plan.n_control
+    stores = plan.clusters_control, plan.clusters_treatment
+    expected = by_hand_on_the_difference(0.0, 5.0, v, v, n, n, "less", clusters=stores)
+    assert plan.n_control == plan.n_treatment
+    assert plan.power == pytest.approx(expected, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("better", "margin", "side", "null", "sizes", "target"),
+    [
+        ("lower", 5.0, "less", 5.0, (40, 40), 0.8),
+        ("higher", 25.0, "greater", -25.0, (40, 40), 0.8),  # a margin above control's average
+        # The same, where no effect is found in 0.734 and an increase of any size in less.
+        ("higher", 25.0, "greater", -25.0, (50, 5), 0.7),
+    ],
+)
+def test_on_the_difference_the_smallest_effect_of_small_arms_has_the_power(
+    better, margin, side, null, sizes, target
+):
+    guard = incr.mean("cost", role="guardrail", better=better, margin_diff=margin)
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[guard])
+    arms = dict(zip(("n_control", "n_treatment"), sizes, strict=True))
+    smallest = incr.mde(Baseline.mean(20, 20), plan_of, metric="cost", **arms, power=target)
+    expected = by_hand_on_the_difference(smallest.diff, null, 400.0, 400.0, *sizes, side)
+    assert smallest.diff == pytest.approx(20 * smallest.lift, rel=1e-12)
+    assert smallest.power == pytest.approx(expected, abs=1e-6)
+    assert target <= smallest.power < target + 1e-6
 
 
 def test_a_plan_prints_its_units_first_and_no_line_too_long_to_read():
