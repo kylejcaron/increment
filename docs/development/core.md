@@ -74,7 +74,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `alpha`, `alternative`, `fdr`, `segment_correction`, `segment_fdr`, `role`, `better`, `margin_lift`, `margin_diff` | `plan.py` |
 | `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)`; `incr.summarize`, `incr.Summary` | `table_checks.py`, `unit_table.py`; `summary.py` |
 | `by` | `segments.py` for the moments, `plan.py` for the family |
-| `date`, `exposed`, `trend`, `days=`, `incr.retention` | `days.py` |
+| `date`, `exposed`, `trend`, `days=`, `band=`, `incr.retention` | `days.py` |
 | `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
 | `incr.mean`, `incr.ratio`, `incr.conversion` | `compare.py`; `exact.py` for `method="exact"` and small counts |
 | `covariate` | one number: `compare.py`; several, or a category: the CUPED unit |
@@ -82,7 +82,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `incr.quantile` (`quantiles.py`), `incr.custom` (`statistics.py`), `prior` (`bayes.py`), `Encouragement` (`encouragement.py`), `Interleaved` (`interleaving.py`), `Observational` with `incr.observational.sensitivity` | their units, through the table below; the five in brackets are one file each |
 | `Sequential` and all its keywords, `previous` | the sequential unit: `look`, and `solve` for `looks` and sizing |
 | the switchback laws, `incr.switchback.draw`, `Schedule`, `unusable_chance` | the switchback unit |
-| `Exposures`, `incr.measure`, `incr.warehouse.load` | the warehouse unit, through `read`. There is no artifacts module: a pinned copy is a table the user saves from `exposures.units(keep=)`, or a saved `Summary` |
+| `Exposures`, `incr.measure` with its `days=`, `band=` and `pre_days=`, `incr.warehouse.load` | the warehouse unit, through `read`. There is no artifacts module: a pinned copy is a table the user saves from `exposures.units(keep=)`, or a saved `Summary` |
 | `sample_size`, `power`, `mde`, `Baseline`, `Plan` | `planning.py`; its formulas in `closed_form.py`, conversions tested exactly in `exact_power.py`; and a unit's `solve` and `baseline` |
 | `incr.load`; a result's `to_frame`, `row`, `save` | `result.py`, and a unit's `load` |
 | a metric's `name`; `Spec.replace`, `Spec.from_dict` and saving | `metrics.py`; `spec.py`, and a unit's `load` |

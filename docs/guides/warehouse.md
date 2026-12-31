@@ -68,10 +68,10 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 |---|---|
 | `incr.measure.total`, `incr.measure.average`, `incr.measure.daily_average` | the sum of a column; its average over events; the sum per calendar day |
 | `incr.measure.min`, `incr.measure.max` | its smallest, its largest value |
-| `incr.measure.count`, `incr.measure.occurred`, `incr.measure.distinct` | how many events; whether any, also in a `band=` of days; how many different values |
+| `incr.measure.count`, `incr.measure.occurred`, `incr.measure.distinct` | how many events; whether any; how many different values |
 | `incr.measure.latest` | a trait before exposure, such as the plan: for `covariate=` or `by=` |
 
-`days=7` reads the day of exposure and the 6 after it, `pre_days=7` the days before. `where=` keeps some events: `where=payments.table.amount > 20`. An event with an empty amount refuses the call; `missing="skip"` on the measure leaves out that event and keeps the user, and a note counts such events; `missing="zero"` counts it as 0. No events count as 0; `no_rows="missing"` leaves the user out instead.
+`days=7` reads the day of exposure and the 6 after it, `band=(21, 28)` days 21 to 27, as in `incr.measure.total(payments, "amount", band=(21, 28))`, and `pre_days=7` the days before. Every measure but `latest` takes them. `where=` keeps some events: `where=payments.table.amount > 20`. An event with an empty amount refuses the call; `missing="skip"` on the measure leaves out that event and keeps the user, and a note counts such events; `missing="zero"` counts it as 0. No events count as 0; `no_rows="missing"` leaves the user out instead.
 
 **Three days to get right**
 
@@ -120,7 +120,7 @@ A user whose days are not over is empty in that table, not zero. If there are an
 
 `incr.warehouse.sql(data, plan)` is the query as text.
 
-**Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place. An experiment's `breakouts:` are checked and named when you print `definitions`, but no call reads them unasked: `incr.analyze(..., by="country")`, one at a time. A metric's `description:` is shown on the dashboard when a reader clicks it. An experiment's goes under the title: `incr.dashboard.show(..., description=definitions.description("checkout"))`.
+**Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place. A metric's `window_days: 7` is `days=7`, and `window_days: [21, 28]` is `band=(21, 28)`; for a conversion from a later day, write `type: retention` with `threshold_days:`. An experiment's `breakouts:` are checked and named when you print `definitions`, but no call reads them unasked: `incr.analyze(..., by="country")`, one at a time. A metric's `description:` is shown on the dashboard when a reader clicks it. An experiment's goes under the title: `incr.dashboard.show(..., description=definitions.description("checkout"))`.
 
 **Which warehouses.** DuckDB and PostgreSQL are tested with every change. Snowflake and BigQuery are tested before a release, by fewer tests: each kind of measure, means, ratios, conversions, covariates, segments, clusters, looks, days since exposure, switchbacks, definitions in files and saved results have to give what the same data give as a dataframe. Other warehouses that Ibis reaches are not tested.
 
@@ -182,7 +182,7 @@ decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
-- **What can be taken:** a ratio of two named sums or row counts, a `per_unit_mean` and a `conversion`. Any other formula, and a filter on a joined table or on a date, is refused, with what to write instead.
+- **What can be taken:** a ratio of two named sums or row counts, a `per_unit_mean` and a `conversion`, over `window_days:` days from the day of entry. A window from a later day is written under `metrics:`. Any other formula, and a filter on a joined table or on a date, is refused, with what to write instead.
 - **What is checked:** the file says that `row_key` names each row once. If one repeats or is empty, or a payment has no user or no time, there is no result. That holds for every row of the fact, also of people outside the experiment.
 - **A population** (for `per_unit_mean` and `conversion`) must hold exactly the users enrolled, each once, and the experiment can have no `trigger:`. A metric written under `metrics:` needs no such table: it counts every user enrolled.
 

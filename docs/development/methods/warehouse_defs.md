@@ -49,6 +49,7 @@ A key written twice in one mapping is refused, not overwritten; an unknown key i
 | A dimension with `validity` names `valid_from` and `valid_to`, or `changed_at`; none of its properties is static. Without it all are | `definition.dim.*` |
 | `ratio`: the two sides differ and have one window. `avg_calendar_day` is for a mean only | `definition.ratio.*` |
 | `retention`: `threshold_days` is `a >= 0` or `[a, b]` with `0 <= a < b`; no `window_days` | `definition.retention.*` |
+| `window_days` is `n >= 1`, or `[a, b]` with `0 <= a < b`, ordered by the check of `threshold_days`; a pair on a `conversion` is refused, as that is `retention` with `threshold_days`; a pair in shared metric definitions is `unsupported` | new |
 | `total` and `active` are figures of a period: no window, and no experiment may name them | `definition.total.*`, `definition.active.*` |
 | One margin at most, with a written direction that is not neutral, below 1 when more is better | `definition.metric.*`, `plan.*` |
 | `winsorization`: one limit per side, lower below upper | `definition.winsorization.*` |
@@ -121,7 +122,7 @@ What the shared file says of its tables is counted in the statement of the analy
 
 | `type` | Measure of `warehouse_reader` §2.4 |
 |---|---|
-| `mean` | its fact by its `aggregation` over `window_days`; a fixed limit clips the unit's total |
+| `mean` | its fact by its `aggregation` over `window_days`: the first `n` days, or days `a` to `b - 1`; a fixed limit clips the unit's total |
 | `ratio` | two of them |
 | `conversion` | whether the fact occurs within `window_days` |
 | `retention` | whether it occurs on a day in `[a, b)`, or on `a` or later |

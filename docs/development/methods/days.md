@@ -101,7 +101,7 @@ With `day_boundary` other than UTC the windows still count local calendar days, 
 
 ## 2. The variants
 
-What a unit contributes to each reading, with band `[0, w)` for windowed metrics, `[0, ∞)` for the others and `[a, b)` for retention (`win:44-108`):
+What a unit contributes to each reading, with band `[0, w)` for windowed metrics, `[0, ∞)` for the others, `[a, b)` for retention and for a `band=` of a mean, ratio or custom metric (§2.8) (`win:44-108`):
 
 | Reading | Unit counts on day `d` when | Its value |
 |---|---|---|
@@ -111,7 +111,7 @@ What a unit contributes to each reading, with band `[0, w)` for windowed metrics
 | whole window (§2.3) | mature | the total over the band |
 | cohort (§2.4) | mature, `d = e` | the whole-window value |
 
-**Mature**: `edge - e >= m`, with `m` the last day the outcome depends on: `w - 1`, `b - 1`, or `a` for unbounded retention; an unwindowed metric needs only `edge - e >= 0` (`win:82-108`, `fp:618-640`, `qb:1852-1876`).
+**Mature**: `edge - e >= m`, with `m` the last day the outcome depends on: `w - 1`, `b - 1`, or `a` for unbounded retention or a band with no end; an unwindowed metric needs only `edge - e >= 0` (`win:82-108`, `fp:618-640`, `qb:1852-1876`).
 
 ### 2.1 Daily
 
@@ -167,6 +167,16 @@ The estimates, their notes and codes are encouragement §2 on the units of the d
 | daily view | `itt` and `compliance`; the default asks for `late` too and refuses | `da:344-349` |
 
 A windowed outcome on a panel's whole window refuses (`fr:1938-1950`).
+
+### 2.8 A window from a later day (0.2)
+
+- `band=(a, b)` reads days `a <= t < b` on a mean, a ratio and a custom metric, as on retention; `band=a` has no end.
+- On those three kinds, `band=(0, w)` is stored as `days=w` and `band=0` as no window, so each is read, saved and refused as that everywhere. Retention keeps its band.
+- `days=` beside `band=` is refused.
+- The rules of §2 for retention's band hold: mature when `edge - e >= b - 1` (`a` without an end); as of a day from `t = a`; completed from `t = b`; the value is §2.3's exact sum over the band.
+- A conversion takes no band.
+- Under `daily`, a band is refused on every way in, with the reason `LATER`.
+- In a warehouse every measure but `latest` takes it. `avg_calendar_day` divides by `min(H - S + 1, b) - a` days, counted in one helper (`units._days_read`) for the whole window and for each day.
 
 ## 3. The gate of a day
 
@@ -286,7 +296,6 @@ Each code was recorded by the saved call named, unless marked *read*. Codes of d
 | a cluster | `evidence.cluster_unavailable` | `refuse.declarations` |
 | not a dataframe | `source.frame.input_type` | `refuse.argument_types` |
 | retention without a band | `frame.metric.type_retention_needs` | `doc.summary_refuses_days` |
-| a band on another kind | `frame.metric.sets_threshold_days` | `doc.summary_refuses_days` |
 | a window on a quantile | `frame.metric.window_days_supported` | `doc.summary_refuses_days` |
 | band start negative; end not above start | `definition.retention.threshold_days_non_negative`, `definition.retention.threshold_days_lower_bound_non_negative`, `definition.retention.threshold_days_upper_exceeds_lower` | `option.threshold_days` |
 | retention under encouragement | `readout.encouragement.retention` | `combo.encouragement_panel` |
