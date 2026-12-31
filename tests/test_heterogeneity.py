@@ -148,7 +148,7 @@ def test_uneven_arms_are_pooled_by_units_as_metafor_pools_them():
 def test_the_pooled_effect_weighs_by_units_only_where_counts_say_the_arms_are_uneven():
     lifts = [0.10, 0.25, -0.05, 0.40]
     errors = [0.08, 0.15, 0.05, 0.30]
-    control, treated = [9000, 4500, 18000, 900], [1000, 500, 2000, 100]
+    control, treated = [9000, 1200, 18000, 900], [1000, 300, 2000, 100]
 
     def asked_of(scale="diff", **columns):
         table = pl.DataFrame({"experiment": ["a", "b", "c", "d"], **columns})
@@ -467,9 +467,12 @@ def test_estimates_whose_squares_are_numbers_are_tested_as_any_other(size):
     assert chances[0] == SAME(chances[1])
 
 
-def test_estimates_too_far_apart_for_a_number_are_given_no_test():
-    for size, error in ((1e140, 1e-100), (1e100, 1e-60)):  # the mean has none; only Q has none
-        result = by_segment([size, -size, 0.0], [error] * 3)
+@pytest.mark.parametrize("uneven", [False, True])
+def test_estimates_too_far_apart_for_a_number_are_given_no_test(uneven):
+    """With unit weights the mean is finite where Q and the spread are not: all three are held."""
+    counts = {"n_control": [9000] * 3, "n_treatment": [1000] * 3} if uneven else {}
+    for size, error in ((1e140, 1e-100), (1e100, 1e-60), (1e160, 1.0)):
+        result = by_segment([size, -size, 0.0], [error] * 3, row=counts)
         row, _ = asked(result, prior_spread={"diff": 1.0})
         assert (row.finding, row.reason) == ("unavailable", "not_representable")
 
@@ -1310,3 +1313,13 @@ def test_a_refusal_names_the_field_and_the_way_out(case):
     assert error.route
     for again in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
         assert str(again) == str(error)
+
+
+def test_an_empty_table_is_refused_with_a_reason_of_its_own():
+    """Repeated names and no rows both break the one-row-per-segment rule; the reason says which."""
+    with pytest.raises(incr.IncrementError) as empty:
+        HET.test(pl.DataFrame({"segment": [], "diff": [], "diff_se": []}))
+    with pytest.raises(incr.IncrementError) as repeated:
+        HET.test(pl.DataFrame({"segment": ["a", "a"], "diff": 1.0, "diff_se": 1.0}))
+    assert empty.value.code == repeated.value.code == "ambiguous_labels"
+    assert empty.value.reason and empty.value.reason != repeated.value.reason

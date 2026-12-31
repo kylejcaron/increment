@@ -312,7 +312,8 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     rows = [ResultRow(**blank | dict(zip(held, line, strict=True))) for line in cells]
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
-        reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
+        shape = f"each {column} has one row, with its name, for each metric, estimand and arm"
+        reason = "the table has no rows" if not rows else shape
         route = f"result=<the table with one row for each {column}>"
         refuse("ambiguous_labels", field=column, value=None, route=route, reason=reason)
     better = dict.fromkeys(row.metric for row in rows)
@@ -577,7 +578,8 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
     df = next((row.extra["_shared_df"] for row in group.used if "_shared_df" in row.extra), None)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df, weights)
-    if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
+    # Unit weights can leave the mean finite where Q or the spread is not.
+    if not all(map(math.isfinite, (pooled[0], found.q, found.tau2))):
         return Difference(**known, reason="not_representable"), False, None
     (pooled, *ends), reason = _shown(pooled, scale)
     if len(group.y) < FEWEST:
