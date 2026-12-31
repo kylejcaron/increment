@@ -5,7 +5,7 @@ import polars as pl
 import pytest
 
 import increment as incr
-from tests.surrogate_support import ARMS, FIT, duckdb, experiment, past
+from tests.surrogate_support import ARMS, FIT, PLAN, duckdb, experiment, past
 
 
 def _shop(n, rng, *, buy=0.2, basket=1.0):
@@ -105,6 +105,10 @@ def test_the_joint_shift_is_the_same_from_every_way_in():
     want = shift(table)
     assert shift(incr.summarize(table, metrics=[metric], **ARMS)) == pytest.approx(want, rel=1e-9)
     assert shift(duckdb(table)) == pytest.approx(want, rel=1e-9)
+    # The same users at a look: the table carries the arrival order that the look reads.
+    arrived = table.with_columns(user=pl.int_range(len(table)), exposed=pl.int_range(len(table)))
+    at_look = incr.analyze(arrived, metrics=[metric], **PLAN).rows[0].extra["inputs_shift"]
+    assert at_look == pytest.approx(want, rel=1e-9)
 
 
 def test_a_segment_is_measured_against_its_own_control():
