@@ -502,7 +502,10 @@ def _check_properties(data: object, names: Sequence[str]) -> None:
             continue
         column = frame[name]
         kind = holds(column)
-        if column.dtype == nw.Decimal:
+        decimal = column.dtype == nw.Decimal or (
+            column.dtype == nw.Object and any(isinstance(v, Decimal) for v in column.to_list())
+        )
+        if decimal:
             route = f"arms=<the table with '{name}' as floats>"
             reason = "a decimal is read to within its last digit, which can move a unit over a cut"
         elif kind in ("category", "number", "boolean"):

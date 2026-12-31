@@ -119,12 +119,14 @@ def test_vary_by_refuses_a_date():
     assert caught.value.route
 
 
-@pytest.mark.parametrize("as_arrow", [False, True], ids=["polars", "pyarrow"])
-def test_vary_by_refuses_a_column_of_decimals(as_arrow):
-    prices = TABLE.with_columns(
-        price=pl.Series([Decimal("0.57")] * TABLE.height, dtype=pl.Decimal(10, 2))
-    )
-    table = prices.to_arrow() if as_arrow else prices
+@pytest.mark.parametrize("kind", ["polars", "pyarrow", "pandas"])
+def test_vary_by_refuses_a_column_of_decimals(kind):
+    values = [Decimal("0.57")] * TABLE.height
+    if kind == "pandas":  # an object column of decimal.Decimal values
+        table = TABLE.to_pandas().assign(price=values)
+    else:
+        prices = TABLE.with_columns(price=pl.Series(values, dtype=pl.Decimal(10, 2)))
+        table = prices.to_arrow() if kind == "pyarrow" else prices
     with pytest.raises(incr.IncrementError) as caught:
         bandit_weights(table, **SAID, vary_by=["price"])
     assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
