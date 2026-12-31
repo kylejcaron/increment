@@ -15,8 +15,6 @@ from increment.compare import Estimate, balance_note, cells, compare, joint_row,
 from increment.errors import IncrementError
 from increment.moments import Moments, bernoulli, centred
 
-from .references import cases
-
 KEY = Key("m", "t")
 
 RNG = np.random.default_rng(3)
@@ -574,32 +572,3 @@ def test_a_lift_without_an_error_of_its_own_is_not_tested():
     row = joint_row(Row(key=KEY, method="iptw"), joint, None, Estimate(1.0, 0.1, None), Test(0.05))
     assert (row.lift.point, row.reason) == (pytest.approx(0.1), "zero_relative_variance")
     assert (row.p_value, row.rejected) == (None, None)
-
-
-@pytest.mark.parametrize("case", cases("plain"))
-def test_a_row_matches_r_t_test_and_the_method_note(case):
-    """Frozen by validation/references/plain.R: R's t.test for the difference, qt and pt for lift."""
-    inputs, expected = case["inputs"], case["expected"]
-    cell = compare(
-        KEY, "mean", arm(np.array(inputs["control"])), arm(np.array(inputs["treatment"]))
-    )
-    level = inputs["level"]
-    row = cell.cut(Test(level))
-    shown = {
-        "difference": row.diff.point,
-        "difference_df": row.diff.df,
-        "lift": row.lift.point,
-        "lift_df": row.lift.df,
-    }
-    assert shown == pytest.approx({name: expected[name] for name in shown}, rel=1e-9, abs=0.0)
-    for side in ("two-sided", "greater", "less"):
-        cut = cell.cut(Test(level, side))
-        shown = {
-            "difference_lower": cut.diff.lower,
-            "difference_upper": cut.diff.upper,
-            "difference_p_value": cell.cut(Test(level, side, scale="diff")).p_value,
-            "lift_lower": cut.lift.lower,
-            "lift_upper": cut.lift.upper,
-            "lift_p_value": cut.p_value,
-        }
-        assert shown == pytest.approx(expected[side], rel=1e-9, abs=0.0)

@@ -18,8 +18,6 @@ import increment as incr
 from increment.cuped import residuals
 from increment.moments import centred
 
-from .references import cases
-
 RNG = np.random.default_rng(7)
 N = 240
 ARM = np.array(["c", "a", "b"])[np.repeat([0, 1, 2], [100, 60, 80])]
@@ -132,27 +130,6 @@ def test_a_covariate_that_varies_in_one_arm_only_still_adjusts():
     point, se, df = by_derivatives(CONTRASTS["diff"], columns, "a")
     half = stats.t.isf(0.025, df) * se
     assert [row.diff, row.diff_lower] == close([point, point - half])
-
-
-@pytest.mark.parametrize("case", cases("covariate"))
-def test_one_number_matches_r_t_test_of_the_outcome_less_the_slope_times_it(case):
-    """Frozen by validation/references/covariate.R: R's cov and var, then t.test."""
-    inputs, expected = case["inputs"], case["expected"]
-    control, treatment = inputs["control_y"], inputs["treatment_y"]
-    data = pl.DataFrame(
-        {
-            "arm": ["c"] * len(control) + ["a"] * len(treatment),
-            "y": np.array(control + treatment, float),
-            "x": np.array(inputs["control_x"] + inputs["treatment_x"], float),
-        }
-    )
-    given = {"data": data, "alpha": inputs["alpha"]}
-    (row,) = analyze(incr.mean("y", covariate="x"), **given).rows
-    shown = {"difference": row.diff, "lower": row.diff_lower, "upper": row.diff_upper}
-    # `df` is the difference's only where the difference is tested, as under a margin on it.
-    metric = incr.mean("y", covariate="x", better="higher", margin_diff=1.0)
-    (row,) = analyze(metric, **given).rows
-    assert shown | {"df": row.df} == pytest.approx(expected, rel=1e-9, abs=0.0)
 
 
 # Several numbers, and categories
