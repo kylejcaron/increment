@@ -382,7 +382,7 @@ def run(out: Path, names: list[str], seed: int, scale: float, jobs: int) -> None
         for block, start in enumerate(range(0, total, BLOCK)):
             stop = min(total, start + BLOCK)
             path = folder / f"block-{block:05d}.json"
-            if not path.exists() or len(json.loads(path.read_text())["runs"]) != stop - start:
+            if not path.exists() or len(json.loads(path.read_text())["runs"]) < stop - start:
                 pending.append((name, seed, start, stop, path))
     with ProcessPoolExecutor(jobs) as pool:
         for name, path, seconds in pool.map(_run_block, pending):
