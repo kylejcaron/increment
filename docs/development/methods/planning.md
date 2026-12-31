@@ -81,12 +81,14 @@ One variant, with options. Independent unit: the unit, or the cluster when `avg_
 
 1. **Sizes.** `floor = ⌈least/q⌉`, `least` 2, or 20 for a quantile (`core:1748-1753`). `n_t` = the asked size, `n_c = max(floor, ⌈n_t·(1-a)/a⌉)` in floats (`sh:44-49`). Analysed: `N = n·q`, not rounded; for a rate planned from counts `round(n·q)`, half to even (`core:3215-3220`).
 2. **Effect.** `θ = ln(1 + L·c)`; `d = ln(1 + (L·c - L0)/(1 + L0))`, or the difference of the two logarithms when that ratio is not finite or rounds to -1 (`core:1497-1508`). Note that `L` is an effect on takers and `L0` is the null on the assigned.
-3. **Variance**, in logarithms (`core:1426-1473`): `k = v/m0²`; mean or ratio `S² = k·e^{-2θ}/N_t + k/N_c`; rate `S² = k·(e^{-θ} - m0)/(1 - m0)/N_t + k/N_c`.
+3. **Variance**, in logarithms (`core:1426-1473`): `k = v/m0²`; mean or ratio `S² = a + b` with `a = k·e^{max(0,−2θ)}/N_t` (treatment) and `b = k/N_c` (control); 0.2: was `k·e^{-2θ}/N_t`, so an increase multiplies treatment's values and their spread, and a decrease keeps today's spread; rate `S² = k·(e^{-θ} - m0)/(1 - m0)/N_t + k/N_c`.
 4. **Noncentrality** `λ = d/√S²`, infinite past the float range (`srch:63-71`).
-5. **Degrees of freedom** (`core:1607-1643`): none unless clustered. `K = ⌈n/size⌉` clusters per arm from **assigned** units; represented clusters `K' = ⌊K·participation⌋`, taken as the nearest whole number when the product is within `ulp(K·p) + K·ulp(p) + p·ulp(K)` of it; `ν = min(K'_t, K'_c) - 1`. Fewer than 2 represented in an arm refuses.
+5. **Degrees of freedom** (`core:1607-1643`): none unless clustered. `K = ⌈n/size⌉` clusters per arm from **assigned** units; represented clusters `K' = ⌊K·participation⌋`, taken as the nearest whole number when the product is within `ulp(K·p) + K·ulp(p) + p·ulp(K)` of it; `ν = min(K'_t, K'_c) - 1`. Fewer than 2 represented in an arm refuses. 0.2: over units, every plan `model_for` builds without whole clusters (encouragements included) is scored at Welch's `ν = (a + b)²/(a²/(N_t − 1) + b²/(N_c − 1))`. So is a plan with several covariates or a category, which the analysis tests at Bell and McCaffrey's degrees of freedom: not measured. Clusters as above.
 6. **Power** (`nt:706-752`), with `p` the tail level of §4.1:
    - `λ = 0`: `2p` two-sided, `p` one-sided. `λ` infinite: 1 on the test's side or two-sided, else 0.
-   - Normal: two-sided `Φ(λ - z(p)) + Φ(-z(p) - λ)`; greater the first term, less the second.
+   - Normal: a quantile (§3.4). 0.2: means and ratios no longer use `Φ(λ - z(p)) + Φ(-z(p) - λ)`; the two bullets after it replace it.
+   - **0.2, the edge (means and ratios).** With `t = T(p, ν)` and `σ` the sign of the distance: if `t·√S² < |d|`, take the shortfall `s` in `(0, |d|)` with `|d| − s = t·√(a·e^{2σas/S²} + b·e^{−2σbs/S²})`, found by 50 halvings, an exponent above `LMAX` counting as an infinite error. Then `g = min(|d|, t·√S² + s)`; otherwise `g = |d|`. A small treatment arm whose effect falls short has a larger error than planned.
+   - **0.2, over units.** Power is `W(g) + W(−g)` two-sided, else `W(±g)` on the test's side, where `W` is the chance that Welch's one-sided test rejects. From 30 analysed units in both arms it is `P(T'(ν, g/√S²) > t)`. Below that it is `Σ w_i w_j Φ((g − T(p, ν_ij)·√(a x_i + b y_j))/√S²)`. Here `ν_ij` is Welch's at `(a x_i, b y_j)`, and `(x_i, w_i)` are the 60 generalized Gauss–Laguerre nodes and weights of `χ²_{N_t−1}/(N_t − 1)`, normalized (`y_j`, `w_j` for control). An arm of 30 or more has the one node 1. The edge handles the observed means and the sum the sample variances; for Normal values the two are independent.
    - Clustered: `t = T(p, ν)`, and the same with the noncentral t: greater `P(T'(ν, λ) > t)`, less `P(T'(ν, -λ) > t)`, two-sided the sum. `t` infinite refuses (`tails:87-101`).
 
 ### 2.2 Sample size
@@ -127,6 +129,23 @@ The analysis refuses a lift whose combined log-scale error is 0.5 or more (plain
 - **Size**: part of what a size must pass, so a noisy metric can need more units than power asks: 417 instead of 316 (ran: `reference.noisy_log_guard`).
 - **Effect**: growing the effect shrinks only treatment's error. Up: the first float past the power answer that also passes. Down, or none passes: `delta_method_unreliable`, with the error at the farthest effect.
 - **Power of a supplied effect** is reported even where the guard fails; only its companion effect is missing.
+
+### 2.5 Does it hold (0.2)
+
+Simulated at the plan's size, 40,000 tests a cell (SE 0.002), with the formula of §2.1 and the edge of §2.1 step 6. Each row is planned at 80%. Sizes are the smaller arm; "4 to 1" means control has four times treatment.
+
+| Coefficient of variation, arms | Smallest size within 0.02 | Planned | Found | Tests |
+|---|---|---|---|---|
+| 0.1, equal | 2 | 0.80 | within 0.02 at every size from 2 | 40,000 |
+| 0.1, 4 to 1 | 3 | 0.80 | 0.791 | 40,000 |
+| 0.5, equal | 6 | 0.80 | 0.818 | 40,000 |
+| 0.5, 4 to 1 | 3 | 0.80 | 0.794 | 40,000 |
+| 1, equal | 40 | 0.80 | 0.814 | 40,000 |
+| 1, 4 to 1 | 20 | 0.80 | 0.818 | 40,000 |
+| 2, equal | 150 | 0.80 | 0.816 | 40,000 |
+| 2, 4 to 1 | 100 | 0.80 | 0.818 | 40,000 |
+
+The formula is within 0.02 wherever the planned error is 0.25 or less, about +100% at 80% power. Above that it falls short: at coefficient of variation 1, with 10 against 10 and +293%, it planned 0.80 and found 0.668.
 
 ## 3. The metric kinds
 

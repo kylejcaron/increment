@@ -88,6 +88,10 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - A plan is as good as the numbers it starts from. From 1,000 users of whom 5% buy, one plan in three has less than 70% power where 80% was asked. A note gives the range.
 - It assumes that a lift multiplies every value.
+- It takes values to be close to normal. With skewed values, such as revenue that is zero for half the users, the test finds a lift more often than planned when arms are small or unequal: 0.90 where 0.80 was planned with 120 against 30 users and a spread as large as the average. It rarely finds less: 0.098 where 0.108 was planned with 40 against 10 users at +30%.
+- A lift so large that its planned error on the log scale is above a quarter, about +100% at 80% power, is found less often than planned: 0.67 where 0.80 was planned with 10 users an arm and a spread as large as the average.
+- With few whole clusters a plan promises too much: 0.73 is found where 0.80 is planned with 8 clusters an arm, and 0.76 with 20.
+- With several covariates or a category, the plan counts Welch's t, while the analysis's regression uses fewer degrees of freedom. How far apart the two are has not been measured.
 - With `margin_diff=` and covariates in small arms a plan can promise a little too much: 80% planned, 79% read at 27 units an arm with two covariates.
 - For switchbacks it promises too much from small pilots, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
 

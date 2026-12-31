@@ -171,11 +171,11 @@ revenue = incr.mean("revenue", covariate="spent_before")
 incr.sample_size(incr.Baseline.from_data(past, revenue), plan, metric="revenue", lift=0.10)
 ```
 ```text
-Plan(n_total=16614, n_control=8307, n_treatment=8307, lift=0.1 (+10%), power=0.8, alpha=0.05,
+Plan(n_total=16616, n_control=8308, n_treatment=8308, lift=0.1 (+10%), power=0.8, alpha=0.05,
      alternative='two-sided', pilot_units=9969)
 ```
 
-To find a lift of 10% in four of five experiments, this shop needs 16,614 users.
+To find a lift of 10% in four of five experiments, this shop needs 16,616 users.
 
 ## 6. Keep it, send it
 

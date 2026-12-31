@@ -201,7 +201,7 @@ incr.mde(revenue, n_control=10_000)  # the smallest lift 10,000 per arm detects
 incr.power(incr.Baseline.conversion(0.10), lift=0.10, n_control=10_000)  # a 10% rate, from memory
 ```
 ```text
-Plan(n_total=37140, n_control=18570, n_treatment=18570, lift=0.03 (+3%), power=0.8, alpha=0.05,
+Plan(n_total=37142, n_control=18571, n_treatment=18571, lift=0.03 (+3%), power=0.8, alpha=0.05,
      alternative='two-sided', pilot_units=20000)
 Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.0411 (+4.11%), power=0.8, alpha=0.05,
      alternative='two-sided', pilot_units=20000)

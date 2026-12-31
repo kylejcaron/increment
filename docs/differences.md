@@ -101,6 +101,7 @@ The answer of 0.1 is wrong, or wrong in some cases. Mostly it gives no warning.
 | read a baseline for several covariates or a category | the gain is left out, `cuped_rho=0`, so the size is that without covariates | read by the regression that the analysis fits |
 | size for an increase of a mean or a ratio | the spread is taken to stay the same, though a lift usually multiplies: 76% power at +10%, 72% at +30% | the spread grows with the lift: 9.5% more users at +10% |
 | size a small treatment arm for a large lift | the error is taken at the true average, but falls short together with it: 77% power at nine to one and +30% | the error where the test just rejects |
+| size a few units an arm | scored against the Normal: 3 an arm said 89% for +30% on a steady metric, and 57% was found | scored at the analysis's Welch t: 4 an arm, which find it 83% |
 | give a `Baseline` a covariate that the metric does not have (`rho=`, `absorbed=`) | for a category, sized as if the metric had it: half the users needed | refused |
 
 ### From a warehouse
