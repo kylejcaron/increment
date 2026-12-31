@@ -770,7 +770,7 @@ def model_for(request: Request) -> PlannedTest:
     clustered = baseline.cluster_size is not None
     by_counts = rate and not (clustered or adjusted or baseline.absorbed)
     if on_difference:
-        _check_difference(baseline, metric, spec)
+        _check_difference(baseline, metric)
     if method == "exact" and (prior is not None or not by_counts):
         route = f"{written(metric)} without method="
         reason = "the exact test takes no prior and no absorbed factor"
@@ -819,7 +819,7 @@ def _rounded_down(limit: Fraction) -> str:
     return f"{float(down.divide(limit.numerator, limit.denominator)):.6g}"
 
 
-def _check_difference(baseline: Baseline, metric: Metric, spec: Spec) -> None:
+def _check_difference(baseline: Baseline, metric: Metric) -> None:
     """Refuse the margins on the difference that cannot be sized."""
     if metric.prior is not None:
         route = f"{written(metric)} without prior="
@@ -833,12 +833,6 @@ def _check_difference(baseline: Baseline, metric: Metric, spec: Spec) -> None:
         route = written(metric, "margin_diff=<a smaller loss in its units>")
         value = metric.margin_diff
         refuse("not_representable", field="margin_diff", value=value, route=route)
-    if spec.sequential is not None:
-        margin = metric.margin_diff
-        route = written(metric, f"margin_lift={margin / baseline.average:.6g}")
-        route += ", in the spec that you analyse with too, or metric=<another one>"
-        reason = "the analysis tests this margin whatever the size, but it cannot be sized yet"
-        refuse("unsupported", field="margin_diff", value=margin, route=route, reason=reason)
 
 
 def _check_fit(baseline: Baseline, metric: Metric, spec: Spec) -> None:
