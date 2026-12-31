@@ -157,6 +157,10 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
     [
         (SPEND, {"lift": -0.05, "n_control": 6289}, 0.7999568418849549),
         (Baseline.conversion(0.3), {"lift": 0.05, "n_control": 20_000}, 0.9014349988446453),
+        # extreme baselines: their variances lie beyond float range; the power is the chance when
+        # the effect is far beyond the noise (1), and the level when it is lost in it (0.05)
+        (Baseline.mean(1e300, 1e-150), {"lift": 0.1, "n_control": 400}, 1.0),
+        (Baseline.mean(1e-200, 1e100), {"lift": 0.1, "n_control": 400}, 0.05),
     ],
 )
 def test_powers(baseline, options, power):

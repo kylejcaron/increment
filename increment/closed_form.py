@@ -209,24 +209,29 @@ class SizedPlan:
             return self.model.chance(self, shift)
         away, test = self.away(shift), self.model.test
         if test.scale == "diff":
-            return self._welch(shift, shift.distance if test.side == "greater" else -shift.distance)
+            return self._welch(shift, away if test.side == "greater" else -away)
         if self.model.moves:
             away = self._at_the_edge(shift, away)
         if not (self.model.welch and away) or math.isinf(away):
             return chance(away, test, self.df) if away else test.level
-        root = math.sqrt(sum(self._terms(shift)[0]))
         sides = {"two-sided": (away, -away), "greater": (away,), "less": (-away,)}[test.side]
-        return min(1.0, sum(self._welch(shift, one * root) for one in sides))
+        return min(1.0, sum(self._welch(shift, one) for one in sides))
 
     def _terms(self, shift: Shift) -> tuple[tuple[float, float], tuple[float, float]]:
-        """Treatment's and control's parts of the estimate's variance, with their units."""
-        control, treatment = (math.exp(one) for one in self.log_variances(shift.log_ratio))
+        """Treatment's and control's parts of the estimate's variance over the larger one, so that
+        they stay in float range, with their units. Degrees of freedom and chances depend only on
+        their ratio."""
+        logs = self.log_variances(shift.log_ratio)
+        top = max(logs)
+        control, treatment = (math.exp(one - top) for one in logs)
         units_c, units_t = self.units
         return (treatment, control), (units_t, units_c)
 
-    def _welch(self, shift: Shift, gap: float) -> float:
-        """The chance of Welch's test with the truth `gap` beyond the null, on the test's side."""
-        return welch_chance(gap, *self._terms(shift), self.model.test.tail)
+    def _welch(self, shift: Shift, away: float) -> float:
+        """The chance of Welch's test with the truth `away` standard errors beyond the null, on the
+        test's side."""
+        terms = self._terms(shift)
+        return welch_chance(away * math.sqrt(sum(terms[0])), *terms, self.model.test.tail)
 
     def _at_the_edge(self, shift: Shift, away: float) -> float:
         """`away` where it is less by the error that the analysis has when it just rejects.
@@ -239,20 +244,25 @@ class SizedPlan:
         beyond = critical(self.model.test.tail, df)
         if not beyond < abs(away) < math.inf:
             return away
-        variance, full = control + treatment, abs(shift.distance)
-        way = 2.0 * math.copysign(1.0, shift.distance) / variance
+        log_control, log_treatment = self.log_variances(shift.log_ratio)
+        log_variance = self.log_variance(shift.log_ratio)
+        share_c = math.exp(log_control - log_variance)
+        share_t = math.exp(log_treatment - log_variance)
+        full, sign = abs(shift.distance), math.copysign(1.0, shift.distance)
 
         def error(short: float) -> float:  # when the effect is seen this much smaller than it is
-            moved = treatment * way * short, -control * way * short
-            if max(moved) > LOG_LARGEST:
-                return math.inf
-            return math.sqrt(treatment * math.exp(moved[0]) + control * math.exp(moved[1]))
+            log_sum = np.logaddexp(
+                log_treatment + 2.0 * sign * short * share_t,
+                log_control - 2.0 * sign * short * share_c,
+            )
+            half = float(log_sum) / 2.0
+            return math.exp(half) if half < LOG_LARGEST else math.inf
 
         low, high = 0.0, full  # the shortfall at which the effect seen is `beyond` errors
         for _ in range(50):
             middle = (low + high) / 2.0
             low, high = (low, middle) if full - middle < beyond * error(middle) else (middle, high)
-        return math.copysign(min(abs(away), beyond + low / math.sqrt(variance)), away)
+        return math.copysign(min(abs(away), beyond + abs(away) * low / full), away)
 
     def log_variance(self, log_ratio: float) -> float:
         """The logarithm of the variance of the estimate over control's mean (§2.1 step 3)."""
