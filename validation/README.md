@@ -7,11 +7,15 @@ holds the generators of the reference cases in `tests/references/`.
 ## Run
 
 ```bash
+uv run python -m validation              # the reference table below; runs nothing
+uv run python -m validation all          # every topic: hours
 uv run python -m validation caps looks   # the named studies
-uv run python -m validation              # all of them: hours
 uv run python -m validation --list       # every figure and its page; runs nothing
 uv run python -m validation caps --runs 300
 ```
+
+With no name, the command prints one table: each reference case's saved numbers beside the other
+tool's, with `Same` for each row. It runs nothing. `all` runs every topic.
 
 A name is the file's name without `.py`: `caps` runs every study of `studies/caps.py`.
 
@@ -84,4 +88,6 @@ Each overwrites its file in `tests/references/`, which names the tool, its versi
 generator, and each case's inputs, settings (such as `folds`) and expected numbers.
 `git diff` should then be empty; if only the tool's version line differs, restore the file; if
 numbers differ, find out why before you commit them. A generator never imports `increment`,
-and the tests need neither R nor the generators.
+and the tests need neither R nor the generators. A new file in `tests/references/` needs a method
+in `METHODS` in `validation/_tools.py` that runs the package on its cases; without one, the
+reference table and its tests do not see the file.
