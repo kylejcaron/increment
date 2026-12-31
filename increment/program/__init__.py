@@ -1,4 +1,4 @@
-"""Posterior of a programme's experiments, and its track record over saved results."""
+"""The track record of a programme's experiments, read from their saved results."""
 
 from increment.program.answers import TrackRecord, record
 

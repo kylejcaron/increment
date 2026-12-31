@@ -146,6 +146,11 @@ CASES = [
         arm="b",
     ),
     case(
+        "a-result-by-segment-has-no-row",
+        result([arms_row(segment="US")]),
+        both={"reason": "no_row", "y": None},
+    ),
+    case(
         "metric-not-in-result",
         result([arms_row()]),
         both={"reason": "no_row", "y": None},

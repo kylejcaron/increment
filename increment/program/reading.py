@@ -18,8 +18,8 @@ SMALL_ARMS = 2000  # a smaller arm with fewer units than this makes its estimate
 
 REASONS = {
     "other_design": "the design measures another effect than giving the change to everyone, so it is not averaged with ordinary experiments",
-    "no_row": "the result has no single row for this metric and arm: with several arms, say which with arm=; check the metric's name",
-    "shared_index": "the experiments share the error of the index's weights, which an average does not shrink",
+    "no_row": "no row for this metric and arm: with several arms, give arm=; check the metric's name; a result by segment has no row for the whole experiment, so analyze without by= and save that",
+    "shared_index": "the experiments are scored by one long-term index and share its error, which an average does not shrink",
     "no_plain_estimate": "the result keeps no arm averages, arm errors or counts, or an arm has under two units",
     "no_error_on_scale": "the result has no error on this scale, so no estimate is possible",
 }

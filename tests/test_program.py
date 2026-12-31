@@ -153,6 +153,8 @@ def test_a_note_on_looks_says_which_scale_it_is_of(tmp_path):
     scales = {note.code: note.details.get("scales") for note in found.notes}
     assert sorted(scales["monitored"]) == ["diff", "lift"]
     assert scales["few_experiments"] == ["lift"]
+    assert noted(found)["no_lift"] == ["e1", "e2"]
+    assert noted(found)["monitored"] == list(results)[2:]
 
 
 def test_a_lift_forecast_is_given_as_a_lift(tmp_path):
@@ -226,6 +228,7 @@ def test_a_result_with_several_arms_and_no_arm_names_one_with_arm(tmp_path):
     assert noted(found)["launched_left_out"] == ["e6"]
     assert [line.reason for line in found.experiments] == ["no_row"]
     assert "'e6'" in str(found)
+    assert "arm=" in str(found)
 
 
 @pytest.mark.parametrize("arm", ["bb", ["b"]], ids=["unknown", "not_a_name"])
@@ -339,7 +342,7 @@ def test_experiments_left_out_are_counted_and_named_by_reason(tmp_path):
 
 @pytest.mark.parametrize(
     ("names", "said"),
-    [(["a", "b", "a"], "the names of 'a' are repeated"), ([None, "b"], "a row has no name")],
+    [(["a", "b", "a"], "'a'"), ([None, "b"], "a row has no name")],
     ids=["repeated", "missing"],
 )
 def test_a_table_with_a_repeated_or_missing_name_is_refused(names, said):
@@ -486,7 +489,7 @@ def test_what_is_launched(tmp_path, table, counts, flags, named):
     store = stored(tmp_path, differences(DIFFS[:3], ERRORS[:3]))
     found = incr.program.record(store, table, "y")
     assert (found.shipped.launched, found.shipped.counted) == counts
-    assert (found.shipped.reason == "no_launches") == (counts[1] == 0)
+    assert (found.shipped.reason == "none_counted") == (counts[1] == 0)
     assert [line.launched for line in found.experiments] == flags
     assert {
         code: names for code, names in noted(found).items() if code.startswith("launched")

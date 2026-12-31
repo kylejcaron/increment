@@ -45,7 +45,7 @@ REASONS = (
     | {
         "no_run": "the store holds no run of this experiment, or none before the day asked",
         "too_few_experiments": "fewer than two experiments have an estimate on this scale",
-        "no_launches": "no launched experiment has units and a difference to count, so there is no total",
+        "none_counted": "no launched experiment has units and a difference to count, so there is no total",
         "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
     }
 )
@@ -157,7 +157,7 @@ class TrackRecord(Printed):
         if shipped.reason is None:
             parts.append(_total(shipped))
         elif shipped.launched or any(line.units is not None for line in self.experiments):
-            parts.append(f"shipped: {REASONS[shipped.reason]}")
+            parts.append(f"shipped on diff: {REASONS[shipped.reason]}")
         parts += [
             f"{line.scale}: {REASONS[line.reason]}"
             for line in self.lines
@@ -296,7 +296,7 @@ def _names(frame: Any) -> list[str]:
     repeated = [repr(name) for name, count in Counter(named).items() if count > 1]
     faults = ["a row has no name"] if len(named) < len(names) else []
     if repeated:
-        faults.append(f"the names of {_capped(repeated)} are repeated")
+        faults.append(f"repeated names: {_capped(repeated)}")
     if faults:
         refuse(
             "ambiguous_labels",
@@ -428,7 +428,7 @@ def _shipped(
     effect of each experiment counted."""
     launched = sum(line.launched is True for line in lines)
     if not counted:
-        return Shipped(reason="no_launches", launched=launched), {}
+        return Shipped(reason="none_counted", launched=launched), {}
     measured = 0.0
     for line in counted.values():
         measured += line.units * line.diff
@@ -480,8 +480,7 @@ def _notes(
         if line.launched and not line.units:
             named["launched_without_units"][name] = None
         elif line.launched and line.diff is None:
-            why = line.reason or read.estimates["diff"].reason
-            named["launched_left_out"][name] = why
+            named["launched_left_out"][name] = None
         if read is None:
             continue
         for code in chain.from_iterable(one.notes for one in read.estimates.values()):
