@@ -501,3 +501,115 @@ def test_a_table_with_a_column_named_like_a_check_column_keeps_its_tenths(name):
     housed = duckdb(table).mutate(**{name: ibis._.user})  # PostgreSQL loads no such name
     got = incr.surrogate.check(SCORED, {"a": housed}, unit="user", **ARMS)
     assert _tenths(got).equals(_tenths(want))
+
+
+# statsmodels: OLS(y ~ (s1 + s2 + x) * newer).fit(cov_type="HC2") on the stacked 8,000 rows,
+# past(8000)[:4000] older and [4000:] newer. The interaction terms are the changes and their errors.
+CHANGES = (0.1205821823658542, -0.011090297299692575, 0.09742209057703627, -0.031244533005376676)
+ERRORS = (0.15936805732263723, 0.09388729890121764, 0.16280406526692184, 0.07740706939781027)
+
+
+def _split():
+    return past(8000)[:4000], past(8000)[4000:]
+
+
+def test_each_weight_fitted_again_is_set_beside_the_index_s():
+    older, newer = _split()
+    found = incr.surrogate.check_users(incr.surrogate.fit(older, **FIT), newer)
+    assert [one.column for one in found.weights] == ["(constant)", "s1", "s2", "x"]
+    assert [one.change for one in found.weights] == pytest.approx(CHANGES, rel=1e-9)
+    assert [one.change_se for one in found.weights] == pytest.approx(ERRORS, rel=1e-9)
+
+
+def test_the_level_s_error_holds_the_weights_own():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    found = incr.surrogate.check_users(index, newer)
+    scored = index.score(newer, name="i")
+    y, i = scored["y"].to_numpy(), scored["i"].to_numpy()
+    r = y.mean() / i.mean() - 1
+    a = np.array(
+        [1.0, *(newer[c].mean() - m for c, m in zip(index.columns, index.means, strict=True))]
+    )
+    own = np.var(y - (1 + r) * i, ddof=1) / len(y)
+    expected = math.sqrt(own + (1 + r) ** 2 * a @ np.array(index.covariance) @ a) / i.mean()
+    assert (found.level, found.level_se) == pytest.approx((r, expected), rel=1e-9)
+
+
+def test_the_users_an_index_was_fitted_on_are_named_as_such():
+    older, _ = _split()
+    found = incr.surrogate.check_users(incr.surrogate.fit(older, **FIT), older)
+    assert found.reason == "fitted_on_these_users" and found.level is None and not found.weights
+
+
+def test_fewer_of_the_users_an_index_was_fitted_on_are_not_named_as_such():
+    older, _ = _split()
+    found = incr.surrogate.check_users(incr.surrogate.fit(older, **FIT), older.head(3000))
+    assert found.reason is None and found.level is not None and found.weights
+
+
+def test_a_scored_column_is_set_against_zero_and_one():
+    _, newer = _split()
+    found = incr.surrogate.check_users(incr.surrogate.scored("s1", outcome="y"), newer)
+    assert [one.column for one in found.weights] == ["(constant)", "s1"]
+    assert [one.weight for one in found.weights] == [0.0, 1.0]
+    slope, intercept = np.polyfit(newer["s1"].to_numpy(), newer["y"].to_numpy(), 1)
+    assert [one.again for one in found.weights] == pytest.approx([intercept, slope], rel=1e-9)
+
+
+def test_tenths_rank_users_by_the_index_not_by_the_outcome():
+    # The outcome runs against the index, so ranking by outcome would move users between tenths.
+    n = 1000
+    steps = np.arange(n, dtype=float)
+    users = pl.DataFrame({"s1": steps, "y": -steps + 0.3 * np.sin(steps)})
+    found = incr.surrogate.check_users(incr.surrogate.scored("s1", outcome="y"), users)
+    assert [one.users for one in found.tenths] == [100] * 10
+    assert [one.index for one in found.tenths] == pytest.approx([100 * k + 49.5 for k in range(10)])
+
+
+def test_a_column_constant_among_these_users_keeps_level_and_tenths():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    found = incr.surrogate.check_users(index, newer.with_columns(x=pl.lit(1.0)))
+    (fitted,) = [one for one in found.weights if one.column == "x"]
+    assert (
+        fitted.again is None and fitted.change is None and fitted.reason == "constant_among_users"
+    )
+    assert found.level is not None and found.reason is None
+    assert sum(one.users for one in found.tenths) == len(newer)
+
+
+def test_a_mean_index_of_zero_or_below_gives_no_level_and_says_why():
+    _, newer = _split()
+    found = incr.surrogate.check_users(
+        incr.surrogate.scored("neg", outcome="y"), newer.with_columns(neg=-pl.col("s1"))
+    )
+    assert found.level is None and found.reason == "nonpositive_index_mean"
+
+
+def test_users_with_a_gap_are_left_out_only_when_asked():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    gap = newer.with_columns(y=pl.when(pl.int_range(pl.len()) < 25).then(None).otherwise("y"))
+    found = incr.surrogate.check_users(index, gap, missing="skip")
+    assert (found.left_out, found.users) == (25, len(newer) - 25)
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check_users(index, gap)
+    assert refused.value.code == "missing_values" and 'missing="skip"' in refused.value.route
+
+
+@pytest.mark.parametrize(
+    ("made", "code", "value", "route"),
+    [
+        (lambda users: ibis.memtable(users), "unsupported", None, "to_pyarrow"),
+        (lambda users: users.drop("s2"), "unknown_column", "s2", "s2"),
+    ],
+)
+def test_users_that_cannot_be_checked_are_refused_as_fit_refuses(made, code, value, route):
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check_users(index, made(newer))
+    assert refused.value.code == code
+    assert value is None or refused.value.value == value
+    assert route in refused.value.route
