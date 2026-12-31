@@ -127,7 +127,7 @@ What the shared file says of its tables is counted in the statement of the analy
 | `retention` | whether it occurs on a day in `[a, b)`, or on `a` or later |
 | `quantile` | the quantile of a mean's values over units |
 
-`preferred_direction` defaults to `increase` for display, but a test only knows a direction that was written. `margin` is a fraction of control, `margin_abs` in the metric's units; an entry's own wins over the metric's.
+`preferred_direction` defaults to `increase` for display, but a test only knows a direction that was written. `margin` is a fraction of control, `margin_abs` in the metric's units; an entry's own wins over the metric's. A `description` that is not blank is the metric's `description=`; an experiment's is `definitions.description(name)`.
 
 ### 4.2 The plan
 
@@ -175,7 +175,7 @@ Nothing here produces a number. What a definition cannot serve is refused before
 | Percentile limits | `upper_value: <a number>` | note `winsor` §7 |
 | `run(metrics=, decision_method=, exploratory_metrics=)` | `spec.replace(metrics=[...])`; a metric in the plan | trying a metric without touching the file |
 | One rule for gaps per covariate of one method | one rule for all of a method | |
-| `rollout_cost`, `assignment_ledger`, `factors`, `week_start`, `description` | read and checked here; used by planning, health, interactions and reports, which take them as arguments | |
+| `rollout_cost`, `assignment_ledger`, `factors`, `week_start` | read and checked here; used by planning, health, interactions and reports, which take them as arguments | |
 | Advice when a mean or conversion has no window (ran: `load.advice`) | none | a hint that totals keep growing |
 | `registration`, `adjustments`, `compliance` of `inference` | refused, with a route | note `sequential` |
 | `mechanism: switchback` | `incr.switchback.Schedule` | |

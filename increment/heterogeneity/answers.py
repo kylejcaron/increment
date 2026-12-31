@@ -12,7 +12,7 @@ from typing import Any, ClassVar, NamedTuple
 import narwhals as nw
 import numpy as np
 
-from increment.cells import NEVER_MEMBER, Note
+from increment.cells import NEVER_MEMBER, NOTES, Note
 from increment.cells import REASONS as ROW_REASONS
 from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
@@ -351,6 +351,14 @@ def _error(row: ResultRow, scale: str) -> float | None:
     return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
 
 
+def _shared(row: ResultRow, scale: str) -> float:
+    """The error a long-term row shares with its segments: its own, beyond its users' part."""
+    own, alone = getattr(row, ERRORS[scale]), row.extra.get(ALONE[scale])
+    if own is None or alone is None:
+        return 0.0
+    return math.sqrt(max(own - alone, 0.0)) * math.sqrt(own + alone)
+
+
 @dataclass(frozen=True, slots=True)
 class _Siblings:
     """The segments of one metric, estimand and arm on one scale."""
@@ -360,6 +368,7 @@ class _Siblings:
     used: list[ResultRow]
     y: np.ndarray
     v: np.ndarray
+    shared: np.ndarray
     lost: dict[str, int]
 
     @classmethod
@@ -367,9 +376,12 @@ class _Siblings:
         found = [(row, estimate(row, scale, _error(row, scale))) for row in rows]
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
+        shared = np.array([_shared(row, scale) for row, _ in used])
         few = sum(one is None and row.reason in NEVER_MEMBER for row, one in found)
         lost = {"lost_to_counts": few, "lost_to_outcomes": len(rows) - len(used) - few}
-        return cls(dict(zip(KEYS, key, strict=True)), rows, [r for r, _ in used], y, v, lost)
+        return cls(
+            dict(zip(KEYS, key, strict=True)), rows, [r for r, _ in used], y, v, shared, lost
+        )
 
     @property
     def name(self) -> str:
@@ -392,8 +404,10 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
-def _small(key: tuple, members: Collection[ResultRow], word: str = "segments") -> list[Note]:
-    """The cautions about a group: small segments, and an error that its rows share."""
+def _small(
+    key: tuple, members: Collection[ResultRow], word: str = "segments", omit: str | None = None
+) -> list[Note]:
+    """The cautions about a group: small segments, and an error its rows share; not that of `omit`."""
     units, clusters = {}, {}
     for row in members:
         n = [row.n_control, row.n_treatment]
@@ -421,12 +435,11 @@ def _small(key: tuple, members: Collection[ResultRow], word: str = "segments") -
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     if any(ALONE["diff"] in row.extra for row in members):
-        message = (
-            "the intervals that compare or pool segments leave out the error of the index's "
-            "weights, which each row's own interval holds; with few past users they are too narrow"
-        )
-        notes.append(Note("weights_error_left_out", message, key[0]))
-    return notes
+        notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
+    # A table's row has no `extra`, where a result's says what an index's weights add.
+    if any(row.method == "index" and not row.extra for row in members):
+        notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
+    return [note for note in notes if note.code != omit]
 
 
 # Do the segments differ (§2 to §4)
@@ -562,7 +575,9 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     found = spread_of(group.y, group.v, alpha)
     units = ([row.n_control for row in group.used], [row.n_treatment for row in group.used])
     weights, counted = unit_weights(*units)
-    *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, weights)
+    # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
+    df = next((row.extra["_shared_df"] for row in group.used if "_shared_df" in row.extra), None)
+    *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df, weights)
     if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
         return Difference(**known, reason="not_representable"), False, None
     (pooled, *ends), reason = _shown(pooled, scale)
@@ -604,7 +619,7 @@ def _effects(
     drawn, reason, z = {}, "too_few_segments", critical(alpha / 2.0, None)
     if len(group.y) > 1:
         reason = "no_scale" if prior is None else "not_integrated"
-        if prior is not None and (found := shrink(group.y, group.v, prior)):
+        if prior is not None and (found := shrink(group.y, group.v, group.shared, prior)):
             for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
                 half = z * math.sqrt(variance)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
@@ -758,7 +773,9 @@ def contrast(
         effect_lower=lower,
         effect_upper=upper,
         confidence=1.0 - alpha,
-        notes=tuple(_small(key, (rows[label(segment)], rows[label(against)]))),
+        notes=tuple(
+            _small(key, (rows[label(segment)], rows[label(against)]), omit="shared_error_unknown")
+        ),
     )
 
 
@@ -811,7 +828,11 @@ def rollout(
     priors = _checked_priors(prior_spread)
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
-        notes += [note for note in _small(key, members, source.word) if note not in notes]
+        notes += [
+            note
+            for note in _small(key, members, source.word, omit="weights_error_left_out")
+            if note not in notes
+        ]
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
@@ -888,6 +909,7 @@ def _rollout(
 ) -> tuple[Rollout, list[RolloutSegment], dict[str, float]]:
     """The price of the segments beyond the cost; every segment; and the chances of those beyond."""
     least = math.log1p(cost) if scale == "lift" else cost
+    own = group.v + group.shared * group.shared
     clears = group.y > least
     row = Rollout(
         **group.key,
@@ -902,12 +924,12 @@ def _rollout(
         row = replace(row, reason="too_few_segments")
     elif prior is None:
         row = replace(row, reason="no_scale")
-    elif not (found := shrink(group.y, group.v, prior, at=least)):
+    elif not (found := shrink(group.y, group.v, group.shared, prior, at=least)):
         row = replace(row, reason="not_integrated")
     if found:
         names = [one.segment for one in group.used]
         chances = dict(zip(names, map(float, found.chance), strict=True))
-        offset = (least - found.centre) / math.sqrt(group.v.mean())
+        offset = (least - found.centre) / math.sqrt(own.mean())
         row = replace(row, offset=offset, reason="noise_dominated" if offset >= NOISE else None)
     beyond = {
         one.segment: chances[one.segment]
@@ -917,7 +939,7 @@ def _rollout(
     chosen = set()
     if found and row.reason is None:
         uncorrected = float((group.y - least)[clears].sum())
-        bias = float(group.v @ found.density)
+        bias = float(own @ found.density)
         value = uncorrected - bias
         if value > 0.0:
             chosen = {name for name, p in beyond.items() if p >= SURE}

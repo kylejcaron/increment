@@ -6,14 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    import altair as alt
     import marimo as mo
     import numpy as np
     import polars as pl
+    from coeftable import CoefTable, Estimate, Forest
 
     import increment as incr
 
-    return alt, incr, mo, np, pl
+    return CoefTable, Estimate, Forest, incr, mo, np, pl
 
 
 @app.cell(hide_code=True)
@@ -155,19 +155,19 @@ def _(customers, incr, known, pl, plain, question, weighted):
 
 
 @app.cell(hide_code=True)
-def _(WORTH, alt, compared, mo):
-    _base = alt.Chart(compared).encode(y=alt.Y("method:N", title=None, sort=None))
-    _truth = alt.Chart().mark_rule(strokeDash=[4, 4]).encode(x=alt.datum(WORTH))
+def _(CoefTable, Estimate, Forest, WORTH, compared, mo):
     mo.vstack(
         [
-            (
-                _base.mark_rule(strokeWidth=2).encode(x="lower:Q", x2="upper:Q")
-                + _base.mark_point(filled=True, size=90, opacity=1).encode(
-                    x=alt.X("diff:Q", title="spending added by joining", scale=alt.Scale(zero=True))
-                )
-                + _truth
-            ).properties(width=560, height=170),
-            mo.md("Dashed: the true worth of joining. Lines: 95% intervals."),
+            CoefTable(
+                compared.to_pandas(),
+                rows="method",
+                direction="neutral",
+                columns=[
+                    Estimate("Spending added", "diff", ("lower", "upper")),
+                    Forest("Interval", of="Spending added", ref=WORTH),
+                ],
+            ),
+            mo.md("Dashed: the true worth of joining. Bars: 95% intervals."),
         ]
     )
     return

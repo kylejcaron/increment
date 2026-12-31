@@ -66,6 +66,7 @@ nav:
   - Other designs:
       - "Stores that take turns: switchbacks": guides/switchbacks.md
       - "You can offer, not make them: encouragement": guides/encouragement.md
+      - "Two rankers in one list: interleaving": guides/interleaving.md
       - Not randomized: guides/not-randomized.md
       - "Two experiments at once: overlap": guides/overlap.md
       - "Would another policy earn more?": guides/logged-policies.md
@@ -88,6 +89,7 @@ nav:
       - CUPAC: examples/cupac.md
       - Beside a t-test: examples/ttest_benchmark.md
       - Encouragement: examples/encouragement.md
+      - Two rankers in one list: examples/interleaving.md
       - Not randomized: examples/observational.md
       - Whom to treat: examples/hte.md
       - Two experiments at once: examples/overlapping_experiments.md

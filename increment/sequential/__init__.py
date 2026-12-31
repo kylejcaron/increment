@@ -180,9 +180,8 @@ def _tests(spec: Spec, arms: int) -> tuple[dict[str, Test], float | None]:
     exact, segments, rate = spec.sequential.method == "exact", 1, spec.fdr
     correction = None
     if spec.by is not None:
-        correction = spec.segment_rule[0]
+        correction, rate = spec.segment_rule
         segments = len(spec.sequential.segments[spec.by])
-        rate = spec.fdr if spec.segment_fdr is None else spec.segment_fdr
     members = [metric.name for metric in spec.metrics if metric.role == "secondary"]
     if spec.by is not None:
         together = correction == "fdr" or (correction == "bonferroni" and not exact)

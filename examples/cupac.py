@@ -6,14 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    import altair as alt
     import marimo as mo
     import numpy as np
     import polars as pl
 
     import increment as incr
 
-    return alt, incr, mo, np, pl
+    return incr, mo, np, pl
 
 
 @app.cell(hide_code=True)
@@ -112,22 +111,8 @@ def _(incr, users):
             incr.mean("revenue", covariate="prediction", name="prediction"),
         ],
     )
-    result
+    incr.dashboard.table(result)
     return people, result
-
-
-@app.cell(hide_code=True)
-def _(alt, result):
-    _base = alt.Chart(result.to_frame()).encode(y=alt.Y("metric:N", sort=None, title=None))
-    alt.layer(
-        alt.Chart().mark_rule(color="crimson", strokeDash=[4, 4]).encode(x=alt.datum(0.03)),
-        _base.mark_rule(strokeWidth=3).encode(
-            x=alt.X("effect_lower:Q", title="Lift over control", axis=alt.Axis(format="+.1%")),
-            x2="effect_upper:Q",
-        ),
-        _base.mark_point(filled=True, size=80, opacity=1).encode(x="effect:Q"),
-    ).properties(width=480, height=130, title="Red line: the true lift")
-    return
 
 
 @app.cell(hide_code=True)
@@ -210,7 +195,7 @@ def _(gaps, incr, people):
             ),
         ],
     )
-    filled
+    incr.dashboard.table(filled)
     return (filled,)
 
 

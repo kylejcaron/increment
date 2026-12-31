@@ -188,6 +188,8 @@ ADVICE = {
     # Reasons
     "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
     "chance.",
+    "not_a_count": "Use a count or a yes or no column. An amount turned into cents is still an "
+    "amount, and a few large ones can make a difference look sure.",
     "nonpositive_mean": "Read the difference, in the metric's units. A guardrail takes "
     "margin_diff= in place of margin_lift=.",
     "zero_variance": "Check that the column holds what you expect.",

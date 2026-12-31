@@ -28,7 +28,7 @@ Test.__test__ = False  # a level and a side, and no test of pytest's
 # After an install without extras what runs are the tests of dataframes. That is so where DuckDB has no
 # wheel yet, and it shows that no such analysis needs a package that a bare install does not bring.
 HAS_WAREHOUSE = find_spec("ibis") is not None
-NEEDS_EXTRAS = ("import ibis", "import yaml", "warehouse_support", "mark.tooling")
+NEEDS_EXTRAS = ("import ibis", "import yaml", "warehouse_support", "dashboard", "mark.tooling")
 EVERY_UNIT = ("test_boundaries.py", "test_old_names.py")  # they also load `incr.warehouse`
 collect_ignore = [
     file.name

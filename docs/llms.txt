@@ -34,6 +34,7 @@ Increment does not host feature flags, collect events or keep an event store.
 - [Keep and share results](https://getincrement.io/docs/guides/store/): files, a store of runs, one HTML page.
 - [Switchbacks](https://getincrement.io/docs/guides/switchbacks/): stores or cities that take turns.
 - [Encouragement](https://getincrement.io/docs/guides/encouragement/): you can offer, not make them use it.
+- [Interleaving](https://getincrement.io/docs/guides/interleaving/): which of two rankers users choose from, with both in one list.
 - [Not randomized](https://getincrement.io/docs/guides/not-randomized/): weighting and adjustment (IPTW, AIPW, DML) where people chose for themselves.
 - [Overlap](https://getincrement.io/docs/guides/overlap/): two experiments on the same users.
 - [Logged policies](https://getincrement.io/docs/guides/logged-policies/): would another policy have earned more?
@@ -52,5 +53,5 @@ Increment does not host feature flags, collect events or keep an event store.
 
 ## Optional
 
-- [Example notebooks](https://github.com/kylejcaron/increment/blob/main/examples/README.md): thirteen marimo notebooks on made-up data.
+- [Example notebooks](https://github.com/kylejcaron/increment/blob/main/examples/README.md): fourteen marimo notebooks on made-up data.
 - [Assignment protocol](https://getincrement.io/docs/reference/assignment-protocol-v1/): the bytes that are hashed, for another implementation.

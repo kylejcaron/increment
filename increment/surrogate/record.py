@@ -132,7 +132,7 @@ class IndexCheck(Printed):
         found = pool.spread_of(y, v, self.alpha)
         units = ([one.n_control for *_, one in gaps], [one.n_treatment for *_, one in gaps])
         weights, _ = pool.unit_weights(*units)
-        mean, lower, upper, _ = pool.pooled_mean(y, v, found.tau2, self.alpha, weights)
+        mean, lower, upper, _ = pool.pooled_mean(y, v, found.tau2, self.alpha, weights=weights)
         spread = math.sqrt(found.tau2)
         return Pooled(len(gaps), mean, lower, upper, spread, found.p_value, beyond)
 

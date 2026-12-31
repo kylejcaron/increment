@@ -51,6 +51,7 @@ if TYPE_CHECKING:  # every public name and namespace once more, for type checker
     from increment.analysis import summarize as summarize
     from increment.cells import Decision as Decision
     from increment.design import Encouragement as Encouragement
+    from increment.design import Interleaved as Interleaved
     from increment.design import Observational as Observational
     from increment.design import Randomized as Randomized
     from increment.design import Sequential as Sequential
@@ -90,7 +91,7 @@ _HOMES = {
     for module, names in {
         "analysis": ("analyze", "summarize"),
         "cells": ("Decision",),
-        "design": ("Encouragement", "Observational", "Randomized", "Sequential"),
+        "design": ("Encouragement", "Interleaved", "Observational", "Randomized", "Sequential"),
         "errors": ("IncrementError", "InvalidArgument", "InvalidData", "InvalidDefinition")
         + ("OutOfRange", "StaleArtifact", "Unsupported"),
         "metrics": ("Metric", "conversion", "custom", "long_term", "mean", "quantile", "ratio")
