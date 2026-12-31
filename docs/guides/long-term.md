@@ -191,7 +191,7 @@ A row needs every column of the index, over the same window as the past users ha
 - **A warehouse.** Give an `incr.Exposures` with a measure for each column, named as in the index. Users whose window is not over are left out. To fit, fetch rows first: `exposures.units().to_pyarrow()`.
 - **A table by user and day.** Pass `days=`, the window of the columns: `incr.long_term(index, days=14)`. Each column is added up over the user's first `days`, so a yes/no column must be 1 on one day at most. A transformed column is added up wrongly, and an index with a covariate cannot be read this way.
 
-In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3.
+In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. It also holds `users_diff_se` and `users_log_lift_se`, the part of a row's error from this experiment's own users, and `weights_df`, the degrees of freedom of the index's weights; `incr.heterogeneity` on that table answers as on the result.
 
 ## What should decide
 

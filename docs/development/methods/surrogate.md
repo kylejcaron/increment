@@ -139,7 +139,7 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 One standard error is at most 0.007. The usual effect is the one of §6; the large one is a difference of 0.6 in an outcome whose noise around the index is 6. The error matters where the experiment is large beside the history and the change moves the inputs far. Seed 0, 5,000 runs a row, at commits `ef2ea2799` and `2b2bc7ef2`, by [simulate_pooled_segments.py](https://github.com/kylejcaron/increment/blob/48d14d2e10ea526c7ee32ca8e4b092e066a9e141/scripts/simulate_pooled_segments.py).
 
-**A result's full-detail frame** does not hold the errors of the users alone, so `incr.heterogeneity` on it compares segments by the wider errors, which is conservative, and pools them as if they shared none, which can be too narrow. The note `shared_error_unknown` says so for any index row of a table, since a table does not say whether its weights were fitted.
+**A result's full-detail frame** holds the error of the users alone, `users_diff_se` and `users_log_lift_se`, and `weights_df` where the weights add error; `incr.heterogeneity` on it reads them and answers as on the result. A table without the columns gets `shared_error_unknown` on a long-term row, since it does not say how much error the segments share; `weights_error_left_out` is given where the weights' error is in the row.
 
 **Summaries.** A summary holds the sums of the columns of the index, not its weights, so it answers any index over the same columns, covariate and `missing=`. `incr.Summary.from_stats` holds one column and cannot.
 

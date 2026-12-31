@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 import increment as incr
+from increment.cells import USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF
 from increment.dashboard.charts import BAR, Frame, around, bar
 from increment.dashboard.layout import Page, segment_name
 from increment.dashboard.markup import Html, breakable, facts, h, heading, joined, table
@@ -141,10 +142,15 @@ def exact(page: Page, row: "ResultRow") -> Html:
         *(
             (name.replace("_", " "), _raw(value))
             for name, value in row.extra.items()
-            if not name.startswith("_") and name != "family_size"
+            if not name.startswith("_") and name not in HIDDEN
         ),
     ]
     return h("section", h("h4", ", ".join(names)), facts(held), class_="exact")
+
+
+# Facts the section does not list: the family size is shown beside the test, and the errors of a
+# long-term row's users and weights are the detail that the full frame keeps.
+HIDDEN = {"family_size", USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF}
 
 
 def _raw(value: object) -> str | None:

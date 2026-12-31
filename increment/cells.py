@@ -112,6 +112,10 @@ METHODS = {
     "switchback_forecast_t": "a switchback adjusted by a forecast",
 }
 
+# A long-term row's error from its own users, and the degrees of freedom of its index's weights:
+# full detail names them, so a table of estimates is answered as the result it came from.
+USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF = "users_diff_se", "users_log_lift_se", "weights_df"
+
 # The cautions a result can come with: the words of `Note.code`, beside those of REASONS, which are
 # used where a covariate is left out for one of them.
 NOTES = {
@@ -125,7 +129,7 @@ NOTES = {
     "segments move different inputs they find differences too often",
     "shared_error_unknown": "the table does not show how much of a long-term row's error its "
     "segments share, so pooled and shrunken effects and a rollout's chances can be too sure: give "
-    "the result itself",
+    "the result, or a table of full detail from this release",
     "few_clusters": "with so few clusters intervals can be too narrow",
     "imprecise_denominator": "a ratio's denominator is imprecise",
     "skewed_denominator": "a ratio's denominator is skewed for this many units",

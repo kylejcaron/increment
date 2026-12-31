@@ -39,7 +39,7 @@ def by_segment(
             arm="t",
             **{scale: point, error_of: math.hypot(error, shared[i] if shared else 0.0)},
             **{name: held[i] for name, held in (row or {}).items()},
-            extra={f"_users_{error_of}": error, "_shared_df": 9} if shared else {},
+            extra={f"users_{error_of}": error, "weights_df": 9} if shared else {},
         )
         for i, (point, error) in enumerate(zip(points, errors, strict=True))
     ]
@@ -577,11 +577,16 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
     frame = long_term.to_frame(detail="full", backend="polars")
     frame = frame.with_columns(better=pl.lit("higher"))
     scored = incr.long_term(incr.surrogate.scored("spend", outcome="later"), better="higher")
+    scored_result = analyzed(users, metrics=[scored])
+    scored_frame = scored_result.to_frame(detail="full", backend="polars")
+    scored_frame = scored_frame.with_columns(better=pl.lit("higher"))
     left_out, unknown = "weights_error_left_out", "shared_error_unknown"
     for given, of_test, of_contrast, of_rollout in (
         (long_term, [left_out], [left_out], []),
-        (frame, [unknown], [], [unknown]),
-        (analyzed(users, metrics=[scored]), [], [], []),
+        (frame, [left_out], [left_out], []),
+        (frame.drop("users_diff_se", "users_log_lift_se", "weights_df"), [unknown], [], [unknown]),
+        (scored_result, [], [], []),
+        (scored_frame, [], [], []),
     ):
         pair = HET.contrast(given, "x", "z", scale="diff")
         said = [
@@ -589,6 +594,37 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
             for answer in (HET.test(given), pair, HET.rollout(given))
         ]
         assert said == [of_test, of_contrast, of_rollout]
+
+
+@pytest.mark.parametrize("library", [pl.DataFrame, pd.DataFrame, pa.table])
+def test_a_long_term_table_is_answered_as_the_result_it_came_from(library):
+    noise = pl.Series(np.random.default_rng(5).normal(0.0, 30.0, N))
+    past = USERS.with_columns(later=2 * pl.col("spend") + noise)
+    index = incr.surrogate.fit(past, outcome="later", short_term=["spend"])
+    result = analyzed(USERS, metrics=[incr.long_term(index, better="higher")])
+    name = result.rows[0].metric
+    full = result.to_frame(detail="full")
+    better = {"better": ["higher"] * len(full)}
+    table = library({col: full[col].to_list() for col in full.columns} | better)
+    for answer in (HET.test, HET.rollout):
+        assert answer(table) == replace(answer(result), backend=answer(table).backend)
+    pair = {"metric": name, "scale": "diff"}
+    assert HET.contrast(table, "x", "y", **pair) == HET.contrast(result, "x", "y", **pair)
+
+
+@pytest.mark.parametrize(
+    "column, value", [("users_diff_se", -0.5), ("users_log_lift_se", -0.5), ("weights_df", 0.0)]
+)
+def test_a_long_term_table_refuses_a_negative_error_or_no_degrees(column, value):
+    noise = pl.Series(np.random.default_rng(5).normal(0.0, 30.0, N))
+    past = USERS.with_columns(later=2 * pl.col("spend") + noise)
+    index = incr.surrogate.fit(past, outcome="later", short_term=["spend"])
+    result = analyzed(USERS, metrics=[incr.long_term(index, better="higher")])
+    full = result.to_frame(detail="full", backend="polars")
+    table = full.with_columns(pl.lit(value).alias(column), better=pl.lit("higher"))
+    with pytest.raises(incr.IncrementError) as refused:
+        HET.test(table)
+    assert (refused.value.code, refused.value.field) == ("out_of_range", column)
 
 
 def test_too_few_segments_is_a_row_and_no_refusal():
