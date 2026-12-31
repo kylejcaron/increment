@@ -220,7 +220,7 @@ def grid(
 
 def estimates(
     rows: Sequence[Mapping[str, Any]], lead: Iterable[str], label: str, axis: Format | None,
-    *, width: int = 420, autoscale: Any = "tight", **options: Any,
+    *, width: int = 420, symmetric: bool = True, **options: Any,
 ) -> KeyedTable:  # fmt: skip
     """A table of effects: a row's "text", then a bar from "low" to "high" with its point at "bar".
 
@@ -232,7 +232,7 @@ def estimates(
     text = _EffectText(label, "bar", ("low", "high"), rows=rows)
     plot = _Plot(
         label="Effect interval", of=label, ref=0.0, scale="table" if axis else "row",
-        symmetric=True, width=width, height=42, autoscale=autoscale, show_axis=axis is not None,
+        symmetric=symmetric, width=width, height=42, show_axis=axis is not None,
         axis_fmt=lambda value: form.text(value, signed=True), annotations=(guard,), rows=rows,
     )  # fmt: skip
     return grid(rows, lead, text, plot, **options)
@@ -293,7 +293,7 @@ def _rows(
         "Relative lift" if scales == {"lift"} else "Effect",
         None if own else PERCENT,
         width=width,
-        autoscale="tight" if notes is None else "robust",
+        symmetric=notes is None,  # a segment's interval can be wide, and no bar is cut
         groups="group" if any(row.role for row in rows) else None,
         collapsible_groups=page,
     )

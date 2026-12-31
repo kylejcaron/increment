@@ -82,12 +82,14 @@ def choice(
     return h("div", *before, *buttons, class_=class_)
 
 
-def jump(page: Page, tab: str, label: str, class_: str, view: str | None = None) -> Html:
-    """A control that opens a tab, and a view in it, where the page has that tab; text otherwise."""
+def jump(
+    page: Page, tab: str, label: str, class_: str, view: str | None = None, fold: str | None = None
+) -> Html:
+    """A control that opens a tab, and a view or fold in it, where the page has it; text otherwise."""
     if tab not in page.parts:
         return h("span", label, class_=class_)
     target = f"tab:{tab}" + (f" view:{view}" if view else "")
-    return h("button", label, type="button", class_=class_, data_set=target)
+    return h("button", label, type="button", class_=class_, data_set=target, data_open=fold)
 
 
 def segment_name(name: str | None) -> str:

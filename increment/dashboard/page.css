@@ -145,7 +145,7 @@ button.badge { font-family: inherit; cursor: pointer; }
 .gt .guardrail { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
 .gt .guardrail b { font-weight: 400; }
 .gt .interval { font-size: 12px; color: var(--muted); white-space: nowrap; }
-.card > details { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 12px; }
+.card > details:not(:first-child) { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 12px; }
 .card summary, .readout-details summary { font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; }
 .readout-details { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 12px; font-size: 13px; line-height: 1.6; }
 .readout-details h3 { font-size: 16px; margin: 14px 0 4px; }

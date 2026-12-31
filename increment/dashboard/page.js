@@ -31,6 +31,7 @@ document.addEventListener("click", (event) => {
     state.set(key, control.checked ? value : control.dataset.else.split(":")[1]);
   } else {
     for (const [key, value] of pairsOf(control.dataset.set)) state.set(key, value);
+    if (control.dataset.open) document.getElementById(control.dataset.open).open = true;
   }
   update();
 });

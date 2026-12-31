@@ -286,6 +286,8 @@ def test_clusters_that_both_arms_may_hold_are_not_added_up():
     own = incr.Observational(adjust=["age"], cluster="store")  # each store has both arms
     page = read(stores, spec(design=own, metrics=[incr.mean("spend")]))
     assert "clusters" not in page.said["header"]
+    assert ("details", {"id": "cautions"}) in page.tags  # closed, until the Readout's link opens it
+    assert "cautions" in [given.get("data-open") for _, given in page.tags]
     assert "new Treatment 20 – old Control 20 –" in page.held["health"]
     assert "50.0%" not in page.held["health"]
     pairs = stores.with_columns(store=pl.col("arm") + (pl.col("id") // 4 % 20).cast(pl.String))

@@ -32,6 +32,7 @@ def _about(page: Page, result: incr.Result) -> Html:
     }
     noted = len(result.notes)
     many = f"{noted} caution{'s' * (noted != 1)}"
+    link = noted and "health" in page.parts
     return h(
         "div",
         h(
@@ -40,6 +41,6 @@ def _about(page: Page, result: incr.Result) -> Html:
             *(joined([h("h3", name), inside]) for name, inside in parts.items() if inside),
             class_="readout-details",
         ),
-        jump(page, "health", many, "caution-link") if noted and "health" in page.parts else None,
+        jump(page, "health", many, "caution-link", fold="cautions") if link else None,
         class_="about-line",
     )

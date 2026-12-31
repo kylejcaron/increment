@@ -7,6 +7,16 @@ import increment as incr
 from .dashboard_support import Reader, panel, read, spec, table
 
 
+def test_every_interval_by_segment_lies_whole_on_the_axis():
+    # One segment of eight is far noisier than the rest; a cut bar would fade out at its end.
+    segment = pl.col("id") // 4 % 8
+    noisy = pl.when((segment == 0) & (pl.col("id") % 5 == 0)).then(pl.col("spend") * 9)
+    data = table().with_columns(country=segment.cast(pl.String), spend=noisy.otherwise("spend"))
+    page = incr.dashboard.html(data, spec(), by="country")
+    assert page.count('role="img" aria-label') >= 9
+    assert "linearGradient" not in page
+
+
 def uneven() -> pl.DataFrame:
     """Spend rises by ten in one country and by nothing in the other."""
     rises = (pl.col("arm") == "new") & (pl.col("country") == "us")

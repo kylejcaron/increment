@@ -40,7 +40,6 @@ CHECKS = {
 }
 SHARED = ("planned", "rates")
 HIDDEN = ("log_e_value",)  # the finding says what it means
-SHOWN = 3  # messages per metric before folding
 
 
 def tab(page: Page) -> Html:
@@ -174,16 +173,13 @@ def _caution(page: Page) -> Html | None:
     if not found:
         return None
     blocks = [_metric(name, found[name]) for name in sorted(found, key=lambda n: n is not None)]
-    return h("div", h("h3", "Results needing caution"), *blocks, class_="card")
+    fold = h("details", h("summary", "Results needing caution"), *blocks, id="cautions")
+    return h("div", fold, class_="card")
 
 
 def _metric(name: str | None, messages: dict[str, set[int]]) -> Html:
-    items = [_message(text, len(held)) for text, held in messages.items()]
-    rest = (
-        folded(f"{len(items) - SHOWN} more", listed(items[SHOWN:])) if len(items) > SHOWN else None
-    )
     head = h("h4", "Experiment" if name is None else title(name))
-    return h("div", head, listed(items[:SHOWN]), rest)
+    return h("div", head, listed(_message(text, len(held)) for text, held in messages.items()))
 
 
 def _message(text: str, held: int) -> Html:
