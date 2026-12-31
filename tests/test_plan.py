@@ -15,7 +15,7 @@ from increment.cells import Arms, Cell, Effect, Key, Row
 from increment.compare import compare
 from increment.design import Encouragement, Randomized, Sequential
 from increment.errors import IncrementError
-from increment.moments import bernoulli
+from increment.moments import bernoulli, centred
 from increment.plan import decide, first_test, planned_test, select, settle
 from increment.sample_ratio import check_arms
 from increment.spec import Spec
@@ -268,7 +268,7 @@ def test_who_counts_among_the_secondaries():
 
 
 def test_a_secondary_that_cannot_be_judged_refuses_the_selection_and_the_route_works():
-    cells = [cell("a", 3.0), cell("b", reason="weak_denominator")]
+    cells = [cell("a", 3.0), cell("b", reason="zero_denominator")]
     with pytest.raises(IncrementError) as refused:
         settle(Spec(metrics=FOUR[:2]), cells)
     error = refused.value
@@ -276,6 +276,38 @@ def test_a_secondary_that_cannot_be_judged_refuses_the_selection_and_the_route_w
     assert "without role=" in error.route
     rows = settle(Spec(metrics=[FOUR[0], mean("b")]), cells)
     assert [row.finding for row in rows] == ["better", "unavailable"]
+
+
+def ten(*values):
+    """Ten units: these values, then zeros."""
+    return [*values, *[0.0] * (10 - len(values))]
+
+
+@pytest.mark.parametrize(
+    "ratio",
+    [
+        # Both arms' mean denominators lie 2.449 of their errors above zero: not too close at the
+        # first cut, t(0.025, 9) = 2.262, but at 0.0333, two selected of three at 0.05,
+        # t(0.0167, 9) = 2.510.
+        [
+            {"y": ten(2, 3, 2, 3), "w": ten(2, 2, 2, 2)},
+            {"y": ten(6, 7, 6, 7), "w": ten(2, 2, 2, 2)},
+        ],
+        # Treatment's lies 1.5 of its errors above zero: too close at the first cut already.
+        [{"y": [3.0, 8.0] * 5, "w": [1.0, 2.0] * 5}, {"y": ten(15, 20), "w": ten(5, 5)}],
+    ],
+)
+def test_a_ratio_too_weak_at_its_familys_level_is_not_selected_and_lets_none_in(ratio):
+    """Without the ratio's p-value, 0.03 is above 0.05 * 1 / 3."""
+    pair = compare(Key("a", "t"), "ratio", *map(centred, ratio))
+    cells = [pair, cell("b", z_of(0.03)), cell("c", z_of(0.9))]
+    rows = settle(Spec(metrics=FOUR[:3], fdr=0.05), cells)
+    found = [(row.selected, row.p_value is None, row.reason) for row in rows]
+    assert found == [
+        (False, True, "weak_denominator"),
+        (False, False, "not_selected"),
+        (False, False, None),
+    ]
 
 
 def test_constant_clusters_are_refused_with_a_margin_in_units_and_never_selected_without():

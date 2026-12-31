@@ -182,6 +182,29 @@ def _compared(spec: Spec, metric: Metric, row: Row, test: Test) -> float | None:
     return None
 
 
+def _selected(test: Test, cut: float, alpha: float) -> Test:
+    """The test a selected member is cut again at."""
+    return replace(test, level=min(cut, alpha), use="selected")
+
+
+def _weak_at_cut(
+    family: Sequence[Cell],
+    chosen: Sequence[bool],
+    tests: Mapping[Key, Test],
+    cut: float,
+    alpha: float,
+) -> dict[int, Row]:
+    """The selected members whose denominator is too weak at the level they are selected at, by
+    place in the family, each with that row.
+    """
+    again = {
+        at: cell.cut(_selected(tests[cell.key], cut, alpha))
+        for at, (cell, won) in enumerate(zip(family, chosen, strict=True))
+        if won
+    }
+    return {at: row for at, row in again.items() if row.reason == "weak_denominator"}
+
+
 def _cut_again(cell: Cell, first: Row, test: Test) -> Row:
     """The selected cell's row. Its p-value stays the one it was selected by, unless the exact test
     gives this row, whose p-value belongs to its own interval (§3.3). A row this level leaves without
@@ -233,11 +256,17 @@ def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
             for cell in family
         ]
         chosen, cut = select(p_values, rate, field)
+        # A member is judged at the level its p-value is compared at: one whose denominator is
+        # too weak there leaves the selection, which is made again without it.
+        while cut is not None and (weak := _weak_at_cut(family, chosen, tests, cut, spec.alpha)):
+            for at, row in weak.items():
+                p_values[at], rows[family[at].key] = None, row
+            chosen, cut = select(p_values, rate, field)
         numbers = dict(zip(FAMILY, (len(family), cut), strict=True))
         for cell, won in zip(family, chosen, strict=True):
             both = [cell, *followers[cell.key]]
             for one in both if won else ():
-                test = replace(tests[one.key], level=min(cut, spec.alpha), use="selected")
+                test = _selected(tests[one.key], cut, spec.alpha)
                 rows[one.key], tests[one.key] = _cut_again(one, rows[one.key], test), test
             if not won:
                 level = min(spec.alpha, down(Fraction(rate) / len(family)))
