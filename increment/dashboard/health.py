@@ -153,7 +153,7 @@ def _check(row: Any) -> Html:
 
 
 def check_name(one: Any) -> str:
-    about = one.metric or one.feed
+    about = title(one.metric) if one.metric else one.feed
     return CHECKS.get(one.check, one.check) + (f": {about}" if about else "")
 
 
