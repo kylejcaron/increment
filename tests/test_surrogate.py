@@ -117,16 +117,35 @@ def test_an_index_file_reads_back_or_says_it_is_stale(tmp_path):
     path.write_text(json.dumps(saved | {"format": saved["format"] + 1}))
     with pytest.raises(incr.StaleArtifact):
         incr.load(path)
-    of_another = json.loads(json.dumps(checked.to_dict())) | {"outcome": "revenue_180d"}
-    p = len(checked.columns)
+    plain = checked.to_dict()
+    of_another = json.loads(json.dumps(plain)) | {"outcome": "revenue_180d"}
+    p, means, scatter = len(checked.columns), plain["means"], plain["scatter"]
+    sized = [[float(at == to) for to in range(p + 1)] for at in range(p + 1)]
+    holed = [
+        [0.0 if 0 in (at, to) else v for to, v in enumerate(row)] for at, row in enumerate(scatter)
+    ]
+    twin = [[row[0] if to == 1 else v for to, v in enumerate(row)] for row in scatter]
+    twin[1] = list(twin[0])  # columns 0 and 1 equal, and rows 0 and 1
     wrong = [{"weights": []}, of_another, {"means": [1.0]}]
-    wrong += [{"means": [1.0] * (p + 1), "scatter": [[1.0] * (p + 1)] * (p + 1)}]
-    wrong += [{"means": [0.0] * p, "scatter": [[0.0] * p] * p}]
-    for body in ({"outcome": "y"}, *(saved["body"] | one for one in wrong), [1]):
+    wrong += [{"means": means, "scatter": one} for one in (sized, holed, twin)]
+    for body in ({"outcome": "y"}, *(plain | one for one in wrong), [1]):
         path.write_text(json.dumps(saved | {"body": body}))
         with pytest.raises(incr.InvalidData) as refused:
             incr.load(path)
         assert refused.value.code == "unreadable"
+
+
+def test_an_index_that_fit_accepts_loads_again(tmp_path):
+    # s3 is s1 to within 4.5e-4 of a unit, at a million times its scale: the pivot that fit keeps
+    # is about 1e-7, just above its limit of 1e-8, and the index must read back
+    history = _past(20_000)
+    s1 = history.get_column("s1").to_numpy()
+    s3 = 1e6 * (s1 + 4.5e-4 * np.random.default_rng(8).normal(0.0, 1.0, len(s1)))
+    index = incr.surrogate.fit(
+        history.with_columns(s3=s3), outcome="y", short_term=["s1", "s2", "s3"], covariate=["x"]
+    )
+    index.save(tmp_path / "near.index")
+    assert incr.load(tmp_path / "near.index") == index
 
 
 def _null_outcome(past: pl.DataFrame) -> pl.DataFrame:

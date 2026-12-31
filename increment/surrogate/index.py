@@ -385,8 +385,11 @@ def load(saved: Mapping[str, object]) -> Index:
     fitted = 0 if found.units is None else size - 1
     if len(found.means) != fitted or [*map(len, found.scatter)] != [fitted] * fitted:
         raise ValueError("the index has a column without a mean, or a covariance of the wrong size")
-    if any(found.scatter[at][at] <= 0.0 for at in range(fitted)):
-        raise ValueError("the index has a column with no spread")
+    # The same test `fit` makes of its columns, scale-free: a column with no spread, or that the
+    # ones before it already say, is refused, and so is any covariance that is not positive definite.
+    if fitted and not independent(np.array(found.scatter)).all():
+        reason = "the index has a column with no spread, or that the columns before it already say"
+        raise ValueError(reason)
     if found.check is not None and not found.check.is_of(found):
         raise ValueError("the check in the index is of another index")
     return found
