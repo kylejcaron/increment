@@ -264,6 +264,21 @@ def test_the_checks_say_whether_the_data_is_in_order_and_when_it_was_not():
     assert "old Control 200 24.7% 50.0% 50.0% new Treatment 200 75.3% 50.0% 50.0%" in said
 
 
+@pytest.mark.parametrize("picks", [{"old": 2988, "new": 3012}, None])
+def test_a_merged_list_counts_users_not_pairs(picks):
+    frame = table().with_columns(id=pl.col("id") // 2, clicks=pl.col("id") % 3)
+    frame = frame.with_columns(
+        arm=pl.when(pl.int_range(pl.len()) % 2 == 0).then(pl.lit("old")).otherwise(pl.lit("new"))
+    )
+    design = incr.Interleaved(first_picks=picks)
+    given = {"arm": "arm", "control": "old", "unit": "id", "design": design}
+    page = read(frame, incr.Spec(metrics=[incr.mean("clicks")], **given))
+    assert "200 users · fixed-horizon" in page.said["header"]
+    if picks:
+        assert "First picks" in page.held["health"]
+        assert "Enrolled units" not in page.held["health"]
+
+
 def test_clusters_that_both_arms_may_hold_are_not_added_up():
     stores = table().with_columns(store=pl.col("id") // 4 % 20, age=pl.col("id") % 7)
     own = incr.Observational(adjust=["age"], cluster="store")  # each store has both arms

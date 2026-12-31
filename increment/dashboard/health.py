@@ -76,8 +76,11 @@ def _sizes(page: Page, sizes: Any) -> Html | None:
     total, first = sum(counts.values()), sum(then.values())
     planned = {arm: (sizes.expected or {}).get(arm) for arm in counts}
     shares = {} if straddled(sizes) or not total else {a: n / total for a, n in counts.items()}
+    counted = "Enrolled clusters" if sizes.clusters else "Enrolled units"
+    if page.first.spec.design.kind == "interleaved":
+        counted = "First picks"
     columns = [
-        ("Enrolled clusters" if sizes.clusters else "Enrolled units", counts, count),
+        (counted, counts, count),
         ("Triggered", sizes.picked, count),
         (f"Of the first {count(first)}", {a: n / first for a, n in then.items()}, PERCENT.text),
         ("Observed share", {a: _bar(page, a, n, planned[a]) for a, n in shares.items()}, joined),

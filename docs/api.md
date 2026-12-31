@@ -390,6 +390,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Only users who saw the page can react | `incr.Exposures(..., trigger=incr.measure.occurred(views))` | [warehouse](guides/warehouse.md) |
 | We could only encourage people | `design=incr.Encouragement(uptake="clicked", exclusion="...")` | [encouragement](guides/encouragement.md) |
 | People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
+| Which of two rankers do users choose from? | `incr.analyze(df, unit="user", arm="ranker", control="current", design=incr.Interleaved(first_picks={"current": 5012, "new": 4988}), metrics=[...])` | [interleaving](guides/interleaving.md) |
 | How does it develop day by day? | `trend="cumulative"` | [days](guides/days.md) |
 | Is the data in order? | `incr.health.check(df, spec)` | [data checks](guides/health.md) |
 | **Beyond one result** | | |
@@ -410,15 +411,15 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 
 A unit is what was assigned to an arm: a user, a device, a store. Column names are text. "Required" says when leaving an option out is refused.
 
-**`incr.analyze(data, spec=None, *, ...)`.** `data` is a dataframe or an Ibis table with one row per user (or per user and day), an `incr.Exposures`, or a summary. The other keywords are also those of `incr.Spec(...)`; a keyword the spec already sets is refused.
+**`incr.analyze(data, spec=None, *, ...)`.** `data` is a dataframe or an Ibis table with one row per user (or per user and day, or per user and ranker with `incr.Interleaved(...)`), an `incr.Exposures`, or a summary. The other keywords are also those of `incr.Spec(...)`; a keyword the spec already sets is refused.
 
 | Keyword | Values | Default | Required |
 |---|---|---|---|
 | `metrics` | a list of metrics with different names | | always |
 | `arm`, `control` | the column of arms; the arm the others are compared with, which can be any arm | | always, unless `data` or `design` names them |
-| `unit` | the column of user ids | every row is one unit | with `date=` or `sequential=` |
+| `unit` | the column of user ids | every row is one unit | with `date=`, `sequential=` or `incr.Interleaved` |
 | `by` | one column to split by, known before the experiment | no split | |
-| `design` | `incr.Randomized(...)`, a switchback schedule, `incr.Encouragement(...)`, `incr.Observational(...)` | `incr.Randomized()` | |
+| `design` | `incr.Randomized(...)`, a switchback schedule, `incr.Encouragement(...)`, `incr.Observational(...)`, `incr.Interleaved(...)` | `incr.Randomized()` | |
 | `alpha` | the chance of a false alarm, shared by the primaries and arms | `0.05` | |
 | `alternative` | `"two-sided"`; `"greater"` or `"less"` looks for a change in that direction only, in every metric without a margin | `"two-sided"` | |
 | `fdr` | the share of false alarms allowed among selected secondaries | `0.10` | |
@@ -479,6 +480,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
 | `Encouragement(...)` | yes | no | yes | no | no | no | no |
 | `Observational(...)` | yes | no | yes | yes | no | no | no |
+| `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.

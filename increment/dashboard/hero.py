@@ -116,7 +116,10 @@ def meta(result: incr.Result, shares: object) -> str:
     held = []
     if rows:
         held.append(f"{rows[0].date} → {rows[-1].date}")
-    if sizes.counts and not straddled(sizes):
+    if result.spec.design.kind == "interleaved":  # its arm sizes are pairs, not users
+        users = next((row.n_control for row in result.rows if row.n_control is not None), None)
+        held += [] if users is None else [f"{users:,} users"]
+    elif sizes.counts and not straddled(sizes):
         picked = f"{sum(sizes.picked.values()):,} triggered of " if sizes.picked else ""
         total = f"{sum(sizes.counts.values()):,} {'clusters' if sizes.clusters else 'units'}"
         held.append(picked + total)

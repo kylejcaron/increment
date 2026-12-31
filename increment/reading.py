@@ -371,13 +371,13 @@ def _notes(
     leaves out, of the `whole` number it could have counted, and `way` is `_way`'s.
     """
     notes = _untidy(arms.units)
-    limited: dict[str, list[tuple[Slice, Moments]]] = {}
+    capped: dict[str, list[tuple[Slice, Moments]]] = {}
     for key, one in sums.items():
         if one.clipped is not None:
-            limited.setdefault(key.metric, []).append((key, one))
+            capped.setdefault(key.metric, []).append((key, one))
     for metric in metrics:
-        if metric.name in limited:
-            notes += _moved(metric, limited[metric.name], clustered=arms.clusters is not None)
+        if metric.name in capped:
+            notes += limited(metric, capped[metric.name], clustered=arms.clusters is not None)
         gone = {arm: n for arm, n in left.get(metric.name, {}).items() if whole[arm]}
         if any(gone.values()):
             clustered = arms.clusters is not None
@@ -488,7 +488,9 @@ def _skipped(
     return Note(code, message, metric, details=details)
 
 
-def _moved(metric: Metric, sums: Iterable[tuple[Slice, Moments]], *, clustered: bool) -> list[Note]:
+def limited(
+    metric: Metric, sums: Iterable[tuple[Slice, Moments]], *, clustered: bool
+) -> list[Note]:
     """How many values of each arm `floor` and `cap` moved, in all segments; none if none moved."""
     held: dict[str | None, list[tuple[str, Moments]]] = {}
     for key, one in sums:
