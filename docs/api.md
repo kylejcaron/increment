@@ -381,6 +381,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Did the slow requests get faster? | `incr.quantile("latency_ms", 0.9)` | [percentiles](guides/percentiles.md) |
 | Did people come back in week two? | `incr.retention("active", band=(7, 14))` | [days](guides/days.md) |
 | What did they spend in their fourth week? | `incr.mean("spent", band=(21, 28))`; in a warehouse `incr.measure.total(payments, "amount", band=(21, 28))` | [days](guides/days.md) |
+| Does the effect fade? | a row for each week, `incr.mean("spent", band=(7 * k, 7 * k + 7))`; the last week against the first, in amounts `incr.mean("change")` and in lifts `incr.ratio("week_4", "week_1")` | [days](guides/days.md) |
 | Do a few huge orders drown the rest? | `incr.mean("revenue", cap=500)`, a cap fixed beforehand | [caps](guides/caps.md) |
 | What does an empty value mean? | `missing="zero"` or `missing="skip"` on the metric; without it, a gap refuses the call | [options](api.md#the-options) |
 | Can I use several covariates, a category, a model's prediction? | `incr.mean("revenue", covariate=["pre_revenue", "country"])` | [covariates](guides/covariates.md) |

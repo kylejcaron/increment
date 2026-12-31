@@ -178,6 +178,37 @@ A windowed outcome on a panel's whole window refuses (`fr:1938-1950`).
 - Under `daily`, a band is refused on every way in, with the reason `LATER`.
 - In a warehouse every measure but `latest` takes it. `avg_calendar_day` divides by `min(H - S + 1, b) - a` days, counted in one helper (`units._days_read`) for the whole window and for each day.
 
+### 2.9 The last week against the first (0.2)
+
+How often the ratio of week 4 to week 1 reads a change where there is none, simulated:
+
+- `n` users an arm, entering on a day `E` uniform on 0 to 20, each with one `u ~ Gamma(shape 0.5, scale 2)` for both weeks.
+- Calendar day `c` has the factor `f(c) = (1.3 if c % 7 in (5, 6) else 1) * 1.015 ** c`.
+- `week_1 ~ Poisson(μ u g Σ f(E + k), k = 0..6)`, `week_4 ~ Poisson(μ u g 0.6 Σ f(E + k), k = 21..27)`, with `g = 1.05` in treatment and 1 in control.
+- `μ` gives the share `z` of users at zero in the first week: the mean over `E` of `(1 + 2 μ Σ f(E + k)) ** -0.5` is `z`.
+- For amounts, each week's total is the sum of that many orders, each log-normal with 0 and 1.5 as the mean and standard deviation of its log. "Amount, 2" has a standard deviation of 2.
+
+`numpy.random.default_rng` seeds from 0, 4,000 experiments a row for counts and 2,000 for amounts. Withheld: the row has no interval. Wrong: of the rows with an interval, the finding is `higher` or `lower`. Interval holds: of the same rows, it holds 0.
+
+| Weekly total | Users an arm | Share at zero in the first week | Wrong alarms | Interval holds | Withheld |
+|---|---|---|---|---|---|
+| count | 60 | 0.1 | 5.5% | 94.5% | 0% |
+| count | 60 | 0.5 | 5.5% | 94.5% | 0% |
+| count | 60 | 0.9 | 0 of 4 | 4 of 4 | 99.9% |
+| count | 400 | 0.1 | 4.7% | 95.3% | 0% |
+| count | 400 | 0.5 | 4.5% | 95.5% | 0% |
+| count | 400 | 0.9 | 5.1% | 95.0% | 0% |
+| amount | 60 | 0.5 | 10.8% | 89.2% | 52.6% |
+| amount | 400 | 0.5 | 5.7% | 94.3% | 0.2% |
+| amount, 2 | 60 | 0.5 | 21 of 92 | 71 of 92 | 95.4% |
+| amount, 2 | 400 | 0.5 | 8.4% | 91.6% | 15.7% |
+
+The ratio moves when the baseline changes with age under a constant amount added, and the difference in amounts when it changes under a constant percentage. Each answers its own question, and neither is the judge of the other.
+
+The calendar case: 5,000 users an arm entering on days 0 to 2, `z = 0.5`, no factor 0.6, `g` 1.20 on calendar days 7 to 13 and 1.05 on the others. Nothing changes with age, and days 7 to 13 since entry over days 0 to 6 read `higher` in 198 of 200 experiments.
+
+The ratio is the delta method of plain §4 and has no reference of its own.
+
 ## 3. The gate of a day
 
 ### 3.1 Which arms can be compared (`be:2337-2393`, `be:3259-3339`)
@@ -376,7 +407,7 @@ An encouragement view that asks for `compliance` alone skips 8 to 21. Values vie
 
 ### 7.4 Definitions, and uncoded errors
 
-Definitions refuse when loaded: `definition.retention.metric_window_days` (a `window_days` on retention, `doc.retention_bands`), `definition.ratio.window_mismatch` (`warehouse.refusals`), `definition.validation` (a window of 0, `warehouse.refusals`), `definition.day_boundary_accepts` (anything but `UTC` and a whole-minute offset in the form shown there, `doc.day_boundary`). A reader without its database: `kernel.run.reader_offline` (`doc.data_model_warehouse`).
+Definitions refuse when loaded: `definition.retention.metric_window_days` (a `window_days` on retention, `doc.retention_bands`), `definition.validation` (a window of 0, `warehouse.refusals`), `definition.day_boundary_accepts` (anything but `UTC` and a whole-minute offset in the form shown there, `doc.day_boundary`). A reader without its database: `kernel.run.reader_offline` (`doc.data_model_warehouse`).
 
 Uncoded: `TypeError` (a missing role, a list as `exposure_date`, `None` as the frame), `DuplicateError` (the day column is the unit column), `AttributeError` (text for a view), pydantic `ValidationError` (a fractional window, a band of three), `InvalidOperationError` (defects 4 to 6), `SchemaError` (defect 1). *Read, not run*: `facade.window.resolve_window_days` for a metric kind no experiment accepts (`win:71`).
 

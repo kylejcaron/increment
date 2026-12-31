@@ -79,6 +79,9 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - Rows by day are for watching. They read `monitoring` and conclude nothing.
 - Days count from midnight, in UTC unless you say otherwise. There are no windows by the hour.
 - A window without an end (`band=7`) gives early users more days than late ones.
+- The last week against the first, a ratio of two windows, read a change where there was none, where 5% is promised, in about 6% of simulated experiments with 60 users an arm and near 5% with 400, for counts; for amounts it depends on how uneven they are: of the rows that showed an interval, 11% to about 25% were wrong with 60 users and 6% to 8% with 400. With few users and most at zero the row reads `unavailable`, with its reason: wait for more users.
+- That ratio asks whether the percentage fades, the difference in amounts whether the amount added fades. When the baseline changes with age, one moves without the other, and neither is the judge: choose before looking.
+- When users entered within a few days, the weeks since entering are weeks of the calendar, and that ratio reads a season that changes the effect as a change with age. Entry over several weeks weakens this and does not remove it.
 
 ### Looks while it runs
 
