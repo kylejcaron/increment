@@ -285,6 +285,16 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
         "unsupported",
         "window_days: [1, 2]",
     ),
+    "a window from day 0 on a mean": (
+        swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [0, 7],"),
+        "unsupported",
+        "window_days: 7",
+    ),
+    "a pair that is no window": (
+        swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [5, 3],"),
+        "unsupported",
+        "a pair such as [21, 28]",
+    ),
     "a conversion from day 0 with a window": (
         swap(
             "purchase_conversion: {entity: customer, window_days: 1,",

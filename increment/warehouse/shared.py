@@ -14,6 +14,7 @@ from typing import NoReturn
 import ibis
 
 from increment.errors import refuse
+from increment.metrics import band_days
 from increment.warehouse.files import (
     JUDGED,
     Faults,
@@ -158,10 +159,12 @@ class _Translation:
             raise Faulty("it is missing, and says the entity and the window_days")
         if isinstance(options["window_days"], tuple):
             first, after = options["window_days"]
-            if not hasattr(metric, "conversion"):
-                route = f"the metric under metrics:, with window_days: [{first}, {after}]"
+            if band_days(options["window_days"]) is None:
+                route = "a pair such as [21, 28] under metrics:"
             elif first == 0:
                 route = f"window_days: {after}"
+            elif not hasattr(metric, "conversion"):
+                route = f"the metric under metrics:, with window_days: [{first}, {after}]"
             else:
                 route = f"type: retention with threshold_days: [{first}, {after}]"
             self._unsupported("window_days is one number here", route)
