@@ -31,16 +31,25 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(np, pl):
+def _(incr, np, pl):
     ITEMS, SHOWN, USERS, SEED = 30, 10, 600, 3
 
     def draw_user(rng, errors):
         taste, eager = rng.normal(size=ITEMS), rng.exponential(1.0)  # some users click far more
-        current, new = [np.argsort(-(taste + rng.normal(0, e, ITEMS))).tolist() for e in errors]
+        current, new = [
+            np.argsort(-(taste + rng.normal(0, e, ITEMS))).astype(str).tolist() for e in errors
+        ]
         return taste, eager, current, new
 
-    def merge(current, new, new_first, rng):
-        """One page, as the guide describes. Each pair is a coin toss for who goes first."""
+    def package_page(user, current, new):
+        """The package's merge: the first SHOWN places, as (item, ranker, pair)."""
+        merged = incr.assignment.interleave(
+            "ranking", f"user-{user}", f"req-{user}", {"current": current, "new": new}
+        )
+        return [(one.item, one.ranker, one.pair) for one in merged.items[:SHOWN]]
+
+    def hand_page(current, new, new_first, rng):
+        """A merge written by hand, with a fault: new goes first with chance new_first."""
         page, placed, pair = [], set(), 0
         while len(page) < SHOWN:
             a = next(i for i in current if i not in placed)
@@ -60,25 +69,33 @@ def _(np, pl):
     def clicks_on(taste, eager, items, rng):
         """Likelier at a high place, and for an item the user likes."""
         place = np.arange(1, len(items) + 1)
-        chance = np.minimum(1, eager * 0.7 / place / (1 + np.exp(-1.5 * (taste[items] - 0.5))))
+        liked = taste[np.array(items, dtype=int)]
+        chance = np.minimum(1, eager * 0.7 / place / (1 + np.exp(-1.5 * (liked - 0.5))))
         return [item for item, p in zip(items, chance, strict=True) if rng.random() < p]
 
-    def simulate(seed, errors=(1.5, 0.7), new_first=0.5):
-        """The log: one row per place shown, one row per click."""
+    def simulate(seed, errors=(1.5, 0.7), new_first=None):
+        """The log: one row per place shown, one row per click. Hand merge if new_first is set."""
         rng = np.random.default_rng(seed)
         shown_rows, click_rows = [], []
         for user in range(USERS):
             taste, eager, current, new = draw_user(rng, errors)
-            page = merge(current, new, new_first, rng)
-            shown_rows += [(user, p, item, r, pr) for p, (item, r, pr) in enumerate(page, 1)]
-            click_rows += [(user, i) for i in clicks_on(taste, eager, [i for i, _, _ in page], rng)]
+            if new_first is None:
+                page = package_page(user, current, new)
+            else:
+                page = hand_page(current, new, new_first, rng)
+            request = f"req-{user}"
+            shown_rows += [(user, request, p, i, r, pr) for p, (i, r, pr) in enumerate(page)]
+            click_rows += [
+                (user, request, i) for i in clicks_on(taste, eager, [i for i, _, _ in page], rng)
+            ]
         shown = pl.DataFrame(
             shown_rows,
-            schema=["user", "position", "item", "ranker", "pair"],
+            schema=["user", "request", "position", "item", "ranker", "pair"],
             orient="row",
             infer_schema_length=None,
         )
-        return shown, pl.DataFrame(click_rows, schema=["user", "item"], orient="row")
+        clicked = pl.DataFrame(click_rows, schema=["user", "request", "item"], orient="row")
+        return shown, clicked
 
     def simulate_ab(seed, errors=(1.5, 0.7)):
         """One row per user: a coin picks the ranker, and the user sees its top 10."""
@@ -109,6 +126,7 @@ def _(alt, clicked, pl, shown):
     USER = 5
     clicked_here = clicked.filter(pl.col("user") == USER)["item"].to_list()
     one = shown.filter(pl.col("user") == USER).with_columns(
+        place=pl.col("position") + 1,
         placed=pl.col("ranker").fill_null("both agree"),
         name=pl.format("item {}", pl.col("item")),
         width=pl.lit(1.0),
@@ -119,7 +137,7 @@ def _(alt, clicked, pl, shown):
     _colours = alt.Scale(
         domain=["current", "new", "both agree"], range=["#4C78A8", "#F58518", "#8C8C8C"]
     )
-    _base = alt.Chart(one).encode(y=alt.Y("position:O", title="place"))
+    _base = alt.Chart(one).encode(y=alt.Y("place:O", title="place"))
     bars = _base.mark_bar(size=26, opacity=0.9).encode(
         x=alt.X("width:Q", axis=None, scale=alt.Scale(domain=[0, 1.4])),
         color=alt.Color(
@@ -148,9 +166,9 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(clicked, mo, pl, shown):
     def count_clicks(shown, clicked):
-        per_item = clicked.group_by("user", "item").len("clicks")
+        per_item = clicked.group_by("user", "request", "item").len("clicks")
         return (
-            shown.join(per_item, on=["user", "item"], how="left")
+            shown.join(per_item, on=["user", "request", "item"], how="left")
             .filter(pl.col("ranker").is_not_null())
             .group_by("user", "ranker")
             .agg(pl.col("clicks").sum())
@@ -167,7 +185,8 @@ def _(mo):
     mo.md(r"""
     ## Was the merge fair?
 
-    The merge is fair when neither ranker is put first more often.
+    The package merges the two lists, and draws a fair coin for each pair. So neither
+    ranker is put first more often.
     """)
 
 
@@ -177,7 +196,7 @@ def _(mo, pl, shown):
         return {"current": 0, "new": 0} | dict(
             shown.filter(pl.col("pair").is_not_null())
             .sort("position")
-            .group_by("user", "pair")
+            .group_by("user", "request", "pair")
             .agg(pl.col("ranker").first())
             .group_by("ranker")
             .len()
@@ -266,8 +285,8 @@ def _(SEED, mo, simulate):
     mo.md(r"""
     ## When the merge is not fair
 
-    Now the merge is biased: it puts the new ranker first in about 80% of pairs. Both
-    rankers are equally good this time, so neither should win.
+    Now the merge has a fault: a merge written by hand, which puts the new ranker first in
+    about 80% of pairs. Both rankers are equally good this time, so neither should win.
     """)
     return broken_clicked, broken_shown
 
@@ -369,7 +388,8 @@ def _(mo):
 
     ## Before you use it
 
-    - Log the ranker and the pair for every place you show. These cannot be rebuilt later.
+    - Log the rows of `incr.assignment.interleave` for every list you show. The ranker and
+      the pair cannot be rebuilt later.
     - Try it first with the present ranker against itself, with both lists shuffled a little.
     - Use it to choose between two rankers. For what a rollout would change, run an A/B test.
     """)
