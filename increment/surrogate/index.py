@@ -30,6 +30,7 @@ from increment.tables import Piece, Printed, as_frame, as_text
 HOLDS = "index"  # what a saved file says it holds
 MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
 TENTHS = 10
+RANK_SCALE = 10**9  # the index's rank key, in billionths of its largest size
 
 
 class Tenth(NamedTuple):
@@ -263,14 +264,18 @@ class Index(Printed):
         chosen = nw.col(arm).is_in(values)
         frame = frame.filter(nw.all_horizontal(*present, chosen, ignore_nulls=False))
         index_name = _free("(index)", held.names())
-        tenth = _free(name, [*held.names(), index_name])
+        key = _free("(rank)", [*held.names(), index_name])
+        tenth = _free(name, [*held.names(), index_name, key])
         if lazy:
             scored = nw.from_native(self.score(frame.to_native(), index_name))
-            return scored.with_columns(tenth_in(index_name).alias(tenth)).to_native(), tenth
+            keyed = scored.with_columns(rank_key(index_name).alias(key))
+            return keyed.with_columns(tenth_in(key).alias(tenth)).to_native(), tenth
         values = self.values(
             {column: _numbers(frame, column, "table", "table") for column in self.columns}
         )
-        tenths = nw.new_series(tenth, tenth_of(values), nw.Int64, backend=frame.implementation)
+        tenths = nw.new_series(
+            tenth, tenth_of(rank_keys(values)), nw.Int64, backend=frame.implementation
+        )
         return frame.with_columns(tenths).to_native(), tenth
 
     def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
@@ -549,6 +554,19 @@ def _free(name: str, taken: Collection[str]) -> str:
     while name.lower() in names:
         name += "_"
     return name
+
+
+def rank_keys(values: np.ndarray) -> np.ndarray:
+    """The index in billionths of its largest size, rounded half up: totals that differ in their
+    last digits, or by less than a billionth of the largest, share a rank.
+    """
+    return np.floor(values / np.abs(values).max(initial=0.0) * RANK_SCALE + 0.5)
+
+
+def rank_key(column: str) -> nw.Expr:
+    """`rank_keys` for a lazy table's column, with the largest size over the whole table."""
+    value = nw.col(column)
+    return ((value / value.abs().max()) * RANK_SCALE + 0.5).floor()
 
 
 def tenth_of(values: np.ndarray) -> np.ndarray:

@@ -371,15 +371,15 @@ def test_arms_stored_as_numbers_or_booleans_are_read_by_their_labels(arm, contro
 
 @pytest.mark.integration
 def test_users_with_one_total_share_a_tenth_of_the_index():
-    # 0.1 + 0.2 + 0.3 and 0.3 + 0.2 + 0.1 are 0.6000000000000001 and 0.6 in floats, and 0.6 on one
-    # day is 0.6: the reader reports all three as 0.6, so the 200 users who reach it share a tenth.
+    # 0.1 + 0.2 is 0.30000000000000004 in floats and 0.3 on one day is 0.3: the reader reports both
+    # as 0.3, so the 200 users who reach it share a tenth.
     rng = np.random.default_rng(11)
     users = np.arange(400)
     noise = rng.normal(0.0, 1.0, 400)
     early, late, one_day = (
-        ((2, 0.1), (3, 0.2), (4, 0.3)),
-        ((2, 0.3), (3, 0.2), (4, 0.1)),
-        ((2, 0.6),),
+        ((2, 0.1), (3, 0.2)),
+        ((2, 0.2), (3, 0.1)),
+        ((2, 0.3),),
     )
     pieces = {u: (early, late, one_day)[u % 3] for u in range(200)}
     pieces |= {u: ((2, float(1 + u % 10)),) for u in range(200, 400)}
@@ -413,7 +413,9 @@ def test_users_with_one_total_share_a_tenth_of_the_index():
         observed_through="2025-01-08",
         measures=measures,
     )
-    totals = [0.6 if u < 200 else float(1 + u % 10) for u in users]
+    totals = [
+        (0.30000000000000004 if u % 3 < 2 else 0.3) if u < 200 else float(1 + u % 10) for u in users
+    ]
     table = pl.DataFrame(
         {
             "user": users,

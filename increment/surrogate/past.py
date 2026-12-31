@@ -12,7 +12,7 @@ from functools import reduce
 from operator import add
 from typing import Any, NamedTuple, NoReturn
 
-from increment import _units, compare
+from increment import compare
 from increment.analysis import needs_of
 from increment.cells import Cell, Key, Note, Reading, Test
 from increment.errors import CODES, IncrementError, check_choice, check_text, refuse
@@ -215,7 +215,7 @@ def _by_tenth(
         # A units table has a row per unit; the log's days do not read it.
         kept = {key: value for key, value in found.items() if value is not None and key != "date"}
         given = spec.replace(**kept)
-        table, given = _units.require(source_of(table), "units")(table, given)
+        table = table.units(given)  # type: ignore[attr-defined]
     tenthed, tenth = index.tenths_of(
         table,
         given.names()["arm"],
