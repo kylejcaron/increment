@@ -243,53 +243,79 @@ def test_few_clusters_use_the_t_distribution(clusters, alpha, lift):
 
 
 @pytest.mark.parametrize(
-    ("side", "margin", "lift", "n_control", "n_treatment"),
+    ("side", "scale", "margin", "lift", "n_control", "n_treatment"),
     [
-        ("two-sided", None, 1.6, 10, 11),
-        ("two-sided", None, -0.8, 14, 8),
-        ("less", 0.3, -0.8, 9, 14),
-        ("greater", None, 1.6, 9, 13),
-        pytest.param("two-sided", None, 1.4, 15, 16, marks=pytest.mark.slow),
-        pytest.param("two-sided", None, -0.7, 25, 24, marks=pytest.mark.slow),
-        pytest.param("two-sided", None, 1.2, 45, 9, marks=pytest.mark.slow),
+        ("two-sided", "lift", None, 1.6, 10, 11),
+        ("two-sided", "lift", None, -0.8, 14, 8),
+        ("less", "lift", 0.3, -0.8, 9, 14),
+        ("greater", "lift", None, 1.6, 9, 13),
+        ("less", "diff", 0.15, -0.3, 9, 14),
+        ("greater", "diff", 0.15, 0.4, 12, 12),
+        ("less", "diff", 0.15, -0.3, 15, 20),  # the rates of the two arms differ near the edge
+        pytest.param("two-sided", "lift", None, 1.4, 15, 16, marks=pytest.mark.slow),
+        pytest.param("two-sided", "lift", None, -0.7, 25, 24, marks=pytest.mark.slow),
+        pytest.param("two-sided", "lift", None, 1.2, 45, 9, marks=pytest.mark.slow),
+        pytest.param("less", "diff", 0.10, 0.0, 30, 24, marks=pytest.mark.slow),
+        # Past exact.WHOLE, which takes this many tables, each analysed for the expected power.
+        pytest.param("less", "diff", 0.10, 0.0, 100, 90, marks=pytest.mark.slow),
     ],
 )
 def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
-    side, margin, lift, n_control, n_treatment
+    side, scale, margin, lift, n_control, n_treatment
 ):
-    role = {} if margin is None else {"margin_lift": margin, "better": "lower"}
+    better = "higher" if side == "greater" else "lower"
+    role = {} if margin is None else {f"margin_{scale}": margin, "better": better}
     spec = incr.Spec(
         metrics=[incr.conversion("y", **role)], alternative=side if margin is None else "two-sided"
     )
-    test, expected = cells.Test(0.05, side, margin or 0.0), 0.0
+    null = 0.0 if margin is None else (-margin if side == "greater" else margin)
+    test, expected = cells.Test(0.05, side, null, scale), 0.0
     for x_c in range(n_control + 1):
         for x_t in range(n_treatment + 1):
+            chance = stats.binom.pmf(x_c, n_control, 0.35)
+            chance *= stats.binom.pmf(x_t, n_treatment, 0.35 * (1 + lift))
+            if chance < 1e-10:  # all such tables together add less than the tolerance
+                continue
             arms = bernoulli("y", n_control, x_c), bernoulli("y", n_treatment, x_t)
             if compare(cells.Key("y", "t"), "conversion", *arms).cut(test).rejected:
-                chance = stats.binom.pmf(x_c, n_control, 0.35)
-                expected += chance * stats.binom.pmf(x_t, n_treatment, 0.35 * (1 + lift))
+                expected += chance
     sizes = {"n_control": n_control, "n_treatment": n_treatment}
     plan = incr.power(Baseline.conversion(0.35), spec, lift=lift, **sizes)
     assert plan.power == pytest.approx(expected, abs=1e-5)
 
 
 @pytest.mark.slow
-def test_a_power_joins_both_tests_where_only_some_counts_are_large(monkeypatch):
+@pytest.mark.parametrize(
+    ("margin", "test", "lift", "treated"),
+    [
+        ({}, cells.Test(0.05), 0.6, 0.72),
+        (
+            {"margin_diff": 0.2, "better": "higher"},
+            cells.Test(0.05, "greater", -0.2, "diff"),
+            0.0,
+            0.45,
+        ),
+    ],
+)
+def test_a_power_joins_both_tests_where_only_some_counts_are_large(
+    monkeypatch, margin, test, lift, treated
+):
     """With counts large from 15 on, about half of these tables are; there the usual test decides."""
     for module in (compare_module, exact_power):
         monkeypatch.setattr(module, "DENSE", (12, 1.0))
-    n_control, n_treatment, test = 32, 35, cells.Test(0.05)
+    n_control, n_treatment = 32, 35
     expected, methods = 0.0, set()
-    for x_c in range(4, 29):
-        for x_t in range(8, n_treatment + 1):
+    for x_c in range(n_control + 1):
+        for x_t in range(n_treatment + 1):
             arms = bernoulli("y", n_control, x_c), bernoulli("y", n_treatment, x_t)
             row = compare(cells.Key("y", "t"), "conversion", *arms).cut(test)
             methods.add(row.method)
             if row.rejected:
                 chance = stats.binom.pmf(x_c, n_control, 0.45)
-                expected += chance * stats.binom.pmf(x_t, n_treatment, 0.72)
+                expected += chance * stats.binom.pmf(x_t, n_treatment, treated)
+    spec = incr.Spec(metrics=[incr.conversion("y", **margin)])
     plan = incr.power(
-        Baseline.conversion(0.45), lift=0.6, n_control=n_control, n_treatment=n_treatment
+        Baseline.conversion(0.45), spec, lift=lift, n_control=n_control, n_treatment=n_treatment
     )
     assert methods == {"welch", "exact"} and plan.power == pytest.approx(expected, abs=1e-4)
 

@@ -768,7 +768,7 @@ def model_for(request: Request) -> PlannedTest:
     clustered = baseline.cluster_size is not None
     by_counts = rate and not (clustered or adjusted or baseline.absorbed)
     if on_difference:
-        _check_difference(baseline, metric, spec, by_counts=by_counts)
+        _check_difference(baseline, metric, spec)
     if method == "exact" and (prior is not None or not by_counts):
         route = f"{written(metric)} without method="
         reason = "the exact test takes no prior and no absorbed factor"
@@ -810,7 +810,7 @@ def model_for(request: Request) -> PlannedTest:
     return model
 
 
-def _check_difference(baseline: Baseline, metric: Metric, spec: Spec, *, by_counts: bool) -> None:
+def _check_difference(baseline: Baseline, metric: Metric, spec: Spec) -> None:
     """Refuse the margins on the difference that cannot be sized."""
     if metric.prior is not None:
         route = f"{written(metric)} without prior="
@@ -824,7 +824,7 @@ def _check_difference(baseline: Baseline, metric: Metric, spec: Spec, *, by_coun
         route = written(metric, "margin_diff=<a smaller loss in its units>")
         value = metric.margin_diff
         refuse("not_representable", field="margin_diff", value=value, route=route)
-    if by_counts or spec.sequential is not None:
+    if spec.sequential is not None:
         margin = metric.margin_diff
         route = written(metric, f"margin_lift={margin / baseline.average:.6g}")
         route += ", in the spec that you analyse with too, or metric=<another one>"
