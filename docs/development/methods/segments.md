@@ -131,7 +131,7 @@ For each metric in order, for each segment in order (`brk:119-299`): the three e
 |---|---|---|
 | exact, BH | `min(c_m, q/(M·A·L))` | yes: e-BH |
 | exact, Bonferroni | `c_m / L` | no |
-| asymptotic, Bonferroni | `min(c_m, q/M) / L` | yes: each cell on its own |
+| asymptotic, Bonferroni | `min(c_m, q/(M·A)) / L` | yes: each cell on its own |
 | either, none | `c_m` | no |
 
 All in exact fractions (`sqs:393-431`, `sqs:523-545`). `q` is the view's under `"bh"`, else the plan's (`sqs:360-390`).

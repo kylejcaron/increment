@@ -118,7 +118,7 @@ Without looks the same question took 37,140 users: monitoring costs three quarte
 | looks, `"exact"`, `baseline_rate=0.1` | 118,926 | 85,356 |
 | looks, `"exact"` | 144,082 | 107,489 |
 
-With several treatment arms each is compared with control at its part of `alpha`. `n_expected` counts the users of all arms until one comparison stops; the other arms may run on. `expected_units` is the users of one comparison, control and one treatment arm together.
+With several treatment arms each is compared with control at its part of `alpha`. `n_expected` counts the users of all arms until one comparison stops; the other arms may run on.
 
 | What else it depends on | On a typed baseline |
 |---|---|

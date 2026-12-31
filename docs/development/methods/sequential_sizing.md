@@ -128,7 +128,7 @@ So bisection finds the first size and the smallest lift, by the planning note's 
 | power | §4 at the arms given |
 | smallest lift | the first beyond the null with the power, on the tested side; upwards for a two-sided test |
 
-**What to declare** (`pc:4711-4715`): the spec's `Sequential` with `expected_units` = the units of both arms that the last look compares, for the smallest treatment arm (§2.4). These are all units analysed at the planned size, but for skewed values in unequal arms, where they are fewer: 220 of 940 for an exponential metric halved in a 10% canary. For the exact method it is as it was; for a conversion with `method="exact"` in an asymptotic plan, all units analysed.
+**What to declare** (`pc:4711-4715`): the spec's `Sequential` with `expected_units` = the units of both arms that the last look compares, for the smallest treatment arm (§2.4). These are all units of that comparison analysed at the planned size, but for skewed values in unequal arms, where they are fewer: 220 of 940 for an exponential metric halved in a 10% canary. For the exact method it is as it was; for a conversion with `method="exact"` in an asymptotic plan, all units analysed.
 
 **How much more than one look.** Where all units are compared, the ratio of the sizes with and without looks depends on `α`, side, power and `K` alone. Largest number / average number, over the units of one test at the end, at equal shares and a small lift:
 

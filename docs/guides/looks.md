@@ -57,18 +57,12 @@ A change too small for the counts goes unseen: 8% and then 12% treated, in more 
 **When one arm is turned off,** what to do depends on where its users go:
 
 - **They are still counted in the arm and see what control sees.** Nothing to do: the shares hold. From that day its rows mix both, so its result is its row in the look saved before. With [our assignment](assignment.md) this is the way, as an arm's weight cannot be zero.
-- **It gets no more users, and the others keep their shares beside each other.** The looks soon block. Its result is its row in the last look before that day. Go on with the others as a plan of their own: the table without that arm, and `alpha` times the treatment arms that go on over all of them.
-- **Its users went to control, or to one other arm.** That changes the shares, so the last look before that day is the result. To go on, take a new plan at the new shares, of the users from that day on.
+  - **It gets no more users, and the others keep their shares beside each other.** The looks soon block. Its result is its row in the last look before that day. Go on with the others as a plan of their own: the table without that arm, and `alpha` times the treatment arms that go on over all of them. Without one, take the users who entered before that day and read them with the old plan.
+- **Its users went to control, or to one other arm.** That changes the shares, so the last look before that day is the result. To go on, take a new plan at the new shares, of the users from that day on. Decide by one of the two, or divide `alpha` between them, as for a share that has to change (above); the arm that was turned off keeps its part of `alpha`.
 
 ```python
 in_order = pl.int_range(pl.len()) % 3  # an experiment with three arms, in thirds
-tested = df.with_columns(
-    variant=pl.when(in_order == 0)
-    .then(pl.lit("control"))
-    .when(in_order == 1)
-    .then(pl.lit("new"))
-    .otherwise(pl.lit("newer"))
-)
+tested = df.with_columns(variant=pl.lit(pl.Series(["control", "new", "newer"])).gather(in_order))
 three = incr.Spec(
     arm="variant",
     control="control",
@@ -91,7 +85,7 @@ arm sizes: consistent with each unit drawn on its own at these shares
 primary_inconclusive: a primary is not shown to differ, or to stay within its margin
 ```
 
-This is not starting again because of what a look showed: the arm that goes on reads the row it would have read in the plan of three arms, so its 5% holds whatever made you turn the other one off. It takes no `previous=`, so the check against earlier looks begins again; a guardrail is tested at the smaller `alpha` too; and a metric that was frozen is not.
+This is not starting again because of what a look showed: the arm that goes on reads the row it would have read in the plan of three arms, so its 5% holds whatever made you turn the other one off. It takes no `previous=` at its first look; later looks continue from it as usual. The check against earlier looks begins again, a metric that was frozen is not, and guardrails and secondaries are tested at the smaller `alpha` too, secondaries among the arms that go on, so either can lose its finding.
 
 **Each look passes everyone so far, complete days only,** with outcomes that no longer change. If an earlier user is gone or has another value, or someone came between them, the look is refused:
 
