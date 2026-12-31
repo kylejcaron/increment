@@ -1767,7 +1767,9 @@ def test_a_column_without_a_type_is_an_empty_one(con):
 )
 def test_uptake_is_measured_as_whether_it_ever_occurred(made, logs):
     """No other measure says when, and the days are the design's."""
-    data = exposures(logs, {"n": measure.count(logs[1]), "took": made(logs[1])})
+    took = made(logs[1])
+    steps = {f"step {i}": one for i, one in enumerate(measure.earlier(took))}
+    data = exposures(logs, {"n": measure.count(logs[1]), **steps, "took": took})
     spec = incr.Spec(
         control="a", metrics=[incr.mean("n")], design=incr.Encouragement(uptake="took")
     )
