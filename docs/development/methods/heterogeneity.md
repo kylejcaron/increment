@@ -195,8 +195,10 @@ The t plan asks for more units than 0.1's Normal one: 1 or 2 an arm where segmen
 
 | Pair | Normal | t |
 |---|---|---|
+| halves, clusters of 20, ICC 0.1, lift 0.1 | 1,805 | 1,824 |
 | halves, clusters of 20, ICC 0.1, lift 0.5 | 100 | 122 |
 | halves, clusters of 100, ICC 0.05, lift 0.2 | 1,012 | 1,119 |
+| halves, clusters of 1,000, ICC 0.02, lift 0.1 | 13,052 | 14,008 |
 | halves, clusters of 1,000, ICC 0.05, lift 0.3 | 4,183 | 5,461 |
 | shares 0.9 and 0.05, lift 0.1 | 3,298 | 3,312 |
 
