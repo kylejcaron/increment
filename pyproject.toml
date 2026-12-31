@@ -60,8 +60,14 @@ warehouse = [
     "sqlglot>=29.0.1,<30.18",
 ]
 metric-definitions = ["increment-metrics>=0.1.0a1,<0.2"]
+dashboard = [
+    "coeftable>=0.16,<0.17",
+    "great-tables>=0.23",
+    "pandas>=2.3.0,<4",
+    "pandas>=2.3.3; python_version >= '3.14'",
+]
 demo = [
-    "increment[warehouse,metric-definitions]",
+    "increment[warehouse,metric-definitions,dashboard]",
     "ibis-framework[duckdb]>=12.0.0",
     # Ibis 12 calls `fetch_arrow_table()`, which DuckDB 2 removed.
     "duckdb>=1.4.3,<2",
