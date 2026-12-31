@@ -13,7 +13,7 @@ A track record answers three questions about a programme's past experiments: wha
 
 ## A complete example
 
-The example simulates twelve experiments and saves each one. Three are runs of one change, for the last section. Your results replace the simulation.
+The example simulates twelve experiments and saves each one; three are runs of one change. Your results replace the simulation.
 
 ```python
 import numpy as np
@@ -214,12 +214,15 @@ shape: (1, 2)
 | `no_error_on_scale` | No error on this scale. | Analyse again, or leave it out. |
 | any other | The result's own reason is shown. | Read it there. |
 
-Four notes keep an experiment in, and say how it is read:
+Each note says how an experiment is read, or what it adds to the total:
 
 - `monitored`: it had looks, so the arms' plain averages are read, which do not allow for stopping at a look.
 - `read_plain`: the smaller arm holds under 45% of the units, so the plain averages and errors are read.
 - `ratio_unchecked`: the sample ratio was not checked, so the split is taken as planned.
 - `small_arms`: one arm has fewer than 2,000 units, so its estimate is noisy.
+- `no_lift`: there is no lift, so the experiment counts on its difference alone.
+- `launched_without_units`: a launch with no units adds nothing to the total.
+- `launched_left_out`: a launch with units but no difference adds nothing to the total.
 
 ## As of a day
 
@@ -273,4 +276,4 @@ The first line says whether the runs share one effect. The table gives the poole
 
 Long-term metrics, encouragement designs, and results that are not of a randomized experiment are not read. Where the model cannot be fitted, the forecast and the total are missing, with the reason `model_not_integrated`.
 
-In a simulation of 19 settings with a skewed mean, where effects were alike, a 95% range held 93.8% of the time for the average lift, 97.5% for the next lift and 96.9% for the total. A few very large effects, or arms of 9,000 to 1,000, can leave the total's range below 95%. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured) gives the settings, and [the limitations](../limitations.md#track-record) list what no analysis here can tell you.
+The simulated shares, in the [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured), are approximate. A few very large effects can leave the total's range well below 95%, and uneven arms (9,000 to 1,000) can leave the next difference's range low. [The limitations](../limitations.md#track-record) list what no analysis here can tell you.
