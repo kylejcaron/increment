@@ -113,6 +113,18 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 **Over experiments**, one gap each, on each scale: the average with the Hartung and Knapp interval, the spread by DerSimonian and Laird, and Cochran's test of no spread, as the package pools segments ([heterogeneity.md](heterogeneity.md) §2 and §3; `increment/pool.py`). Arms of one experiment share a control, so pooling arms would count an experiment several times. Below three experiments nothing is pooled. A spread is stated as a size only where the test rejects; otherwise the experiments differ by no more than chance explains.
 
+**The allowance for a new experiment** (`new_gap`, from four experiments on) is where a new experiment's gap may fall. With `m` the pooled average, `h` the half-width of its interval, `t = t_{α/2, k−1}` and `S̄` the spread's mean below,
+
+```
+m ± sqrt(h² + t² · S̄)
+```
+
+on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: it claims no coverage. Where the gaps agree within their errors, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
+
+**The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ_groups mean(r²/(v+t))`, `r` the residuals of the average and `F` the chi-square cdf (`slope.spread_mean`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
+
+**The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. For a finding of `better`, `worse` or `no_worse`, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown.
+
 **Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
 
 **Calls.** For each arm, the outcome's own test and the test the row of §2 would have, two-sided, weights' error included: `higher`, `lower` or `inconclusive` at `α`, on the lift where both have one and else on the difference. The check prints the 3×3 table; the share that agree; the share that would agree by chance, `Σ_c p_c q_c` over the three calls, with `p` the outcome's shares and `q` the index's; and with `better=`, the precision and recall of the call to launch. A wrong weight shows only where the index's columns move; the print says in how many arms the index itself is seen to.

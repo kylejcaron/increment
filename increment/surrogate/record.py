@@ -93,6 +93,10 @@ class Pooled(NamedTuple):
     beyond: float | None  # the share of arms whose gap lies beyond its own error
 
 
+# Fewer experiments cannot say how much the gaps vary, so no allowance is given.
+_NEW_FEWEST = 4
+
+
 def _pooled(
     gaps: list[tuple[float, float]], alpha: float
 ) -> tuple[float | None, float | None, float | None, float | None, float | None]:
@@ -153,39 +157,41 @@ class IndexCheck(Printed):
         levels = self.levels + other.levels
         return replace(self, arms=arms, experiments=both, notes=notes, levels=levels)
 
+    def _experiment_gaps(self, scale: str) -> list[tuple[float, float]]:
+        """Each experiment's gap and its error, on the log scale for a lift, where it has one."""
+        of = ("log", "log_lift_se") if scale == "lift" else ("diff", "diff_se")
+        gaps = [(getattr(one, of[0]), getattr(one, of[1])) for one in self.experiments]
+        return [(gap, se) for gap, se in gaps if gap is not None]
+
     def pooled(self, scale: str = "lift") -> Pooled:
         """The gaps pooled over experiments: `"lift"`, on the log scale, or `"diff"`."""
         check_choice("scale", scale, ("lift", "diff"))
-        of = ("log", "log_lift_se") if scale == "lift" else ("diff", "diff_se")
-        gaps = [(getattr(one, of[0]), getattr(one, of[1])) for one in self.experiments]
-        gaps = [(gap, se) for gap, se in gaps if gap is not None]
         out, arms = self._beyond(scale)
         beyond = out / arms if arms else None
+        gaps = self._experiment_gaps(scale)
         return Pooled(len(gaps), *_pooled(gaps, self.alpha), beyond)
 
     def new_gap(self, scale: str = "lift") -> tuple[float, float] | None:
-        """Where a new experiment's gap is likely to fall: the ratio for a lift, the difference
-        for a diff. The mean of the gaps, ranged with their spread and its own uncertainty.
+        """An allowance for where a new experiment's gap may fall: the ratio less one for a lift,
+        the difference for a diff. The pooled mean, widened by the spread between experiments.
 
-        None below four experiments: fewer cannot say how much the gaps vary.
+        Not a 95% interval. None below `_NEW_FEWEST` experiments, which cannot say how much the
+        gaps vary.
         """
         check_choice("scale", scale, ("lift", "diff"))
-        of = ("log", "log_lift_se") if scale == "lift" else ("diff", "diff_se")
-        gaps = [(getattr(one, of[0]), getattr(one, of[1])) for one in self.experiments]
-        gaps = [(gap, se) for gap, se in gaps if gap is not None]
-        if len(gaps) < 4:
+        gaps = self._experiment_gaps(scale)
+        if len(gaps) < _NEW_FEWEST:
             return None
+        found = self.pooled(scale)
         y = np.array([gap for gap, _ in gaps])
         v = np.array([se * se for _, se in gaps])
-        w = 1.0 / (v + pool.spread_of(y, v, self.alpha).tau2)
-        mean = float(np.sum(w * y) / np.sum(w))
         k = len(y)
-        se2 = float(np.sum(w * (y - mean) ** 2) / ((k - 1) * np.sum(w)))
-        spread = slope.spread_mean((y - mean) ** 2, v, np.arange(k), k - 1)
-        half = critical(self.alpha / 2, k - 1) * math.sqrt(se2 + spread)
+        spread = slope.spread_mean((y - found.mean) ** 2, v, np.arange(k), k - 1)
+        half_pooled = (found.upper - found.lower) / 2
+        half = math.sqrt(half_pooled**2 + critical(self.alpha / 2, k - 1) ** 2 * spread)
         if scale == "lift":
-            return math.expm1(mean - half), math.expm1(mean + half)
-        return mean - half, mean + half
+            return math.expm1(found.mean - half), math.expm1(found.mean + half)
+        return found.mean - half, found.mean + half
 
     def uneven(self) -> tuple[int, int]:
         """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two

@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 import numpy as np
-from scipy import integrate, stats
+from scipy import integrate, special
 
 
 def spread_mean(
@@ -15,8 +15,8 @@ def spread_mean(
     """The integral of the chi-square cdf of Q(t) from 0 to infinity, Q(t) being the sum over
     groups of the mean of residual^2 / (variance + t).
 
-    It is the mean of the spread's distribution under a flat prior on it, so it is the variance
-    a new experiment's gap carries beyond its own error: the spread is not known, only its
+    It is the mean of the spread's confidence distribution, so it is the variance a new
+    experiment's gap carries beyond its own error: the spread is not known, only its
     distribution is, and a single value would understate that.
 
     It needs df of 3 or more: below that the integral has no end, which is why a range comes
@@ -35,7 +35,7 @@ def spread_mean(
     def cdf_at(x: float) -> float:
         t = scale * np.exp(x)
         sums = np.bincount(inverse, weights=residuals2 / (variances + t))
-        return float(stats.chi2.cdf(np.sum(sums / counts), df)) * t
+        return float(special.chdtr(df, np.sum(sums / counts))) * t
 
     value, _ = integrate.quad(cdf_at, -120.0, 120.0, epsabs=0.0, epsrel=1e-10, limit=200)
     return value

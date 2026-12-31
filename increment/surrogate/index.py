@@ -186,6 +186,7 @@ class Index(Printed):
             message = f"{conditions}; {self.check.said()}"
             if self.check.outliers():
                 message += "; this row's interval includes none of it"
+            lift, diff = self.check.new_gap("lift"), self.check.new_gap("diff")
             details = {
                 "experiments": pooled.experiments,
                 "experiments_diff": self.check.pooled("diff").experiments,
@@ -193,8 +194,8 @@ class Index(Printed):
                 "spread": pooled.spread,
                 # as `outliers` counts
                 "beyond": self.check.pooled(self.check._shown_scale()).beyond,
-                "new_gap_lift": self.check.new_gap("lift"),
-                "new_gap_diff": self.check.new_gap("diff"),
+                "new_gap_lift": None if lift is None else list(lift),
+                "new_gap_diff": None if diff is None else list(diff),
             }
             notes = [Note("checked", message, metric, details=details)]
         if self.units is None:

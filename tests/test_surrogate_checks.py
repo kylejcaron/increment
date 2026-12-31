@@ -1,5 +1,6 @@
 import functools
 import math
+import re
 from dataclasses import replace
 from datetime import datetime
 
@@ -12,7 +13,17 @@ from scipy import integrate, stats
 
 import increment as incr
 from increment.surrogate.record import LevelGap
-from tests.surrogate_support import ARMS, FIT, PLAN, checked_world, duckdb, experiment, past, world
+from tests.surrogate_support import (
+    ARMS,
+    FIT,
+    PLAN,
+    checked_world,
+    duckdb,
+    experiment,
+    note,
+    past,
+    world,
+)
 from tests.warehouse_support import connect
 
 
@@ -823,9 +834,10 @@ def test_a_null_of_zero_on_a_non_positive_control_tips_on_the_difference():
     assert result.rows[0].scale == "diff" and result.rows[0].lift is None
     assert row["diff_lower"] > 0
     assert row["tipping_gap"] == pytest.approx(0.0 - row["diff_lower"], rel=1e-12)
-    sentences = words.on_prediction(result.spec, result.decision, result.rows, result.notes)
-    assert f"more than {abs(row['tipping_gap']):.3g} lower than the predicted one" in sentences[1]
-    assert "unless the outcome's difference" in sentences[1]
+    sentence = words.on_prediction(result.spec, result.decision, result.rows, result.notes)[1]
+    shown = float(re.search(r"more than ([0-9.]+) lower than the predicted one", sentence)[1])
+    assert shown == pytest.approx(abs(row["tipping_gap"]), rel=0.05)
+    assert "unless the outcome's difference" in sentence
 
 
 def test_the_tipping_gap_from_a_summary_is_the_one_from_the_table():
@@ -918,11 +930,30 @@ def test_a_new_experiment_s_gap_is_ranged_with_the_mean_of_the_spread_s_distribu
     assert check.new_gap("diff") == pytest.approx(ends, rel=1e-8)
 
 
-def _signed(share):
-    return f"{abs(100 * share):.1f}% {'lower' if share < 0 else 'higher'}"
+def test_identical_gaps_give_a_normal_allowance_not_a_point():
+    from increment.surrogate.record import ExperimentGap, IndexCheck
+
+    v = 0.01**2
+    experiments = tuple(
+        ExperimentGap(f"e{k}", 1, 1000, 1000, 0.01, 0.01, None, None, None, None) for k in range(4)
+    )
+    check = IndexCheck(
+        outcome="y",
+        columns=("s1", "s2"),
+        constant=0.0,
+        weights=(1.0, 0.0),
+        alpha=0.05,
+        better=None,
+        arms=(),
+        experiments=experiments,
+    )
+    half = stats.norm.isf(0.025) * math.sqrt(v / 4)
+    assert check.new_gap("diff") == pytest.approx((0.01 - half, 0.01 + half), rel=1e-8)
 
 
 def test_the_printed_gap_of_a_check_is_named_only_with_a_prediction():
+    from increment import words
+
     check = checked_world()
     low, high = check.new_gap("lift")
     history = world(-4, n=20000).filter(pl.col("arm") == "c")
@@ -930,11 +961,12 @@ def test_the_printed_gap_of_a_check_is_named_only_with_a_prediction():
     table = experiment(moved=0.6)
 
     bare = str(incr.analyze(table, metrics=[incr.long_term(index)], design=HALF, **ARMS))
-    assert f"{low:.4f}" not in bare and f"{high:.4f}" not in bare
+    pair = f"{words._way(low, 'lift')} and {words._way(high, 'lift')}"
+    assert pair not in bare
 
     primary = incr.long_term(index, role="primary", better="higher")
     named = str(incr.analyze(table, metrics=[primary], design=HALF, **ARMS))
-    assert _signed(low) in named and _signed(high) in named
+    assert pair in named
 
 
 @pytest.mark.parametrize("scale", [0.2, 1.0, 20.0], ids=["close", "brief", "wide"])
@@ -959,33 +991,96 @@ def test_the_spread_mean_is_zero_when_no_residual_is_above_zero():
 
 def test_the_diff_clause_counts_the_experiments_its_range_rests_on():
     from increment import words
+
+    # Five experiments carry a difference; the one whose control mean is below zero has no lift.
+    index = incr.surrogate.fit(world(-4, n=20000).filter(pl.col("arm") == "c"), **FIT)
+    named = {f"e{k}": world(k) for k in range(5)}
+    named["e4"] = named["e4"].with_columns(
+        y=pl.when(pl.col("arm") == "c").then(pl.col("y") - 100.0).otherwise(pl.col("y"))
+    )
+    check = incr.surrogate.check(index, named, **ARMS)
+    metric = incr.long_term(index.with_check(check), role="primary", better="higher")
+    result = incr.analyze(experiment(moved=0.6), metrics=[metric], design=HALF, **ARMS)
+    found = note(result, "checked")
+
+    assert found.details["experiments"] == 4 and found.details["experiments_diff"] == 5
+    assert found.details["new_gap_diff"] is not None
+    assert "allowing for what 5 past experiments" in words._past(found.metric, [found], "diff")
+
+
+@pytest.mark.parametrize(
+    ("share", "scale", "printed"),
+    [
+        (1.2, "lift", "120%"),
+        (15.0, "lift", "1500%"),
+        (0.0004, "lift", "0.04%"),
+        (-0.0029, "lift", "0.29%"),
+        (0.00004, "diff", "0.00004"),
+        (0.0123, "diff", "0.012"),
+        (1500.0, "diff", "1500"),
+    ],
+)
+def test_a_printed_gap_has_two_digits_in_fixed_notation(share, scale, printed):
+    from increment import words
+
+    assert words._size(share, scale) == printed
+
+
+def test_one_past_experiment_is_named_in_the_singular():
+    from increment import words
     from increment.cells import Note
 
-    # Five experiments carry a difference; one has no lift, so four carry a lift.
-    note = Note(
+    one = Note(
         "checked",
         "",
         "y",
         details={
-            "experiments": 4,
-            "experiments_diff": 5,
-            "new_gap_lift": None,
-            "new_gap_diff": (-0.1, 0.1),
-        },
-    )
-    assert words._past("y", [note], "diff") == (
-        "allowing for what 5 past experiments cannot rule out, a new experiment's difference "
-        "lies between 0.1 lower and 0.1 higher than the predicted one"
-    )
-    few = Note(
-        "checked",
-        "",
-        "y",
-        details={
-            "experiments": 2,
-            "experiments_diff": 2,
+            "experiments": 1,
+            "experiments_diff": 1,
             "new_gap_lift": None,
             "new_gap_diff": None,
         },
     )
-    assert "too few" in words._past("y", [few], "lift")
+    assert words._past("y", [one], "diff") == (
+        "one past experiment is too few to show how large the gap has been"
+    )
+
+
+def test_the_prediction_sentence_says_the_predicted_one_once_and_ends_with_it():
+    from increment import words
+
+    index = incr.surrogate.fit(world(-4, n=20000).filter(pl.col("arm") == "c"), **FIT)
+    index = index.with_check(checked_world())
+    metric = incr.long_term(index, role="primary", better="higher")
+    result = incr.analyze(experiment(moved=0.6), metrics=[metric], design=HALF, **ARMS)
+    sentence = words.on_prediction(result.spec, result.decision, result.rows, result.notes)[1]
+
+    assert sentence.count("than the predicted one") == 1
+    assert "; allowing for what 12 past experiments" in sentence
+    assert sentence.endswith(" than it.")
+
+
+def test_each_treatment_arm_has_its_own_prediction_sentence_naming_it():
+    from increment import words
+
+    table = experiment(moved=0.6)
+    arm = np.where(np.arange(table.height) % 4 == 3, "u", table["arm"].to_numpy())
+    table = table.with_columns(arm=pl.Series(arm))
+    design = incr.Randomized(allocation={"c": 2, "t": 1, "u": 1})
+    metric = incr.long_term(_past_index(), role="primary", better="higher")
+    result = incr.analyze(table, metrics=[metric], design=design, **ARMS)
+    sentences = words.on_prediction(result.spec, result.decision, result.rows, result.notes)
+
+    for arm_name in ("t", "u"):
+        named = [one for one in sentences if one.startswith(f"For {arm_name}, ")]
+        assert len(named) == 1
+
+
+def test_a_saved_result_with_four_checked_experiments_loads_equal(tmp_path):
+    index = _past_index()
+    check = incr.surrogate.check(index, {f"e{k}": world(k) for k in range(4)}, **ARMS)
+    metric = incr.long_term(index.with_check(check), role="primary", better="higher")
+    result = incr.analyze(experiment(moved=0.6), metrics=[metric], design=HALF, **ARMS)
+
+    result.save(tmp_path / "checked.json")
+    assert incr.load(tmp_path / "checked.json") == result

@@ -1,6 +1,7 @@
 """What a word of a result or a refusal means, in a sentence, and what to do about it."""
 
 from collections.abc import Sequence
+from decimal import Decimal
 from difflib import get_close_matches
 from typing import TYPE_CHECKING
 
@@ -23,9 +24,9 @@ _TABLE = {
     ("effect",): "the estimate, on the scale named beside it or under the table",
     (
         "tipping_gap",
-    ): "how far the outcome may move from the predicted one, toward the null, before "
-    "the row's finding flips: a ratio for a lift, a difference for a diff; full detail on a "
-    "long-term row",
+    ): "how much the outcome's effect may differ from the predicted one before the row's "
+    "interval reaches zero, or its margin; empty where it already does. The ratio less one "
+    "for a lift, the difference for a diff; full detail on a long-term row",
     ("effect_lower", "effect_upper", "lift_lower", "lift_upper", "diff_lower", "diff_upper"): "the "
     "ends of the interval: every effect between them still fits the data",
     ("scale",): "what the effect is: lift, diff, or own for a statistic of your own",
@@ -312,9 +313,14 @@ ADVICE = {
 _FINDING_WORDS = {"better": "better", "worse": "worse", "no_worse": "no worse"}
 
 
+def _digits(value: float) -> str:
+    """Two significant digits in fixed notation: 0.04, 1500, never 4e-05."""
+    return format(Decimal(f"{value:.2g}").normalize(), "f")
+
+
 def _size(share: float, scale: str) -> str:
-    """A gap without its sign: a percent to one decimal for a lift, else a difference."""
-    return f"{abs(100 * share):.1f}%" if scale == "lift" else f"{abs(share):.3g}"
+    """A gap without its sign: a percent for a lift, else a difference."""
+    return f"{_digits(abs(100 * share))}%" if scale == "lift" else _digits(abs(share))
 
 
 def _way(share: float, scale: str) -> str:
@@ -331,14 +337,16 @@ def _past(metric: str, notes: "Sequence[cells.Note]", scale: str) -> str:
     ends = check.details[f"new_gap_{scale}"]
     if ends is None:
         # A range exists from four experiments on, so any count here is too few.
+        if count == 1:
+            return "one past experiment is too few to show how large the gap has been"
         if count:
-            return f"the {count} past experiments are too few to show how large the gap has been"
+            return f"{count} past experiments are too few to show how large the gap has been"
         return "no past experiment shows how large the gap has been"
     noun = "ratio" if scale == "lift" else "difference"
     low, high = ends
     return (
         f"allowing for what {count} past experiments cannot rule out, a new experiment's {noun} "
-        f"lies between {_way(low, scale)} and {_way(high, scale)} than the predicted one"
+        f"lies between {_way(low, scale)} and {_way(high, scale)} than it"
     )
 
 
@@ -372,7 +380,7 @@ def on_prediction(
         way = f"{_size(gap, scale)} {'higher' if gap > 0 else 'lower'}"
         past = _past(row.metric, notes, scale)
         found.append(
-            f"{head} unless the outcome's {what} is more than {way} than the predicted one, {past}."
+            f"{head} unless the outcome's {what} is more than {way} than the predicted one; {past}."
         )
     return found
 
