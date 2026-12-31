@@ -339,7 +339,7 @@ We simulated 19 settings, with 200 programmes at each. The metric was a heavily 
 
 Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users, and several treatment arms. Under an earlier rule that also left out lifts whose arms were too noisy, 7 of the 134,000 simulated experiments lost their lift; that rule has not been measured since.
 
-A range held when it contained the truth. Where effects were alike, the average's range held 91.5% to 97.5% of the time, the forecast's 90.5% to 100%, and the total's 94.3% to 99.2%, against 95% stated. With a few very large effects, the total's range held 85.3% to 97.5%, and below 90% in four settings.
+A range held when it contained the truth. Where effects were alike, the average's range held 91.5% to 97.5% of the time, the forecast's 90.5% to 100%, and the total's 94.3% to 99.2%, against 95% stated. With a few very large effects, the total's range held 85.3% to 97.5%, and below 90% in four settings. The lift figures here were measured before the lean correction was removed, and have not been measured since.
 
 The lowest range for a next difference was in one setting: 100 experiments, arms of 9,000 and 1,000, with effects alike. It held 90.5%, and the range for the next lift held 96.5% in that setting.
 
