@@ -101,7 +101,7 @@ def _digits(value: float) -> str:
 def _measured(figure: Figure, measured: Measured) -> str:
     """A measurement in the page's unit, to the digits its error supports."""
     if math.isnan(measured.value):
-        return "nothing: no run gave a value"
+        return "no run gave a value"
     scale, suffix = _unit(figure)
     value = measured.value * scale
     error = None if measured.error is None else measured.error * scale
@@ -268,23 +268,24 @@ def main(
         first = "Each row is a number that a docs page prints and a study measures. Nothing is run."
         head, last = ["Page says", "On page"], "What is measured, and where the page says it"
         widths += [11]
-        good, apart_title = "on page", "Not on their page:"
+        good = "on page"
     else:
         first = "Each row is a number that a docs page prints, measured again by this run."
         head = ["Page says", "Measured", "Result"]
         last = "What was measured, and where the page says it"
         widths += [22, 11]
-        good, apart_title = "same", "Not the same:"
+        good = "same"
     print(f"{first}\n")
     print(_row(widths, head, last))
     print(_row(widths, ["-" * width for width in widths], "-" * len(last)))
     tally: Counter[str] = Counter()
-    apart: list[str] = []  # the rows to print again, each study's under its name
+    apart: list[str] = []  # what needs a look, printed again: each study's rows under its name
     sizes: set[float] = set()  # of each simulated study that ran: its runs over its own
     exact = False  # whether an exact sum ran
     for name, found in chosen:
         if isinstance(found, Exception):
             print(f"{name}\n{_failed(found)}")
+            apart += [name, _failed(found)]
             tally["failed"] += 1
             continue
         for one in found:
@@ -298,6 +299,7 @@ def main(
                 rows = _run(one, runs, root, widths)
                 if isinstance(rows, Exception):
                     print(_failed(rows))
+                    apart += [label, _failed(rows)]
                     tally["failed"] += 1
                     continue
                 if one.runs == 1:  # an exact sum has no size
@@ -313,7 +315,7 @@ def main(
     for line in _close(tally, listing=args.list, sizes=sizes, exact=exact):
         print(line)
     if apart:
-        print(f"\n{apart_title}", *apart, sep="\n")
+        print("\nNeeds a look:", *apart, sep="\n")
     return 1 if tally["moved"] or tally["not on page"] or tally["failed"] else 0
 
 
