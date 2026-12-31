@@ -91,7 +91,41 @@ The true lifts are those of the 200,000 users. `s_n` was set from the rollout's 
 
 **Users needed** for 80% power are `(1.96 + 0.84)² V / D²`, with `D` the true difference in clicks per user and `V` the variance of a user's difference; for the A/B test `V` is twice the sum of the two pages' variances, and adjusted each variance is times `1 - r²`, with `r` (0.90 to 0.95) the correlation with the clicks of an earlier period of as many visits. For interleaving the formula and the simulated power agree within 15%.
 
-One coin for a whole list, in place of one a pair, named a false winner in 5.7% and was blocked in 3.4%, as the check takes pairs to be independent.
+| World | Clicks | Interleaving | Read off the simulated power | A/B test | A/B test, adjusted |
+|---|---|---|---|---|---|
+| slightly better | by place | 3,312 | 3,606 | 156,339 | 15,137 |
+| slightly better | top down | 2,947 | 3,152 | 389,103 | 70,003 |
+| clearly better | by place | 365 | 417 | 18,648 | 1,788 |
+| clearly better | top down | 349 | 381 | 50,914 | 9,154 |
+| same mistakes | by place | 2,552 | 2,548 | 158,891 | 17,049 |
+| same mistakes | top down | 2,288 | 2,363 | 408,411 | 75,267 |
+| almost the same | by place | 1,915 | 2,046 | 1,171,969 | 114,605 |
+| almost the same | top down | 2,074 | 2,223 | 4,439,961 | 795,949 |
+
+**Something broken**, with equal rankers, by place, 1,000 users, in % of experiments:
+
+| What | Names `new` | Names control | Blocked |
+|---|---|---|---|
+| the page puts `new` first in 55% of pairs | 27.1 | 0.1 | 100.0 |
+| in 60% | 80.2 | 0.0 | 100.0 |
+| in 80% | 100.0 | 0.0 | 100.0 |
+| one coin for a whole list | 3.1 | 2.6 | 3.4 |
+| 10% of all clicks are lost | 2.3 | 2.5 | 0.0 |
+| 10% of the clicks on `new`'s items are lost | 0.0 | 99.9 | 0.0 |
+| 10% of `new`'s shown items are not logged | 0.0 | 99.7 | 100.0 |
+| users who clicked nothing are not logged | 2.1 | 2.8 | 0.0 |
+| 20% of lists are logged twice, repeats dropped | 2.1 | 3.2 | 0.0 |
+| the same, repeats kept | 2.5 | 2.8 | 0.1 |
+| clicks on items both agree on go to `new` | 100.0 | 0.0 | 0.0 |
+
+One coin for a whole list is blocked more often than a fair merge, as the check takes pairs to be independent.
+
+**The A/B test beside it**, equal rankers, clicks: false winners / coverage of the lift. At 100 users, about 50 in an arm, its coverage is below the bar.
+
+| Clicks | 100 | 300 | 1,000 | 3,000 | 10,000 |
+|---|---|---|---|---|---|
+| by place | 7.8 / 92.2 | 5.9 / 94.0 | 5.5 / 94.4 | 4.9 / 95.1 | 4.9 / 95.1 |
+| top down | 7.5 / 92.4 | 5.0 / 95.0 | 4.9 / 95.2 | 5.1 / 94.7 | 5.5 / 94.5 |
 
 ## What it does not combine with
 
