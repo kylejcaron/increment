@@ -343,6 +343,7 @@ def test_a_result_with_several_arms_and_no_arm_names_one_with_arm(tmp_path):
     columns = {"experiment": ["e6"], "launched": [True], "units": [1000.0]}
     found = tracked(tmp_path, two_arms, columns)
     assert noted(found)["launched_left_out"] == ["e6"]
+    assert [line.reason for line in found.experiments] == ["no_row"]
     assert "'e6'" in str(found)
 
 
