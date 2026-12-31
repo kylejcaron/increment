@@ -786,6 +786,68 @@ def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):
         assert encouraged.eligible == 1.0
 
 
+DAY = datetime(2025, 3, 3)
+# 12 users enter on 3 March and spend their number then, and 10 more 3 days later: outside a window
+# of 3 days. 2 enter on 8 March, whose window ends after the table's last day, 9 March.
+DAILY = pl.DataFrame(
+    [(u, 0, 0, float(u)) for u in range(1, 13)]
+    + [(u, 3, 0, 10.0) for u in range(1, 7)]
+    + [(u, 5, 5, 100.0) for u in (13, 14)]
+    + [(13, 6, 5, 0.0)],
+    schema=["user_id", "after", "entry", "spent"],
+    orient="row",
+).select(
+    "user_id",
+    "spent",
+    day=pl.lit(DAY.date()) + pl.duration(days="after"),
+    entered=pl.lit(DAY.date()) + pl.duration(days="entry"),
+)
+DAYS = {"unit": "user_id", "date": "day", "exposed": "entered"}
+
+
+def test_a_table_of_days_gives_the_baseline_of_the_users_whose_window_is_over():
+    """Users 1 to 12, whose values are 1 to 12: mean 6.5, variance 13, raised for 11 degrees of
+    freedom at 80% (method note, §1.2). The two whose window is not over would have a value."""
+    found = Baseline.from_data(DAILY, incr.mean("spent", days=3), **DAYS)
+    assert (found.average, found.pilot.units, found.eligible) == (6.5, 12, 1.0)
+    assert found.pilot.variance == pytest.approx(13.0, rel=1e-12)
+    assert found.variance == pytest.approx(13.0 * 11 / stats.chi2.ppf(0.2, 11), rel=1e-12)
+
+
+@pytest.mark.integration
+def test_a_table_of_days_and_the_same_users_in_a_warehouse_give_one_baseline():
+    con = connect()
+    users = DAILY.group_by("user_id").agg(pl.col("entered").first(), arm=pl.lit("all"))
+    paid = DAILY.select(
+        "user_id", "spent", ts=pl.col("day").cast(pl.Datetime) + timedelta(hours=12)
+    )
+    data = incr.Exposures(
+        con.create_table("users", users.to_arrow()),
+        unit="user_id",
+        arm="arm",
+        exposed="entered",
+        start="2025-03-03",
+        observed_through="2025-03-09",
+        measures={
+            "spent": incr.measure.total(
+                incr.measure.Events(con.create_table("paid", paid.to_arrow()), time="ts"),
+                "spent",
+                days=3,
+            )
+        },
+    )
+    stored = Baseline.from_data(data, incr.mean("spent"), control="all")
+    found = Baseline.from_data(DAILY, incr.mean("spent", days=3), **DAYS)
+    there = (stored.average, stored.eligible, stored.pilot.units)
+    assert (found.average, found.eligible, found.pilot.units) == there
+    assert found.variance == pytest.approx(stored.variance, rel=1e-12)
+    with pytest.raises(Unsupported) as refused:
+        Baseline.from_data(
+            con.create_table("daily", DAILY.to_arrow()), incr.mean("spent", days=3), **DAYS
+        )
+    assert refused.value.field == "date" and ".to_polars()" in refused.value.route
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("picked", [1.0, 0.5])
 def test_clusters_still_waiting_are_not_clusters_without_a_value(picked):
@@ -1430,6 +1492,23 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
             "and control=",
         ),
         (lambda: incr.power(CLUSTERS, lift=0.1, n_control=9), InvalidData, "n_control", "clusters"),
+        (
+            lambda: incr.sample_size(
+                Baseline.from_data(DAILY.unique("user_id"), incr.mean("spent"), unit="user_id"),
+                incr.Spec(
+                    metrics=[incr.mean("spent", days=3)],
+                    arm="arm",
+                    control="all",
+                    unit="user_id",
+                    date="day",
+                    exposed="entered",
+                ),
+                lift=0.1,
+            ),
+            InvalidArgument,
+            "baseline",
+            "date=",
+        ),
         (lambda: incr.mde(RATE, n_control=8), OutOfRange, "power", "larger n_control="),
         (lambda: incr.mde(SPEND, n_control=50, power=0.05), OutOfRange, "power", "above 0.05"),
         (lambda: Baseline.from_data(TABLE, incr.mean("same")), OutOfRange, "data", "incr.Basel"),

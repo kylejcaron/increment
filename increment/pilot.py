@@ -69,12 +69,14 @@ def refuse_other(
     if read == asked:
         return
     right = _measure(metric, covariates=True)
+    windowed = metric.days is not None or metric.band is not None
+    window = ", unit='<column>', date='<column>', exposed='<column>'" if windowed else ""
     design = ", design=<the same design>" if designed else ""
     refuse(
         "conflicting_option",
         field="baseline",
         value=measured.name,
-        route=f"baseline=incr.Baseline.from_data(<the same past users>, {right!r}{design})",
+        route=f"baseline=incr.Baseline.from_data(<the same past users>, {right!r}{window}{design})",
         reason=f"it was read from {_measure(measured, covariates=gains)!r}, not from {right!r}",
     )
 
@@ -281,7 +283,8 @@ def _eligible(metric: Metric, control: str, valued: int, source: Summary | UnitT
     window is not over yet would have a value there.
     """
     if isinstance(source, UnitTable):
-        return valued / source.assigned().units[control]
+        over = source.assigned().units[control] - source.waiting(metric).get(control, 0)
+        return valued / max(over, valued)
     every = source.arms.units[control]
     picked = every if source.trigger is None else source.trigger.arms.units[control]
     over = picked - source.waiting.get(Slice(metric.name, control), 0)
