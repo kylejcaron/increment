@@ -34,16 +34,16 @@ without `.py`: `caps` runs every study of `studies/caps.py`.
 Caps: is a result still right when extreme values are cut off?
 We made up 300 experiments where we know the true effect, and analyzed each one.
 
-| What we tried                                                         | Right answer | We got | Verdict                 |
-|-----------------------------------------------------------------------|--------------|--------|-------------------------|
-| No real effect, cap set beforehand: how often is one reported?        | 5%           | 4.3%   | right                   |
-| No real effect, cap taken from each arm: how often is one reported?   | 5%           | 10.0%  | too high: don't do this |
-| Real effect of +20%, cap set beforehand: what is reported on average? | +20%         | +16.9% | a little low            |
+| What we tried                                                         | Right answer | We got       | Verdict                 |
+|-----------------------------------------------------------------------|--------------|--------------|-------------------------|
+| No real effect, cap set beforehand: how often is one reported?        | 5%           | 4.3% ± 1.2   | right                   |
+| No real effect, cap taken from each arm: how often is one reported?   | 5%           | 10.0% ± 1.8  | too high: don't do this |
+| Real effect of +20%, cap set beforehand: what is reported on average? | +20%         | +16.9% ± 0.6 | a little low            |
 
 Why use a cap: it found the real effect in 38.7% of experiments, against 31.0% without.
 
 The docs still print the right numbers (docs/guides/caps.md).
-This was a quick run with fewer simulations than usual, so it can miss a real change.
+This was a quick run. "±" is its noise, one standard error; the verdicts are those of the full run. It can miss a real change.
 ```
 
 Each table answers one question, and is printed when its simulations are done. `Right answer` is
@@ -108,4 +108,5 @@ numbers differ, find out why before you commit them. A generator never imports `
 and the tests need neither R nor the generators. A new file in `tests/references/` needs a method
 in `METHODS` in `validation/_tools.py` that runs the package on its cases, and rows in `LINES`
 that show its numbers; without a row, a saved number is reported as unplaced and the bare command
-exits 1.
+exits 1. The exact conversion test is not in the table: `tests/test_exact.py` holds it to
+exact2x2 at a tolerance of its own.

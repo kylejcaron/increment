@@ -6,7 +6,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, held, share, study
+from validation._report import Figure, Measured, Section, held, share, study
 
 PAGE = "docs/guides/small-samples.md"
 LIMITS = "docs/limitations.md"
@@ -55,6 +55,9 @@ def _ratio(rng: np.random.Generator, users: int, zeros: float, sd: float) -> obj
             "92%",
             near="skewed mean, 300 users",
             also=((LIMITS, "skewed mean, 300 users"),),
+            tried="A mean of skewed values, 300 users against 60: does the interval hold the truth?",
+            right="95%",
+            verdict="a little low",
         ),
         "skewed mean, later": Figure(
             LATER,
@@ -88,6 +91,9 @@ def skewed_mean(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "93 to 94%",
             near="denominator is zero for 30%",
             also=((LIMITS, "denominator is zero for 30%"),),
+            tried="A ratio, denominator zero for 30% of users, 400 per arm: is the truth held?",
+            right="95%",
+            verdict="a little low",
         ),
         "ratio, later": Figure(
             LATER,
@@ -110,6 +116,9 @@ def noisy_ratio(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "76%",
             near="half zeros",
             also=((LIMITS, "half zeros"),),
+            tried="A ratio, half zeros and far more skewed, 60 per arm: is the truth held?",
+            right="95%",
+            verdict="far too low",
         ),
         "half zeros, later": Figure(
             LATER,
@@ -133,6 +142,9 @@ def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             kind="about",
             near="clusters of unequal size",
             also=((LIMITS, "25 unequal clusters"), (LATER, "25 unequal clusters")),
+            tried="Two treatments, two primaries, 25 clusters of unequal size per arm: is one found?",
+            right="5% or less",
+            verdict="a little high",
         ),
     },
 )
@@ -182,12 +194,18 @@ def clustered_primaries(runs: int, rng: np.random.Generator) -> dict[str, Measur
             "coverage of a mean, 6 clusters, lowest method, where there is an interval",
             "87 to 90%",
             near="compare with few clusters",
+            tried="6 clusters in all, the weakest of four methods: does the interval hold the truth?",
+            right="95%",
+            verdict="too low",
         ),
         "few clusters, highest": Figure(
             DIFFERENCES,
             "coverage of a mean, 6 clusters, highest method, where there is an interval",
             "87 to 90%",
             near="compare with few clusters",
+            tried="6 clusters in all, the best of four methods: does the interval hold the truth?",
+            right="95%",
+            verdict="too low",
         ),
     },
 )
@@ -236,3 +254,30 @@ def few_clusters(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
                 rows[method].append(None)  # no interval
     shares = [coverage(got, "diff", 0.0 if one == "dml" else 1.0) for one, got in rows.items()]
     return {"few clusters, lowest": min(shares), "few clusters, highest": max(shares)}
+
+
+SECTIONS = (
+    Section(
+        "Small samples: how often does a 95% interval hold the true effect?",
+        "We made up at least {runs} experiments per row, with no effect and skewed values, and "
+        "looked at the interval of the lift. Experiments that show no interval are left out.",
+        (skewed_mean, noisy_ratio, half_zeros),
+        "What helps: equal arms, a cap or more users. For the last row, compare the top of the "
+        "ratio with incr.mean instead.",
+    ),
+    Section(
+        "Small samples: with clusters, how often is an effect reported that isn't there?",
+        "We made up {runs} experiments without an effect. Whole clusters of users, typically about "
+        "30 in each, were assigned (cluster=) to control or one of two treatments.",
+        (clustered_primaries,),
+        "No note says so here: 50 clusters in a comparison are above the 40 that get one.",
+    ),
+    Section(
+        "Small samples: does the interval hold the true effect with only six clusters?",
+        "We made up {runs} experiments of 180 users in 6 clusters, each with users of both arms. "
+        'Four methods analyzed them: "iptw", "aipw", "dml" and, with arms drawn by chance, '
+        '"unadjusted". For the others, who was treated depended on the user.',
+        (few_clusters,),
+        "Use more clusters. With fewer than 40, a note says that intervals can be too narrow.",
+    ),
+)

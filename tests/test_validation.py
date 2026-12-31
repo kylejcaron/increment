@@ -192,9 +192,9 @@ def test_what_we_got_reads_in_the_unit_beside_it(tmp_path, capsys, figure, measu
 
 
 def test_a_section_says_what_was_run_and_closes_with_what_was_measured(tmp_path, capsys):
-    (tmp_path / "guide.md").write_text("9.8% and 42%")
+    (tmp_path / "guide.md").write_text("9.8% and 0.42")
 
-    @study(runs=3_000, figures={"alarms": row(), "found it": Figure("guide.md", "found", "42%")})
+    @study(runs=3_000, figures={"alarms": row(), "found it": Figure("guide.md", "found", "0.42")})
     def one(runs, rng):
         return {"alarms": Measured(0.098, 0.009), "found it": Measured(0.417, 0.009)}
 
@@ -202,6 +202,7 @@ def test_a_section_says_what_was_run_and_closes_with_what_was_measured(tmp_path,
     main(["guide", "--runs", "300"], {"guide": [one]}, tmp_path, {"guide": (section,)})
     printed = capsys.readouterr().out
     assert "We made up 300 of them." in printed and "In 41.7%." in printed
+    assert cells(printed)[2] == "9.8% ± 0.9"  # the noise of a run smaller than the study's own
     assert len([line for line in printed.splitlines() if line.startswith("|")]) == 3
 
 

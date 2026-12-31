@@ -18,7 +18,7 @@ import numpy as np
 
 from validation import _tools
 from validation import studies as study_modules
-from validation._report import Figure, Measured, Section, Study, verdict
+from validation._report import Figure, Measured, Section, Study, read, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,7 +29,10 @@ MOVED = (
 )
 ABSENT = "the page no longer shows the text that the study looks for"
 NOISE = '"±" is that noise: one standard error.'
-QUICK = "This was a quick run with fewer simulations than usual, so it can miss a real change."
+QUICK = (
+    'This was a quick run. "±" is its noise, one standard error; the verdicts are those of the '
+    "full run. It can miss a real change."
+)
 RUN_HEAD = ("What was measured", "Docs say", "We measured", "Match")
 LIST_HEAD = ("What is measured", "Docs say", "In docs")
 ANSWER_HEAD = ("What we tried", "Right answer", "We got", "Verdict")
@@ -44,6 +47,7 @@ class Entry(NamedTuple):
     measured: str  # "" when nothing is run
     kind: str  # "same", "moved" or "absent"
     got: str = ""  # the measurement as a reader sees it, without its error
+    noise: str = ""  # that error, where the run is smaller than the study's own
 
 
 def _topic(text: str) -> str:
@@ -236,7 +240,8 @@ def _answer(
                 word = f"CHANGED, was {entry.says}"
             else:
                 word = "not in docs"
-            rows.append((figure.tried, figure.right, entry.got, word))
+            seen = f"{entry.got} ± {entry.noise}" if entry.noise else entry.got
+            rows.append((figure.tried, figure.right, seen, word))
     how = section.how.format(runs=f"{runs:,}")
     blocks = [f"{_wrap(section.question, width)}\n{_wrap(how, width)}"]
     if rows:
@@ -301,11 +306,13 @@ def _measure(label: str, one: Study, runs: int, root: Path) -> list[Entry]:
         unit = _unit(figure)
         number, error = _rounded(figure, measured, unit)
         text = f"{number} ± {error}" if error else number
-        # Beside a right answer in percent, "half" or "4 of 100" is read as one too.
-        fraction = figure.value is None or abs(figure.value) <= 1
-        if "%" in (figure.right or "") and unit[1] != "%" and fraction:
-            number = _rounded(figure, measured, (100.0, "%"))[0]
-        entries.append(Entry(label, figure.page, claim, _says(figure), text, kind, number))
+        # A bare share reads as a percentage, and so does "4 of 100" beside a right answer in one.
+        share = abs(read(figure.shown)[1] if figure.value is None else figure.value) <= 1
+        percent = not unit[1] if figure.right is None else "%" in figure.right
+        if share and percent and unit[1] != "%":
+            number, error = _rounded(figure, measured, (100.0, "%"))
+        noise = error if runs < one.runs else ""
+        entries.append(Entry(label, figure.page, claim, _says(figure), text, kind, number, noise))
     return entries
 
 
@@ -335,8 +342,9 @@ def _summary(entries: Sequence[Entry], failures: int, *, listing: bool) -> list[
 
 
 def _agreed(entries: Sequence[Entry]) -> str:
-    pages = ", ".join(dict.fromkeys(entry.page for entry in entries))
-    return f"The docs still print the right numbers ({pages})."
+    pages = list(dict.fromkeys(entry.page for entry in entries))
+    more = f" and {len(pages) - 3} more" if len(pages) > 3 else ""
+    return f"The docs still print the right numbers ({', '.join(pages[:3])}{more})."
 
 
 def _number(value: Any, form: str = ".6f") -> str:

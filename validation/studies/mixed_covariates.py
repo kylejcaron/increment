@@ -6,7 +6,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, Section, share, study
 
 PAGE = "docs/validation.md"
 LIFT = 0.5
@@ -74,12 +74,25 @@ def _withheld(label: str, count: int, runs: int) -> None:
             PAGE,
             "lift interval holds the lift, where there is an interval, 50 per arm, normal noise",
             "95.2%",
+            tried="50 users per arm, bell-shaped noise: does the interval hold the true effect?",
+            right="95%",
+            verdict="right",
         ),
-        "50 normal alarms": Figure(PAGE, "false alarms, no lift, 50 per arm, normal noise", "4.3%"),
+        "50 normal alarms": Figure(
+            PAGE,
+            "false alarms, no lift, 50 per arm, normal noise",
+            "4.3%",
+            tried="50 users per arm, bell-shaped noise, no effect: how often is one reported?",
+            right="5%",
+            verdict="right",
+        ),
         "50 lognormal held": Figure(
             PAGE,
             "lift interval holds the lift, where there is an interval, 50 per arm, skewed noise",
             "95.6%",
+            tried="50 users per arm, skewed noise: does the interval hold the true effect?",
+            right="95%",
+            verdict="right",
         ),
         "50 lognormal alarms": Figure(
             PAGE,
@@ -87,19 +100,33 @@ def _withheld(label: str, count: int, runs: int) -> None:
             "4.3% and 5.0% with 50",
             value=0.05,
             rounding=0.0005,
+            tried="50 users per arm, skewed noise, no effect: how often is one reported?",
+            right="5%",
+            verdict="right",
         ),
         "500 normal held": Figure(
             PAGE,
             "lift interval holds the lift, where there is an interval, 500 per arm, normal noise",
             "94.9%",
+            tried="500 users per arm, bell-shaped noise: does the interval hold the true effect?",
+            right="95%",
+            verdict="right",
         ),
         "500 normal alarms": Figure(
-            PAGE, "false alarms, no lift, 500 per arm, normal noise", "5.3%"
+            PAGE,
+            "false alarms, no lift, 500 per arm, normal noise",
+            "5.3%",
+            tried="500 users per arm, bell-shaped noise, no effect: how often is one reported?",
+            right="5%",
+            verdict="right",
         ),
         "500 lognormal held": Figure(
             PAGE,
             "lift interval holds the lift, where there is an interval, 500 per arm, skewed noise",
             "95.1%",
+            tried="500 users per arm, skewed noise: does the interval hold the true effect?",
+            right="95%",
+            verdict="right",
         ),
         "500 lognormal alarms": Figure(
             PAGE,
@@ -107,6 +134,9 @@ def _withheld(label: str, count: int, runs: int) -> None:
             "5.3% and 5.0% with 500",
             value=0.05,
             rounding=0.0005,
+            tried="500 users per arm, skewed noise, no effect: how often is one reported?",
+            right="5%",
+            verdict="right",
         ),
     },
 )
@@ -124,3 +154,13 @@ def mixed_adjustment(runs: int, rng: np.random.Generator) -> dict[str, Measured]
             _withheld(f"{label} alarms", runs - len(unlifted), runs)
             result[f"{label} alarms"] = share(alarms, len(unlifted))
     return result
+
+
+SECTIONS = (
+    Section(
+        "Mixed covariates: is a result right when a number and a category are adjusted for?",
+        "We made up {runs} experiments per row, with equal arms, where a number and a category of "
+        "three levels both move the outcome. Each was adjusted for both.",
+        (mixed_adjustment,),
+    ),
+)

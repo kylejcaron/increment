@@ -8,7 +8,7 @@ import polars as pl
 from scipy.stats import lognorm
 
 import increment as incr
-from validation._report import Figure, Measured, average, share, study
+from validation._report import Figure, Measured, Section, average, share, study
 
 GUIDE = "docs/guides/planning.md"
 SIZING = "docs/development/methods/sequential_sizing.md"
@@ -124,10 +124,20 @@ def _told(data: pl.DataFrame, spec: incr.Spec, words: tuple[str, ...] = TOLD) ->
     runs=6_000,
     figures={
         "lowest": Figure(
-            GUIDE, "power of a plan with looks, a lift that multiplies (lowest of 10)", "79 to 81%"
+            GUIDE,
+            "power of a plan with looks, a lift that multiplies (lowest of 10)",
+            "79 to 81%",
+            tried="Lift multiplies each value, weakest of 10 plans: how often is it found?",
+            right="80%",
+            verdict="right",
         ),
         "highest": Figure(
-            GUIDE, "power of a plan with looks, a lift that multiplies (highest of 10)", "79 to 81%"
+            GUIDE,
+            "power of a plan with looks, a lift that multiplies (highest of 10)",
+            "79 to 81%",
+            tried="Lift multiplies each value, strongest of 10 plans: how often is it found?",
+            right="80%",
+            verdict="right",
         ),
         "Normal + 10%": Figure(
             GUIDE,
@@ -135,6 +145,9 @@ def _told(data: pl.DataFrame, spec: incr.Spec, words: tuple[str, ...] = TOLD) ->
             "85% at +10%",
             value=0.85,
             rounding=0.005,
+            tried="Same amount added to everyone, +10%: how often is it found?",
+            right="80%",
+            verdict="plan too large",
         ),
         "Normal + 30%": Figure(
             GUIDE,
@@ -142,6 +155,9 @@ def _told(data: pl.DataFrame, spec: incr.Spec, words: tuple[str, ...] = TOLD) ->
             "92% at +30%",
             value=0.92,
             rounding=0.005,
+            tried="Same amount added to everyone, +30%: how often is it found?",
+            right="80%",
+            verdict="plan too large",
         ),
         "exponential x 0.9": Figure(
             GUIDE,
@@ -149,6 +165,9 @@ def _told(data: pl.DataFrame, spec: incr.Spec, words: tuple[str, ...] = TOLD) ->
             "85% at -10%",
             value=0.85,
             rounding=0.005,
+            tried="Each value cut by 10%: how often is it found?",
+            right="80%",
+            verdict="plan too large",
         ),
     },
 )
@@ -220,6 +239,9 @@ def _plan_hits(
             value=1 / 3,
             rounding=0.04,
             also=(("docs/differences.md", "from 1,000 users of whom 5% buy"),),
+            tried="From 1,000 past users, 5% buy: how often is its chance to find it under 70%?",
+            right="close to 0%",
+            verdict="too high: few users",
         ),
     },
 )
@@ -253,6 +275,9 @@ STORES += ((0.2, 0.0, 42, True), (0.02, 0.0, 1000, False))
             "more often asks for too many than for too few",
             kind="at least",
             value=0.5,
+            tried="From 20 past stores: how often does the plan ask for more than needed?",
+            right="50% or more",
+            verdict="right",
         ),
     },
 )
@@ -294,6 +319,9 @@ def few_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "almost to the end",
             kind="at least",
             value=0.95,
+            tried="Plan for +10%, no real effect: what share of the planned users is used?",
+            right="95% or more",
+            verdict="right",
         ),
     },
 )
@@ -323,10 +351,22 @@ ENDS = {"lowest": ("conversion 10%", 0.9, 0.5), "highest": ("lognormal 1", 0.2, 
     runs=2_000,
     figures={
         "lowest": Figure(
-            SIZING, "power of the plan first found lowest of 77", "0.790", near="Simulated power"
+            SIZING,
+            "power of the plan first found lowest of 77",
+            "0.790",
+            near="Simulated power",
+            tried="10% buy, 90% treated, 50% more buyers: how often is it found?",
+            right="80%",
+            verdict="right",
         ),
         "highest": Figure(
-            SIZING, "power of the plan first found highest of 77", "0.992", near="Simulated power"
+            SIZING,
+            "power of the plan first found highest of 77",
+            "0.992",
+            near="Simulated power",
+            tried="Skewed values cut by 50%, 20% treated: how often is it found?",
+            right="80%",
+            verdict="plan too large",
         ),
     },
 )
@@ -348,6 +388,9 @@ def end_plans(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "79%",
             kind="at least",
             near="77 simulated plans",
+            tried="All 77 plans, 200 experiments each: how often does the weakest find it?",
+            right="about 75%",
+            verdict="right",
         ),
     },
 )
@@ -450,3 +493,32 @@ def _power_of_plan(
                 hits += 1
                 break
     return share(hits, runs)
+
+
+SECTIONS = (
+    Section(
+        "Planning: with looks, does a plan find the effect as often as promised?",
+        "We planned experiments with 14 looks for an 80% chance to find the effect, then made "
+        "up at least {runs} of each and read them at every look. Values were bell-shaped, "
+        "long-tailed, mostly zero or ratios.",
+        (looks_power, no_lift),
+        "A plan that is too large costs users, not missed effects.",
+    ),
+    Section(
+        "Planning: is a size read from little past data enough?",
+        "We made up at least {runs} sets of past data, planned from each to find a lift of +5% "
+        "80% of the time, and compared with the true numbers. The stores were of 5 kinds; "
+        "the row shows the kind that did worst.",
+        (pilots, few_stores),
+        "With little past data a plan is rough. It carries the note small_pilot, with the "
+        "range of sizes, so plan from more users or stores where you can.",
+    ),
+    Section(
+        "Planning: do looks plans hold with unequal arms and skewed values?",
+        "We planned 50 looks for an 80% chance to find the change: 5% to 90% of users treated, "
+        "changes of -50% to +50%, up to 60,000 users. We made up each at least {runs} times.",
+        (end_plans, seventy_seven_plans),
+        "With only 200 experiments a plan, the lowest of 77 plans falls near 75% by luck, even "
+        "if every plan has 80%.",
+    ),
+)

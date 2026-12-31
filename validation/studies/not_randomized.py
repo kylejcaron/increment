@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, held, study
+from validation._report import Figure, Measured, Section, held, study
 
 PAGE = "docs/guides/not-randomized.md"
 LIMITS = "docs/limitations.md"
@@ -58,11 +58,20 @@ def _tables(people: int, runs: int, rng: np.random.Generator) -> list[pl.DataFra
             PAGE,
             "coverage where there is an interval, default, 200 people",
             "92%",
+            tried="200 people, default method: how often does the interval hold the true effect?",
+            right="95%",
+            verdict="a little low",
             near="at 200 people",
             also=((LIMITS, "not randomized"),),
         ),
         "aipw": Figure(
-            PAGE, "coverage where there is an interval, aipw, 200", "95%", near="holds 95% at 200"
+            PAGE,
+            "coverage where there is an interval, aipw, 200",
+            "95%",
+            near="holds 95% at 200",
+            tried='200 people, method="aipw": how often does the interval hold the true effect?',
+            right="95%",
+            verdict="right",
         ),
         "later 200": Figure(
             LATER,
@@ -90,6 +99,9 @@ def two_hundred_people(runs: int, rng: np.random.Generator) -> dict[str, Measure
             "coverage where there is an interval, default, 1,000 people",
             "93%",
             near="93% at 1,000",
+            tried="1,000 people, default method: how often does the interval hold the true effect?",
+            right="95%",
+            verdict="a little low",
         ),
         "later 1,000": Figure(
             LATER,
@@ -102,3 +114,14 @@ def two_hundred_people(runs: int, rng: np.random.Generator) -> dict[str, Measure
 def thousand_people(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     weighted = _coverage("iptw", _tables(1_000, runs, rng))
     return {"weighted": weighted, "later 1,000": weighted}
+
+
+SECTIONS = (
+    Section(
+        "Not randomized: when people chose for themselves, can the interval be trusted?",
+        "Who opted in depended clearly on one trait that also raised the outcome and the effect. "
+        "We made up {runs} experiments of each size and told the analysis about that trait.",
+        (two_hundred_people, thousand_people),
+        'Way out: method="aipw". All of this assumes you named every reason for the choice.',
+    ),
+)
