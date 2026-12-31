@@ -34,6 +34,7 @@ from increment.reading import (
 )
 from increment.spec import Spec, Unsplit, check_names
 from increment.summary import Summary
+from increment.unit_table import UnitTable
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
 OWN = 10  # an arm with this many results is judged on its own; below, it borrows from the rest
@@ -162,10 +163,38 @@ def bandit_weights(
                 refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
         keys, on_goal, on_bar = _results(arms, named)
     else:
-        keys, on_goal, on_bar, units, notes, unit = _table(arms, spec, given, named, bar, vary_by)
-    side, at = bar[1:] if bar else (None, None)
+        table = _table(arms, spec, given, named, bar, vary_by)
+        keys, on_goal, on_bar = table.keys, table.on_goal, table.on_bar
+        units, notes, unit = table.units, table.notes, table.unit
     if on_bar and isinstance(on_bar[0], _Rate):
         _check_share(bar)
+    return _weights_of(
+        keys,
+        on_goal,
+        on_bar,
+        lower=lower,
+        bar=bar,
+        units=units,
+        notes=notes,
+        unit=unit,
+        vary_by=vary_by,
+    )
+
+
+def _weights_of(
+    keys: list[str],
+    on_goal: list[_Rate | _Number],
+    on_bar: list[_Rate | _Number] | None,
+    *,
+    lower: bool,
+    bar: tuple[str, str, float] | None,
+    units: int | None,
+    notes: tuple[Note, ...],
+    unit: str | None,
+    vary_by: Sequence[str] | None,
+) -> BanditWeights:
+    """The weights of these arms, from each arm's chance to be the right pick."""
+    side, at = bar[1:] if bar else (None, None)
     right, clears = _chances(on_goal, lower, on_bar, side == "at_least", at)
     weights = [
         {"key": key, "weight_bps": weight}
@@ -338,6 +367,19 @@ def _steered(shares: list[float]) -> list[int]:
 # Reading a table: a unit's rows become the sums of its arm (§1.5).
 
 
+class _Table(NamedTuple):
+    """A table's arms, results, units and notes, and the rows that `vary_by=` reads."""
+
+    keys: list[str]
+    on_goal: list[_Rate | _Number]
+    on_bar: list[_Rate | _Number] | None
+    units: int
+    notes: tuple[Note, ...]
+    unit: str | None
+    rows: UnitTable | None  # None without `vary_by=`
+    needs: dict[str, Needs] | None  # what `rows` were read for; None without `vary_by=`
+
+
 def _table(
     data: object,
     spec: object,
@@ -345,14 +387,7 @@ def _table(
     named: list[tuple[str, str]],
     bar: tuple[str, str, float] | None,
     vary_by: Sequence[str] | None,
-) -> tuple[
-    list[str],
-    list[_Rate | _Number],
-    list[_Rate | _Number] | None,
-    int,
-    tuple[Note, ...],
-    str | None,
-]:
+) -> _Table:
     """As `_results`, from a table or a `Summary`, with its units and the notes on its values."""
     if spec is not None and not isinstance(spec, Spec):
         route = "spec=incr.Spec(...) or each option by its keyword"
@@ -363,19 +398,22 @@ def _table(
     used = None if spec.metrics is None else _metrics(spec.metrics, named)
     if bar and used and not isinstance(data, Summary) and used[1].kind == "conversion":
         _check_share(bar)  # nothing in the data could change it
+    rows: UnitTable | None = None
+    needs: dict[str, Needs] | None = None
     if isinstance(data, Summary):
         summary = data
         _check_by_unit(summary)
         check_summary(summary, spec if used is None else spec.replace(metrics=used))
     else:
         spec = _as_read(spec, used)
-        try:
-            summary = summary_of(data, spec)
-        except IncrementError as refused:
-            _refuse_table(refused)
         if vary_by is not None:
             needs = {named[0][1]: Needs(columns=tuple(vary_by), values=True)}
-            unit_table(data, spec, needs)  # read and checked as the groups of a bandit need them
+        try:
+            summary = summary_of(data, spec)
+            if needs is not None:
+                rows = unit_table(data, spec, needs)  # checked as a bandit's groups need
+        except IncrementError as refused:
+            _refuse_table(refused)
     used = used or _metrics(summary.metrics, named)
     # The allocation is read from the call's own spec: the reader's has none.
     keys = _arms(summary, allocation)
@@ -393,7 +431,16 @@ def _table(
         for metric in used
     ]
     units = sum(counted.units.values())
-    return keys, read[0], read[1] if len(read) > 1 else None, units, notes, spec.unit
+    return _Table(
+        keys,
+        read[0],
+        read[1] if len(read) > 1 else None,
+        units,
+        notes,
+        spec.unit,
+        rows,
+        needs,
+    )
 
 
 def _check_options(spec: Spec, data: object) -> None:
