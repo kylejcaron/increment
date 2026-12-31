@@ -276,4 +276,4 @@ The first line says whether the runs share one effect. The table gives the poole
 
 Long-term metrics, encouragement designs, and results that are not of a randomized experiment are not read. Where the model cannot be fitted, the forecast and the total are missing, with the reason `model_not_integrated`.
 
-The simulated shares, in the [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#11-what-was-measured), are approximate. A few very large effects can leave the total's range well below 95%, and uneven arms (9,000 to 1,000) can leave the next difference's range low. [The limitations](../limitations.md#track-record) list what no analysis here can tell you.
+The simulated shares, in the [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured), are approximate. A few very large effects can leave the total's range well below 95%, and uneven arms (9,000 to 1,000) can leave the next difference's range low. [The limitations](../limitations.md#track-record) list what no analysis here can tell you.
