@@ -132,7 +132,8 @@ def summary_of(
         reason, route = "a summary of a table holds whole windows and no days", PER_UNIT["route"]
         refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
     table = check_table(data, spec, needs, split_by(by, spec), control=None)
-    sums = partial(table.moments, _summed(table, needs), needs=needs)
+    summed = _summed(table, needs)
+    sums = partial(table.moments, summed, needs=needs)
     whole, splits = sums(None), {name: sums(held) for name, held in table.splits.items()}
     single = partial(single_precision, table.metrics, single=table.single())
     told = [note for by, held in {None: whole, **splits}.items() for note in single(held, by=by)]
@@ -151,6 +152,12 @@ def summary_of(
             for name, by in table.splits.items()
             for segment, held in table.in_segments(by).items()
             for arm, n in held.items()
+        },
+        waiting={
+            Slice(metric.name, arm): units
+            for metric in summed
+            if metric is not table.uptake
+            for arm, units in table.waiting(metric).items()
         },
         control=spec.control,
     )

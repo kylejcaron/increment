@@ -814,6 +814,16 @@ def test_a_table_of_days_gives_the_baseline_of_the_users_whose_window_is_over():
     assert found.variance == pytest.approx(13.0 * 11 / stats.chi2.ppf(0.2, 11), rel=1e-12)
 
 
+def test_a_summary_of_a_table_of_days_keeps_who_is_still_waiting(tmp_path):
+    """The same baseline as the table's, from the summary and from its file."""
+    metric = incr.mean("spent", days=3)
+    others = DAILY.with_columns(pl.col("user_id") + 100)  # a baseline needs an arm beside control's
+    users = pl.concat([DAILY.with_columns(arm=pl.lit("c")), others.with_columns(arm=pl.lit("t"))])
+    incr.summarize(users, metrics=[metric], arm="arm", control="c", **DAYS).save(tmp_path / "s")
+    found = Baseline.from_data(incr.load(tmp_path / "s"), metric)
+    assert (found.average, found.pilot.units, found.eligible) == (6.5, 12, 1.0)
+
+
 # Day 0 is 3 March. Each user of the pattern is a copy of 3, so that 12 units of each arm have a value.
 # Control: 2 of 4 users whose window is over took up within 3 days; the taker after its window and
 # the entrant on 8 March, whose window is not over, do not count. Treatment: 3 of 4 did.
