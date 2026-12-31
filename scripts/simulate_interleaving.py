@@ -39,8 +39,6 @@ WORLDS = {
     "almost the same": (1.0, 0.272, 0.05),
 }  # fmt: skip
 TMP_DIR = pathlib.Path("/tmp/simulate-interleaving")
-OUT_DIR = pathlib.Path(__file__).resolve().parents[1] / ".superpowers/sdd/2026-12-30-interleaving"
-SMALL_DIR = pathlib.Path("/tmp/simulate-interleaving-small")
 SHOWN_SCHEMA = {"user": pl.Int64, "request": pl.String, "position": pl.Int64,
                 "item": pl.Int64, "ranker": pl.String, "pair": pl.Int64}  # fmt: skip
 CLICK_SCHEMA = {"user": pl.Int64, "request": pl.String, "item": pl.Int64}
@@ -314,6 +312,8 @@ def run_checks(name: str) -> dict:
     diff = cn - cc
     z = float(diff.mean() / (diff.std(ddof=1) / math.sqrt(len(diff))))
     balanced = int(cc.sum() + cn.sum() + frame["agreed"].sum()) == int(frame["page"].sum())
+    if abs(z) >= 4:
+        raise RuntimeError(f"equal rankers differ: z={z:.2f}")
     hand = []
     keys = ("clicks_current", "clicks_new", "picks_current", "picks_new", "ab_current", "ab_new")
     for user in range(3):
@@ -354,11 +354,12 @@ def adjusted_stats(frame: pl.DataFrame, world: str, mode: str, executor) -> dict
     n = min(PRE_USERS, frame.height)
     pre = executor.map(before, [(u, world, mode) for u in range(n)], chunksize=500)
     pre = np.array(list(pre), float)
-    ac, an = frame["ab_current"], frame["ab_new"]
-    ra = np.corrcoef(pre, ac.to_numpy()[:n])[0, 1]
-    rb = np.corrcoef(pre, an.to_numpy()[:n])[0, 1]
+    ac, an = frame["ab_current"].to_numpy(), frame["ab_new"].to_numpy()
+    ra = np.corrcoef(pre, ac[:n])[0, 1]
+    rb = np.corrcoef(pre, an[:n])[0, 1]
     diff = float((an - ac).mean())
-    users = POWER_Z * 2 * (ac.var() * (1 - ra**2) + an.var() * (1 - rb**2)) / diff**2
+    var_c, var_n = np.var(ac, ddof=1), np.var(an, ddof=1)
+    users = POWER_Z * 2 * (var_c * (1 - ra**2) + var_n * (1 - rb**2)) / diff**2
     return {"corr_current": float(ra), "corr_new": float(rb), "users": float(users)}
 
 
@@ -480,7 +481,7 @@ def summarise(records: list[dict], truth: dict[str, tuple[float, float]]) -> dic
             "better": float(np.mean([f == "better" for f in found])),
             "worse": float(np.mean([f == "worse" for f in found])),
             "inconclusive": float(np.mean([f == "inconclusive" for f in found])),
-            "false_winner": float(np.mean([f != "inconclusive" for f in found])),
+            "false_winner": float(np.mean([f in ("better", "worse") for f in found])),
             "no_interval": float(np.mean(~has)),
             "coverage": float(np.mean(covered)) if has.any() else float("nan"),
         }
@@ -650,9 +651,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Simulate interleaved experiments.")
     parser.add_argument("--small", action="store_true", help="5,000 users, 100 experiments")
     parser.add_argument("--new", action="store_true", help="run only what the results file lacks")
+    parser.add_argument("--out", default="simulation-output", help="folder for the results")
     args = parser.parse_args()
     users, experiments = (5_000, 100) if args.small else (POOL_USERS, EXPERIMENTS)
-    out = SMALL_DIR if args.small else OUT_DIR
+    out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     path = out / "simulation-results.json"

@@ -106,11 +106,13 @@ Conversions with few events are not on this list: they are tested exactly and ho
 ### Two rankers in one list
 
 - It names a winner, not an effect size. The lift is of what users chose in the merged list, not of what a rollout would change, so there is no margin and no guardrail.
+- For two rankers that nearly agree, interleaving's own lift was 6.8%, against 0.8% for an A/B test of the same rankers. A win here can be a small gain; see [how it was checked](guides/interleaving.md#how-it-was-checked).
 - A merge takes items from each list one by one. What a ranker does with the list as a whole, such as variety or layout, is lost.
 - Side by side, a small difference between rankers can look large: users pick between items next to each other.
 - A slow ranker is not seen, since each user waits for both. A group kept on the present list alone can show a much slower one.
 - A winner here can lose an A/B test, as the two ask different questions. Confirm a change that matters with an ordinary experiment.
 - A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item.
+- A log that credits or drops clicks unevenly can name the wrong winner, and no check blocks it. In simulation, crediting clicks on items both rankers share to the new ranker named it in every run, and losing 10% of its clicks named the current ranker in 99.9% of runs.
 - Amounts such as order value are not meant to be read. The check for whole numbers stops an amount with decimals, not one in whole cents, and a few large values can make a difference look sure. Compare a yes or no column, such as "bought".
 
 ### Not randomized

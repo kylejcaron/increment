@@ -38,6 +38,10 @@ With `n < 2` the row reads `too_few_units`.
 
 `tests/test_interleaving.py`: against SciPy's `ttest_rel`, for a two-sided count the difference, its standard error, interval and p-value, and for a yes or no and for one side the p-value; each end of the lift's set against the closed form, where `(t̄ - (1 + ℓ) c̄) / √(V_t - 2(1 + ℓ) V_tc + (1 + ℓ)² V_c)` equals `±q` (`V_t`, `V_tc`, `V_c` the variances and covariance of the two means).
 
+## What the simulations hold it to
+
+`scripts/simulate_interleaving.py` draws users and clicks from a known model, for equal rankers and for four worlds that differ in how far apart the rankers are, under the `place` and `top` click models. The results are in [how it was checked](../../guides/interleaving.md#how-it-was-checked). The equal rows hold the false-winner rate and the interval's coverage to their bars. The faults hold the first-pick check and the log to what the verdict does with each. A fault that the verdict passes is a gap in the check, and that page lists it.
+
 ## What it does not combine with
 
 Refused before data is read: `by=`, `exposed=`, `date=`, `trend=`, `sequential=`, segment correction, ratios, retention, quantiles, custom statistics, long-term metrics, covariates, priors, `days=`, `method=`, margins (so guardrails) and `missing="skip"`. Refused when the table is read: saved totals, `incr.Exposures`, other than two rankers, two rows for one user and ranker. `incr.sample_size` does not size it. `role`, `better`, `alternative=`, `alpha=`, `fdr=`, `cap=`, `floor=` and saving work.

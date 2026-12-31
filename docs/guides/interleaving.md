@@ -231,6 +231,26 @@ A note says when fewer than 20 users are compared, or when a yes or no differs w
 - **Compare the present ranker with itself, both lists shuffled a little.** Swap some neighbours in each list at random, each list by its own draws and at the same rate. Neither side should win. Two identical lists have no competing items, so they test nothing; and a shuffle of one list only makes that side worse. The healthy outcome is a finding of `inconclusive`. Give the metric no role here, since a primary that is inconclusive reads `block`. A finding of `better` or `worse` (`higher` or `lower` without `better=`) points to a fault in the merge, the log or the counting. Chance alone gives such a finding in about 1 of 20 runs.
 - **Keep a small group on the present list alone,** beside the group with merged lists. Compare the two groups as an ordinary experiment (`arm="group"`, what each user did on the whole page). This can show that the merged page is much slower or does harm. A small group finds only large differences, and the merged page holds only part of the new ranker's items, so finding nothing does not show that the new ranker is safe.
 
+## How it was checked
+
+These runs use this release's code on simulated experiments whose true answer is known. [Simulated experiments](../validation.md#simulated-experiments) lists the other checks. The script that ran them is [in the repository](https://github.com/kylejcaron/increment/blob/2caf5898c8e05623b18bddfded44414ba5b00102/scripts/simulate_interleaving.py). Each size runs 2,000 experiments, with 100, 300, 1,000, 3,000 or 10,000 users. Clicks follow one of two models. In `place`, each position is looked at on its own chance. In `top`, users read down the page and stop after a click or by chance.
+
+**Two rankers that are equally good.** A winner was named in 3.7% to 5.9% of experiments, against a bar of 7.5%. The 95% intervals held the truth in 94.2% to 96.2%, against a bar of 92.5%. At 100 users a plain A/B test does worse on the same rankers: it names a winner in 7.8% (`place`) and 7.5% (`top`) of experiments, at or above the bar, and its intervals hold the truth in 92.2% and 92.4%, below it.
+
+**Two rankers that nearly agree.** In the "almost the same" world the rankers share about 9 of their top 10 items, averaged over each user's first three visits. The true lift measured by interleaving is 6.8% (`place`) and 7.5% (`top`). The A/B lift on the same rankers is 0.8% and 0.3%, as the two designs measure different things. At 1,000 users interleaving named the new ranker better in 53% (`place`) and 47% (`top`) of experiments, and at 10,000 users in every one. The A/B test named it in about 5% and about 3% at 10,000 users.
+
+**How many users.** The planning formula and the simulated count agree within 15%. For 80% power with rankers that are slightly better (`place`), interleaving needs 3,312 users and an A/B test needs 156,339. An A/B test that adjusts for each user's clicks before the test, using 60,000 users from before, needs 15,137.
+
+**Faults.** Each fault was put into equal rankers at 1,000 users, by `place`, and read by the verdict:
+
+- A merge that puts the new ranker first in 55%, 60% or 80% of pairs is blocked in every run.
+- Losing 10% of the new ranker's rows from the log is blocked in every run.
+- Drawing one coin for a whole list, not one per pair, is blocked in only 3.4% of runs.
+- Crediting clicks on items both rankers share to the new ranker names the new ranker in every run, and the check passes.
+- Losing 10% of the new ranker's clicks names the current ranker in 99.9% of runs, and nothing blocks it.
+
+The first-pick check guards the merge. It does not see a log that credits or drops clicks unevenly, so a clean merge does not protect against a log that is wrong in these ways.
+
 ## What it does not do yet
 
 These are refused, before any data is read where the call alone shows it.
