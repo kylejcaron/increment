@@ -454,8 +454,7 @@ def _scale(
         judged=sum(one in FINDINGS for one in findings),
     )
     estimates = [read.estimates[scale] for read in used.values()]
-    flags = [one.monitored for one in estimates]
-    monitored = [name for name, flag in zip(used, flags, strict=True) if flag]
+    monitored = [name for name, read in used.items() if read.estimates[scale].monitored]
     made = {"monitored": monitored}
     if len(used) < 2:
         return _Scale(replace(line, reason="too_few_experiments"), made, list(used))

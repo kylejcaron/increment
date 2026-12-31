@@ -351,4 +351,4 @@ At uneven arms with a few very large effects, the truth lay above the total's ra
 
 Long-term metrics, encouragement designs, and results that are not of a randomized experiment are not read.
 
-When the experiments' errors differ too much for the model to be fitted, the forecast and the total are missing, with the reason `model_not_integrated`, and the averages and the plain sum stay. If only the total cannot be made, the total alone is missing. The limits of the record are in [the limitations](../limitations.md#track-record).
+Where the model cannot be fitted, the forecast and the total are missing, with the reason `model_not_integrated`; the averages and counts stay. If only the total cannot be made, the total alone is missing. The limits of the record are in [the limitations](../limitations.md#track-record).

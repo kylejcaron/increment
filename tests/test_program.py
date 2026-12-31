@@ -224,11 +224,11 @@ def test_a_model_that_cannot_integrate_costs_only_the_forecast_and_the_total(tmp
     results = differences(case["y"], case["se"])
     found = tracked(tmp_path, results, {"experiment": list(results), "units": UNITS_TWO})
     y = case["y"]
-    line = lines(found)["diff"]
-    assert line.reason == "model_not_integrated"
-    assert line.average == pytest.approx(sum(y) / len(y), rel=1e-12)
-    assert line.average_lower < sum(y) / len(y) < line.average_upper
-    assert (line.chance_above_zero, line.next_lower, line.next_upper) == (None, None, None)
+    for line in found.lines:
+        assert line.reason == "model_not_integrated"
+        assert line.average_lower < line.average < line.average_upper
+        assert (line.chance_above_zero, line.next_lower, line.next_upper) == (None, None, None)
+    assert lines(found)["diff"].average == pytest.approx(sum(y) / len(y), rel=1e-12)
     assert "model_not_integrated" not in noted(found)
     shipped = found.shipped
     assert shipped.reason == "model_not_integrated"
@@ -374,7 +374,7 @@ def test_a_folder_in_place_of_a_store_is_refused(tmp_path):
     [(0.29, 0.29, "29%"), (0.979, 0.979, "98%"), (-1e-12, 0.0, " 1%")],
 )
 def test_a_chance_is_printed_as_the_nearest_percent(tmp_path, monkeypatch, chance, kept, shown):
-    # The model's inversion can end a rounding error outside [0, 1].
+    # A rounding error can put the chance just outside [0, 1].
     real = effects.fit
     monkeypatch.setattr(
         effects,

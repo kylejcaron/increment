@@ -49,7 +49,8 @@ def test_equal_weights_give_the_mean_of_the_effects(case):
     expected = CASES[case]["average_effect"]
     n = len(CASES[case]["y"])
     got = _fit(case, [1.0] * n)
-    assert got.total / n == pytest.approx(expected["estimate"], abs=1e-3 * _width(case))
+    width = expected["upper"] - expected["lower"]
+    assert got.total / n == pytest.approx(expected["estimate"], abs=1e-3 * width)
 
 
 def test_a_precisely_measured_launch_counts_as_measured():
@@ -102,4 +103,14 @@ def test_odd_programmes_stay_finite(y, se):
         assert 0.0 <= got.chance_above_zero <= 1.0
         assert got.next_lower < got.next_upper
         numbers = (got.next_lower, got.next_upper, got.total, got.total_lower, got.total_upper)
-        assert all(map(isfinite, numbers))
+        assert all(map(isfinite, [*numbers, *got.effects]))
+
+
+def test_the_units_of_the_estimates_do_not_change_the_answer_beyond_scale():
+    y, se = [1, 3, -2, 5], [1, 1, 1, 1]
+    unit = effects.fit(y, se)
+    tiny = effects.fit([v * 1e-12 for v in y], [s * 1e-12 for s in se])
+    assert tiny.chance_above_zero == pytest.approx(unit.chance_above_zero, abs=1e-9)
+    assert (tiny.next_lower * 1e12, tiny.next_upper * 1e12) == pytest.approx(
+        (unit.next_lower, unit.next_upper), rel=1e-6
+    )
