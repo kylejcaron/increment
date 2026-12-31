@@ -206,7 +206,8 @@ shape: (1, 2)
 | `not_randomized` | Units chose their arm. | Leave it out, or analyse it as a different question. |
 | `allocation_mismatch` | The arms were not split as planned. | Find the cause first. |
 | `trigger_mismatch` | Triggered units were not split as planned. | Find the cause first. |
-| `no_row` | Several treatment arms and no `arm=`, or the metric's name is wrong. | Pass `arm=`, or check the name. |
+| `no_row` | No row for the metric and arm: several treatment arms and no `arm=`, a wrong metric name, or a result by segment. | Pass `arm=`, check the name, or analyze without `by=`. |
+| `other_design` | An encouragement or an interleaved design, which measures another effect than giving the change to everyone. | Leave it out of the record. |
 | `shared_index` | A long-term metric. Its error shares the index's weights, which an average does not shrink. | Leave it out of the record. |
 | `no_plain_estimate` | No arm averages, errors or counts, or an arm has under two units. | Analyse again with this release, or leave it out. |
 | `no_error_on_scale` | No error on this scale. | Analyse again, or leave it out. |
