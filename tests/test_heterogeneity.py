@@ -555,6 +555,8 @@ def test_a_segment_is_compared_whatever_the_selection_withholds(tmp_path):
     picked, plain = of_places(arms), of_places(arms, segment_correction="none")
     assert picked.row(segment="z").reason == "weak_denominator"
     assert plain.row(segment="z").reason is None
+    kept, shown = picked.row(segment="z"), plain.row(segment="z")
+    assert (kept.log_lift_se, kept.diff_se, kept.df) == (shown.log_lift_se, shown.diff_se, shown.df)
     picked.save(tmp_path / "result.json")
     expected = HET.test(plain)
     assert [row.finding for row in expected.rows] == ["differs"] * 2
