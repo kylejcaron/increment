@@ -199,7 +199,6 @@ def test_a_gap_that_cancels_on_average_shows_by_tenth():
     assert check.trend().experiments == 1 and check.trend().mean is None  # pooled from three on
 
 
-@pytest.mark.integration
 def test_users_in_an_arm_without_an_estimate_do_not_move_the_tenths():
     # A lone user's arm has no estimate, so it is left out of the tenths; that user must not shift
     # the other arms' tenths.
