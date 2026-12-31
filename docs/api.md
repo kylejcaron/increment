@@ -348,11 +348,13 @@ Decision(verdict='pass', reasons=(), metrics={}, arms={'treatment': Verdict(verd
 frame = result.to_frame()  # at most 12 columns; detail="full" has them all
 result.save("checkout.result")  # incr.load("checkout.result") gives it back, with its spec
 incr.dashboard.html(
-    df, spec, path="checkout.html", parts=["answer", "results"]
-)  # the board: the answer and the effects; .show(df, spec) in a notebook
+    df, spec, path="checkout.html", parts=["readout", "report"]
+)  # the readout and the report; .show(df, spec) in a notebook
+# in a notebook: the effects with their intervals drawn
+table = incr.dashboard.table(result, symbols={"revenue": "$"})
 ```
 
-For a slide, copy the page's Results table, which says `+5.6%` and not `0.0561`; every table there is also a CSV.
+For a slide, copy the Readout's table, which says `+5.6%` and not `0.0561`; the Report has every number as CSV. `incr.dashboard.table` is that table, with interval bars, for a notebook. The dashboard needs `pip install "increment[dashboard]"`.
 
 To keep every run of an experiment, with what was decided and by whom, use a [store](guides/store.md).
 
@@ -421,7 +423,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `alpha` | the chance of a false alarm, shared by the primaries and arms | `0.05` | |
 | `alternative` | `"two-sided"`; `"greater"` or `"less"` looks for a change in that direction only, in every metric without a margin | `"two-sided"` | |
 | `fdr` | the share of false alarms allowed among selected secondaries | `0.10` | |
-| `segment_correction`, `segment_fdr` | how segments are selected: `"fdr"`, `"bonferroni"`, `"none"`; the share for `"fdr"` | `"fdr"`, `0.10`; with `trend=` or an encouragement `"none"`; with `"asymptotic"` looks `"bonferroni"` | |
+| `segment_correction`, `segment_fdr` | how segments are selected: `"fdr"`, `"bonferroni"`, `"none"`; the share for `"fdr"` | `"fdr"`, `0.10` or with looks what `fdr` is; with `trend=` or an encouragement `"none"`; with `"asymptotic"` looks `"bonferroni"` | |
 | `exposed` | the column of when a unit entered | | with `sequential=`, `trend=`, `days=`, `incr.retention` |
 | `date` | the column of each row's day, when rows are per user and day. A user without any row [is not counted](guides/days.md) | | with `trend=`, `days=`, `incr.retention` |
 | `trend` | `"cumulative"`, `"daily"` or `"completed"`: a row per day, to watch | one row | |

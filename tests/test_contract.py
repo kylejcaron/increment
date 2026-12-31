@@ -589,6 +589,7 @@ def test_a_name_is_taken_from_wherever_it_is_declared_once():
         ({"design": Encouragement(uptake="d")}, ("none", 0.10)),
         ({"design": DRAWN, "sequential": Sequential(method="asymptotic")}, ("bonferroni", 0.10)),
         ({"design": DRAWN, "sequential": EXACT}, ("fdr", 0.10)),
+        ({"design": DRAWN, "sequential": EXACT, "fdr": 0.05}, ("fdr", 0.05)),  # looks share it
         ({"trend": "cumulative"}, ("none", 0.10)),
         ({"trend": "cumulative", "segment_correction": "bonferroni"}, ("bonferroni", 0.10)),
     ],

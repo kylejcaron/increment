@@ -805,8 +805,15 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+dashboard = [
+    { name = "coeftable" },
+    { name = "great-tables" },
+    { name = "pandas" },
+]
 demo = [
+    { name = "coeftable" },
     { name = "duckdb" },
+    { name = "great-tables" },
     { name = "ibis-framework", extra = ["duckdb"] },
     { name = "increment-metrics" },
     { name = "packaging" },
@@ -865,7 +872,11 @@ warehouse-backends = [
 
 [package.metadata]
 requires-dist = [
+    { name = "coeftable", marker = "extra == 'dashboard'", specifier = ">=0.16,<0.17" },
+    { name = "coeftable", marker = "extra == 'demo'", specifier = ">=0.16,<0.17" },
     { name = "duckdb", marker = "extra == 'demo'", specifier = ">=1.4.3,<2" },
+    { name = "great-tables", marker = "extra == 'dashboard'", specifier = ">=0.23" },
+    { name = "great-tables", marker = "extra == 'demo'", specifier = ">=0.23" },
     { name = "ibis-framework", marker = "extra == 'demo'", specifier = ">=12.0.0" },
     { name = "ibis-framework", marker = "extra == 'warehouse'", specifier = ">=12.0.0" },
     { name = "ibis-framework", extras = ["duckdb"], marker = "extra == 'demo'", specifier = ">=12.0.0" },
@@ -876,8 +887,10 @@ requires-dist = [
     { name = "numpy", marker = "python_full_version >= '3.14'", specifier = ">=2.3.2" },
     { name = "packaging", marker = "extra == 'demo'", specifier = ">=24.0" },
     { name = "packaging", marker = "extra == 'warehouse'", specifier = ">=24.0" },
+    { name = "pandas", marker = "python_full_version >= '3.14' and extra == 'dashboard'", specifier = ">=2.3.3" },
     { name = "pandas", marker = "python_full_version >= '3.14' and extra == 'demo'", specifier = ">=2.3.3" },
     { name = "pandas", marker = "python_full_version >= '3.14' and extra == 'warehouse'", specifier = ">=2.3.3" },
+    { name = "pandas", marker = "extra == 'dashboard'", specifier = ">=2.3.0,<4" },
     { name = "pandas", marker = "extra == 'demo'", specifier = ">=2.3.0,<4" },
     { name = "pandas", marker = "extra == 'warehouse'", specifier = ">=2.3.0,<4" },
     { name = "pyarrow", marker = "extra == 'demo'", specifier = ">=23.0.1,!=25.0.0" },
@@ -891,7 +904,7 @@ requires-dist = [
     { name = "sqlglot", marker = "extra == 'demo'", specifier = ">=29.0.1,<30.18" },
     { name = "sqlglot", marker = "extra == 'warehouse'", specifier = ">=29.0.1,<30.18" },
 ]
-provides-extras = ["demo", "metric-definitions", "warehouse"]
+provides-extras = ["dashboard", "demo", "metric-definitions", "warehouse"]
 
 [package.metadata.requires-dev]
 core-test = [
