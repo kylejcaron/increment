@@ -17,8 +17,7 @@ from increment import exact
 from increment.cells import SIZE, Key, Test
 from increment.exact import Counts, compare, interval, p_value
 from increment.moments import bernoulli, centred
-
-from .references import cases
+from validation._tools import cases
 
 BOTH = (0.025, 0.025)
 TABLES = [
