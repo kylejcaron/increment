@@ -111,7 +111,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - A slow ranker is not seen, since each user waits for both. A group kept on the present list alone can show a much slower one.
 - A winner here can lose an A/B test, as the two ask different questions. Confirm a change that matters with an ordinary experiment.
 - A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item.
-- Amounts such as order value are not meant to be read. The check for whole numbers stops an amount with decimals, not one in whole cents, and a few large values can make a difference look sure. Compare a yes or no column, or give the metric a `cap=`.
+- Amounts such as order value are not meant to be read. The check for whole numbers stops an amount with decimals, not one in whole cents, and a few large values can make a difference look sure. Compare a yes or no column, such as "bought".
 
 ### Not randomized
 
