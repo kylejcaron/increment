@@ -112,7 +112,7 @@ def _summed(
             if needs.get(metric.name, Needs()).values:
                 refuse_summed(metric)
         reason = "a unit's days are put together from its rows in memory, not in the warehouse"
-        route = "incr.summarize(<the table as a dataframe>, ...) or incr.analyze(<the table>, ...)"
+        route = "data=<the table>.to_polars(), or incr.Exposures(<its units>, ..., measures=...)"
         refuse("unsupported", field="date", value=spec.date, route=route, reason=reason)
     source.kept = True
     return source

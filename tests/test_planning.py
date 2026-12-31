@@ -786,6 +786,144 @@ def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):
         assert encouraged.eligible == 1.0
 
 
+DAY = datetime(2025, 3, 3)
+# 12 users enter on 3 March and spend their number then, and 10 more 3 days later: outside a window
+# of 3 days. 2 enter on 8 March, whose window ends after the table's last day, 9 March.
+DAILY = pl.DataFrame(
+    [(u, 0, 0, float(u)) for u in range(1, 13)]
+    + [(u, 3, 0, 10.0) for u in range(1, 7)]
+    + [(u, 5, 5, 100.0) for u in (13, 14)]
+    + [(13, 6, 5, 0.0)],
+    schema=["user_id", "after", "entry", "spent"],
+    orient="row",
+).select(
+    "user_id",
+    "spent",
+    day=pl.lit(DAY.date()) + pl.duration(days="after"),
+    entered=pl.lit(DAY.date()) + pl.duration(days="entry"),
+)
+DAYS = {"unit": "user_id", "date": "day", "exposed": "entered"}
+
+
+def test_a_table_of_days_gives_the_baseline_of_the_users_whose_window_is_over():
+    """Users 1 to 12, whose values are 1 to 12: mean 6.5, variance 13, raised for 11 degrees of
+    freedom at 80% (method note, §1.2). The two whose window is not over would have a value."""
+    found = Baseline.from_data(DAILY, incr.mean("spent", days=3), **DAYS)
+    assert (found.average, found.pilot.units, found.eligible) == (6.5, 12, 1.0)
+    assert found.pilot.variance == pytest.approx(13.0, rel=1e-12)
+    assert found.variance == pytest.approx(13.0 * 11 / stats.chi2.ppf(0.2, 11), rel=1e-12)
+
+
+def test_a_summary_of_a_table_of_days_keeps_who_is_still_waiting(tmp_path):
+    """The same baseline as the table's, from the summary and from its file."""
+    metric = incr.mean("spent", days=3)
+    others = DAILY.with_columns(pl.col("user_id") + 100)  # a baseline needs an arm beside control's
+    users = pl.concat([DAILY.with_columns(arm=pl.lit("c")), others.with_columns(arm=pl.lit("t"))])
+    incr.summarize(users, metrics=[metric], arm="arm", control="c", **DAYS).save(tmp_path / "s")
+    found = Baseline.from_data(incr.load(tmp_path / "s"), metric)
+    assert (found.average, found.pilot.units, found.eligible) == (6.5, 12, 1.0)
+
+
+# Day 0 is 3 March. Each user of the pattern is a copy of 3, so that 12 units of each arm have a value.
+# Control: 2 of 4 users whose window is over took up within 3 days; the taker after its window and
+# the entrant on 8 March, whose window is not over, do not count. Treatment: 3 of 4 did.
+UPTAKE_PATTERN = [
+    ("c", 0, [(0, 1, 10.0)]),  # takes up on the day of entry
+    ("c", 0, [(0, 0, 4.0), (2, 1, 6.0)]),  # takes up on day 2
+    ("c", 0, [(0, 0, 2.0), (4, 1, 3.0)]),  # takes up on day 4, after the window
+    ("c", 0, [(0, 0, 5.0)]),  # never takes up
+    ("c", 5, [(5, 0, 1.0), (6, 0, 0.0)]),  # enters on 8 March, its window ends after 9 March
+    ("t", 0, [(0, 0, 3.0), (1, 1, 2.0)]),  # takes up on day 1
+    ("t", 0, [(0, 1, 9.0)]),  # takes up on the day of entry
+    ("t", 0, [(0, 0, 1.0), (3, 1, 7.0)]),  # takes up on day 3, after the window
+    ("t", 0, [(0, 0, 2.0), (2, 1, 2.0)]),  # takes up on day 2
+    ("t", 5, [(5, 1, 4.0)]),  # enters on 8 March and has taken up, but its window is not over
+]
+UPTAKE_ROWS = [
+    (100 * copy + number, arm, entry, day, took, spent)
+    for copy in range(3)
+    for number, (arm, entry, shown) in enumerate(UPTAKE_PATTERN)
+    for day, took, spent in shown
+]
+UPTAKE_DAILY = pl.DataFrame(
+    UPTAKE_ROWS, schema=["user_id", "arm", "entry", "after", "took", "spent"], orient="row"
+).select(
+    "user_id",
+    "arm",
+    "took",
+    "spent",
+    day=pl.lit(DAY.date()) + pl.duration(days="after"),
+    entered=pl.lit(DAY.date()) + pl.duration(days="entry"),
+)
+# Treatment enters on 3 March; control's 2 users enter on 10 March, after the table's last day, 9
+# March, so no control unit has entered by then.
+NO_CONTROL_YET = pl.DataFrame(
+    [(u, "t", 0, 0, float(u)) for u in range(1, 13)] + [(u, "c", 7, 6, 1.0) for u in (13, 14)],
+    schema=["user_id", "arm", "entry", "after", "spent"],
+    orient="row",
+).select(
+    "user_id",
+    "arm",
+    "spent",
+    day=pl.lit(DAY.date()) + pl.duration(days="after"),
+    entered=pl.lit(DAY.date()) + pl.duration(days="entry"),
+)
+
+
+def test_uptake_from_a_table_of_days_counts_takers_within_their_days():
+    """Control 2 of 4 and treatment 3 of 4 took up in their window: 3/4 - 2/4 = 0.25."""
+    design = incr.Encouragement(uptake="took", uptake_days=3)
+    found = Baseline.from_data(
+        UPTAKE_DAILY, incr.mean("spent", days=3), arm="arm", control="c", design=design, **DAYS
+    )
+    assert found.uptake == pytest.approx(3 / 4 - 2 / 4, rel=1e-12)
+
+
+def test_uptake_with_no_unit_whose_window_is_over_is_refused_not_divided():
+    """Every row is on 3 March, so a 7-day uptake window is over for no unit: the share is refused."""
+    first_day = UPTAKE_DAILY.filter(pl.col("day") == DAY.date())
+    design = incr.Encouragement(uptake="took", uptake_days=7)
+    with pytest.raises(OutOfRange) as refused:
+        Baseline.from_data(
+            first_day, incr.mean("spent", days=1), arm="arm", control="c", design=design, **DAYS
+        )
+    assert refused.value.field == "uptake"
+
+
+@pytest.mark.integration
+def test_a_table_of_days_and_the_same_users_in_a_warehouse_give_one_baseline():
+    con = connect()
+    users = DAILY.group_by("user_id").agg(pl.col("entered").first(), arm=pl.lit("all"))
+    paid = DAILY.select(
+        "user_id", "spent", ts=pl.col("day").cast(pl.Datetime) + timedelta(hours=12)
+    )
+    data = incr.Exposures(
+        con.create_table("users", users.to_arrow()),
+        unit="user_id",
+        arm="arm",
+        exposed="entered",
+        start="2025-03-03",
+        observed_through="2025-03-09",
+        measures={
+            "spent": incr.measure.total(
+                incr.measure.Events(con.create_table("paid", paid.to_arrow()), time="ts"),
+                "spent",
+                days=3,
+            )
+        },
+    )
+    stored = Baseline.from_data(data, incr.mean("spent"), control="all")
+    found = Baseline.from_data(DAILY, incr.mean("spent", days=3), **DAYS)
+    there = (stored.average, stored.eligible, stored.pilot.units)
+    assert (found.average, found.eligible, found.pilot.units) == there
+    assert found.variance == pytest.approx(stored.variance, rel=1e-12)
+    with pytest.raises(Unsupported) as refused:
+        Baseline.from_data(
+            con.create_table("daily", DAILY.to_arrow()), incr.mean("spent", days=3), **DAYS
+        )
+    assert refused.value.field == "date" and ".to_polars()" in refused.value.route
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("picked", [1.0, 0.5])
 def test_clusters_still_waiting_are_not_clusters_without_a_value(picked):
@@ -1430,6 +1568,31 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
             "and control=",
         ),
         (lambda: incr.power(CLUSTERS, lift=0.1, n_control=9), InvalidData, "n_control", "clusters"),
+        (
+            lambda: Baseline.from_data(
+                NO_CONTROL_YET, incr.quantile("spent", 0.5), arm="arm", control="c", **DAYS
+            ),
+            OutOfRange,
+            "data",
+            "data=",
+        ),
+        (
+            lambda: incr.sample_size(
+                Baseline.from_data(DAILY.unique("user_id"), incr.mean("spent"), unit="user_id"),
+                incr.Spec(
+                    metrics=[incr.mean("spent", days=3)],
+                    arm="arm",
+                    control="all",
+                    unit="user_id",
+                    date="day",
+                    exposed="entered",
+                ),
+                lift=0.1,
+            ),
+            InvalidArgument,
+            "baseline",
+            "date=",
+        ),
         (lambda: incr.mde(RATE, n_control=8), OutOfRange, "power", "larger n_control="),
         (lambda: incr.mde(SPEND, n_control=50, power=0.05), OutOfRange, "power", "above 0.05"),
         (lambda: Baseline.from_data(TABLE, incr.mean("same")), OutOfRange, "data", "incr.Basel"),

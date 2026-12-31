@@ -69,12 +69,14 @@ def refuse_other(
     if read == asked:
         return
     right = _measure(metric, covariates=True)
+    windowed = metric.days is not None or metric.band is not None
+    window = ", unit='<column>', date='<column>', exposed='<column>'" if windowed else ""
     design = ", design=<the same design>" if designed else ""
     refuse(
         "conflicting_option",
         field="baseline",
         value=measured.name,
-        route=f"baseline=incr.Baseline.from_data(<the same past users>, {right!r}{design})",
+        route=f"baseline=incr.Baseline.from_data(<the same past users>, {right!r}{window}{design})",
         reason=f"it was read from {_measure(measured, covariates=gains)!r}, not from {right!r}",
     )
 
@@ -281,7 +283,8 @@ def _eligible(metric: Metric, control: str, valued: int, source: Summary | UnitT
     window is not over yet would have a value there.
     """
     if isinstance(source, UnitTable):
-        return valued / source.assigned().units[control]
+        over = source.assigned().units[control] - source.waiting(metric).get(control, 0)
+        return valued / max(over, valued, 1)
     every = source.arms.units[control]
     picked = every if source.trigger is None else source.trigger.arms.units[control]
     over = picked - source.waiting.get(Slice(metric.name, control), 0)
@@ -322,7 +325,8 @@ def _pilot_table(
     if stored := source_of(data):
         data, spec = _units.require(stored, "units")(data, spec)
     if uptake is not None:
-        spec = spec.replace(metrics=(*spec.metrics, conversion(uptake, name="(uptake)")))
+        days = spec.design.uptake_days
+        spec = spec.replace(metrics=(*spec.metrics, conversion(uptake, name="(uptake)", days=days)))
         if log:  # a unit whose days to take up are not over has no value of it yet
             data = nw.from_native(data).drop_nulls(uptake).to_native()
     control = spec.names()["control"]
@@ -525,12 +529,23 @@ def _clustered(
 
 
 def _uptake(table: UnitTable, control: str) -> float:
-    """The share that took up because of the encouragement, the same in every treatment arm."""
-    took = table.columns(table.metrics[-1])[table.metrics[-1].outcome]
-    totals = np.bincount(table.arm, weights=took, minlength=len(table.arms))
-    units = table.count()
+    """The share that took up because of the encouragement, the same in every treatment arm.
+
+    A unit whose window for uptake is not over has no value of it yet, so it is left out.
+    """
+    metric = table.metrics[-1]
+    took = table.columns(metric)[metric.outcome]
+    known = ~np.isnan(took)
+    totals = np.bincount(table.arm[known], weights=took[known], minlength=len(table.arms))
+    counts = np.bincount(table.arm[known], minlength=len(table.arms))
+    if not counts.all():
+        arm = table.arms[int(np.flatnonzero(counts == 0)[0])]
+        reason = f"no unit of {arm} has its uptake window over by the last day"
+        route = "a smaller uptake_days=, or data= with days past each unit's first exposure"
+        refuse("out_of_range", field="uptake", value=metric.outcome, route=route, reason=reason)
     shares = {
-        arm: Fraction(int(total), units[arm]) for arm, total in zip(table.arms, totals, strict=True)
+        arm: Fraction(int(total), int(count))
+        for arm, total, count in zip(table.arms, totals, counts, strict=True)
     }
     base = shares.pop(control)
     gains = {arm: float(share - base) for arm, share in shares.items()}
