@@ -28,7 +28,7 @@ docs/guides/caps.md
 
 All 5 numbers match the docs.
 
-"yes" means the difference is small enough to be simulation noise.
+"yes" means the number agrees with the docs: within simulation noise, or to the rounding of an exact sum.
 "±" is that noise: one standard error.
 ```
 

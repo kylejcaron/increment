@@ -158,8 +158,9 @@ def test_no_line_is_wider_than_the_terminal(tmp_path, capsys, monkeypatch, width
     )
     (tmp_path / "guide.md").write_text("it is right half of the time")
     figure = Figure("guide.md", claim, "half", value=0.5, rounding=0.1)
-    for argv in (["--list"], []):
-        main(argv, declared(figure, 0.52, 0.03), tmp_path)
+    # 0.9 is a NO, so this run prints a Needs a look table as well.
+    for argv, value in ((["--list"], 0.52), ([], 0.52), ([], 0.9)):
+        main(argv, declared(figure, value, 0.03), tmp_path)
         printed = capsys.readouterr().out
         assert max(map(len, printed.splitlines())) <= width
         assert claim.capitalize() in claims(printed)
@@ -211,7 +212,7 @@ def test_a_run_of_another_size_is_held_to_the_noise_of_the_pages(tmp_path, capsy
     assert "3,000" in capsys.readouterr().err
 
 
-def test_two_studies_of_a_page_share_one_table(tmp_path, capsys):
+def test_two_topics_that_share_a_page_print_one_table(tmp_path, capsys):
     (tmp_path / "guide.md").write_text("9.8% and 5%")
 
     @study(runs=400, figures={"a": Figure("guide.md", "false alarms", "9.8%")})
@@ -222,7 +223,7 @@ def test_two_studies_of_a_page_share_one_table(tmp_path, capsys):
     def two(runs, rng):
         return {"b": Measured(0.05, 0.003)}
 
-    assert main(["guide"], {"guide": [one, two]}, tmp_path) == 0
+    assert main(["guide", "other"], {"guide": [one], "other": [two]}, tmp_path) == 0
     lines = capsys.readouterr().out.splitlines()
     table = [line for line in lines if line.startswith("|")]
     assert len(table) == 4  # the head, its rule and the two rows

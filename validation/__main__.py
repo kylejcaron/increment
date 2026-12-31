@@ -27,7 +27,10 @@ MOVED = (
     'See "A\xa0figure\xa0that\xa0moved" in validation/README.md'
 )
 ABSENT = "the page no longer shows the text that the study looks for"
-YES = '"yes" means the difference is small enough to be simulation noise.'
+YES = (
+    '"yes" means the number agrees with the docs: within simulation noise, '
+    "or to the rounding of an exact sum."
+)
 NOISE = '"±" is that noise: one standard error.'
 QUICK = "This was a quick run with fewer simulations than usual, so it can miss a real change."
 RUN_HEAD = ("What was measured", "Docs say", "We measured", "Match")
@@ -142,21 +145,21 @@ def _about(figure: Figure, lacking: str | None) -> str:
 
 
 def _wrap(text: str, width: int, rest: str = "") -> str:
-    """Lines of the width; a word or a path that is longer by itself is left whole."""
+    """Lines of the width; a word longer than the width is broken across lines."""
     return textwrap.fill(
         text,
         width,
         subsequent_indent=rest,
-        break_long_words=False,
+        break_long_words=True,
         break_on_hyphens=False,
     ).replace("\xa0", " ")
 
 
-def _table(headers: Sequence[str], rows: Sequence[Sequence[str]], width: int, wrap: int = 0) -> str:
-    """A table as wide as its cells; its `wrap` column wraps to fit the width, never under 16."""
+def _table(headers: Sequence[str], rows: Sequence[Sequence[str]], width: int) -> str:
+    """A table as wide as its cells; its first column wraps to fit the width, never under 16."""
     sizes = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]
-    rest = sum(sizes) - sizes[wrap] + 3 * len(sizes) + 1  # the borders and the gaps
-    sizes[wrap] = max(16, min(sizes[wrap], width - rest))
+    rest = sum(sizes) - sizes[0] + 3 * len(sizes) + 1  # the borders and the gaps
+    sizes[0] = max(16, min(sizes[0], width - rest))
 
     def line(cells: Sequence[str]) -> str:
         return (
@@ -167,10 +170,10 @@ def _table(headers: Sequence[str], rows: Sequence[Sequence[str]], width: int, wr
 
     lines = [line(headers), "|" + "|".join("-" * (size + 2) for size in sizes) + "|"]
     for row in rows:
-        parts = _wrap(row[wrap], sizes[wrap], rest="  ").split("\n")
+        parts = _wrap(row[0], sizes[0], rest="  ").split("\n")
         for number, part in enumerate(parts):
             cells = list(row) if number == 0 else [""] * len(row)
-            cells[wrap] = part
+            cells[0] = part
             lines.append(line(cells))
     return "\n".join(lines)
 
@@ -302,65 +305,59 @@ def main(
         parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(studies))}")
     width = max(60, shutil.get_terminal_size((80, 24)).columns)
     headers = LIST_HEAD if args.list else RUN_HEAD
-    shown = False
-
-    def show(block: str) -> None:
-        nonlocal shown
-        print(f"\n{block}" if shown else block)
-        shown = True
-
     entries: list[Entry] = []
     failures: list[tuple[str, str]] = []  # each failed study, with its reason
     quick = False  # whether a study ran at fewer runs than its own
     for name in args.names or studies:
         found = studies[name]
-        group: list[Entry] = []
-        failed: list[tuple[str, str]] = []
         if isinstance(found, Exception):
-            failed.append((name, _reason(found)))
-        else:
-            for one in found:
-                label = f"{name}.{one.name}"
-                if args.list:
-                    group += _listed(label, one, root)
-                    continue
-                runs = one.runs if args.runs is None else args.runs
-                quick |= runs < one.runs
-                title = _title(one, runs)
-                print(f"running {label}, {title} ...", end="", file=sys.stderr, flush=True)
-                start = time.perf_counter()
-                try:
-                    group += _measure(label, one, runs, root)
-                except Exception as error:
-                    failed.append((label, _reason(error)))
-                if sys.stderr.isatty():
-                    print("\r\x1b[K", end="", file=sys.stderr, flush=True)
-                else:
-                    print(f" {_took(time.perf_counter() - start)}", file=sys.stderr, flush=True)
-        pages: dict[str, list[Entry]] = {}
-        for entry in group:
-            pages.setdefault(entry.page, []).append(entry)
-        for page, rows in pages.items():
-            cells = [_cells(e, listing=args.list) for e in rows]
-            show(f"{page}\n\n{_table(headers, cells, width)}")
-        if failed:
-            show(
-                "\n".join(
-                    _wrap(f"{label} {reason}", width, rest="    ") for label, reason in failed
-                )
-            )
-        entries += group
-        failures += failed
+            failures.append((name, _reason(found)))
+            continue
+        for one in found:
+            label = f"{name}.{one.name}"
+            if args.list:
+                entries += _listed(label, one, root)
+                continue
+            runs = one.runs if args.runs is None else args.runs
+            quick |= runs < one.runs
+            title = _title(one, runs)
+            print(f"running {label}, {title} ...", end="", file=sys.stderr, flush=True)
+            start = time.perf_counter()
+            try:
+                entries += _measure(label, one, runs, root)
+            except Exception as error:
+                failures.append((label, _reason(error)))
+            if sys.stderr.isatty():
+                print("\r\x1b[K", end="", file=sys.stderr, flush=True)
+            else:
+                print(f" {_took(time.perf_counter() - start)}", file=sys.stderr, flush=True)
+    pages: dict[str, list[Entry]] = {}
+    for entry in entries:
+        pages.setdefault(entry.page, []).append(entry)
+    blocks = [
+        f"{page}\n\n{_table(headers, [_cells(e, listing=args.list) for e in rows], width)}"
+        for page, rows in pages.items()
+    ]
+    if failures:
+        blocks.append(
+            "\n".join(_wrap(f"{label} {reason}", width, rest="    ") for label, reason in failures)
+        )
     summary = _summary(entries, len(failures), listing=args.list)
     if summary:
-        show("\n".join(_wrap(line, width) for line in summary))
-    needs = [(e.study, *_cells(e, listing=args.list)) for e in entries if e.kind != "same"]
-    needs += [(label, reason, *([""] * (len(headers) - 1))) for label, reason in failures]
+        blocks.append("\n".join(_wrap(line, width) for line in summary))
+    needs: list[tuple[str, ...]] = []
+    for entry in entries:
+        if entry.kind != "same":
+            claim, *cells = _cells(entry, listing=args.list)
+            needs.append((f"{entry.study}: {claim}", *cells))
+    needs += [(f"{label}: {reason}", *([""] * (len(headers) - 1))) for label, reason in failures]
     if needs:
-        show("Needs a look:\n" + _table(("Study", *headers), needs, width, wrap=1))
+        blocks.append("Needs a look:\n" + _table(headers, needs, width))
     legend = _legend(entries, quick=quick, listing=args.list)
     if legend:
-        show("\n".join(_wrap(line, width) for line in legend))
+        blocks.append("\n".join(_wrap(line, width) for line in legend))
+    if blocks:
+        print("\n\n".join(blocks))
     return 1 if needs else 0
 
 
