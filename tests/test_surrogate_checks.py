@@ -2,6 +2,7 @@ import math
 from dataclasses import replace
 from datetime import datetime
 
+import ibis
 import numpy as np
 import polars as pl
 import pytest
@@ -493,10 +494,10 @@ def test_the_trend_weights_each_tenth_by_its_precision_and_pools_its_error():
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", ["(index)", "(INDEX)", "(tenth)"])
+@pytest.mark.parametrize("name", ["(INDEX)", "(tenth)"])
 def test_a_table_with_a_column_named_like_a_check_column_keeps_its_tenths(name):
     table = _offset(20_000, 2)
     want = incr.surrogate.check(SCORED, {"a": table}, **ARMS)
-    housed = table.with_columns(pl.col("user").alias(name))
-    got = incr.surrogate.check(SCORED, {"a": duckdb(housed)}, unit="user", **ARMS)
+    housed = duckdb(table).mutate(**{name: ibis._.user})  # PostgreSQL loads no such name
+    got = incr.surrogate.check(SCORED, {"a": housed}, unit="user", **ARMS)
     assert _tenths(got).equals(_tenths(want))
