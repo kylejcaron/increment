@@ -59,6 +59,12 @@ REASONS = {
     "redundant_covariates": "one covariate follows from the others",
     "rare_category": "a level of a category has fewer than two units in an arm: merge rare levels",
     "too_many_covariates": "too many covariates or levels for this many units",
+    "fitted_on_these_users": "these are the users the index was fitted on, so they agree with it",
+    "nonpositive_index_mean": "the index's mean over these users is zero or below, so no level",
+    "constant_among_users": (
+        "a column is the same for every one of these users, so it and the constant "
+        "cannot be fitted again"
+    ),
     "interval_only": "over clusters, a margin in the metric's units is judged by the interval alone",
     "unsupported_construction": "the design gives no lift, or no arm values, for this metric",
     # A statistic of your own, which is in no family.

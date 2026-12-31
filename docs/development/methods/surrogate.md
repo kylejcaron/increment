@@ -121,6 +121,23 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 **The same index.** `+` and `with_check` require the same outcome and columns, and the same constant and weights to nine digits (`math.isclose`, `rel_tol=1e-9`, `abs_tol=1e-12`); otherwise `conflicting_option`. The outcome counts because every scored column has constant 0 and weight 1. `+` also wants the same `alpha` and `better`, and no experiment named twice.
 
+## 3b. Other users whose outcome is known
+
+The users are a table `u` with the outcome and the index's columns. Index `i = c + w·x` as fitted.
+Users the index was fitted on, with the same rows and the weights fitted again equal to the
+index's to nine digits, are named as such and get no level: they agree with the index by
+construction.
+
+- Each column that is the same for every user is dropped from the refit. Its own weight comes
+  back with no change and the reason, and so does the constant when any column is dropped.
+- The weights are fitted again with the same least squares and HC2 covariance as the index.
+- Level: `r = mean(y) / mean(i) - 1`. Its error is `sqrt(v + (1+r)² a'Va) / mean(i)`, where
+  `v = var(y - (1+r) i) / n` and `a = (1, mean(x) - index means)`, `V` the index's covariance.
+  A mean index of zero or below gives no level.
+- Change of a weight: `again - own`; its error `sqrt(var_again + var_index)`, each variance with
+  the constant taken at zero of the columns, as the index holds them.
+- Tenths: users ranked by the index's own values, ten groups, mean outcome beside mean index.
+
 ## 4. What segments and summaries answer
 
 **Segments.** All rows of one metric share the weights' error. The test, the spread and `contrast` of `incr.heterogeneity` leave it out, as it cancels where segments move the same inputs; [limitations](../../limitations.md) say what that costs where they do not. A pooled effect, the shrunken effects and a roll-out hold it ([heterogeneity.md](heterogeneity.md) §3, §4 and §6). How often the 95% interval of the pooled lift held the true one, with four segments of one true effect, before that error was added and after:

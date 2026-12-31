@@ -364,28 +364,11 @@ def fit(
     columns = (*short_term, *covariate)
     _check_apart(outcome, short_term, covariate)
     check_choice("missing", missing, MISSING)
-    if is_ibis_table(history):
-        route, reason = "history=<the table>.to_pyarrow()", "the index is fitted on rows in memory"
-        refuse("unsupported", field="history", value="an Ibis table", route=route, reason=reason)
-    frame = open_table(history, "history")
     named = [(outcome, "outcome"), *((name, "short_term") for name in short_term)]
     named += [(name, "covariate") for name in covariate]
-    for name, role in named:
-        _check_column(frame.columns, name, role, "history")
-    values = np.column_stack([_numbers(frame, *one, "history") for one in named])
-    gone, infinite = np.isnan(values), np.isinf(values)
-    kept = ~gone.any(axis=1)
-    for wrong, refused in ((infinite, True), (gone, missing == "refuse")):
-        if refused and wrong.any():
-            at = int(np.flatnonzero(wrong.any(axis=0))[0])
-            (name, role), route = named[at], 'missing="skip"'
-            if wrong is infinite:
-                empty = " or an empty one" if missing == "skip" else ""
-                route = f"history=<the table with a finite value{empty} in {name!r}>"
-            details = {"rows": int(wrong[:, at].sum())}
-            refuse("missing_values", field=role, value=name, route=route, details=details)
+    values, kept = read_rows(history, named, missing, "history")
     y, x = values[kept, 0], values[kept, 1:]
-    constant, weights, covariance, means, scatter = _weights(
+    constant, weights, covariance, means, scatter = fit_weights(
         y, x, outcome, columns, len(short_term)
     )
     return Index(
@@ -492,19 +475,49 @@ def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -
     refuse("not_numeric", field=field, value=name, route=route, details=details)
 
 
-def _weights(
-    y: np.ndarray, x: np.ndarray, outcome: str, columns: tuple[str, ...], short: int
+def read_rows(
+    table: Any, named: Sequence[tuple[str, str]], missing: str, argument: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """The named columns of a table as numbers, one a column each, and which rows hold them all."""
+    if is_ibis_table(table):
+        route, reason = f"{argument}=<the table>.to_pyarrow()", "the rows are read in memory"
+        refuse("unsupported", field=argument, value="an Ibis table", route=route, reason=reason)
+    frame = open_table(table, argument)
+    for name, role in named:
+        _check_column(frame.columns, name, role, argument)
+    values = np.column_stack([_numbers(frame, *one, argument) for one in named])
+    gone, infinite = np.isnan(values), np.isinf(values)
+    kept = ~gone.any(axis=1)
+    for wrong, refused in ((infinite, True), (gone, missing == "refuse")):
+        if refused and wrong.any():
+            at = int(np.flatnonzero(wrong.any(axis=0))[0])
+            (name, role), route = named[at], 'missing="skip"'
+            if wrong is infinite:
+                empty = " or an empty one" if missing == "skip" else ""
+                route = f"{argument}=<the table with a finite value{empty} in {name!r}>"
+            details = {"rows": int(wrong[:, at].sum())}
+            refuse("missing_values", field=role, value=name, route=route, details=details)
+    return values, kept
+
+
+def fit_weights(
+    y: np.ndarray,
+    x: np.ndarray,
+    outcome: str,
+    columns: tuple[str, ...],
+    short: int,
+    argument: str = "history",
 ) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The constant, the weights, their covariance as `Index` holds it, each column's mean, and the
     columns' covariance over the past users.
     """
     n, p = x.shape
     if n <= p + 1:
-        reason = f"{n} past users with every value are too few for {p} columns and a constant"
-        route = "history=<more past users>"
-        refuse("unusable_model", field="history", value=None, route=route, reason=reason)
+        reason = f"{n} users with every value are too few for {p} columns and a constant"
+        route = f"{argument}=<more users>"
+        refuse("unusable_model", field=argument, value=None, route=route, reason=reason)
     if (y == y[0]).all():
-        route = "history=<past users whose outcome varies> or outcome='<a column that varies>'"
+        route = f"{argument}=<users whose outcome varies> or outcome='<a column that varies>'"
         reason = "every past user has the same outcome"
         refuse("unusable_model", field="outcome", value=outcome, route=route, reason=reason)
     # Each column from its first value and then its mean, and about 1 at most: of a column far from
