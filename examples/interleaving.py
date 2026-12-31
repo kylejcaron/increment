@@ -92,37 +92,41 @@ def _(mo):
     mo.md(r"""
     ## Mix the two lists
 
-    Here one user's two lists, cut to the top 5 each, go into the package's merge. Each row
-    has the place, the item, the ranker and the pair.
+    One user's two lists go in, and one list comes out. `rows()` is what to log: here are
+    its first four rows.
     """)
 
 
 @app.cell(hide_code=True)
-def _(SEED, draw_user, incr, mo, pl):
-    USER = 6
-    _rng, _taste, _eager, _current, _new = draw_user(SEED, USER)
-    _merged = incr.assignment.interleave(
-        "ranking", f"user-{USER}", f"req-{USER}", {"current": _current[:5], "new": _new[:5]}
+def _(SEED, draw_user):
+    USER = "user-13"
+    *_, current_items, new_items = draw_user(SEED, 13)
+    return USER, current_items, new_items
+
+
+@app.cell(hide_code=True)
+def _(current_items, incr, mo, new_items, pl):
+    merged = incr.assignment.interleave(
+        "ranking", "user-13", "req-13", {"current": current_items, "new": new_items}
     )
-    mo.show_code(pl.DataFrame(_merged.rows()), position="above")
-    return (USER,)
+    mo.show_code(pl.DataFrame(merged.rows()[:4]), position="above")
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    A fair coin decides which item of a pair goes first. The same ids and the same lists give
-    the same merged list, so the first places below match the table above.
+    Where the two rankers disagree, their items form a pair, and a fair coin decides which
+    goes first. An item that both would place next belongs to neither. The same ids and the
+    same lists always give the same merged list.
 
-    This is the same user's page from the full lists: 10 places. Each item is coloured by the
-    ranker that placed it, and grey where both rankers put it.
+    This is that user's page, 10 places.
     """)
 
 
 @app.cell(hide_code=True)
 def _(USER, alt, clicked, pl, shown):
-    clicked_here = clicked.filter(pl.col("user") == f"user-{USER}")["item"].to_list()
-    one = shown.filter(pl.col("user") == f"user-{USER}").with_columns(
+    clicked_here = clicked.filter(pl.col("user") == USER)["item"].to_list()
+    one = shown.filter(pl.col("user") == USER).with_columns(
         place=pl.col("position") + 1,
         placed=pl.col("ranker").fill_null("both agree"),
         width=pl.lit(1.0),
@@ -181,8 +185,8 @@ def _(mo):
     mo.md(r"""
     ## Was the merge fair?
 
-    The package merges the two lists, and draws a fair coin for each pair. So neither
-    ranker is put first more often.
+    With a fair coin, each ranker's item is first in about half of the pairs. Count them, as
+    a fault in the page can still favour one side.
     """)
 
 
@@ -235,7 +239,7 @@ def _(mo, result):
     `{result.decision.verdict}`.
 
     The chart counts users by their gap: clicks on new's items minus clicks on current's.
-    Bars right of 0 are users who clicked more on new.
+    Orange bars are users who clicked more on new.
     """)
 
 
@@ -248,14 +252,23 @@ def _(alt, per_user, pl):
         .fill_null(0)
         .group_by(gap=pl.col("new") - pl.col("current"))
         .len("users")
+        .with_columns(
+            ahead=pl.col("gap").sign().replace_strict({1: "new", -1: "current", 0: "neither"})
+        )
     )
-    alt.Chart(gap).mark_bar(size=40, color="#8C8C8C").encode(
+    _colours = alt.Scale(
+        domain=["current", "neither", "new"], range=["#4C78A8", "#8C8C8C", "#F58518"]
+    )
+    alt.Chart(gap).mark_bar(size=40).encode(
         x=alt.X(
             "gap:Q",
             axis=alt.Axis(tickMinStep=1, format="d"),
             title="clicks on new minus current, per user",
         ),
         y=alt.Y("users:Q", title="users"),
+        color=alt.Color(
+            "ahead:N", title="more clicks on", scale=_colours, legend=alt.Legend(orient="top")
+        ),
     ).properties(width=420, height=240)
 
 
