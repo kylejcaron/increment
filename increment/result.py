@@ -211,7 +211,7 @@ class Result(Printed):
             each |= {f"decision for {arm}": one for arm, one in arms.items()}
             said = [*(code for one in each.values() for code in one.reasons), *said]
             found += [f"{name}: {self._said(one)}" for name, one in each.items()]
-            found += words.on_prediction(self.spec, self.decision, self.rows, self.notes)
+            found += words.on_prediction(self)
         elif not {"incomplete_scope", "allocation_not_checked"} & {*self.decision.reasons} and any(
             metric.kind != "custom" for metric in self.spec.metrics
         ):  # not where a role gives no verdict: by=, trend=, arm sizes no test can check, custom

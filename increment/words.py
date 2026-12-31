@@ -9,7 +9,7 @@ from increment import _units, cells, errors, sample_ratio
 from increment.errors import refuse
 
 if TYPE_CHECKING:
-    from increment.spec import Spec
+    from increment.result import Result
 
 # The words a result is printed and read with. The table in docs/api.md has the same sentences.
 _TABLE = {
@@ -310,77 +310,50 @@ ADVICE = {
 }
 
 
-_FINDING_WORDS = {"better": "better", "worse": "worse", "no_worse": "no worse"}
-
-
-def _digits(value: float) -> str:
-    """Two significant digits in fixed notation: 0.04, 1500, never 4e-05."""
-    return format(Decimal(f"{value:.2g}").normalize(), "f")
-
-
-def _size(share: float, scale: str) -> str:
-    """A gap without its sign: a percent for a lift, else a difference."""
-    return f"{_digits(abs(100 * share))}%" if scale == "lift" else _digits(abs(share))
-
-
 def _way(share: float, scale: str) -> str:
-    """An end of a gap with its direction, as a reader says it: '1.4% lower'."""
-    return f"{_size(share, scale)} {'lower' if share < 0 else 'higher'}"
+    """A gap as a reader says it, two digits in fixed notation and its direction: '1.4% lower'."""
+    size = Decimal(f"{abs(100 * share if scale == 'lift' else share):.2g}").normalize()
+    return f"{size:f}{'%' if scale == 'lift' else ''} {'lower' if share < 0 else 'higher'}"
 
 
 def _past(metric: str, notes: "Sequence[cells.Note]", scale: str) -> str:
     """What the past experiments say of the gap on its scale, or why they say nothing."""
     check = next((one for one in notes if one.code == "checked" and one.metric == metric), None)
-    if check is None:
+    details = {} if check is None else check.details
+    count = details.get("experiments" if scale == "lift" else "experiments_diff")
+    if not count:
         return "no past experiment shows how large the gap has been"
-    count = check.details["experiments" if scale == "lift" else "experiments_diff"]
-    ends = check.details[f"new_gap_{scale}"]
-    if ends is None:
-        # A range exists from four experiments on, so any count here is too few.
-        if count == 1:
-            return "one past experiment is too few to show how large the gap has been"
-        if count:
-            return f"{count} past experiments are too few to show how large the gap has been"
-        return "no past experiment shows how large the gap has been"
-    noun = "ratio" if scale == "lift" else "difference"
-    low, high = ends
+    if (ends := details[f"new_gap_{scale}"]) is None:
+        few = "one past experiment is" if count == 1 else f"{count} past experiments are"
+        return f"{few} too few to show how large the gap has been"
+    low, high = (_way(end, scale) for end in ends)
     return (
-        f"allowing for what {count} past experiments cannot rule out, a new experiment's {noun} "
-        f"lies between {_way(low, scale)} and {_way(high, scale)} than it"
+        f"allowing for what {count} past experiments cannot rule out, a new experiment's "
+        f"{'ratio' if scale == 'lift' else 'difference'} lies between {low} and {high} than it"
     )
 
 
-def on_prediction(
-    spec: "Spec",
-    decision: "cells.Decision",
-    rows: "Sequence[cells.Row]",
-    notes: "Sequence[cells.Note]",
-) -> list[str]:
+def on_prediction(result: "Result") -> list[str]:
     """What a verdict resting on a long-term prediction says: that it holds on it, and how far the
     outcome may move from the prediction before each concluding row's finding flips."""
-    roles = ("primary", "guardrail")
-    predicted = [one.name for one in spec.metrics if one.index and one.role in roles]
+    roles, decision = ("primary", "guardrail"), result.decision
+    predicted = [one.name for one in result.spec.metrics if one.index and one.role in roles]
     verdicts = {one.verdict for one in (decision, *decision.arms.values())}
     if not predicted or verdicts == {"not_evaluated"}:
         return []
     found = [f"{explain('verdict_on_prediction')} Predicted: {', '.join(predicted)}."]
-    many = len(decision.arms) > 1
-    for row in rows:
+    for row in result.rows:
         gap = row.extra.get("tipping_gap")
-        if row.role not in roles or row.finding not in _FINDING_WORDS or gap is None:
+        if row.role not in roles or row.finding not in ("better", "worse", "no_worse") or not gap:
             continue
-        one = decision.arms.get(row.arm, decision) if many else decision
-        if one.verdict == "not_evaluated":
+        if decision.arms.get(row.arm, decision).verdict == "not_evaluated":
             continue
-        head = f"{row.metric} stays {_FINDING_WORDS[row.finding]}"
-        if many:
-            head = f"For {row.arm}, {head}"
-        scale = row.scale
-        what = "treatment-to-control ratio" if scale == "lift" else "difference"
-        way = f"{_size(gap, scale)} {'higher' if gap > 0 else 'lower'}"
-        past = _past(row.metric, notes, scale)
+        arm = f"For {row.arm}, " if len(decision.arms) > 1 else ""
+        what = "treatment-to-control ratio" if row.scale == "lift" else "difference"
         found.append(
-            f"{head} unless the outcome's {what} is more than {way} than the predicted one; {past}."
+            f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's {what} "
+            f"is more than {_way(gap, row.scale)} than the predicted one; "
+            f"{_past(row.metric, result.notes, row.scale)}."
         )
     return found
 

@@ -235,8 +235,6 @@ users in tenths of the index: mean outcome beside mean index
 ...
 ```
 
-This says whether these users are still like the old ones: in their mean outcome, in the weights and by tenth of the index. It does not say whether the index predicts effects. Give other users than those of the fit; a table that merely contains them is not caught.
-
 ## Which users a row counts
 
 A row needs every column of the index, over the same window as the past users had.
@@ -245,7 +243,7 @@ A row needs every column of the index, over the same window as the past users ha
 - **A warehouse.** Give an `incr.Exposures` with a measure for each column, named as in the index. Users whose window is not over are left out. To fit, fetch rows first: `exposures.units().to_pyarrow()`.
 - **A table by user and day.** Pass `days=`, the window of the columns: `incr.long_term(index, days=14)`. Each column is added up over the user's first `days`, so a yes/no column must be 1 on one day at most. A transformed column is added up wrongly, and an index with a covariate cannot be read this way.
 
-In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. `inputs_shift` is the same for all the columns at once, less what chance alone gives; it is empty for a column you scored.
+In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. `inputs_shift` is the shift of a [check](#check-the-index-on-past-experiments), for this experiment.
 
 ## What should decide
 

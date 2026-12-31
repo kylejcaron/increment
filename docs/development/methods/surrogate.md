@@ -123,7 +123,7 @@ on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% 
 
 **The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ r²/(v+t)`, `r` the residuals of the average and `F` the chi-square cdf (`slope.spread_mean`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
 
-**The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. Wherever the interval leaves out the null, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown. The sentence under a verdict is written for a primary or a guardrail that is `better`, `worse` or `no_worse`.
+**The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. Wherever the interval leaves out the null, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown.
 
 **Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
 
@@ -155,26 +155,21 @@ Each experiment's `shift` is `inputs_shift` of its control users (§2). It is em
 ## 4. Other users whose outcome is known
 
 The users are a table `u` with the outcome and the index's columns. Index `i = c + w·x` as fitted.
-Users the index was fitted on, with the same rows and the predictions of the weights fitted again
-equal to the index's to nine digits, are named as such and get no level: they agree with the index
-by construction.
+As many users as it was fitted on, whose weights fitted again predict what the index does to nine
+digits, are the fitted ones: named as such, with no level.
 
 - Each column that is the same for every user, within rounding (`constant_columns`, as the index
   judges it), is dropped from the refit. Its own weight comes back with no change and the reason
   `constant_among_users`, and so does the constant when any column is dropped.
-- The weights are fitted again with the same least squares and HC2 covariance as the index.
 - Level: `r = mean(y) / mean(i) - 1`. Its error is `sqrt(v + (1+r)² a'Va) / mean(i)`, where
   `v = var(y - (1+r) i) / n` and `a = (1, mean(x) - index means)`, `V` the index's covariance.
   A mean index of zero or below gives no level.
 - Change of a weight: `again - own`; its error `sqrt(var_again + var_index)`, each variance with
   the constant taken at zero of the columns, as the index holds them.
 - A refit the users cannot support (collinear columns, a weight one user decides, a constant
-  outcome) leaves each fitted weight and the constant with no change and the reason
-  `refit_refused`; a column that is constant among these users keeps `constant_among_users`. The
-  level and the tenths stay. Too few users are still refused.
-- Tenths: the index's tenths over these users, grouped by rank as the table path groups them.
-  Each reports its users, mean outcome and mean index. An index of zero for every user puts them all
-  in one tenth, as the table path does.
+  outcome) leaves the other weights with no change and the reason `refit_refused`. Too few users are
+  refused.
+- Tenths: the index's, by the rank of §3.
 
 ## 5. What segments and summaries answer
 
@@ -408,8 +403,6 @@ The shop of the guide: the index is fitted on 14-day spend, purchases and a cova
 Where every run agrees, the `±` shown is the error at a rate of 0.05.
 
 In *hidden-primary* the true loss is inside the margin, so a guardrail that clears is right; what misleads is a primary that says `better`: 0.268 and 0.282 of experiments of 16,000 users and 0.936 of 100,000 at one readout, and 0.074 to 0.094 and 0.684 to 0.718 at any of five looks. In *hidden-guardrail* the true loss is beyond the margin, and the guardrail cleared it in 0.336 to 0.348 at 16,000 users and 0.936 to 0.938 at 100,000 at one readout (0.098 to 0.110 and 0.678 to 0.752 at looks). More users make the wrong verdict more certain, not less.
-
-### The checks of an index
 
 ## References
 

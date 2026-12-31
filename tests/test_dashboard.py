@@ -171,25 +171,12 @@ def test_a_verdict_on_a_long_term_metric_says_that_it_rests_on_a_prediction(role
     sentence = incr.explain("verdict_on_prediction")
 
     page = read(table(), spec(metrics=metrics))
-    printed = " ".join(str(incr.analyze(table(), spec(metrics=metrics))).split())
+    result = incr.analyze(table(), spec(metrics=metrics))
+    printed = " ".join(str(result).split())
 
     assert (sentence in page.said["answer"]) is (role in ("primary", "guardrail"))
+    assert all(one in page.said["answer"] for one in words.on_prediction(result))
     assert (sentence in printed) is (role in ("primary", "guardrail"))
-
-
-@pytest.mark.parametrize("role", ["primary", "guardrail"])
-def test_every_sentence_of_the_prediction_is_on_the_page(role):
-    index = incr.surrogate.scored("spend", outcome="ltv")
-    margin = {"margin_lift": 0.05} if role == "guardrail" else {}
-    metrics = [*spec().metrics, incr.long_term(index, role=role, better="higher", **margin)]
-    result = incr.analyze(table(), spec(metrics=metrics))
-    sentences = words.on_prediction(result.spec, result.decision, result.rows, result.notes)
-
-    page = read(table(), spec(metrics=metrics))
-
-    assert sentences[0] in page.said["answer"]
-    for one in sentences:
-        assert one in page.said["answer"]
 
 
 def test_an_open_result_is_no_harm_when_the_arm_sizes_were_not_checked():

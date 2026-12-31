@@ -1,31 +1,16 @@
 """The spread between experiments, averaged over how sure we are of that spread."""
 
-from collections.abc import Sequence
-
 import numpy as np
 from scipy import integrate, special
 
 
-def spread_mean(
-    residuals2: Sequence[float] | np.ndarray,
-    variances: Sequence[float] | np.ndarray,
-    df: float,
-) -> float:
+def spread_mean(residuals2: np.ndarray, variances: np.ndarray, df: float) -> float:
     """The integral of the chi-square cdf of Q(t) from 0 to infinity, Q(t) being the sum of
     residual^2 / (variance + t).
 
-    It is the mean of the spread's confidence distribution, so it is the variance a new
-    experiment's gap carries beyond its own error: the spread is not known, only its
-    distribution is, and a single value would understate that.
-
-    It needs df of 3 or more: below that the integral has no end, which is why a range comes
-    from four experiments on. The integral runs in log units of the problem's own scale, so it is
-    accurate whatever size the errors are.
+    It is the mean of the spread's confidence distribution, and has no end below a df of 3. The
+    integral runs in log units of the problem's own scale, so it is accurate at any size of error.
     """
-    residuals2 = np.asarray(residuals2, dtype=float)
-    if not np.any(residuals2 > 0):
-        return 0.0
-    variances = np.asarray(variances, dtype=float)
     scale = float(variances.max() + residuals2.sum() / df)
 
     # The integrand decays like e^x below and e^(-x/2) above, so +-120 is past double precision.

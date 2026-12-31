@@ -42,9 +42,6 @@ class _Sides(NamedTuple):
     no_lift: str | None  # why not, else
 
 
-TENTH = "(tenth)"  # the name a tenth is read by, made free of the table's own columns
-
-
 def check(
     index: Index,
     experiments: Mapping[str, Any],
@@ -184,15 +181,15 @@ def _experiment(
     arms = [_arm(name, key, control, one, index, test) for key, control, one in pairs]
     key, control, _ = pairs[0]
     # An arm without an estimate is not added in: a lone user's value would move the whole.
-    used = [p[2] for p, arm in zip(pairs, arms, strict=True) if arm.gap_diff_se is not None]
-    total = reduce(add, used) if used else None
-    gap = _gap(name, key, control, total, index, len(used))
-    if not used:
+    kept = [pair for pair, arm in zip(pairs, arms, strict=True) if arm.gap_diff_se is not None]
+    total = reduce(add, [pair[2] for pair in kept]) if kept else None
+    gap = _gap(name, key, control, total, index, len(kept))
+    levels: list[LevelGap] = []
+    if kept:
+        labels = [reading.control, *(pair[0].arm for pair in kept)]
+        levels = _by_tenth(name, table, spec, index, needs, labels)
+    else:
         gap = gap._replace(reason=arms[0].reason, n_treatment=sum(arm.n_treatment for arm in arms))
-    kept = [
-        key.arm for (key, _, _), arm in zip(pairs, arms, strict=True) if arm.gap_diff_se is not None
-    ]
-    levels = _by_tenth(name, table, spec, index, needs, [reading.control, *kept]) if kept else []
     sizes = check_all(reading.arms, reading.trigger)
     told = [*reading.notes, *notes_on(sizes, reading.arms, spec.exposed, alone=True)]
     notes = [
@@ -216,65 +213,33 @@ def _by_tenth(
         kept = {key: value for key, value in found.items() if value is not None and key != "date"}
         given = spec.replace(**kept)
         table = table.units(given)  # type: ignore[attr-defined]
-    tenthed, tenth = index.tenths_of(
-        table,
-        given.names()["arm"],
-        labels,
-        TENTH,
-    )
+    tenthed, tenth = index.tenths_of(table, given.names()["arm"], labels)
     return _level_gaps(name, read(tenthed, given.replace(by=tenth), needs), index)
 
 
 def _level_gaps(name: str, reading: Reading, index: Index) -> list[LevelGap]:
     """Each tenth's gap: its control, its treatment arms added up, and the index of its users."""
-    metric = reading.metrics[0].name
+    residual = [(0, 1.0), *((at, -weight) for at, weight in _fitted(index))], -index.constant
     tenths: dict[str | None, list[tuple[Key, Moments | None, Moments | None]]] = {}
-    for row in reading.pairs(metric):
+    for row in reading.pairs(reading.metrics[0].name):
         tenths.setdefault(row[0].segment, []).append(row)
     found = []
     for rows in tenths.values():
-        key, control = rows[0][0], rows[0][1]
+        key, control = rows[0][:2]
         arms = [arm for _, _, arm in rows if arm is not None]
         treatment = reduce(add, arms) if arms else None
         held = [one for one in (control, treatment) if one is not None]  # a tenth has users
         index_mean = mean(weighted(reduce(add, held), "index", _fitted(index), index.constant))
-        control_gap = None
-        if control is not None:
-            index_of = weighted(control, "index", _fitted(index), index.constant)
-            control_gap = mean(control) - mean(index_of)
-        residual = [(0, 1.0), *((at, -weight) for at, weight in _fitted(index))]
-        gap = gap_se = reason = None
-        estimate = unit.estimates(key, control, treatment, residual, -index.constant)
-        if isinstance(estimate, Cell):
-            reason = str(estimate.reason)
-            if control is not None and treatment is not None:  # no spread, but a gap
-                gap = _difference(metric, control, treatment, residual, -index.constant)
+        n = [0 if arm is None else arm.n for arm in (control, treatment)]
+        own, other = (arm and mean(weighted(arm, "gap", *residual)) for arm in (control, treatment))
+        gap = None if own is None or other is None else other - own
+        estimate = unit.estimates(key, control, treatment, *residual)
+        if isinstance(estimate, Cell):  # an arm is missing, or there is no spread
+            error = None, str(estimate.reason)
         else:
-            gap, gap_se = estimate[2].point, estimate[2].se
-        n_control = 0 if control is None else control.n
-        n_treatment = 0 if treatment is None else treatment.n
-        level = LevelGap(
-            name,
-            int(key.segment or 0),
-            n_control,
-            n_treatment,
-            index_mean,
-            control_gap,
-            gap,
-            gap_se,
-            reason,
-        )
-        found.append(level)
+            error = estimate[2].se, None
+        found.append(LevelGap(name, int(key.segment or 0), *n, index_mean, own, gap, *error))
     return found
-
-
-def _difference(
-    metric: str, control: Moments, treatment: Moments, weights: Weights, constant: float
-) -> float:
-    """The treatment's mean of the weighted column less the control's, for a tenth with no error."""
-    return mean(weighted(treatment, metric, weights, constant)) - mean(
-        weighted(control, metric, weights, constant)
-    )
 
 
 def _fitted(index: Index) -> Weights:

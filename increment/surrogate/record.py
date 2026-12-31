@@ -182,53 +182,38 @@ class IndexCheck(Printed):
         gaps = self._experiment_gaps(scale)
         if len(gaps) < _NEW_FEWEST:
             return None
-        found = self.pooled(scale)
-        y = np.array([gap for gap, _ in gaps])
-        v = np.array([se * se for _, se in gaps])
-        k = len(y)
-        spread = slope.spread_mean((y - found.mean) ** 2, v, k - 1)
-        half_pooled = (found.upper - found.lower) / 2
-        half = math.sqrt(half_pooled**2 + critical(self.alpha / 2, k - 1) ** 2 * spread)
-        if scale == "lift":
-            return math.expm1(found.mean - half), math.expm1(found.mean + half)
-        return found.mean - half, found.mean + half
+        found, df = self.pooled(scale), len(gaps) - 1
+        y, se = np.array(gaps).T
+        spread = slope.spread_mean((y - found.mean) ** 2, se**2, df)
+        half = math.hypot(
+            (found.upper - found.lower) / 2, critical(self.alpha / 2, df) * math.sqrt(spread)
+        )
+        ends = found.mean - half, found.mean + half
+        return ends if scale == "diff" else (math.expm1(ends[0]), math.expm1(ends[1]))
 
     def uneven(self) -> tuple[int, int]:
         """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two
         tenths or more: a gap the same in every tenth is no uneven gap."""
-        uneven = several = 0
-        for tenths in self._tenth_gaps().values():
-            if len(tenths) < 2:
-                continue
-            several += 1
-            _, y, se = (np.array(column) for column in zip(*tenths, strict=True))
-            if pool.spread_of(y, se * se, self.alpha).p_value < self.alpha:
-                uneven += 1
-        return uneven, several
+        tests = [pool.spread_of(gap, se**2, self.alpha) for _, gap, se in self._tenth_gaps()]
+        return sum(one.p_value < self.alpha for one in tests), len(tests)
 
     def trend(self) -> Pooled:
         """Each experiment's slope of its tenths' gaps on the index, weighted by their precision,
         pooled over experiments as `pooled("diff")` pools gaps; from three experiments on."""
         slopes = []
-        for tenths in self._tenth_gaps().values():
-            if len({index for index, _, _ in tenths}) < 2:
-                continue
-            x, y, se = (np.array(column) for column in zip(*tenths, strict=True))
-            w = 1 / se**2
-            centre, mid = np.sum(w * x) / np.sum(w), np.sum(w * y) / np.sum(w)
-            sxx = np.sum(w * (x - centre) ** 2)
-            slopes.append((float(np.sum(w * (x - centre) * (y - mid)) / sxx), float(sxx**-0.5)))
+        for x, gap, se in self._tenth_gaps():
+            line, error = np.polyfit(x - x.mean(), gap, 1, w=1 / se, cov="unscaled")
+            slopes.append((line[0], math.sqrt(error[0, 0])))
         return Pooled(len(slopes), *_pooled(slopes, self.alpha), None)
 
-    def _tenth_gaps(self) -> dict[str, list[tuple[float, float, float]]]:
-        """Each experiment's tenths that have a gap, as (index, gap, gap's error)."""
-        found: dict[str, list[tuple[float, float, float]]] = {
-            one.experiment: [] for one in self.experiments
-        }
-        for level in self.levels:
-            if level.gap is not None and level.gap_se is not None:
-                found[level.experiment].append((level.index, level.gap, level.gap_se))
-        return found
+    def _tenth_gaps(self) -> list[np.ndarray]:
+        """The index, gap and gap's error of each experiment's tenths that have all three, for the
+        experiments with two such tenths or more."""
+        found: dict[str, list[tuple[float, float, float]]] = {}
+        for one in self.levels:
+            if one.gap_se is not None:
+                found.setdefault(one.experiment, []).append((one.index, one.gap, one.gap_se))
+        return [np.array(tenths).T for tenths in found.values() if len(tenths) > 1]
 
     def _beyond(self, scale: str) -> tuple[int, int]:
         """The arms whose gap's interval leaves out zero, and those that have a gap."""
@@ -252,12 +237,7 @@ class IndexCheck(Printed):
         if pooled.mean is None:
             return f"{counted} could be compared with this index on the lift, too few for an average gap"
         mean, low, high = map(math.expm1, (pooled.mean, pooled.lower, pooled.upper))
-        if high < 0:
-            ends = f"{-high:.1%} to {-low:.1%} lower"
-        elif low > 0:
-            ends = f"{low:.1%} to {high:.1%} higher"
-        else:
-            ends = f"from {-low:.1%} lower to {high:.1%} higher"
+        ends = _ends(low, high, ".1%")
         size = f"{pooled.spread:.0%}" if pooled.spread >= 0.1 else f"{100 * pooled.spread:.2g}%"
         spread = _differ(pooled, self.alpha, size)
         return (
@@ -378,19 +358,11 @@ class IndexCheck(Printed):
                 f"by the index beyond chance; by chance about {self.alpha:.0%} of experiments "
                 f"would{note}"
             )
-        trend = self.trend()
-        if trend.mean is not None and trend.lower is not None and trend.upper is not None:
-            word = "lower" if trend.mean < 0 else "higher"
-            low, high = trend.lower, trend.upper
-            if high < 0:
-                span = f"{-high:.3g} to {-low:.3g} lower"
-            elif low > 0:
-                span = f"{low:.3g} to {high:.3g} higher"
-            else:
-                span = f"from {-low:.3g} lower to {high:.3g} higher"
+        if (trend := self.trend()).mean is not None:
             lines.append(
-                f"among users who ended at a higher index the gap was {word}: for each 1.00 more "
-                f"of the index, by {abs(trend.mean):.3g} on average ({span})"
+                f"among users who ended at a higher index the gap was "
+                f"{'lower' if trend.mean < 0 else 'higher'}: for each 1.00 more of the index, by "
+                f"{abs(trend.mean):.3g} on average ({_ends(trend.lower, trend.upper, '.3g')})"
             )
         if outliers := self.outliers():
             lines.append(f"{outliers}; by chance about {self.alpha:.0%} of arms would")
@@ -430,6 +402,14 @@ def _differ(pooled: Pooled, alpha: float, size: str) -> str:
     if pooled.q_p_value >= alpha or not pooled.spread:
         return "the experiments differ by no more than chance can explain"
     return f"beyond chance, the gap differs between experiments by about {size}"
+
+
+def _ends(low: float, high: float, digits: str) -> str:
+    """An interval in words, each end by its size and way."""
+    near, far = (format(abs(end), digits) for end in (low, high))
+    if high < 0:
+        return f"{far} to {near} lower"
+    return f"{near} to {far} higher" if low > 0 else f"from {near} lower to {far} higher"
 
 
 def _of(arms: int) -> str:

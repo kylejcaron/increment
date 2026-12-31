@@ -456,23 +456,17 @@ class Row:
 def tipping_gap(row: Row, test: Test) -> float | None:
     """How much the effect may differ before the row's interval reaches zero, or its margin.
 
-    It is the way from the shown end nearer the null to the null: the ratio less one for a lift,
-    the difference for a diff. A null of 0 means the same on both, so the row's own scale is used
-    there. None where the interval already holds the null, or no such end is shown.
+    The ratio less one for a lift, the difference for a diff; a null of 0 is the same on both, so
+    there the row's own scale is used. None where the interval holds the null, or shows no such end.
     """
     scale = row.scale if test.null == 0 else test.scale
-    effect = {"lift": row.lift, "diff": row.diff}.get(scale)
+    effect = row.lift if scale == "lift" else row.diff
     if effect is None or effect.point is None:
         return None
     lower, upper = test.shown(effect.lower, effect.upper)
-    if test.null < effect.point:
-        end = lower
-        if end is None or end <= test.null:
-            return None
-    else:
-        end = upper
-        if end is None or end >= test.null:
-            return None
+    end = lower if effect.point > test.null else upper
+    if end is None or (end - test.null) * (effect.point - test.null) <= 0.0:
+        return None
     if scale == "diff":
         return test.null - end
     return (1.0 + test.null) / (1.0 + end) - 1.0

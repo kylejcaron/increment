@@ -155,17 +155,10 @@ class Index(Printed):
         """How far control's means of the columns lie from the past users', all together, in the
         standard deviations of the sum that shows it most, less what chance alone gives.
         """
-        if not (self.scatter and self.units and self.units >= 2):
-            return None
-        if control is None or control.n < 2:
+        if not (self.scatter and self.units) or control is None or control.n < 2:
             return None
         at = [control.names.index(column) for column in self.columns]
-        delta = np.array(
-            [
-                float(exact_mean(control, one) - Fraction(centre))
-                for one, centre in zip(at, self.means, strict=True)
-            ]
-        )
+        delta = np.array([mean(control, one) for one in at]) - self.means
         held = np.array([[covariance(control, one, other) for other in at] for one in at])
         solved = np.linalg.solve(np.array(self.scatter), np.column_stack([delta, held]))
         chance = np.trace(solved[:, 1:]) / control.n + len(at) / self.units
@@ -186,7 +179,6 @@ class Index(Printed):
             message = f"{conditions}; {self.check.said()}"
             if self.check.outliers():
                 message += "; this row's interval includes none of it"
-            lift, diff = self.check.new_gap("lift"), self.check.new_gap("diff")
             details = {
                 "experiments": pooled.experiments,
                 "experiments_diff": self.check.pooled("diff").experiments,
@@ -194,9 +186,10 @@ class Index(Printed):
                 "spread": pooled.spread,
                 # as `outliers` counts
                 "beyond": self.check.pooled(self.check._shown_scale()).beyond,
-                "new_gap_lift": None if lift is None else list(lift),
-                "new_gap_diff": None if diff is None else list(diff),
             }
+            for scale in ("lift", "diff"):
+                ends = self.check.new_gap(scale)
+                details[f"new_gap_{scale}"] = ends and list(ends)
             notes = [Note("checked", message, metric, details=details)]
         if self.units is None:
             message = "the error of the model that scored the column is not in the interval"
@@ -243,17 +236,13 @@ class Index(Printed):
         added = nw.new_series(name, total, nw.Float64, backend=frame.implementation)
         return frame.with_columns(added.fill_nan(None)).to_native()
 
-    def tenths_of(
-        self, table: Any, arm: str, labels: Collection[str], name: str
-    ) -> tuple[Any, str]:
+    def tenths_of(self, table: Any, arm: str, labels: Collection[str]) -> tuple[Any, str]:
         """The table's users in the arms `labels` with no null or NaN in the outcome or index
-        columns, and the column of each one's tenth of the index: `name`, with underscores added
-        where the table holds that name.
+        columns, and the name of the column added with each one's tenth of the index.
 
         A dataframe comes back as one of the same library; an Ibis table gets an expression.
         """
-        lazy = is_ibis_table(table)
-        frame = nw.from_native(table) if lazy else open_table(table, "table")
+        frame = nw.from_native(table) if is_ibis_table(table) else open_table(table, "table")
         held = frame.collect_schema()
         present = []
         for column in (self.outcome, *self.columns):
@@ -261,26 +250,15 @@ class Index(Printed):
             present.append(~nw.col(column).is_null())
             if held[column].is_float():
                 present.append(~nw.col(column).is_nan())
-        arms = frame.select(arm).unique()
-        if lazy:
-            arms = arms.collect()
-        values = [one for one in arms[arm].to_list() if label(one) in labels]
-        chosen = nw.col(arm).is_in(values)
+        arms = frame.lazy().select(arm).unique().collect()[arm]
+        chosen = nw.col(arm).is_in([one for one in arms.to_list() if label(one) in labels])
         frame = frame.filter(nw.all_horizontal(*present, chosen, ignore_nulls=False))
-        index_name = _free("(index)", held.names())
-        key = _free("(rank)", [*held.names(), index_name])
-        tenth = _free(name, [*held.names(), index_name, key])
-        if lazy:
-            scored = nw.from_native(self.score(frame.to_native(), index_name))
-            keyed = scored.with_columns(rank_key(index_name).alias(key))
-            return keyed.with_columns(tenth_in(key).alias(tenth)).to_native(), tenth
-        values = self.values(
-            {column: _numbers(frame, column, "table", "table") for column in self.columns}
-        )
-        tenths = nw.new_series(
-            tenth, tenth_of(rank_keys(values)), nw.Int64, backend=frame.implementation
-        )
-        return frame.with_columns(tenths).to_native(), tenth
+        tenth, taken = "(tenth)", {one.lower() for one in held.names()}
+        while tenth in taken:
+            tenth += "_"
+        scored = nw.from_native(self.score(frame.to_native(), tenth))
+        ranked = scored.with_columns(rank_key(tenth).alias(tenth))
+        return ranked.with_columns(tenth_in(tenth).alias(tenth)).to_native(), tenth
 
     def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
         """The constant and the weights with their errors and each column's past mean and spread,
@@ -365,29 +343,11 @@ def fit(
     check_text("outcome", outcome)
     short_term = _named("short_term", short_term)
     covariate = () if covariate is None else _named("covariate", covariate, empty=True)
-    columns = (*short_term, *covariate)
     _check_apart(outcome, short_term, covariate)
     check_choice("missing", missing, MISSING)
-    named = [(outcome, "outcome"), *((name, "short_term") for name in short_term)]
-    named += [(name, "covariate") for name in covariate]
-    values, kept = read_rows(history, named, missing, "history")
-    y, x = values[kept, 0], values[kept, 1:]
-    constant, weights, covariance, means, scatter = fit_weights(
-        y, x, outcome, columns, len(short_term)
-    )
-    return Index(
-        outcome=outcome,
-        short_term=short_term,
-        covariate=covariate,
-        constant=constant,
-        weights=tuple(weights.tolist()),
-        covariance=tuple(map(tuple, covariance.tolist())),
-        units=len(y),
-        left_out=int((~kept).sum()),
-        tenths=_tenths(columns, x, y, constant + x @ weights),
-        means=tuple(means.tolist()),
-        scatter=tuple(map(tuple, scatter.tolist())),
-    )
+    y, x, left_out = read_rows(history, outcome, short_term, covariate, missing, "history")
+    columns = (*short_term, *covariate)
+    return replace(fit_rows(y, x, outcome, columns, len(short_term)), left_out=left_out)
 
 
 def scored(column: str, *, outcome: str) -> Index:
@@ -413,16 +373,11 @@ def load(saved: Mapping[str, object]) -> Index:
     fitted = 0 if found.units is None else size - 1
     if len(found.means) != fitted or [*map(len, found.scatter)] != [fitted] * fitted:
         raise ValueError("the index has a column without a mean, or a covariance of the wrong size")
-    # `independent` reads one triangle only, so symmetry is checked first. The test is the one `fit`
-    # makes of its columns, and it does not depend on their scale.
+    # `independent`, the test `fit` makes of its columns, reads one triangle only.
     scatter = np.array(found.scatter)
-    tolerance = 1e-12 * np.abs(scatter).max(initial=0.0)
-    symmetric = np.allclose(scatter, scatter.T, rtol=1e-12, atol=tolerance)
+    symmetric = np.allclose(scatter, scatter.T, rtol=1e-12, atol=0.0)
     if fitted and not (symmetric and independent(scatter).all()):
-        reason = (
-            "the index has a column with no spread, or a covariance that is not positive definite"
-        )
-        raise ValueError(reason)
+        raise ValueError("the index has a column with no spread, or that the others already say")
     if found.check is not None and not found.check.is_of(found):
         raise ValueError("the check in the index is of another index")
     return found
@@ -480,13 +435,20 @@ def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -
 
 
 def read_rows(
-    table: Any, named: Sequence[tuple[str, str]], missing: str, argument: str
-) -> tuple[np.ndarray, np.ndarray]:
-    """The named columns of a table as numbers, one a column each, and which rows hold them all."""
+    table: Any,
+    outcome: str,
+    short_term: tuple[str, ...],
+    covariate: tuple[str, ...],
+    missing: str,
+    argument: str,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """The outcome and the columns of the users that have them all, and how many have not."""
     if is_ibis_table(table):
         route, reason = f"{argument}=<the table>.to_pyarrow()", "the rows are read in memory"
         refuse("unsupported", field=argument, value="an Ibis table", route=route, reason=reason)
     frame = open_table(table, argument)
+    named = [(outcome, "outcome"), *((name, "short_term") for name in short_term)]
+    named += [(name, "covariate") for name in covariate]
     for name, role in named:
         _check_column(frame.columns, name, role, argument)
     values = np.column_stack([_numbers(frame, *one, argument) for one in named])
@@ -501,7 +463,7 @@ def read_rows(
                 route = f"{argument}=<the table with a finite value{empty} in {name!r}>"
             details = {"rows": int(wrong[:, at].sum())}
             refuse("missing_values", field=role, value=name, route=route, details=details)
-    return values, kept
+    return values[kept, 0], values[kept, 1:], int((~kept).sum())
 
 
 def constant_columns(x: np.ndarray) -> np.ndarray:
@@ -511,17 +473,15 @@ def constant_columns(x: np.ndarray) -> np.ndarray:
     return spread <= ROUNDING * np.abs(x).max(axis=0)
 
 
-def fit_weights(
+def fit_rows(
     y: np.ndarray,
     x: np.ndarray,
     outcome: str,
     columns: tuple[str, ...],
     short: int,
     argument: str = "history",
-) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """The constant, the weights, their covariance as `Index` holds it, each column's mean, and the
-    columns' covariance over the past users.
-    """
+) -> Index:
+    """The index of an outcome on columns, of which the first `short` are from after exposure."""
     n, p = x.shape
     if n <= p + 1:
         reason = f"{n} users with every value are too few for {p} columns and a constant"
@@ -562,7 +522,19 @@ def fit_weights(
     scatter = size[:, None] * (z[:, 1:].T @ z[:, 1:]) * size[None, :] / (n - 1)
     back[0, 1:] = 0.0  # its error is kept at the past users' means, not at 0
     covariance = back @ v @ back.T
-    return float(y[0] + coefficients[0]), coefficients[1:], covariance, x[0] + mean, scatter
+    level, weights = float(y[0] + coefficients[0]), coefficients[1:]
+    return Index(
+        outcome=outcome,
+        short_term=columns[:short],
+        covariate=columns[short:],
+        constant=level,
+        weights=tuple(weights.tolist()),
+        covariance=tuple(map(tuple, covariance.tolist())),
+        units=n,
+        tenths=tenths_by(columns, x, y, level + x @ weights),
+        means=tuple((x[0] + mean).tolist()),
+        scatter=tuple(map(tuple, scatter.tolist())),
+    )
 
 
 def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -> NoReturn:
@@ -572,23 +544,15 @@ def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -
     refuse("unusable_model", field=field, value=name, route=route, reason=reason)
 
 
-def _free(name: str, taken: Collection[str]) -> str:
-    """`name` with underscores added until no name in `taken` is it, ignoring case."""
-    names = {one.lower() for one in taken}
-    while name.lower() in names:
-        name += "_"
-    return name
-
-
 def rank_keys(values: np.ndarray) -> np.ndarray:
     """The index in billionths of its largest size, rounded half up: totals that differ in their
     last digits, or by less than a billionth of the largest, share a rank.
     """
-    return np.floor(values / np.abs(values).max(initial=0.0) * RANK_SCALE + 0.5)
+    return np.floor(values / (np.abs(values).max() or 1.0) * RANK_SCALE + 0.5)
 
 
 def rank_key(column: str) -> nw.Expr:
-    """`rank_keys` for a lazy table's column, with the largest size over the whole table."""
+    """`rank_keys` for a table's column, with the largest size over the whole table."""
     value = nw.col(column)
     return ((value / value.abs().max()) * RANK_SCALE + 0.5).floor()
 
@@ -601,13 +565,13 @@ def tenth_of(values: np.ndarray) -> np.ndarray:
 
 
 def tenth_in(column: str) -> nw.Expr:
-    """`tenth_of` for a lazy table's column, from the ranks of its least and most value."""
+    """`tenth_of` for a table's column, from the ranks of its least and most value."""
     value = nw.col(column)
     middle = value.rank("min").cast(nw.Int64) + value.rank("max").cast(nw.Int64) - 1
     return (TENTHS * middle) // (2 * nw.len())
 
 
-def _tenths(
+def tenths_by(
     columns: tuple[str, ...], x: np.ndarray, y: np.ndarray, index: np.ndarray
 ) -> tuple[Tenth, ...]:
     """Each column's past users in ten groups by its order, equal values by their middle rank."""

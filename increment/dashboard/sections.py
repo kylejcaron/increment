@@ -63,10 +63,7 @@ def answer(page: Page) -> Section:
         said.append(h("p", h("strong", text), " It passes only when every arm does."))
     else:
         said = _verdict(page, decision)
-    said += [
-        h("p", sentence)
-        for sentence in words.on_prediction(whole.spec, decision, whole.rows, whole.notes)
-    ]
+    said += [h("p", sentence) for sentence in words.on_prediction(whole)]
     lead = [row for row in whole.rows if _leads(row)]
     if order:  # a result of one part of the units has no verdict by arm
         lead.sort(key=lambda row: order.index(row.arm))

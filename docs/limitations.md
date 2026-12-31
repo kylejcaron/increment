@@ -141,7 +141,7 @@ Segments of a long-term row share the error of the index's weights. The [test fo
 
 An index is one value for each user, so a long-term ratio, such as revenue per order, has none. The error of a model that scored a column is not in the interval.
 
-Some checks see less than their names may suggest. `inputs_shift`, in full detail, compares means only: a column that changed in spread or shape and kept its mean is not seen. A check's tenths are formed after the change and by the index alone, and their gaps show no bend of the outcome away from a straight line. `incr.surrogate.check_users` shows whether users changed, not whether the index predicts effects; it names the fit's own users only when the table is exactly them, not when it holds them among others. The allowance for a new experiment is not a 95% interval.
+`inputs_shift` compares means only: a column that changed in spread or shape and kept its mean is not seen. `incr.surrogate.check_users` names the fit's own users only when the table is exactly them, not when it holds them among others.
 
 What a check cannot show:
 
