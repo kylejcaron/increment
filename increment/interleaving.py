@@ -244,7 +244,7 @@ def _lift(base: InterleavedBaseline, request: Request) -> float:
     """The lift asked about; a yes or no cannot pass a rate of 1."""
     lift, average = request.lift, base.average
     if lift > MOST_LIFT:  # only from `diff=`: the core bounds a `lift=` itself
-        route = f"diff=<at most {MOST_LIFT * average:g}>"
+        route = f"diff=<at most {at_most(MOST_LIFT * average)}>"
         reason = f"a lift is planned up to {MOST_LIFT:g} times control's average"
         refuse("out_of_range", field="diff", value=lift * average, route=route, reason=reason)
     if base.differ is not None and exact_mean(base.moments, 1) * (1 + Fraction(repr(lift))) > 1:
