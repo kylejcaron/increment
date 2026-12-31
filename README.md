@@ -124,7 +124,7 @@ Tables, metrics and experiments can also live in [YAML files](https://getincreme
 | Can we ship it, without breaking anything else? | [Primaries and guardrails](https://getincrement.io/docs/guides/quickstart/) |
 | Where does it work, and whom should we treat? | [Segments](https://getincrement.io/docs/guides/segments/), [targeting](https://getincrement.io/docs/guides/targeting/) |
 | Is the data in order? | [Data checks](https://getincrement.io/docs/guides/health/) |
-| What if it is no plain A/B test? | [Switchbacks](https://getincrement.io/docs/guides/switchbacks/), [encouragement](https://getincrement.io/docs/guides/encouragement/), [not randomized](https://getincrement.io/docs/guides/not-randomized/), [overlapping tests](https://getincrement.io/docs/guides/overlap/) |
+| What if it is no plain A/B test? | [Switchbacks](https://getincrement.io/docs/guides/switchbacks/), [encouragement](https://getincrement.io/docs/guides/encouragement/), [not randomized](https://getincrement.io/docs/guides/not-randomized/), [two rankers in one list](https://getincrement.io/docs/guides/interleaving/), [overlapping tests](https://getincrement.io/docs/guides/overlap/) |
 | Which version does this user get? | [Assignment](https://getincrement.io/docs/guides/assignment/), the same in Python and JavaScript |
 
 It does not host feature flags and does not collect events.
