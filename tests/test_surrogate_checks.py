@@ -596,6 +596,14 @@ def test_a_refit_that_cannot_be_made_keeps_level_and_tenths():
     assert all(one.again is None and one.reason == "refit_refused" for one in found.weights)
 
 
+def test_too_few_users_to_fit_again_stay_refused():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check_users(index, newer.head(1))
+    assert refused.value.code == "unusable_model" and refused.value.route == "users=<more users>"
+
+
 def test_an_index_zero_for_every_user_gives_no_tenths_and_no_warning():
     _, newer = _split()
     found = incr.surrogate.check_users(

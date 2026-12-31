@@ -136,7 +136,11 @@ construction.
   A mean index of zero or below gives no level.
 - Change of a weight: `again - own`; its error `sqrt(var_again + var_index)`, each variance with
   the constant taken at zero of the columns, as the index holds them.
-- Tenths: users ranked by the index's own values, ten groups, mean outcome beside mean index.
+- A refit the users cannot support (collinear columns, a weight one user decides, a constant
+  outcome) leaves every weight with no change and the reason `refit_refused`; the level and the
+  tenths stay. Too few users are still refused.
+- Tenths: users ranked by the index's own values, ten groups, mean outcome beside mean index. An
+  index of zero for every user gives none.
 
 ## 4. What segments and summaries answer
 

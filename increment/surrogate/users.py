@@ -203,11 +203,12 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
 def _refit(
     y: np.ndarray, x: np.ndarray, outcome: str, names: tuple[str, ...], short: int
 ) -> tuple[np.ndarray, ...] | None:
-    """The weights fitted again on these users, or None when they cannot support the fit."""
+    """The weights fitted again on these users, or None when the fit is unsupported."""
     try:
         return fit_weights(y, x, outcome, names, short, argument="users")
     except IncrementError as refused:
-        if refused.code != "unusable_model":
+        # Too few users stay refused, as `fit` refuses them: the level would have no error.
+        if refused.code != "unusable_model" or len(y) <= x.shape[1] + 1:
             raise
         return None
 
