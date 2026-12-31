@@ -119,6 +119,75 @@ shape: (2, 5)
 
 `since` draws like `watched`, with `days` in place of `date`. A user counts in a window only once it is over, so the long windows can rest on fewer users: leave out who joined in the last week to follow the same users along the line. The seven rows are one picture and no seven tests: decide on one window, named beforehand.
 
+**Does the effect fade?** Count the metric in each week since entering, over the same users: those who entered at least four weeks before the table ends.
+
+```python
+from datetime import date
+
+ended = pl.col("day").max() - pl.duration(days=27)
+aged = daily.filter(pl.col("exposed_on") <= ended)  # who entered by then has had 28 days
+weeks = [incr.mean("spent", band=(7 * k, 7 * k + 7), name=f"week {k + 1}") for k in range(4)]
+by_week = incr.analyze(aged, people, metrics=weeks).to_frame("full")
+by_week[["metric", "n_control", "n_treatment", "diff", "effect", "effect_lower", "effect_upper"]]
+```
+```text
+shape: (4, 7)
+┌────────┬───────────┬─────────────┬──────────┬──────────┬──────────────┬──────────────┐
+│ metric ┆ n_control ┆ n_treatment ┆ diff     ┆ effect   ┆ effect_lower ┆ effect_upper │
+│ ---    ┆ ---       ┆ ---         ┆ ---      ┆ ---      ┆ ---          ┆ ---          │
+│ str    ┆ i64       ┆ i64         ┆ f64      ┆ f64      ┆ f64          ┆ f64          │
+╞════════╪═══════════╪═════════════╪══════════╪══════════╪══════════════╪══════════════╡
+│ week 1 ┆ 1987      ┆ 2013        ┆ 0.713914 ┆ 0.055181 ┆ 0.013683     ┆ 0.098379     │
+│ week 2 ┆ 1987      ┆ 2013        ┆ 0.794694 ┆ 0.172767 ┆ 0.084713     ┆ 0.267969     │
+│ week 3 ┆ 1987      ┆ 2013        ┆ 0.940811 ┆ 0.2894   ┆ 0.172588     ┆ 0.417849     │
+│ week 4 ┆ 1987      ┆ 2013        ┆ 0.882629 ┆ 0.371487 ┆ 0.231828     ┆ 0.52698      │
+└────────┴───────────┴─────────────┴──────────┴──────────┴──────────────┴──────────────┘
+```
+
+Here every user's four weeks are over, so `aged` keeps all 4,000. Without the filter each week counts only the users whose week is over, so the rows count different users and can show a change that is not there. A note says how many are left out:
+
+```python
+early = daily.filter(pl.col("day") <= date(2025, 3, 29))
+print(incr.analyze(early, people, metrics=weeks).notes[-1])
+```
+```text
+note: week 4: 2000 of 4000 units entered too late for their window to be over, and are left out
+```
+
+The weeks have no role and decide nothing; read them as a picture. Whether the effect changed is a test of the last week against the first, on a table with each user's two weeks. `since.is_between(0, 6)` and `since.is_between(21, 27)` are the days of `band=(0, 7)` and `band=(21, 28)`.
+
+```python
+since = (pl.col("day") - pl.col("exposed_on")).dt.total_days()
+both = (
+    aged.group_by("user_id", "variant")
+    .agg(
+        week_1=pl.col("spent").filter(since.is_between(0, 6)).sum(),
+        week_4=pl.col("spent").filter(since.is_between(21, 27)).sum(),
+    )
+    .with_columns(change=pl.col("week_4") - pl.col("week_1"))
+)
+lift_and_amount = [incr.ratio("week_4", "week_1"), incr.mean("change")]
+incr.analyze(both, arm="variant", control="control", metrics=lift_and_amount)
+```
+```text
+metric         arm        control   treatment  effect  effect_lower  effect_upper  scale  p_value  finding       reason
+week_4/week_1  treatment  0.1836    0.2387     0.2998  0.1595        0.4569        lift   6.9e-06  higher        null
+change         treatment  -10.5617  -10.3930   0.1687  -0.4400       0.7774        diff   0.587    inconclusive  nonpositive_mean
+95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
+nonpositive_mean: an arm's mean is zero or below, so there is no lift
+```
+
+- **The ratio** says whether the lift changed: its effect is (1 + the lift of week 4) / (1 + the lift of week 1) − 1.
+- **The difference** says whether the amount the treatment adds changed: its effect is week 4's `diff` less week 1's, here 0.8826 − 0.7139 = 0.1687.
+- **When the baseline falls as users age,** as here, read the amount to say that an effect fades. The treatment adds about the same amount every week to a baseline that falls, so its lift grows while the amount does not change.
+
+From a warehouse there is the ratio alone: two measures, `incr.measure.total(payments, "amount", days=7)` and `incr.measure.total(payments, "amount", band=(21, 28))`, and `incr.ratio("spend_week_4", "spend_week_1")`, whose sides both count the users whose fourth week is over. In a definitions file it is a `type: ratio` whose numerator has `window_days: [21, 28]` and whose denominator `window_days: 7`. The difference needs each user's two weeks in one column, as in `both` above.
+
+- **Wrong alarms.** In simulated experiments where nothing changed, the ratio read `higher` or `lower` in up to 5.5% of them, where 5% is promised: with 60 users an arm or many at zero in the first week ([limitations](../limitations.md#days-and-windows)).
+- **Users who entered together.** When everyone entered within a few days, as here, the weeks since entering are weeks of the calendar too: a sale in the fourth week reads as a change of the effect. With 10,000 users entering within three days, an effect of 20% in the second calendar week and 5% in the others, and nothing changing with age, the ratio read `higher` in 198 of 200 experiments. Let users enter over several weeks.
+- **Looks.** Every metric of a plan waits for its longest window; read a fade in a call without `sequential=`.
+
 **What the table must hold**
 
 - **Every user who entered, at least once.** Days without activity may be left out: no row on a day counts as 0. But a user without any row is unknown to the table and is not counted. In a log of active days only, being active at all reads 100% against 100% where the truth is 50% against 61%, and `incr.mean` compares active users only. Add one row for each such user, on the day they entered, with 0 in the metric's column.
