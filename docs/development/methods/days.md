@@ -376,7 +376,7 @@ An encouragement view that asks for `compliance` alone skips 8 to 21. Values vie
 
 ### 7.4 Definitions, and uncoded errors
 
-Definitions refuse when loaded: `definition.retention.metric_window_days` (a `window_days` on retention, `doc.retention_bands`), `definition.ratio.window_mismatch` (`warehouse.refusals`), `definition.validation` (a window of 0, `warehouse.refusals`), `definition.day_boundary_accepts` (anything but `UTC` and a whole-minute offset in the form shown there, `doc.day_boundary`). A reader without its database: `kernel.run.reader_offline` (`doc.data_model_warehouse`).
+Definitions refuse when loaded: `definition.retention.metric_window_days` (a `window_days` on retention, `doc.retention_bands`), `definition.validation` (a window of 0, `warehouse.refusals`), `definition.day_boundary_accepts` (anything but `UTC` and a whole-minute offset in the form shown there, `doc.day_boundary`). A reader without its database: `kernel.run.reader_offline` (`doc.data_model_warehouse`).
 
 Uncoded: `TypeError` (a missing role, a list as `exposure_date`, `None` as the frame), `DuplicateError` (the day column is the unit column), `AttributeError` (text for a view), pydantic `ValidationError` (a fractional window, a band of three), `InvalidOperationError` (defects 4 to 6), `SchemaError` (defect 1). *Read, not run*: `facade.window.resolve_window_days` for a metric kind no experiment accepts (`win:71`).
 
