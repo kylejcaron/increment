@@ -130,7 +130,26 @@ incr.Baseline.from_data(
 Baseline(mean=12.9376, sd=8.51657 (8.40167 measured), skewness=1.09815, pilot_units=1987)
 ```
 
-That is what the call gave on the page's `daily`. Its mean is control's `spent_in_week_1` that the page's first example prints.
+Its mean is control's `spent_in_week_1` above.
+
+```python
+baseline = incr.Baseline.from_data(
+    daily,
+    incr.mean("spent", days=7),
+    arm="variant",
+    control="control",
+    unit="user_id",
+    date="day",
+    exposed="exposed_on",
+)
+incr.sample_size(baseline, people.replace(metrics=[incr.mean("spent", days=7)]), lift=0.05)
+```
+```text
+Plan(n_total=5716, n_control=2858, n_treatment=2858, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', pilot_units=1987)
+```
+
+A table of days cannot give whole clusters yet: add up each user's days first, to one row per user, and plan from that.
 
 **What the table must hold**
 
