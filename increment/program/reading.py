@@ -16,6 +16,7 @@ SCALES = ("lift", "diff")
 SMALL_ARMS = 2000  # a smaller arm with fewer units than this makes its estimate noisy
 
 REASONS = {
+    "other_design": "the design measures another effect than giving the change to everyone, so it is not averaged with ordinary experiments",
     "no_row": "the result has no single row for this metric and arm: with several arms, say which with arm=; check the metric's name",
     "shared_index": "the experiments share the error of the index's weights, which an average does not shrink",
     "no_plain_estimate": "the result keeps no arm averages, arm errors or counts, or an arm has under two units",
@@ -66,6 +67,8 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
     design, looks = result.spec.design, result.spec.sequential is not None
     if design is not None and design.kind == "observational":
         reason = "not_randomized"
+    elif design is not None and design.kind != "randomized":
+        reason = "other_design"
     elif spec_metric is None or row is None:
         row, reason, looks = None, "no_row", False
     else:

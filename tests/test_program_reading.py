@@ -3,6 +3,7 @@
 import dataclasses
 import math
 
+import polars as pl
 import pytest
 
 import increment as incr
@@ -306,3 +307,56 @@ def test_an_experiment_is_read_as_one_estimate(source, metric, arm, expected):
                 assert actual == pytest.approx(value, rel=1e-12), (scale, name)
             else:
                 assert actual == value, (scale, name)
+
+
+def interleaved_result():
+    frame = pl.DataFrame(
+        {
+            "user": [f"u{i}" for i in range(40)] * 2,
+            "ranker": ["current"] * 40 + ["new"] * 40,
+            "clicks": [i % 3 for i in range(40)] + [(i + 1) % 3 for i in range(40)],
+        }
+    )
+    return incr.analyze(
+        frame,
+        design=incr.Interleaved(),
+        metrics=[incr.mean("clicks")],
+        unit="user",
+        arm="ranker",
+        control="current",
+    )
+
+
+def encouragement_result():
+    frame = pl.DataFrame(
+        {
+            "user": list(range(40)),
+            "variant": ["a", "t"] * 20,
+            "clicked": [i % 4 == 0 for i in range(40)],
+            "spend": [5.0 + i % 7 for i in range(40)],
+        }
+    )
+    design = incr.Encouragement(uptake="clicked", exclusion="an unopened email changes nothing")
+    return incr.analyze(
+        frame,
+        design=design,
+        metrics=[incr.mean("spend")],
+        control="a",
+        unit="user",
+        arm="variant",
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "metric"),
+    [
+        pytest.param(interleaved_result, "clicks", id="interleaved"),
+        pytest.param(encouragement_result, "spend", id="encouragement"),
+    ],
+)
+def test_a_design_that_measures_another_effect_is_left_out_on_both_scales(source, metric):
+    got = read(source(), metric, None)
+    assert {scale: (one.reason, one.y) for scale, one in got.estimates.items()} == {
+        "lift": ("other_design", None),
+        "diff": ("other_design", None),
+    }

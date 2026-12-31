@@ -31,7 +31,7 @@ A zero count gives no estimate.
 
 The code applies these rules in order:
 
-1. An observational design leaves the experiment out on both scales (`not_randomized`).
+1. An observational design leaves the experiment out on both scales (`not_randomized`); any other design that is not randomized (an encouragement, an interleaving) does the same with `other_design`.
 2. A sample ratio mismatch leaves the experiment out: `allocation_mismatch`, or `trigger_mismatch` where the sample ratio's reason is `triggered` (`mismatch_code` in `increment/sample_ratio.py`).
 3. A row with looks: if it has no point on either scale, its own reason is kept. A long-term metric is left out (`shared_index`). Otherwise it is read plain.
 4. Any other row: a scale with no estimate keeps its own reason where it has one, else `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms is read plain; otherwise the row is read as estimated.
@@ -128,8 +128,8 @@ Section 2 says which reason each rule gives an experiment, and [the guide](../..
 - Segments: the row with no segment is read; a result whose rows all have a segment gives `no_row`.
 - Looks: read plain and entered as measured (section 5), noted `monitored`.
 - Caps, floors, percentiles and retention: read like any other metric, and pooled without a check that they match (section 1).
-- Long-term metrics (`shared_index`) and encouragement designs (`no_row`) are left out.
-- Observational designs are left out (`not_randomized`) before any other rule.
+- Long-term metrics (`shared_index`) are left out.
+- Observational designs are left out (`not_randomized`), and encouragement and interleaved designs (`other_design`), before any other rule.
 - Several arms: `arm=` names the treatment arm; without it, several treatment arms give `no_row`.
 - A warehouse: the same saved result, read like any other.
 
