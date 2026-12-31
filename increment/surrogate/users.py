@@ -207,7 +207,7 @@ def _refit(
     try:
         return fit_weights(y, x, outcome, names, short, argument="users")
     except IncrementError as refused:
-        # Too few users stay refused, as `fit` refuses them: the level would have no error.
+        # Too few users for the refit stay refused, as `fit` refuses them.
         if refused.code != "unusable_model" or len(y) <= x.shape[1] + 1:
             raise
         return None
