@@ -212,7 +212,7 @@ def test_a_run_of_another_size_is_held_to_the_noise_of_the_pages(tmp_path, capsy
     assert "3,000" in capsys.readouterr().err
 
 
-def test_two_topics_that_share_a_page_print_one_table(tmp_path, capsys):
+def test_two_studies_of_a_page_print_one_table_when_their_topic_is_done(tmp_path, capsys):
     (tmp_path / "guide.md").write_text("9.8% and 5%")
 
     @study(runs=400, figures={"a": Figure("guide.md", "false alarms", "9.8%")})
@@ -223,7 +223,12 @@ def test_two_topics_that_share_a_page_print_one_table(tmp_path, capsys):
     def two(runs, rng):
         return {"b": Measured(0.05, 0.003)}
 
-    assert main(["guide", "other"], {"guide": [one], "other": [two]}, tmp_path) == 0
+    @study(runs=400, figures={"c": Figure("guide.md", "stopped", "5%")})
+    def stopped(runs, rng):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        main([], {"guide": [one, two], "long": [stopped]}, tmp_path)
     lines = capsys.readouterr().out.splitlines()
     table = [line for line in lines if line.startswith("|")]
     assert len(table) == 4  # the head, its rule and the two rows

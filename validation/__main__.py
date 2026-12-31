@@ -191,6 +191,16 @@ def _cells(entry: Entry, *, listing: bool) -> tuple[str, ...]:
     return entry.claim, entry.says, entry.measured, word
 
 
+def _show(entries: Sequence[Entry], headers: Sequence[str], width: int, *, listing: bool) -> None:
+    """Print the tables of a topic, one for each page; at once, as the next may take hours."""
+    pages: dict[str, list[Entry]] = {}
+    for entry in entries:
+        pages.setdefault(entry.page, []).append(entry)
+    for page, rows in pages.items():
+        table = _table(headers, [_cells(entry, listing=listing) for entry in rows], width)
+        print(f"{page}\n\n{table}\n", flush=True)
+
+
 def _reason(error: Exception) -> str:
     return f"failed: {type(error).__name__}: {' '.join(str(error).split())}"
 
@@ -313,6 +323,7 @@ def main(
         if isinstance(found, Exception):
             failures.append((name, _reason(found)))
             continue
+        before = len(entries)
         for one in found:
             label = f"{name}.{one.name}"
             if args.list:
@@ -331,13 +342,8 @@ def main(
                 print("\r\x1b[K", end="", file=sys.stderr, flush=True)
             else:
                 print(f" {_took(time.perf_counter() - start)}", file=sys.stderr, flush=True)
-    pages: dict[str, list[Entry]] = {}
-    for entry in entries:
-        pages.setdefault(entry.page, []).append(entry)
-    blocks = [
-        f"{page}\n\n{_table(headers, [_cells(e, listing=args.list) for e in rows], width)}"
-        for page, rows in pages.items()
-    ]
+        _show(entries[before:], headers, width, listing=args.list)
+    blocks: list[str] = []
     summary = _summary(entries, len(failures), listing=args.list)
     if summary:
         blocks.append("\n".join(_wrap(line, width) for line in summary))

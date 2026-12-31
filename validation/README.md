@@ -32,9 +32,10 @@ All 5 numbers match the docs.
 "±" is that noise: one standard error.
 ```
 
-Each table is one page. A row is a number the page prints and the study measures. `Docs say` is
-the page's number, or the number its words stand for. `We measured` is this run's number in the
-same unit; `±` is one standard error, and an exact sum has none. `Match` is:
+Each table is one page of a topic, printed when the topic is done. A row is a number the page
+prints and the study measures. `Docs say` is the page's number, or the number its words stand
+for. `We measured` is this run's number in the same unit; `±` is one standard error, and an
+exact sum has none. `Match` is:
 
 - `yes`: within five errors plus the page's rounding, at the study's own number of runs. A
   bound gets no rounding.
