@@ -1,7 +1,7 @@
 """Checks an index on other users whose outcome is known.
 
-The level and the tenths say whether the index still ranks them as it did. The weights fitted
-again say whether the same columns still carry the outcome alike.
+The level and the tenths say whether the index still hits their mean outcome, over all and by
+tenth. The weights fitted again say whether the same columns still carry the outcome alike.
 """
 
 import math
@@ -14,8 +14,15 @@ from increment.cells import REASONS
 from increment.errors import IncrementError, check_choice
 from increment.numerics import critical
 from increment.result import as_plain
-from increment.surrogate.index import MISSING, Index, fit_weights, rank_keys, read_rows, tenth_of
-from increment.tables import Piece, Printed, as_frame, as_text
+from increment.surrogate.index import (
+    MISSING,
+    Index,
+    Tenth,
+    column_tenths,
+    fit_weights,
+    read_rows,
+)
+from increment.tables import Piece, Printed, Table, as_frame, as_text
 
 
 class WeightChange(NamedTuple):
@@ -29,16 +36,7 @@ class WeightChange(NamedTuple):
     reason: str | None = None
 
 
-class UsersTenth(NamedTuple):
-    """The users in one tenth of the index: how many, and their mean outcome and mean index."""
-
-    tenth: int
-    users: int
-    outcome: float
-    index: float
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class UsersCheck(Printed):
     """What the check on other users shows; `reason` says why the level and tenths are absent."""
 
@@ -48,7 +46,7 @@ class UsersCheck(Printed):
     level: float | None
     level_se: float | None
     weights: tuple[WeightChange, ...]
-    tenths: tuple[UsersTenth, ...]
+    tenths: tuple[Tenth, ...]
     alpha: float = 0.05
     reason: str | None = None
 
@@ -56,7 +54,7 @@ class UsersCheck(Printed):
         """The weights beside the index's, or with `of="tenths"` the tenths, as a dataframe."""
         check_choice("of", of, ("weights", "tenths"))
         if of == "tenths":
-            return as_frame(self.tenths, UsersTenth._fields, backend, UsersTenth)
+            return as_frame(self.tenths, Tenth._fields, backend, Tenth)
         return as_frame(self.weights, WeightChange._fields, backend, WeightChange)
 
     def to_dict(self) -> dict[str, object]:
@@ -85,9 +83,8 @@ class UsersCheck(Printed):
                 f"{label} interval {low:.4g} to {high:.4g}"
             )
         if self.weights:
-            shown = WeightChange._fields[:5]
             lines += ["", "weights fitted again on these users beside the index's"]
-            lines.append(as_text(self.weights, shown))
+            lines.append(self._weights_table(z))
             for reason in dict.fromkeys(one.reason for one in self.weights if one.reason):
                 lines.append(REASONS[reason])
             spans = [
@@ -105,15 +102,27 @@ class UsersCheck(Printed):
                 )
         if self.tenths:
             lines += ["", "users in tenths of the index: mean outcome beside mean index"]
-            lines.append(as_text(self.tenths, UsersTenth._fields))
+            lines.append(as_text(self.tenths, Tenth._fields))
         return lines
+
+    def _weights_table(self, z: float) -> Table:
+        """The weights, each change with its interval as the check's table shows its gaps."""
+        table = as_text(self.weights, WeightChange._fields[:4])
+        table[0].append(f"{1.0 - self.alpha:.4g} interval")
+        for row, one in zip(table[1:], self.weights, strict=True):
+            span = ""
+            if one.change is not None and one.change_se is not None:
+                half = z * one.change_se
+                span = f"{one.change - half:+.3g} to {one.change + half:+.3g}"
+            row.append(span)
+        return table
 
 
 def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCheck:
     """Check `index` on other users: a table with a row per user, whose outcome is known.
 
-    Users the index was fitted on come back named as such, since they agree with it by
-    construction. `missing="skip"` leaves out users with a gap in the outcome or a column.
+    Give users other than those `index` was fitted on; a table that only contains them is not
+    caught. `missing="skip"` leaves out users with a gap in the outcome or a column.
     """
     check_choice("missing", missing, MISSING)
     named = [(index.outcome, "outcome"), *((name, "short_term") for name in index.short_term)]
@@ -121,23 +130,13 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
     values, kept = read_rows(users, named, missing, "users")
     y, x = values[kept, 0], values[kept, 1:]
     left_out = int((~kept).sum())
-    columns = index.columns
     # A column the same for every user cannot be fitted again beside the constant.
     free = ~(x == x[:1]).all(axis=0)
     short = int(free[: len(index.short_term)].sum())
-    kept_names = tuple(name for name, keep in zip(columns, free, strict=True) if keep)
-    again = np.full(len(columns) + 1, np.nan)
-    var_again = np.full(len(columns) + 1, np.nan)
+    kept_names = tuple(name for name, keep in zip(index.columns, free, strict=True) if keep)
     fitted = _refit(y, x[:, free], index.outcome, kept_names, short)
-    if fitted is not None:
-        constant, weights, covariance, means, _ = fitted
-        where = np.r_[0, 1 + np.flatnonzero(free)]
-        again[where] = np.r_[constant, weights]
-        var_again[where] = _variances(covariance, means)
-
-    index_means = np.array(index.means) if index.means else np.zeros(len(columns))
+    again, var_again = _refitted(fitted, free)
     own = np.r_[index.constant, index.weights]
-    var_index = _variances(np.array(index.covariance), index_means)
     dropped = not free.all()
     if not dropped and index.units == len(y) and np.allclose(again, own, rtol=1e-9, atol=0.0):
         return UsersCheck(
@@ -150,54 +149,72 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
             tenths=(),
             reason="fitted_on_these_users",
         )
-
     i = index.constant + x @ np.array(index.weights)
-    mean_index = float(i.mean())
-    reason = None
-    level: float | None = None
-    level_se: float | None = None
-    if mean_index > 0:
-        r = float(y.mean()) / mean_index - 1.0
-        a = np.r_[1.0, x.mean(axis=0) - index_means]
-        own_var = np.var(y - (1.0 + r) * i, ddof=1) / len(y)
-        level_var = own_var + (1.0 + r) ** 2 * (a @ np.array(index.covariance) @ a)
-        level, level_se = r, math.sqrt(level_var) / mean_index
-    else:
-        reason = "nonpositive_index_mean"
-
-    found = []
-    for at, name in enumerate(("(constant)", *columns)):
-        if np.isnan(again[at]) or (dropped and at == 0):
-            why = "constant_among_users" if fitted is not None else "refit_refused"
-            found.append(WeightChange(name, float(own[at]), None, None, None, why))
-        else:
-            change = float(again[at] - own[at])
-            se = math.sqrt(var_again[at] + var_index[at])
-            found.append(WeightChange(name, float(own[at]), float(again[at]), change, se))
-
-    tenths = []
-    if i.any():
-        group = tenth_of(rank_keys(i))
-        for number in np.unique(group):
-            inside = group == number
-            tenths.append(
-                UsersTenth(
-                    int(number) + 1,
-                    int(inside.sum()),
-                    float(y[inside].mean()),
-                    float(i[inside].mean()),
-                )
-            )
+    level, level_se, reason = _level(index, y, x, i)
     return UsersCheck(
         outcome=index.outcome,
         users=len(y),
         left_out=left_out,
         level=level,
         level_se=level_se,
-        weights=tuple(found),
-        tenths=tuple(tenths),
+        weights=_changes(index, own, again, var_again, dropped=dropped, refused=fitted is None),
+        tenths=column_tenths(("(index)",), i[:, None], y, i),
         reason=reason,
     )
+
+
+def _level(
+    index: Index, y: np.ndarray, x: np.ndarray, i: np.ndarray
+) -> tuple[float | None, float | None, str | None]:
+    """The mean outcome over the mean index less one, its error, and why there is none."""
+    mean_index = float(i.mean())
+    if mean_index <= 0:
+        return None, None, "nonpositive_index_mean"
+    r = float(y.mean()) / mean_index - 1.0
+    a = np.r_[1.0, x.mean(axis=0) - _index_means(index)]
+    own_var = np.var(y - (1.0 + r) * i, ddof=1) / len(y)
+    level_var = own_var + (1.0 + r) ** 2 * (a @ np.array(index.covariance) @ a)
+    return r, math.sqrt(level_var) / mean_index, None
+
+
+def _changes(
+    index: Index,
+    own: np.ndarray,
+    again: np.ndarray,
+    var_again: np.ndarray,
+    *,
+    dropped: bool,
+    refused: bool,
+) -> tuple[WeightChange, ...]:
+    """Each weight beside the index's, with its change and error, or why it was not fitted."""
+    var_index = _variances(np.array(index.covariance), _index_means(index))
+    found = []
+    for at, name in enumerate(("(constant)", *index.columns)):
+        if np.isnan(again[at]) or (dropped and at == 0):
+            why = "refit_refused" if refused else "constant_among_users"
+            found.append(WeightChange(name, float(own[at]), None, None, None, why))
+        else:
+            change = float(again[at] - own[at])
+            se = math.sqrt(var_again[at] + var_index[at])
+            found.append(WeightChange(name, float(own[at]), float(again[at]), change, se))
+    return tuple(found)
+
+
+def _index_means(index: Index) -> np.ndarray:
+    """Each column's mean over the users the index was fitted on."""
+    return np.array(index.means) if index.means else np.zeros(len(index.columns))
+
+
+def _refitted(fitted: tuple[np.ndarray, ...] | None, free: np.ndarray) -> tuple[np.ndarray, ...]:
+    """Each weight fitted again and its variance; NaN where a column was dropped or refused."""
+    again = np.full(len(free) + 1, np.nan)
+    var_again = np.full(len(free) + 1, np.nan)
+    if fitted is not None:
+        constant, weights, covariance, means, _ = fitted
+        where = np.r_[0, 1 + np.flatnonzero(free)]
+        again[where] = np.r_[constant, weights]
+        var_again[where] = _variances(covariance, means)
+    return again, var_again
 
 
 def _refit(

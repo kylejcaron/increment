@@ -521,6 +521,16 @@ def test_each_weight_fitted_again_is_set_beside_the_index_s():
     assert [one.change_se for one in found.weights] == pytest.approx(ERRORS, rel=1e-9)
 
 
+def test_the_printed_weights_show_each_change_with_its_interval():
+    older, newer = _split()
+    found = incr.surrogate.check_users(incr.surrogate.fit(older, **FIT), newer)
+    text = str(found)
+    assert "0.95 interval" in text
+    z = 1.959963984540054  # the normal's 97.5% point
+    for change, error in zip(CHANGES, ERRORS, strict=True):
+        assert f"{change - z * error:+.3g} to {change + z * error:+.3g}" in text
+
+
 def test_the_level_s_error_holds_the_weights_own():
     older, newer = _split()
     index = incr.surrogate.fit(older, **FIT)
@@ -604,13 +614,13 @@ def test_too_few_users_to_fit_again_stay_refused():
     assert refused.value.code == "unusable_model" and refused.value.route == "users=<more users>"
 
 
-def test_an_index_zero_for_every_user_gives_no_tenths_and_no_warning():
+def test_an_index_zero_for_every_user_puts_them_in_one_tenth_and_no_warning():
     _, newer = _split()
     found = incr.surrogate.check_users(
         incr.surrogate.scored("s1", outcome="y"), newer.with_columns(s1=pl.lit(0.0))
     )
     assert found.level is None and found.reason == "nonpositive_index_mean"
-    assert found.tenths == ()
+    assert [one.users for one in found.tenths] == [len(newer)]
 
 
 def test_users_with_a_gap_are_left_out_only_when_asked():
