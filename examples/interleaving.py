@@ -44,10 +44,9 @@ def _(incr, np, pl):
     def swap_pairs(rows, rng):
         """The fault: after the merge, swap a pair in 60% of cases where current's item is first."""
         for p in range(len(rows) - 1):
-            first, second = rows[p], rows[p + 1]
-            if first["pair"] is not None and first["pair"] == second["pair"]:
-                if first["ranker"] == "current" and rng.random() < 0.6:
-                    rows[p], rows[p + 1] = {**second, "position": p}, {**first, "position": p + 1}
+            a, b = rows[p], rows[p + 1]
+            if a["ranker"] == "current" and a["pair"] == b["pair"] and rng.random() < 0.6:
+                rows[p], rows[p + 1] = {**b, "position": p}, {**a, "position": p + 1}
         return rows
 
     def clicks_on(taste, eager, items, rng):
@@ -99,9 +98,8 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(SEED, draw_user):
-    USER = "user-13"
     *_, current_items, new_items = draw_user(SEED, 13)
-    return USER, current_items, new_items
+    return current_items, new_items
 
 
 @app.cell(hide_code=True)
@@ -124,9 +122,9 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(USER, alt, clicked, pl, shown):
-    clicked_here = clicked.filter(pl.col("user") == USER)["item"].to_list()
-    one = shown.filter(pl.col("user") == USER).with_columns(
+def _(alt, clicked, pl, shown):
+    clicked_here = clicked.filter(pl.col("user") == "user-13")["item"].to_list()
+    one = shown.filter(pl.col("user") == "user-13").with_columns(
         place=pl.col("position") + 1,
         placed=pl.col("ranker").fill_null("both agree"),
         width=pl.lit(1.0),
@@ -381,7 +379,6 @@ def _(mo):
     - Log the rows of `merged.rows()` for every list you show: the ranker and the pair
       cannot be rebuilt later.
     - Try it first with the present ranker against itself, with both lists shuffled a little.
-    - Use it to choose between two rankers; run an A/B test for a rollout.
     """)
 
 

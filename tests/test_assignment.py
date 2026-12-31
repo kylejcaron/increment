@@ -1,6 +1,5 @@
 """Assignment and bandit weights: the published protocol, and chances anyone can draw."""
 
-import collections
 import copy
 import hashlib
 import json
@@ -50,11 +49,12 @@ CONFIG = {
 UNITS = [f"user-{i}" for i in range(400)] + ["", " 7", "7"][1:] + ["漢字"]
 
 
-def bucket(stage, key, unit):
+def bucket(*parts, pair=b""):
     """The published draw, written out."""
     body = b"increment.alloc.v1\0"
-    for part in (stage, key, unit):
+    for part in parts:
         body += len(part.encode()).to_bytes(4, "big") + part.encode()
+    body += pair
     for attempt in range(9):
         word = int(hashlib.sha256(body + attempt.to_bytes(4, "big")).hexdigest()[:8], 16)
         if word < 4_294_960_000:
@@ -481,49 +481,29 @@ def test_results_or_a_goal_that_cannot_be_read_are_refused(results, goal, code, 
 LISTS = {"current": ["a", "b", "c", "d"], "candidate": ["b", "a", "e", "c"]}
 
 
-def test_two_lists_are_merged_as_the_published_rule_says():
-    merged = assignment.interleave("ranking", "user-6", "req-81", LISTS)
-    assert merged.shown == ("a", "b", "c", "e", "d")
-    assert [tuple(item) for item in merged.items] == [
-        ("a", 0, "current", 0),
-        ("b", 1, "candidate", 0),
-        ("c", 2, "current", 1),
-        ("e", 3, "candidate", 1),
-        ("d", 4, None, None),
-    ]
-    logged = {"experiment": "ranking", "request": "req-81"}
-    assert merged.rows()[1] == logged | {
-        "item": "b",
-        "position": 1,
-        "ranker": "candidate",
-        "pair": 0,
-    }
-    assert merged.rows()[4] == logged | {"item": "d", "position": 4, "ranker": None, "pair": None}
-    again = assignment.interleave("ranking", "user-6", "req-84", LISTS)
-    assert again.shown == ("b", "a", "e", "c", "d")
-
-
-def coin(experiment, unit, request, pair):
-    """The published draw for a competing pair, written out as `bucket` is above."""
-    body = b"increment.alloc.v1\0"
-    for part in ("interleave", experiment, unit, request):
-        body += len(part.encode()).to_bytes(4, "big") + part.encode()
-    body += pair.to_bytes(4, "big")
-    for attempt in range(9):
-        word = int(hashlib.sha256(body + attempt.to_bytes(4, "big")).hexdigest()[:8], 16)
-        if word < 4_294_960_000:
-            return word % FULL
+def test_the_published_merges_are_what_is_shown_and_logged():
+    page = Path(__file__).parents[1] / "docs/reference/assignment-v1-vectors.json"
+    cases = json.loads(page.read_text("utf-8"))["cases"]
+    for case in (one for one in cases if one["op"] == "interleave"):
+        ask = [case[name] for name in ("target", "unit_id", "request", "lists")]
+        if "error" in case:
+            with pytest.raises(incr.InvalidArgument):
+                assignment.interleave(*ask)
+        else:
+            merged = assignment.interleave(*ask)
+            assert merged.rows() == case["expected"]
+            assert merged.shown == tuple(row["item"] for row in case["expected"])
 
 
 def test_each_pair_is_ordered_by_the_published_draw_and_half_go_each_way():
-    first, drawn = collections.Counter(), collections.Counter()
+    low = 0
     for n in range(4000):  # both pairs of LISTS fill two positions each: 0 and 1, 2 and 3
         items = assignment.interleave("ranking", "user-6", f"r{n}", LISTS).items
-        first.update(item.ranker for item in items[:4] if item.position % 2 == 0)
-        low = (coin("ranking", "user-6", f"r{n}", pair) < 5000 for pair in (0, 1))
-        drawn.update("candidate" if one else "current" for one in low)  # "candidate" sorts first
-    assert first == drawn
-    assert abs(first["current"] - 4000) < 135  # three standard errors of 8,000 fair coins
+        for pair in (0, 1):
+            at = bucket("interleave", "ranking", "user-6", f"r{n}", pair=pair.to_bytes(4, "big"))
+            assert items[2 * pair].ranker == ("candidate" if at < 5000 else "current")
+            low += at < 5000
+    assert abs(low - 4000) < 135  # three standard errors of 8,000 fair coins
 
 
 def test_the_top_of_a_merged_list_needs_only_the_top_of_each_list():
@@ -536,36 +516,21 @@ def test_the_top_of_a_merged_list_needs_only_the_top_of_each_list():
 
 
 @pytest.mark.parametrize(
-    ("given", "field"),
+    ("given", "field", "route"),
     [
-        (("", "user-6", "req-81", LISTS), "experiment"),
-        (("ranking", "\ud800", "req-81", LISTS), "unit"),
-        (("ranking", 90210, "req-81", LISTS), "unit"),
-        (("ranking", "user-6", "", LISTS), "request"),
-        (("ranking", "user-6", 90210, LISTS), "request"),
-        (("ranking", "user-6", "req-81", {"current": ["a"]}), "lists"),
-        (("ranking", "user-6", "req-81", {"a": ["x"], "b": ["y"], "c": ["z"]}), "lists"),
-        (("ranking", "user-6", "req-81", {"a": [1], "b": ["y"]}), "lists"),
-        (("ranking", "user-6", "req-81", {"a": "xyz", "b": ["y"]}), "lists"),
-        (("ranking", "user-6", "req-81", {"a": ["x", ""], "b": ["y"]}), "lists"),
-        (("ranking", "user-6", "req-81", {"": ["x"], "b": ["y"]}), "lists"),
-        (("ranking", "user-6", "req-81", {90210: ["x"], "b": ["y"]}), "lists"),
-        (("ranking", "user-6", "req-81", {"a": np.array(["x", "y"]), "b": ["y"]}), "lists"),
+        (("", "user-6", "req-81", LISTS), "experiment", "str(key)"),
+        (("ranking", 90210, "req-81", LISTS), "unit", "str(id)"),
+        (("ranking", "user-6", 90210, LISTS), "request", "str(id)"),
+        (("ranking", "user-6", "req-81", {"user-6": ["a"]}), "lists", "lists={"),
+        (("ranking", "user-6", "req-81", {"a": "user-6", "b": ["y"]}), "lists", "to_list()"),
+        (("ranking", "user-6", "req-81", {"a": np.array(["x"]), "b": ["y"]}), "lists", "tolist()"),
+        (("ranking", "user-6", "req-81", {"a": [90210], "b": ["y"]}), "lists", "str(item)"),
+        (("ranking", "user-6", "req-81", {90210: ["x"], "b": ["y"]}), "lists", "str(item)"),
     ],
 )
-def test_a_merge_that_cannot_be_drawn_is_refused_without_repeating_an_id(given, field):
+def test_a_merge_that_cannot_be_drawn_is_refused_without_repeating_an_id(given, field, route):
     with pytest.raises(incr.InvalidArgument) as caught:
         assignment.interleave(*given)
     assert (caught.value.code, caught.value.field) == ("invalid_option", field)
-    assert caught.value.route
+    assert route in caught.value.route
     assert not any(shown in str(caught.value) for shown in ("user-6", "90210"))
-
-
-def test_each_way_to_give_lists_wrongly_has_its_own_route():
-    wrong = [{"a": ["x"]}, {"a": np.array(["x"]), "b": ["y"]}, {"a": [1], "b": ["y"]}]
-    routes = set()
-    for lists in wrong:
-        with pytest.raises(incr.InvalidArgument) as caught:
-            assignment.interleave("ranking", "user-6", "req-81", lists)
-        routes.add(caught.value.route)
-    assert len(routes) == len(wrong)

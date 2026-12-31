@@ -116,7 +116,7 @@ shape: (6, 3)
 
 The join starts from what was shown. Starting from the clicks would lose the users who clicked nothing, and make both means too high. The click on `c` counts for nobody, as `c` has no ranker.
 
-`per_user` is the table for `incr.analyze`, and `first_picks` goes into `incr.Interleaved`. Its two names, `current` and `new`, are those of your rankers: change them if yours are called something else.
+`per_user` is the table for `incr.analyze`, and `first_picks` goes into `incr.Interleaved`.
 
 ## The table
 
@@ -188,7 +188,7 @@ Count, for each ranker, the pairs in which its item was placed first. Count them
 
 With few pairs only a large bias is found.
 
-If your lists were not merged by `interleave`, check that they follow [the same steps](#mix-the-lists). The check takes the pairs to be drawn one by one, so with one coin for a whole list a fair merge can be flagged. An item both rankers agree on must belong to neither.
+If your lists were not merged by `interleave`, check that they follow [the same steps](#mix-the-lists). The check takes the pairs to be drawn one by one, so with one coin for a whole list a fair merge can be flagged.
 
 ## Yes or no, and one vote per user
 

@@ -98,8 +98,6 @@ The merged rows:
 | 3 | e | candidate | 1 |
 | 4 | d | null | null |
 
-Pair 0 places `a` before `b`, and pair 1 places `c` before `e`. Item `d` is left after `candidate` has run out.
-
 ## Refusals and conformance
 
 | Code | Meaning |
@@ -109,6 +107,6 @@ Pair 0 places `a` before `b`, and pair 1 places `c` before `e`. Item `d` is left
 | `allocation.invalid_unit` | Unit ID is not a valid string for this protocol |
 | `allocation.invalid_request` | A merge's request ID or lists are not valid; see [merged lists](#merged-lists) |
 
-The first three codes are those of the vectors and of the JavaScript SDK. `allocation.invalid_request` is a code of the vectors for merged lists; the JavaScript SDK does not merge yet. Python has its own: `invalid_definition` for a configuration, and `invalid_option` for a target, a holdout, a unit ID, or a merge's experiment, request or lists, with `field` naming which.
+These are the codes of the vectors and, but for `allocation.invalid_request`, of the JavaScript SDK. Python has its own: `invalid_definition` for a configuration, and `invalid_option` for a target, a holdout, a unit ID, or a merge's experiment, request or lists, with `field` naming which.
 
-Errors must not include raw unit IDs, items or ranker names. If several fields are invalid, the order or wording of refusals is not part of the protocol. A merge's refusal names the field and gives a route to a valid call. The [vectors](assignment-v1-vectors.json) include exact frames and digests, expected JSON decisions and membership records, and stable error codes. In a checkout, run `python3 scripts/check_assignment_vectors.py` to verify the successful records against the underlying draws without importing an SDK.
+Errors must not include raw unit IDs, items or ranker names. If several fields are invalid, the order or wording of refusals is not part of the protocol. The [vectors](assignment-v1-vectors.json) include exact frames and digests, expected JSON decisions and membership records, and stable error codes. In a checkout, run `python3 scripts/check_assignment_vectors.py` to verify the successful records against the underlying draws without importing an SDK.

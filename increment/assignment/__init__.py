@@ -11,7 +11,7 @@ from bisect import bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
-from itertools import count
+from itertools import chain, count, filterfalse
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 from increment.errors import hidden, refuse, removed
@@ -124,10 +124,14 @@ def _is_text(value: object) -> bool:
 
 
 def _framed_unit(unit: object) -> bytes:
-    if not _is_text(unit):
-        route = "the unit's id as text that is not empty, such as str(id)"
-        refuse("invalid_option", field="unit", value=hidden(unit), route=route)
-    return _framed(unit.encode())
+    return _framed(_text(unit, "unit").encode())
+
+
+def _text(value: object, field: str, what: str = "id") -> str:
+    if not _is_text(value):
+        route = f"the {field}'s {what} as text that is not empty, such as str({what})"
+        refuse("invalid_option", field=field, value=hidden(value), route=route)
+    return value
 
 
 def _framed(text: bytes) -> bytes:
@@ -382,78 +386,38 @@ def interleave(
     Each place where the two lists disagree is a pair, and a coin drawn from the ids decides
     which ranker's item goes first. Items already placed are skipped, so an item is shown once.
     """
-    if not _is_text(experiment):
-        refuse(
-            "invalid_option",
-            field="experiment",
-            value=hidden(experiment),
-            route="the experiment's key as text that is not empty, such as str(key)",
-        )
-    framed_unit = _framed_unit(unit)
-    if not _is_text(request):
-        refuse(
-            "invalid_option",
-            field="request",
-            value=hidden(request),
-            route="the request's id as text that is not empty, such as str(id)",
-        )
+    prefix = _prefix("interleave", _text(experiment, "experiment", "key"))
+    ids = _framed_unit(unit) + _framed(_text(request, "request").encode())
+    reason = None
     if not (isinstance(lists, Mapping) and len(lists) == 2):
-        refuse(
-            "invalid_option",
-            field="lists",
-            value=hidden(lists),
-            route="lists={<ranker>: [<item>, ...], <ranker>: [<item>, ...]}",
-            reason="a merge needs exactly two rankers",
-        )
-    if not all(isinstance(items, list | tuple) for items in lists.values()):
-        refuse(
-            "invalid_option",
-            field="lists",
-            value=hidden(lists),
-            route="a list for each ranker, such as df['item'].to_list() or array.tolist()",
-            reason="each ranker's items must be a list or a tuple",
-        )
-    if not (
-        all(_is_text(name) for name in lists)
-        and all(_is_text(one) for items in lists.values() for one in items)
-    ):
-        refuse(
-            "invalid_option",
-            field="lists",
-            value=hidden(lists),
-            route="text that is not empty for each name and item, such as str(item)",
-            reason="each ranker's name and each item must be text that is not empty",
-        )
+        reason = "a merge needs exactly two rankers"
+        route = "lists={<ranker>: [<item>, ...], <ranker>: [<item>, ...]}"
+    elif not all(isinstance(items, list | tuple) for items in lists.values()):
+        reason = "each ranker's items must be a list or a tuple"
+        route = "a list for each ranker, such as df['item'].to_list() or array.tolist()"
+    elif not all(map(_is_text, chain(lists, *lists.values()))):
+        reason = "each ranker's name and each item must be text that is not empty"
+        route = "text that is not empty for each name and item, such as str(item)"
+    if reason:
+        refuse("invalid_option", field="lists", value=hidden(lists), route=route, reason=reason)
     first, second = sorted(lists)  # code point order is UTF-8 byte order
-    a, b = lists[first], lists[second]
-    prefix = _prefix("interleave", experiment)
-    ids = framed_unit + _framed(request.encode())
-    found: list[Placed] = []
-    placed: set[str] = set()
-    i = j = pair = 0
+    placed: dict[str, tuple[str | None, int | None]] = {}
+    # What each list has left that is not placed yet, looked up only when it is asked for.
+    a, b = (filterfalse(placed.__contains__, lists[name]) for name in (first, second))
+    pair = 0
     while True:
-        i, j = _unplaced(a, i, placed), _unplaced(b, j, placed)
-        if i == len(a) and j == len(b):
-            break
-        if i < len(a) and j < len(b) and a[i] != b[j]:
+        x, y = next(a, None), next(b, None)
+        if x and y and x != y:
             below = _bucket(prefix, ids + pair.to_bytes(4, "big")) < FULL // 2
-            x, y = (a[i], first), (b[j], second)
-            for item, ranker in (x, y) if below else (y, x):
-                found.append(Placed(item, len(found), ranker, pair))
-                placed.add(item)
+            for item, ranker in ((x, first), (y, second)) if below else ((y, second), (x, first)):
+                placed[item] = (ranker, pair)
             pair += 1
-        else:  # one list has run out, or both have the same next item
-            head = a[i] if i < len(a) else b[j]
-            found.append(Placed(head, len(found), None, None))
-            placed.add(head)
-    return Merged(experiment, request, tuple(found))
-
-
-def _unplaced(items: Sequence[str], at: int, placed: set[str]) -> int:
-    """The first place from `at` on whose item is not placed yet."""
-    while at < len(items) and items[at] in placed:
-        at += 1
-    return at
+        elif head := x or y:  # one list has run out, or both have the same next item
+            placed[head] = (None, None)
+        else:
+            break
+    items = tuple(Placed(item, at, *by) for at, (item, by) in enumerate(placed.items()))
+    return Merged(experiment, request, items)
 
 
 if not TYPE_CHECKING:

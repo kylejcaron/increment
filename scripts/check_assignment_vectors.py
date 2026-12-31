@@ -17,16 +17,16 @@ def _same(actual: object, expected: object) -> bool:
     return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
 
 
-def _frame(stage: str, key: str, unit: str, attempt: int, request=None, pair=None) -> bytes:
+def _frame(*fields: str | int | None) -> bytes:
+    """Each text after its length, each number as four bytes; None is not part of the draw."""
     frame = bytearray(b"increment.alloc.v1\x00")
-    fields = (stage, key, unit) if request is None else (stage, key, unit, request)
     for field in fields:
-        encoded = field.encode("utf-8")
-        frame.extend(struct.pack(">I", len(encoded)))
-        frame.extend(encoded)
-    if pair is not None:
-        frame.extend(struct.pack(">I", pair))
-    frame.extend(struct.pack(">I", attempt))
+        if isinstance(field, str):
+            encoded = field.encode("utf-8")
+            frame.extend(struct.pack(">I", len(encoded)))
+            frame.extend(encoded)
+        elif field is not None:
+            frame.extend(struct.pack(">I", field))
     return bytes(frame)
 
 
@@ -36,11 +36,10 @@ class _Witnesses:
         self._unused = set()
         for row in rows:
             stage, key, unit, attempt = (row[k] for k in ("stage", "key", "unit_id", "attempt"))
-            request, pair = row.get("request"), row.get("pair")
-            address = (stage, key, unit, request, pair, attempt)
+            address = (stage, key, unit, row.get("request"), row.get("pair"), attempt)
             if stage not in _STAGES or type(attempt) is not int or address in self._buckets:
                 raise ValueError(f"Invalid or repeated hash witness: {address!r}")
-            framed = _frame(stage, key, unit, attempt, request, pair)
+            framed = _frame(*address)
             digest = hashlib.sha256(framed).digest()
             word = struct.unpack_from(">I", digest)[0]
             accepted = word < _CUTOFF
@@ -87,6 +86,8 @@ def _membership(config, holdout, unit, witnesses):
 
 
 def _result(config, case, witnesses):
+    if case["op"] == "interleave":
+        return _interleave(case, witnesses)
     target, unit = case["target"], case["unit_id"]
     holdouts = config.get("holdouts", [])
     if case["op"] == "membership":
@@ -133,41 +134,23 @@ def _result(config, case, witnesses):
 def _interleave(case, witnesses):
     """Merge the two lists as the published rule says, drawing each coin from its witness."""
     experiment, unit, request = case["target"], case["unit_id"], case["request"]
-    lists = case["lists"]
-    first, second = sorted(lists)  # code point order is UTF-8 byte order
-    a, b = lists[first], lists[second]
-    placed, rows = set(), []
-
-    def place(item, ranker, pair):
-        placed.add(item)
-        rows.append(
-            {
-                "experiment": experiment,
-                "request": request,
-                "item": item,
-                "position": len(rows),
-                "ranker": ranker,
-                "pair": pair,
-            }
-        )
-
-    i = j = pair = 0
+    first, second = sorted(case["lists"])  # code point order is UTF-8 byte order
+    a, b = case["lists"][first], case["lists"][second]
+    placed, pair = {}, 0
     while True:
-        while i < len(a) and a[i] in placed:
-            i += 1
-        while j < len(b) and b[j] in placed:
-            j += 1
-        if i == len(a) and j == len(b):
-            return rows
-        if i < len(a) and j < len(b) and a[i] != b[j]:
+        a, b = ([item for item in items if item not in placed] for items in (a, b))
+        if a and b and a[0] != b[0]:
             below = witnesses.draw("interleave", experiment, unit, request, pair) < 5_000
-            x, y = (a[i], first), (b[j], second)
-            for item, ranker in (x, y) if below else (y, x):
-                place(item, ranker, pair)
+            both = [(a[0], (first, pair)), (b[0], (second, pair))]
+            placed.update(both if below else reversed(both))
             pair += 1
+        elif a or b:
+            placed[(a or b)[0]] = (None, None)
         else:
-            head = a[i] if i < len(a) else b[j]
-            place(head, None, None)
+            break
+    names = ("experiment", "request", "item", "position", "ranker", "pair")
+    rows = ((experiment, request, item, at, *by) for at, (item, by) in enumerate(placed.items()))
+    return [dict(zip(names, row, strict=True)) for row in rows]
 
 
 def _check_cases(corpus, witnesses):
@@ -198,10 +181,7 @@ def _check_cases(corpus, witnesses):
                     raise ValueError("Refusal code does not match the operation")
                 failures += 1
             else:
-                if case["op"] == "interleave":
-                    actual = _interleave(case, witnesses)
-                else:
-                    actual = _result(config, case, witnesses)
+                actual = _result(config, case, witnesses)
                 if not _same(actual, case["expected"]):
                     raise ValueError(f"Expected {case['expected']!r}, derived {actual!r}")
         except (ValueError, KeyError, StopIteration, TypeError) as exc:
