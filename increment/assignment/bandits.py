@@ -496,8 +496,8 @@ def _check_sums(
             if metric.kind == "mean" and sums and sums.n:
                 sd = math.sqrt(covariance(sums)) if sums.n > 1 else 0.0
                 if not (_sized(mean_of(sums)) and _sized(sd)):
-                    route = f"{metric.name!r} in a unit that keeps each arm's average and "
-                    route += "standard deviation at 0, or of size 1e-100 to 1e100"
+                    route = f"{metric.name!r} on a scale, such as thousands, that keeps each arm's "
+                    route += "average and standard deviation at 0 or of size 1e-100 to 1e100"
                     given = {"field": "metrics", "value": metric.name, "details": {"arm": arm}}
                     refuse("out_of_range", **given, route=route)
 
