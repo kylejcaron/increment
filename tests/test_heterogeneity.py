@@ -184,6 +184,12 @@ def test_two_small_segments_are_compared_by_welchs_t(scale):
     assert row.finding == "inconclusive"
     assert {"diff_df", "log_lift_df"} <= {*result.columns("full")}
     assert not {"diff_df", "log_lift_df"} & {*incr.analyze(TWO_SEGMENTS, **given).columns("full")}
+    half = stats.t.isf(0.01, df) * math.sqrt(variance)
+    ends = np.array([apart - half, apart + half])
+    pair = HET.contrast(result, "a", "b", scale=scale, alpha=0.02)
+    shown = np.expm1(ends) if scale == "lift" else ends
+    assert (pair.effect_lower, pair.effect_upper) == SAME(tuple(shown), rel=1e-9)
+    assert pair.effect_lower < 0.0 < pair.effect_upper  # the test's answer, inconclusive
 
 
 def test_i2_of_few_segments_and_of_little_difference():
@@ -534,7 +540,8 @@ def test_segments_that_share_no_cluster_are_compared_on_their_differences():
     row, _ = asked(result)
     assert row.q == SAME(apart**2 / variance)
     found = HET.contrast(result, "x", "y", scale="diff")
-    half = stats.norm.isf(0.025) * math.sqrt(variance)
+    df = variance**2 / (x.diff_se**4 / x.diff_df + y.diff_se**4 / y.diff_df)
+    half = stats.t.isf(0.025, df) * math.sqrt(variance)
     assert (found.effect, found.effect_upper) == SAME((apart, apart + half))
     free = HET.rollout(result).rows[0]
     assert (free.scale, free.verdict) == ("diff", "gains")

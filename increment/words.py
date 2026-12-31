@@ -174,6 +174,15 @@ VERDICTS = {
     "block": "a primary metric, a guardrail or the arm sizes stand in the way",
     "not_evaluated": "something a decision needs is missing",
 }
+# What a note on segments with few units or clusters says of their errors.
+FEW_MEASURED = {
+    "allowed": "errors measured on so few {what} are themselves uncertain: the test and the "
+    "comparison of two segments allow for that, the shrunken effects and the rollout do not, and "
+    "with skewed values a difference in lift is still found too often",
+    "known": "errors measured on so few {what} are themselves uncertain, and these were taken as "
+    "known, so differences are found too often: give each row's degrees of freedom as diff_df "
+    "and log_lift_df, or analyze the data again if this result was saved without them",
+}
 
 _WAIT = "Wait for more units."
 _BOTH_ENDS = "Read the difference in the metric's units, or wait for more units."

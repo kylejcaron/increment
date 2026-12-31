@@ -19,12 +19,13 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.numerics import critical
+from increment.numerics import critical, welch_df
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
 from increment.result import DEGREES, Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
 from increment.tables import Piece, Printed, as_frame, as_text
+from increment.words import FEW_MEASURED
 
 SCALES = ("lift", "diff")
 PRIOR = 0.30  # typical spread between segments, as a share of control's mean, before looking (§4)
@@ -448,6 +449,13 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
+def _taken_as_known(row: ResultRow) -> bool:
+    """Whether an error of the row lacks the degrees of freedom it should have."""
+    return row.method != "exact" and any(
+        getattr(row, ERRORS[scale]) is not None and math.isinf(_df(row, scale)) for scale in SCALES
+    )
+
+
 def _small(
     key: tuple, members: Collection[ResultRow], word: str = "segments", omit: str | None = None
 ) -> list[Note]:
@@ -473,10 +481,9 @@ def _small(
     notes = []
     for code, (found, what, words) in said.items():
         if found:
-            message = (
-                f"{words} in {listed(map(_plain, found), word)}: errors measured on so few {what} are themselves uncertain, "
-                "so differences are found too often"
-            )
+            known = any(_taken_as_known(row) for row in members if row.segment in found)
+            said_of = FEW_MEASURED["known" if known else "allowed"].format(what=what)
+            message = f"{words} in {listed(map(_plain, found), word)}: {said_of}"
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     if any(ALONE["diff"] in row.extra for row in members):
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
@@ -780,7 +787,11 @@ def contrast(
         refuse("conflicting_option", field="against", value=against, route=route, reason=reason)
     (one, var_one), (other, var_other) = pair
     apart, se = one - other, math.sqrt(var_one + var_other)
-    half = critical(alpha / 2.0, None) * se
+    one_df, other_df = (_df(rows[label(name)], scale) for name in (segment, against))
+    df = None  # Normal where both errors are known
+    if min(one_df, other_df) < math.inf:
+        df = welch_df(math.sqrt(var_one), one_df, math.sqrt(var_other), other_df)
+    half = critical(alpha / 2.0, df) * se
     (effect, lower, upper), lost = _shown((apart, apart - half, apart + half), scale)
     if lost:
         route = "alpha=<a larger level>, or the metric in larger units"
