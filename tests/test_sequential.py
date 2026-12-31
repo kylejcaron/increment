@@ -1298,6 +1298,9 @@ REFUSED = {
     "a total without an end": (
         PLAN | {"date": "ds"}, "days", {"metrics": [incr.mean("spend", days=1)]}
     ),
+    "a later window without an end": (
+        PLAN | {"date": "ds", "metrics": [incr.mean("spend", band=1)]}, "days", {"metrics": [incr.mean("spend", band=(1, 2))]}
+    ),
     "segments not asked for": (
         {"sequential": incr.Sequential(method="exact", segments={"land": ["us"]})}, "segments", {"by": "land"}
     ),

@@ -502,7 +502,7 @@ def _check_columns(spec: Spec, names: Mapping[str, str | None]) -> None:
 def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -> None:
     """Whole clusters were assigned: what no estimate over clusters exists for.
 
-    With the `names` of all sources, retention is refused too where no source has its own days:
+    With the `names` of all sources, a band is refused too where no source has its own days:
     it would need `date=`, which is refused here.
     """
     if getattr(spec.design, "cluster", None) is None:
