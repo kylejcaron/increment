@@ -26,7 +26,7 @@ def kind_of(value: object) -> str | None:
         return None
     try:
         finite = math.isfinite(float(value))
-    except (OverflowError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         return None
     return "number" if finite else None
 

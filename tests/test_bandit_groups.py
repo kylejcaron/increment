@@ -26,6 +26,7 @@ UNDER_6 = {"below": 6.0}
         *[(TRUE, value, False) for value in [False, 1, 1.0]],
         *[(FROM_6, value, True) for value in [6, 12.5, np.int64(12), Decimal("6")]],
         *[(FROM_6, value, False) for value in [5.999, "12", float("nan"), float("inf"), 10**400]],
+        (FROM_6, np.timedelta64(7, "D"), False),
         (FROM_1, True, True),
         *[(UNDER_1, value, True) for value in [False, -1e300]],
         (UNDER_6, 6, False),
