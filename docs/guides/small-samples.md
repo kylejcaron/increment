@@ -8,11 +8,11 @@ The intervals rest on averages being close to normal. That is safe with thousand
 | The same skew by segment, ten segments of 900 against 100 users | some segment is reported in 34 to 41% of experiments without an effect, not 10% | equal arms; a cap; see [segments](segments.md) |
 | A ratio whose denominator is zero for 30% of users, 400 per arm | 93 to 94% | read an interval that barely clears zero as inconclusive |
 | The same with half zeros, 60 per arm | about half the rows show no interval (`weak_denominator`); the rest hold the truth 85% of the time | more users; the row shows no interval where the denominator is too close to zero |
-| A funnel step at a strict level or by segment | an interval that held is withheld: 4.1% of steps with 16 users an arm at three primaries over four arms; 76% in five segments | more users, fewer segments or a looser level |
+| A funnel step at a strict level or by segment | an interval that held is withheld: 4.1% of steps with 16 users an arm at three primaries over four arms; 76% in five segments | more users, or fewer segments |
 | A switchback in four stores | 87% | more stores, or [a coin per window](switchbacks.md) |
 | Few conversions, with or without a margin | at least 95% | nothing: small counts are tested exactly |
 
-A note under the result names the clusters, and the ratio when its denominator is known too roughly. At 30% zeros and 400 users an arm no note need appear. A ratio whose average denominator is within the critical value of zero shows no interval, with the reason `weak_denominator`.
+A note under the result names the clusters, and the ratio when its denominator is known too roughly. At 30% zeros and 400 users an arm no note need appear.
 
 **The exact test keeps its promise at every rate and size.** It is used below about 2,100 conversions per arm (more for a stricter `alpha`), for a lift, a difference and a margin alike. A true null is rejected in at most 5% of experiments and a true effect missed in at most 5%, however few convert. It costs little: 300 against 336 conversions of 2,500 each read 0.127, as with the large-sample test of `incr.mean` on the same column; 3 against 12 of 400 read 0.019, where Fisher's exact test gives 0.034. A rise from 10% to 14% is found in 79% of experiments of 1,000 per arm. For the same power, ordinary experiments need 4 to 7% fewer users than with Fisher's test, and 10 to 36% fewer than with the exact test of 0.1. [Sizing](planning.md) uses the same test.
 

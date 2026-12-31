@@ -23,7 +23,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | a skewed mean, 300 users against 60 | 92% | no |
 | a ratio whose denominator is zero for 30% of users, 400 an arm | 93 to 94% | not always |
 | a ratio whose average denominator is within the critical value of zero | no interval, reason `weak_denominator` | yes |
-| the same 2 to 4 standard errors from zero, 60 an arm | 85 to 90% | yes |
+| a ratio whose average denominator is 2 to 4 of its standard errors from zero, 60 an arm | 85 to 90% | yes |
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
