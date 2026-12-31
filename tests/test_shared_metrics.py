@@ -309,6 +309,14 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
         "invalid_definition",
         "such as [21, 28]",
     ),
+    "a conversion from a day before entry": (
+        swap(
+            "purchase_conversion: {entity: customer, window_days: 1,",
+            "purchase_conversion: {entity: customer, window_days: [-1, 5],",
+        ),
+        "invalid_definition",
+        "such as [21, 28]",
+    ),
     "a window of three numbers": (
         swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [1, 2, 3],"),
         "invalid_definition",

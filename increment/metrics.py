@@ -682,11 +682,11 @@ def conflict(field: str, value: object, route: str, reason: str | None = None) -
 def band_days(value: object) -> tuple[int, int | None] | None:
     """A band as its first day and its end, when it holds a day: `a`, or `a` and a later `b`."""
     first, after = value if isinstance(value, list | tuple) and len(value) == 2 else (value, None)
-    if not isinstance(first, Integral):
+    if not isinstance(first, Integral) or first < 0:
         return None
-    if after is None or (isinstance(after, Integral) and after > first):
-        return first, after
-    return None
+    if after is not None and not (isinstance(after, Integral) and after > first):
+        return None
+    return first, after
 
 
 def _refuse_option(made_by: str, column: object, option: str, value: object) -> NoReturn:
