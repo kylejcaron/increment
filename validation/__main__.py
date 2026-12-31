@@ -329,7 +329,7 @@ def _reference(width: int) -> int:
     table = []
     needs: list[str] = []
     for row in report.rows:
-        claim = row.line.claim.strip()
+        claim = f"{row.line.method}, {row.line.claim.strip()}"
         if row.failure:
             needs.append(f"{claim}, {row.failure}")
         for miss in row.mismatches:
@@ -348,7 +348,7 @@ def _reference(width: int) -> int:
     )
     footer = (
         f"{count} numbers of {report.cases} cases are the same, to 9 digits. "
-        "Each row shows one case: the first that differs, or else the first. Intervals are 95%. "
+        'Each row shows the first case; "yes" counts for all of them. Intervals are 95%. '
         f'"{_tools.FORMULA}" checks our arithmetic, not the method: R worked out our own formula.'
     )
     blocks = [

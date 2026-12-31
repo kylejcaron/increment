@@ -285,8 +285,7 @@ class Mismatch(NamedTuple):
 
 class Row(NamedTuple):
     line: Line
-    case: str  # the case the row shows: the first that differs, else the first
-    theirs: dict[str, Any]  # the saved numbers this row covers, in that case
+    theirs: dict[str, Any]  # the saved numbers this row covers, in its first case
     ours: dict[str, Any]  # the package's numbers for the same names; empty when it failed
     mismatches: list[Mismatch]  # every differing number, in every case
     failure: str | None  # the first case the method raised on, with the error
@@ -312,15 +311,14 @@ def _row(line: Line, runs: list[tuple[str, dict[str, Any], dict[str, Any] | Exce
                 mismatches.append(Mismatch(case, leaf, expected[leaf], got.get(leaf)))
         for leaf in (leaf for leaf in got if _mine(line, leaf) and leaf not in expected):
             mismatches.append(Mismatch(case, leaf, None, got[leaf]))
-    shown = mismatches[0].case if mismatches else runs[0][0]
-    case, expected, got = next(run for run in runs if run[0] == shown)
+    _, expected, got = runs[0]
     theirs = {leaf: value for leaf, value in expected.items() if _mine(line, leaf)}
     ours = (
         {}
         if isinstance(got, Exception)
         else {leaf: value for leaf, value in got.items() if _mine(line, leaf)}
     )
-    return Row(line, case, theirs, ours, mismatches, failure)
+    return Row(line, theirs, ours, mismatches, failure)
 
 
 def check_all() -> Report:
