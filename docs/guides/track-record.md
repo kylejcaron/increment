@@ -225,7 +225,7 @@ Most notes need nothing from you:
 | `small_arms` | One arm has fewer than 2,000 units, so its estimate is noisy. | Nothing to do. |
 | `no_lift` | There is no lift, so the experiment counts on differences alone. The note gives each experiment's reason: `unreliable_lift`, an arm's value is too close to zero for its noise; `nonpositive_mean`, an arm's average is zero or below; `no_error_on_scale`, the result has no error on the lift; or the result's own reason. | Nothing to do. |
 | `launched_without_units` | The experiment launched but has no units, so it adds nothing to the total. | Give its units, to count it in the total. |
-| `launched_left_out` | The experiment launched with units but has no difference, so it adds nothing to the total. | Find its reason in the table above; the total needs a difference. |
+| `launched_left_out` | The experiment launched with units but has no difference, so it adds nothing to the total. | Find its reason in the experiment reasons above; the total needs a difference. |
 
 ## As of a day
 
