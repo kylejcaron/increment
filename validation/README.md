@@ -33,7 +33,7 @@ caps.accuracy: 3,000 runs
   took 21 s
 
 5 figures: 5 same.
-same: within five standard errors at the study's own size, plus the page's rounding.
+same: within about five standard errors, plus the page's rounding.
 ± is one standard error of the measurement.
 ```
 

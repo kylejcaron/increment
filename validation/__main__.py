@@ -18,7 +18,12 @@ from validation._report import Figure, Measured, Study, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SAME = "same: within five standard errors at the study's own size, plus the page's rounding."
+SAME = "same: within about five standard errors, plus the page's rounding."
+# The allowance is 3.5 errors times sqrt(1 + runs / the study's own): five only at its own size.
+RESIZED = (
+    "same: within what a run of this size allows, plus the page's rounding; "
+    "that is about five standard errors only at a study's own size."
+)
 ERROR = "± is one standard error of the measurement."
 MOVED = 'moved: further apart than that. See "A figure that moved" in validation/README.md.'
 FEWER = 'Fewer runs than a study declares make "same" weaker: it can miss a real change.'
@@ -195,7 +200,7 @@ def _run(one: Study, runs: int, root: Path) -> Counter[str]:
     return tally
 
 
-def _close(tally: Counter[str], *, listing: bool, fewer: bool) -> list[str]:
+def _close(tally: Counter[str], *, listing: bool, sizes: set[float]) -> list[str]:
     """The last lines: how the figures came out, and what the words mean."""
     if listing:
         words = (("on page", "on their pages"), ("not on page", "not on page"))
@@ -210,10 +215,10 @@ def _close(tally: Counter[str], *, listing: bool, fewer: bool) -> list[str]:
         summary += f"; {studies} {'study' if studies == 1 else 'studies'} failed"
     if listing:
         return [f"{summary}. Nothing was run."]
-    lines = [f"{summary}.", SAME, ERROR]
+    lines = [f"{summary}.", SAME if sizes <= {1.0} else RESIZED, ERROR]
     if tally["moved"]:
         lines.append(MOVED)
-    if fewer:
+    if min(sizes, default=1.0) < 1:
         lines.append(FEWER)
     return lines
 
@@ -236,7 +241,7 @@ def main(
         parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(studies))}")
     tally: Counter[str] = Counter()
     blocks = 0
-    fewer = False
+    sizes: set[float] = set()  # of each simulated study: its runs over its own
     for name in args.names or studies:
         found = studies[name]
         if isinstance(found, Exception):
@@ -253,11 +258,12 @@ def main(
             else:
                 runs = one.runs if args.runs is None else args.runs
                 _heading(f"{label}: {_title(one, runs)}", blocks)
-                fewer = fewer or runs < one.runs
+                if one.runs != 1:  # an exact sum has no size
+                    sizes.add(runs / one.runs)
                 tally.update(_run(one, runs, root))
             blocks += 1
     print()
-    for line in _close(tally, listing=args.list, fewer=fewer):
+    for line in _close(tally, listing=args.list, sizes=sizes):
         print(line)
     return 1 if tally["moved"] or tally["not on page"] or tally["failed"] else 0
 
