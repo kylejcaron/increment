@@ -484,11 +484,17 @@ LISTS = {"current": ["a", "b", "c", "d"], "candidate": ["b", "a", "e", "c"]}
 def test_the_published_merges_are_what_is_shown_and_logged():
     page = Path(__file__).parents[1] / "docs/reference/assignment-v1-vectors.json"
     cases = json.loads(page.read_text("utf-8"))["cases"]
+    blamed = {
+        "allocation.invalid_target": ["experiment"],
+        "allocation.invalid_unit": ["unit"],
+        "allocation.invalid_request": ["request", "lists"],
+    }
     for case in (one for one in cases if one["op"] == "interleave"):
         ask = [case[name] for name in ("target", "unit_id", "request", "lists")]
         if "error" in case:
-            with pytest.raises(incr.InvalidArgument):
+            with pytest.raises(incr.InvalidArgument) as caught:
                 assignment.interleave(*ask)
+            assert caught.value.field in blamed[case["error"]]
         else:
             merged = assignment.interleave(*ask)
             assert merged.rows() == case["expected"]
