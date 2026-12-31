@@ -246,6 +246,13 @@ def test_a_weak_ratio_keeps_its_row_where_no_float_would_hold_its_interval():
     assert weak.effect == close((8.0 / 2.1) / (7.5 / 3.9) - 1)
 
 
+def test_a_weak_ratio_whose_lift_no_float_holds_shows_its_difference_alone():
+    """Its arms are near 1e-150 and 1e270, so the log of their ratio is past what expm1 takes."""
+    control = arm([3e-150, 4.5e-150], [1.0, 2.9])
+    row = compare(KEY, "ratio", control, arm([3e150, 5e150], [1e-120, 1.1e-120])).cut(Test(0.05))
+    assert (row.lift, row.scale, row.reason) == (None, "diff", "weak_denominator")
+
+
 def test_a_denominator_imprecise_but_not_too_close_to_zero_keeps_todays_reason():
     """m = 3.5 > t(0.025, 4) = 2.776, a relative error of 0.286 > 0.15, and no positive mean."""
     row = compare(KEY, "ratio", arm(-SPREAD[:5], [1.0, 1.0, 1.0, 1.0, 3.0]), arm(SPREAD, SPREAD))

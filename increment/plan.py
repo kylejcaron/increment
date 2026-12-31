@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from increment import _units
 from increment.cells import (
+    FIRST_ERRORS,
     NEVER_MEMBER,
     NEVER_SELECTED,
     REASONS,
@@ -202,6 +203,13 @@ def _cut_selected(
     }
 
 
+def _keeping_errors(row: Row, first: Row) -> Row:
+    """`row`, which the selection's level left without errors, with those of its first cut."""
+    found = {FIRST_ERRORS["lift"]: first.lift, FIRST_ERRORS["diff"]: first.diff}
+    errors = {name: one.se for name, one in found.items() if one and one.se is not None}
+    return replace(row, extra={**row.extra, **errors})
+
+
 def _cut_again(row: Row, first: Row) -> Row:
     """The selected cell's row. Its p-value stays the one it was selected by, unless the exact test
     gives this row, whose p-value belongs to its own interval (§3.3). A row this level leaves without
@@ -260,7 +268,8 @@ def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
             if not weak:
                 break
             for at, row in weak.items():
-                p_values[at], rows[family[at].key] = None, row
+                key = family[at].key
+                p_values[at], rows[key] = None, _keeping_errors(row, rows[key])
             chosen, cut = select(p_values, rate, field)
         numbers = dict(zip(FAMILY, (len(family), cut), strict=True))
         for at, (cell, won) in enumerate(zip(family, chosen, strict=True)):

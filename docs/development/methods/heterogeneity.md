@@ -117,6 +117,8 @@ A segment's own estimate is pulled toward the others by as much as the data say 
 
 A segment that does not take part has neither its own effect here nor a shrunken one, only the reason.
 
+A ratio's segment that the selection alone withholds (plain §6.4, at the family's level) takes part with the errors of its own first cut: that cut comes only to segments with large effects, and whether a segment takes part must not depend on its effect.
+
 ## 5. Two segments against each other
 
 `y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.

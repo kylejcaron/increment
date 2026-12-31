@@ -13,7 +13,7 @@ from typing import Any, ClassVar, NamedTuple
 import narwhals as nw
 import numpy as np
 
-from increment.cells import NEVER_MEMBER, NOTES, Note
+from increment.cells import FIRST_ERRORS, NEVER_MEMBER, NOTES, Note
 from increment.cells import REASONS as ROW_REASONS
 from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
@@ -358,8 +358,11 @@ def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
 
 
 def _error(row: ResultRow, scale: str) -> float | None:
-    """The error a segment is compared by: that of its own users, where the row keeps it."""
-    return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
+    """The error a segment is compared by: that of its own users, where the row keeps it; else the
+    row's own, or the one that the selection's level withheld.
+    """
+    own = getattr(row, ERRORS[scale])
+    return row.extra.get(ALONE[scale], row.extra.get(FIRST_ERRORS[scale]) if own is None else own)
 
 
 def _shared(row: ResultRow, scale: str) -> float:
