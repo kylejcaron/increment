@@ -128,6 +128,9 @@ def test_an_index_file_reads_back_or_says_it_is_stale(tmp_path):
     twin[1] = list(twin[0])  # columns 0 and 1 equal, and rows 0 and 1
     wrong = [{"weights": []}, of_another, {"means": [1.0]}]
     wrong += [{"means": means, "scatter": one} for one in (sized, holed, twin)]
+    # two columns whose upper triangle is positive definite, but whose full matrix is singular
+    two = incr.surrogate.fit(_past(60), outcome="y", short_term=["s1", "s2"]).to_dict()
+    wrong += [two | {"scatter": [[1.0, 0.5], [2.0, 1.0]]}]
     for body in ({"outcome": "y"}, *(plain | one for one in wrong), [1]):
         path.write_text(json.dumps(saved | {"body": body}))
         with pytest.raises(incr.InvalidData) as refused:
