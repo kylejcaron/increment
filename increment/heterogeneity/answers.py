@@ -305,7 +305,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     rows = []
     for line in zip(*columns.values(), strict=True):
         named = dict(zip(columns, line, strict=True))
-        extra = {name: named.pop(name) for name in shared if name in named}
+        extra = {n: v for n in shared if (v := named.pop(n, None)) is not None}
         rows.append(ResultRow(**blank | named, extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
@@ -363,7 +363,8 @@ def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
 
 def _error(row: ResultRow, scale: str) -> float | None:
     """The error a segment is compared by: that of its own users, where the row keeps it."""
-    return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
+    alone = row.extra.get(ALONE[scale])
+    return getattr(row, ERRORS[scale]) if alone is None else alone
 
 
 def _shared(row: ResultRow, scale: str) -> float:
@@ -469,9 +470,13 @@ def _small(
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     if any(WEIGHTS_DF in row.extra for row in members):
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
-    # Without both users' columns, a row's error cannot be split into what its segments share.
+    # Without a row's users' error, its error cannot be split into what its segments share.
     if any(
-        row.method == "index" and not set(ALONE.values()) <= row.extra.keys() for row in members
+        row.method == "index"
+        and any(
+            getattr(row, ERRORS[s]) is not None and row.extra.get(ALONE[s]) is None for s in ALONE
+        )
+        for row in members
     ):
         notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
     return [note for note in notes if note.code != omit]

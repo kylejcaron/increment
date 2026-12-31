@@ -581,10 +581,14 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
     scored_frame = scored_result.to_frame(detail="full", backend="polars")
     scored_frame = scored_frame.with_columns(better=pl.lit("higher"))
     left_out, unknown = "weights_error_left_out", "shared_error_unknown"
+    nulled = frame.drop("weights_df").with_columns(
+        users_diff_se=pl.lit(None, pl.Float64), users_log_lift_se=pl.lit(None, pl.Float64)
+    )
     for given, of_test, of_contrast, of_rollout in (
         (long_term, [left_out], [left_out], []),
         (frame, [left_out], [left_out], []),
         (frame.drop("users_diff_se", "users_log_lift_se", "weights_df"), [unknown], [], [unknown]),
+        (nulled, [unknown], [], [unknown]),
         (scored_result, [], [], []),
         (scored_frame, [], [], []),
     ):
@@ -625,6 +629,17 @@ def test_a_long_term_table_refuses_a_negative_error_or_no_degrees(column, value)
     with pytest.raises(incr.IncrementError) as refused:
         HET.test(table)
     assert (refused.value.code, refused.value.field) == ("out_of_range", column)
+
+
+def test_an_ordinary_metric_beside_a_long_term_one_is_answered_as_in_the_result():
+    noise = pl.Series(np.random.default_rng(5).normal(0.0, 30.0, N))
+    past = USERS.with_columns(later=2 * pl.col("spend") + noise)
+    index = incr.surrogate.fit(past, outcome="later", short_term=["spend"])
+    metrics = [incr.mean("spend", better="higher"), incr.long_term(index, better="higher")]
+    result = analyzed(USERS, metrics=metrics)
+    full = result.to_frame(detail="full", backend="polars")
+    table = full.with_columns(better=pl.lit("higher"))
+    assert HET.test(table) == replace(HET.test(result), backend=HET.test(table).backend)
 
 
 def test_too_few_segments_is_a_row_and_no_refusal():
