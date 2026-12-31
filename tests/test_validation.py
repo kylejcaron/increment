@@ -143,8 +143,9 @@ def test_a_measurement_is_printed_in_the_unit_of_its_page(tmp_path, capsys, figu
     assert text in [" ".join(line.split()) for line in lines]
 
 
-def test_no_line_is_wider_than_the_terminal(tmp_path, capsys, monkeypatch):
-    monkeypatch.setenv("COLUMNS", "80")
+@pytest.mark.parametrize("width", [60, 80])
+def test_no_line_is_wider_than_the_terminal(tmp_path, capsys, monkeypatch, width):
+    monkeypatch.setenv("COLUMNS", str(width))
     claim = (
         "the share of experiments with equal arms in which a finding is made after every "
         "look at the data"
@@ -154,7 +155,7 @@ def test_no_line_is_wider_than_the_terminal(tmp_path, capsys, monkeypatch):
     for argv in (["--list"], []):
         main(argv, declared(figure, 0.52, 0.03), tmp_path)
         printed = capsys.readouterr().out
-        assert max(map(len, printed.splitlines())) <= 80
+        assert max(map(len, printed.splitlines())) <= width
         assert claim in " ".join(printed.split())
 
 

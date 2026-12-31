@@ -148,10 +148,12 @@ def _wrap(text: str, width: int, first: str = "", rest: str = "") -> str:
 
 
 def _row(widths: Sequence[int], cells: Sequence[str], last: str, width: int) -> str:
-    """One row of the table, its last column wrapped under where it starts on this row."""
+    """One row of the table, its last column wrapped where it starts; under it if too narrow."""
     padded = (f"  {cell:<{size}}" for cell, size in zip(cells, widths, strict=True))
     start = f"{''.join(padded)}  "
-    return _wrap(last, max(width, len(start) + 30), start, " " * len(start))
+    if width - len(start) < 30:
+        return f"{start.rstrip()}\n{_wrap(last, width, '    ', '    ')}"
+    return _wrap(last, width, start, " " * len(start))
 
 
 def _under(rows: Sequence[tuple[str, str, str]]) -> list[str]:
