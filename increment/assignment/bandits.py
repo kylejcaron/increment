@@ -263,10 +263,14 @@ def _groups_of(
     value = found[goal.outcome]
     columns = rows.columns(goal)  # the goal's own columns alone, so a group sums them directly
 
-    def leading(units: np.ndarray, among: tuple[int, ...]) -> int:
-        """The arm among `among` with the largest chance to be the right pick, judged among all."""
-        right, _ = _chances(_sums_of(arm, units, keys, goal, columns), lower, None, False, None)
-        return max(among, key=lambda k: right[k])
+    def leading(units: np.ndarray) -> int:
+        """The arm with the largest chance to be the right pick, of those with OWN results here."""
+        sums = _sums_of(arm, units, keys, goal, columns)
+        have = [k for k, one in enumerate(sums) if one.n >= OWN]
+        if not have:  # -1 is no arm's place: a side that no arm leads never joins (§2.5)
+            return -1
+        right, _ = _chances([sums[k] for k in have], lower, None, False, None)
+        return have[int(np.argmax(right))]
 
     groups = find_groups(
         arm,

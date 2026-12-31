@@ -15,7 +15,6 @@ LIMIT = 0.01  # the chance of the best split, times the splits tested, must stay
 class _Node:
     when: dict[str, list[str]]  # the properties of a unit in the group
     rows: np.ndarray  # a mask over every unit
-    tested: tuple[int, ...] = ()  # the arms tested by the split that made the sides
     sides: tuple["_Node", "_Node"] | None = None
 
 
@@ -38,7 +37,6 @@ class _Chosen:
     codes: np.ndarray  # each unit's place among them; -1 where none
     value: int  # the place of the value on the side that is split off
     present: np.ndarray  # the places present in the group, sorted
-    tested: tuple[int, ...]
 
 
 def find_groups(
@@ -47,13 +45,13 @@ def find_groups(
     rates: Sequence[bool],
     enough: Sequence[int],
     properties: dict[str, np.ndarray],
-    leading: Callable[[np.ndarray, tuple[int, ...]], int],
+    leading: Callable[[np.ndarray], int],
 ) -> list[tuple[dict[str, list[str]], np.ndarray]]:
     """The groups as (when, mask over units), or none when no split is found (§2.5).
 
     `arm` is each unit's place; `values` each metric's value per unit, NaN where missing, and
     `rates` says which metrics are yes or no, the only ones split on. `properties` are the text
-    columns to split on, by name. `leading` names the arm that is best on a set of units.
+    columns to split on, by name. `leading` names the arm that leads a side's units, or -1.
     """
     texts = {name: _text(column) for name, column in properties.items()}
     arms = int(arm.max()) + 1 if arm.size else 0
@@ -105,14 +103,12 @@ def _cheapest(
             ]
             # with two values, one split: the first value's side against the other
             for value in present[:1] if present.size == 2 else present:
-                found = _chance_of(int(value), tests)
-                if found is None:
+                chance = _chance_of(int(value), tests)
+                if chance is None:
                     continue
                 tested += 1
-                if best is None or found[0] < best.chance:
-                    best = _Chosen(
-                        found[0], node, name, labels, codes, int(value), present, found[1]
-                    )
+                if best is None or chance < best.chance:
+                    best = _Chosen(chance, node, name, labels, codes, int(value), present)
     return best, tested
 
 
@@ -132,8 +128,8 @@ def _counts(
     return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need)
 
 
-def _chance_of(value: int, tests: list[_Tally]) -> tuple[float, tuple[int, ...]] | None:
-    """The smallest chance over the metrics tested on this split, and the arms of that test."""
+def _chance_of(value: int, tests: list[_Tally]) -> float | None:
+    """The smallest chance over the metrics tested on this split; None when none is tested."""
     found = None
     for tally in tests:
         n_side, s_side = tally.n[value], tally.s[value]
@@ -142,8 +138,8 @@ def _chance_of(value: int, tests: list[_Tally]) -> tuple[float, tuple[int, ...]]
         if arms.size < 2:
             continue
         chance = _chance(n_side[arms], s_side[arms], n_rest[arms], s_rest[arms])
-        if found is None or chance < found[0]:
-            found = (chance, tuple(int(k) for k in arms))
+        if found is None or chance < found:
+            found = chance
     return found
 
 
@@ -163,22 +159,21 @@ def _grow(split: _Chosen) -> None:
     side = node.rows & (split.codes == split.value)
     rest = node.rows & (split.codes >= 0) & (split.codes != split.value)
     others = [split.labels[int(k)] for k in split.present if k != split.value]
-    node.tested = split.tested
     node.sides = (
         _Node({**node.when, split.name: [split.labels[split.value]]}, side),
         _Node({**node.when, split.name: others}, rest),
     )
 
 
-def _settle(node: _Node, leading: Callable[[np.ndarray, tuple[int, ...]], int]) -> list[_Node]:
+def _settle(node: _Node, leading: Callable[[np.ndarray], int]) -> list[_Node]:
     """The groups under a node: a split's two sides join again when one arm leads on both."""
     if node.sides is None:
         return [node]
     left = _settle(node.sides[0], leading)
     right = _settle(node.sides[1], leading)
     if len(left) == len(right) == 1:
-        arm_left = leading(np.flatnonzero(left[0].rows), node.tested)
-        if arm_left == leading(np.flatnonzero(right[0].rows), node.tested):
+        arm_left = leading(np.flatnonzero(left[0].rows))
+        if arm_left >= 0 and arm_left == leading(np.flatnonzero(right[0].rows)):  # -1: no leader
             node.sides = None
             return [node]
     return left + right

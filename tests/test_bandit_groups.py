@@ -256,8 +256,12 @@ def test_an_arm_with_no_results_yet_does_not_undo_the_groups():
     assert [one.segment for one in plain.segments] == ["plan=free", "plan=pro"]
 
 
-def test_a_side_is_led_by_the_arm_that_leads_among_all_arms():
-    """Arm c has too few pro results to be tested, yet it leads free; a and b alone would not."""
+def leader(group):
+    return max(group.arms, key=lambda arm: arm["weight_bps"])["key"]
+
+
+def test_a_side_is_led_by_the_arm_that_leads_among_the_arms_with_results_there():
+    """On free, c leads. On pro, c has five results, too few to lead, so a does and the sides part."""
     cells = [
         ("free", "a", 10, 5),
         ("free", "b", 1000, 520),
@@ -266,15 +270,28 @@ def test_a_side_is_led_by_the_arm_that_leads_among_all_arms():
         ("pro", "b", 1000, 200),
         ("pro", "c", 5, 2),
     ]
-    free = {"a": {"y": rate(10, 5)}, "b": {"y": rate(1000, 520)}, "c": {"y": rate(1000, 600)}}
-    pro = {"a": {"y": rate(1000, 600)}, "b": {"y": rate(1000, 200)}, "c": {"y": rate(5, 2)}}
-    for side in (free, pro):  # on each side, a has the better chance to be the right pick than b
-        chance = bandit_weights(side, maximize="y").chance_right_pick
-        assert chance["a"] > chance["b"]
-
     w = bandit_weights(frame(cells), **SAID, vary_by=["plan"])
 
-    assert w.segments == ()
+    assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
+    assert leader(w.for_unit({"plan": "free"})) == "c"
+    assert leader(w.for_unit({"plan": "pro"})) == "a"
+
+
+def test_an_arm_with_too_few_results_on_a_side_does_not_lead_it():
+    """c has nine results on free, below OWN, so b leads both sides and the plan makes no group."""
+    cells = [
+        ("free", "a", 2000, 200),
+        ("free", "b", 2000, 400),
+        ("free", "c", 9, 9),
+        ("pro", "a", 2000, 400),
+        ("pro", "b", 2000, 800),
+        ("pro", "c", 2000, 300),
+    ]
+    free = {"a": {"y": rate(2000, 200)}, "b": {"y": rate(2000, 400)}, "c": {"y": rate(9, 9)}}
+    chance = bandit_weights(free, maximize="y").chance_right_pick
+    assert max(chance, key=chance.get) == "c"  # among all three, c would lead free
+
+    assert bandit_weights(frame(cells), **SAID, vary_by=["plan"]).segments == ()
 
 
 def test_a_group_on_one_property_is_named_by_every_value_on_its_side():
