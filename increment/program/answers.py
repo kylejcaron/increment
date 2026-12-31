@@ -217,7 +217,8 @@ def record(
         result = _load(store, name, before)
         if result is not None:
             reads[name] = reading.read(result, metric, arm)
-            treated.update(row.arm for row in result.rows)
+            if asked is not None:
+                treated.update(row.arm for row in result.rows)
     if reads and not any(metric in one.metrics for one in reads.values()):
         declared = sorted({name for one in reads.values() for name in one.metrics})
         refuse(
@@ -280,11 +281,18 @@ def _values(column: Any) -> list[Any]:
     return [None if no else one for one, no in zip(column.to_list(), gone, strict=True)]
 
 
-def _who(names: Sequence[str], one: str, many: str) -> str:
-    """The experiments at fault, at most five, and what is wrong with them: `one` for a single
-    experiment, `many` for more."""
-    named = _capped([repr(name) for name in names])
-    return f"{named} {one if len(names) == 1 else many}"
+def _refuse_column(
+    code: str, column: str, noun: str, faulty: Sequence[str], predicate: str, route: str
+) -> None:
+    """Refuse a column of the table, naming the experiments at fault, as one sentence about it."""
+    named = _capped([repr(name) for name in faulty])
+    refuse(
+        code,
+        field="experiments",
+        value=column,
+        route=route,
+        reason=f"the {noun} of {named} {predicate}",
+    )
 
 
 def _launches(column: Any, names: Sequence[str]) -> list[Any]:
@@ -297,16 +305,13 @@ def _launches(column: Any, names: Sequence[str]) -> list[Any]:
         if one is not None and not isinstance(one, (bool, np.bool_))
     ]
     if bad:
-        refuse(
+        _refuse_column(
             "invalid_option",
-            field="launched",
-            value=None,
-            route="experiments=<the table with launched as true, false or missing>",
-            reason=_who(
-                bad,
-                "has a launch that is neither true nor false",
-                "have launches that are neither true nor false",
-            ),
+            "launched",
+            "launches",
+            bad,
+            "are neither true nor false",
+            "experiments=<the table with launched as true, false or missing>",
         )
     return values
 
@@ -316,28 +321,22 @@ def _units(column: Any, names: Sequence[str]) -> list[float | None]:
     not a number, or is negative or not finite."""
     route = "experiments=<the table with units as numbers at least 0, or missing>"
     values = _values(column)
-    bad = [
+    not_numbers = [
         name
         for name, one in zip(names, values, strict=True)
         if one is not None
         and (isinstance(one, bool) or not isinstance(one, numbers.Real | Decimal))
     ]
-    if bad:
-        reason = _who(bad, "has a unit that is not a number", "have units that are not numbers")
-        refuse("invalid_option", field="units", value=None, route=route, reason=reason)
+    if not_numbers:
+        _refuse_column("invalid_option", "units", "units", not_numbers, "are not numbers", route)
     units = [None if one is None else to_float(one) for one in values]
-    bad = [
+    out = [
         name
         for name, one in zip(names, units, strict=True)
         if one is not None and not 0 <= one < math.inf
     ]
-    if bad:
-        reason = _who(
-            bad,
-            "has a unit that is negative or not finite",
-            "have units that are negative or not finite",
-        )
-        refuse("out_of_range", field="units", value=None, route=route, reason=reason)
+    if out:
+        _refuse_column("out_of_range", "units", "units", out, "are negative or not finite", route)
     return units
 
 
@@ -354,18 +353,18 @@ def _names(frame: Any) -> list[str]:
         None if gone else label(value)
         for value, gone in zip(column.to_list(), missing(column), strict=True)
     ]
-    counts = Counter(one for one in names if one and one.strip())
-    repeated = [name for name, count in counts.items() if count > 1]
+    named = [one for one in names if one and one.strip()]
+    repeated = [name for name, count in Counter(named).items() if count > 1]
     faults: list[str] = []
-    if any(not one or not one.strip() for one in names):
+    if len(named) < len(names):
         faults.append("a row has no name")
     if repeated:
-        faults.append(_who(repeated, "is repeated", "are repeated"))
+        faults.append(f"the names of {_capped([repr(name) for name in repeated])} are repeated")
     if faults:
         refuse(
             "ambiguous_labels",
-            field="experiment",
-            value=None,
+            field="experiments",
+            value="experiment",
             route="experiments=<the table with one row, with its name, for each experiment>",
             reason="; ".join(faults),
         )

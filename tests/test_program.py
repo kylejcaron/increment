@@ -527,13 +527,14 @@ def test_at_most_five_experiments_are_named_for_each_reason(tmp_path):
 
 @pytest.mark.parametrize(
     ("names", "said"),
-    [(["a", "b", "a"], "'a' is repeated"), ([None, "b"], "a row has no name")],
+    [(["a", "b", "a"], "the names of 'a' are repeated"), ([None, "b"], "a row has no name")],
     ids=["repeated", "missing"],
 )
 def test_a_table_with_a_repeated_or_missing_name_is_refused(names, said):
     with pytest.raises(incr.IncrementError) as refused:
         incr.program.record(Untouched(), pl.DataFrame({"experiment": names}), "y")
     assert refused.value.code == "ambiguous_labels"
+    assert (refused.value.field, refused.value.value) == ("experiments", "experiment")
     assert said in refused.value.reason
 
 
@@ -760,7 +761,7 @@ def test_bad_cells_are_refused_together_before_the_store_is_read(column, given, 
     with pytest.raises(IncrementError) as refused:
         incr.program.record(Untouched(), frame, "y")
     error = refused.value
-    assert (error.code, error.field) == (code, column)
+    assert (error.code, error.field, error.value) == (code, "experiments", column)
     assert all(repr(name) in error.reason for name in faulty)
     assert all(repr(name) not in error.reason for name in RAN if name not in faulty)
     assert error.route.startswith("experiments=")
