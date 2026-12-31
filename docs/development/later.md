@@ -4,7 +4,7 @@
 
 What 0.2 already gives otherwise than 0.1 is in [differences.md](../differences.md).
 
-The numbers come from simulated experiments with a known truth, a few hundred to 20,000 a case; where the count matters it is given. The scripts are not in the repository, so a change measures again what it claims.
+The numbers come from simulated experiments with a known truth, a few hundred to 20,000 a case; where the count matters it is given. A change brings its study in `validation/studies/`, or updates it.
 
 | # | What | Why, measured | Where |
 |---|---|---|---|

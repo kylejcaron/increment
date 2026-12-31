@@ -157,8 +157,11 @@ filterwarnings = [
 [tool.ty.src]
 # Not yet the package itself (2,324 complaints, none of which a user's own code shows) nor its tests.
 # `tests/test_api_page.py` checks what a type checker says of code that uses the package.
-include = ["scripts", "noxfile.py", "examples", "integration"]
-exclude = ["examples/dashboard.py"]  # its `# /// script` lines make ty leave this environment aside
+include = ["scripts", "noxfile.py", "examples", "integration", "validation"]
+# dashboard.py: its `# /// script` lines make `ty` leave this environment aside.
+# adjustment.py: its `# /// script` lines name doubleml, statsmodels and scikit-learn,
+# which only `uv run` installs.
+exclude = ["examples/dashboard.py", "validation/references/adjustment.py"]
 
 [tool.vulture]
 paths = ["increment"]
