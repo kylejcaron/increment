@@ -57,9 +57,8 @@ def _status(sizes: Any, *, pairs: bool) -> Html | None:
     if sizes.finding == "mismatch":
         note = misfit(sizes)
     elif sizes.finding not in ALLOCATION and sizes.reason:
-        note = incr.explain(sizes.reason)
-        if pairs and sizes.reason == "not_counted":
-            note = sentence(incr.health.REASONS["no_first_picks"])
+        uncounted = pairs and sizes.reason == "not_counted"
+        note = incr.explain("no_first_picks" if uncounted else sizes.reason)
     return h("p", h("strong", label), f" {note}", class_=f"health-status {tone}") if note else None
 
 
