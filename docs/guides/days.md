@@ -141,7 +141,7 @@ Plan(n_total=5716, n_control=2858, n_treatment=2858, lift=0.05 (+5%), power=0.8,
      alternative='two-sided', pilot_units=1987)
 ```
 
-A table of days cannot give whole clusters yet: add up each user's days first, to one row per user, and plan from that.
+A table of days cannot give whole clusters yet. Leave out the users whose window is not over, add up each other user's days in the window to one row, and plan from that table, without `days=`.
 
 **What the table must hold**
 
