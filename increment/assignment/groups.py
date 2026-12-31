@@ -127,6 +127,11 @@ def _cheapest(
     return best, tested
 
 
+def rounding_tolerance(n: int, size: float) -> float:
+    """How far the mean of n numbers of this size can be off by rounding."""
+    return min(n * sys.float_info.epsilon, 1e-6) * size
+
+
 def _counts(
     code: np.ndarray,
     arm: np.ndarray,
@@ -148,9 +153,8 @@ def _counts(
     if rate:
         s = np.bincount(cell, weights=y, minlength=width * arms).reshape(width, arms)
         return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need)
-    # a spread within rounding of the results' size is no spread: the tolerance of
-    # bandits._rounding, copied here because bandits imports this module
-    if y.size == 0 or np.ptp(y) <= min(y.size * sys.float_info.epsilon, 1e-6) * np.abs(y).max():
+    # a spread within rounding of the results' size is no spread
+    if y.size == 0 or np.ptp(y) <= rounding_tolerance(y.size, np.abs(y).max()):
         return None
     floor = 1e-12 * y.var()
     # deviations under about 1e-155 square to a floor of 0, deep in the tree: nothing to test

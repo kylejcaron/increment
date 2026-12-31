@@ -6,7 +6,6 @@ Section numbers are those of docs/development/methods/assignment.md.
 import copy
 import json
 import math
-import sys
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -19,7 +18,7 @@ from scipy import special
 
 from increment.assignment import FULL, _is_text
 from increment.assignment.conditions import key_of, meets
-from increment.assignment.groups import find_groups
+from increment.assignment.groups import find_groups, rounding_tolerance
 from increment.cells import Arms, Needs, Note, Slice
 from increment.columns import holds, missing, open_table
 from increment.errors import IncrementError, InternalError, one_of, refuse
@@ -405,11 +404,6 @@ def _averages(
     ), arms
 
 
-def _rounding(n: int, size: float) -> float:
-    """How far the mean of n numbers of this size can be off by rounding."""
-    return min(n * sys.float_info.epsilon, 1e-6) * size
-
-
 def _pooled(arms: list[_Number], at: float | None) -> tuple[float, float, list[_Number]]:
     """The average an arm starts from, the variance of all results, and the arms as read (§3.2)."""
     seen = [arm for arm in arms if arm.n]
@@ -420,7 +414,7 @@ def _pooled(arms: list[_Number], at: float | None) -> tuple[float, float, list[_
     average = first + sum(arm.n * (arm.mean - first) for arm in seen) / total
     start = average if at is None else at
     squares = sum((arm.n - 1) * arm.sd**2 + arm.n * (arm.mean - average) ** 2 for arm in seen)
-    rounding = _rounding(total, max(abs(arm.mean) for arm in seen))
+    rounding = rounding_tolerance(total, max(abs(arm.mean) for arm in seen))
     if total >= 2 and squares > (total - 1) * rounding**2:
         return start, squares / (total - 1), arms
     gap = average - start  # no spread beyond rounding: every arm is at one level
@@ -434,7 +428,7 @@ def _student(arm: _Number, start: float, variance: float) -> tuple[float, float,
     n, mean, sd = arm
     if n >= OWN:
         scale = max(sd, 1e-6 * math.sqrt(variance)) / math.sqrt(n)
-        return n - 1, mean, max(scale, _rounding(n, abs(mean)))
+        return n - 1, mean, max(scale, rounding_tolerance(n, abs(mean)))
     offset = mean - start
     rate = variance + (n - 1) * sd**2 / 2.0 + n * offset**2 / (2.0 * (n + 1))
     centre = start + n * offset / (n + 1)
