@@ -1933,6 +1933,11 @@ metrics:
   - {name: m9, type: mean, entity: user, fact: paid, aggregation: sum, window_days: [14, 7]}
   - {name: m10, type: conversion, entity: user, fact: seen, window_days: [7, 7]}
   - {name: m11, type: conversion, entity: user, fact: seen, window_days: [0, 7]}
+  - {name: m12, type: ratio, entity: user, denominator: {fact: seen},
+     numerator: {fact: paid, aggregation: sum, window_days: 7}}
+  - {name: m13, type: ratio, entity: user,
+     numerator: {fact: paid, aggregation: sum, window_days: 7},
+     denominator: {fact: paid, aggregation: sum, window_days: [0, 7]}}
 experiments:
   - &e {name: e, exposure: log, unit: user, start: 2025-03-03, control_group: a, plan: {primary: m}}
   - {<<: *e, name: e0, trigger: nope}
@@ -1966,6 +1971,8 @@ OF_MEANING = {
     "(m9)": "such as [21, 28]",
     "(m10)": "such as [21, 28]",
     "(m11)": "window_days: 7",
+    "(m12)": "give the denominator a window_days",
+    "(m13)": "numerator and denominator are the same",
     "(e0)": "no exposure 'nope'",
     "(e1)": "ends before it starts",
     "(e2)": "needs an end",

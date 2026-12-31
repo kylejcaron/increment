@@ -182,6 +182,15 @@ class Held:
             top, bottom = (same(one) for one in parts)
             if top == bottom:
                 blame(faults, metric, "its numerator and denominator are the same")
+            # A key left out would set some days against every day since entry.
+            without = [
+                side
+                for side, one in (("numerator", top), ("denominator", bottom))
+                if one["window_days"] is None
+            ]
+            if len(without) == 1:
+                (side,) = without
+                blame(faults, metric, f"only one side has a window; give the {side} a window_days")
         elif kind in (*REPORTS, "retention") and metric["window_days"] is not None:
             blame(faults, metric, f"window_days does not go with type: {kind}")
         if kind == "retention" and band_days(metric["threshold_days"]) is None:
@@ -490,8 +499,11 @@ def methods(given: Mapping) -> list[dict]:
 def same(ref: Mapping) -> dict[str, object]:
     """A reference to a fact without the order of its filters."""
     filters = sorted(repr({k: v for k, v in one.items() if k != "given"}) for one in ref["filters"])
-    return {"filters": filters} | {
-        name: ref[name] for name in ("fact", "aggregation", "window_days")
+    days = ref["window_days"]
+    if isinstance(days, tuple) and (pair := band_days(days)) and pair[0] == 0:
+        days = pair[1]  # [0, w] is read and stored as w
+    return {"filters": filters, "fact": ref["fact"], "aggregation": ref["aggregation"]} | {
+        "window_days": days
     }
 
 
