@@ -83,21 +83,31 @@ def test_each_day_counts_the_units_and_days_by_hand(trend, window, expected):
     assert arms(result) == expected
 
 
+def levels(treatment, control) -> dict:
+    """A custom metric's arms: each arm's mean."""
+    means = {"control": control.mean(), "treatment": treatment.mean()}
+    return {"estimate": means["treatment"] - means["control"], **means}
+
+
 WHOLE = [
     (incr.mean("y"), (4, 14, 4, 15)),
     (incr.mean("y", days=2), (4, 7, 4, 12)),
     (incr.mean("y", days=3), (4, 12, 2, 12)),  # the last arrival would need a day 5
     (incr.mean("y", band=(1, 3)), (4, 9, 2, 10)),  # days 1 and 2 after entry
+    (incr.ratio("y", "one", band=(1, 3)), (4, 4.5, 2, 5)),  # the same over its 2 days
+    (incr.custom("y", levels, band=(1, 3)), (4, 9, 2, 10)),
     (incr.retention("back", (1, 3)), (4, 0.5, 2, 1)),  # the one or two days after exposure
     (incr.retention("back", 2), (4, 1, 2, 1)),  # any day from the second after it on
 ]
 
 
 @pytest.mark.parametrize(
-    ("metric", "expected"), WHOLE, ids=["all", "two days", "three", "later", "band", "ever"]
+    ("metric", "expected"),
+    WHOLE,
+    ids=["all", "two days", "three", "later", "ratio", "custom", "band", "ever"],
 )
 def test_a_window_counts_units_whose_days_are_over(metric, expected):
-    data = table().with_columns(back=pl.col("y") >= 4)
+    data = table().with_columns(back=pl.col("y") >= 4, one=pl.lit(1.0))
     assert arms(incr.analyze(data, metrics=[metric], **KEYS)) == [expected]
 
 

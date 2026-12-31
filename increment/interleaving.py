@@ -14,7 +14,7 @@ from increment.columns import absent, open_table, read_labels
 from increment.compare import Estimate, as_float, joint_row, unavailable
 from increment.design import label
 from increment.errors import refuse
-from increment.metrics import Metric, written
+from increment.metrics import Metric, made_by, written
 from increment.moments import centred, covariance, exact_mean, spread
 from increment.numerics import root
 from increment.reading import limited, source_of
@@ -42,7 +42,7 @@ MERGED = (
 # Keywords of `analyze` that ask for an analysis a merged list does not have.
 UNUSED = ("by", "exposed", "date", "trend", "segment_correction", "segment_fdr")
 # Options with no estimate in a merged list, and the value each keeps when it is not given.
-OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "method": None}
+OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "band": None, "method": None}
 
 
 def check(spec: Spec) -> None:
@@ -63,7 +63,7 @@ def check(spec: Spec) -> None:
 
 def _check_metric(metric: Metric) -> None:
     call = written(metric)
-    if metric.kind not in ("mean", "conversion") or metric.band is not None:
+    if made_by(metric) not in ("mean", "conversion"):
         if metric.kind == "ratio":
             route = f"incr.mean({metric.outcome!r})"
         else:  # the metric's own column may be neither, and an index names its inputs

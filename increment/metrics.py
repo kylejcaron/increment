@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field, fields, replace
 from inspect import signature
+from numbers import Integral
 from typing import TYPE_CHECKING, Never, NoReturn, Protocol, cast
 
 from increment.errors import (
@@ -693,8 +694,14 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
         )
     route, reason = f"without {option}=", f"incr.{made_by} does not take it"
     if made_by == "conversion" and option == "band":
-        reason = "a conversion from a later day on is retention"
-        route = f"incr.retention({column!r}, band={value!r}) or {route}"
+        first, after = (
+            value if isinstance(value, list | tuple) and len(value) == 2 else (value, None)
+        )
+        if isinstance(first, Integral) and first > 0:
+            reason = "a conversion from a later day on is retention"
+            route = f"incr.retention({column!r}, band={value!r}) or {route}"
+        elif first == 0 and after is not None:  # a window from the day of entry on
+            route = f"days={after!r} {route}"
     elif made_by == "quantile" and option in ("role", *_MARGINS):
         reason = "a quantile has no test against a margin; count the units over a limit instead"
         limit = f"<a 0/1 column: {column} over your limit>"

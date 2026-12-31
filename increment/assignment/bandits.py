@@ -20,7 +20,7 @@ from scipy import special
 from increment.assignment import FULL, _is_text
 from increment.cells import Arms, Note, Slice
 from increment.errors import IncrementError, one_of, refuse
-from increment.metrics import Metric, written
+from increment.metrics import Metric, made_by, written
 from increment.moments import Moments, covariance
 from increment.moments import mean as mean_of
 from increment.reading import (
@@ -422,7 +422,7 @@ def _metrics(metrics: Iterable[Metric], named: list[tuple[str, str]]) -> list[Me
 
 
 def _check_metric(word: str, metric: Metric) -> None:
-    if metric.kind not in ("mean", "conversion") or metric.band is not None:
+    if made_by(metric) not in ("mean", "conversion"):
         route = f"{word}=<a metric of incr.mean or incr.conversion of one column>"
         reason = "a bandit reads a number or a yes or no of each unit"
         refuse("unsupported", field=word, value=metric.name, route=route, reason=reason)
@@ -430,6 +430,7 @@ def _check_metric(word: str, metric: Metric) -> None:
         "covariate": ", ".join(metric.covariates) or None,
         "prior": metric.prior,
         "days": metric.days,
+        "band": metric.band,
         "method": metric.method,
         "margin_lift": metric.margin_lift,
         "margin_diff": metric.margin_diff,
@@ -437,7 +438,9 @@ def _check_metric(word: str, metric: Metric) -> None:
     for name, value in options.items():
         if value is not None:
             route = f"{written(metric)} without {name}="
-            route += ", on a table of the units whose days are over" if name == "days" else ""
+            route += (
+                ", on a table of the units whose days are over" if name in ("days", "band") else ""
+            )
             reason = "a bandit reads each unit's own value by its own rule"
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
 
