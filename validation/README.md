@@ -18,15 +18,17 @@ With no name, the command gives the package the reference cases and prints its n
 those the other tools gave, saved in `tests/references/`:
 
 ```text
-| What we compared                | Other tool | Theirs                | Ours                  | Same |
-|---------------------------------|------------|-----------------------|-----------------------|------|
-| Difference between two arms     | R t.test   | 0.449889              | 0.449889              | yes  |
-|   its 95% interval              | R t.test   | -0.581518 to 1.481296 | -0.581518 to 1.481296 | yes  |
+| What we compared            | Other tool   | Theirs    | Ours      | Same |
+|-----------------------------|--------------|-----------|-----------|------|
+| Difference between two arms | R t.test     | 0.449889  | 0.449889  | yes  |
+|   interval, low end         | R t.test     | -0.581518 | -0.581518 | yes  |
+|   interval, high end        | R t.test     | 1.481296  | 1.481296  | yes  |
 ```
 
 `yes` means within 1e-9 in every case, though the table prints six decimals of one case.
 
-With a name, it runs that topic's simulations; `all` runs every topic. A name is the file's name without `.py`: `caps` runs every study of `studies/caps.py`.
+With a name, it runs that topic's simulations; `all` runs every topic. A name is the file's name
+without `.py`: `caps` runs every study of `studies/caps.py`.
 
 ```text
 caps: docs/guides/caps.md

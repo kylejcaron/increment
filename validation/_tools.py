@@ -256,9 +256,8 @@ class Line(NamedTuple):
     method: str  # the key in METHODS
     claim: str  # what the row says it is
     tool: str  # what computed the saved numbers
-    shown: tuple[str, ...]  # saved names printed: one number, or a low and a high
+    shown: str  # the saved name whose number is printed; of flags, how many are true
     held: tuple[str, ...] = ()  # saved names this row checks but does not print
-    picked: bool = False  # the shown names are flags: printed as "k of n picked"
 
 
 def _covers(name: str, leaf: str) -> bool:
@@ -266,7 +265,7 @@ def _covers(name: str, leaf: str) -> bool:
 
 
 def _mine(line: Line, leaf: str) -> bool:
-    return any(_covers(name, leaf) for name in (*line.shown, *line.held))
+    return any(_covers(name, leaf) for name in (line.shown, *line.held))
 
 
 def _same(theirs: Any, ours: Any) -> bool:
@@ -280,8 +279,8 @@ def _same(theirs: Any, ours: Any) -> bool:
 class Mismatch(NamedTuple):
     case: str  # the case's name in its file
     name: str  # the saved name
-    theirs: Any  # None when the package gives no such number
-    ours: Any  # None when the saved file has no such number
+    theirs: Any  # None when the saved file has no such number
+    ours: Any  # None when the package gives no such number
 
 
 class Row(NamedTuple):
@@ -350,100 +349,61 @@ def check_all() -> Report:
     return Report(rows, numbers, same, total_cases, unplaced)
 
 
+FORMULA = "formula in R"  # R worked out the package's own formula
+
+
+def _sides(name: str) -> tuple[str, tuple[str, ...]]:
+    """A saved number of the two-sided test, printed, and those of the one-sided ones, held."""
+    return f"two-sided/{name}", (f"greater/{name}", f"less/{name}")
+
+
 LINES = (
-    Line("plain", "Difference between two arms", "R t.test", ("difference",), ("difference_df",)),
-    Line(
-        "plain",
-        "  its 95% interval",
-        "R t.test",
-        ("two-sided/difference_lower", "two-sided/difference_upper"),
-        tuple(
-            f"{side}/{name}"
-            for side in ("greater", "less")
-            for name in ("difference_lower", "difference_upper")
-        ),
-    ),
-    Line(
-        "plain",
-        "  its p-value",
-        "R t.test",
-        ("two-sided/difference_p_value",),
-        tuple(f"{side}/difference_p_value" for side in ("greater", "less")),
-    ),
-    Line("plain", "Lift, change relative to control", "formula, in R", ("lift",), ("lift_df",)),
-    Line(
-        "plain",
-        "  its 95% interval",
-        "formula, in R",
-        ("two-sided/lift_lower", "two-sided/lift_upper"),
-        tuple(
-            f"{side}/{name}"
-            for side in ("greater", "less")
-            for name in ("lift_lower", "lift_upper")
-        ),
-    ),
-    Line(
-        "plain",
-        "  its p-value",
-        "formula, in R",
-        ("two-sided/lift_p_value",),
-        tuple(f"{side}/lift_p_value" for side in ("greater", "less")),
-    ),
-    Line(
-        "covariate",
-        "Difference, adjusted for earlier data",
-        "R, t.test of the adjusted outcome",
-        ("difference",),
-        ("df",),
-    ),
-    Line(
-        "covariate", "  its 95% interval", "R, t.test of the adjusted outcome", ("lower", "upper")
-    ),
+    Line("plain", "Difference between two arms", "R t.test", "difference", ("difference_df",)),
+    Line("plain", "  interval, low end", "R t.test", *_sides("difference_lower")),
+    Line("plain", "  interval, high end", "R t.test", *_sides("difference_upper")),
+    Line("plain", "  p-value", "R t.test", *_sides("difference_p_value")),
+    Line("plain", "Lift between two arms", FORMULA, "lift", ("lift_df",)),
+    Line("plain", "  interval, low end", FORMULA, *_sides("lift_lower")),
+    Line("plain", "  interval, high end", FORMULA, *_sides("lift_upper")),
+    Line("plain", "  p-value", FORMULA, *_sides("lift_p_value")),
+    Line("covariate", "Adjusted by earlier data", "R t.test", "difference", ("df",)),
+    Line("covariate", "  interval, low end", "R t.test", "lower"),
+    Line("covariate", "  interval, high end", "R t.test", "upper"),
     Line(
         "percentiles",
-        "Percentile of the control arm (median in the first case)",
-        "R pbinom and quantile",
-        ("control_percentile",),
+        "Median, control arm",
+        "R quantile",
+        "control_percentile",
         ("control_low_rank", "control_high_rank"),
     ),
     Line(
         "percentiles",
-        "Percentile of the treatment arm (median in the first case)",
-        "R pbinom and quantile",
-        ("treatment_percentile",),
+        "Median, treatment arm",
+        "R quantile",
+        "treatment_percentile",
         ("treatment_low_rank", "treatment_high_rank"),
     ),
-    Line("percentiles", "Lift at the percentile", "formula, in R", ("lift",)),
-    Line("percentiles", "  its 95% interval", "formula, in R", ("lift_lower", "lift_upper")),
-    Line("percentiles", "  its standard error, log scale", "formula, in R", ("se",)),
+    Line("percentiles", "  lift of the median", FORMULA, "lift", ("se",)),
+    Line("percentiles", "  interval, low end", FORMULA, "lift_lower"),
+    Line("percentiles", "  interval, high end", FORMULA, "lift_upper"),
     Line(
         "segments",
-        "How much the segments differ, the spread between them",
-        "metafor (R)",
-        ("spread",),
-        ("q",),
+        "How far segments differ",
+        "metafor",
+        "spread",
+        ("q", "i2", "i2_lower", "i2_upper"),
     ),
-    Line("segments", "Pooled effect over the segments", "metafor (R)", ("pooled",)),
-    Line("segments", "  its 95% interval", "metafor (R)", ("pooled_lower", "pooled_upper")),
-    Line(
-        "segments",
-        "Share of the spread that is real, I² (its 95% interval)",
-        "metafor (R)",
-        ("i2_lower", "i2_upper"),
-        ("i2",),
-    ),
-    Line(
-        "selection",
-        "Secondary metrics picked, Benjamini-Hochberg",
-        "R p.adjust, method BH",
-        ("selected",),
-        picked=True,
-    ),
-    Line("dml", "Difference, arms not randomized", "DoubleML", ("diff",)),
-    Line("dml", "  its standard error", "DoubleML", ("diff_se",)),
-    Line("dml", "  its 95% interval", "DoubleML", ("diff_lower", "diff_upper")),
-    Line("aipw", "Difference, doubly robust (AIPW)", "DoubleML", ("diff",)),
-    Line("iptw", "Difference, weighted by the chances (IPTW)", "statsmodels, HC0", ("diff",)),
-    Line("iptw", "  its standard error", "statsmodels, HC0", ("diff_se",)),
-    Line("iptw", "  its 95% interval", "statsmodels, HC0", ("diff_lower", "diff_upper")),
+    Line("segments", "Average over segments", "metafor", "pooled"),
+    Line("segments", "  interval, low end", "metafor", "pooled_lower"),
+    Line("segments", "  interval, high end", "metafor", "pooled_upper"),
+    Line("selection", "Secondary metrics picked", "R p.adjust", "selected"),
+    Line("dml", 'Not randomized, "dml"', "DoubleML", "diff"),
+    Line("dml", "  standard error", "DoubleML", "diff_se"),
+    Line("dml", "  interval, low end", "DoubleML", "diff_lower"),
+    Line("dml", "  interval, high end", "DoubleML", "diff_upper"),
+    Line("aipw", 'Not randomized, "aipw"', "DoubleML", "diff"),
+    Line("iptw", 'Not randomized, "iptw"', "statsmodels", "diff"),
+    Line("iptw", "  standard error", "statsmodels", "diff_se"),
+    Line("iptw", "  interval, low end", "statsmodels", "diff_lower"),
+    Line("iptw", "  interval, high end", "statsmodels", "diff_upper"),
 )

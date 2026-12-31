@@ -145,16 +145,6 @@ def test_the_estimate_is_the_formula_when_the_models_are_known(method, cluster, 
         assert row.largest_weight_treatment == pytest.approx(w.max() / w.sum(), rel=1e-10)
 
 
-class Linear:
-    """Least squares with an intercept, the solution the reference generator also takes."""
-
-    def fit(self, x, y):
-        self.b = np.linalg.lstsq(np.column_stack([np.ones(len(x)), x]), y, rcond=None)[0]
-
-    def predict(self, x):
-        return np.column_stack([np.ones(len(x)), x]) @ self.b
-
-
 def test_what_happens_in_one_shared_cluster_moves_the_difference_by_its_shares():
     """Unadjusted, the error is right for each cluster's own noise, so it is exact with one noisy
     cluster: the difference of the shares of the two arms that it holds.

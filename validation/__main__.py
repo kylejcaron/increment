@@ -317,10 +317,10 @@ def _number(value: Any, form: str = ".6f") -> str:
 
 
 def _value(line: _tools.Line, values: dict[str, Any]) -> str:
-    if line.picked:
-        flags = list(values.values())
-        return f"{sum(flags)} of {len(flags)} picked"
-    return " to ".join(_number(values.get(name)) for name in line.shown)
+    if line.shown in values:
+        return _number(values[line.shown])
+    flags = [value for name, value in values.items() if name.startswith(f"{line.shown}/")]
+    return f"{sum(flags)} of {len(flags)}" if flags else "missing"
 
 
 def _reference(width: int) -> int:
@@ -348,7 +348,8 @@ def _reference(width: int) -> int:
     )
     footer = (
         f"{count} numbers of {report.cases} cases are the same, to 9 digits. "
-        "Each row shows one case: the first that differs, or else the first."
+        "Each row shows one case: the first that differs, or else the first. Intervals are 95%. "
+        f'"{_tools.FORMULA}" checks our arithmetic, not the method: R worked out our own formula.'
     )
     blocks = [
         _wrap("The same data through Increment and through other tools.", width),
