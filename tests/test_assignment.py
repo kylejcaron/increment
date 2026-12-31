@@ -718,6 +718,7 @@ BAD_TABLES = [
     (TASKS, said(design=lacking()), "undeclared_arm", "allocation"),
     (TASKS.filter(model="haiku"), said(), "out_of_range", "arms"),
     (pl.concat([TASKS, TASKS[:1]]), said(), "duplicate_units", "unit"),
+    (TASKS.lazy(), said(), "invalid_option", "arms"),
     (TASKS.with_columns(pl.col("model").replace("opus", "")), said(), "invalid_option", "arms"),
 ]
 
@@ -728,6 +729,7 @@ def test_a_table_that_gives_no_weights_is_refused(table, call, code, field):
         bandit_weights(table, **call)
     assert (caught.value.code, caught.value.field) == (code, field)
     assert caught.value.route
+    assert "data=" not in caught.value.route  # the table is `arms` in this call
 
 
 def test_a_summary_is_refused_what_it_does_not_hold():

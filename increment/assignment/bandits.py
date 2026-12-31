@@ -12,14 +12,14 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from hashlib import sha256
 from numbers import Number, Real
-from typing import NamedTuple, Unpack
+from typing import NamedTuple, NoReturn, Unpack
 
 import numpy as np
 from scipy import special
 
 from increment.assignment import FULL, _is_text
 from increment.cells import Arms, Note, Slice
-from increment.errors import one_of, refuse
+from increment.errors import IncrementError, one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
 from increment.moments import mean as mean_of
@@ -337,7 +337,10 @@ def _table(
         check_summary(summary, spec if used is None else spec.replace(metrics=used))
     else:
         spec = _as_read(spec, used)
-        summary = summary_of(data, spec)
+        try:
+            summary = summary_of(data, spec)
+        except IncrementError as refused:
+            _refuse_table(refused)
     used = used or _metrics(summary.metrics, named)
     # The allocation is read from the call's own spec: the reader's has none.
     keys = _arms(summary, allocation)
@@ -370,6 +373,20 @@ def _check_options(spec: Spec, data: object) -> None:
         _refuse_design(spec.design.kind, "without design=")
     if spec.design.cluster is not None:
         _refuse_clusters(spec.design.cluster, "without cluster=")
+
+
+def _refuse_table(refused: IncrementError) -> NoReturn:
+    """The reader's refusal of a table, which is `arms` in this call and `data` in the reader's."""
+    route = (refused.route or "").split(" or date=")[0]  # a bandit reads no days
+    refuse(
+        refused.code,
+        field="arms" if refused.field == "data" else refused.field,
+        value=refused.value,
+        route=route.replace("data=", "arms="),
+        allowed=refused.allowed,
+        reason=refused.reason,
+        details=refused.details,
+    )
 
 
 def _without_days(data: object) -> str:
