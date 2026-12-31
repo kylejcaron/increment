@@ -121,7 +121,7 @@ m ± sqrt(h² + t² · S̄)
 
 on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: it claims no coverage. Where the gaps are equal to rounding, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
 
-**The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ_groups mean(r²/(v+t))`, `r` the residuals of the average and `F` the chi-square cdf (`slope.spread_mean`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
+**The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ r²/(v+t)`, `r` the residuals of the average and `F` the chi-square cdf (`slope.spread_mean`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
 
 **The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. For a finding of `better`, `worse` or `no_worse`, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown.
 

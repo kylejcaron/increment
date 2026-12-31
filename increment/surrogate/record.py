@@ -186,7 +186,7 @@ class IndexCheck(Printed):
         y = np.array([gap for gap, _ in gaps])
         v = np.array([se * se for _, se in gaps])
         k = len(y)
-        spread = slope.spread_mean((y - found.mean) ** 2, v, np.arange(k), k - 1)
+        spread = slope.spread_mean((y - found.mean) ** 2, v, k - 1)
         half_pooled = (found.upper - found.lower) / 2
         half = math.sqrt(half_pooled**2 + critical(self.alpha / 2, k - 1) ** 2 * spread)
         if scale == "lift":
