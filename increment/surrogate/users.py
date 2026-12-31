@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from increment.cells import REASONS
-from increment.errors import check_choice
+from increment.errors import IncrementError, check_choice
 from increment.numerics import critical
 from increment.result import as_plain
 from increment.surrogate.index import MISSING, Index, fit_weights, rank_keys, read_rows, tenth_of
@@ -126,14 +126,14 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
     free = ~(x == x[:1]).all(axis=0)
     short = int(free[: len(index.short_term)].sum())
     kept_names = tuple(name for name, keep in zip(columns, free, strict=True) if keep)
-    constant, weights, covariance, means, _ = fit_weights(
-        y, x[:, free], index.outcome, kept_names, short, argument="users"
-    )
-    where = np.r_[0, 1 + np.flatnonzero(free)]
     again = np.full(len(columns) + 1, np.nan)
-    again[where] = np.r_[constant, weights]
     var_again = np.full(len(columns) + 1, np.nan)
-    var_again[where] = _variances(covariance, means)
+    fitted = _refit(y, x[:, free], index.outcome, kept_names, short)
+    if fitted is not None:
+        constant, weights, covariance, means, _ = fitted
+        where = np.r_[0, 1 + np.flatnonzero(free)]
+        again[where] = np.r_[constant, weights]
+        var_again[where] = _variances(covariance, means)
 
     index_means = np.array(index.means) if index.means else np.zeros(len(columns))
     own = np.r_[index.constant, index.weights]
@@ -168,26 +168,26 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
     found = []
     for at, name in enumerate(("(constant)", *columns)):
         if np.isnan(again[at]) or (dropped and at == 0):
-            found.append(
-                WeightChange(name, float(own[at]), None, None, None, "constant_among_users")
-            )
+            why = "constant_among_users" if fitted is not None else "refit_refused"
+            found.append(WeightChange(name, float(own[at]), None, None, None, why))
         else:
             change = float(again[at] - own[at])
             se = math.sqrt(var_again[at] + var_index[at])
             found.append(WeightChange(name, float(own[at]), float(again[at]), change, se))
 
-    group = tenth_of(rank_keys(i))
     tenths = []
-    for number in np.unique(group):
-        inside = group == number
-        tenths.append(
-            UsersTenth(
-                int(number) + 1,
-                int(inside.sum()),
-                float(y[inside].mean()),
-                float(i[inside].mean()),
+    if i.any():
+        group = tenth_of(rank_keys(i))
+        for number in np.unique(group):
+            inside = group == number
+            tenths.append(
+                UsersTenth(
+                    int(number) + 1,
+                    int(inside.sum()),
+                    float(y[inside].mean()),
+                    float(i[inside].mean()),
+                )
             )
-        )
     return UsersCheck(
         outcome=index.outcome,
         users=len(y),
@@ -198,6 +198,18 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
         tenths=tuple(tenths),
         reason=reason,
     )
+
+
+def _refit(
+    y: np.ndarray, x: np.ndarray, outcome: str, names: tuple[str, ...], short: int
+) -> tuple[np.ndarray, ...] | None:
+    """The weights fitted again on these users, or None when they cannot support the fit."""
+    try:
+        return fit_weights(y, x, outcome, names, short, argument="users")
+    except IncrementError as refused:
+        if refused.code != "unusable_model":
+            raise
+        return None
 
 
 def _variances(covariance: np.ndarray, means: np.ndarray) -> np.ndarray:

@@ -60,6 +60,9 @@ REASONS = {
     "rare_category": "a level of a category has fewer than two units in an arm: merge rare levels",
     "too_many_covariates": "too many covariates or levels for this many units",
     "fitted_on_these_users": "these are the users the index was fitted on, so they agree with it",
+    "refit_refused": (
+        "these users cannot support the weights fitted again, so only the level and tenths show"
+    ),
     "nonpositive_index_mean": "the index's mean over these users is zero or below, so no level",
     "constant_among_users": (
         "a column is the same for every one of these users, so it and the constant "

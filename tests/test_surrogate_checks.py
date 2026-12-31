@@ -587,6 +587,24 @@ def test_a_mean_index_of_zero_or_below_gives_no_level_and_says_why():
     assert found.level is None and found.reason == "nonpositive_index_mean"
 
 
+def test_a_refit_that_cannot_be_made_keeps_level_and_tenths():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    found = incr.surrogate.check_users(index, newer.with_columns(s2=2 * pl.col("s1")))
+    assert found.level is not None and found.level_se is not None
+    assert sum(one.users for one in found.tenths) == len(newer)
+    assert all(one.again is None and one.reason == "refit_refused" for one in found.weights)
+
+
+def test_an_index_zero_for_every_user_gives_no_tenths_and_no_warning():
+    _, newer = _split()
+    found = incr.surrogate.check_users(
+        incr.surrogate.scored("s1", outcome="y"), newer.with_columns(s1=pl.lit(0.0))
+    )
+    assert found.level is None and found.reason == "nonpositive_index_mean"
+    assert found.tenths == ()
+
+
 def test_users_with_a_gap_are_left_out_only_when_asked():
     older, newer = _split()
     index = incr.surrogate.fit(older, **FIT)
