@@ -6,9 +6,11 @@ from fractions import Fraction
 from functools import partial
 
 import numpy as np
+import polars as pl
 import pytest
 from scipy import stats
 
+import increment as incr
 from increment import mean as mean_metric
 from increment.cells import SIZE, Arms, Key, Reading, Row, Slice, Test
 from increment.compare import Estimate, balance_note, cells, compare, joint_row, slope
@@ -168,12 +170,6 @@ NONE = arm([])
         ("mean", arm(FLAT), arm(FLAT), "zero_variance"),
         ("ratio", arm(SPREAD, FLAT), arm(SPREAD, 0 * FLAT), "zero_denominator"),
         ("ratio", arm(SPREAD, FLAT), arm(SPREAD, -FLAT), "nonpositive_denominator"),
-        (
-            "ratio",  # a denominator too imprecise for the difference to stand in for the lift
-            arm(-SPREAD[:5], [0.1, 0.1, 9.0, 0.1, 0.1]),
-            arm(SPREAD, SPREAD),
-            "nonpositive_mean",
-        ),
     ],
 )
 def test_a_pair_without_an_estimate_gives_an_empty_row_with_its_reason(
@@ -183,6 +179,104 @@ def test_a_pair_without_an_estimate_gives_an_empty_row_with_its_reason(
     row = cell.cut(Test(0.05))
     assert (row.reason, row.lift, row.diff, row.p_value, row.rejected) == (reason, *[None] * 4)
     assert cell.reason == reason
+
+
+def ten(*values):
+    """Ten units: these values, then zeros."""
+    return np.array([*values, *[0.0] * (10 - len(values))])
+
+
+# Each arm has 10 units, so 9 degrees of freedom: t(0.025, 9) = 2.2622, t(0.005, 9) = 3.2498 and
+# t(0.05, 9) = 1.8331 (SciPy). m, how many of its standard errors an arm's mean denominator lies
+# above zero, is mean(w) / sqrt(var(w) / 10); the row has no interval where m is at most t.
+LEVEL = arm(ten(2, 4, 6, 8, 10), ten(2, 2, 2, 2, 2)), arm(ten(4, 6, 8, 10, 12), ten(2, 2, 2, 2, 2))
+STEADY = arm(np.array([3.0, 8.0] * 5), np.array([1.0, 2.0] * 5))  # m = 9
+FEW = arm(ten(15, 20), ten(5, 5))  # m = 1.5
+GUARDED = arm(ten(3, 6, 9), ten(3, 3, 3))  # m = sqrt(0.81 / 0.21) = 1.9640
+BOTH = arm(ten(1, 19), ten(5, 5)), arm(ten(2, 22), ten(5, 5))  # m = 1.5; log errors 0.671, 0.621
+# Adjusted by x, each arm's denominator lies 2.630 and 2.643 of its errors above zero (§6.4).
+BY_X = [
+    centred(
+        {"y": ten(2, 4, 6, 8, 10), "w": ten(2, 2, 2, 2, 2), "x": [2, 2, 2, 2, 2, 0, 0, 0, 0, 1]}
+    ),
+    centred({"y": ten(15, 20), "w": ten(5, 5), "x": ten(5, 5) + np.eye(10)[9]}),
+]
+
+
+@pytest.mark.parametrize(
+    ("arms", "covariate", "test", "weak"),
+    [
+        (LEVEL, None, Test(0.05), None),  # m = 3 in both arms
+        (LEVEL, None, Test(0.01), (3.0, 4.0, 1 / 3, 1.0)),
+        ((STEADY, FEW), None, Test(0.05), (11 / 3, 3.5, 3.5 * 3 / 11 - 1, -1 / 6)),
+        ((STEADY, GUARDED), None, Test(0.05, "greater", -0.5), None),  # a guardrail, t(0.05)
+        (BOTH, None, Test(0.05), (2.0, 2.4, None, 0.4)),  # today withheld without arm values
+        (BY_X, "x", Test(0.05), None),
+        (BY_X, "x", Test(0.01), (3.0, 3.5, 1 / 6, 0.5)),
+    ],
+)
+def test_a_ratio_shows_only_its_points_where_a_denominator_is_too_close_to_zero(
+    arms, covariate, test, weak
+):
+    row = compare(KEY, "ratio", *arms, covariate=covariate).cut(test)
+    if weak is None:
+        assert row.reason is None and row.p_value is not None
+        return
+    control, treatment, lift, diff = weak
+    assert (row.reason, row.p_value, row.rejected) == ("weak_denominator", None, None)
+    assert (row.control, row.treatment, row.diff.point) == close((control, treatment, diff))
+    assert row.diff.lower is None
+    assert (row.lift and (row.lift.point, row.lift.lower)) == (lift and (close(lift), None))
+
+
+def test_a_weak_ratio_keeps_its_row_where_no_float_would_hold_its_interval():
+    """At 1e-4, with about one degree of freedom, the unused upper end of the lift overflows."""
+    data = pl.DataFrame(
+        {
+            "arm": ["c", "c", "t", "t"],
+            "y": [3.0, 4.5, 3.0, 5.0],
+            "w": [1.0, 2.9, 1.0, 1.1],
+            "sound": [10.0, 10.1, 10.0, 10.2],  # so little spread that its interval is held
+        }
+    )
+    metrics = [incr.ratio("y", "w"), incr.mean("sound")]
+    result = incr.analyze(data, arm="arm", control="c", metrics=metrics, alpha=1e-4)
+    weak, sound = result.rows
+    assert (weak.reason, weak.effect_lower, sound.reason) == ("weak_denominator", None, None)
+    assert weak.effect == close((8.0 / 2.1) / (7.5 / 3.9) - 1)
+
+
+def test_a_withheld_ratio_says_nothing_of_a_denominators_interval():
+    """Its denominator is imprecise, but it shows no interval, so no caution is about one."""
+    data = pl.DataFrame(
+        {
+            "arm": ["c", "c", "t", "t"],
+            "y": [3.0, 4.5, 3.0, 5.0],
+            "w": [1.0, 2.9, 1.0, 1.1],
+        }
+    )
+    result = incr.analyze(data, arm="arm", control="c", metrics=[incr.ratio("y", "w")], alpha=1e-4)
+    (weak,) = result.rows
+    cautions = {note.code for note in result.notes if note.metric == weak.metric}
+    assert weak.reason == "weak_denominator"
+    assert not cautions & {"imprecise_denominator", "skewed_denominator", "unchecked_denominator"}
+
+
+def test_a_weak_ratio_whose_lift_no_float_holds_shows_its_difference_alone():
+    """Its arms are near 1e-150 and 1e270, so the log of their ratio is past what expm1 takes."""
+    control = arm([3e-150, 4.5e-150], [1.0, 2.9])
+    row = compare(KEY, "ratio", control, arm([3e150, 5e150], [1e-120, 1.1e-120])).cut(Test(0.05))
+    assert (row.lift, row.scale, row.reason) == (None, "diff", "weak_denominator")
+
+
+def test_a_denominator_imprecise_but_not_too_close_to_zero_keeps_todays_reason():
+    """m = 3.5 > t(0.025, 4) = 2.776, a relative error of 0.286 > 0.15, and no positive mean."""
+    row = compare(KEY, "ratio", arm(-SPREAD[:5], [1.0, 1.0, 1.0, 1.0, 3.0]), arm(SPREAD, SPREAD))
+    found = row.cut(Test(0.05))
+    assert (found.reason, found.control, found.diff, found.p_value) == (
+        "nonpositive_mean",
+        *[None] * 3,
+    )
 
 
 # Clusters

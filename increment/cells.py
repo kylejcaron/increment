@@ -88,7 +88,7 @@ NEVER_SELECTED = frozenset(
     {"nonpositive_mean", "zero_variance", "unreliable_lift", "zero_relative_variance", "no_values"}
     | {"missing_covariate", "constant_covariate", "redundant_covariates", "rare_category"}
     | {"too_many_covariates", "high_leverage", "too_few_for_quantile", "nonpositive_quantile"}
-    | {"not_representable", "too_few_units", "unknown_spread", "not_a_count"}
+    | {"not_representable", "too_few_units", "unknown_spread", "not_a_count", "weak_denominator"}
 )
 
 EXACT_FLOOR = 1e-9  # the least one-sided p-value of the exact test itself, whatever the counts

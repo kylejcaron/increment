@@ -135,7 +135,7 @@ Rows `(YT_i, DT_i, YC_i, DC_i)` are the arm levels of numerator and denominator.
 
 1. `ΣD_a = 0` for an arm: `zero_denominator`, no point (treatment checked first).
 2. `n = 1`: `insufficient_replicates`, point only.
-3. For each arm with `rel_a = Σ(n·D_a,i − ΣD_a)² / (n(n−1)(ΣD_a)²) > 0`: if `F(t_q(α/2, n−1))² · rel_a >= 1`, `weak_denominator`, point only, naming that arm (`met:121-147`). `α` is the metric's own level, always halved.
+3. For each arm with `rel_a = Σ(n·D_a,i − ΣD_a)² / (n(n−1)(ΣD_a)²) > 0`: if `F(t_q(α/2, n−1))² · rel_a >= 1`, `weak_denominator`, point only, naming that arm (the plain comparison's rule, `plain.md` §6.4, at this critical value) (`met:121-147`). `α` is the metric's own level, always halved.
 4. `ψ_a,i = (Y_a,i − r_a D_a,i) / (ΣD_a/n)`; `Var = Σ(ψ_T,i − ψ_C,i)² / (n(n−1))`; `SE` = the scaled float root of the exact `Var` (§10); `dof = n − 1`. `Var = 0`: `zero_spread`, point only.
 
 ### 3.2 Forecast-adjusted mean (`met:207-266`, `fmet:290-337`)
@@ -156,7 +156,7 @@ The forecast table (`fmet:163-236`) has the panel's unit, cycle and period colum
 With series weights `w_s` (§2.5) and per series-arm means `ȳ_as`, `d̄_as`: `Ȳ_a = Σ w_s ȳ_as`, `D̄_a = Σ w_s d̄_as`, `R_a = Ȳ_a/D̄_a`, point `R_T − R_C`.
 
 1. `D̄_a = 0`: `zero_denominator`, no point (treatment first).
-2. `rel_a = Σ_s w_s² M_dd,as / (n_as (n_as−1) D̄_a²)` with Satterthwaite dof over those terms; if `rel_a > 0` and `F(t_q(α/2, dof_a))² · rel_a >= 1`: `weak_denominator`, point only.
+2. `rel_a = Σ_s w_s² M_dd,as / (n_as (n_as−1) D̄_a²)` with Satterthwaite dof over those terms; if `rel_a > 0` and `F(t_q(α/2, dof_a))² · rel_a >= 1`: `weak_denominator`, point only (the plain comparison's rule, `plain.md` §6.4, at this critical value).
 3. `s²_as = (M_yy − 2 R_a M_yd + R_a² M_dd) / (D̄_a² (n_as − 1))` (centred sums within the series-arm); `V = Σ w_s² s²_as / n_as`; dof as §2.5. `V = 0`: `zero_spread`.
 
 ### 3.4 Forecast adjustment under a window law (`win:351-454`)

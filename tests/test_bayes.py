@@ -296,6 +296,8 @@ NONE = [
     ("a mean below zero", incr.mean("loss", prior=Normal(0, 1)), "needs_on_diff"),
     ("no spread", incr.mean("never", prior=Normal(0, 1)), "zero_variance"),
     ("nothing converted", incr.conversion("never", prior=Normal(0, 1)), "zero_variance"),
+    # 3 of 1,500 in control: m = sqrt(3 * 1499 / 1497) = 1.733, below t(0.025, 1499) = 1.962.
+    ("a weak denominator", incr.ratio("spend", "rare", prior=Normal(0, 1)), "weak_denominator"),
     ("few converted", incr.conversion("rare", prior=Normal(0, 1)), "needs_on_diff"),
     ("a median", incr.quantile("spend", 0.5, prior=Normal(0, 1, on="diff")), "needs_on_lift"),
     (

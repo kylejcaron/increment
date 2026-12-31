@@ -22,7 +22,8 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 |---|---|---|
 | a skewed mean, 300 users against 60 | 92% | no |
 | a ratio whose denominator is zero for 30% of users, 400 an arm | 93 to 94% | not always |
-| the same with half zeros, 60 an arm | 76% | yes |
+| a ratio whose average denominator is within the critical value of zero | no interval, reason `weak_denominator` | the row's reason |
+| a ratio whose average denominator is 2 to 4 of its standard errors from zero, 60 an arm | 85 to 90% | yes |
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
@@ -43,6 +44,9 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - They rest on averages being close to normal. A few huge values break that, most of all in arms of unequal size. A [cap](guides/caps.md) from earlier data helps, and then the answer is about capped values.
 - A lift needs a control average above zero. At or below zero the row shows the difference.
 - Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At stricter levels even 50 are few: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 6.1% of experiments without an effect, not 5%, and no note says so.
+- A ratio shows no interval when an average denominator is within the critical value of zero. The stricter the level, the more often: with three primaries over four treatment arms, 1.6% of revenue-per-order rows of 60 users an arm, and 4.1% of funnel steps with 16 users an arm at the earlier step, whose interval held 99% of the time. Split into five segments, 76% of such funnel rows show none.
+- With a covariate fitted by regression (several covariates, a category, or `covariate_missing="indicator"`), a ratio is withheld when a denominator's relative error is above 0.15, as `unreliable_lift`. So such a ratio can be withheld where one numeric covariate shows it, and the other way round.
+- A plan for a ratio does not count readings that will show no interval: in a ratio whose denominator is zero for half the users and very spread out, at 150 users an arm, 22.5% of readings show none, and a plan for 80% found its change in 77%.
 
 ### Conversions
 
@@ -68,6 +72,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - The test for a difference between segments and the comparison of two segments allow for errors measured on few units, by each segment's degrees of freedom; rows without them, such as a table without `diff_df`, a conversion decided by its counts or an encouragement's effect on takers over single users, are taken as known. With revenue-like values a difference in lift is still found too often in small segments: in 13.6% of experiments without one, at ten segments of 20 users an arm. Where a small arm varies three times as much as a large one (5 against 20 users, ten segments), the test finds one in 7.8%. `incr.heterogeneity.test_power` takes errors as known, and a pair's plan promises 3.6 to 3.8 points too much at 5 users an arm a segment.
 - A segment must be known before the experiment. A split by something the treatment changed compares unlike users.
 - Few segments hide real differences.
+- A ratio's segment whose average denominator is within the critical value of zero shows no interval. `incr.heterogeneity` leaves it out, with the reason `weak_denominator`, where that is so at the row's own level, before any selection; the spread over all segments is then not known (`lost_to_outcomes`), and a difference that only such a segment shows is missed. A segment left out has no `shrunk`; one that takes part can carry the same reason for its own interval, where only the selection withheld that.
 
 ### Days and windows
 

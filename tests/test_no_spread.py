@@ -99,6 +99,22 @@ CALLS = {
 }
 
 
+WEAK = pl.DataFrame(
+    {
+        "arm": ["a"] * 10 + ["b"] * 10,
+        "y": [3.0, 8.0] * 5 + [15.0, 20.0] + [0.0] * 8,
+        "w": [1.0, 2.0] * 5 + [5.0, 5.0] + [0.0] * 8,  # treatment's: 1.5 errors above zero
+    }
+)
+
+
+def test_a_denominator_too_close_to_zero_shows_no_interval_from_any_source(con):
+    call = {"metrics": [incr.ratio("y", "w")], "design": R, "summary": True}
+    for source, (row,) in answers(WEAK, con, **call).items():
+        assert (row.reason, row.effect_lower, row.p_value) == ("weak_denominator", None, None)
+        assert (row.control, row.treatment) == pytest.approx((11 / 3, 3.5)), source
+
+
 @pytest.mark.parametrize("name", CALLS)
 def test_one_number_in_every_unit_is_never_tested(name, con):
     for seed in range(6):

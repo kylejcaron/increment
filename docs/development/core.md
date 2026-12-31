@@ -54,7 +54,7 @@ data + spec
 | `table_checks.py`, `columns.py` | the checks of a table in memory, each refused with the way to mend it; one column, whichever library holds it |
 | `unit_table.py` | one row per unit: clusters, unassigned units, missing values, `cap` and `floor`, and the sums of each group |
 | `summary.py` | `incr.Summary`: sums per arm without the rows, from a table or typed by the user |
-| `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the notes on covariate balance, few clusters and a skewed denominator |
+| `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the rule for a denominator too close to zero, which looks and switchbacks call; the notes on covariate balance, few clusters and a skewed denominator |
 | `exact.py` | the finite-sample conversion test |
 | `pool.py` | estimates read together, each with its error, known or of given degrees of freedom: whether they differ, their spread, their pooled mean and each shrunk toward it |
 | `least_squares.py` | least squares with HC2 or CR2 errors, and the columns the others do not already say |

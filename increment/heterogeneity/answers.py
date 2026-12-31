@@ -371,7 +371,9 @@ def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
 
 
 def _error(row: ResultRow, scale: str) -> float | None:
-    """The error a segment is compared by: that of its own users, where the row keeps it."""
+    """The error a segment is compared by: that of its own users, where the row keeps it; else the
+    row's own.
+    """
     return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
 
 
@@ -452,10 +454,17 @@ def _about(key: Iterable[str | None]) -> str:
     return ", ".join(_plain(one) for one in key if one is not None) or "all"
 
 
+def _withheld(row: ResultRow) -> str | None:
+    """The reason a segment's own interval is not shown, though it still takes part."""
+    return "weak_denominator" if row.reason == "weak_denominator" else None
+
+
 def _why_lost(row: ResultRow, scale: str) -> str:
     """Why a segment does not take part."""
     if getattr(row, scale) is not None and _error(row, scale):
         return "not_representable"  # it has an error, whose square no float holds
+    if row.reason == "weak_denominator":  # its error is withheld, not missing
+        return row.reason
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
@@ -698,11 +707,13 @@ def _effects(
             for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
                 half = z * math.sqrt(variance)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
-                drawn[row.segment] = [*ends, float(weight), lost]
+                drawn[row.segment] = [*ends, float(weight), lost or _withheld(row)]
     used = {row.segment for row in group.used}
 
     def without(row: ResultRow) -> list[object]:
-        return [*[None] * 4, reason if row.segment in used else _why_lost(row, scale)]
+        if row.segment in used:
+            return [*[None] * 4, reason]
+        return [*[None] * 4, _why_lost(row, scale)]
 
     names = ("shrunk", "shrunk_lower", "shrunk_upper", "weight", "reason")
     return [

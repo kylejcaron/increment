@@ -202,7 +202,7 @@ Plain §4.1 in full, with §3.1's or §3.2's numbers: the same guards in the sam
 
 - `mean_control`, `mean_treat` are the raw means and `n_*` the raw counts.
 - A ratio checks the raw denominators first (cell failure), then the adjusted ones (whole run, defect 2). The additive side is computed before the numerators are looked at, so a non-positive one withholds the lift only.
-- A ratio's denominator note, and the rule that a withheld lift needs a precise denominator (plain §6.1), use the adjusted precision of §10.1.
+- A ratio's denominator note, the rule that a withheld lift needs a precise denominator (plain §6.1), and the rule of plain §6.4 for a denominator too close to zero use the adjusted precision of §10.1.
 - A selected conversion keeps this route; it never switches to the exact test.
 
 ### 4.2 Several covariates

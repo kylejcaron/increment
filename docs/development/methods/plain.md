@@ -204,9 +204,10 @@ An absolute margin decides on the additive interval, as unclustered; its p-value
 
 (`rnd:374-568`, `fam:143-187`, `fam:599-646`.) Recomputed from the p-values; only the p-value of a finite-sample conversion row was taken from the saved output.
 
-1. **Members**: one cell per secondary metric and treatment arm with an enrolled unit, its decision-method row at level `alpha`. An arm declared and never seen is not a member. A failed cell stays as a sure non-rejection when its code is `estimation.engine.lift_guard` or `readout.cell.missing_metric_observations`, or when the row's relative variance is zero (`mult:30-53`); any other failed member refuses the run with `family.evidence.incomplete`.
+1. **Members**: one cell per secondary metric and treatment arm with an enrolled unit, its decision-method row at level `alpha`. An arm declared and never seen is not a member. A failed cell stays as a sure non-rejection when its code is `estimation.engine.lift_guard` or `readout.cell.missing_metric_observations`, when the row's relative variance is zero (`mult:30-53`), or when §6.4 withholds it (`weak_denominator`); any other failed member refuses the run with `family.evidence.incomplete`.
 2. **Selection** at `q` (default 0.10): the largest `k` with `p_(k) <= down(k·q/m)`; selected are all cells at or below that threshold. `down` rounds toward zero (`comp:300-340`).
-3. **Reissue**: with `r` selected, `f = min(down(r·q/m), alpha)`. A selected cell's row is computed again at level `f` two-sided; at `down(f/2)` one-sided, so that `alpha_eff = f`; a clustered row at `f` whatever the side (`res:3323-3330`, `rnd:523-528`). Its p-value does not change, unless a conversion's test changes on the second cut (below), when it is the new test's. A conversion's test is chosen again, by §3.3 at the one-sided tail of the end the row finally shows: `f/2` two-sided, **all of `f`** one-sided, though the one-sided interval is computed at `down(f/2)` (`route:107-112`, `rnd:551`). With 1,500 conversions of 6,000 and `f = 0.05` a one-sided row stays large-sample (`need` is 1,062), where half of `f` would ask for 2,140 (ran: `directed.selected_conversion_route`). Unselected rows, and rows of sensitivity methods, stay at `alpha`.
+3. **Reissue**: with `r` selected, `f = min(down(r·q/m), alpha)`. A selected cell's row is computed again at level `f` two-sided; at `down(f/2)` one-sided, so that `alpha_eff = f`; a clustered row at `f` whatever the side (`res:3323-3330`, `rnd:523-528`). Its p-value does not change, unless a conversion's test changes on the second cut (below), when it is the new test's. A conversion's test is chosen again, by §3.3 at the one-sided tail of the end the row finally shows: `f/2` two-sided, **all of `f`** one-sided, though the one-sided interval is computed at `down(f/2)` (`route:107-112`, `rnd:551`). With 1,500 conversions of 6,000 and `f = 0.05` a one-sided row stays large-sample (`need` is 1,062), where half of `f` would ask for 2,140 (ran: `directed.selected_conversion_route`). Unselected rows, and rows of sensitivity methods, stay at `alpha`. A selected row that §6.4 withholds at `f` loses its p-value, and the selection is made again without it, until no selected row is withheld so. A step-up threshold is set only by p-values at or below it, so every member is judged at the level its p-value is compared at.
+A row §6.4 withholds at `f` keeps the standard errors of its first cut, with no ends or p-value, so that `incr.heterogeneity` can still compare it.
 4. **A selected one-sided row opens its far end** (`res:3423-3562`): `lb = expm1(L - T(f, df)·SE)` with `ub` null for `greater`, mirrored for `less`; `open_side` names the open end. It uses the stored `L` and `SE`. A clustered row keeps the end it had and drops the other. The additive interval stays central at `f` (at `2f` when clustered). Rows without a lift are not touched.
 
 `discovery` is the selection; `family_size = m`, `family_threshold`, `family_q`, `family_procedure = "bh"`; `family_nominal_alpha` (the plan's `alpha`) only on selected rows. The row's own `stat_sig` stays separate.
@@ -255,7 +256,7 @@ On these rows `lift`, `lb`, `ub`, `alpha` are null and `scale = "linear"`. The d
 - an absolute margin: the additive interval against `null_abs`;
 - a relative margin: none; `p_value = 1`, `stat_sig = False`, `decision_available = False`. That `False` is not a finding: the decision reads the cell as `not_evaluated` with `decision.evidence.unavailable` (ran: `directed.guardrails_without_lift.constant_control.margin`).
 
-The row **fails** instead (next table) when both additive SEs are 0, or for a ratio when an arm's denominator has a relative SE above 0.15 (`eng:2110-2114`, `eng:2847-2863`).
+Unless §6.4 withholds it first, the row **fails** instead (next table) when both additive SEs are 0, or for a ratio when an arm's denominator has a relative SE above 0.15 (`eng:2110-2114`, `eng:2847-2863`).
 
 ### 6.2 Clustered rows
 
@@ -284,6 +285,16 @@ A failed cell is a row with `failure_code`, `failure_context` and `sampling_avai
 | `readout.cell.missing_arm` | the arm is declared and enrolled nobody | `rsc:378-388` |
 
 These codes are local to a cell; **every other refusal stops the whole run**, whatever metric raised it (`pas:206-251`). As a secondary, a cell that fails with the second to fourth rows' codes also stops it (§4.4).
+
+### 6.4 A denominator too close to zero
+
+**The rule.** For each arm, `rel = se(w̄)²/w̄²`, with `se` as in §10, or with one covariate the adjusted relative error of cuped §10.1. The row is withheld when `rel · T(tail, n − 1)² >= 1` for either arm. `tail` is the tail of the row's own lift interval: half the level two-sided, the level one-sided. Equivalently, `m = w̄/se(w̄)` is at most the critical value. That is where Fieller's set for that arm's own ratio has no end.
+
+**What the row shows.** The arm values, the lift's point (none where §6.1 already withholds the lift, or where no float holds it), the difference's point, no ends and no p-value. The reason is `weak_denominator` and the finding `unavailable`. Such a row takes no denominator note of §10, since it shows no interval.
+
+**The order.** This rule comes first, then §6.1's withholding of an imprecise denominator, then the row of §4.1.
+
+**Measured.** At 60 units an arm, half of them zeros and the rest log-normal(0, 2), 49% of rows are withheld at a two-sided 5%; they covered 0.688, and the rest cover 0.854.
 
 ## 7. Refusals
 

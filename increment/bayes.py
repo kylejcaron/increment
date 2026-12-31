@@ -417,6 +417,8 @@ def _posterior(row: ResultRow, metric: Metric) -> Posterior | str:
     """The updated prior, or why there is none, a word of `posterior_reason`."""
     if row.method == "regression":
         return "needs_one_covariate"
+    if row.reason == "weak_denominator":  # its error is not one a prior can take
+        return row.reason
     prior = metric.prior
     estimate = _estimate(row, prior.on)
     if estimate is None:
