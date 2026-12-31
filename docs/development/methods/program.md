@@ -31,7 +31,7 @@ A zero count gives no estimate.
 
 The code applies these rules in order:
 
-1. An observational design leaves the experiment out on both scales (`not_randomized`); any design other than randomized or a switchback (an encouragement, an interleaving) does the same with `other_design`.
+1. An observational design leaves the experiment out on both scales (`not_randomized`); any design other than randomized or a switchback (an encouragement, an interleaving) does the same with `other_design`, since it measures another effect than giving the change to everyone and its difference is not averaged with ordinary experiments.
 2. A sample ratio mismatch leaves the experiment out: `allocation_mismatch`, or `trigger_mismatch` where the sample ratio's reason is `triggered` (`mismatch_code` in `increment/sample_ratio.py`).
 3. A row with looks: if it has no point on either scale, its own reason is kept. A long-term metric is left out (`shared_index`). Otherwise it is read plain.
 4. Any other row: a scale with no estimate keeps its own reason where it has one, else `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms is read plain; otherwise the row is read as estimated.
@@ -124,10 +124,12 @@ Section 2 says which reason each rule gives an experiment, and [the guide](../..
 
 - Covariates: even arms are read as estimated; uneven arms plain. The lift limit applies to both.
 - Ratios: the same rules as an ordinary mean.
-- Clusters: no cluster rule. Without arm errors the lift is averaged without the lean correction; read plain, it gets `no_plain_estimate`.
+- Clusters: no cluster rule. A clustered result has no lift on the log scale (no `log_lift_se`), so its lift is left out (`no_error_on_scale`) and its difference counts alone.
+- Switchbacks: a switchback has a difference and no lift on the log scale, so its lift is left out (`no_error_on_scale`) and its difference counts alone. Its `units` in the total are the windows, not the users.
 - Segments: the row with no segment is read; a result whose rows all have a segment gives `no_row`.
 - Looks: read plain and entered as measured (section 5), noted `monitored`.
-- Caps, floors, percentiles and retention: read like any other metric, and pooled without a check that they match (section 1).
+- Caps, floors and retention: read like any other metric, and pooled without a check that they match (section 1).
+- Percentiles: a percentile has a lift with its log-scale error and no difference, so its lift is averaged and it never counts in the total.
 - Long-term metrics (`shared_index`) are left out.
 - Observational designs are left out (`not_randomized`), and encouragement and interleaved designs (`other_design`), before any other rule.
 - Several arms: `arm=` names the treatment arm; without it, several treatment arms give `no_row`.
