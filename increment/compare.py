@@ -330,7 +330,8 @@ def _ratio_row(
     row of `withheld` where §6.1 gives none, else that of the two tests.
     """
     if any(weak(relative, critical(test.tail, df) ** 2) for relative, df in denominators):
-        lift = None if log is None else Effect(lift_interval(*log, test.tail)[0])
+        shown = log is not None and log.point <= LOG_LARGEST  # past it, no float holds the lift
+        lift = Effect(math.expm1(log.point)) if shown else None
         scale = "diff" if test.scale == "diff" or lift is None else "lift"
         point = Effect(diff.point)
         return replace(known, scale=scale, lift=lift, diff=point, reason="weak_denominator")
@@ -782,7 +783,8 @@ def adjusted_notes(reading: Reading, rows: Iterable[Row]) -> list[Note]:
         ]
         fewest = min(arm.n for arm in arms)
         # The regression counts that its slopes are fitted, and so holds with few units (cuped §3.5).
-        if row.method != "regression" and fewest < SMALL_ARM:
+        ends = any(one and one.confidence for one in (row.lift, row.diff))  # an interval to narrow
+        if ends and row.method != "regression" and fewest < SMALL_ARM:
             thin[metric.name][key] = fewest
         if metric.kind == "conversion" and key.estimand in (None, "itt"):
             counts = Counts(arms[0].successes, arms[0].n, arms[1].successes, arms[1].n)

@@ -6,9 +6,11 @@ from fractions import Fraction
 from functools import partial
 
 import numpy as np
+import polars as pl
 import pytest
 from scipy import stats
 
+import increment as incr
 from increment import mean as mean_metric
 from increment.cells import SIZE, Arms, Key, Reading, Row, Slice, Test
 from increment.compare import Estimate, balance_note, cells, compare, joint_row, slope
@@ -225,6 +227,18 @@ def test_a_ratio_shows_only_its_points_where_a_denominator_is_too_close_to_zero(
     assert (row.control, row.treatment, row.diff.point) == close((control, treatment, diff))
     assert row.diff.lower is None
     assert (row.lift and (row.lift.point, row.lift.lower)) == (lift and (close(lift), None))
+
+
+def test_a_weak_ratio_keeps_its_row_where_no_float_would_hold_its_interval():
+    """At 1e-4, with about one degree of freedom, the unused upper end of the lift overflows."""
+    data = pl.DataFrame(
+        {"arm": ["c", "c", "t", "t"], "y": [3.0, 4.5, 3.0, 5.0], "w": [1.0, 2.9, 1.0, 1.1]}
+    )
+    metrics = [incr.ratio("y", "w"), incr.mean("y", name="sound")]
+    result = incr.analyze(data, arm="arm", control="c", metrics=metrics, alpha=1e-4)
+    weak, sound = result.rows
+    assert (weak.reason, weak.effect_lower, sound.reason) == ("weak_denominator", None, None)
+    assert weak.effect == close((8.0 / 2.1) / (7.5 / 3.9) - 1)
 
 
 def test_a_denominator_imprecise_but_not_too_close_to_zero_keeps_todays_reason():
