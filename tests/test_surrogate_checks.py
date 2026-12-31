@@ -951,22 +951,27 @@ def test_identical_gaps_give_a_normal_allowance_not_a_point():
     assert check.new_gap("diff") == pytest.approx((0.01 - half, 0.01 + half), rel=1e-8)
 
 
-def test_the_printed_gap_of_a_check_is_named_only_with_a_prediction():
-    from increment import words
+def _allowance(text):
+    found = re.search(r"between ([0-9.]+)% (lower|higher) and ([0-9.]+)% (lower|higher)", text)
+    sign = {"lower": -1.0, "higher": 1.0}
+    return (
+        sign[found[2]] * float(found[1]) / 100,
+        sign[found[4]] * float(found[3]) / 100,
+    )
 
+
+def test_the_printed_gap_of_a_check_is_named_only_with_a_prediction():
     check = checked_world()
-    low, high = check.new_gap("lift")
     history = world(-4, n=20000).filter(pl.col("arm") == "c")
     index = incr.surrogate.fit(history, **FIT).with_check(check)
     table = experiment(moved=0.6)
 
     bare = str(incr.analyze(table, metrics=[incr.long_term(index)], design=HALF, **ARMS))
-    pair = f"{words._way(low, 'lift')} and {words._way(high, 'lift')}"
-    assert pair not in bare
+    assert re.search(r"between [0-9.]+% (lower|higher) and", bare) is None
 
     primary = incr.long_term(index, role="primary", better="higher")
     named = str(incr.analyze(table, metrics=[primary], design=HALF, **ARMS))
-    assert pair in named
+    assert _allowance(named) == pytest.approx(check.new_gap("lift"), rel=0.06)
 
 
 @pytest.mark.parametrize("scale", [0.2, 1.0, 20.0], ids=["close", "brief", "wide"])
@@ -1046,18 +1051,17 @@ def test_one_past_experiment_is_named_in_the_singular():
     )
 
 
-def test_the_prediction_sentence_says_the_predicted_one_once_and_ends_with_it():
+def test_the_prediction_sentence_gives_the_allowance_and_its_past_count():
     from increment import words
 
+    check = checked_world()
     index = incr.surrogate.fit(world(-4, n=20000).filter(pl.col("arm") == "c"), **FIT)
-    index = index.with_check(checked_world())
-    metric = incr.long_term(index, role="primary", better="higher")
+    metric = incr.long_term(index.with_check(check), role="primary", better="higher")
     result = incr.analyze(experiment(moved=0.6), metrics=[metric], design=HALF, **ARMS)
     sentence = words.on_prediction(result.spec, result.decision, result.rows, result.notes)[1]
 
-    assert sentence.count("than the predicted one") == 1
-    assert "; allowing for what 12 past experiments" in sentence
-    assert sentence.endswith(" than it.")
+    assert int(re.search(r"allowing for what (\d+) past experiments", sentence)[1]) == 12
+    assert _allowance(sentence) == pytest.approx(check.new_gap("lift"), rel=0.06)
 
 
 def test_each_treatment_arm_has_its_own_prediction_sentence_naming_it():
