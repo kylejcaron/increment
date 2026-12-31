@@ -10,20 +10,32 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from increment.cells import REASONS
-from increment.errors import IncrementError, check_choice
+from increment.errors import IncrementError, check_choice, refuse
 from increment.numerics import critical
 from increment.result import as_plain
 from increment.surrogate.index import (
     MISSING,
     Index,
     Tenth,
+    constant_columns,
     fit_weights,
     rank_keys,
     read_rows,
     tenth_of,
 )
 from increment.tables import Piece, Printed, Table, as_frame, as_text
+
+REASONS = {
+    "fitted_on_these_users": "these are the users the index was fitted on, so they agree with it",
+    "refit_refused": (
+        "these users cannot support the weights fitted again, so only the level and tenths show"
+    ),
+    "nonpositive_index_mean": "the index's mean over these users is zero or below, so no level",
+    "constant_among_users": (
+        "a column is the same for every one of these users, so its weight and the constant "
+        "beside it are not compared"
+    ),
+}
 
 
 class WeightChange(NamedTuple):
@@ -39,7 +51,7 @@ class WeightChange(NamedTuple):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class UsersCheck(Printed):
-    """What the check on other users shows; `reason` says why the level and tenths are absent."""
+    """What the check on other users shows; `reason` says why there is no level, if none."""
 
     outcome: str
     users: int
@@ -91,15 +103,14 @@ class UsersCheck(Printed):
             spans = [
                 (one.change, one.change_se)
                 for one in self.weights
-                if one.change is not None
-                and one.change_se is not None
-                and one.column != "(constant)"
+                if one.change is not None and one.change_se is not None
             ]
             if spans:
                 beyond = sum(abs(change) > z * se for change, se in spans)
                 lines.append(
                     f"the change's {label} interval leaves out zero in {beyond} of {len(spans)} "
-                    f"weights; by chance about {self.alpha:.0%} of weights would"
+                    "numbers, the constant included; by chance about "
+                    f"{self.alpha:.0%} of them would"
                 )
         if self.tenths:
             lines += ["", "users in tenths of the index: mean outcome beside mean index"]
@@ -126,32 +137,39 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
     a subset or a mix of them is checked as any other users. `missing="skip"` leaves out users with
     a gap in the outcome or a column.
     """
+    if not isinstance(index, Index):
+        route = "index=incr.surrogate.fit(...) or index=incr.surrogate.scored(...)"
+        refuse("invalid_option", field="index", value=type(index).__name__, route=route)
     check_choice("missing", missing, MISSING)
     named = [(index.outcome, "outcome"), *((name, "short_term") for name in index.short_term)]
     named += [(name, "covariate") for name in index.covariate]
     values, kept = read_rows(users, named, missing, "users")
     y, x = values[kept, 0], values[kept, 1:]
     left_out = int((~kept).sum())
-    # A column the same for every user cannot be fitted again beside the constant.
-    free = ~(x == x[:1]).all(axis=0)
+    # A column the same for every user cannot be fitted again beside the constant; with fewer than
+    # two users none is judged, and the refit names the columns it cannot make.
+    free = ~constant_columns(x) if len(y) > 1 else np.ones(x.shape[1], dtype=bool)
     short = int(free[: len(index.short_term)].sum())
     kept_names = tuple(name for name, keep in zip(index.columns, free, strict=True) if keep)
     fitted = _refit(y, x[:, free], index.outcome, kept_names, short)
     again, var_again = _refitted(fitted, free)
     own = np.r_[index.constant, index.weights]
     dropped = not free.all()
-    if not dropped and index.units == len(y) and np.allclose(again, own, rtol=1e-9, atol=0.0):
-        return UsersCheck(
-            outcome=index.outcome,
-            users=len(y),
-            left_out=left_out,
-            level=None,
-            level_se=None,
-            weights=(),
-            tenths=(),
-            reason="fitted_on_these_users",
-        )
     i = index.constant + x @ np.array(index.weights)
+    if not dropped and index.units == len(y) and fitted is not None:
+        # Compared as predictions: weights that differ only in rounding predict alike.
+        again_i = again[0] + x @ again[1:]
+        if np.abs(again_i - i).max() <= 1e-9 * np.abs(i).max():
+            return UsersCheck(
+                outcome=index.outcome,
+                users=len(y),
+                left_out=left_out,
+                level=None,
+                level_se=None,
+                weights=(),
+                tenths=(),
+                reason="fitted_on_these_users",
+            )
     level, level_se, reason = _level(index, y, x, i)
     return UsersCheck(
         outcome=index.outcome,
@@ -159,7 +177,7 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
         left_out=left_out,
         level=level,
         level_se=level_se,
-        weights=_changes(index, own, again, var_again, dropped=dropped, refused=fitted is None),
+        weights=_changes(index, own, again, var_again, free=free, refused=fitted is None),
         tenths=_index_tenths(i, y),
         reason=reason,
     )
@@ -185,20 +203,24 @@ def _changes(
     again: np.ndarray,
     var_again: np.ndarray,
     *,
-    dropped: bool,
+    free: np.ndarray,
     refused: bool,
 ) -> tuple[WeightChange, ...]:
     """Each weight beside the index's, with its change and error, or why it was not fitted."""
     var_index = _variances(np.array(index.covariance), _index_means(index))
+    dropped = not free.all()
     found = []
     for at, name in enumerate(("(constant)", *index.columns)):
-        if np.isnan(again[at]) or (dropped and at == 0):
+        if at and not free[at - 1]:
+            why = "constant_among_users"
+        elif (at == 0 and dropped) or np.isnan(again[at]):
             why = "refit_refused" if refused else "constant_among_users"
-            found.append(WeightChange(name, float(own[at]), None, None, None, why))
         else:
             change = float(again[at] - own[at])
             se = math.sqrt(var_again[at] + var_index[at])
             found.append(WeightChange(name, float(own[at]), float(again[at]), change, se))
+            continue
+        found.append(WeightChange(name, float(own[at]), None, None, None, why))
     return tuple(found)
 
 

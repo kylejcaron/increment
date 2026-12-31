@@ -467,7 +467,7 @@ def _numbers(frame: nw.DataFrame, name: str, field: str, argument: str) -> np.nd
 
 
 def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -> NoReturn:
-    if argument == "table" or field == "outcome":  # a column the index already takes
+    if argument != "history" or field == "outcome":  # only a history's column is coded 0/1
         route = f"{argument}=<the table with {name!r} as numbers>"
     else:
         route = f"{argument}=<the table with a 0/1 column for each level of {name!r} but one>"
@@ -500,6 +500,13 @@ def read_rows(
     return values, kept
 
 
+def constant_columns(x: np.ndarray) -> np.ndarray:
+    """Which columns hold one value for every row, within rounding: 0.1 + 0.2 and 0.3 are one."""
+    moved = x - x[0]
+    spread = np.abs(moved - moved.mean(axis=0)).max(axis=0)
+    return spread <= ROUNDING * np.abs(x).max(axis=0)
+
+
 def fit_weights(
     y: np.ndarray,
     x: np.ndarray,
@@ -522,11 +529,11 @@ def fit_weights(
         refuse("unusable_model", field="outcome", value=outcome, route=route, reason=reason)
     # Each column from its first value and then its mean, and about 1 at most: of a column far from
     # 0 its spread is judged and not its size, and a constant one is exactly 0.
+    constant = constant_columns(x)
     moved = x - x[0]
     mean = moved.mean(axis=0)
     spread = moved - mean
     size = np.abs(spread).max(axis=0)
-    constant = size <= ROUNDING * np.abs(x).max(axis=0)
     spread[:, constant], size[constant] = 0.0, 1.0
     z = np.column_stack([np.ones(n), spread / size])
     found = independent(z.T @ z)

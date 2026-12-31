@@ -124,12 +124,13 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 ## 3b. Other users whose outcome is known
 
 The users are a table `u` with the outcome and the index's columns. Index `i = c + w·x` as fitted.
-Users the index was fitted on, with the same rows and the weights fitted again equal to the
-index's to nine digits, are named as such and get no level: they agree with the index by
-construction.
+Users the index was fitted on, with the same rows and the predictions of the weights fitted again
+equal to the index's to nine digits, are named as such and get no level: they agree with the index
+by construction.
 
-- Each column that is the same for every user is dropped from the refit. Its own weight comes
-  back with no change and the reason, and so does the constant when any column is dropped.
+- Each column that is the same for every user, within rounding (`constant_columns`, as the index
+  judges it), is dropped from the refit. Its own weight comes back with no change and the reason
+  `constant_among_users`, and so does the constant when any column is dropped.
 - The weights are fitted again with the same least squares and HC2 covariance as the index.
 - Level: `r = mean(y) / mean(i) - 1`. Its error is `sqrt(v + (1+r)² a'Va) / mean(i)`, where
   `v = var(y - (1+r) i) / n` and `a = (1, mean(x) - index means)`, `V` the index's covariance.
