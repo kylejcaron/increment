@@ -1,7 +1,7 @@
 """Metrics: what to measure on each unit, the columns that hold it and how it is judged."""
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, fields, replace
+from dataclasses import KW_ONLY, dataclass, field, fields, replace
 from inspect import signature
 from typing import TYPE_CHECKING, Never, NoReturn, Protocol, cast
 
@@ -95,6 +95,8 @@ class Metric:
     fn: Callable | None = None  # custom only
     takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
     index: Indexed | None = None  # long_term only
+    # The author's words on what it measures, shown beside it; no number depends on them.
+    description: str | None = field(default=None, compare=False)
 
     def __repr__(self) -> str:
         """The call that makes it."""
@@ -167,6 +169,7 @@ def mean(  # noqa: PLR0913
     floor: float | None = None,
     prior: Kinded | None = None,
     days: int | None = None,
+    description: str | None = None,
     **others: Never,
 ) -> Metric:
     """The mean of a column per unit.
@@ -190,10 +193,11 @@ def mean(  # noqa: PLR0913
         floor=floor,
         prior=prior,
         days=days,
+        description=description,
     )
 
 
-def ratio(
+def ratio(  # noqa: PLR0913
     numerator: str,
     denominator: str,
     *,
@@ -207,6 +211,7 @@ def ratio(
     covariate_missing: str = "refuse",
     prior: Kinded | None = None,
     days: int | None = None,
+    description: str | None = None,
     **others: Never,
 ) -> Metric:
     """The mean of the numerator over the mean of the denominator.
@@ -228,10 +233,11 @@ def ratio(
         covariate_missing=covariate_missing,
         prior=prior,
         days=days,
+        description=description,
     )
 
 
-def conversion(
+def conversion(  # noqa: PLR0913
     column: str,
     *,
     covariate: str | Sequence[str] | None = None,
@@ -245,6 +251,7 @@ def conversion(
     method: str | None = None,
     prior: Kinded | None = None,
     days: int | None = None,
+    description: str | None = None,
     **others: Never,
 ) -> Metric:
     """The share of units for which a boolean or 0/1 column is true.
@@ -267,10 +274,11 @@ def conversion(
         method=method,
         prior=prior,
         days=days,
+        description=description,
     )
 
 
-def retention(
+def retention(  # noqa: PLR0913
     column: str,
     band: int | tuple[int, int],
     *,
@@ -284,6 +292,7 @@ def retention(
     covariate_missing: str = "refuse",
     method: str | None = None,
     prior: Kinded | None = None,
+    description: str | None = None,
     **others: Never,
 ) -> Metric:
     """The share of units active in a band of days after exposure, the exposure day being 0.
@@ -308,6 +317,7 @@ def retention(
         covariate_missing=covariate_missing,
         method=method,
         prior=prior,
+        description=description,
     )
 
 
@@ -320,6 +330,7 @@ def quantile(
     better: str | None = None,
     missing: str = "refuse",
     prior: Kinded | None = None,
+    description: str | None = None,
     **others: Never,
 ) -> Metric:
     """A quantile of a column over units, such as the 0.9 quantile of latency.
@@ -337,6 +348,7 @@ def quantile(
         better=better,
         missing=missing,
         prior=prior,
+        description=description,
     )
 
 
@@ -348,6 +360,7 @@ def custom(
     takes: str = "arms",
     missing: str = "refuse",
     days: int | None = None,
+    description: str | None = None,
     **others: Never,
 ) -> Metric:
     """A statistic of your own, shown as it is given.
@@ -366,6 +379,7 @@ def custom(
         name=name,
         missing=missing,
         days=days,
+        description=description,
     )
 
 
@@ -380,6 +394,7 @@ def long_term(
     better: str | None = None,
     margin_lift: float | None = None,
     margin_diff: float | None = None,
+    description: str | None = None,
     **others: Never,
 ) -> Metric:
     """What an outcome is expected to be in the long term, by a surrogate index of short-term
@@ -408,6 +423,7 @@ def long_term(
         better=better,
         margin_lift=margin_lift,
         margin_diff=margin_diff,
+        description=description,
     )
 
 
@@ -433,8 +449,8 @@ def _metric(
     """The checked metric of one of the functions above; `others` are options it does not take."""
     own = ("numerator", "denominator") if made_by == "ratio" else ("column",)
     if made_by != "long_term":  # an index has checked its own columns
-        for field, column in zip(own, columns, strict=True):
-            check_text(field, column)
+        for which, column in zip(own, columns, strict=True):
+            check_text(which, column)
     for option, value in others.items():
         _refuse_option(made_by, columns[0], option, value)
     if covariate is None or isinstance(covariate, str):
@@ -518,6 +534,8 @@ def _check_words(metric: Metric) -> None:
             reason = "it is named twice"
             refuse("invalid_option", field="covariate", value=column, route=route, reason=reason)
     check_text("name", metric.name, "the metric's name")
+    if metric.description is not None:
+        check_text("description", metric.description, "what the metric measures")
     check_choice("missing", metric.missing, MISSING)
     check_choice("covariate_missing", metric.covariate_missing, COVARIATE_MISSING)
     if metric.covariate_missing != "refuse" and not metric.adjusted:
@@ -540,9 +558,9 @@ def _check_words(metric: Metric) -> None:
 def _check_limits(metric: Metric) -> dict[str, object]:
     """The limits and the window as plain numbers, refused unless in order and in whole days."""
     found: dict[str, object] = {}
-    for field in ("cap", "floor"):
-        if getattr(metric, field) is not None:
-            found[field] = check_number(field, getattr(metric, field))
+    for which in ("cap", "floor"):
+        if getattr(metric, which) is not None:
+            found[which] = check_number(which, getattr(metric, which))
     if len(found) == 2 and metric.floor >= metric.cap:
         route = f"floor=<a number below {metric.cap}> or without floor="
         refuse(

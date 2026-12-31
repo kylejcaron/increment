@@ -47,11 +47,7 @@ def _(Path, generate, ibis, incr):
     )
     definitions = incr.warehouse.load("examples/realistic_demo/definitions", ibis.duckdb.connect())
     symbols = {"revenue_per_user": "$", "average_order_value": "$", "checkout_latency_ms": "ms"}
-    descriptions = {
-        "checkout_redesign": "Shoppers get a one-page checkout in place of the old one.",
-        "express_checkout": "Shoppers who reach checkout get a one-tap express pay button.",
-    }
-    return definitions, descriptions, symbols
+    return definitions, symbols
 
 
 @app.cell
@@ -64,13 +60,13 @@ def _(definitions, mo):
 
 
 @app.cell
-def _(definitions, descriptions, experiment, incr, symbols):
+def _(definitions, experiment, incr, symbols):
     page = incr.dashboard.show(
         definitions.exposures(experiment.value),
         definitions.spec(experiment.value),
         by=["country"] if experiment.value == "checkout_redesign" else [],
         title=experiment.value.replace("_", " ").capitalize(),
-        description=descriptions[experiment.value],
+        description=definitions.description(experiment.value),
         symbols=symbols,
     )
     page
@@ -159,7 +155,7 @@ def _(mo):
 
 
 @app.cell
-def _(Path, definitions, descriptions, incr, mo, symbols, tempfile):
+def _(Path, definitions, incr, mo, symbols, tempfile):
     file = Path(tempfile.mkdtemp()) / "checkout.html"
     incr.dashboard.html(
         definitions.exposures("checkout_redesign"),
@@ -167,7 +163,7 @@ def _(Path, definitions, descriptions, incr, mo, symbols, tempfile):
         path=file,
         parts=["readout", "report"],
         title="Checkout redesign",
-        description=descriptions["checkout_redesign"],
+        description=definitions.description("checkout_redesign"),
         symbols=symbols,
     )
     mo.download(file.read_bytes(), filename=file.name, label="checkout.html")

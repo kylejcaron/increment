@@ -19,7 +19,7 @@ from increment.result import ResultRow
 from increment.words import explain
 
 
-def hero(page: Page, title: str, description: str, interactions: Any) -> Html:
+def hero(page: Page, title: str, description: str | None, interactions: Any) -> Html:
     # The badge says it of the arms' sizes.
     doubts = [one for one in health.flagged(page, "warning") if one != health.CHECKS["arm_sizes"]]
     about = h(

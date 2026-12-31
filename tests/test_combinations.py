@@ -150,7 +150,8 @@ def options() -> dict[str, dict]:
     metric["role=guardrail"]["margin_lift"] = 0.1
     metric |= {f"better={word}": {"better": word} for word in metrics.BETTER}
     metric |= {f"missing={word}": {"missing": word} for word in metrics.MISSING}
-    metric |= {"name": {"name": "another"}, "cap": {"cap": 7.0}, "floor": {"floor": 6.0}}
+    metric |= {"name": {"name": "another"}, "description": {"description": "what it measures"}}
+    metric |= {"cap": {"cap": 7.0}, "floor": {"floor": 6.0}}
     metric |= {"days": {"days": 3}, "method": {"method": "exact"}, "takes": {"takes": "units"}}
     metric |= {f"prior={word}": {"prior": prior} for word, prior in PRIORS.items()}
     metric |= {"prior on diff": {"prior": bayes.Normal(0.0, 1.0, on="diff")}}

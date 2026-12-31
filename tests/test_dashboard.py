@@ -180,6 +180,15 @@ def test_the_panel_has_the_values_the_margin_and_the_test():
     assert "Owner Ann" in page.held["readout"]
 
 
+def test_a_metric_shows_its_authors_words_before_the_line_from_its_options():
+    told = incr.mean("spend", cap=20.0, description="Revenue in the first 14 days")
+    shown = read(table(), spec(metrics=[told])).held["panel"]
+    assert "Revenue in the first 14 days" in shown and "Values above 20 cut to it" in shown
+    assert "Average of spend per unit" not in shown
+    made = read(table(), spec(metrics=[incr.mean("spend", cap=20.0)])).held["panel"]
+    assert "Average of spend per unit; values above 20 cut to it" in made
+
+
 def test_every_result_can_be_saved_with_every_number_unrounded():
     result = incr.analyze(table(), spec())
     page = read(table(), spec())
