@@ -443,6 +443,20 @@ def test_small_segments_are_cautioned_about_wherever_they_are_used():
     assert HET.contrast(result, "x", "z").notes == ()
 
 
+def test_a_contrast_asks_for_no_more_than_its_scale_needs():
+    table = pl.DataFrame(
+        {"segment": ["a", "b"], "diff": [0.0, 1.0], "diff_se": 1.0, "lift": [0.0, 0.1]}
+    ).with_columns(log_lift_se=pl.lit(0.1), n_control=pl.lit(5), n_treatment=pl.lit(5))
+
+    def said(given):
+        (note,) = HET.contrast(given, "a", "b", scale="diff").notes
+        return note.message
+
+    without = said(table)
+    assert said(table.with_columns(diff_df=pl.lit(8.0))) != without
+    assert said(table.with_columns(diff_df=pl.lit(None, pl.Float64))) != without
+
+
 def test_an_end_that_no_number_holds_costs_only_its_own_row():
     """At this level t on 2 degrees of freedom puts the pooled lift's upper end past the floats."""
     y, z = [0.0, 0.2, 0.9], {"metric": "z"}

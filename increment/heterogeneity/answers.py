@@ -278,6 +278,10 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     column = "experiment" if "experiment" in given and "segment" not in given else "segment"
     if column in given:
         frame = frame.rename({column: "segment"})
+    degree_routes = {
+        name: f"{name}=<degrees of freedom of at least 1, or empty where the error is known>"
+        for name in DEGREES.values()
+    }
     wanted = (*WORDS, *ENDS, *ERRORS.values(), *DEGREES.values(), *LEVELS, *COUNTS)
     held = [name for name in wanted if name in frame.columns]
     if "lift_se" in frame.columns and "log_lift_se" not in held:
@@ -295,13 +299,13 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        read = label if name in WORDS else partial(check_number, name)
+        number = partial(check_number, name, route=degree_routes.get(name))
+        read = label if name in WORDS else number
         columns[name] = [None if gone else read(value) for value, gone in cells]
     degrees = {name: columns.pop(name) for name in DEGREES.values() if name in columns}
     for name, cells in degrees.items():
         if (least := min((one for one in cells if one is not None), default=1.0)) < 1.0:
-            route = f"{name}=<degrees of freedom of at least 1, or empty where the error is known>"
-            refuse("out_of_range", field=name, value=least, route=route)
+            refuse("out_of_range", field=name, value=least, route=degree_routes[name])
     for name in ERRORS.values():
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
@@ -477,16 +481,30 @@ def _can_be_given(row: ResultRow, scales: Iterable[str]) -> bool:
     )
 
 
+def _of_errors(rows: Sequence[ResultRow], scales: Sequence[str]) -> str:
+    """What a note says of the errors of these rows, compared on `scales`."""
+    if all(row.method == "exact" for row in rows):
+        return FEW_MEASURED["counted"]
+    if not any(_taken_as_known(row, scales) for row in rows):
+        return FEW_MEASURED["allowed"]
+    said = FEW_MEASURED["known"]
+    if any(_can_be_given(row, scales) for row in rows):
+        said = f"{said}: {FEW_MEASURED['mend']}"
+    return said
+
+
 def _small(
     key: tuple,
     members: Collection[ResultRow],
     word: str = "segments",
     omit: str | None = None,
     scales: Sequence[str] = SCALES,
+    fixed: str | None = None,
 ) -> list[Note]:
     """The cautions about a group: small segments, and an error its rows share; not that of `omit`.
 
-    Whether errors were taken as known is judged on `scales`, those compared.
+    Whether errors were taken as known is judged on `scales`, those compared; `fixed` names a
+    sentence that holds whatever the rows hold.
     """
     units, clusters = {}, {}
     for row in members:
@@ -510,11 +528,9 @@ def _small(
     for code, (found, what, words) in said.items():
         if found:
             shown = [row for row in members if row.segment in found]
-            known = any(_taken_as_known(row, scales) for row in shown)
-            said_of = FEW_MEASURED["known" if known else "allowed"].format(what=what)
-            if any(_can_be_given(row, scales) for row in shown):
-                said_of = f"{said_of}: {FEW_MEASURED['mend']}"
-            message = f"{words} in {listed(map(_plain, found), word)}: {said_of}"
+            said = FEW_MEASURED[fixed] if fixed else _of_errors(shown, scales)
+            said = said.format(what=what, word=word)
+            message = f"{words} in {listed(map(_plain, found), word)}: {said}"
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     if any(ALONE["diff"] in row.extra for row in members):
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
@@ -843,6 +859,7 @@ def contrast(
             _small(
                 key,
                 (rows[label(segment)], rows[label(against)]),
+                source.word,
                 omit="shared_error_unknown",
                 scales=(scale,),
             )
@@ -900,7 +917,7 @@ def rollout(
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
-        said = _small(key, members, source.word, "weights_error_left_out", scales=(scale,))
+        said = _small(key, members, source.word, "weights_error_left_out", fixed="rollout")
         notes += [note for note in said if note not in notes]
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)

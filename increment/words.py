@@ -177,10 +177,13 @@ VERDICTS = {
 # What a note on segments with few units or clusters says of their errors.
 FEW_MEASURED = {
     "allowed": "errors measured on so few {what} are themselves uncertain: the test and the "
-    "comparison of two segments allow for that, the shrunken effects and the rollout do not, and "
+    "comparison of two {word} allow for that, the shrunken effects and the rollout do not, and "
     "with skewed values a difference in lift is still found too often",
     "known": "errors measured on so few {what} are themselves uncertain, and these were taken as "
     "known, so differences are found too often",
+    "counted": "the errors of these conversions come from their counts and are taken as known",
+    "rollout": "errors measured on so few {what} are themselves uncertain, and the chances of a "
+    "rollout take them as known: more {what} are the remedy",
     # Added only where the degrees of freedom can still be given.
     "mend": "give each row's degrees of freedom as diff_df and log_lift_df, or analyze the data "
     "again if this result was saved without them",
