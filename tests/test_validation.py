@@ -1,11 +1,14 @@
 """The command that makes the simulated figures of the pages come out again."""
 
+import json
 import pkgutil
+import shutil
 from types import SimpleNamespace
 
 import pytest
 
 import increment as incr
+from validation import _tools
 from validation import studies as study_modules
 from validation.__main__ import main
 from validation._report import Figure, Measured, average, read, share, study, verdict
@@ -159,11 +162,19 @@ def test_no_line_is_wider_than_the_terminal(tmp_path, capsys, monkeypatch, width
     (tmp_path / "guide.md").write_text("it is right half of the time")
     figure = Figure("guide.md", claim, "half", value=0.5, rounding=0.1)
     # 0.9 is a NO, so this run prints a Needs a look table as well.
-    for argv, value in ((["--list"], 0.52), ([], 0.52), ([], 0.9)):
+    for argv, value in ((["--list"], 0.52), (["all"], 0.52), (["all"], 0.9)):
         main(argv, declared(figure, value, 0.03), tmp_path)
         printed = capsys.readouterr().out
         assert max(map(len, printed.splitlines())) <= width
         assert claim.capitalize() in claims(printed)
+
+
+@pytest.mark.parametrize("width", [80, 140])
+def test_the_reference_table_fits_the_terminal(tmp_path, capsys, monkeypatch, width):
+    monkeypatch.setenv("COLUMNS", str(width))
+    main([], declared(alarms()), tmp_path)
+    printed = capsys.readouterr().out
+    assert max(map(len, printed.splitlines())) <= width
 
 
 ONE = Figure("guide.md", "arms", "1")
@@ -188,7 +199,7 @@ HALF = Figure("guide.md", "right", "half", value=0.5, rounding=0.1)
 def test_a_figure_is_found_whole_and_on_its_own_line(tmp_path, capsys, figure, text, found):
     (tmp_path / "guide.md").write_text(text)
     assert main(["--list"], declared(figure), tmp_path) == (0 if found else 1)
-    main([], declared(figure), tmp_path)
+    main(["all"], declared(figure), tmp_path)
     assert capsys.readouterr().out.count("1 is no longer in the docs") == (0 if found else 2)
 
 
@@ -196,7 +207,7 @@ def test_a_page_of_also_that_lacks_the_figure_is_named(tmp_path, capsys):
     (tmp_path / "guide.md").write_text("9.8%")
     (tmp_path / "other.md").write_text("9.9%")
     figure = Figure("guide.md", "false alarms", "9.8%", also=("other.md",))
-    for argv in (["--list"], []):
+    for argv in (["--list"], ["all"]):
         assert main(argv, declared(figure), tmp_path) == 1
         assert "missing from other.md" in claims(capsys.readouterr().out)
 
@@ -228,7 +239,7 @@ def test_two_studies_of_a_page_print_one_table_when_their_topic_is_done(tmp_path
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        main([], {"guide": [one, two], "long": [stopped]}, tmp_path)
+        main(["all"], {"guide": [one, two], "long": [stopped]}, tmp_path)
     lines = capsys.readouterr().out.splitlines()
     table = [line for line in lines if line.startswith("|")]
     assert len(table) == 4  # the head, its rule and the two rows
@@ -272,11 +283,11 @@ def test_a_study_that_fails_is_named_and_the_others_still_run(tmp_path, capsys):
 
     # Alone, so that no other study's failure stands in for this one's.
     for one, reason in [(broken, "returned ['b']"), (raising, "boom"), (errorless, "no error for")]:
-        assert main([], {"other": [one]}, tmp_path) == 1
+        assert main(["all"], {"other": [one]}, tmp_path) == 1
         assert reason in claims(capsys.readouterr().out)
 
     failing = {"other": [broken, raising, errorless]}
-    assert main([], failing | declared(alarms()), tmp_path) == 1
+    assert main(["all"], failing | declared(alarms()), tmp_path) == 1
     printed = capsys.readouterr().out
     assert all(name in printed for name in ("broken", "raising", "errorless", "False alarms"))
 
@@ -315,3 +326,40 @@ def test_a_targeting_case_without_an_interval_is_not_passed_over(monkeypatch, ca
     monkeypatch.setattr(incr.targeting, "validate", checked)
     assert main(["targeting", "--runs", "2"], {"targeting": [targeting.skewed_nulls]}) == 1
     assert "2 do not match" in capsys.readouterr().out  # its lowest and highest
+
+
+@pytest.mark.parametrize(
+    ("name", "case"),
+    [
+        pytest.param(name, case, id=f"{name}-{case['name']}")
+        for name, spec in _tools.METHODS.items()
+        for case in _tools.cases(spec.file)
+    ],
+)
+def test_a_saved_number_is_the_packages_number(name, case):
+    """Each saved number of a case is the package's, to 1e-9 relative, and no name is missing.
+    The aipw error is not saved or compared: both sides normalise the weights, but the package
+    also centres the residual in the influence (section 2.2 of the method note), which DoubleML
+    does not."""
+    saved = _tools.saved(name, case)
+    ours = _tools.package(name, case)
+    assert ours.keys() == saved.keys()
+    for key, value in saved.items():
+        if isinstance(value, float):
+            assert ours[key] == pytest.approx(value, rel=1e-9, abs=0.0), key
+        else:
+            assert ours[key] == value, key
+
+
+def test_a_saved_number_moved_by_a_millionth_is_a_mismatch(tmp_path, monkeypatch, capsys):
+    for path in _tools.REFERENCES.glob("*.json"):
+        shutil.copy(path, tmp_path)
+    moved = tmp_path / "plain.json"
+    data = json.loads(moved.read_text("utf-8"))
+    data["cases"][0]["expected"]["difference"] += 1e-6
+    moved.write_text(json.dumps(data), "utf-8")
+    monkeypatch.setattr(_tools, "REFERENCES", tmp_path)
+    monkeypatch.setenv("COLUMNS", "200")
+    assert main([]) == 1
+    out = capsys.readouterr().out
+    assert "NO" in out and "saved difference" in out
