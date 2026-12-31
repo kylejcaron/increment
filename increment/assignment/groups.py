@@ -113,18 +113,19 @@ def _text(column: np.ndarray) -> _Labels:
 
 
 def _numbers(column: np.ndarray) -> _Cuts:
-    """A number's cuts (§2.5), over all units with a value, and each unit's bin among them.
+    """A number's cuts (§2.5), over all units with a finite value, and each unit's bin among them.
 
     Each value but the smallest when there are FEW_VALUES values or fewer, else the nine deciles.
     """
-    have = column[~np.isnan(column)]
+    finite = np.isfinite(column)
+    have = column[finite]
     values = np.unique(have)
     if values.size <= FEW_VALUES:
         cuts = values[1:]
     else:
         cuts = np.unique(np.quantile(have, np.arange(1, 10) / 10, method="lower"))
     codes = np.searchsorted(cuts, column, side="right")
-    codes[np.isnan(column)] = -1
+    codes[~finite] = -1
     return _Cuts(cuts, codes)
 
 
