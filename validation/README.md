@@ -16,31 +16,27 @@ uv run python -m validation caps --runs 300
 A name is the file's name without `.py`: `caps` runs every study of `studies/caps.py`.
 
 ```text
-caps.false_alarms: 3,000 runs
-  same         false alarms, cap taken in each arm
-               docs/guides/caps.md says 9.8%; measured 11.0% ± 0.6
-  same         false alarms, cap fixed beforehand
-               docs/guides/caps.md says 5%; measured 4.9% ± 0.4
-  took 26 s
+Each row is a number that a docs page prints, measured again by this run.
 
-caps.accuracy: 3,000 runs
-  same         capped estimate of a true +20%
-               docs/guides/caps.md says +17.6%; measured +17.26% ± 0.19
-  same         effect found with the cap
-               docs/guides/caps.md says 42%; measured 39.6% ± 0.9
-  same         effect found without the cap
-               docs/guides/caps.md says 31%; measured 29.8% ± 0.8
-  took 21 s
+  Page says  Measured                Result       What was measured, and where the page says it
+  ---------  ----------------------  -----------  ---------------------------------------------
+caps.false_alarms · 3,000 runs · 26 s
+  9.8%       11.0% ± 0.6             same         false alarms, cap taken in each arm — docs/guides/caps.md
+  5%         4.9% ± 0.4              same         false alarms, cap fixed beforehand — docs/guides/caps.md
+caps.accuracy · 3,000 runs · 27 s
+  +17.6%     +17.26% ± 0.19          same         capped estimate of a true +20% — docs/guides/caps.md
+  42%        39.6% ± 0.9             same         effect found with the cap — docs/guides/caps.md
+  31%        29.8% ± 0.8             same         effect found without the cap — docs/guides/caps.md
 
 5 figures: 5 same.
-same: within about five standard errors, plus the page's rounding.
-± is one standard error of the measurement.
+  same         the page is within the simulation's noise of the measurement: 4.9 × the ± shown, plus the page's rounding
+  ±            one standard error of the measurement; an exact sum has none
 ```
 
-Each figure has two lines: its verdict and what it is, then what the page says and what the
-study measured, in the page's unit. `±` is one standard error of the simulation; an exact sum
-has none. Where the page prints words, the number they stand for follows: `says "1,000", read
-as at most 0.001`.
+Each row is one figure: what the page says, what the study measured in the same unit, the
+result, and what the figure is with the page it is on. `±` is one standard error; an exact sum
+has none. Where the page prints words, `Page says` is the number they stand for and the last
+column quotes the words.
 
 - `same`: within five errors plus the page's rounding, at the study's own number of runs. A
   bound gets no rounding.

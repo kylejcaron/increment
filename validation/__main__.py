@@ -18,15 +18,20 @@ from validation._report import Figure, Measured, Study, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SAME = "same: within about five standard errors, plus the page's rounding."
-# The allowance is 3.5 errors times sqrt(1 + runs / the study's own): five only at its own size.
-RESIZED = (
-    "same: within what a run of this size allows, plus the page's rounding; "
-    "that is about five standard errors only at a study's own size."
+SAME = (
+    "the page is within the simulation's noise of the measurement: "
+    "{times} × the ± shown, plus the page's rounding"
 )
-ERROR = "± is one standard error of the measurement."
-MOVED = 'moved: further apart than that. See "A figure that moved" in validation/README.md.'
-FEWER = 'Fewer runs than a study declares make "same" weaker: it can miss a real change.'
+EXACT = "the page is the measurement, within the page's rounding"
+MOVED = (
+    "it is further away: the page or the code has changed. "
+    'See "A figure that moved" in validation/README.md'
+)
+ABSENT = "the page no longer shows the text that the study looks for"
+ERROR = "one standard error of the measurement; an exact sum has none"
+FEWER = (
+    'Quick look: with fewer runs than a study\'s own, "same" is weaker and can miss a real change.'
+)
 
 
 def _topic(text: str) -> str:
@@ -109,32 +114,37 @@ def _measured(figure: Figure, measured: Measured) -> str:
 
 
 def _says(figure: Figure) -> str:
-    """What the page says: its number, or its words with the number they stand for."""
+    """What the page says, or the number its words stand for, to hold against a measurement."""
     kind = "" if figure.kind == "about" else f"{figure.kind} "
     if figure.value is None:
-        return f"says {kind}{figure.shown}"
+        return f"{kind}{figure.shown}"
     scale, suffix = _unit(figure)
-    return f'says "{figure.shown}", read as {kind}{_digits(figure.value * scale)}{suffix}'
+    return f"{kind}{_digits(figure.value * scale)}{suffix}"
 
 
-def _figure(figure: Figure, word: str, lacking: str | None, measured: Measured | None) -> str:
-    """The verdict and the claim, then what the page says and, in a run, what was measured."""
-    if lacking == figure.page:
-        says = "no longer shows " + (figure.shown if figure.value is None else f'"{figure.shown}"')
-    else:
-        says = _says(figure) + (f", which {lacking} no longer shows" if lacking else "")
-    if measured is not None:
-        says += f"; measured {_measured(figure, measured)}"
-    return f"  {word:<13}{figure.claim}\n{' ' * 15}{figure.page} {says}"
+def _about(figure: Figure, lacking: str | None) -> str:
+    """What the figure is and where the page says it."""
+    place = figure.page if figure.value is None else f'"{figure.shown}" in {figure.page}'
+    if lacking and lacking != figure.page:
+        place += f" (missing from {lacking})"
+    return f"{figure.claim} — {place}"
+
+
+def _row(widths: Sequence[int], cells: Sequence[str], last: str) -> str:
+    """One row of the table; the last column is left as it is."""
+    padded = (f"  {cell:<{width}}" for cell, width in zip(cells, widths, strict=True))
+    return f"{''.join(padded)}  {last}"
 
 
 def _title(one: Study, runs: int) -> str:
     """How many runs a heading names: the study's own, or the size it is run at."""
     if one.runs == 1:
-        return "an exact sum"
+        return "exact, no simulation"
     if runs == one.runs:
         return f"{runs:,} runs"
-    return f"{runs:,} runs, where the study declares {one.runs:,}"
+    if runs < one.runs:
+        return f"{runs:,} of its {one.runs:,} runs"
+    return f"{runs:,} runs, its own being {one.runs:,}"
 
 
 def _took(seconds: float) -> str:
@@ -150,27 +160,23 @@ def _took(seconds: float) -> str:
     return f"{hours} h {minutes} min"
 
 
-def _heading(text: str, blocks: int) -> None:
-    """The heading of a block, flushed before its study runs; a blank line sets it apart."""
-    print(f"\n{text}" if blocks else text, flush=True)
+def _failed(error: Exception) -> str:
+    return f"  failed: {type(error).__name__}: {' '.join(str(error).split())}"
 
 
-def _error(error: Exception) -> str:
-    return f"{type(error).__name__}: {' '.join(str(error).split())}"
-
-
-def _list(one: Study, root: Path) -> Counter[str]:
-    tally: Counter[str] = Counter()
+def _list(one: Study, root: Path, widths: Sequence[int]) -> list[tuple[str, str]]:
+    """Whether each figure is on its pages, and its row."""
+    rows = []
     for figure in one.figures.values():
         page = _lacking(figure, root)
         word = "not on page" if page else "on page"
-        print(_figure(figure, word, page, None))
-        tally[word] += 1
-    return tally
+        cells = (_says(figure), "no" if page else "yes")
+        rows.append((word, _row(widths, cells, _about(figure, page))))
+    return rows
 
 
-def _measure(one: Study, runs: int, root: Path) -> list[tuple[str, str]]:
-    """Run one study; each figure's verdict and its lines, once every figure has them."""
+def _measure(one: Study, runs: int, root: Path, widths: Sequence[int]) -> list[tuple[str, str]]:
+    """Run one study; each figure's verdict and its row, once every figure has them."""
     result = one.simulate(runs, np.random.default_rng(one.seed))
     if result.keys() != one.figures.keys():
         raise ValueError(f"returned {sorted(result)} for the figures {sorted(one.figures)}")
@@ -181,29 +187,26 @@ def _measure(one: Study, runs: int, root: Path) -> list[tuple[str, str]]:
         measured = result[key]
         page = _lacking(figure, root)
         word = "not on page" if page else verdict(figure, measured, scale=runs / one.runs)
-        rows.append((word, _figure(figure, word, page, measured)))
+        cells = (_says(figure), _measured(figure, measured), word)
+        rows.append((word, _row(widths, cells, _about(figure, page))))
     return rows
 
 
-def _run(one: Study, runs: int, root: Path) -> Counter[str]:
-    """Run one study; a failure is named and costs the others nothing."""
+def _run(
+    one: Study, runs: int, root: Path, widths: Sequence[int]
+) -> list[tuple[str, str]] | Exception:
+    """Run one study and complete its heading; a failure costs the others nothing."""
     start = time.perf_counter()
-    tally: Counter[str] = Counter()
     try:
-        rows = _measure(one, runs, root)
+        rows = _measure(one, runs, root, widths)
     except Exception as error:
-        print(f"  failed       {_error(error)}")
-        tally["failed"] += 1
-    else:
-        for word, text in rows:
-            print(text)
-            tally[word] += 1
-    print(f"  took {_took(time.perf_counter() - start)}")
-    return tally
+        rows = error
+    print(f" · {_took(time.perf_counter() - start)}")
+    return rows
 
 
-def _close(tally: Counter[str], *, listing: bool, sizes: set[float]) -> list[str]:
-    """The last lines: how the figures came out, and what the words mean."""
+def _close(tally: Counter[str], *, listing: bool, sizes: set[float], exact: bool) -> list[str]:
+    """The count and, after a run, what the words of its rows mean."""
     if listing:
         words = (("on page", "on their pages"), ("not on page", "not on page"))
     else:
@@ -215,11 +218,22 @@ def _close(tally: Counter[str], *, listing: bool, sizes: set[float]) -> list[str
     studies = tally["failed"]
     if studies:
         summary += f"; {studies} {'study' if studies == 1 else 'studies'} failed"
+    lines = [f"{summary}."]
     if listing:
-        return [f"{summary}. Nothing was run."]
-    lines = [f"{summary}.", SAME if sizes <= {1.0} else RESIZED, ERROR]
+        return lines
+    meanings = {}
+    if sizes:  # 3.5 errors of the difference of two draws, as `verdict` allows
+        low, high = (f"{3.5 * math.sqrt(1 + size):.1f}" for size in (min(sizes), max(sizes)))
+        meanings["same"] = SAME.format(times=low if low == high else f"{low} to {high}")
+    elif exact:
+        meanings["same"] = EXACT
     if tally["moved"]:
-        lines.append(MOVED)
+        meanings["moved"] = MOVED
+    if tally["not on page"]:
+        meanings["not on page"] = ABSENT
+    if sizes:
+        meanings["±"] = ERROR
+    lines += [f"  {word:<11}  {text}" for word, text in meanings.items()]
     if min(sizes, default=1.0) < 1:
         lines.append(FEWER)
     return lines
@@ -241,32 +255,65 @@ def main(
         studies = _found()
     if unknown := [name for name in args.names if name not in studies]:
         parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(studies))}")
+    chosen = [(name, studies[name]) for name in args.names or studies]
+    says = [
+        len(_says(figure))
+        for _, found in chosen
+        if not isinstance(found, Exception)
+        for one in found
+        for figure in one.figures.values()
+    ]
+    widths = [max([len("Page says"), *says])]
+    if args.list:
+        first = "Each row is a number that a docs page prints and a study measures. Nothing is run."
+        head, last = ["Page says", "On page"], "What is measured, and where the page says it"
+        widths += [11]
+        good, apart_title = "on page", "Not on their page:"
+    else:
+        first = "Each row is a number that a docs page prints, measured again by this run."
+        head = ["Page says", "Measured", "Result"]
+        last = "What was measured, and where the page says it"
+        widths += [22, 11]
+        good, apart_title = "same", "Not the same:"
+    print(f"{first}\n")
+    print(_row(widths, head, last))
+    print(_row(widths, ["-" * width for width in widths], "-" * len(last)))
     tally: Counter[str] = Counter()
-    blocks = 0
-    sizes: set[float] = set()  # of each simulated study: its runs over its own
-    for name in args.names or studies:
-        found = studies[name]
+    apart: list[str] = []  # the rows to print again, each study's under its name
+    sizes: set[float] = set()  # of each simulated study that ran: its runs over its own
+    exact = False  # whether an exact sum ran
+    for name, found in chosen:
         if isinstance(found, Exception):
-            _heading(name, blocks)
-            blocks += 1
-            print(f"  failed       {_error(found)}")
+            print(f"{name}\n{_failed(found)}")
             tally["failed"] += 1
             continue
         for one in found:
             label = f"{name}.{one.name}"
             if args.list:
-                _heading(f"{label}: {_title(one, one.runs)}", blocks)
-                tally.update(_list(one, root))
+                print(f"{label} · {_title(one, one.runs)}")
+                rows = _list(one, root, widths)
             else:
                 runs = one.runs if args.runs is None else args.runs
-                _heading(f"{label}: {_title(one, runs)}", blocks)
-                if one.runs != 1:  # an exact sum has no size
+                print(f"{label} · {_title(one, runs)}", end="", flush=True)
+                rows = _run(one, runs, root, widths)
+                if isinstance(rows, Exception):
+                    print(_failed(rows))
+                    tally["failed"] += 1
+                    continue
+                if one.runs == 1:  # an exact sum has no size
+                    exact = True
+                else:
                     sizes.add(runs / one.runs)
-                tally.update(_run(one, runs, root))
-            blocks += 1
+            for word, row in rows:
+                print(row)
+                tally[word] += 1
+            if others := [row for word, row in rows if word != good]:
+                apart += [label, *others]
     print()
-    for line in _close(tally, listing=args.list, sizes=sizes):
+    for line in _close(tally, listing=args.list, sizes=sizes, exact=exact):
         print(line)
+    if apart:
+        print(f"\n{apart_title}", *apart, sep="\n")
     return 1 if tally["moved"] or tally["not on page"] or tally["failed"] else 0
 
 
