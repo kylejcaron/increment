@@ -156,6 +156,15 @@ def summary_of(
     )
 
 
+def unit_table(data: object, spec: Spec, needs: Mapping[str, Needs]) -> UnitTable:
+    """The rows of a table with a row for each unit, checked as `summary_of` checks them.
+
+    No control is needed. The asked columns are read with the metric values.
+    """
+    spec.names(control=False)
+    return check_table(data, spec, needs, (), control=None)
+
+
 def _summed(table: UnitTable, needs: Mapping[str, Needs]) -> list[Metric]:
     """What to sum: uptake, and each metric, without its covariates if its unit takes the values."""
     found = [] if table.uptake is None else [table.uptake]

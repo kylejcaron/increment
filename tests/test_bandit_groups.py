@@ -3,8 +3,11 @@
 from decimal import Decimal
 
 import numpy as np
+import polars as pl
 import pytest
 
+import increment as incr
+from increment.assignment import bandit_weights
 from increment.assignment.conditions import key_of, meets
 
 ABSENT = object()
@@ -49,3 +52,56 @@ def test_the_key_of_a_condition_names_its_properties_in_the_given_order():
     when = {"visits": {"at_least": 6.0, "below": 9.0}, "plan": ["pro"]}
 
     assert key_of(when, ["plan", "visits"]) == "plan=pro & 6<=visits<9"
+
+
+def cell(n, yes):
+    """n units of which `yes` say yes: the ones first, then zeros."""
+    return [1] * yes + [0] * (n - yes)
+
+
+def rate(n, successes):
+    return {"n": n, "successes": successes}
+
+
+# Arm a converts 600 of 4,000 and arm b 1,200 of 4,000, whatever the plan.
+PLANS = [("free", "a", 200), ("free", "b", 400), ("pro", "a", 400), ("pro", "b", 800)]
+ROWS = {"id": [], "plan": [], "arm": [], "y": []}
+for at, (plan, arm, yes) in enumerate(PLANS):
+    ROWS["id"] += range(2000 * at, 2000 * (at + 1))
+    ROWS["plan"] += [plan] * 2000
+    ROWS["arm"] += [arm] * 2000
+    ROWS["y"] += cell(2000, yes)
+TABLE = pl.DataFrame(ROWS)
+SAID = {"arm": "arm", "unit": "id", "metrics": [incr.conversion("y")], "maximize": "y"}
+
+
+def test_vary_by_a_property_with_no_groups_gives_the_call_without_it():
+    plain = bandit_weights(TABLE, **SAID)
+    varied = bandit_weights(TABLE, **SAID, vary_by=["plan"])
+
+    assert varied == plain
+    assert varied.to_dict() == plain.to_dict()
+    assert varied.vary_by == ("plan",) and varied.unit == "id"
+    assert varied.segments == ()
+    assert varied.for_unit({"plan": "free"}) is varied
+
+
+@pytest.mark.parametrize("properties", [3, ["plan"]])
+def test_properties_that_are_no_mapping_are_refused(properties):
+    varied = bandit_weights(TABLE, **SAID, vary_by=["plan"])
+
+    with pytest.raises(incr.IncrementError) as caught:
+        varied.for_unit(properties)
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "properties")
+    assert caught.value.route
+
+
+def test_vary_by_beside_sums_or_a_summary_is_refused():
+    sums = {"a": {"y": rate(4000, 600)}, "b": {"y": rate(4000, 1200)}}
+    summary = incr.summarize(TABLE, arm="arm", unit="id", metrics=[incr.conversion("y")])
+
+    for arms in (sums, summary):
+        with pytest.raises(incr.IncrementError) as caught:
+            bandit_weights(arms, maximize="y", vary_by=["plan"])
+        assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+        assert caught.value.route

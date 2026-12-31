@@ -8,7 +8,7 @@ import json
 import math
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from hashlib import sha256
 from numbers import Number, Real
@@ -18,7 +18,8 @@ import numpy as np
 from scipy import special
 
 from increment.assignment import FULL, _is_text
-from increment.cells import Arms, Note, Slice
+from increment.assignment.conditions import meets
+from increment.cells import Arms, Needs, Note, Slice
 from increment.errors import IncrementError, one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
@@ -29,6 +30,7 @@ from increment.reading import (
     spelled_allocation,
     summary_notes,
     summary_of,
+    unit_table,
 )
 from increment.spec import Spec, Unsplit, check_names
 from increment.summary import Summary
@@ -56,6 +58,11 @@ class BanditWeights:
     expected: dict[str, float | None]  # by arm: the centre of the goal; None without results
     notes: tuple[Note, ...]  # cautions about a table's values; none from a mapping
     units: int | None = None  # the units behind the sums; None from a mapping
+    segment: str | None = None  # the name of a group, with `when`; None outside groups
+    when: Mapping[str, object] | None = None  # the properties a unit of the group has
+    segments: tuple["BanditWeights", ...] = ()  # the groups, in order: the first a unit meets
+    vary_by: tuple[str, ...] = field(default=(), compare=False)  # what the groups vary by
+    unit: str | None = field(default=None, compare=False)  # the column of unit ids
 
     def to_dict(self) -> dict[str, object]:
         """The published record, written out field by field in this order."""
@@ -81,6 +88,16 @@ class BanditWeights:
         if self.units is not None:
             record["units"] = self.units
         return copy.deepcopy(record)  # as `asdict` gave: a caller's change reaches no field
+
+    def for_unit(self, properties: Mapping[str, object]) -> "BanditWeights":
+        """The weights for a unit with these properties: those of the first group it meets."""
+        if not isinstance(properties, Mapping):
+            route = "properties=<a mapping from property names to values>"
+            refuse("invalid_option", field="properties", value=properties, route=route)
+        for group in self.segments:
+            if group.when is not None and meets(group.when, properties):
+                return group
+        return self
 
 
 class _Rate(NamedTuple):
@@ -110,6 +127,7 @@ def bandit_weights(
     minimize: str | None = None,
     maximize: str | None = None,
     require: Mapping[str, Mapping[str, float]] | None = None,
+    vary_by: Sequence[str] | None = None,
     **given: Unpack[Unsplit],
 ) -> BanditWeights:
     """The next period's traffic: a tenth split evenly, the rest by each arm's chance to be best.
@@ -127,10 +145,14 @@ def bandit_weights(
     lower, goal, bar = _goal(minimize, maximize, require)
     named = [("minimize" if lower else "maximize", goal)]
     named += [("require", bar[0])] if bar else []
-    units, notes = None, ()
+    units, notes, unit = None, (), None
     if isinstance(arms, NEITHER):
         route = f"{ARMS}, or a table with a row for each unit, in memory or in a warehouse"
         refuse("invalid_option", field="arms", value=arms, route=f"{route}, or a Summary")
+    if vary_by is not None and (isinstance(arms, (Mapping, Summary)) or source_of(arms)):
+        route = "arms=<a dataframe with a row for each unit>"
+        reason = "groups are read from the rows of a dataframe in memory"
+        refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
     if isinstance(arms, Mapping):
         check_names(given)
         for name, value in {"spec": spec, **given}.items():
@@ -140,7 +162,7 @@ def bandit_weights(
                 refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
         keys, on_goal, on_bar = _results(arms, named)
     else:
-        keys, on_goal, on_bar, units, notes = _table(arms, spec, given, named, bar)
+        keys, on_goal, on_bar, units, notes, unit = _table(arms, spec, given, named, bar, vary_by)
     side, at = bar[1:] if bar else (None, None)
     if on_bar and isinstance(on_bar[0], _Rate):
         _check_share(bar)
@@ -168,6 +190,8 @@ def bandit_weights(
         expected=dict(zip(keys, _centres(on_goal), strict=True)),
         notes=notes,
         units=units,
+        vary_by=() if vary_by is None else tuple(vary_by),
+        unit=None if vary_by is None else unit,
     )
 
 
@@ -320,7 +344,15 @@ def _table(
     given: Mapping[str, object],
     named: list[tuple[str, str]],
     bar: tuple[str, str, float] | None,
-) -> tuple[list[str], list[_Rate | _Number], list[_Rate | _Number] | None, int, tuple[Note, ...]]:
+    vary_by: Sequence[str] | None,
+) -> tuple[
+    list[str],
+    list[_Rate | _Number],
+    list[_Rate | _Number] | None,
+    int,
+    tuple[Note, ...],
+    str | None,
+]:
     """As `_results`, from a table or a `Summary`, with its units and the notes on its values."""
     if spec is not None and not isinstance(spec, Spec):
         route = "spec=incr.Spec(...) or each option by its keyword"
@@ -341,6 +373,9 @@ def _table(
             summary = summary_of(data, spec)
         except IncrementError as refused:
             _refuse_table(refused)
+        if vary_by is not None:
+            needs = {named[0][1]: Needs(columns=tuple(vary_by), values=True)}
+            unit_table(data, spec, needs)  # read and checked as the groups of a bandit need them
     used = used or _metrics(summary.metrics, named)
     # The allocation is read from the call's own spec: the reader's has none.
     keys = _arms(summary, allocation)
@@ -358,7 +393,7 @@ def _table(
         for metric in used
     ]
     units = sum(counted.units.values())
-    return keys, read[0], read[1] if len(read) > 1 else None, units, notes
+    return keys, read[0], read[1] if len(read) > 1 else None, units, notes, spec.unit
 
 
 def _check_options(spec: Spec, data: object) -> None:
