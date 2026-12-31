@@ -112,6 +112,6 @@ Starting again because of what a look showed is another matter: it voids the 5%,
 
 **Freeze a metric** whose users are complete while the others go on: `incr.analyze(df, previous=look, freeze=["refunded"])`. It keeps the users of the look before, for good.
 
-**A metric with a window that ends** is read on the users whose window is over by that look, so a week-4 metric and a week-1 metric in one call give the week-1 one fewer users than a call of its own. Put them in two calls, each with its own look.
+**A metric with a window that ends** is read on the users whose window is over by that look, and every metric of a call waits for the longest window in it: beside a week-4 metric, a week-1 metric has fewer users. Keep the metrics that decide together in one call: a week-1 primary alone can pass where a week-4 guardrail beside it would block. Only a metric without a role can have a call of its own, with looks of its own.
 
 With `by=`, name the segments beforehand: `incr.Sequential(method="exact", segments={"country": ["us", "eu", "apac"]})`.
