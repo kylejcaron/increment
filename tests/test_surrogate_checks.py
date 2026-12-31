@@ -477,8 +477,6 @@ def test_the_tipping_gap_is_the_way_from_the_nearer_end_to_the_null(metric, move
 
 
 def test_a_null_of_zero_on_a_non_positive_control_tips_on_the_difference():
-    from increment import words
-
     # The outcome and its index sit below zero, so no ratio exists: the gap is on the difference.
     shift = -100.0
     index = incr.surrogate.fit(past(20_000, seed=5).with_columns(y=pl.col("y") + shift), **FIT)
@@ -566,8 +564,6 @@ def test_the_spread_mean_is_the_closed_form_at_any_size_of_error(se, scale):
 
 
 def test_the_diff_clause_counts_the_experiments_its_range_rests_on():
-    from increment import words
-
     # Five experiments carry a difference; the one whose control mean is below zero has no lift.
     below = pl.when(pl.col("arm") == "c").then(pl.col("y") - 100.0).otherwise("y")
     named = {f"e{k}": world(k) for k in range(4)} | {"e4": world(4).with_columns(y=below)}
@@ -587,14 +583,10 @@ def test_the_diff_clause_counts_the_experiments_its_range_rests_on():
     ],
 )
 def test_a_printed_gap_has_two_digits_in_fixed_notation(share, scale, printed):
-    from increment import words
-
     assert words._way(share, scale) == printed
 
 
 def test_each_treatment_arm_has_its_own_prediction_sentence_naming_it():
-    from increment import words
-
     table = experiment(moved=0.6)
     arm = np.where(np.arange(table.height) % 4 == 3, "u", table["arm"].to_numpy())
     table = table.with_columns(arm=pl.Series(arm))
