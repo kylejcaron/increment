@@ -110,6 +110,26 @@ def test_vary_by_beside_sums_or_a_summary_is_refused():
         assert caught.value.route
 
 
+def test_vary_by_with_a_bar_is_refused():
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(TABLE, **SAID, require={"z": {"at_least": 0.5}}, vary_by=["plan"])
+    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+    assert caught.value.route
+
+
+def test_vary_by_needs_a_yes_or_no_goal_and_a_text_property():
+    mean = {**SAID, "metrics": [incr.mean("y")]}
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(TABLE, **mean, vary_by=["plan"])
+    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+
+    numbers = TABLE.with_columns(tier=pl.col("id") % 2)
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(numbers, **SAID, vary_by=["tier"])
+    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+    assert caught.value.route
+
+
 def frame(cells, labels=None):
     """A table from (plan, arm, n, yes) cells; with `labels`, a text column `noise` dealt in turn."""
     rows = {"id": [], "plan": [], "arm": [], "y": []}

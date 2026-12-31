@@ -45,7 +45,7 @@ def find_groups(
     `rates` says which metrics are yes or no, the only ones split on. `properties` are the text
     columns to split on, by name. `leading` names the arm that is best on a set of units.
     """
-    texts = {name: _text(column) for name, column in properties.items() if column.dtype == object}
+    texts = {name: _text(column) for name, column in properties.items()}
     arms = int(arm.max()) + 1 if arm.size else 0
     root = _Node({}, np.ones(arm.shape, dtype=bool))
     while True:

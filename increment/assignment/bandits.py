@@ -159,6 +159,10 @@ def bandit_weights(
         route = "arms=<a dataframe with a row for each unit>"
         reason = "groups are read from the rows of a dataframe in memory"
         refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
+    if vary_by is not None and bar:
+        route = "without require=, or without vary_by="
+        reason = "groups do not apply a bar yet"
+        refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
     if isinstance(arms, Mapping):
         check_names(given)
         for name, value in {"spec": spec, **given}.items():
@@ -253,7 +257,16 @@ def _groups_of(
     if rows is None or needs is None:
         raise InternalError("groups are read from the rows of their table")
     goal, keys, count = table.goal, table.keys, len(table.keys)
+    if goal.kind != "conversion":
+        route = "maximize=<a metric of incr.conversion>, or without vary_by="
+        reason = "groups are split on a yes or no goal"
+        refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
     found = rows.values(None, goal, needs=needs)
+    for name in vary_by:
+        if found[name].dtype != object:
+            route = "a text column, or without vary_by="
+            reason = "groups are split on the values of text columns"
+            refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
     arm = np.array([keys.index(label) for label in rows.arms], dtype=np.intp)[rows.arm]
     value = found[goal.outcome]
 
@@ -266,7 +279,7 @@ def _groups_of(
     groups = find_groups(
         arm,
         [value],
-        [goal.kind == "conversion"],
+        [True],
         [NEEDED],
         {name: found[name] for name in vary_by},
         leading,

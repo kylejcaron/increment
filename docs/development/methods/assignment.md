@@ -130,6 +130,14 @@ If `Σ fall > 0`, `right_k += (Π_j miss_j) · fall_k / Σ fall`; the scaling ta
 
 **Steered weights** (`steered`): the same rounding of `10000 · p_k` alone, with no even tenth in it. Then every arm at 0 is raised to 1, and each point comes from whichever arm is largest at that moment, the first on a tie. A caller that draws the even tenth first, with chance `even_bps` = 1000, and then draws the steered weights for the rest, gives each arm the chance `arms` states to within two basis points. The exception is the leaders: tied leaders share the points taken, and in total they are short by a further 0.9 or so of a basis point for each arm raised, on top of the rounding.
 
+### 2.5 Groups by a text property (`groups.py`)
+
+Groups are made only for a yes or no goal with no bar, and only on text columns. Each split is one value of one column against the rest. A unit with no value (missing or not text) is in neither side of the split, and a unit in no group gets the call's own weights.
+
+For each leaf and each column, the split tests every value present (two values give one split). A split's test is Cochran's over the arms with at least `NEEDED` = 10 results on each side. Each side's rate adds one yes and one no. The chance is the p-value of the difference over its variance, and the arms tested are the ones with enough results. The best split is kept when its chance, times the number of splits tested in all, is under `LIMIT` = 0.01: a Bonferroni limit over every split tested, not only the chosen one.
+
+Once no split passes, the two sides of each split join again when one arm leads on both: the leader is the arm with the largest chance to be the right pick on the units, over the arms the split tested. A group is what remains, with the values of its properties in `when`.
+
 ## 3. The metric kinds
 
 ### 3.1 Yes or no per unit (`bw:54-75`)
@@ -191,7 +199,7 @@ Nothing is registered or stored by the package. The caller archives configuratio
 
 `[{"key":<k1>,"weight_bps":<w1>},{"key":<k2>,"weight_bps":<w2>},...]`
 
-in key order, no spaces, weights in decimal, keys as JSON strings that escape only `"`, `\`, the five short forms `\b \t \n \f \r`, and other code points below U+0020 as `\u00xx` with lower-case hex. `/`, U+007F, U+2028 and everything above stay as they are (`directed.revision_escapes`). It is what Python's `json.dumps(arms, ensure_ascii=False, separators=(",", ":"))` writes. It names the weights and keys only: not the results, the goal or the chances (`bandit.revision`). `even_bps`, `steered` and `expected` are not in it, so records with equal `arms` share a revision.
+in key order, no spaces, weights in decimal, keys as JSON strings that escape only `"`, `\`, the five short forms `\b \t \n \f \r`, and other code points below U+0020 as `\u00xx` with lower-case hex. `/`, U+007F, U+2028 and everything above stay as they are (`directed.revision_escapes`). It is what Python's `json.dumps(arms, ensure_ascii=False, separators=(",", ":"))` writes. It names the weights and keys only: not the results, the goal or the chances (`bandit.revision`). `even_bps`, `steered` and `expected` are not in it, so records with equal `arms` share a revision. With groups (§2.5), the text hashed is one JSON object, `{"arms":…,"even_bps":…,"steered":…,"segments":[{"key":…,"when":…,"arms":…,"steered":…}]}`, in that key order and with the same escapes; `steered` is then in it as well.
 
 ## 6. Unavailable results
 
