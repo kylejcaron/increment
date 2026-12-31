@@ -283,25 +283,26 @@ def ten(*values):
     return [*values, *[0.0] * (10 - len(values))]
 
 
+# Both arms' mean denominators lie 2.449 of their errors above zero: not too close at the first
+# cut, t(0.025, 9) = 2.262, but at 0.0333, two selected of three at 0.05, t(0.0167, 9) = 2.510.
+WEAK_AT_THE_CUT = [
+    {"y": ten(2, 3, 2, 3), "w": ten(2, 2, 2, 2)},
+    {"y": ten(6, 7, 6, 7), "w": ten(2, 2, 2, 2)},
+]
+# Treatment's lies 1.5 of its errors above zero: too close at the first cut already.
+WEAK_AT_ONCE = [{"y": [3.0, 8.0] * 5, "w": [1.0, 2.0] * 5}, {"y": ten(15, 20), "w": ten(5, 5)}]
+
+
 @pytest.mark.parametrize(
-    "ratio",
-    [
-        # Both arms' mean denominators lie 2.449 of their errors above zero: not too close at the
-        # first cut, t(0.025, 9) = 2.262, but at 0.0333, two selected of three at 0.05,
-        # t(0.0167, 9) = 2.510.
-        [
-            {"y": ten(2, 3, 2, 3), "w": ten(2, 2, 2, 2)},
-            {"y": ten(6, 7, 6, 7), "w": ten(2, 2, 2, 2)},
-        ],
-        # Treatment's lies 1.5 of its errors above zero: too close at the first cut already.
-        [{"y": [3.0, 8.0] * 5, "w": [1.0, 2.0] * 5}, {"y": ten(15, 20), "w": ten(5, 5)}],
-    ],
+    ("ratio", "by"), [(WEAK_AT_THE_CUT, None), (WEAK_AT_ONCE, None), (WEAK_AT_THE_CUT, "seg")]
 )
-def test_a_ratio_too_weak_at_its_familys_level_is_not_selected_and_lets_none_in(ratio):
+def test_a_ratio_too_weak_at_its_familys_level_is_not_selected_and_lets_none_in(ratio, by):
     """Without the ratio's p-value, 0.03 is above 0.05 * 1 / 3."""
-    pair = compare(Key("a", "t"), "ratio", *map(centred, ratio))
-    cells = [pair, cell("b", z_of(0.03)), cell("c", z_of(0.9))]
-    rows = settle(Spec(metrics=FOUR[:3], fdr=0.05), cells)
+    segment = "eu" if by else None
+    pair = compare(Key("a", "t", segment), "ratio", *map(centred, ratio))
+    cells = [pair, cell("b", z_of(0.03), segment=segment), cell("c", z_of(0.9), segment=segment)]
+    spec = Spec(metrics=FOUR[:3], by=by, fdr=0.05, segment_fdr=0.05 if by else None)
+    rows = settle(spec, cells)
     found = [(row.selected, row.p_value is None, row.reason) for row in rows]
     assert found == [
         (False, True, "weak_denominator"),
