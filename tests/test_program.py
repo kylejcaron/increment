@@ -303,6 +303,8 @@ def test_a_metric_that_no_result_declares_is_refused_by_name(tmp_path):
     assert (error.code, error.field, error.value) == ("unknown_metric", "metric", "minute")
     assert error.allowed == ("y",)
     assert error.route == "metric=<one of 'y'>"
+    empty = incr.program.record(stored(tmp_path / "empty", {}), table(results), "minute")
+    assert [one.reason for one in empty.experiments] == ["no_run"] * 3
 
 
 def test_an_invalid_before_is_refused_before_any_result_is_read():

@@ -204,6 +204,9 @@ shape: (1, 2)
 | `shared_index` | The experiments are scored by one long-term index and share its error, which an average does not shrink. | Leave it out of the record. |
 | `no_plain_estimate` | The result keeps no arm averages, arm errors or counts, or an arm has under two units. | Analyse again with this release, or leave it out. |
 | `no_error_on_scale` | The result has no error on this scale, so there is no estimate here. | Nothing to fix if the other scale has one, which it then counts on; otherwise leave it out. |
+| `too_few_experiments` | Fewer than two experiments have an estimate on this scale, so the line has no average, forecast or total. | Save more experiments, or read the other scale. |
+| `none_counted` | No launched experiment has units and a difference, so the total is left out. | Give the units, or find each launch's reason in the notes below. |
+| `model_not_integrated` | The model of the effects could not be integrated to the precision it needs, so this scale's forecast and total are left out. The plain average and its range stay. | Read the average. The forecast and the total are not given for this scale. |
 | any other | The result's own reason is shown. | Read it there. |
 
 Most notes need nothing from you:
@@ -215,7 +218,7 @@ Most notes need nothing from you:
 | `read_plain` | The smaller arm holds under 45% of the units, so the plain averages and errors are read. | Nothing to do. |
 | `ratio_unchecked` | The sample ratio was not checked, so the split is taken as planned. | Check the split yourself. |
 | `small_arms` | One arm has fewer than 2,000 units, so its estimate is noisy. | Nothing to do. |
-| `no_lift` | There is no lift, so the experiment counts on differences alone. | Nothing to do. |
+| `no_lift` | There is no lift, so the experiment counts on differences alone. The note gives each experiment's reason: `unreliable_lift`, an arm's value is too close to zero for its noise; `nonpositive_mean`, an arm's average is zero or below; or the result's own reason. | Nothing to do. |
 | `launched_without_units` | The experiment launched but has no units, so it adds nothing to the total. | Give its units, to count it in the total. |
 | `launched_left_out` | The experiment launched with units but has no difference, so it adds nothing to the total. | Find its reason in the table above; the total needs a difference. |
 

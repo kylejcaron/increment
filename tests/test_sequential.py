@@ -1206,6 +1206,15 @@ def test_a_look_shows_the_arms_averages_and_keeps_their_errors():
     assert mean.p_value is None and rate.p_value is None
 
 
+def test_a_look_with_a_covariate_keeps_each_arms_plain_error():
+    row = look(TABLE, [incr.mean("spend", covariate="pre")], ROUGH).row(metric="spend")
+    for side, arm in (("control", "a"), ("treatment", "b")):
+        spend = TABLE.filter(pl.col("arm") == arm)["spend"].to_numpy()
+        assert row.extra[f"{side}_se"] == pytest.approx(
+            spend.std(ddof=1) / math.sqrt(len(spend)), rel=1e-9
+        )
+
+
 def predicted(fitted):
     """The index 5 + 2 * y, given, or as if fitted on past users."""
     index = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
