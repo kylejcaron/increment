@@ -697,10 +697,14 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
         first, after = (
             value if isinstance(value, list | tuple) and len(value) == 2 else (value, None)
         )
-        if isinstance(first, Integral) and first > 0:
+        # A route names a window only where the band holds a day.
+        held = isinstance(first, Integral) and (
+            after is None or (isinstance(after, Integral) and after > first)
+        )
+        if held and first > 0:
             reason = "a conversion from a later day on is retention"
             route = f"incr.retention({column!r}, band={value!r}) or {route}"
-        elif first == 0 and after is not None:  # a window from the day of entry on
+        elif held and first == 0 and after is not None:  # a window from the day of entry on
             route = f"days={after!r} {route}"
     elif made_by == "quantile" and option in ("role", *_MARGINS):
         reason = "a quantile has no test against a margin; count the units over a limit instead"

@@ -341,8 +341,10 @@ REFUSALS = [
         (7, "incr.retention('y', band=7) or without band="),
         ((0, 7), "days=7 without band="),
         (0, "without band="),
+        ((0, 0), "without band="),
+        ((7, 7), "without band="),
     ],
-    ids=["a later start", "from the day of entry", "no window"],
+    ids=["a later start", "from the day of entry", "no window", "no days", "no later days"],
 )
 def test_a_conversion_is_sent_to_the_window_its_band_names(band, route):
     with pytest.raises(incr.Unsupported) as raised:
