@@ -101,11 +101,13 @@ The row's interval holds the true long-term effect if all four hold.
 3. **The outcome is a straight line in the columns.**
 4. **The experiment's users are like the past users**, with the columns named, measured and windowed alike.
 
-A check can show that one failed; it cannot prove that all hold. The interval is narrower than waiting would give, and that is what the conditions buy.
+A check can show that one failed, not that all hold. The conditions buy an interval narrower than waiting's.
 
 ## Check the index on past experiments
 
 Only experiments that ran until the 180 days were over can check an index. Choose ones like those you mean to read (same product, same kind of change, recent), not picked by their results, and none the index was fitted on.
+
+No 180-day outcome yet? Try the method on a nearer one: `incr.surrogate.fit` with `outcome="revenue_28d"` and `short_term=["revenue_7d", "bought_7d"]`, then `incr.surrogate.check` on experiments that ran 28 days. It shows how the method does at day 28, not 180.
 
 Each is a table with one row per user, or an `incr.Exposures`:
 
@@ -130,6 +132,8 @@ onboarding  20000  +1.1%     +0.0% to +2.1%  +1.06     +0.109 to +2.01  +0.1%  0
 ...
 in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain (p = 0.62)
 ...
+in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would
+among users who ended at a higher index the gap was higher: for each 1.00 more of the index, by 0.00301 on average (from 0.0105 lower to 0.0165 higher)
 the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; by chance about 5% of arms would
 
 outcome's call \ index's  higher  lower  inconclusive
@@ -144,15 +148,30 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **The gap**: how much larger the outcome's lift was than the index's; `diff gap` the same for differences. Several treatment arms get a row each.
 - **The level**: control's mean outcome over its mean index, less one.
 - **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
-- **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. The print also gives the average gap in the outcome's units, and in how many arms the index moved: a wrong weight can show only there.
+- **The tenths** (`check.to_frame(of="levels")`): users grouped by the index they ended at, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
+- **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
 
 To judge a check, set three things beside the effect you want to claim:
 
-1. The interval of the average gap. If it reaches as far as the effect, the index is not shown good enough.
+1. How far the prediction may be off before the finding flips, and how far a new experiment may be off, both in the sentence under a [verdict](#what-should-decide). If the second reaches past the first, the past experiments do not secure the finding.
 2. The spread. Where experiments differ beyond chance, a new one can be off that much either way.
 3. The share of arms beyond their error. Far above 5% of many arms, the index is wrong for some changes.
 
-Here the gap reaches 1.1% at most, small beside the 4.7% predicted, and the experiments do not differ. One arm in four beyond its error proves little. Gaps of both signs can average to nothing, so never read the average alone. If the check fails for one kind of change, do not read that kind through this index. Averages and spread start at three experiments.
+Without a role, compare the two yourself:
+
+```python
+full = incr.analyze(this_test, spec, metrics=[incr.long_term(index)]).to_frame(detail="full")
+allowed = check.new_gap()
+assert allowed  # None below four experiments
+round(full["tipping_gap"][0], 4), [round(end, 4) for end in allowed]
+```
+```text
+(-0.0033, [-0.0133, 0.0235])
+```
+
+The interval stays above zero unless the outcome's ratio is over 0.33% below the index's, and four experiments cannot rule out 1.3% below. “No more than chance can explain” is a test; the allowance is wider, as few experiments cannot rule a spread out, and is not a 95% interval.
+
+One in four beyond chance proves little. Gaps of both signs can average to nothing, so never read the average alone. If the check fails for one kind of change, do not read that kind through this index. Averages and spread start at three experiments, the allowance at four.
 
 To a manager: "If the change works through what we measured in two weeks, we predict this much more 180-day revenue. Past experiments that waited came within that much of it." Do not say that the index was validated.
 
@@ -183,6 +202,40 @@ incr.load("revenue_180d.index").check.finding()
 ```text
 "in 5 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (0.0% to 0.9% higher), and the experiments differ by no more than chance can explain"
 ```
+
+## Check it on other users
+
+Are newer users still like those the index was fitted on? Fit on older ones and check on newer, with 180 days between them, as far apart as in real use; a split in the middle of a short history tests less. Here `user` follows arrival, and the 4,000 left out stand for the 180 days.
+
+```python
+older = past.filter(pl.col("user") < 8_000)
+newer = past.filter(pl.col("user").is_between(12_000, 15_999))
+older_index = incr.surrogate.fit(
+    older,
+    outcome="revenue_180d",
+    short_term=["revenue_14d", "bought_14d"],
+    covariate=["pre_revenue"],
+)
+incr.surrogate.check_users(older_index, newer)
+```
+```text
+checked on 4000 users of 'revenue_180d'
+whether these users are like the ones the index was fitted on; whether it predicts effects is what check asks
+level, mean outcome over mean index less one: +1.1%, 0.95 interval -0.3% to +2.6%
+
+weights fitted again on these users beside the index's
+column       weight    again    change   0.95 interval
+(constant)   9.5984    9.6610   0.0626   -1.65 to +1.77
+revenue_14d  1.7387    1.8869   0.1482   -0.0614 to +0.358
+bought_14d   100.7113  97.1875  -3.5237  -14 to +6.97
+pre_revenue  2.0210    2.0281   0.0072   -0.0774 to +0.0917
+the change's 0.95 interval leaves out zero in 0 of 4 numbers, the constant included; by chance about 5% of them would
+
+users in tenths of the index: mean outcome beside mean index
+...
+```
+
+This says whether these users are still like the old ones: in their mean outcome, in the weights and by tenth of the index. It does not say whether the index predicts effects. Give other users than those of the fit; a table that merely contains them is not caught.
 
 ## Which users a row counts
 
