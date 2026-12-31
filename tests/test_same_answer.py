@@ -316,6 +316,18 @@ def test_an_interleaved_table_in_a_warehouse_gives_the_rows_of_a_dataframe(con):
     }
     stored = con.create_table("interleaved_credit", credit.to_arrow())
     assert incr.analyze(stored, **call).rows == incr.analyze(credit, **call).rows
+    pilots = [
+        incr.Baseline.from_data(
+            data,
+            call["metrics"][0],
+            unit="user",
+            arm="ranker",
+            control="current",
+            design=incr.Interleaved(),
+        )
+        for data in (stored, credit)
+    ]
+    assert incr.sample_size(pilots[0], lift=0.1) == incr.sample_size(pilots[1], lift=0.1)
     sent = incr.warehouse.sql(
         stored, incr.Spec(**call)
     ).lower()  # the statement that fetches the rows

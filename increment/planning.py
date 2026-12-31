@@ -383,6 +383,7 @@ class Request:
     others: Mapping[str, float] = field(default_factory=dict)  # the others' shares, over its own
     n_control: int | None = None  # one or both for "power" and "effect", None for "size"
     n_treatment: int | None = None
+    n_total: int | None = None  # as given, for a unit whose users are in no arm of their own
     units: object = None  # for a switchback, as given: its unit checks both
     cycles: object = None
     lift: float | None = None  # at most one of the two, and none for "effect"
@@ -453,7 +454,7 @@ def power(  # noqa: PLR0913
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
-    return _answer(Request(question="power", **asked, **sizes, **effect))
+    return _answer(Request(question="power", n_total=n_total, **asked, **sizes, **effect))
 
 
 def _of_the_module(name: str) -> Callable[..., NoReturn]:
@@ -492,7 +493,7 @@ def mde(
     arms = {"n_control": n_control, "n_treatment": n_treatment, "n_total": n_total}
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
-    return _answer(Request(question="effect", power=power, **asked, **sizes))
+    return _answer(Request(question="effect", power=power, n_total=n_total, **asked, **sizes))
 
 
 def _asked(
