@@ -19,7 +19,7 @@ from scipy import special
 
 from increment.assignment import FULL, _is_text
 from increment.assignment.conditions import key_of, meets
-from increment.assignment.groups import NEEDED, find_groups
+from increment.assignment.groups import find_groups
 from increment.cells import Arms, Needs, Note, Slice
 from increment.columns import holds, missing, open_table
 from increment.errors import IncrementError, InternalError, one_of, refuse
@@ -36,7 +36,7 @@ from increment.reading import (
 )
 from increment.spec import Spec, Unsplit, check_names
 from increment.summary import Summary
-from increment.unit_table import UnitTable
+from increment.unit_table import Groups, UnitTable, group_moments, group_rows
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
 OWN = 10  # an arm with this many results is judged on its own; below, it borrows from the rest
@@ -251,30 +251,28 @@ def _weights_of(
 
 
 def _groups_of(
-    table: "_Table", *, lower: bool, vary_by: Sequence[str]
+    table: "_TableResults", *, lower: bool, vary_by: Sequence[str]
 ) -> tuple[BanditWeights, ...]:
     """The groups `find_groups` splits off by `vary_by`, each with the weights of its results."""
     rows, needs = table.rows, table.needs
     if rows is None or needs is None:
         raise InternalError("groups are read from the rows of their table")
-    goal, keys, count = table.goal, table.keys, len(table.keys)
-    if goal.kind != "conversion":
-        _refuse_goal(vary_by)
+    goal, keys = table.goal, table.keys
     found = rows.values(None, goal, needs=needs)
     arm = np.array([keys.index(label) for label in rows.arms], dtype=np.intp)[rows.arm]
     value = found[goal.outcome]
+    columns = rows.columns(goal)  # the goal's own columns alone, so a group sums them directly
 
     def leading(units: np.ndarray, among: tuple[int, ...]) -> int:
         """The arm among `among` with the largest chance to be the right pick, judged among all."""
-        rates = _rates_of(arm[units], value[units], count)
-        right, _ = _chances(rates, lower, None, False, None)
+        right, _ = _chances(_sums_of(arm, units, keys, goal, columns), lower, None, False, None)
         return max(among, key=lambda k: right[k])
 
     groups = find_groups(
         arm,
         [value],
         [True],
-        [NEEDED],
+        [OWN],
         {name: found[name] for name in vary_by},
         leading,
     )
@@ -283,7 +281,7 @@ def _groups_of(
         units = np.flatnonzero(mask)
         group = _weights_of(
             keys,
-            _rates_of(arm[units], value[units], count),
+            _sums_of(arm, units, keys, goal, columns),
             None,
             lower=lower,
             bar=None,
@@ -296,12 +294,18 @@ def _groups_of(
     return tuple(weights)
 
 
-def _rates_of(arm: np.ndarray, goal: np.ndarray, count: int) -> list[_Rate]:
-    """Each arm's results from its units: those with a goal value, counted and summed."""
-    ok = ~np.isnan(goal)
-    n = np.bincount(arm[ok], minlength=count)
-    s = np.bincount(arm[ok], weights=goal[ok], minlength=count)
-    return [_Rate(int(a), int(round(b))) for a, b in zip(n, s, strict=True)]
+def _sums_of(
+    arm: np.ndarray,
+    units: np.ndarray,
+    keys: Sequence[str],
+    goal: Metric,
+    columns: Mapping[str, np.ndarray],
+) -> list[_Rate | _Number]:
+    """Each arm's results from the units, summed in groups as the core sums them (§1.4)."""
+    groups = group_rows(arm[units], len(keys))
+    moments = group_moments(goal, columns, Groups(units[groups.order], groups.stops, None))
+    by_arm = dict(zip(keys, moments, strict=True))
+    return _results_of(keys, by_arm, rate=goal.kind == "conversion")
 
 
 def _chances(
@@ -447,7 +451,7 @@ def _steered(shares: list[float]) -> list[int]:
 # Reading a table: a unit's rows become the sums of its arm (§1.5).
 
 
-class _Table(NamedTuple):
+class _TableResults(NamedTuple):
     """A table's arms, results, units and notes, and the rows that `vary_by=` reads."""
 
     keys: list[str]
@@ -488,7 +492,7 @@ def _table(
     named: list[tuple[str, str]],
     bar: tuple[str, str, float] | None,
     vary_by: Sequence[str] | None,
-) -> _Table:
+) -> _TableResults:
     """As `_results`, from a table or a `Summary`, with its units and the notes on its values."""
     if spec is not None and not isinstance(spec, Spec):
         route = "spec=incr.Spec(...) or each option by its keyword"
@@ -535,7 +539,7 @@ def _table(
         for metric in used
     ]
     units = sum(counted.units.values())
-    return _Table(
+    return _TableResults(
         keys,
         read[0],
         read[1] if len(read) > 1 else None,

@@ -2,13 +2,13 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 
 from increment.pool import spread_of
 
 LIMIT = 0.01  # the chance of the best split, times the splits tested, must stay under this
-NEEDED = 10  # results an arm needs on each side of a split to be tested
 
 
 @dataclass(eq=False)
@@ -17,6 +17,16 @@ class _Node:
     rows: np.ndarray  # a mask over every unit
     tested: tuple[int, ...] = ()  # the arms tested by the split that made the sides
     sides: tuple["_Node", "_Node"] | None = None
+
+
+class _Tally(NamedTuple):
+    """One metric's results by value and arm on a node, with their totals over the values."""
+
+    n: np.ndarray  # units with a value and a goal, by value then arm
+    s: np.ndarray  # the sums of their goal, in the same shape
+    n_all: np.ndarray  # by arm: the totals of n over the values
+    s_all: np.ndarray  # by arm: the totals of s over the values
+    need: int  # results an arm needs on each side of a split to be tested
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +99,7 @@ def _cheapest(
             if present.size < 2:
                 continue
             tests = [
-                (_counts(code, arm[rows], values[m][rows], len(labels), arms), enough[m])
+                _counts(code, arm[rows], values[m][rows], len(labels), arms, enough[m])
                 for m, rate in enumerate(rates)
                 if rate
             ]
@@ -107,25 +117,28 @@ def _cheapest(
 
 
 def _counts(
-    code: np.ndarray, arm: np.ndarray, goal: np.ndarray, width: int, arms: int
-) -> tuple[np.ndarray, np.ndarray]:
+    code: np.ndarray,
+    arm: np.ndarray,
+    goal: np.ndarray,
+    width: int,
+    arms: int,
+    need: int,
+) -> _Tally:
     """Each value's results by arm: the units with a value and a goal, counted and summed."""
     ok = (code >= 0) & ~np.isnan(goal)
     cell = code[ok] * arms + arm[ok]
     n = np.bincount(cell, minlength=width * arms).reshape(width, arms)
     s = np.bincount(cell, weights=goal[ok], minlength=width * arms).reshape(width, arms)
-    return n, s
+    return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need)
 
 
-def _chance_of(
-    value: int, tests: list[tuple[tuple[np.ndarray, np.ndarray], int]]
-) -> tuple[float, tuple[int, ...]] | None:
+def _chance_of(value: int, tests: list[_Tally]) -> tuple[float, tuple[int, ...]] | None:
     """The smallest chance over the metrics tested on this split, and the arms of that test."""
     found = None
-    for (n, s), need in tests:
-        n_side, s_side = n[value], s[value]
-        n_rest, s_rest = n.sum(axis=0) - n_side, s.sum(axis=0) - s_side
-        arms = np.flatnonzero((n_side >= need) & (n_rest >= need))
+    for tally in tests:
+        n_side, s_side = tally.n[value], tally.s[value]
+        n_rest, s_rest = tally.n_all - n_side, tally.s_all - s_side
+        arms = np.flatnonzero((n_side >= tally.need) & (n_rest >= tally.need))
         if arms.size < 2:
             continue
         chance = _chance(n_side[arms], s_side[arms], n_rest[arms], s_rest[arms])
