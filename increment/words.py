@@ -184,6 +184,8 @@ ADVICE = {
     # Reasons
     "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
     "chance.",
+    "not_a_count": "Use a count or a yes or no column. An amount turned into cents is still an "
+    "amount, and a few large ones can make a difference look sure.",
     "nonpositive_mean": "Read the difference, in the metric's units, where it is shown. A "
     "conversion tested exactly shows the lowest lift the counts allow, unless only a decrease is "
     'tested; without looks it keeps the difference in to_frame(detail="full"). Where the '

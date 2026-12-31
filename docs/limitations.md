@@ -103,6 +103,16 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 - It is the effect on those who act because of the encouragement, not on everybody.
 - When few do, there is no number.
 
+### Two rankers in one list
+
+- It names a winner, not an effect size. The lift is of what users chose in the merged list, not of what a rollout would change, so there is no margin and no guardrail.
+- A merge takes items from each list one by one. What a ranker does with the list as a whole, such as variety or layout, is lost.
+- Side by side, a small difference between rankers can look large: users pick between items next to each other.
+- A slow ranker is not seen, since each user waits for both. A group kept on the present list alone can show a much slower one.
+- A winner here can lose an A/B test, as the two ask different questions. Confirm a change that matters with an ordinary experiment.
+- A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item.
+- Amounts such as order value are not meant to be read. The check for whole numbers stops an amount with decimals, not one in whole cents, and a few large values can make a difference look sure. Compare a yes or no column, such as "bought".
+
 ### Not randomized
 
 - The answer is right only if the columns you name explain every reason for the choice that also moves the outcome. That can never be shown. On public data on job training, where an experiment gave the true answer of +1,794 dollars, weighting gave -1,137 and -121 for two groups that were not randomized.
@@ -135,7 +145,9 @@ These are no constants: the error a failed condition makes does not shrink with 
 
 With a role (`incr.long_term(index, role=...)`) the row decides, and its verdict is only as good as the prediction. A change that moves the index's columns one way and the outcome another, such as more early purchases and fewer later ones, can pass a predicted primary and clear a predicted guardrail while the real outcome falls. The sentence under the verdict says that it rests on a prediction; no test of the experiment can see the fault. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%. More users make the wrong verdict more certain. Check the index on past experiments, and keep a guardrail on something you measure beside it.
 
-The row is read once or at [looks](guides/looks.md) with `method="asymptotic"`. At looks it is conservative: in a simulation where the four conditions held, the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)). Where the change moves the index's columns, the error of the weights does not shrink as users arrive, so with few past users the interval stops narrowing. Where it moves none, the interval keeps narrowing. Not read yet: whole clusters, an encouragement, units that chose their arm, a switchback, `incr.overlap`, `incr.sitewide`, `trend=`, the exact method of looks, `cap=`, `prior=`, and sizing an experiment on the row.
+The row is read once or at [looks](guides/looks.md) with `method="asymptotic"`. At looks it is conservative: in a simulation where the four conditions held, the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)). Where the change moves the index's columns, the error of the weights does not shrink as users arrive, so with few past users the interval stops narrowing. Where it moves none, the interval keeps narrowing. Not read yet: whole clusters, an encouragement, units that chose their arm, a switchback, an interleaved experiment, `incr.overlap`, `incr.sitewide`, `trend=`, the exact method of looks, `cap=`, `prior=`, and sizing an experiment on the row.
+
+Segments of a long-term row share the error of the index's weights. The [test for a difference](guides/segments.md), the spread and `incr.heterogeneity.contrast` leave it out, which is right where segments move the same columns. Where they move different columns, these find differences too often, most of all with few past users and a large experiment. A pooled effect and a roll-out hold that error, and take it to move all segments together, so where it does not they are wider than they need be.
 
 An index is one value for each user, so a long-term ratio, such as revenue per order, has none. The error of a model that scored a column is not in the interval.
 

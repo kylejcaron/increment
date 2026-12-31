@@ -27,8 +27,8 @@ from increment.sample_ratio import REASONS
 from increment.spec import TRENDS, Spec, unreadable, write_file
 
 STATS = ("metric", "arm", "n", "mean", "sd", "successes")  # the columns `from_stats` reads
-JUDGED = ("name", "role", "better", "margin_lift", "margin_diff", "method", "prior")
-# the options of a metric that change how it is judged and none of its sums
+JUDGED = ("name", "role", "better", "margin_lift", "margin_diff", "method", "prior", "description")
+# the options of a metric that change how it is judged or named, and none of its sums
 SINGLE = 2**30  # how much coarser floats of 32 bits are, twice: a total of a few adds up more
 PER_UNIT = {
     "reason": "it needs a value of every unit, and a summary holds sums per arm",

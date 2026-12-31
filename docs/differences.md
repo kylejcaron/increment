@@ -387,7 +387,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | have an arm's value by day at or below zero, or without spread | left out | shown | |
-| have a row without an estimate | the arms' values are shown | not shown | |
+| have a row without an estimate | the arms' values are shown | a dash, with the row's reason | |
 | cap a metric | the arms' values are those before the cap | after the cap | the effect is of capped values |
 | have users who came back within some days | shown on the day they entered | no value on a single day | |
 | read one property under one name from two sources | a split for each source | one split | |
@@ -452,5 +452,5 @@ Both answers can be defended; the new one was chosen for the reason given.
 | `increment.simulate` | | the generators |
 | theme classes of the dashboard | `css=` | checked colours |
 | adding a metric, or changing between assigned and triggered users, in the live dashboard | name the metrics without a role; a page for each group of users | doing it in one page |
-| segments by day on the standard page | `incr.dashboard.html` of a result with `by=` and `trend=` | one page |
-| functions that draw one section, and the page of overlapping experiments | `print(result)`, `to_frame()` | the drawing |
+| functions that draw one section | `print(result)`, `to_frame()`, `incr.dashboard.table(result)` for the effects | the drawing of the other sections |
+| the page of overlapping experiments, with sets of three to five of them | `interactions=incr.overlap.scan(..., experiment="<this one>")`, which compares it with each other one; `print(incr.overlap.analyze(...))` for two to five at once | a drawing of three or more at once |

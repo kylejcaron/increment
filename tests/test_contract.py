@@ -107,6 +107,8 @@ NO_WORSE = mean("z", role="primary", better="lower", margin_lift=0.02)
 # `<...>` of the route, where 0.5 will not do.
 REFUSALS = [
     ("invalid_option", "column", "<int>", mean, {"column": 5}),
+    ("invalid_option", "description", " ", mean, {"column": "y", "description": " "}),
+    ("invalid_option", "description", "<int>", mean, {"column": "y", "description": 5}),
     ("invalid_option", "covariate", "x", mean, {"column": "y", "covariate": ["x", "x"]}),
     ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": []}),
     ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": ["x", "x", [1]]}),
@@ -464,6 +466,7 @@ def test_a_number_past_the_floats_is_refused_and_can_be_printed(size):
 
 SPECS = [
     Spec(),
+    spec(mean("y", cap=9.0, description="Revenue in the first 14 days")),
     spec(
         mean("y", covariate=["x", "plan"], covariate_missing="mean", cap=np.int64(9), days=7),
         ratio("y", "w", role="primary", better="higher"),
@@ -491,6 +494,8 @@ def test_a_saved_spec_is_the_same_spec(declared, tmp_path):
     declared.save(tmp_path / "plan")
     for same in (incr.load(tmp_path / "plan"), Spec.from_dict(declared.to_dict())):
         assert same == declared
+        said = [[one.description for one in each.metrics or ()] for each in (same, declared)]
+        assert said[0] == said[1]  # equal metrics may differ in it
         assert same.replace(fdr=0.2) == declared.replace(fdr=0.2)
 
 
@@ -589,6 +594,7 @@ def test_a_name_is_taken_from_wherever_it_is_declared_once():
         ({"design": Encouragement(uptake="d")}, ("none", 0.10)),
         ({"design": DRAWN, "sequential": Sequential(method="asymptotic")}, ("bonferroni", 0.10)),
         ({"design": DRAWN, "sequential": EXACT}, ("fdr", 0.10)),
+        ({"design": DRAWN, "sequential": EXACT, "fdr": 0.05}, ("fdr", 0.05)),  # looks share it
         ({"trend": "cumulative"}, ("none", 0.10)),
         ({"trend": "cumulative", "segment_correction": "bonferroni"}, ("bonferroni", 0.10)),
     ],
@@ -874,3 +880,7 @@ def test_a_lift_and_its_interval():
 def test_degrees_of_freedom_of_two_arms():
     assert numerics.welch_df(1.0, 9, 1.0, 9) == pytest.approx(18.0)
     assert numerics.welch_df(1.0, 9, 0.0, 4) == pytest.approx(9.0)
+
+
+def test_metrics_that_differ_only_in_their_description_are_the_same():
+    assert mean("y", description="Revenue in the first 14 days") == mean("y")
