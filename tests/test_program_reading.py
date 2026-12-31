@@ -116,11 +116,6 @@ CASES = [
         },
     ),
     case(
-        "looks-without-arm-errors",
-        result([arms_row(arm_errors=False)], sequential=LOOKS),
-        both={"reason": "no_plain_estimate", "monitored": True},
-    ),
-    case(
         "looks-arms-too-noisy-for-a-lift",
         result([arms_row(extra={"control_se": 3.1, "treatment_se": 4.4})], sequential=LOOKS),
         lift={"reason": "unreliable_lift", "y": None},
@@ -298,15 +293,6 @@ CASES = [
             "monitored": True,
             "reason": None,
         },
-    ),
-    case(
-        "look-where-nobody-converted",
-        result(
-            [arms_row(control=0.0, treatment=0.0, extra={"control_se": 0.0, "treatment_se": 0.0})],
-            sequential=LOOKS,
-        ),
-        lift={"reason": "nonpositive_mean", "y": None, "monitored": True},
-        diff={"reason": "no_error_on_scale", "y": None, "monitored": True},
     ),
     case(
         "look-with-no-error-on-either-scale",

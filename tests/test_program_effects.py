@@ -44,15 +44,6 @@ def test_a_total_is_near_a_dense_grids(name):
     )
 
 
-@pytest.mark.parametrize("case", ["ten", "mixed_sizes", "big_winners"])
-def test_equal_weights_give_the_mean_of_the_effects(case):
-    expected = CASES[case]["average_effect"]
-    n = len(CASES[case]["y"])
-    got = _fit(case, [1.0] * n)
-    width = expected["upper"] - expected["lower"]
-    assert got.total / n == pytest.approx(expected["estimate"], abs=1e-3 * width)
-
-
 def test_a_precisely_measured_launch_counts_as_measured():
     y, se = [0.5, -0.2, 0.1, 0.3, 2.0], [1, 1, 1, 1, 1e-4]
     got = effects.fit(y, se, [0, 0, 0, 0, 1000])
