@@ -210,7 +210,7 @@ def measures(buys: measure.Events, views: measure.Events) -> dict[str, measure.M
         make = getattr(measure, kind)
         found |= {f"{kind}_all": make(buys, **SKIP), f"{kind}_three": make(buys, days=3, **SKIP)}
         found[f"{kind}_past"] = make(buys, pre_days=4, **SKIP)
-    found["occurred_band"] = measure.occurred(buys, band=(2, 5), **SKIP)
+        found |= {f"{kind}_band": make(buys, band=(2, 5), **SKIP)}
     found["some"] = measure.total(views, "value", days=2, missing="zero", where=_.kind == "x")
     found["trait"] = measure.latest(views, "value")
     return found
@@ -223,11 +223,9 @@ def expected(world: World) -> dict[int, dict]:
         mine = found[unit] = {}
         for kind, rule in KINDS.items():
             for span, (first, after) in SPANS.items():
-                if span == "band" and kind != "occurred":
-                    continue
                 rows = world.rows("buys", unit, times, first, after)
                 gone = (world.edge("buys") - world.day("log", times[1])).days + 1
-                days = 4 if span == "past" else gone if after is None else after
+                days = 4 if span == "past" else gone if after is None else after - first
                 mine[f"{kind}_{span}"] = None if rows is None else rule(rows, days)
         some = world.rows("views", unit, times, 0, 2)
         mine["some"] = None if some is None else math.fsum(held([r for r in some if r[3] == "x"]))

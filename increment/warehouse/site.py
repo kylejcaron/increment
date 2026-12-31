@@ -156,6 +156,6 @@ def _check_measure(said: Exposures, metric: str, name: str) -> None:
     adds_up = one.kind in ("total", "count") and one.no_rows == "zero"
     if not adds_up or (one.first, one.after, one.pre_days) != (0, None, None):
         kind = one.kind if one.kind in ("total", "count") else "count"
-        route = f"incr.measure.{kind}(...) without days=, pre_days= and no_rows="
+        route = f"incr.measure.{kind}(...) without days=, band=, pre_days= and no_rows="
         reason = "only a sum or a count over all the experiment's days adds up to the site's total"
         refuse("unsupported", field="measures", value=name, route=route, reason=reason)

@@ -510,8 +510,17 @@ def test_a_log_of_a_past_experiment_is_checked_as_its_units_are(logs):
 
 
 @pytest.mark.cloud
-@pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
-def test_days_since_exposure_are_those_of_a_panel(trend, logs):
+@pytest.mark.parametrize(
+    ("trend", "window"),
+    [
+        ("daily", {"days": 4}),
+        ("cumulative", {"days": 4}),
+        ("completed", {"days": 4}),
+        ("cumulative", {"band": (1, 4)}),
+        ("daily", {"band": 0}),  # from the day of entry on: no window, on both ways in
+    ],
+)
+def test_days_since_exposure_are_those_of_a_panel(trend, window, logs):
     """The same log as a table of units and days that a user could have made."""
     users, rows = enrolled(), []
     arm = dict(LOG.select("user", "arm").iter_rows())
@@ -525,7 +534,7 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
             rows.append((user, arm[user], at.date(), day, totals[user, day]))
     panel = pl.DataFrame(rows, schema=["user", "arm", "on", "day", "x"], orient="row")
     found = incr.analyze(
-        exposures(logs, {"x": measure.total(logs[1], days=4, column="amount", missing="zero")}),
+        exposures(logs, {"x": measure.total(logs[1], column="amount", missing="zero", **window)}),
         control="a",
         metrics=[incr.mean("x")],
         trend=trend,
@@ -537,7 +546,7 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
         unit="user",
         date="day",
         exposed="on",
-        metrics=[incr.mean("x", days=4)],
+        metrics=[incr.mean("x", **window)],
         trend=trend,
     )
     assert_same(found, expected, but=OF_EVENTS)
@@ -1472,6 +1481,28 @@ def test_names_keep_their_capitals_and_their_signs(con, logs):
     )
     assert signed.rows[0].metric == "Spend (EUR)"
     assert near(replace(signed.rows[0], metric="plain"), plain.rows[0])
+
+
+@pytest.mark.parametrize(
+    ("made", "code", "field"),
+    [
+        (lambda events: measure.total(events, "amount", dayz=7), "invalid_option", "dayz"),
+        (lambda events: measure.count(events, days=7, band=(7, 14)), "conflicting_option", "band"),
+        (lambda events: measure.latest(events, "amount", band=(7, 14)), "unsupported", "band"),
+    ],
+    ids=["a word of no measure", "two windows", "a window on a trait"],
+)
+def test_a_measure_refuses_what_it_does_not_take_as_a_metric_does(made, code, field, logs):
+    with pytest.raises(IncrementError) as caught:
+        made(logs[1])
+    assert (caught.value.code, caught.value.field) == (code, field) and caught.value.route
+
+
+def test_a_later_window_has_no_row_of_a_single_day_in_a_warehouse_either(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=(1, 4), **AMOUNT)})
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], trend="daily")
+    assert (caught.value.code, caught.value.field) == ("unsupported", "trend")
 
 
 def test_different_words_have_no_zero(logs):

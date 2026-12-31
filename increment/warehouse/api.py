@@ -18,7 +18,7 @@ import pyarrow as pa
 
 from increment.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from increment.columns import RESERVED
-from increment.days import MOST_DAYS, ONE_IN, entry_days
+from increment.days import LATER, MOST_DAYS, ONE_IN, entry_days
 from increment.design import label
 from increment.errors import SHOWN, hidden, refuse
 from increment.metrics import Metric, written
@@ -677,13 +677,8 @@ class _Exposed(_UnitStatement):
                 refuse("unsupported", field="trend", value=self.spec.trend, route=route)
             if self.spec.trend == "daily" and one.first > 0:
                 route = f"trend='cumulative' or by={DAY!r} without trend="
-                reason = "coming back within a band of days has no value on a single day"
                 refuse(
-                    "unsupported",
-                    field="trend",
-                    value=self.spec.trend,
-                    route=route,
-                    reason=reason,
+                    "unsupported", field="trend", value=self.spec.trend, route=route, reason=LATER
                 )
 
     def _facts(self) -> object:

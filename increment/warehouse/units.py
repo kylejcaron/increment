@@ -388,7 +388,7 @@ class UnitSteps:
         measure = self.measures[name]
         if is_outcome(measure):
             left = units[f"edge_{self.source(measure)}"].delta(units.start_day, unit="day")
-            days = left + 1 if measure.after is None else ibis.least(left + 1, measure.after)
+            days = _days_read(measure, left + 1)
             over = units.counted & (left >= measure.last).coalesce(False)
         else:
             days, over = ibis.literal(measure.pre_days), units.counted
@@ -456,8 +456,7 @@ class UnitSteps:
             known = takers & (found.date <= edge).coalesce(False)
             days, counts = ibis.literal(1), _within(one, found.since)
             if trend != "daily":
-                end = found.since + 1
-                days = (end if one.after is None else ibis.least(end, one.after)) - one.first
+                days = _days_read(one, found.since + 1)
                 counts = found.since >= one.first
             if trend == "completed":
                 over = found[f"in_{name}"]
@@ -563,6 +562,11 @@ def _fits(measure: Measure, table: object) -> object:
     if measure.where is None:
         return ibis.literal(True)
     return table.bind(measure.where)[0].coalesce(False)
+
+
+def _days_read(measure: Measure, end: object) -> object:
+    """How many days of its window a measure has read when `end` days since the start are seen."""
+    return (end if measure.after is None else ibis.least(end, measure.after)) - measure.first
 
 
 def _within(measure: Measure, since: object) -> object:
