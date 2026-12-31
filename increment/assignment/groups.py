@@ -26,6 +26,11 @@ class _Tally(NamedTuple):
     n_all: np.ndarray  # by arm: the totals of n over the values
     s_all: np.ndarray  # by arm: the totals of s over the values
     need: int  # results an arm needs on each side of a split to be tested
+    q: np.ndarray | None = (
+        None  # a number: each value's sums of squares of the goal, about the mean
+    )
+    q_all: np.ndarray | None = None  # a number: by arm, the totals of q over the values
+    floor: float = 0.0  # a number: the least variance an arm's results may have, per unit
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,8 +55,9 @@ def find_groups(
     """The groups as (when, mask over units), or none when no split is found (§2.5).
 
     `arm` is each unit's place; `values` each metric's value per unit, NaN where missing, and
-    `rates` says which metrics are yes or no, the only ones split on. `properties` are the text
-    columns to split on, by name. `leading` names the arm that leads a side's units, or -1.
+    `rates` says which metrics are yes or no; the others are numbers, with `enough` results per
+    arm on each side. With two metrics, the second is a bar. `properties` are the text columns
+    to split on, by name. `leading` names the arm that leads a side's units, or -1.
     """
     texts = {name: _text(column) for name, column in properties.items()}
     arms = int(arm.max()) + 1 if arm.size else 0
@@ -89,6 +95,7 @@ def _cheapest(
 ) -> tuple[_Chosen | None, int]:
     """The split with the smallest chance, and how many splits were tested in all."""
     best, tested = None, 0
+    twice = 2 if len(values) == 2 else 1  # with a bar, the chance of a split is doubled
     for node in leaves:
         rows = np.flatnonzero(node.rows)
         for name, (labels, codes) in texts.items():
@@ -97,15 +104,21 @@ def _cheapest(
             if present.size < 2:
                 continue
             tests = [
-                _counts(code, arm[rows], values[m][rows], len(labels), arms, enough[m])
+                tally
                 for m, rate in enumerate(rates)
-                if rate
+                if (
+                    tally := _counts(
+                        code, arm[rows], values[m][rows], len(labels), arms, enough[m], rate
+                    )
+                )
+                is not None
             ]
             # with two values, one split: the first value's side against the other
             for value in present[:1] if present.size == 2 else present:
                 chance = _chance_of(int(value), tests)
                 if chance is None:
                     continue
+                chance = min(1.0, twice * chance)
                 tested += 1
                 if best is None or chance < best.chance:
                     best = _Chosen(chance, node, name, labels, codes, int(value), present)
@@ -119,13 +132,27 @@ def _counts(
     width: int,
     arms: int,
     need: int,
-) -> _Tally:
-    """Each value's results by arm: the units with a value and a goal, counted and summed."""
+    rate: bool,  # noqa: FBT001
+) -> _Tally | None:
+    """Each value's results by arm: the units with a value and a goal, counted and summed.
+
+    A number also gets each value's sums of squares about the group's mean. None when the
+    results do not vary on a number, so that it is not tested.
+    """
     ok = (code >= 0) & ~np.isnan(goal)
     cell = code[ok] * arms + arm[ok]
+    y = goal[ok]
     n = np.bincount(cell, minlength=width * arms).reshape(width, arms)
-    s = np.bincount(cell, weights=goal[ok], minlength=width * arms).reshape(width, arms)
-    return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need)
+    if rate:
+        s = np.bincount(cell, weights=y, minlength=width * arms).reshape(width, arms)
+        return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need)
+    if y.size == 0 or np.ptp(y) == 0:
+        return None
+    z = y - y.mean()
+    s = np.bincount(cell, weights=z, minlength=width * arms).reshape(width, arms)
+    q = np.bincount(cell, weights=z * z, minlength=width * arms).reshape(width, arms)
+    floor = 1e-12 * y.var()
+    return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need, q, q.sum(axis=0), floor)
 
 
 def _chance_of(value: int, tests: list[_Tally]) -> float | None:
@@ -137,10 +164,47 @@ def _chance_of(value: int, tests: list[_Tally]) -> float | None:
         arms = np.flatnonzero((n_side >= tally.need) & (n_rest >= tally.need))
         if arms.size < 2:
             continue
-        chance = _chance(n_side[arms], s_side[arms], n_rest[arms], s_rest[arms])
+        if tally.q is None:
+            chance = _chance(n_side[arms], s_side[arms], n_rest[arms], s_rest[arms])
+        else:
+            q_side = tally.q[value]
+            q_rest = tally.q_all - q_side
+            chance = _number_chance(
+                n_side[arms],
+                s_side[arms],
+                q_side[arms],
+                n_rest[arms],
+                s_rest[arms],
+                q_rest[arms],
+                tally.floor,
+            )
         if found is None or chance < found:
             found = chance
     return found
+
+
+def _number_chance(
+    n_side: np.ndarray,
+    s_side: np.ndarray,
+    q_side: np.ndarray,
+    n_rest: np.ndarray,
+    s_rest: np.ndarray,
+    q_rest: np.ndarray,
+    floor: float,
+) -> float:
+    """The chance of Cochran's test over the arms, for a number: each side's own variance (§2.5)."""
+    side, side_var = _average(n_side, s_side, q_side, floor)
+    rest, rest_var = _average(n_rest, s_rest, q_rest, floor)
+    return spread_of(side - rest, side_var + rest_var, 0.05).p_value
+
+
+def _average(
+    n: np.ndarray, s: np.ndarray, q: np.ndarray, floor: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each arm's average on one side, and the variance of that average, from its sums about the mean."""
+    mean = s / n
+    variance = np.maximum((q - s * mean) / (n - 1), floor)
+    return mean, variance / n
 
 
 def _chance(

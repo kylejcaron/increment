@@ -40,6 +40,7 @@ from increment.unit_table import Groups, UnitTable, group_moments, group_rows
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
 OWN = 10  # an arm with this many results is judged on its own; below, it borrows from the rest
+ENOUGH_NUMBERS = 30  # a number's arm needs this many results on each side of a split (§2.5)
 EVEN = 0.10  # the share of traffic split evenly, so that no arm is starved
 MOST_ARMS = 50  # the time grows with the square of the number
 MOST_UNITS = 10**12
@@ -160,10 +161,6 @@ def bandit_weights(
         route = "arms=<a dataframe with a row for each unit>"
         reason = "groups are read from the rows of a dataframe in memory"
         refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
-    if vary_by is not None and bar:
-        route = "without require=, or without vary_by="
-        reason = "groups do not apply a bar yet"
-        refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
     if isinstance(arms, Mapping):
         check_names(given)
         for name, value in {"spec": spec, **given}.items():
@@ -177,7 +174,7 @@ def bandit_weights(
         keys, on_goal, on_bar = table.keys, table.on_goal, table.on_bar
         units, notes, unit = table.units, table.notes, table.unit
         if vary_by is not None:
-            segments = _groups_of(table, lower=lower, vary_by=vary_by)
+            segments = _groups_of(table, lower=lower, bar=bar, vary_by=vary_by)
     if on_bar and isinstance(on_bar[0], _Rate):
         _check_share(bar)
     return _weights_of(
@@ -251,44 +248,60 @@ def _weights_of(
 
 
 def _groups_of(
-    table: "_TableResults", *, lower: bool, vary_by: Sequence[str]
+    table: "_TableResults",
+    *,
+    lower: bool,
+    bar: tuple[str, str, float] | None,
+    vary_by: Sequence[str],
 ) -> tuple[BanditWeights, ...]:
     """The groups `find_groups` splits off by `vary_by`, each with the weights of its results."""
     rows, needs = table.rows, table.needs
     if rows is None or needs is None:
         raise InternalError("groups are read from the rows of their table")
-    goal, keys = table.goal, table.keys
-    found = rows.values(None, goal, needs=needs)
+    goal, keys, bar_metric = table.goal, table.keys, table.bar_metric
+    metrics = [goal] if bar_metric is None else [goal, bar_metric]
+    found = {metric.name: rows.values(None, metric, needs=needs) for metric in metrics}
     arm = np.array([keys.index(label) for label in rows.arms], dtype=np.intp)[rows.arm]
-    value = found[goal.outcome]
-    columns = rows.columns(goal)  # the goal's own columns alone, so a group sums them directly
+    columns = {metric.name: rows.columns(metric) for metric in metrics}  # each metric's own
+    enough = [OWN if metric.kind == "conversion" else ENOUGH_NUMBERS for metric in metrics]
+    side, at = bar[1:] if bar else (None, None)
+
+    def sums(units: np.ndarray) -> list[list[_Rate | _Number]]:
+        """Each metric's results by arm, from the units."""
+        return [_sums_of(arm, units, keys, metric, columns[metric.name]) for metric in metrics]
 
     def leading(units: np.ndarray) -> int:
-        """The arm with the largest chance to be the right pick, of those with OWN results here."""
-        sums = _sums_of(arm, units, keys, goal, columns)
-        have = [k for k, one in enumerate(sums) if one.n >= OWN]
+        """The arm with the largest chance to be the right pick, of those with enough results."""
+        each = sums(units)
+        have = [
+            k
+            for k in range(len(keys))
+            if all(one[k].n >= need for one, need in zip(each, enough, strict=True))
+        ]
         if not have:  # -1 is no arm's place: a side that no arm leads never joins (§2.5)
             return -1
-        right, _ = _chances([sums[k] for k in have], lower, None, False, None)
+        on_bar = None if bar_metric is None else [each[1][k] for k in have]
+        right, _ = _chances([each[0][k] for k in have], lower, on_bar, side == "at_least", at)
         return have[int(np.argmax(right))]
 
     groups = find_groups(
         arm,
-        [value],
-        [True],
-        [OWN],
-        {name: found[name] for name in vary_by},
+        [found[metric.name][metric.outcome] for metric in metrics],
+        [metric.kind == "conversion" for metric in metrics],
+        enough,
+        {name: found[goal.name][name] for name in vary_by},
         leading,
     )
     weights = []
     for when, mask in groups:
         units = np.flatnonzero(mask)
+        each = sums(units)
         group = _weights_of(
             keys,
-            _sums_of(arm, units, keys, goal, columns),
-            None,
+            each[0],
+            None if bar_metric is None else each[1],
             lower=lower,
-            bar=None,
+            bar=bar,
             units=units.size,
             notes=(),
             unit=None,
@@ -467,13 +480,7 @@ class _TableResults(NamedTuple):
     rows: UnitTable | None  # None without `vary_by=`
     needs: dict[str, Needs] | None  # what `rows` were read for; None without `vary_by=`
     goal: Metric  # the metric of the goal: its values are what the groups are split on
-
-
-def _refuse_goal(vary_by: Sequence[str]) -> NoReturn:
-    """Refuse groups on a goal that is not a yes or no metric, before any row is read."""
-    route = "metrics=[incr.conversion(<the goal's column>)], or without vary_by="
-    reason = "groups are split on a yes or no goal"
-    refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
+    bar_metric: Metric | None  # the metric of the bar, which the groups are split on beside it
 
 
 def _check_text(data: object, names: Sequence[str]) -> None:
@@ -505,8 +512,6 @@ def _table(
     _check_options(spec, data)
     allocation = spec.design.allocation
     used = None if spec.metrics is None else _metrics(spec.metrics, named)
-    if vary_by is not None and used and used[0].kind != "conversion":
-        _refuse_goal(vary_by)
     if bar and used and not isinstance(data, Summary) and used[1].kind == "conversion":
         _check_share(bar)  # nothing in the data could change it
     rows: UnitTable | None = None
@@ -519,7 +524,7 @@ def _table(
         spec = _as_read(spec, used)
         if vary_by is not None:
             _check_text(data, vary_by)
-            needs = {named[0][1]: Needs(columns=tuple(vary_by), values=True)}
+            needs = {name: Needs(columns=tuple(vary_by), values=True) for _, name in named}
         try:
             summary = summary_of(data, spec)
             if needs is not None:
@@ -553,6 +558,7 @@ def _table(
         rows,
         needs,
         used[0],
+        used[1] if bar else None,
     )
 
 

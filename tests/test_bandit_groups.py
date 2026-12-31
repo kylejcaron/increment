@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import warnings
 from decimal import Decimal
 
 import numpy as np
@@ -110,26 +111,7 @@ def test_vary_by_beside_sums_or_a_summary_is_refused():
         assert caught.value.route
 
 
-def test_vary_by_with_a_bar_is_refused():
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(TABLE, **SAID, require={"z": {"at_least": 0.5}}, vary_by=["plan"])
-    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
-    assert caught.value.route
-
-
-def test_vary_by_needs_a_yes_or_no_goal_and_a_text_property():
-    mean = {**SAID, "metrics": [incr.mean("y")]}
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(TABLE, **mean, vary_by=["plan"])
-    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
-    assert "maximize=" not in caught.value.route
-
-    lower = {"arm": "arm", "unit": "id", "metrics": [incr.mean("y")], "minimize": "y"}
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(TABLE, **lower, vary_by=["plan"])
-    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
-    assert "maximize=" not in caught.value.route
-
+def test_vary_by_needs_a_text_property():
     numbers = TABLE.with_columns(tier=pl.col("id") % 2)
     dates = TABLE.with_columns(day=pl.lit("2026-01-01").str.to_date())
     for table, column in ((numbers, "tier"), (dates, "day")):
@@ -137,6 +119,95 @@ def test_vary_by_needs_a_yes_or_no_goal_and_a_text_property():
             bandit_weights(table, **SAID, vary_by=[column])
         assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
         assert caught.value.route
+
+
+def alternating(low, high, n):
+    """n values, low and high in turn."""
+    return [low if i % 2 == 0 else high for i in range(n)]
+
+
+def costed(cells):
+    """A table from (plan, arm, costs) cells: one unit for each cost."""
+    rows = {"id": [], "plan": [], "arm": [], "cost": []}
+    for plan, arm, costs in cells:
+        first = len(rows["id"])
+        rows["id"] += range(first, first + len(costs))
+        rows["plan"] += [plan] * len(costs)
+        rows["arm"] += [arm] * len(costs)
+        rows["cost"] += costs
+    return pl.DataFrame(rows)
+
+
+COST = {"arm": "arm", "unit": "id", "metrics": [incr.mean("cost")], "minimize": "cost"}
+
+
+def test_a_number_needs_thirty_results_on_each_side():
+    def cells(pro):
+        return [
+            ("free", "a", alternating(1.0, 1.2, 200)),
+            ("free", "b", alternating(2.0, 2.2, 200)),
+            ("pro", "a", alternating(2.0, 2.2, pro)),
+            ("pro", "b", alternating(1.0, 1.2, pro)),
+        ]
+
+    short = bandit_weights(costed(cells(29)), **COST, vary_by=["plan"])
+    assert short.segments == ()
+    full = bandit_weights(costed(cells(30)), **COST, vary_by=["plan"])
+    assert [one.segment for one in full.segments] == ["plan=free", "plan=pro"]
+
+
+def test_results_with_no_spread_do_not_divide_by_zero():
+    cells = [
+        ("free", "a", [1.0] * 200),
+        ("free", "b", alternating(2.0, 2.2, 200)),
+        ("pro", "a", [1.0] * 200),
+        ("pro", "b", alternating(2.0, 2.2, 200)),
+    ]
+    plain = bandit_weights(costed(cells), **COST)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        varied = bandit_weights(costed(cells), **COST, vary_by=["plan"])
+
+    assert varied.segments == ()
+    assert varied == plain
+
+
+def bar_table(hard, hard_a, hard_b):
+    """Easy: 190 of 200 clean for a, 194 for b. Hard: `hard` units an arm, `hard_a` and `hard_b` clean."""
+    cells = [
+        ("easy", "a", 200, 190),
+        ("easy", "b", 200, 194),
+        ("hard", "a", hard, hard_a),
+        ("hard", "b", hard, hard_b),
+    ]
+    rows = {"id": [], "kind": [], "arm": [], "cost": [], "clean": []}
+    for kind, arm, n, clean in cells:
+        first = len(rows["id"])
+        rows["id"] += range(first, first + n)
+        rows["kind"] += [kind] * n
+        rows["arm"] += [arm] * n
+        rows["cost"] += alternating(0.9, 1.1, n) if arm == "a" else alternating(8.9, 9.1, n)
+        rows["clean"] += cell(n, clean)
+    return pl.DataFrame(rows)
+
+
+BAR = {
+    "arm": "arm",
+    "unit": "id",
+    "metrics": [incr.mean("cost"), incr.conversion("clean")],
+    "minimize": "cost",
+    "require": {"clean": {"at_least": 0.90}},
+}
+
+
+def test_a_bar_that_differs_by_group_is_found():
+    """On hard units a clears the bar 60% of the time and b 97%, so b leads hard; a leads easy."""
+    for hard, hard_a, hard_b in [(200, 120, 194), (25, 12, 24)]:
+        w = bandit_weights(bar_table(hard, hard_a, hard_b), **BAR, vary_by=["kind"])
+
+        assert [one.segment for one in w.segments] == ["kind=easy", "kind=hard"]
+        assert leader(w.for_unit({"kind": "easy"})) == "a"
+        assert leader(w.for_unit({"kind": "hard"})) == "b"
 
 
 def frame(cells, labels=None):
