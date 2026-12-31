@@ -7,7 +7,7 @@ holds the generators of the reference cases in `tests/references/`.
 ## Run
 
 ```bash
-uv run python -m validation              # the reference table below; runs nothing
+uv run python -m validation              # the reference table; runs nothing
 uv run python -m validation all          # every topic: hours
 uv run python -m validation caps looks   # the named studies
 uv run python -m validation --list       # every figure and its page; runs nothing
@@ -50,7 +50,9 @@ Progress goes to stderr. Each figure that is not `yes`, and each study that fail
 under `Needs a look:` with its study.
 
 The command exits 0 when every figure is `yes`, 1 when a figure is `NO` or `not in docs` or a
-study failed, and 2 for an unknown name or a `--runs` below 2. `--runs` is a quick look: its
+study failed, and 2 for an unknown name or a `--runs` below 2. With no name, the command exits 1
+when a reference number differs, a case fails, or a saved number has no row in `LINES`; `--runs`
+with no name exits 2. `--runs` is a quick look: its
 `yes` can miss a real change, and an exact sum ignores it. No test measures a figure, so a
 study can stop matching its page unseen: run the ones your change touches, and all of them
 before a release.
@@ -89,5 +91,6 @@ generator, and each case's inputs, settings (such as `folds`) and expected numbe
 `git diff` should then be empty; if only the tool's version line differs, restore the file; if
 numbers differ, find out why before you commit them. A generator never imports `increment`,
 and the tests need neither R nor the generators. A new file in `tests/references/` needs a method
-in `METHODS` in `validation/_tools.py` that runs the package on its cases; without one, the
-reference table and its tests do not see the file.
+in `METHODS` in `validation/_tools.py` that runs the package on its cases, and rows in `LINES`
+that show its numbers; without a row, a saved number is reported as unplaced and the bare command
+exits 1.
