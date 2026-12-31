@@ -338,10 +338,6 @@ def main(
         f"{page}\n\n{_table(headers, [_cells(e, listing=args.list) for e in rows], width)}"
         for page, rows in pages.items()
     ]
-    if failures:
-        blocks.append(
-            "\n".join(_wrap(f"{label} {reason}", width, rest="    ") for label, reason in failures)
-        )
     summary = _summary(entries, len(failures), listing=args.list)
     if summary:
         blocks.append("\n".join(_wrap(line, width) for line in summary))

@@ -268,7 +268,7 @@ def test_a_study_that_fails_is_named_and_the_others_still_run(tmp_path, capsys):
     # Alone, so that no other study's failure stands in for this one's.
     for one, reason in [(broken, "returned ['b']"), (raising, "boom"), (errorless, "no error for")]:
         assert main([], {"other": [one]}, tmp_path) == 1
-        assert reason in capsys.readouterr().out
+        assert reason in claims(capsys.readouterr().out)
 
     failing = {"other": [broken, raising, errorless]}
     assert main([], failing | declared(alarms()), tmp_path) == 1
