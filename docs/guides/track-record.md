@@ -5,7 +5,7 @@ A track record answers three questions about a programme's past experiments: wha
 ## What you need
 
 - **A store.** The folder your results were saved to with `store.save(result, name)`, opened as `incr.Store("results/")`. Each name is one experiment.
-- **A table with one row per experiment.** It needs an `experiment` column, with the names given to `store.save`. Optional: `launched`, true for a launched experiment, and `units`, how many units the launch reached. Without `launched`, an experiment counts as launched when `units` is above zero.
+- **A table with one row per experiment.** It needs an `experiment` column, with the names given to `store.save`. Optional: `launched`, true for a launched experiment, and `units`, how many units the launch reached in the period you report. Without `launched`, an experiment counts as launched when `units` is above zero.
 - **The metric's name**, the same in every result. A name no result has is refused, and the message lists the names there are.
 - **`arm=`**, when results have several treatment arms. Without it, such a result has no single row and is left out.
 - **One run per name.** The record reads each name's latest run only. Save a second run of a change under its own name, such as `free shipping, run 2`, and it counts as an experiment of its own.
@@ -104,11 +104,11 @@ Each line is explained in [What each line says](#what-each-line-says).
 
 **The first line** gives how many experiments are included on each scale, of how many. Here 12 of 13.
 
-**The table** has one row per scale. A lift is a fraction: `0.0426` is 4.3%. `diff` is in the metric's unit, here revenue per user, so `0.9465` is 95 cents. Each average has a 95% range. It is the mean effect of these experiments, not a forecast. `wins` and `losses` count findings with a `better` or `worse` direction, and `judged` counts experiments with any finding. An experiment that measured below zero without a `worse` finding is not a loss.
+**The table** has one row per scale. A lift is a fraction: `0.0426` is 4.3%. `diff` is in the metric's unit, here revenue per user, so `0.9465` is 95 cents. Each average has a 95% range. It is the mean effect of these experiments, not a forecast; for a lift it is their compound average, so it is not the mean of the `lift` column. `wins` and `losses` count `better` and `worse` findings, and `judged` counts experiments with any of the four findings. All three count only where the metric has a `better=`; otherwise they are 0. An experiment that measured below zero without a `worse` finding is not a loss.
 
-**The forecast** gives the chance that the next experiment's true effect is above zero, with a range that holds it with a chance of 95%. It forecasts the change's real effect, not what the next experiment measures. With few experiments it is a rough guide.
+**The forecast** gives the chance that the next experiment's true effect is above zero, with a range that holds it with a chance of 95%. It forecasts the change's real effect, not the next measured result. With few experiments it is a rough guide.
 
-**The shipped line** adds up the launched experiments: units times each one's modelled difference, with its 95% range. `measured` is the plain sum of units times each launch's measured difference, to check against your own count. Count units yourself: 40,000 new users a week over 13 weeks is `40_000 * 13`. The total assumes launched changes do not overlap. Launches are often picked for doing well, so the model pulls their effects down, which can put the total below `measured`. For a metric where lower is better, read the forecast and the total the other way.
+**The shipped line** adds up the launched experiments: units times each one's modelled difference. The total assumes the launched effects add up without overlap, and each unit is counted once over the days the metric was read. Launches are often picked for doing well, so the model pulls each effect towards the others, which can put the total below `measured`. For a metric where lower is better, read the forecast and the total the other way.
 
 ```python
 f"{record.shipped.total:,.0f}", f"{record.shipped.lower:,.0f}", f"{record.shipped.upper:,.0f}"
@@ -123,7 +123,7 @@ record.shipped.launched, record.shipped.counted
 ```
 
 - `total`, with `lower` and `upper`: the total and its 95% range.
-- `measured`: the plain sum, to check against your own count.
+- `measured`: the sum of units times each launch's measured difference, to check against your own count.
 - `launched` and `counted`: how many changes shipped, and how many are counted.
 
 If you kept a holdout, a group held back from every launch, analyse it as one experiment and scale it with `incr.sitewide.impact` ([Sitewide](sitewide.md)). It measures what the launches added up to directly, so it is the stronger number.
@@ -160,9 +160,7 @@ note: there are fewer than ten experiments, so the average is noisy: 'checkout 0
 [('few_experiments', ['checkout 01', 'checkout 02', 'checkout 03', 'checkout 04', 'checkout 05', 'checkout 06'])]
 ```
 
-The other notes are listed in [Which experiments count](#which-experiments-count).
-
-**Where the codes are.** `record.to_frame()` gives one row per experiment, with these columns: `experiment`, `diff`, `diff_se`, `lift`, `log_lift_se`, `finding`, `monitored`, `plain`, `launched`, `units`, `corrected` and `reason`. `corrected` is a counted launch's model effect, the figure the total adds up.
+**As data.** `record.lines` gives each scale's figures. `record.to_frame()` gives one row per experiment, with these columns: `experiment`, `diff`, `diff_se`, `lift`, `log_lift_se`, `finding`, `monitored`, `plain`, `launched`, `units`, `corrected` and `reason`. `corrected` is a counted launch's model effect, the figure the total adds up.
 
 ```python
 record.to_frame().filter(pl.col("launched")).select("experiment", "diff", "corrected")
@@ -209,15 +207,15 @@ shape: (1, 2)
 | `allocation_mismatch` | The arms were not split as planned. | Find the cause first. |
 | `trigger_mismatch` | Triggered units were not split as planned. | Find the cause first. |
 | `no_row` | Several treatment arms and no `arm=`, or the metric's name is wrong. | Pass `arm=`, or check the name. |
-| `shared_index` | Experiments share the index's weights, which an average does not shrink. | Leave it out of the record. |
+| `shared_index` | A long-term metric. Its error shares the index's weights, which an average does not shrink. | Leave it out of the record. |
 | `no_plain_estimate` | No arm averages, errors or counts, or an arm has under two units. | Analyse again with this release, or leave it out. |
 | `no_error_on_scale` | No error on this scale. | Analyse again, or leave it out. |
 | any other | The result's own reason is shown. | Read it there. |
 
 Each note says how an experiment is read, or what it adds to the total:
 
-- `monitored`: it had looks, so the arms' plain averages are read, which do not allow for stopping at a look.
-- `read_plain`: the smaller arm holds under 45% of the units, so the plain averages and errors are read.
+- `monitored`: it had looks, so its arms' plain averages are read, with no allowance for stopping at a look. Averages that include it run high when it was stopped at a good look.
+- `read_plain`: with a covariate, the smaller arm holds under 45% of the units, so the plain averages and errors are read.
 - `ratio_unchecked`: the sample ratio was not checked, so the split is taken as planned.
 - `small_arms`: one arm has fewer than 2,000 units, so its estimate is noisy.
 - `no_lift`: there is no lift, so the experiment counts on its difference alone.
@@ -247,7 +245,7 @@ Today gives nothing, and tomorrow gives the twelve saved experiments. The table 
 
 ## One effect over runs of the same change
 
-Filter `record.estimates()` to the runs, and pass them to `incr.heterogeneity.test`:
+`record.estimates()` leaves out experiments with looks, which a pooled effect cannot correct. Filter it to the runs, and pass them to `incr.heterogeneity.test`:
 
 ```python
 free = record.estimates().filter(pl.col("experiment").str.starts_with("free shipping"))
@@ -276,4 +274,4 @@ The first line says whether the runs share one effect. The table gives the poole
 
 Long-term metrics, encouragement designs, and results that are not of a randomized experiment are not read. Where the model cannot be fitted, the forecast and the total are missing, with the reason `model_not_integrated`.
 
-The simulated shares, in the [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured), are approximate. A few very large effects can leave the total's range well below 95%, and uneven arms (9,000 to 1,000) can leave the next difference's range low. [The limitations](../limitations.md#track-record) list what no analysis here can tell you.
+The simulated shares, in the [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured), are approximate. A few very large effects can leave the total's range well below 95%, and uneven arms (9,000 to 1,000) can leave the next difference's range low. [The limitations](../limitations.md#track-record) list the record's own limits, among them that results of one name are not checked to measure the same thing.
