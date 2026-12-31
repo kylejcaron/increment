@@ -821,7 +821,7 @@ def _check_difference(baseline: Baseline, metric: Metric, spec: Spec, *, by_coun
         reason = "a margin on the difference is not sized for an encouragement"
         refuse("unsupported", field="uptake", value=baseline.uptake, route=route, reason=reason)
     if not math.isfinite(metric.margin_diff / baseline.average):
-        route = "the mean and the margin divided by the same power of ten"
+        route = written(metric, "margin_diff=<a smaller loss in its units>")
         value = metric.margin_diff
         refuse("not_representable", field="margin_diff", value=value, route=route)
     if by_counts or spec.sequential is not None:

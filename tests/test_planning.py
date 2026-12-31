@@ -1456,7 +1456,7 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
             ),
             OutOfRange,
             "margin_diff",
-            "power of ten",
+            "smaller loss",
         ),
         (lambda: size(replace(SPEND, rho=0.5), SPEC, metric="y"), InvalidArgument, "rho", "covar"),
         (lambda: size(CLUSTERS, SPEC, metric="y"), InvalidArgument, "cluster_size", "Randomized"),
