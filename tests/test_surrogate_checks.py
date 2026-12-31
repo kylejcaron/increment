@@ -834,8 +834,9 @@ def test_a_null_of_zero_on_a_non_positive_control_tips_on_the_difference():
     assert result.rows[0].scale == "diff" and result.rows[0].lift is None
     assert row["diff_lower"] > 0
     assert row["tipping_gap"] == pytest.approx(0.0 - row["diff_lower"], rel=1e-12)
-    sentences = words.on_prediction(result.spec, result.decision, result.rows, result.notes)
-    assert len(sentences) == 2
+    sentence = words.on_prediction(result.spec, result.decision, result.rows, result.notes)[1]
+    shown = float(re.search(r"more than ([0-9.]+) lower than the predicted one", sentence)[1])
+    assert shown == pytest.approx(abs(row["tipping_gap"]), rel=0.05)
 
 
 def test_the_tipping_gap_from_a_summary_is_the_one_from_the_table():
