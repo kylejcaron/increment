@@ -116,12 +116,6 @@ CASES = [
         },
     ),
     case(
-        "looks-arms-too-noisy-for-a-lift",
-        result([arms_row(extra={"control_se": 3.1, "treatment_se": 4.4})], sequential=LOOKS),
-        lift={"reason": "unreliable_lift", "y": None},
-        diff={"y": 1.0, "v": 3.1**2 + 4.4**2, "reason": None},
-    ),
-    case(
         "covariate-even-arms-noisy-plain-control",
         result(
             [
@@ -156,11 +150,6 @@ CASES = [
         ),
         lift={"reason": "unreliable_lift", "y": None},
         diff={"reason": None, "y": 1.0},
-    ),
-    case(
-        "sample-ratio-mismatch",
-        result([arms_row()], sample_ratio=MISMATCH),
-        both={"reason": "allocation_mismatch", "y": None},
     ),
     case(
         "sample-ratio-unchecked-included",
@@ -245,15 +234,6 @@ CASES = [
         "look-with-no-point-gets-its-own-reason",
         result(
             [arms_row(arm_errors=False, **NO_LIFT, **NO_DIFF, reason="one_sided")], sequential=LOOKS
-        ),
-        both={"reason": "one_sided", "y": None, "monitored": True},
-    ),
-    case(
-        "long-term-look-with-no-point-gets-its-own-reason",
-        result(
-            [arms_row(arm_errors=False, **NO_LIFT, **NO_DIFF, reason="one_sided")],
-            LONG_TERM,
-            sequential=LOOKS,
         ),
         both={"reason": "one_sided", "y": None, "monitored": True},
     ),

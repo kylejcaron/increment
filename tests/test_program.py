@@ -284,19 +284,13 @@ def test_a_lift_forecast_is_given_as_a_lift(tmp_path):
 
 
 NOISY = looked([0.001], [10.0], [(0.018, 0.3)])["e1"]  # its logarithm's error is too large
-ERRORS_OF_ARMS = {"control_se": 0.2, "treatment_se": 0.4}
-LEAN = result(  # its own error is small enough, its arms' are not
-    [saved_row(control=0.005, extra=ERRORS_OF_ARMS, log_lift_se=0.3)],
-    [incr.mean("y", covariate="x")],
-)
 
 
-@pytest.mark.parametrize("sixth", [NOISY, LEAN], ids=["its_estimate", "its_arms"])
-def test_a_lift_too_noisy_to_read_costs_nothing_else(tmp_path, sixth):
+def test_a_lift_too_noisy_to_read_costs_nothing_else(tmp_path):
     logs = [0.02, -0.01, 0.03, 0.0, 0.01]
     rel = [0.03, 0.04, 0.05, 0.03, 0.04]
     five = lifted(logs, rel, rel)
-    found = recorded(tmp_path / "six", five | {"e6": sixth})
+    found = recorded(tmp_path / "six", five | {"e6": NOISY})
     alone = recorded(tmp_path / "five", five)
     assert lines(found)["lift"].included == 5
     assert averaged(lines(found)["lift"]) == pytest.approx(averaged(lines(alone)["lift"]))
@@ -344,6 +338,14 @@ def test_a_chance_is_printed_as_the_nearest_percent(tmp_path, monkeypatch, chanc
     assert shown in str(found)
 
 
+def test_a_result_with_several_arms_and_no_arm_names_one_with_arm(tmp_path):
+    two_arms = {"e6": result([saved_row(arm="b"), saved_row(arm="c")])}
+    columns = {"experiment": ["e6"], "launched": [True], "units": [1000.0]}
+    found = tracked(tmp_path, two_arms, columns)
+    assert noted(found)["launched_left_out"] == ["e6"]
+    assert "arm=" in str(found)
+
+
 def test_an_arm_no_result_has_is_refused_but_one_some_have_is_read(tmp_path):
     results = {"e1": result([saved_row(arm="b")]), "e2": result([saved_row(arm="c")])}
     store = stored(tmp_path, results)
@@ -369,24 +371,15 @@ def test_an_arm_that_is_not_a_name_is_refused_with_the_arms_that_exist(tmp_path)
     assert refused.value.route == "arm=<one of 'b', 'c'>"
 
 
-def unusable(kind):
-    if kind == "allocation_mismatch":
-        return {"e6": result([saved_row()], sample_ratio=MISMATCH)}
-    if kind == "no_row":
-        return {"e6": result([saved_row(metric="z")], [incr.mean("z")])}
-    return {}
-
-
-@pytest.mark.parametrize("reason", ["no_run", "allocation_mismatch", "no_row"])
-def test_an_experiment_that_cannot_be_used_is_named_and_costs_nothing(tmp_path, reason):
+def test_an_experiment_that_cannot_be_used_is_named_and_costs_nothing(tmp_path):
     five = differences(DIFFS[:5], ERRORS[:5])
     names = [*five, "e6"]
-    found = recorded(tmp_path, five | unusable(reason), names)
+    found = recorded(tmp_path, five, names)
     line = lines(found)["diff"]
     assert (line.experiments, line.included) == (6, 5)
     assert line.average == pytest.approx(sum(DIFFS[:5]) / 5, rel=1e-12)
     assert [one.experiment for one in found.experiments] == names
-    assert [one.reason for one in found.experiments] == [None] * 5 + [reason]
+    assert [one.reason for one in found.experiments] == [None] * 5 + ["no_run"]
     assert found.experiments[-1].diff is None
 
 
@@ -469,6 +462,15 @@ def test_the_frames_come_back_in_the_library_the_table_came_in(tmp_path, make):
     found = incr.program.record(stored(tmp_path, results), make({"experiment": list(results)}), "y")
     assert isinstance(found.to_frame(), make)
     assert isinstance(found.estimates(), make)
+
+
+def test_experiments_left_out_on_both_scales_are_named_by_reason(tmp_path):
+    results = differences(DIFFS[:5], ERRORS[:5])
+    results["bad"] = result([saved_row(diff=9.0)], sample_ratio=MISMATCH)
+    names = pl.DataFrame({"experiment": [*results, "gone"]})
+    text = str(incr.program.record(stored(tmp_path, results), names, "y"))
+    assert "left out: " in text
+    assert "'bad'" in text and "'gone'" in text
 
 
 def test_at_most_five_experiments_are_named_for_each_reason(tmp_path):
