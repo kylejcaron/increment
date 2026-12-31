@@ -28,7 +28,7 @@ from increment.numerics import ALIKE
 from increment.reading import read, schema, source_of, summary_of
 from increment.spec import Spec
 from increment.summary import Summary
-from increment.table_checks import check_table, known_control
+from increment.table_checks import check_table, check_uptake_days, known_control
 from increment.unit_table import NO_NEEDS, UnitTable
 
 CONFIDENCE = 0.80  # of the upper bound that a pilot's variance is raised to
@@ -325,6 +325,7 @@ def _pilot_table(
     if stored := source_of(data):
         data, spec = _units.require(stored, "units")(data, spec)
     if uptake is not None:
+        check_uptake_days(spec)
         days = spec.design.uptake_days
         spec = spec.replace(metrics=(*spec.metrics, conversion(uptake, name="(uptake)", days=days)))
         if log:  # a unit whose days to take up are not over has no value of it yet

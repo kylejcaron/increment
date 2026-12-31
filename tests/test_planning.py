@@ -1568,6 +1568,18 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
             "and control=",
         ),
         (lambda: incr.power(CLUSTERS, lift=0.1, n_control=9), InvalidData, "n_control", "clusters"),
+        (  # a row for each user, which does not say on which day they took up
+            lambda: Baseline.from_data(
+                UPTAKE_DAILY.unique("user_id"),
+                incr.mean("spent"),
+                arm="arm",
+                control="c",
+                design=incr.Encouragement(uptake="took", uptake_days=3),
+            ),
+            InvalidArgument,
+            "date",
+            "without uptake_days=",
+        ),
         (
             lambda: Baseline.from_data(
                 NO_CONTROL_YET, incr.quantile("spent", 0.5), arm="arm", control="c", **DAYS
