@@ -311,6 +311,25 @@ def test_a_ratio_too_weak_at_its_familys_level_is_not_selected_and_lets_none_in(
     ]
 
 
+def test_a_selection_made_again_is_judged_again_at_its_new_cut():
+    """All pass at 0.03, where the first ratio is weak; 0.025 > 0.02 then leaves the second alone
+    at 0.01, where it is weak too: its mean denominators lie 3 errors above zero, t(0.005, 9) = 3.25.
+    """
+    later = [
+        {"y": ten(2, 3, 2, 3, 2), "w": ten(2, 2, 2, 2, 2)},
+        {"y": ten(6, 7, 6, 7, 6), "w": ten(2, 2, 2, 2, 2)},
+    ]
+    pairs = [(Key("a", "t"), WEAK_AT_THE_CUT), (Key("b", "t"), later)]
+    cells = [compare(key, "ratio", *map(centred, arms)) for key, arms in pairs]
+    rows = settle(Spec(metrics=FOUR[:3], fdr=0.03), [*cells, cell("c", z_of(0.025))])
+    found = [(row.selected, row.p_value is None, row.reason) for row in rows]
+    assert found == [
+        (False, True, "weak_denominator"),
+        (False, True, "weak_denominator"),
+        (False, False, "not_selected"),
+    ]
+
+
 def test_constant_clusters_are_refused_with_a_margin_in_units_and_never_selected_without():
     """Nothing gives such a margin a p-value; without one the member only counts."""
     key, constant = Key("a", "t"), {"clusters": (9, 9), "reason": "zero_relative_variance"}
