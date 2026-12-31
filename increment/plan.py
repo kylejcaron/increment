@@ -209,7 +209,9 @@ def _keeping_errors(row: Row, first: Row) -> Row:
     """
 
     def with_error(now: Effect | None, then: Effect | None) -> Effect | None:
-        return None if now is None else replace(now, se=None if then is None else then.se)
+        if now is None or then is None:
+            return now
+        return replace(now, se=then.se, df=then.df)
 
     lift, diff = with_error(row.lift, first.lift), with_error(row.diff, first.diff)
     return replace(row, lift=lift, diff=diff)
