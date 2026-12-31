@@ -87,7 +87,7 @@ def _(daily, incr):
         arm="variant", control="old", unit="user_id", date="day", exposed="joined"
     )
     minutes = incr.mean("minutes", days=14, better="higher")
-    incr.analyze(daily, onboarding, metrics=[minutes])
+    incr.dashboard.table(incr.analyze(daily, onboarding, metrics=[minutes]))
     return minutes, onboarding
 
 
@@ -104,19 +104,17 @@ def _(mo):
 @app.cell
 def _(daily, incr, minutes, onboarding):
     by_country = incr.analyze(daily, onboarding, metrics=[minutes], by="country")
-    by_country
+    incr.dashboard.table(by_country)
     return (by_country,)
 
 
 @app.cell(hide_code=True)
 def _(by_country, mo):
     _open = [row.segment for row in by_country.rows if row.finding == "inconclusive"]
-    _wide = by_country.row(segment="CA")
     mo.md(f"""
     It is tempting to read this as "it works everywhere but in {", ".join(_open)}". That is a
-    mistake. Canada has the fewest users, so its interval is the widest: from
-    {_wide.lift_lower:+.1%} to {_wide.lift_upper:+.1%}. It holds zero, and it also holds the
-    lift of every other country.
+    mistake. Canada has the fewest users, so its interval is the widest. It holds zero, and it
+    also holds the lift of every other country.
 
     **One segment with a clear effect and another without does not make a difference between
     them.** Ask for the difference itself:
@@ -148,7 +146,7 @@ def _(mo):
 @app.cell
 def _(daily, incr, minutes, onboarding):
     by_platform = incr.analyze(daily, onboarding, metrics=[minutes], by="platform")
-    by_platform
+    incr.dashboard.table(by_platform)
     return (by_platform,)
 
 
@@ -177,41 +175,23 @@ def _(mo):
 
 
 @app.cell
-def _(daily, incr, onboarding, pl):
+def _(daily, incr, onboarding):
     spent = [incr.mean("minutes")]
-    so_far = incr.analyze(daily, onboarding, metrics=spent, trend="cumulative").to_frame()
-    each_day = incr.analyze(daily, onboarding, metrics=spent, trend="daily").to_frame()
-    so_far.select(
-        "date", pl.col("control", "treatment").round(1), pl.col("effect").round(3), "finding"
-    ).tail(3)
+    so_far = incr.analyze(daily, onboarding, metrics=spent, trend="cumulative")
+    each_day = incr.analyze(daily, onboarding, metrics=spent, trend="daily")
     return each_day, so_far, spent
 
 
-@app.cell(hide_code=True)
-def _(alt):
-    def lift_chart(frame, x, title, color=None):
-        """The lift as a line, with its interval as a band and a dashed line at zero."""
-        base = alt.Chart(frame).encode(x=x)
-        if color:
-            base = base.encode(color=color)
-        band = base.mark_area(opacity=0.25).encode(
-            y=alt.Y("effect_lower:Q", title="Lift over control", axis=alt.Axis(format="+.0%")),
-            y2="effect_upper:Q",
-        )
-        zero = alt.Chart().mark_rule(color="#666", strokeDash=[4, 4]).encode(y=alt.datum(0))
-        return (band + base.mark_line().encode(y="effect:Q") + zero).properties(
-            width=300, height=200, title=title
-        )
-
-    return (lift_chart,)
-
-
-@app.cell(hide_code=True)
-def _(alt, each_day, lift_chart, so_far):
-    _day = alt.X("date:T", title=None, axis=alt.Axis(format="%-d %b", tickCount=5))
-    (
-        lift_chart(so_far, _day, "Everything so far") | lift_chart(each_day, _day, "Each day alone")
-    ).resolve_scale(y="shared")
+@app.cell
+def _(each_day, incr, mo, so_far):
+    mo.vstack(
+        [
+            mo.md("**Everything so far**"),
+            incr.dashboard.table(so_far),
+            mo.md("**Each day alone**"),
+            incr.dashboard.table(each_day),
+        ]
+    )
     return
 
 
@@ -219,10 +199,10 @@ def _(alt, each_day, lift_chart, so_far):
 def _(mo):
     mo.md(r"""
     The effect starts high and comes down. The single days are noisier, and they show the
-    fading better, because the left chart still carries the good first days.
+    fading better, because "everything so far" still carries the good first days.
 
-    Every one of these rows reads `monitoring`. They are for watching and conclude nothing:
-    with a verdict every day, some day would look good by chance.
+    The days are for watching and conclude nothing: with a verdict every day, some day would
+    look good by chance.
 
     To see the metric itself, draw the two averages instead of the lift:
     """)
@@ -231,7 +211,7 @@ def _(mo):
 
 @app.cell
 def _(alt, each_day):
-    averages = each_day.unpivot(
+    averages = each_day.to_frame().unpivot(
         ["control", "treatment"], index="date", variable_name="average", value_name="minutes"
     )
     alt.Chart(averages).mark_line().encode(
@@ -251,14 +231,10 @@ def _(mo):
 
 
 @app.cell
-def _(alt, daily, incr, lift_chart, onboarding, spent):
-    by_both = incr.analyze(daily, onboarding, metrics=spent, trend="cumulative", by="platform")
-    lift_chart(
-        by_both.to_frame(),
-        alt.X("date:T", title=None, axis=alt.Axis(format="%-d %b")),
-        "Everything so far, by platform",
-        color=alt.Color("segment:N", title="Platform"),
-    ).properties(width=520)
+def _(daily, incr, onboarding, spent):
+    incr.dashboard.table(
+        incr.analyze(daily, onboarding, metrics=spent, trend="cumulative", by="platform")
+    )
     return
 
 
@@ -275,22 +251,21 @@ def _(mo):
 
 
 @app.cell
-def _(alt, daily, incr, lift_chart, onboarding, pl):
-    windows = [incr.mean("minutes", days=days, name=str(days)) for days in range(1, 15)]
-    since_joining = incr.analyze(daily, onboarding, metrics=windows).to_frame()
-    since_joining = since_joining.with_columns(days=pl.col("metric").cast(pl.Int64))
-    lift_chart(
-        since_joining, alt.X("days:Q", title="Days counted since joining"), "Each user's first days"
-    ).properties(width=520)
-    return (since_joining,)
+def _(daily, incr, onboarding):
+    windows = [
+        incr.mean("minutes", days=days, name=f"{days} {'day' if days == 1 else 'days'}")
+        for days in range(1, 15)
+    ]
+    since_joining = incr.analyze(daily, onboarding, metrics=windows)
+    incr.dashboard.table(since_joining)
+    return
 
 
 @app.cell(hide_code=True)
-def _(mo, since_joining):
-    _first, _last = since_joining["effect"][0], since_joining["effect"][-1]
-    mo.md(f"""
-    On the first day the lift is {_first:+.0%}. Over the first 14 days it is {_last:+.0%}. A test
-    stopped after a few days would have promised far too much. The windows are one picture,
+def _(mo):
+    mo.md(r"""
+    The top row is the lift on the first day, the bottom one over all 14 days. A test
+    stopped after a few days would have promised far too much. The windows are one table,
     not 14 tests: choose the one you decide on before you start.
     """)
     return

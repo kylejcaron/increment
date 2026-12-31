@@ -50,7 +50,7 @@ An experiment named by some range is *layered*; the others are *standalone*. The
 
 ### 1.4 Bandit input
 
-`bandit_weights(arms, *, minimize=None, maximize=None, require=None)` (`ban:213-219`).
+`bandit_weights(arms, spec=None, *, minimize=None, maximize=None, require=None, **keywords)`; in 0.1 (`ban:213-219`) there was no `spec` and no keyword of one. `arms` that is a `Mapping` holds the sums, as below, and takes no `spec` and no keyword of one; a value that is neither a mapping nor a table (`None`, text, a number, a list, a tuple or a set) is refused after the goal (A1); anything else is read as a table (§1.5).
 
 - `arms`: a `Mapping` of 2 to 50 arm keys (text of §1.2) to a `Mapping` of metric name to summary (`ban:106-125`). Arms are used in sorted key order (by code point, which is also UTF-8 byte order), whatever order they come in (`ban:118`).
 - A **summary** is a `Mapping` with exactly the fields `n, successes` (*yes or no per unit*) or `n, mean` with or without `sd` (*a number per unit*) (`ban:128-141`). A metric is of one kind in all arms; the first arm in key order sets it (`ban:185-191`).
@@ -67,7 +67,20 @@ An experiment named by some range is *layered*; the others are *standalone*. The
 | `sd` | `n >= 2`; else taken as unknown and never looked at | a number as above, not negative; `-0.0` passes (`ban:162-173`) |
 | bar value | always | a number as above (`ban:100-102`); for a yes or no metric also strictly between 0 and 1 (`ban:270-274`) |
 
-The caller computes the summaries. `sd` is meant with divisor `n - 1` (`bguide:106-107`); the formulas of §3.2 use `(n - 1) s²` as the sum of squares.
+With a mapping the caller computes the summaries. `sd` is meant with divisor `n - 1` (`bguide:106-107`); the formulas of §3.2 use `(n - 1) s²` as the sum of squares.
+
+### 1.5 A table in place of the sums
+
+Added after 0.1, as are `units` and the notes' `metric` and `arm` (§13): the rules are those of `increment/assignment/bandits.py`, checked against no saved call.
+
+`arms` may be a table with a row per unit (in memory or in a warehouse) or a `Summary`, with `spec` and its keywords saying how to read it. The core's reader gives each arm's moments of the goal's and the bar's metric, so `missing=`, `cap=` and `floor=` act before the rule; a warehouse adds up in the warehouse. Then:
+
+- A conversion is `n, successes`. A mean is `n`, the mean and the standard deviation with divisor `n - 1`, 0 with fewer than two values. An arm without a value has no results, `n = 0`. From here on the rules are those of a mapping.
+- The arms are those of the table and those that only `design=`'s allocation names; its shares are not used. No arm is compared with another, so none needs to be the control.
+- A goal or bar is `incr.mean` or `incr.conversion` without `covariate=`, `prior=`, `days=`, `method=` or a margin; `by=`, `trend=`, `sequential=`, `date=`, whole clusters and other designs are refused (`unsupported`), before data is read. Other metrics of `metrics=` are not read. A `Summary` must hold each metric as the call declares it (`unknown_metric`) and be of neither clusters nor an encouragement; nor made with other `arm=`, `unit=` or `exposed=` than the call names (`conflicting_option`). In one from statistics, an arm with units and no row of the goal or the bar, or without the `sd` of two or more values, is `missing_values`.
+- An arm the allocation lacks is `undeclared_arm`; fewer than 2 or more than 50 arms is `out_of_range`; an empty arm label is `invalid_option`.
+- A mean's average and standard deviation are held to the sizes of §1.4, as a mapping's are: beyond `1e±100` is `out_of_range`, on `metrics`. Sums that the reader cannot hold at all it refuses first, as `not_representable`.
+- The result also has `units`, those behind the sums (the triggered units where a source has a trigger), and `notes`: the reader's cautions about arm labels, about the units as a whole and about values left out or limited of the goal and the bar, as `incr.analyze` gives them.
 
 ## 2. The variants
 
@@ -114,6 +127,8 @@ If `Σ fall > 0`, `right_k += (Π_j miss_j) · fall_k / Σ fall`; the scaling ta
 ### 2.4 From chances to weights (`ban:199-210`)
 
 `raw_k = 10000 · (0.10/K + 0.90 · p_k)`; `w_k = floor(raw_k)`; the `10000 - Σ w` leftover points go one each to the largest `raw_k - w_k`, a tie to the earlier key. The leftover count is 0 to `K`: all 50 equal arms floor to 199 in floats and each gets a point back (`bandit.arms.count`).
+
+**Steered weights** (`steered`): the same rounding of `10000 · p_k` alone, with no even tenth in it. Then every arm at 0 is raised to 1, and each point comes from whichever arm is largest at that moment, the first on a tie. A caller that draws the even tenth first, with chance `even_bps` = 1000, and then draws the steered weights for the rest, gives each arm the chance `arms` states to within two basis points. The exception is the leaders: tied leaders share the points taken, and in total they are short by a further 0.9 or so of a basis point for each arm raised, on top of the rounding.
 
 ## 3. The metric kinds
 
@@ -176,7 +191,7 @@ Nothing is registered or stored by the package. The caller archives configuratio
 
 `[{"key":<k1>,"weight_bps":<w1>},{"key":<k2>,"weight_bps":<w2>},...]`
 
-in key order, no spaces, weights in decimal, keys as JSON strings that escape only `"`, `\`, the five short forms `\b \t \n \f \r`, and other code points below U+0020 as `\u00xx` with lower-case hex. `/`, U+007F, U+2028 and everything above stay as they are (`directed.revision_escapes`). It is what Python's `json.dumps(arms, ensure_ascii=False, separators=(",", ":"))` writes. It names the weights and keys only: not the results, the goal or the chances (`bandit.revision`).
+in key order, no spaces, weights in decimal, keys as JSON strings that escape only `"`, `\`, the five short forms `\b \t \n \f \r`, and other code points below U+0020 as `\u00xx` with lower-case hex. `/`, U+007F, U+2028 and everything above stay as they are (`directed.revision_escapes`). It is what Python's `json.dumps(arms, ensure_ascii=False, separators=(",", ":"))` writes. It names the weights and keys only: not the results, the goal or the chances (`bandit.revision`). `even_bps`, `steered` and `expected` are not in it, so records with equal `arms` share a revision.
 
 ## 6. Unavailable results
 
@@ -265,7 +280,7 @@ A direct request for a layered experiment is T2 because serving it would bypass 
 | G5 | `require` | the goal's metric: `must name a metric other than the one to {minimize or maximize}` | `ban:94-95` | valid | `guide.bandit.refusal` |
 | G6 | `require.{metric}` | not one side: `must be {"at_least": bar} or {"at_most": bar}` | `ban:96-98` | input | `bandit.refuse.goal` |
 | G7 | `require.{metric}.{side}` | not a number of §1.4: SIZE | `ban:100-102` | input | `bandit.bar.values` |
-| A1 | `arms` | not a mapping of 2..50: `must map each of 2 to 50 arm keys to that arm's results` | `ban:108-112` | valid | `bandit.refuse.arms` |
+| A1 | `arms` | not 2..50 arms: `must map each of 2 to 50 arm keys to that arm's results` | `ban:108-112` | valid | `bandit.refuse.arms` |
 | A2 | `arms` | a key that is not text (§1.2): `must have keys that are nonempty strings of valid Unicode text` | `ban:113-117` | input | `bandit.refuse.arms` |
 | A3 | `arms.{arm}` | not a mapping: `must map each metric name to the arm's results on it` | `ban:120-123` | input | `bandit.refuse.arms` |
 | G8 | `minimize`, `maximize` or `require` | no arm has the metric: `must name a metric the arms report; none reports {metric}` | `ban:257-259` | input | `bandit.refuse.goal` |
@@ -279,7 +294,7 @@ A direct request for a layered experiment is T2 because serving it would bypass 
 | A11 | `….sd` | `n >= 2` and not such a number, or negative: `must be a finite number that is 0, or from 1e-100 through 1e100` | `ban:167-172` | input | `bandit.refuse.results` |
 | G9 | `require.{metric}.{side}` | yes or no metric and bar not strictly inside 0..1: `must be above 0 and below 1 for a yes or no metric` | `ban:270-274` | valid | `bandit.bar.values` |
 
-**Not coded.** A wrong call shape (a positional goal, an unknown keyword, a missing argument) is Python's `TypeError` (`bandit.inputs.types`, `evaluator.object`). The saved calls hold no other uncoded error from these functions' arguments.
+**Not coded.** A goal passed by position is taken as `spec`, and the call is refused with `missing_option` on `minimize`. A missing `arms`, or more than two arguments by position, is still Python's `TypeError` (`bandit.inputs.types`, `evaluator.object`). The saved calls hold no other uncoded error from these functions' arguments.
 
 ### 7.4 Two faults, and the error itself
 
@@ -368,4 +383,4 @@ Limits: 50 arms because time grows with the square of the count (`bguide:358-360
 
 **Membership** (`ty:6-13`), in this order: `protocol` 1 · `revision` · `holdout` its key · `group` `held_out` or `eligible` · `group_bps` that group's probability.
 
-**Bandit weights** (`ty:38-44`), in this order: `revision` §5.2 · `arms` list of `{key, weight_bps}` in key order, fit to pass as an experiment's `arms` · `chance_clears_bar` arm to `play_k`, 4 decimals, or null (§6) · `chance_right_pick` arm to `p_k`, 4 decimals; rounded, so it need not total 1.
+**Bandit weights** (`ty:38-44`), in this order: `revision` §5.2 · `arms` list of `{key, weight_bps}` in key order, fit to pass as an experiment's `arms` · `chance_clears_bar` arm to `play_k`, 4 decimals, or null (§6) · `chance_right_pick` arm to `p_k`, 4 decimals; rounded, so it need not total 1 · `even_bps` 1000 · `steered` list of `{key, weight_bps}` from §2.4 · `expected` arm to its centre (§3), not rounded, or null without results · `notes` list of `{code, message, metric, arm, details}`, the reader's cautions about a table's values, empty from a mapping · `units`, only from a table or a `Summary`.

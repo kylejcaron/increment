@@ -7,6 +7,7 @@ table to compare with: a user may be seen twice, and a row without a user is nob
 
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import cache
 from itertools import product
@@ -197,6 +198,33 @@ def same(one: str | dict, other: str | dict) -> bool:
     )
 
 
+@pytest.mark.integration
+def test_a_bandit_reads_a_table_in_a_warehouse_as_it_reads_a_dataframe(con):
+    said = {
+        "arm": "arm",
+        "unit": "user",
+        "metrics": [incr.mean("y"), incr.conversion("hit")],
+        "maximize": "y",
+        "require": {"hit": {"at_least": 0.3}},
+    }
+    wanted = incr.assignment.bandit_weights(SOUND, **said)  # no control: a bandit has none
+    found = incr.assignment.bandit_weights(_stored(con, "bandit", SOUND), **said)
+    assert found.arms == wanted.arms and found.units == wanted.units == N
+    assert found.chance_right_pick == pytest.approx(wanted.chance_right_pick, abs=1e-4)
+    assert found.chance_clears_bar == pytest.approx(wanted.chance_clears_bar, abs=1e-4)
+    assert found.expected == pytest.approx(wanted.expected)
+
+
+@pytest.mark.integration
+def test_a_bandit_counts_the_units_a_trigger_picked(con):
+    said = {"metrics": [incr.mean("y"), incr.conversion("hit")], "maximize": "y"}
+    log = _log(con, "none", SOUND)
+    events = incr.measure.Events(con.table("events"), time="at")
+    fired = replace(log, trigger=incr.measure.occurred(events, where=ibis._.user < 90))
+    found = incr.assignment.bandit_weights(fired, **said)
+    assert found.units == 90  # users 0 to 89 of the 160 assigned
+
+
 @cache
 def of_frame(name: str, metric: str, design: str, *, log: bool = False) -> str | dict:
     fault = FAULTS[name]
@@ -271,3 +299,45 @@ def test_a_ratio_of_a_column_to_itself_has_one_answer_wherever_it_is(con):
 @pytest.mark.parametrize("name", FAULTS)
 def test_a_bad_table_has_one_answer_under_every_design(name, con):
     assert not differences(con, name, OTHERS)
+
+
+def test_an_interleaved_table_in_a_warehouse_gives_the_rows_of_a_dataframe(con):
+    users = [f"u{i}" for i in range(40)]
+    clicks = np.random.default_rng(8).poisson(2.0, 80)
+    credit = pl.DataFrame(
+        {"user": users * 2, "ranker": ["current"] * 40 + ["new"] * 40, "clicks": clicks, "spare": 0}
+    )
+    call = {
+        "unit": "user",
+        "arm": "ranker",
+        "control": "current",
+        "design": incr.Interleaved(first_picks={"current": 90, "new": 110}),
+        "metrics": [incr.mean("clicks", cap=4.0)],
+    }
+    stored = con.create_table("interleaved_credit", credit.to_arrow())
+    assert incr.analyze(stored, **call).rows == incr.analyze(credit, **call).rows
+    sent = incr.warehouse.sql(
+        stored, incr.Spec(**call)
+    ).lower()  # the statement that fetches the rows
+    assert all(name in sent for name in ("user", "ranker", "clicks")) and "spare" not in sent
+    assert "group by" not in sent
+
+
+@pytest.mark.integration
+def test_a_stored_interleaved_table_that_cannot_be_read_is_refused(con):
+    frame = pl.DataFrame(
+        {"user": ["u0", "u1"] * 2, "ranker": ["current"] * 2 + ["new"] * 2, "clicks": [1, 2, 3, 4]}
+    )
+    held = ibis.memtable(frame.to_arrow())
+    short = con.create_table("interleaved_short", frame.to_arrow())
+    for data, column, code in ((held, "clicks", "unsupported"), (short, "click", "unknown_column")):
+        with pytest.raises(incr.IncrementError) as raised:
+            incr.analyze(
+                data,
+                unit="user",
+                arm="ranker",
+                control="current",
+                design=incr.Interleaved(),
+                metrics=[incr.mean(column)],
+            )
+        assert raised.value.code == code and raised.value.route

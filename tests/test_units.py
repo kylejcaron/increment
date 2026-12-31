@@ -56,6 +56,16 @@ SCHEDULE = incr.switchback.Schedule(
     incr.switchback.Paired(shared=False, washout=0, observe=1), control="a"
 )
 
+# A row per user and ranker: what a user clicks whoever ranks, and a little more from "b".
+CREDIT = pl.DataFrame(
+    {
+        "arm": np.repeat(["a", "b"], 240),
+        "id": np.tile(np.arange(240), 2),
+        "clicks": np.tile(np.random.default_rng(12).poisson(1.0, 240), 2)
+        + np.random.default_rng(13).poisson(np.repeat([1.0, 1.25], 240)),
+    }
+)
+
 MOVED = incr.Encouragement(uptake="took", exclusion="it says nothing else")
 # Fitted on the table's own rows, with an outcome made of their columns.
 INDEX = incr.surrogate.fit(
@@ -143,6 +153,14 @@ EXAMPLES = {
             at=1,
             scale="diff",
             no_error=NO_RATIO,
+        ),
+    },
+    "interleaved": {
+        "a count": Example(
+            incr.mean("clicks"),
+            CREDIT,
+            given={"design": incr.Interleaved(), "unit": "id"},
+            no_error=SET,
         ),
     },
     "quantile": {

@@ -184,7 +184,7 @@ result.save("checkout.result")  # incr.load("checkout.result") gives it back
 incr.dashboard.html(users, plan, path="checkout.html", title="New checkout")
 ```
 
-The page opens in any browser and needs no network: the answer first, then every number behind it.
+The page is drawn by an extra: `pip install "increment[dashboard]"`. It opens in any browser and needs no network. Readout has the answer, Health the checks of the data, and Report a sheet to print with every number as CSV.
 
 ## Next
 

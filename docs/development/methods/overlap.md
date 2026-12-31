@@ -239,7 +239,7 @@ Reported per comparison: the true effect from the group tables; the share of **a
 | `prepare_interactions` from history tables and YAML definitions | the package finding each unit's arms and outcomes itself; experiments with other dates in one family | §12, run on the page's own records; or `exposures.units()` per experiment, joined on the unit (run on DuckDB). One call per set of dates |
 | certified list of experiments, `incomplete_inventory` | intervals withheld when the list may be incomplete | the user names the experiments |
 | registration before launch, plan and family digests, `from_json` with a pinned digest, formats 1 and 2, replay | tamper evidence | save the call; `to_frame()` |
-| `VerifiedInteractionAttachment`, the interaction pages of the dashboard | | the dashboard unit draws these rows |
+| `VerifiedInteractionAttachment`, the interaction pages of the dashboard | | the Explore tab draws these rows, from `interactions=incr.overlap.scan(..., experiment=)` |
 | `benefit` / `difference` per claim | nothing in the numbers (§3) | read `finding` |
 | the 8 x 8 covariance of the comparisons | the variance of a sum of comparisons | `sum_g c_g d_g v_g` from `to_frame("groups")`: `v = sd^2 / n` |
 | two archives, one per experiment | | two arm columns, each from its own `compiled.arms` |
