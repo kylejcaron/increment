@@ -13,7 +13,7 @@ from typing import Any, ClassVar, NamedTuple
 import narwhals as nw
 import numpy as np
 
-from increment.cells import FIRST_ERRORS, NEVER_MEMBER, NOTES, Note
+from increment.cells import NEVER_MEMBER, NOTES, Note
 from increment.cells import REASONS as ROW_REASONS
 from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
@@ -359,10 +359,9 @@ def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
 
 def _error(row: ResultRow, scale: str) -> float | None:
     """The error a segment is compared by: that of its own users, where the row keeps it; else the
-    row's own, or the one that the selection's level withheld.
+    row's own.
     """
-    own = getattr(row, ERRORS[scale])
-    return row.extra.get(ALONE[scale], row.extra.get(FIRST_ERRORS[scale]) if own is None else own)
+    return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
 
 
 def _shared(row: ResultRow, scale: str) -> float:
@@ -427,6 +426,11 @@ def _plain(label: str) -> str:
 
 def _about(key: Iterable[str | None]) -> str:
     return ", ".join(_plain(one) for one in key if one is not None) or "all"
+
+
+def _withheld(row: ResultRow) -> str | None:
+    """The reason a segment's own interval is not shown, though it still takes part."""
+    return "weak_denominator" if row.reason == "weak_denominator" else None
 
 
 def _why_lost(row: ResultRow, scale: str) -> str:
@@ -632,11 +636,12 @@ def _effects(
             for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
                 half = z * math.sqrt(variance)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
-                drawn[row.segment] = [*ends, float(weight), lost]
+                drawn[row.segment] = [*ends, float(weight), lost or _withheld(row)]
     used = {row.segment for row in group.used}
 
     def without(row: ResultRow) -> list[object]:
-        return [*[None] * 4, reason if row.segment in used else _why_lost(row, scale)]
+        own = reason if row.segment in used else _why_lost(row, scale)
+        return [*[None] * 4, _withheld(row) or own]
 
     names = ("shrunk", "shrunk_lower", "shrunk_upper", "weight", "reason")
     return [

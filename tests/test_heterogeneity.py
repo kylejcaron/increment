@@ -560,17 +560,16 @@ def test_a_segment_is_compared_whatever_the_selection_withholds(tmp_path):
     assert [row.finding for row in expected.rows] == ["differs"] * 2
 
     def learned(answer):
-        """What the others teach of each segment; its own interval stays as its result has it."""
-        return [
-            (one.segment, one.scale, one.reason, one.shrunk, one.weight) for one in answer.segments
-        ]
+        """What the others teach of each segment: its drawn value and weight."""
+        return [(one.segment, one.scale, one.shrunk, one.weight) for one in answer.segments]
 
-    for result in (picked, incr.load(tmp_path / "result.json")):
-        found = HET.test(result)
+    frame = picked.to_frame("full")
+    for source in (picked, incr.load(tmp_path / "result.json"), frame):
+        found = HET.test(source)
         assert (found.rows, learned(found)) == (expected.rows, learned(expected))
-        assert {one.effect_lower for one in found.segments if one.segment == "z"} == {None}
-        assert HET.rollout(result).rows == HET.rollout(plain).rows
-    assert "_first" not in repr(picked.rows) + str(picked.to_frame("full").columns)
+        own = [one for one in found.segments if one.segment == "z"]
+        assert [(one.effect_lower, one.reason) for one in own] == [(None, "weak_denominator")] * 2
+    assert HET.rollout(picked).rows == HET.rollout(plain).rows
 
 
 def test_a_segment_without_one_of_the_arms_is_lost_to_counts():

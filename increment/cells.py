@@ -82,9 +82,6 @@ REASONS = {
 # no family and is not counted when a level is split. "too_few_units" is so only by segment: in rows
 # that are not split it stays, as one that is surely not selected.
 NEVER_MEMBER = frozenset({"no_units", "too_few_units"})
-# Where a row keeps the errors of its first cut, hidden, when the selection's stricter one withholds
-# them: whether a segment is compared with the others must not depend on its effect.
-FIRST_ERRORS = {"lift": "_first_log_lift_se", "diff": "_first_diff_se"}
 # A row without a p-value for one of these stays among the metrics selected together, as one that
 # is surely not selected; for any other reason the selection itself is refused.
 NEVER_SELECTED = frozenset(

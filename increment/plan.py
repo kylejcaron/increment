@@ -12,12 +12,12 @@ from typing import TYPE_CHECKING
 
 from increment import _units
 from increment.cells import (
-    FIRST_ERRORS,
     NEVER_MEMBER,
     NEVER_SELECTED,
     REASONS,
     Cell,
     Decision,
+    Effect,
     Key,
     Row,
     Test,
@@ -204,10 +204,15 @@ def _cut_selected(
 
 
 def _keeping_errors(row: Row, first: Row) -> Row:
-    """`row`, which the selection's level left without errors, with those of its first cut."""
-    found = {FIRST_ERRORS["lift"]: first.lift, FIRST_ERRORS["diff"]: first.diff}
-    errors = {name: one.se for name, one in found.items() if one and one.se is not None}
-    return replace(row, extra={**row.extra, **errors})
+    """`row`, which the selection's level left without errors, with those of its first cut: the
+    segments are compared by them, whatever the selection withholds. Its points stay, and no ends.
+    """
+
+    def with_error(now: Effect | None, then: Effect | None) -> Effect | None:
+        return None if now is None else replace(now, se=None if then is None else then.se)
+
+    lift, diff = with_error(row.lift, first.lift), with_error(row.diff, first.diff)
+    return replace(row, lift=lift, diff=diff)
 
 
 def _cut_again(row: Row, first: Row) -> Row:
