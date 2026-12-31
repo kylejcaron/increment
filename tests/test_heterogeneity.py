@@ -1001,6 +1001,16 @@ def normal_power(lift, variance, level=0.05):
     return stats.norm.sf(beyond - away) + stats.norm.sf(beyond + away)
 
 
+def t_power(lift, cells, level=0.05):
+    """Student's t moved by the distance at Welch and Satterthwaite's degrees of freedom over the
+    four cells, each (variance of one unit over the mean squared, units, units or clusters)."""
+    c = np.array([u / n for u, n, _ in cells])
+    m = np.array([one for _, _, one in cells], dtype=float)
+    df = c.sum() ** 2 / (c * c / (m - 1)).sum()
+    away, beyond = math.log1p(lift) / math.sqrt(c.sum()), stats.t.isf(level / 2.0, df)
+    return stats.nct.sf(beyond, df, away) + stats.nct.cdf(-beyond, df, away)
+
+
 def test_a_pair_of_typed_baselines_is_sized_beside_a_long_term_metric():
     """It takes a lift alone, which the metric of the plan does not change."""
     pair = HET.Pair(MEAN, shares=HALVES)
@@ -1015,7 +1025,7 @@ def test_a_pair_of_segments_is_sized_on_whole_cells():
 
     def by_hand(n):  # an odd unit goes to the first segment
         first, second = n - n // 2, n // 2
-        return normal_power(0.10, 0.25 * 2 / first + 1.0 * 2 / second)
+        return t_power(0.10, [(0.25, first, first)] * 2 + [(1.0, second, second)] * 2)
 
     plan = incr.sample_size(pair, lift=0.10)
     n = plan.n_treatment
@@ -1023,8 +1033,9 @@ def test_a_pair_of_segments_is_sized_on_whole_cells():
     assert by_hand(n) >= 0.8 > by_hand(n - 1)
     assert incr.power(pair, lift=0.10, n_control=101).power == SAME(by_hand(101))
     plan = incr.power(pair, lift=0.10, n_control=300, n_treatment=100)
-    variance = (0.25 + 1.0) * (1 / 50 + 1 / 150)
-    assert plan.power == SAME(normal_power(0.10, variance))
+    assert plan.power == SAME(
+        t_power(0.10, [(0.25, 50, 50), (0.25, 150, 150), (1.0, 50, 50), (1.0, 150, 150)])
+    )
     either = incr.mde(pair, n_control=500)
     assert either.lift > 0.0 and either.power == SAME(0.8)
     found = incr.mde(pair, n_control=500, alternative="less")
@@ -1033,6 +1044,12 @@ def test_a_pair_of_segments_is_sized_on_whole_cells():
         incr.power(pair, lift=found.lift * (1 - 1e-6), n_control=500, alternative="less").power
         < 0.8
     )
+    few = incr.power(pair, lift=2.0, n_control=10, n_treatment=10).power  # the Normal says 0.3425
+    assert few == SAME(t_power(2.0, [(0.25, 5, 5)] * 2 + [(1.0, 5, 5)] * 2))  # 0.2977
+    shops = incr.Baseline.mean(10.0, 5.0, cluster_size=20.0, icc=0.1)
+    unit = shops.effective_variance / shops.average**2
+    found = incr.power(HET.Pair(shops, shares=HALVES), lift=0.5, n_control=84).power
+    assert found == SAME(t_power(0.5, [(unit, 42, 3)] * 4))  # 0.2751, on 8 degrees of freedom
 
 
 @pytest.mark.parametrize(
