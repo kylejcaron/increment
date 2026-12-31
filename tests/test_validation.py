@@ -211,6 +211,9 @@ def test_a_moved_number_reads_in_one_unit_in_its_row_and_its_closing(tmp_path, c
     printed = capsys.readouterr().out
     assert cells(printed)[2:] == ["60.0%", "CHANGED, was 82%"]
     assert "It found 60.0% (CHANGED, was 82%)." in printed
+    (tmp_path / "guide.md").write_text("0.83")
+    main(["guide"], {"guide": (asked,)}, tmp_path)
+    assert "It found 60.0% (not in docs)." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("given", [{"tried": "a?"}, {"tried": "a?", "right": "5%"}])

@@ -227,16 +227,11 @@ def _answer(
     got: dict[str, str] = {}
     for one, entries in done:
         for (key, figure), entry in zip(one.figures.items(), entries, strict=True):
-            moved = f"CHANGED, was {entry.was}"
-            got[key] = f"{entry.got} ({moved})" if entry.kind == "moved" else entry.got
+            off = f"CHANGED, was {entry.was}" if entry.kind == "moved" else "not in docs"
+            got[key] = entry.got if entry.kind == "same" else f"{entry.got} ({off})"
             if not (figure.tried and figure.right and figure.verdict):
                 continue
-            if entry.kind == "same":
-                word = figure.verdict
-            elif entry.kind == "moved":
-                word = moved
-            else:
-                word = "not in docs"
+            word = figure.verdict if entry.kind == "same" else off
             seen = f"{entry.got} ± {entry.noise}" if entry.noise else entry.got
             rows.append((figure.tried, figure.right, seen, word))
     how = section.how.format(runs=f"{runs:,}")
