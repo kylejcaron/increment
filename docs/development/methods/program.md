@@ -31,7 +31,7 @@ A zero count gives no estimate.
 
 The code applies these rules in order:
 
-1. An observational design leaves the experiment out on both scales (`not_randomized`); any other design that is not randomized (an encouragement, an interleaving) does the same with `other_design`.
+1. An observational design leaves the experiment out on both scales (`not_randomized`); any design other than randomized or a switchback (an encouragement, an interleaving) does the same with `other_design`.
 2. A sample ratio mismatch leaves the experiment out: `allocation_mismatch`, or `trigger_mismatch` where the sample ratio's reason is `triggered` (`mismatch_code` in `increment/sample_ratio.py`).
 3. A row with looks: if it has no point on either scale, its own reason is kept. A long-term metric is left out (`shared_index`). Otherwise it is read plain.
 4. Any other row: a scale with no estimate keeps its own reason where it has one, else `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms is read plain; otherwise the row is read as estimated.

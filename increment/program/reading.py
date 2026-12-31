@@ -13,6 +13,7 @@ from increment.result import Result, ResultRow
 from increment.sample_ratio import mismatch_code
 
 SCALES = ("lift", "diff")
+READ_DESIGNS = ("randomized", "sequential", "switchback")  # a switchback's windows are randomized
 SMALL_ARMS = 2000  # a smaller arm with fewer units than this makes its estimate noisy
 
 REASONS = {
@@ -67,7 +68,7 @@ def read(result: Result, metric: str, arm: str | None = None) -> Read:
     design, looks = result.spec.design, result.spec.sequential is not None
     if design is not None and design.kind == "observational":
         reason = "not_randomized"
-    elif design is not None and design.kind != "randomized":
+    elif design is not None and design.kind not in READ_DESIGNS:
         reason = "other_design"
     elif spec_metric is None or row is None:
         row, reason, looks = None, "no_row", False

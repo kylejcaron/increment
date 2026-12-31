@@ -9,6 +9,7 @@ import pytest
 import increment as incr
 from increment.program.reading import read
 from increment.sample_ratio import SampleRatio
+from increment.switchback import Coin, draw
 
 from .program_support import MISMATCH, UNAVAILABLE, arms_row, result, row
 
@@ -21,6 +22,13 @@ def welch(se_c, n_c, se_t, n_t):
 
 LOOKS = incr.Sequential(method="asymptotic")
 COVARIATE = [incr.mean("y", covariate="x")]
+SWITCHBACK = draw(
+    Coin(probability={"b": 0.4}, shared=False, washout=0, observe=1),
+    units=["n", "s", "e", "w"],
+    cycles=30,
+    seed=3,
+    control="a",
+)
 LONG_TERM = [dataclasses.replace(incr.mean("y"), kind="long_term")]
 UNEVEN = {"n_control": 9000, "n_treatment": 1000}
 NO_LIFT = {"lift": None, "log_lift_se": None}
@@ -40,6 +48,12 @@ def case(name, source, *, metric="y", arm=None, both=None, **scales):
 
 CASES = [
     case("plain-mean-as-estimated", result([arms_row()]), lift=OWN_LIFT, diff=OWN_DIFF),
+    case(
+        "switchback-is-randomized-as-estimated",
+        result([arms_row()], design=SWITCHBACK),
+        lift=OWN_LIFT,
+        diff=OWN_DIFF,
+    ),
     case(
         "observational-not-randomized",
         result([arms_row()], design=incr.Observational(adjust=["x"])),
