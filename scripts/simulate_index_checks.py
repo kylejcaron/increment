@@ -154,8 +154,8 @@ def _levels(params: dict, rng: np.random.Generator) -> dict[str, Any]:
     check = incr.surrogate.check(index, tables, arm="arm", control="c")
     uneven, several = check.uneven()
     trend = check.trend()
-    left_out = trend.lower is not None and (trend.lower > 0 or trend.upper < 0)
-    return {"uneven": uneven / several if several else None, "trend": int(left_out)}
+    left_out = None if trend.lower is None else int(trend.lower > 0 or trend.upper < 0)
+    return {"uneven": uneven / several if several else None, "trend": left_out}
 
 
 def _many(rng: np.random.Generator, n: int, columns: int, kind: str) -> pl.DataFrame:
@@ -306,7 +306,7 @@ def _summary(values: list[float]) -> tuple[int, float, float]:
 def _table_rows(name: str, setting: Setting, runs: list[dict[str, Any]]) -> list[str]:
     """One row per measure: runs, the value with one standard error, and the bar's verdict."""
     rows = []
-    for key in runs[0]:
+    for key in dict.fromkeys(k for run in runs for k in run):
         values = [run[key] for run in runs if run.get(key) is not None]
         if not values:
             continue
@@ -380,9 +380,10 @@ def run(out: Path, names: list[str], seed: int, scale: float, jobs: int) -> None
         folder = out / name / f"seed{seed}"
         folder.mkdir(parents=True, exist_ok=True)
         for block, start in enumerate(range(0, total, BLOCK)):
+            stop = min(total, start + BLOCK)
             path = folder / f"block-{block:05d}.json"
-            if not path.exists():
-                pending.append((name, seed, start, min(total, start + BLOCK), path))
+            if not path.exists() or len(json.loads(path.read_text())["runs"]) != stop - start:
+                pending.append((name, seed, start, stop, path))
     with ProcessPoolExecutor(jobs) as pool:
         for name, path, seconds in pool.map(_run_block, pending):
             print(f"{name} {path.name}: {seconds:.1f} s", flush=True)
