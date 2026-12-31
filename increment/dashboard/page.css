@@ -121,9 +121,11 @@ button.badge { font-family: inherit; cursor: pointer; }
 .tabs [role="tab"]:hover { color: var(--accent); }
 .tabs [role="tab"][aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
 @media print {
-  #theme, .masthead, .experiment-hero, .navigation, #panel, [role="tabpanel"] { display: none !important; }
-  [role="tabpanel"][data-when="tab:report"] { display: block !important; }
-  .card { overflow: visible; } .card table { font-size: 11px; } .card .interval { white-space: normal; }
+  .masthead, .navigation, #panel { display: none !important; }
+  /* The Report alone goes to paper; a page without it prints the tab that is open. */
+  .shell:has([data-when="tab:report"]) :is(.experiment-hero, [role="tabpanel"]) { display: none !important; }
+  .shell [role="tabpanel"][data-when="tab:report"] { display: block !important; }
+  .card { overflow: visible; zoom: .7; } /* its widest table fits on A4 */
 }
 
 /* The results card. */
