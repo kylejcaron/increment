@@ -256,7 +256,7 @@ def test_few_clusters_use_the_t_distribution(clusters, alpha, lift):
         pytest.param("two-sided", "lift", None, -0.7, 25, 24, marks=pytest.mark.slow),
         pytest.param("two-sided", "lift", None, 1.2, 45, 9, marks=pytest.mark.slow),
         pytest.param("less", "diff", 0.10, 0.0, 30, 24, marks=pytest.mark.slow),
-        # Past exact.WHOLE, which takes this many tables, each analysed for the expected power.
+        # Past exact.WHOLE, which takes this many tables; bisected per row by by_the_verdicts.
         pytest.param("less", "diff", 0.10, 0.0, 100, 90, marks=pytest.mark.slow),
     ],
 )
@@ -269,18 +269,10 @@ def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
         metrics=[incr.conversion("y", **role)], alternative=side if margin is None else "two-sided"
     )
     null = 0.0 if margin is None else (-margin if side == "greater" else margin)
-    test, expected = cells.Test(0.05, side, null, scale), 0.0
-    for x_c in range(n_control + 1):
-        for x_t in range(n_treatment + 1):
-            chance = stats.binom.pmf(x_c, n_control, 0.35)
-            chance *= stats.binom.pmf(x_t, n_treatment, 0.35 * (1 + lift))
-            if chance < 1e-10:  # all such tables together add less than the tolerance
-                continue
-            arms = bernoulli("y", n_control, x_c), bernoulli("y", n_treatment, x_t)
-            if compare(cells.Key("y", "t"), "conversion", *arms).cut(test).rejected:
-                expected += chance
+    test = cells.Test(0.05, side, null, scale)
     sizes = {"n_control": n_control, "n_treatment": n_treatment}
     plan = incr.power(Baseline.conversion(0.35), spec, lift=lift, **sizes)
+    expected = by_the_verdicts(test, 0.35, lift, n_control, n_treatment)
     assert plan.power == pytest.approx(expected, abs=1e-5)
 
 
