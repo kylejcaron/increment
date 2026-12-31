@@ -119,7 +119,7 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 m ± sqrt(h² + t² · S̄)
 ```
 
-on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: it claims no coverage. Where the gaps agree within their errors, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
+on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: it claims no coverage. Where the gaps are equal to rounding, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
 
 **The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ_groups mean(r²/(v+t))`, `r` the residuals of the average and `F` the chi-square cdf (`slope.spread_mean`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
 
