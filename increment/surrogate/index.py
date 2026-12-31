@@ -4,7 +4,7 @@ Formulas: docs/development/methods/surrogate.md.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from os import PathLike
@@ -17,6 +17,7 @@ from narwhals.dependencies import is_ibis_table
 from increment import compare
 from increment.cells import Note
 from increment.columns import open_table, read_numbers
+from increment.design import label
 from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.metrics import conflict
@@ -236,6 +237,36 @@ class Index(Printed):
         )
         added = nw.new_series(name, total, nw.Float64, backend=frame.implementation)
         return frame.with_columns(added.fill_nan(None)).to_native()
+
+    def tenths_of(self, table: Any, arm: str, labels: Collection[str], name: str) -> Any:
+        """The table's users in the arms `labels` with no null or NaN in the outcome or index
+        columns, each with its tenth of the index in the column `name`.
+
+        A dataframe comes back as one of the same library; an Ibis table gets an expression.
+        """
+        lazy = is_ibis_table(table)
+        frame = nw.from_native(table) if lazy else open_table(table, "table")
+        held = frame.collect_schema()
+        present = []
+        for column in (self.outcome, *self.columns):
+            _check_column(held.names(), column, "table", "table")
+            present.append(~nw.col(column).is_null())
+            if held[column].is_float():
+                present.append(~nw.col(column).is_nan())
+        if lazy:
+            chosen = nw.col(arm).cast(nw.String).is_in(sorted(labels))
+        else:
+            values = [one for one in frame[arm].unique().to_list() if label(one) in labels]
+            chosen = nw.col(arm).is_in(values)
+        frame = frame.filter(nw.all_horizontal(*present, chosen, ignore_nulls=False))
+        if lazy:
+            scored = nw.from_native(self.score(frame.to_native(), "(index)"))
+            return scored.with_columns(tenth_in("(index)").alias(name)).to_native()
+        values = self.values(
+            {column: _numbers(frame, column, "table", "table") for column in self.columns}
+        )
+        tenths = nw.new_series(name, tenth_of(values), nw.Int64, backend=frame.implementation)
+        return frame.with_columns(tenths).to_native()
 
     def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
         """The constant and the weights with their errors and each column's past mean and spread,
@@ -507,15 +538,27 @@ def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -
     refuse("unusable_model", field=field, value=name, route=route, reason=reason)
 
 
+def tenth_of(values: np.ndarray) -> np.ndarray:
+    """Each value's tenth by its middle rank; equal values share a rank, so a tenth may hold more."""
+    ordered = np.sort(values)
+    twice = np.searchsorted(ordered, values) + np.searchsorted(ordered, values, "right")
+    return TENTHS * twice // (2 * len(values))
+
+
+def tenth_in(column: str) -> nw.Expr:
+    """`tenth_of` for a lazy table's column, from the ranks of its least and most value."""
+    value = nw.col(column)
+    middle = value.rank("min").cast(nw.Int64) + value.rank("max").cast(nw.Int64) - 1
+    return (TENTHS * middle) // (2 * nw.len())
+
+
 def _tenths(
     columns: tuple[str, ...], x: np.ndarray, y: np.ndarray, index: np.ndarray
 ) -> tuple[Tenth, ...]:
     """Each column's past users in ten groups by its order, equal values by their middle rank."""
     found = []
     for name, column in zip(columns, x.T, strict=True):
-        ordered = np.sort(column)
-        twice = np.searchsorted(ordered, column) + np.searchsorted(ordered, column, "right")
-        group = np.unique(TENTHS * twice // (2 * len(column)), return_inverse=True)[1]
+        group = np.unique(tenth_of(column), return_inverse=True)[1]
         users = np.bincount(group)
         means = [(np.bincount(group, of) / users).tolist() for of in (column, y, index)]
         found += [Tenth(name, *row) for row in zip(users.tolist(), *means, strict=True)]

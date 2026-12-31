@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, NoReturn
 
 from increment import compare
 from increment.analysis import needs_of
-from increment.cells import Cell, Key, Note, Test
+from increment.cells import Cell, Key, Note, Reading, Test
 from increment.errors import CODES, IncrementError, check_choice, check_text, refuse
 from increment.metrics import BETTER, conflict, long_term
 from increment.moments import Moments, covariance, mean, weighted
@@ -25,7 +25,7 @@ from increment.spec import Spec
 from increment.summary import Summary
 from increment.surrogate import unit
 from increment.surrogate.index import MISSING, Index
-from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
+from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck, LevelGap
 
 EXPERIMENTS = "experiments={'<name>': <the experiment's table>, ...}"
 APART = "; if the other experiments are read otherwise, check this one in a call of its own and add them with +"
@@ -40,6 +40,9 @@ class _Sides(NamedTuple):
     gap: Estimates  # of outcome - index
     log_se: float | None  # of the gap of the lifts, where both have one
     no_lift: str | None  # why not, else
+
+
+TENTH = "(tenth)"  # the column a tenth of the index is read by; no data holds this name
 
 
 def check(
@@ -79,14 +82,16 @@ def check(
     arms: list[ArmGap] = []
     gaps: list[ExperimentGap] = []
     notes: list[Note] = []
+    levels: list[LevelGap] = []
     for name, table in experiments.items():
         try:
-            found, gap, told = _experiment(name, table, spec, index, test)
+            found, gap, told, tenths = _experiment(name, table, spec, index, test)
         except IncrementError as fault:
             _refuse_in(name, table, fault)
         arms += found
         gaps.append(gap)
         notes += told
+        levels += tenths
     return IndexCheck(
         outcome=index.outcome,
         columns=index.columns,
@@ -97,6 +102,7 @@ def check(
         arms=tuple(arms),
         experiments=tuple(gaps),
         notes=tuple(notes),
+        levels=tuple(levels),
     )
 
 
@@ -169,9 +175,11 @@ def _refuse_in(name: str, table: object, fault: IncrementError) -> NoReturn:
 
 def _experiment(
     name: str, table: object, spec: Spec, index: Index, test: Test
-) -> tuple[list[ArmGap], ExperimentGap, list[Note]]:
-    """Each treatment arm's gap, the experiment's, and what the reader left out or doubts."""
-    reading = read(table, spec, needs_of(table, spec))
+) -> tuple[list[ArmGap], ExperimentGap, list[Note], list[LevelGap]]:
+    """Each treatment arm's gap, the experiment's, its tenths of the index, and what the reader
+    left out or doubts."""
+    needs = needs_of(table, spec)
+    reading = read(table, spec, needs)
     pairs = list(reading.pairs(reading.metrics[0].name))
     arms = [_arm(name, key, control, one, index, test) for key, control, one in pairs]
     key, control, _ = pairs[0]
@@ -181,12 +189,76 @@ def _experiment(
     gap = _gap(name, key, control, total, index, len(used))
     if not used:
         gap = gap._replace(reason=arms[0].reason, n_treatment=sum(arm.n_treatment for arm in arms))
+    kept = [
+        key.arm for (key, _, _), arm in zip(pairs, arms, strict=True) if arm.gap_diff_se is not None
+    ]
+    levels = _by_tenth(name, table, spec, index, needs, [reading.control, *kept]) if kept else []
     sizes = check_all(reading.arms, reading.trigger)
     told = [*reading.notes, *notes_on(sizes, reading.arms, spec.exposed, alone=True)]
     notes = [
         replace(note, metric=None, details={**note.details, "experiment": name}) for note in told
     ]
-    return arms, gap, notes
+    return arms, gap, notes, levels
+
+
+def _by_tenth(
+    name: str, table: object, spec: Spec, index: Index, needs: Any, labels: list[str]
+) -> list[LevelGap]:
+    """Each tenth of the index's gap, from the users the experiment's reading counted.
+
+    An Exposures gives the units its spec needs, as the whole reading does; a table is read as it
+    is. The tenths use the same spec, so they hold the experiment's users.
+    """
+    given = spec
+    if source_of(table) == "exposures":
+        found = spec.names(table.declares)  # type: ignore[attr-defined]
+        # A units table has a row per unit; the log's days do not read it.
+        kept = {key: value for key, value in found.items() if value is not None and key != "date"}
+        given = spec.replace(**kept)
+        table = table.units(given)  # type: ignore[attr-defined]
+    tenthed = index.tenths_of(table, given.names()["arm"], labels, TENTH)  # type: ignore[arg-type]
+    return _level_gaps(name, read(tenthed, given.replace(by=TENTH), needs), index)
+
+
+def _level_gaps(name: str, reading: Reading, index: Index) -> list[LevelGap]:
+    """Each tenth's gap: its control, its treatment arms added up, and the index of its users."""
+    metric = reading.metrics[0].name
+    tenths: dict[str | None, list[tuple[Key, Moments | None, Moments | None]]] = {}
+    for row in reading.pairs(metric):
+        tenths.setdefault(row[0].segment, []).append(row)
+    found = []
+    for rows in tenths.values():
+        key, control = rows[0][0], rows[0][1]
+        arms = [arm for _, _, arm in rows if arm is not None]
+        treatment = reduce(add, arms) if arms else None
+        held = [one for one in (control, treatment) if one is not None]  # a tenth has users
+        index_mean = mean(weighted(reduce(add, held), "index", _fitted(index), index.constant))
+        control_gap = None
+        if control is not None and control.n > 1:
+            index_of = weighted(control, "index", _fitted(index), index.constant)
+            control_gap = mean(control) - mean(index_of)
+        residual = [(0, 1.0), *((at, -weight) for at, weight in _fitted(index))]
+        gap = gap_se = reason = None
+        estimate = unit.estimates(key, control, treatment, residual, -index.constant)
+        if isinstance(estimate, Cell):
+            reason = str(estimate.reason)
+        else:
+            gap, gap_se = estimate[2].point, estimate[2].se
+        n_control = 0 if control is None else control.n
+        n_treatment = 0 if treatment is None else treatment.n
+        level = LevelGap(
+            name,
+            int(key.segment or 0),
+            n_control,
+            n_treatment,
+            index_mean,
+            control_gap,
+            gap,
+            gap_se,
+            reason,
+        )
+        found.append(level)
+    return found
 
 
 def _fitted(index: Index) -> Weights:

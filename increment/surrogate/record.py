@@ -62,6 +62,23 @@ class ExperimentGap(NamedTuple):
         return None if self.log is None else math.expm1(self.log)
 
 
+class LevelGap(NamedTuple):
+    """One tenth of the index in one experiment: its control's gap, with the treatment's beside it.
+
+    The tenths add up to the experiment's gap only where each tenth has users of both arms.
+    """
+
+    experiment: str
+    tenth: int
+    n_control: int
+    n_treatment: int  # the treatment arms added up, as ExperimentGap has them
+    index: float  # the tenth's mean index, all arms
+    control_gap: float | None  # control's mean outcome less its mean index
+    gap: float | None
+    gap_se: float | None
+    reason: str | None = None  # why there is no gap
+
+
 class Pooled(NamedTuple):
     """The gaps pooled over experiments; a gap of the lifts is on the log scale."""
 
@@ -72,6 +89,20 @@ class Pooled(NamedTuple):
     spread: float | None  # the standard deviation between experiments
     q_p_value: float | None  # of "no spread"
     beyond: float | None  # the share of arms whose gap lies beyond its own error
+
+
+def _pooled(
+    gaps: list[tuple[float, float]], alpha: float
+) -> tuple[float | None, float | None, float | None, float | None, float | None]:
+    """The mean, its interval, the spread between experiments and that spread's p-value; None
+    below `pool.FEWEST` experiments."""
+    if len(gaps) < pool.FEWEST:
+        return None, None, None, None, None
+    y = np.array([gap for gap, _ in gaps])
+    v = np.array([se * se for _, se in gaps])
+    found = pool.spread_of(y, v, alpha)
+    mean, lower, upper, _ = pool.pooled_mean(y, v, found.tau2, alpha)
+    return mean, lower, upper, math.sqrt(found.tau2), found.p_value
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -88,6 +119,7 @@ class IndexCheck(Printed):
     experiments: tuple[ExperimentGap, ...]
     # What reading the experiments had to say, each with its experiment in `details`.
     notes: tuple[Note, ...] = field(default=(), hash=False)
+    levels: tuple[LevelGap, ...] = ()  # each experiment's tenths of the index, as read
 
     def is_of(self, index: Any) -> bool:  # an Index, or another check of one
         """Whether this is a check of that index: its names, and its numbers to nine digits."""
@@ -116,7 +148,8 @@ class IndexCheck(Printed):
             conflict("experiments", ", ".join(twice), route, reason)
         both = self.experiments + other.experiments
         arms, notes = self.arms + other.arms, self.notes + other.notes
-        return replace(self, arms=arms, experiments=both, notes=notes)
+        levels = self.levels + other.levels
+        return replace(self, arms=arms, experiments=both, notes=notes, levels=levels)
 
     def pooled(self, scale: str = "lift") -> Pooled:
         """The gaps pooled over experiments: `"lift"`, on the log scale, or `"diff"`."""
@@ -126,14 +159,44 @@ class IndexCheck(Printed):
         gaps = [(gap, se) for gap, se in gaps if gap is not None]
         out, arms = self._beyond(scale)
         beyond = out / arms if arms else None
-        if len(gaps) < pool.FEWEST:
-            return Pooled(len(gaps), None, None, None, None, None, beyond)
-        y = np.array([gap for gap, _ in gaps])
-        v = np.array([se * se for _, se in gaps])
-        found = pool.spread_of(y, v, self.alpha)
-        mean, lower, upper, _ = pool.pooled_mean(y, v, found.tau2, self.alpha)
-        spread = math.sqrt(found.tau2)
-        return Pooled(len(gaps), mean, lower, upper, spread, found.p_value, beyond)
+        return Pooled(len(gaps), *_pooled(gaps, self.alpha), beyond)
+
+    def uneven(self) -> tuple[int, int]:
+        """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two
+        tenths or more: a gap the same in every tenth is no uneven gap."""
+        uneven = several = 0
+        for tenths in self._tenth_gaps().values():
+            if len(tenths) < 2:
+                continue
+            several += 1
+            _, y, se = (np.array(column) for column in zip(*tenths, strict=True))
+            if pool.spread_of(y, se * se, self.alpha).p_value < self.alpha:
+                uneven += 1
+        return uneven, several
+
+    def trend(self) -> Pooled:
+        """Each experiment's slope of its tenths' gaps on the index, weighted by their precision,
+        pooled over experiments as `pooled("diff")` pools gaps; from three experiments on."""
+        slopes = []
+        for tenths in self._tenth_gaps().values():
+            if len({index for index, _, _ in tenths}) < 2:
+                continue
+            x, y, se = (np.array(column) for column in zip(*tenths, strict=True))
+            w = 1 / se**2
+            centre, mid = np.sum(w * x) / np.sum(w), np.sum(w * y) / np.sum(w)
+            sxx = np.sum(w * (x - centre) ** 2)
+            slopes.append((float(np.sum(w * (x - centre) * (y - mid)) / sxx), float(sxx**-0.5)))
+        return Pooled(len(slopes), *_pooled(slopes, self.alpha), None)
+
+    def _tenth_gaps(self) -> dict[str, list[tuple[float, float, float]]]:
+        """Each experiment's tenths that have a gap, as (index, gap, gap's error)."""
+        found: dict[str, list[tuple[float, float, float]]] = {
+            one.experiment: [] for one in self.experiments
+        }
+        for level in self.levels:
+            if level.gap is not None and level.gap_se is not None:
+                found[level.experiment].append((level.index, level.gap, level.gap_se))
+        return found
 
     def _beyond(self, scale: str) -> tuple[int, int]:
         """The arms whose gap's interval leaves out zero, and those that have a gap."""
@@ -193,8 +256,12 @@ class IndexCheck(Printed):
         """The scale that the arms are counted on."""
         return "lift" if self._beyond("lift")[1] else "diff"
 
-    def to_frame(self, backend: str | None = None) -> Any:
-        """One row per experiment, with its gap on both scales, as a dataframe."""
+    def to_frame(self, of: str = "experiments", backend: str | None = None) -> Any:
+        """One row per experiment, with its gap on both scales, or with `of="levels"` one row per
+        tenth of the index in each experiment, as a dataframe."""
+        check_choice("of", of, ("experiments", "levels"))
+        if of == "levels":
+            return as_frame(self.levels, LevelGap._fields, backend, LevelGap)
         names = ("experiment", "arms", "n_control", "n_treatment", "lift", "log_lift_se")
         names += ("diff", "diff_se", "level", "level_se", "reason", "shift")
         return as_frame(self.experiments, names, backend, ExperimentGap)
@@ -269,6 +336,20 @@ class IndexCheck(Printed):
                 f"in the outcome's units the gap was {diff.mean:+.3g} on average "
                 f"({diff.lower:+.3g} to {diff.upper:+.3g}), and "
                 f"{_differ(diff, self.alpha, f'{diff.spread:.3g}')} (p = {diff.q_p_value:.2g})"
+            )
+        uneven, several = self.uneven()
+        if several:
+            lines.append(
+                f"in {uneven} of {several} past experiments the gap differs between tenths of users "
+                f"by the index beyond chance; by chance about {self.alpha:.0%} of experiments would"
+            )
+        trend = self.trend()
+        if trend.mean is not None and trend.lower is not None and trend.upper is not None:
+            word = "lower" if trend.mean < 0 else "higher"
+            lines.append(
+                f"among users who ended at a higher index the gap was {word}: for each 1.00 more "
+                f"of the index, by {abs(trend.mean):.3g} on average "
+                f"({trend.lower:+.3g} to {trend.upper:+.3g})"
             )
         if outliers := self.outliers():
             lines.append(f"{outliers}; by chance about {self.alpha:.0%} of arms would")

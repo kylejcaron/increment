@@ -1292,7 +1292,7 @@ def test_no_spread_is_reported_that_chance_explains():
     result = incr.analyze(_experiment(), metrics=[incr.long_term(index.with_check(check))], **ARMS)
     [note] = [note for note in result.notes if note.code == "checked"]
     for shown in (repr(check), repr(index.with_check(check)), note.message):
-        assert "chance can explain" in shown and "beyond chance" not in shown
+        assert "chance can explain" in shown and "beyond chance, the gap differs" not in shown
 
 
 def test_the_pooled_gap_is_what_a_table_of_the_gaps_gives():
