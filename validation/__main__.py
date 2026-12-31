@@ -18,11 +18,9 @@ from validation._report import Figure, Measured, Study, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SAME = (
-    "same: the page and the measurement agree within the simulation's noise and the page's "
-    "rounding. ± is one standard error."
-)
-MOVED = 'moved: they do not. See "A figure that moved" in validation/README.md.'
+SAME = "same: within five standard errors at the study's own size, plus the page's rounding."
+ERROR = "± is one standard error of the measurement."
+MOVED = 'moved: further apart than that. See "A figure that moved" in validation/README.md.'
 FEWER = 'Fewer runs than a study declares make "same" weaker: it can miss a real change.'
 
 
@@ -114,9 +112,10 @@ def _says(figure: Figure) -> str:
 
 def _figure(figure: Figure, word: str, lacking: str | None, measured: Measured | None) -> str:
     """The verdict and the claim, then what the page says and, in a run, what was measured."""
-    says = _says(figure)
-    if lacking is not None:
-        says += f", which {lacking} no longer shows"
+    if lacking == figure.page:
+        says = "no longer shows " + (figure.shown if figure.value is None else f'"{figure.shown}"')
+    else:
+        says = _says(figure) + (f", which {lacking} no longer shows" if lacking else "")
     if measured is not None:
         says += f"; measured {_measured(figure, measured)}"
     return f"  {word:<13}{figure.claim}\n{' ' * 15}{figure.page} {says}"
@@ -211,7 +210,7 @@ def _close(tally: Counter[str], *, listing: bool, fewer: bool) -> list[str]:
         summary += f"; {studies} {'study' if studies == 1 else 'studies'} failed"
     if listing:
         return [f"{summary}. Nothing was run."]
-    lines = [f"{summary}.", SAME]
+    lines = [f"{summary}.", SAME, ERROR]
     if tally["moved"]:
         lines.append(MOVED)
     if fewer:

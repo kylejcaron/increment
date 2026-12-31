@@ -33,7 +33,8 @@ caps.accuracy: 3,000 runs
   took 21 s
 
 5 figures: 5 same.
-same: the page and the measurement agree within the simulation's noise and the page's rounding. ± is one standard error.
+same: within five standard errors at the study's own size, plus the page's rounding.
+± is one standard error of the measurement.
 ```
 
 Each figure has two lines: its verdict and what it is, then what the page says and what the
