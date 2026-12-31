@@ -308,11 +308,11 @@ def _legend(entries: Sequence[Entry], *, quick: bool, listing: bool) -> list[str
     return lines
 
 
-def _number(value: Any) -> str:
+def _number(value: Any, form: str = ".6f") -> str:
     if value is None:
         return "missing"
     if isinstance(value, float):
-        return f"{value:.9g}"
+        return f"{value:{form}}"
     return str(value)
 
 
@@ -335,7 +335,7 @@ def _reference(width: int) -> int:
         for miss in row.mismatches:
             needs.append(
                 f"{claim}, case {miss.case}, saved {miss.name}: "
-                f"theirs {_number(miss.theirs)}, ours {_number(miss.ours)}"
+                f"theirs {_number(miss.theirs, '.12g')}, ours {_number(miss.ours, '.12g')}"
             )
         same = "NO" if row.mismatches or row.failure else "yes"
         ours = "failed" if row.failure else _value(row.line, row.ours)
@@ -348,7 +348,7 @@ def _reference(width: int) -> int:
     )
     footer = (
         f"{count} numbers of {report.cases} cases are the same, to 9 digits. "
-        "Each row shows its first case that differs, else the first case."
+        "Each row shows one case: the first that differs, or else the first."
     )
     blocks = [
         _wrap("The same data through Increment and through other tools.", width),
@@ -379,7 +379,7 @@ def main(
     parser.add_argument("--runs", type=_runs, help="replace each study's own number of runs")
     args = parser.parse_args(argv)
     if args.runs is not None and not args.names:
-        parser.error("--runs needs a study name: the reference table runs nothing")
+        parser.error("--runs needs a study name: the reference table simulates nothing")
     width = max(60, shutil.get_terminal_size((80, 24)).columns)
     if not args.names and not args.list:
         return _reference(width)

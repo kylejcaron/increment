@@ -7,17 +7,26 @@ holds the generators of the reference cases in `tests/references/`.
 ## Run
 
 ```bash
-uv run python -m validation              # the reference table; runs nothing
+uv run python -m validation              # our numbers beside other tools'; seconds
 uv run python -m validation all          # every topic: hours
 uv run python -m validation caps looks   # the named studies
 uv run python -m validation --list       # every figure and its page; runs nothing
 uv run python -m validation caps --runs 300
 ```
 
-With no name, the command prints one table: each reference case's saved numbers beside the other
-tool's, with `Same` for each row. It runs nothing. `all` runs every topic.
+With no name, the command gives the package the reference cases and prints its numbers beside
+those the other tools gave, saved in `tests/references/`:
 
-A name is the file's name without `.py`: `caps` runs every study of `studies/caps.py`.
+```text
+| What we compared                | Other tool | Theirs                | Ours                  | Same |
+|---------------------------------|------------|-----------------------|-----------------------|------|
+| Difference between two arms     | R t.test   | 0.449889              | 0.449889              | yes  |
+|   its 95% interval              | R t.test   | -0.581518 to 1.481296 | -0.581518 to 1.481296 | yes  |
+```
+
+`yes` means within 1e-9 in every case, though the table prints six decimals of one case.
+
+With a name, it runs that topic's simulations; `all` runs every topic. A name is the file's name without `.py`: `caps` runs every study of `studies/caps.py`.
 
 ```text
 caps: docs/guides/caps.md

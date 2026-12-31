@@ -77,7 +77,7 @@ Adjusting for a number and a category together was simulated with equal arms, an
 
 The fast tests run on every change to the code. They hold results to SciPy, to formulas written a second time in the test, and to the same data through another route. The code examples in the README, on the API page and in the guides are run, and what they print has to be what the page shows. The warehouse queries run in DuckDB and in a real PostgreSQL. Before a release, the tests that reach each part of the SQL also run on Snowflake and BigQuery, where they have to give what a dataframe or plain Python gives. Other warehouses that Ibis reaches are not tested.
 
-Six methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers, within 1e-9, and the same picks. `uv run python -m validation` prints their numbers beside ours, in one table, and runs nothing.
+Six methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers, within 1e-9, and the same picks. `uv run python -m validation` prints their numbers beside ours, in one table.
 
 | What is held | Computed by | File |
 |---|---|---|
