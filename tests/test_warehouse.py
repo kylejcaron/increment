@@ -1983,6 +1983,28 @@ def test_a_step_is_over_when_every_table_of_its_chain_is(con):
     assert counted["cumulative"][date(2025, 3, 20)] == 4
 
 
+def test_a_funnel_from_the_log_is_the_funnel_of_its_users_copy(con):
+    funnel = incr.funnel("viewed", "carted", "bought")
+    data = stepped(con, steps_of(con))
+    copy = data.units(incr.Spec(control="a", metrics=funnel)).to_polars()
+    found = incr.analyze(data, control="a", metrics=funnel)
+    assert_same(found, incr.analyze(copy, arm="arm", control="a", metrics=funnel), but=OF_EVENTS)
+
+
+def test_a_ratio_of_two_occurrences_out_of_order_is_read_and_told(con):
+    funnel = incr.funnel(
+        "viewed", "bought", "carted", "paid"
+    )  # out of order, and paid follows nothing
+    result = incr.analyze(stepped(con, steps_of(con)), control="a", metrics=funnel)
+    assert [note.metric for note in result.notes if note.code == "steps_unordered"] == [
+        "carted/bought",
+        "paid/carted",
+    ]
+    copy = stepped(con, steps_of(con)).units(incr.Spec(control="a", metrics=funnel)).to_polars()
+    plain = incr.analyze(copy, arm="arm", control="a", metrics=funnel)
+    assert "steps_unordered" not in {note.code for note in plain.notes}
+
+
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_a_quantile_of_very_large_totals_is_read_without_a_warning(con):
     users = LOG.unique("user", keep="first", maintain_order=True)

@@ -118,6 +118,8 @@ METHODS = {
 # The cautions a result can come with: the words of `Note.code`, beside those of REASONS, which are
 # used where a covariate is left out for one of them.
 NOTES = {
+    "steps_unordered": "a ratio of two occurrences whose numerator need not come after its "
+    "denominator",
     "not_checked": "no past experiment has checked the surrogate index behind a row",
     "checked": "past experiments have checked the surrogate index behind a row, with its gap "
     "and its spread",

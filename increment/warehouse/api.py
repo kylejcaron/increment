@@ -39,7 +39,7 @@ from increment.table_checks import (
     value_routes,
 )
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import UNDEFINED
+from increment.warehouse.measure import UNDEFINED, earlier
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
 from increment.warehouse.sums import Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
@@ -865,7 +865,27 @@ class _Exposed(_UnitStatement):
                 message = f"{events:,} events without {measure.column!r} are left out of {name!r}"
                 details = {"measure": name, "column": measure.column, "events": events}
                 found.append(Note("events_skipped", message, details=details))
+        found.extend(self._unordered_steps())
         return (*found, *self._ending())
+
+    def _unordered_steps(self) -> list[Note]:
+        """Ratios whose numerator may come before its denominator, so they can pass 1."""
+        found: list[Note] = []
+        for one in self.asked:
+            metric = one.metric
+            if metric is None or metric.kind != "ratio":
+                continue
+            numerator, denominator = metric.columns[:2]
+            top, under = self.data.measures.get(numerator), self.data.measures.get(denominator)
+            if top is None or under is None or top.kind != "occurred" or under.kind != "occurred":
+                continue
+            if any(step is under for step in earlier(top)):
+                continue
+            message = f"{metric.name!r} counts who did {numerator!r} whether or not they did "
+            message += f"{denominator!r} first, so it can be above 1"
+            details = {"numerator": numerator, "denominator": denominator}
+            found.append(Note("steps_unordered", message, metric.name, details=details))
+        return found
 
     def _ending(self) -> list[Note]:
         """What each table's days do to the units: where it stops, and dates without a time."""

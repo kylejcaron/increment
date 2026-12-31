@@ -389,6 +389,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | **About the experiment** | | |
 | Whole stores were assigned, not users | `design=incr.Randomized(cluster="store_id")`; nothing in the data tells that it is missing, and without it chance looks like an effect | [small samples](guides/small-samples.md) |
 | Only users who saw the page can react | `incr.Exposures(..., trigger=incr.measure.occurred(views))` | [warehouse](guides/warehouse.md) |
+| Where do users drop off on the way to buying? | `incr.funnel("viewed", "carted", "bought")` over measures that follow each other: `incr.measure.occurred(log, days=7, after=viewed)` | [warehouse](guides/warehouse.md) |
 | We could only encourage people | `design=incr.Encouragement(uptake="clicked", exclusion="...")` | [encouragement](guides/encouragement.md) |
 | People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
 | Which of two rankers do users choose from? | `incr.analyze(df, unit="user", arm="ranker", control="current", design=incr.Interleaved(first_picks={"current": 5012, "new": 4988}), metrics=[...])` | [interleaving](guides/interleaving.md) |
