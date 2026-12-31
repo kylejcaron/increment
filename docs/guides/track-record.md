@@ -4,8 +4,8 @@ A track record answers three questions about a programme's past experiments: wha
 
 ## What you need
 
-- **A store.** The folder your results were saved to with `store.save(result, name)`, opened as `incr.Store("results/")`. Each name is one experiment.
-- **A table with one row per experiment.** It needs an `experiment` column, with the names given to `store.save`. Only listed names are read. `units` is optional: how many units the launch reached in the period you report, a number of 0 or more, or missing. Units above zero count as launched; a switchback's units are its windows. `launched`, true or false, is for a change that launched before its units are known, or to mark units as not launched.
+- **A store.** The folder your results were saved to with `store.save(result, name)`, opened as `incr.Store("results/")`.
+- **A table with one row per experiment.** It needs an `experiment` column, with the names given to `store.save`. Only listed names are read. `units` is optional: how many units the launch reached in the period you report, a number of 0 or more, or missing. Without a `launched` column, units above zero count as launched. With one, it decides every row, and a blank counts as not launched, so fill it for every row, for example `launched = units > 0`, and set a change whose units are pending to true. A switchback's units are its windows.
 - **The metric's name**, the same in every result. A name no result has is refused, and the message lists the names there are.
 - **`arm=`**, when results have several treatment arms; without it, such results are left out.
 - **One row per experiment.** Each name in the table counts once, from its latest run. Two runs of one change saved under two names count twice in the average, the forecast, the total and the counts. To count the change once, list one of its runs. To combine several runs, see [One effect over runs](#one-effect-over-runs-of-the-same-change).
@@ -95,13 +95,13 @@ Each line is explained in [What each line says](#what-each-line-says).
 
 ## What each line says
 
-**The first line** gives how many experiments are included on each scale, of how many. Here 12 of 13.
+**The first line** counts the experiments included on each scale. Here 12 of 13.
 
 **The table** has one row per scale. A lift is a fraction: `0.0426` is 4.3%. `diff` is in the metric's unit, here revenue per user, so `0.9465` is 95 cents. Each average has a 95% range, and is the mean effect of these experiments, not a forecast. `wins` and `losses` count `better` and `worse` findings; `judged` counts experiments with a finding.
 
 **The forecast** gives the chance that the next experiment's true effect is above zero, with a range that holds it with a chance of 95%. It is about the next experiment's true effect, not its measured result.
 
-**The shipped line** adds up units times each launch's modelled difference, in the metric's unit; the difference is measured over the days the metric was read. The total assumes the launched effects add up without overlap. If no launch has both units and a difference, the line says `none_counted`.
+**The shipped line** adds up units times each launch's modelled difference, in the metric's unit; the difference is measured over the days the metric was read. The total assumes the launched effects add up without overlap. If no launch has both units and a difference, the line says there is no total, and `record.shipped.reason` is `none_counted`.
 
 ```python
 f"{record.shipped.total:,.0f}", f"{record.shipped.lower:,.0f}", f"{record.shipped.upper:,.0f}"
@@ -121,9 +121,9 @@ record.shipped.launched, record.shipped.counted
 
 If you kept a holdout, a group held back from every launch, analyse it as one experiment and scale it with `incr.sitewide.impact` ([Sitewide](sitewide.md)). It measures what the launches added up to directly, so it is the stronger number.
 
-**The `left out` line** names up to five excluded experiments per reason. [Which experiments count](#which-experiments-count) gives the reasons.
+**The `left out` line** names the excluded experiments. [Which experiments count](#which-experiments-count) gives the reasons.
 
-**The notes** come last. This smaller record prints one:
+This smaller record prints a note:
 
 ```python
 small = incr.program.record(store, table.head(6), "revenue")
@@ -203,7 +203,7 @@ shape: (1, 2)
 | `other_design` | The design measures another effect than giving the change to everyone, so it is not averaged with ordinary experiments. | Leave it out of the record. |
 | `shared_index` | The experiments are scored by one long-term index and share its error, which an average does not shrink. | Leave it out of the record. |
 | `no_plain_estimate` | The result keeps no arm averages, arm errors or counts, or an arm has under two units. | Analyse again with this release, or leave it out. |
-| `no_error_on_scale` | The result has no error on this scale, so no estimate is possible. | Nothing to fix: the experiment counts on the scale it has. |
+| `no_error_on_scale` | The result has no error on this scale, so there is no estimate here. | Nothing to fix if the other scale has one; otherwise analyse again, or leave it out. |
 | any other | The result's own reason is shown. | Read it there. |
 
 Most notes need nothing from you:
