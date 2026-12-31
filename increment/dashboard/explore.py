@@ -1,7 +1,6 @@
 """The Explore tab: the effects by segment and by day, and the interactions, one view at a time."""
 
 from collections.abc import Iterator, Sequence
-from typing import Any
 
 import increment as incr
 from increment.dashboard import interactions as interaction_view
@@ -65,7 +64,7 @@ def _overview(page: Page) -> Html:
     cards = [
         _block(
             f"by:{at}",
-            h("p", _head(split.result.rows), class_="card-head"),
+            h("p", _head(split.result), class_="card-head"),
             tables.overview(page.words, page.views.whole, split),
             csv_link(split.result.rows, f"by {split.column}", split.result.columns("full")),
             class_="card",
@@ -149,10 +148,17 @@ def _compare(columns: Sequence[str], key: str, *, whole: bool = False) -> Html |
     return choice(key, options, next(iter(options)), label, class_="compare")
 
 
-def _head(rows: Sequence[Any]) -> str:
-    """That the segments decide nothing, and how sure their intervals are when they agree on it."""
-    levels = {row.confidence for row in rows if row.confidence is not None}
-    return f"Exploratory · {confidence(*levels)} intervals" if len(levels) == 1 else "Exploratory"
+def _head(result: incr.Result) -> str:
+    """That segments decide nothing, how sure their intervals are, and what allows for their number."""
+    levels = {row.confidence for row in result.rows if row.confidence is not None}
+    sure = [f"{confidence(*levels)} intervals"] if len(levels) == 1 else []
+    rule, rate = result.spec.segment_rule
+    allowed = {
+        "fdr": f"false discoveries held to {confidence(rate)}",
+        "bonferroni": "corrected within each metric",
+        "none": "not corrected for the number of segments",
+    }
+    return " · ".join(["Exploratory", *sure, allowed[rule]])
 
 
 def _block(when: str, *inside: object, class_: str | None = None) -> Html:

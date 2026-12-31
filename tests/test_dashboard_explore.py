@@ -1,6 +1,7 @@
 """The Explore tab: what it opens on, that every block can be reached, and what it says of segments."""
 
 import polars as pl
+import pytest
 
 import increment as incr
 
@@ -50,9 +51,17 @@ def test_the_page_opens_on_the_first_column_of_the_first_view():
     assert "slice:all mode:relative cadence:daily" in opened  # the only trend there is
 
 
-def test_the_segment_card_says_the_confidence_of_its_intervals():
-    one = spec(
-        metrics=[incr.mean("spend", role="primary", better="higher")],
-        segment_correction="bonferroni",
-    )
-    assert "Exploratory · 97.5% intervals" in read(table(), one, by="country").held["explore"]
+@pytest.mark.parametrize(
+    ("rule", "said"),
+    [
+        ({"segment_correction": "bonferroni"}, "97.5% intervals · corrected within each metric"),
+        ({"segment_fdr": 0.07}, "false discoveries held to 7%"),
+        (
+            {"segment_correction": "none"},
+            "95% intervals · not corrected for the number of segments",
+        ),
+    ],
+)
+def test_the_segment_card_says_how_its_intervals_allow_for_many_segments(rule, said):
+    one = spec(metrics=[incr.mean("spend", role="primary", better="higher")], **rule)
+    assert said in read(table(), one, by="country").held["explore"]

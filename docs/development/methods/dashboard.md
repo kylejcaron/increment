@@ -35,6 +35,7 @@ Whatever the first call refuses is the page's own refusal. Any other view that i
 - **Each row's words.** Every sentence behind a finding or a reason comes from `words.py`, so a reader and `incr.explain` see the same text.
 - **Missing numbers.** A row that cannot be estimated keeps its place, with its reason in words.
 - **Looks.** The About block says for how many looks the results hold, and how secondaries were selected; the days are marked "For watching only".
+- **Segments.** Each card by segment says that it is exploratory and how its results allow for the number of segments, from `Spec.segment_rule`.
 - **Doubts.** The header, which every tab has, names arm sizes that do not fit and the checks to look into. The result's notes stand on Health, and Readout links to them; without Health they stand in its About block.
 
 ## 4. Drawings
