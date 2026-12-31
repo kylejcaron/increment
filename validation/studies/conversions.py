@@ -166,7 +166,7 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             value=0.05,
             kind="at most",
             near="a margin alike",
-            tried="A guardrail's change just on its margin: worst chance that it passes?",
+            tried="Guardrail, true harm exactly at the allowed limit: worst chance that it passes?",
             right="5% or less",
             verdict="right",
         ),
@@ -186,7 +186,7 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             value=0.90,
             kind="at least",
             near="Few conversions, a guardrail",
-            tried="A guardrail with a margin: lowest chance that its 90% interval holds the truth?",
+            tried="Guardrail: lowest chance that its 90% interval holds the truth?",
             right="90% or more",
             verdict="right",
         ),
@@ -205,7 +205,8 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             value=0.90,
             kind="at least",
             near="Few conversions, a guardrail",
-            tried="A primary tested one way: lowest chance that its 90% interval holds the truth?",
+            tried="Main metric tested one way: lowest chance that its 90% interval holds the "
+            "truth?",
             right="90% or more",
             verdict="right",
         ),
@@ -298,9 +299,10 @@ SECTIONS = (
         (exact_sums,),
     ),
     Section(
-        "Conversions: are guardrails and tests of one side as safe as they say?",
-        "Nothing is simulated: every possible result is analyzed and the chances are added up. "
-        "Arms have 12 to 50 users. A margin is 5 or 10 points, or a lift of 50%.",
+        "Conversions: can you trust a guardrail, or a test that looks one way only?",
+        "Nothing is simulated: every possible result is analyzed and the chances are added "
+        "up. Arms have 12 to 50 users. A guardrail is a metric that must not get worse: here "
+        "by no more than 5 or 10 points, or by half.",
         (margins,),
     ),
     Section(

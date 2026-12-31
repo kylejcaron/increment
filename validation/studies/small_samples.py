@@ -91,7 +91,8 @@ def skewed_mean(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "93 to 94%",
             near="denominator is zero for 30%",
             also=((LIMITS, "denominator is zero for 30%"),),
-            tried="A ratio, denominator zero for 30% of users, 400 per arm: is the truth held?",
+            tried="Revenue per order, 30% order nothing, 400 per arm: does the interval hold "
+            "the truth?",
             right="95%",
             verdict="a little low",
         ),
@@ -116,7 +117,8 @@ def noisy_ratio(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "76%",
             near="half zeros",
             also=((LIMITS, "half zeros"),),
-            tried="A ratio, half zeros and far more skewed, 60 per arm: is the truth held?",
+            tried="Revenue per order, 50% order nothing, big skew, 60 per arm: does the "
+            "interval hold?",
             right="95%",
             verdict="far too low",
         ),
@@ -142,9 +144,9 @@ def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             kind="about",
             near="clusters of unequal size",
             also=((LIMITS, "25 unequal clusters"), (LATER, "25 unequal clusters")),
-            tried="Two treatments, two primaries, 25 clusters of unequal size per arm: is one found?",
+            tried="25 clusters per arm: how often is an effect on a main metric reported?",
             right="5% or less",
-            verdict="a little high",
+            verdict="about right",
         ),
     },
 )
@@ -262,21 +264,24 @@ SECTIONS = (
         "We made up at least {runs} experiments per row, with no effect and skewed values, and "
         "looked at the interval of the lift. Experiments that show no interval are left out.",
         (skewed_mean, noisy_ratio, half_zeros),
-        "What helps: equal arms, a cap or more users. For the last row, compare the top of the "
-        "ratio with incr.mean instead.",
+        "First row: equal arms, a cap or more users help. Second: read an interval that "
+        "barely clears zero as no finding. Third: compare revenue alone with incr.mean.",
     ),
     Section(
         "Small samples: with clusters, how often is an effect reported that isn't there?",
-        "We made up {runs} experiments without an effect. Whole clusters of users, typically about "
-        "30 in each, were assigned (cluster=) to control or one of two treatments.",
+        'We made up {runs} experiments where two main metrics (role="primary") did not '
+        "change and a third metric fell by 10%. Whole clusters of users, such as stores, of "
+        "unequal size and typically about 30 users, were assigned (cluster=) to control or "
+        "one of two treatments.",
         (clustered_primaries,),
-        "No note says so here: 50 clusters in a comparison are above the 40 that get one.",
+        "No note warns of this: it comes below 40 clusters, and each comparison here has 50.",
     ),
     Section(
         "Small samples: does the interval hold the true effect with only six clusters?",
-        "We made up {runs} experiments of 180 users in 6 clusters, each with users of both arms. "
-        'Four methods analyzed them: "iptw", "aipw", "dml" and, with arms drawn by chance, '
-        '"unadjusted". For the others, who was treated depended on the user.',
+        "We made up {runs} experiments of 180 users in 6 clusters, such as stores, most with "
+        "users of both arms. We tried the four methods for users who were not assigned by "
+        'chance: "iptw", "aipw", "dml" and "unadjusted". Results without an interval are '
+        "left out.",
         (few_clusters,),
         "Use more clusters. With fewer than 40, a note says that intervals can be too narrow.",
     ),

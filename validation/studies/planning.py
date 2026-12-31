@@ -129,7 +129,7 @@ def _told(data: pl.DataFrame, spec: incr.Spec, words: tuple[str, ...] = TOLD) ->
             "79 to 81%",
             tried="Lift multiplies each value, weakest of 10 plans: how often is it found?",
             right="80%",
-            verdict="right",
+            verdict="about right",
         ),
         "highest": Figure(
             GUIDE,
@@ -137,7 +137,7 @@ def _told(data: pl.DataFrame, spec: incr.Spec, words: tuple[str, ...] = TOLD) ->
             "79 to 81%",
             tried="Lift multiplies each value, strongest of 10 plans: how often is it found?",
             right="80%",
-            verdict="right",
+            verdict="about right",
         ),
         "Normal + 10%": Figure(
             GUIDE,
@@ -239,9 +239,6 @@ def _plan_hits(
             value=1 / 3,
             rounding=0.04,
             also=(("docs/differences.md", "from 1,000 users of whom 5% buy"),),
-            tried="From 1,000 past users, 5% buy: how often is its chance to find it under 70%?",
-            right="close to 0%",
-            verdict="too high: few users",
         ),
     },
 )
@@ -319,7 +316,7 @@ def few_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "almost to the end",
             kind="at least",
             value=0.95,
-            tried="Plan for +10%, no real effect: what share of the planned users is used?",
+            tried="Plan for +10%, no real effect: how much of the planned size is used?",
             right="95% or more",
             verdict="right",
         ),
@@ -357,7 +354,7 @@ ENDS = {"lowest": ("conversion 10%", 0.9, 0.5), "highest": ("lognormal 1", 0.2, 
             near="Simulated power",
             tried="10% buy, 90% treated, 50% more buyers: how often is it found?",
             right="80%",
-            verdict="right",
+            verdict="about right",
         ),
         "highest": Figure(
             SIZING,
@@ -377,7 +374,7 @@ def end_plans(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 
 
 # A screen: at the first measurement's 2,000 experiments a plan the 77 take hours. At 200 the least
-# of 77 lies near 0.75 even when every plan has 0.80, and passes from about 0.63: it sees a plan
+# of 77 lies near 0.73 even when every plan has 0.80, and passes from about 0.63: it sees a plan
 # that lost much of its power, not 0.790 against 0.80. `end_plans` holds the ends.
 @study(
     runs=200,
@@ -388,9 +385,6 @@ def end_plans(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "79%",
             kind="at least",
             near="77 simulated plans",
-            tried="All 77 plans, 200 experiments each: how often does the weakest find it?",
-            right="about 75%",
-            verdict="right",
         ),
     },
 )
@@ -498,27 +492,32 @@ def _power_of_plan(
 SECTIONS = (
     Section(
         "Planning: with looks, does a plan find the effect as often as promised?",
-        "We planned experiments with 14 looks for an 80% chance to find the effect, then made "
-        "up at least {runs} of each and read them at every look. Values were bell-shaped, "
-        "long-tailed, mostly zero or ratios.",
+        "A look is a reading of the results before the end. We planned experiments with 14 "
+        "looks for an 80% chance to find the effect, then made up at least {runs} of each "
+        "and read them at every look. Values were bell-shaped, long-tailed, mostly zero or "
+        "ratios.",
         (looks_power, no_lift),
         "A plan that is too large costs users, not missed effects.",
     ),
     Section(
         "Planning: is a size read from little past data enough?",
-        "We made up at least {runs} sets of past data, planned from each to find a lift of +5% "
-        "80% of the time, and compared with the true numbers. The stores were of 5 kinds; "
-        "the row shows the kind that did worst.",
+        "We made up at least {runs} sets of past data, planned from each to find a lift of "
+        "+5% 80% of the time, and compared with the true numbers. The stores were of 5 "
+        "kinds; the row shows the kind that did worst.",
         (pilots, few_stores),
-        "With little past data a plan is rough. It carries the note small_pilot, with the "
-        "range of sizes, so plan from more users or stores where you can.",
+        "From 1,000 past users of whom 5% buy, {short} of the plans had less than a 70% "
+        "chance to find the lift, though 80% was asked. A plan from little past data carries "
+        "the note small_pilot with the range of sizes, so plan from more users or stores "
+        "where you can.",
     ),
     Section(
-        "Planning: do looks plans hold with unequal arms and skewed values?",
-        "We planned 50 looks for an 80% chance to find the change: 5% to 90% of users treated, "
-        "changes of -50% to +50%, up to 60,000 users. We made up each at least {runs} times.",
+        "Planning: with looks, do plans hold for unequal arms and skewed values?",
+        "We planned 77 experiments with 50 looks for an 80% chance to find the change: 5% to "
+        "90% of users treated, changes of -50% to +50%, up to 60,000 users. The rows are the "
+        "plans that first came out weakest and strongest, each made up at least {runs} times.",
         (end_plans, seventy_seven_plans),
-        "With only 200 experiments a plan, the lowest of 77 plans falls near 75% by luck, even "
-        "if every plan has 80%.",
+        "We also made up 200 experiments for each of the 77 plans: the weakest found its "
+        "change in {least} of them. By luck alone the lowest of 77 would come out near 73%, "
+        "even if every plan had exactly 80%.",
     ),
 )

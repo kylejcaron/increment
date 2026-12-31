@@ -32,9 +32,9 @@ without `.py`: `caps` runs every study of `studies/caps.py`.
 
 ```text
 Caps: is a result still right when extreme values are cut off?
-We made up 300 experiments where we know the true effect, and analyzed each one.
+We made up 300 experiments where we know the true effect, and analyzed each one. Each has 10,000 users per arm, and one in ten buys.
 
-| What we tried                                                         | Right answer | We got       | Verdict                 |
+| What we tried                                                         | Right answer | We got       | Full run says           |
 |-----------------------------------------------------------------------|--------------|--------------|-------------------------|
 | No real effect, cap set beforehand: how often is one reported?        | 5%           | 4.3% ± 1.2   | right                   |
 | No real effect, cap taken from each arm: how often is one reported?   | 5%           | 10.0% ± 1.8  | too high: don't do this |
@@ -43,13 +43,16 @@ We made up 300 experiments where we know the true effect, and analyzed each one.
 Why use a cap: it found the real effect in 38.7% of experiments, against 31.0% without.
 
 The docs still print the right numbers (docs/guides/caps.md).
-This was a quick run. "±" is its noise, one standard error; the verdicts are those of the full run. It can miss a real change.
+This was a quick run with fewer experiments, so it can miss a real change. "±" is its noise: about two runs in three land this close to the
+long-run number.
 ```
 
 Each table answers one question, and is printed when its simulations are done. `Right answer` is
 what a correct method gives: the level for false alarms, the confidence for an interval, the
-true effect. `We got` is this run's number. `Verdict` is our reading of the number at the study's
-own number of runs, and it shows only while the run agrees with the page:
+true effect. `We got` is this run's number; a study run with fewer runs than its own shows its
+standard error after `±`. `Verdict` is our reading of the number at the study's own number of
+runs, so where a study of the table has fewer, the column is headed `Full run says`. The verdict
+shows only while the run agrees with the page:
 
 - agrees: within five errors plus the page's rounding. A bound gets no rounding.
 - `CHANGED, was 9.8%`: it does not. The page and the code disagree, or the code changed.

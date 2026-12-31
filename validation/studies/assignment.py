@@ -21,9 +21,9 @@ LIMITS = ("docs/limitations.md",)
             also=LIMITS,
             value=0.5,
             rounding=0.005,  # half a unit of the last digit, as in the "0.65" beside it
-            tried="12 results per arm, it says 65% sure: how often is its pick really the best?",
+            tried="12 results per arm, 65% sure on average: how often is its pick really the best?",
             right="65%",
-            verdict="lower than it says",
+            verdict="too low",
         ),
     },
 )
@@ -47,13 +47,13 @@ def picks_with_few_results(runs: int, rng: np.random.Generator) -> dict[str, Mea
 
 SECTIONS = (
     Section(
-        "Assignment: when a bandit is sure which arm is best, is it right that often?",
-        "We made up {runs} experiments with three arms and 12 results each. The arms' true "
-        "averages were close together: they spread by 1.5, single results by 10. Each time we "
-        "asked bandit_weights for the chance that its pick is the best.",
+        "Assignment: when a bandit picks the best arm so far, is it as often right as it says?",
+        "A bandit sends more users to the arm that does best. We made up {runs} experiments "
+        "with three arms and 12 results each. The arms' true averages lay within a few "
+        "points of each other, and single results varied by about 10. Each time we asked "
+        "bandit_weights for its pick and how sure it was.",
         (picks_with_few_results,),
-        "The chance it gave averaged {said}, so with few results do not "
-        "trust chance_right_pick as it reads. The weights steer traffic; they do not measure "
-        "how much better an arm is.",
+        "It was {said} sure on average, so with few results do not take chance_right_pick at "
+        "its word. The weights steer traffic; they do not measure how much better an arm is.",
     ),
 )

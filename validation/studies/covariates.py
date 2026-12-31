@@ -51,7 +51,8 @@ def _experiment(rng: np.random.Generator) -> pl.DataFrame:
             kind="at most",
             value=0.0,
             near="no interval held",
-            tried='Gaps filled with the average ("mean"): does the interval hold the true effect?',
+            tried='Gaps filled with the average ("mean"): how often does the interval hold the '
+            "true effect?",
             right="95%",
             verdict="never: don't do this",
         ),
@@ -71,7 +72,7 @@ def _experiment(rng: np.random.Generator) -> pl.DataFrame:
             kind="at most",
             value=0.0,
             near="no interval held",
-            tried='Gaps filled with 0 ("zero"): does the interval hold the true effect?',
+            tried='Gaps filled with 0 ("zero"): how often does the interval hold the true effect?',
             right="95%",
             verdict="never: don't do this",
         ),
@@ -89,7 +90,8 @@ def _experiment(rng: np.random.Generator) -> pl.DataFrame:
             "interval holds the truth, indicator",
             "93%",
             near="93% did",
-            tried='Gaps marked as gaps ("indicator"): does the interval hold the true effect?',
+            tried='Gaps marked as gaps ("indicator"): how often does the interval hold the '
+            "true effect?",
             right="95%",
             verdict="a little low",
         ),
@@ -116,7 +118,8 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "88%",
             near="a covariate, 5 users against 50",
             also=(DIFFERENCES,),
-            tried="5 treated users against 50, with a covariate: does the interval hold the truth?",
+            tried="5 treated against 50, with a covariate: how often does the interval hold "
+            "the truth?",
             right="95%",
             verdict="too low",
         ),
@@ -127,7 +130,7 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             value=0.942,
             rounding=0.0005,
             near="plain interval covers 94.2",
-            tried="5 treated users against 50, without one: does the interval hold the truth?",
+            tried="5 treated against 50, no covariate: how often does the interval hold the truth?",
             right="95%",
             verdict="a little low",
         ),
@@ -136,7 +139,8 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "covariate, 10 users against 100, interval holds 0",
             "92%",
             near="a covariate, 10 users against 100",
-            tried="10 treated users against 100, with a covariate: does the interval hold the truth?",
+            tried="10 treated against 100, with a covariate: how often does the interval hold "
+            "the truth?",
             right="95%",
             verdict="a little low",
         ),
@@ -145,7 +149,8 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "plain interval, 10 users against 100, holds 0",
             "94.8%",
             near="and 94.8%",
-            tried="10 treated users against 100, without one: does the interval hold the truth?",
+            tried="10 treated against 100, no covariate: how often does the interval hold the "
+            "truth?",
             right="95%",
             verdict="right",
         ),
@@ -183,9 +188,10 @@ def covariate_coverage(runs: int, rng: np.random.Generator) -> dict[str, Measure
 
 SECTIONS = (
     Section(
-        "Covariates: what if only treated users have gaps in the covariate?",
-        "We made up {runs} experiments of 8,000 users with a true effect of 1, where only treated "
-        "users had gaps, big spenders most often. covariate_missing= says how to fill them.",
+        "Covariates: what if a value from before is missing for treated users only?",
+        "A covariate is a number known before the experiment, here past spending. We made up "
+        "{runs} experiments of 8,000 users with a true effect of 1, where only treated users "
+        "lacked it, big spenders most often. covariate_missing= says how to fill the gaps.",
         (gap_fills,),
         'Use "indicator" when one arm may have more gaps than the other.',
     ),

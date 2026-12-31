@@ -77,7 +77,7 @@ def _compared(
             value=0.9,
             tried="Amount spent, 20 buyers: of the misses, how many make the new policy look worse?",
             right="50%",
-            verdict="lopsided",
+            verdict="nearly one-sided",
         ),
         "bought or not, 20 buyers": Figure(
             PAGE,
@@ -122,10 +122,12 @@ def hundred_buyers(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 SECTIONS = (
     Section(
         "Logged policies: can the estimate for a policy you never ran be trusted?",
-        "We made up {runs} logs where offer B was shown to 5% of users and 10% of users buy, "
-        "then asked what always showing B would gain over A: in truth, nothing. "
-        "With 4,000 users about 20 buyers saw B; with 20,000 users, about 100.",
+        "A policy decides which offer a user sees. We made up {runs} logs where offer B was "
+        "shown to 5% of users and 10% of users buy, then asked what always showing B would "
+        "gain over always showing A: in truth, nothing. With 4,000 users about 20 buyers saw "
+        "B; with 20,000 users, about 100.",
         (twenty_buyers, hundred_buyers),
-        "Amounts with a long tail need many more buyers than a yes or no, such as bought or not.",
+        "Amounts, where a few buyers spend far more than the rest, need many more buyers "
+        "than a yes or no such as bought or not.",
     ),
 )

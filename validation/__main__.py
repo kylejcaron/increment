@@ -28,10 +28,10 @@ MOVED = (
     'See "A\xa0figure\xa0that\xa0moved" in validation/README.md'
 )
 ABSENT = "the page no longer shows the text that the study looks for"
-NOISE = '"±" is that noise: one standard error.'
+NOISE = '"±" is the noise of the simulation: one standard error.'
 QUICK = (
-    'This was a quick run. "±" is its noise, one standard error; the verdicts are those of the '
-    "full run. It can miss a real change."
+    "This was a quick run with fewer experiments, so it can miss a real change. "
+    '"±" is its noise: about two runs in three land this close to the long-run number.'
 )
 RUN_HEAD = ("What was measured", "Docs say", "We measured", "Match")
 LIST_HEAD = ("What is measured", "Docs say", "In docs")
@@ -48,6 +48,7 @@ class Entry(NamedTuple):
     kind: str  # "same", "moved" or "absent"
     got: str = ""  # the measurement as a reader sees it, without its error
     noise: str = ""  # that error, where the run is smaller than the study's own
+    was: str = ""  # what the page says, in the unit of `got`
 
 
 def _topic(text: str) -> str:
@@ -65,23 +66,16 @@ def _runs(text: str) -> int:
     return runs
 
 
-Found = dict[str, list[Study] | Exception]
-
-
-def _found() -> tuple[Found, dict[str, tuple[Section, ...]]]:
-    """Each module's studies in the order they are defined, or why it cannot be imported;
-    and each module's sections."""
-    found: Found = {}
-    sections: dict[str, tuple[Section, ...]] = {}
+def _found() -> dict[str, Sequence[Section] | Exception]:
+    """Each module's sections, or why it cannot be imported."""
+    found: dict[str, Sequence[Section] | Exception] = {}
     for info in pkgutil.iter_modules(study_modules.__path__):
         try:
             module = importlib.import_module(f"{study_modules.__name__}.{info.name}")
+            found[info.name] = module.SECTIONS
         except Exception as error:
             found[info.name] = error
-            continue
-        found[info.name] = [value for value in vars(module).values() if isinstance(value, Study)]
-        sections[info.name] = getattr(module, "SECTIONS", ())
-    return found, sections
+    return found
 
 
 def _lacking(figure: Figure, root: Path) -> str | None:
@@ -223,6 +217,8 @@ def _answer(
     done: Sequence[tuple[Study, Sequence[Entry]]],
     runs: int,
     width: int,
+    *,
+    quick: bool,
 ) -> None:
     """Print a section from its studies that did not fail; at once, as the next may take hours."""
     if not done:
@@ -231,13 +227,14 @@ def _answer(
     got: dict[str, str] = {}
     for one, entries in done:
         for (key, figure), entry in zip(one.figures.items(), entries, strict=True):
-            got[key] = entry.got
+            moved = f"CHANGED, was {entry.was}"
+            got[key] = f"{entry.got} ({moved})" if entry.kind == "moved" else entry.got
             if not (figure.tried and figure.right and figure.verdict):
                 continue
             if entry.kind == "same":
                 word = figure.verdict
             elif entry.kind == "moved":
-                word = f"CHANGED, was {entry.says}"
+                word = moved
             else:
                 word = "not in docs"
             seen = f"{entry.got} ± {entry.noise}" if entry.noise else entry.got
@@ -245,7 +242,9 @@ def _answer(
     how = section.how.format(runs=f"{runs:,}")
     blocks = [f"{_wrap(section.question, width)}\n{_wrap(how, width)}"]
     if rows:
-        blocks.append(_table(ANSWER_HEAD, rows, width))
+        # A quick number can look wrong beside a verdict that was read at full size.
+        head = (*ANSWER_HEAD[:-1], "Full run says") if quick else ANSWER_HEAD
+        blocks.append(_table(head, rows, width))
     # A closing sentence may name a figure of any of the studies.
     if section.closing and len(done) == len(section.studies):
         blocks.append(_wrap(section.closing.format_map(got), width))
@@ -307,12 +306,14 @@ def _measure(label: str, one: Study, runs: int, root: Path) -> list[Entry]:
         number, error = _rounded(figure, measured, unit)
         text = f"{number} ± {error}" if error else number
         # A bare share reads as a percentage, and so does "4 of 100" beside a right answer in one.
-        share = abs(read(figure.shown)[1] if figure.value is None else figure.value) <= 1
+        said = read(figure.shown)[1] if figure.value is None else figure.value
         percent = not unit[1] if figure.right is None else "%" in figure.right
-        if share and percent and unit[1] != "%":
+        says = was = _says(figure)
+        if abs(said) <= 1 and percent and unit[1] != "%":
             number, error = _rounded(figure, measured, (100.0, "%"))
+            was = f"{'' if figure.kind == 'about' else f'{figure.kind} '}{_digits(said * 100)}%"
         noise = error if runs < one.runs else ""
-        entries.append(Entry(label, figure.page, claim, _says(figure), text, kind, number, noise))
+        entries.append(Entry(label, figure.page, claim, says, text, kind, number, noise, was))
     return entries
 
 
@@ -411,7 +412,6 @@ class Ran(NamedTuple):
 
 def _topic_run(
     name: str,
-    studies: Sequence[Study],
     sections: Sequence[Section],
     given: int | None,
     root: Path,
@@ -421,15 +421,14 @@ def _topic_run(
     entries: list[Entry] = []
     failures: list[tuple[str, str]] = []
     quick = False
-    # A study in no section is still run and held to its page.
-    loose = tuple(one for one in studies if not any(one in s.studies for s in sections))
-    for section, members in [*((s, s.studies) for s in sections), (None, loose)]:
+    for section in sections:
         done: list[tuple[Study, list[Entry]]] = []
         sizes: list[int] = []
-        for one in members:
+        short = False
+        for one in section.studies:
             label = f"{name}.{one.name}"
             runs = one.runs if given is None else given
-            quick |= runs < one.runs
+            short |= runs < one.runs
             if one.runs > 1:
                 sizes.append(runs)
             title = _title(one, runs)
@@ -445,9 +444,9 @@ def _topic_run(
                 print("\r\x1b[K", end="", file=sys.stderr, flush=True)
             else:
                 print(f" {_took(time.perf_counter() - start)}", file=sys.stderr, flush=True)
-        if section is not None:
-            # The fewest any of its simulations had, so that no more is claimed.
-            _answer(section, done, min(sizes, default=1), width)
+        # The fewest any of its simulations had, so that no more is claimed.
+        _answer(section, done, min(sizes, default=1), width, quick=short)
+        quick |= short
     return Ran(entries, failures, quick)
 
 
@@ -474,13 +473,9 @@ def _report(
     printed = ["\n".join(_wrap(line, width) for line in summary)] if summary else []
     if needs:
         printed.append("Needs a look:\n" + _table(headers, needs, width))
-    notes: list[str] = []
-    if any("±" in cell for row in needs for cell in row[1:]):
-        notes.append(NOISE)
-    if quick:
-        notes.append(QUICK)
-    if notes:
-        note = "\n".join(_wrap(line, width) for line in notes)
+    noisy = any("±" in cell for row in needs for cell in row[1:])
+    if quick or noisy:
+        note = _wrap(QUICK if quick else NOISE, width)
         if needs or not printed:
             printed.append(note)
         else:
@@ -492,9 +487,8 @@ def _report(
 
 def main(
     argv: Sequence[str] | None = None,
-    studies: Mapping[str, Sequence[Study] | Exception] | None = None,
+    topics: Mapping[str, Sequence[Section] | Exception] | None = None,
     root: Path = ROOT,
-    sections: Mapping[str, Sequence[Section]] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m validation", description=__doc__)
     parser.add_argument(
@@ -511,26 +505,26 @@ def main(
     width = max(60, shutil.get_terminal_size((80, 24)).columns)
     if not args.names and not args.list:
         return _reference(width)
-    if studies is None:
-        studies, sections = _found()
-    sections = sections or {}
-    if unknown := [name for name in args.names if name != "all" and name not in studies]:
-        parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(studies))}")
-    names = list(studies) if "all" in args.names or not args.names else args.names
+    if topics is None:
+        topics = _found()
+    if unknown := [name for name in args.names if name != "all" and name not in topics]:
+        parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(topics))}")
+    names = list(topics) if "all" in args.names or not args.names else args.names
     entries: list[Entry] = []
     failures: list[tuple[str, str]] = []  # each failed study, with its reason
     quick = False  # whether a study ran at fewer runs than its own
     for name in names:
-        found = studies[name]
+        found = topics[name]
         if isinstance(found, Exception):
             failures.append((name, _reason(found)))
             continue
         if args.list:
-            listed = [e for one in found for e in _listed(f"{name}.{one.name}", one, root)]
+            studies = [one for section in found for one in section.studies]
+            listed = [e for one in studies for e in _listed(f"{name}.{one.name}", one, root)]
             entries += listed
             _show(name, listed, width)
             continue
-        ran = _topic_run(name, found, sections.get(name, ()), args.runs, root, width)
+        ran = _topic_run(name, found, args.runs, root, width)
         entries += ran.entries
         failures += ran.failures
         quick |= ran.quick

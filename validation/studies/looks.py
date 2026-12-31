@@ -360,7 +360,7 @@ def other_shares(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             also=((LIMITS, "2% to 25% treated"),),
             tried="Share treated raised 2% to 25% as the metric grew, no effect: how often is one reported?",
             right="5% or less",
-            verdict="too high: don't do this",
+            verdict="far too high",
         ),
     },
 )
@@ -450,8 +450,8 @@ def small_change(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "97 of 100",
             near="rests at the weekend",
             tried="One arm's weekend users dated Monday: how often is a sound experiment blocked?",
-            right="near 0%",
-            verdict="too high: don't do this",
+            right="0.1% or less",
+            verdict="far too high",
         ),
     },
 )
@@ -507,7 +507,8 @@ SECTIONS = (
         "day. A job that rests at the weekend dated one arm's Saturday and Sunday users on "
         "Monday.",
         (weekend_job,),
-        "Record the day a user entered, not the day the row was written. A block of this kind "
-        "stays: fix the dates, then begin again with the same plan, without previous=.",
+        "Record the day a user entered, not the day the row was written. The block stays at "
+        "every later look: fix the dates, then start again with the same plan and without "
+        "previous=, which names the look before.",
     ),
 )

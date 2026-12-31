@@ -4,7 +4,6 @@ import importlib
 import json
 import pkgutil
 import shutil
-import string
 from collections import Counter
 from types import SimpleNamespace
 
@@ -117,15 +116,12 @@ def declared(figure, value=0.098, error=0.003):
     def one(runs, rng):
         return {"it": Measured(value, error)}
 
-    return {"guide": [one]}
+    return {"guide": section(one)}
 
 
-def sectioned(found):
-    """One section of all the studies of each topic."""
-    return {
-        topic: (Section("Guide: is it right?", "We made up {runs} experiments.", tuple(studies)),)
-        for topic, studies in found.items()
-    }
+def section(*studies):
+    """A topic of one section."""
+    return (Section("Guide: is it right?", "We made up {runs} experiments.", studies),)
 
 
 def row(shown="9.8%", right="5%", **more):
@@ -161,7 +157,7 @@ def test_the_command_fails_when_a_figure_moved(tmp_path, capsys):
 def test_a_row_gives_its_verdict_only_while_the_page_holds(tmp_path, capsys, page, value, word):
     (tmp_path / "guide.md").write_text(page)
     found = declared(row(), value)
-    code = main(["guide"], found, tmp_path, sectioned(found))
+    code = main(["guide"], found, tmp_path)
     printed = capsys.readouterr().out
     assert cells(printed)[1::2] == ["5%", word]
     assert code == (0 if word == "too high" else 1)
@@ -187,7 +183,7 @@ def test_a_row_gives_its_verdict_only_while_the_page_holds(tmp_path, capsys, pag
 def test_what_we_got_reads_in_the_unit_beside_it(tmp_path, capsys, figure, measured, got):
     (tmp_path / "guide.md").write_text("9.8% +17.6% 99 of 100 1,000 user 3,500 half")
     found = declared(figure, measured.value, measured.error)
-    main(["guide"], found, tmp_path, sectioned(found))
+    main(["guide"], found, tmp_path)
     assert cells(capsys.readouterr().out)[2] == got
 
 
@@ -198,12 +194,23 @@ def test_a_section_says_what_was_run_and_closes_with_what_was_measured(tmp_path,
     def one(runs, rng):
         return {"alarms": Measured(0.098, 0.009), "found it": Measured(0.417, 0.009)}
 
-    section = Section("Guide: is it right?", "We made up {runs} of them.", (one,), "In {found it}.")
-    main(["guide", "--runs", "300"], {"guide": [one]}, tmp_path, {"guide": (section,)})
+    asked = Section("Guide: is it right?", "We made up {runs} of them.", (one,), "In {found it}.")
+    main(["guide", "--runs", "300"], {"guide": (asked,)}, tmp_path)
     printed = capsys.readouterr().out
     assert "We made up 300 of them." in printed and "In 41.7%." in printed
     assert cells(printed)[2] == "9.8% ± 0.9"  # the noise of a run smaller than the study's own
+    assert cells(printed, "What we tried")[3] == "Full run says"
     assert len([line for line in printed.splitlines() if line.startswith("|")]) == 3
+
+
+def test_a_moved_number_reads_in_one_unit_in_its_row_and_its_closing(tmp_path, capsys):
+    (tmp_path / "guide.md").write_text("0.82")
+    found = declared(row("0.82", "67%"), 0.6)
+    asked = Section("Guide?", "Made up.", found["guide"][0].studies, "It found {it}.")
+    assert main(["guide"], {"guide": (asked,)}, tmp_path) == 1
+    printed = capsys.readouterr().out
+    assert cells(printed)[2:] == ["60.0%", "CHANGED, was 82%"]
+    assert "It found 60.0% (CHANGED, was 82%)." in printed
 
 
 @pytest.mark.parametrize("given", [{"tried": "a?"}, {"tried": "a?", "right": "5%"}])
@@ -221,20 +228,18 @@ def _modules():
 def test_every_study_is_in_exactly_one_section():
     wrong = []
     for name, module in _modules():
-        held = Counter(
-            s.name for section in getattr(module, "SECTIONS", ()) for s in section.studies
-        )
+        held = Counter(s.name for section in module.SECTIONS for s in section.studies)
         studies = [value.name for value in vars(module).values() if isinstance(value, Study)]
         wrong += [f"{name}.{one}" for one in studies if held[one] != 1]
     assert wrong == []
 
 
-def test_a_closing_sentence_names_one_figure_of_its_section():
-    for name, module in _modules():
-        for section in getattr(module, "SECTIONS", ()):
-            figures = Counter(key for one in section.studies for key in one.figures)
-            named = [field for _, field, *_ in string.Formatter().parse(section.closing) if field]
-            assert [key for key in named if figures[key] != 1] == [], name
+def test_the_texts_of_a_section_can_be_filled_in():
+    for _, module in _modules():
+        for asked in module.SECTIONS:
+            figures = Counter(key for one in asked.studies for key in one.figures)
+            asked.how.format(runs="1")
+            asked.closing.format_map({key: "" for key, times in figures.items() if times == 1})
 
 
 @pytest.mark.parametrize("width", [60, 80])
@@ -252,7 +257,7 @@ def test_no_line_is_wider_than_the_terminal(tmp_path, capsys, monkeypatch, width
     # 0.9 is a NO, so this run prints a Needs a look table as well.
     for argv, value in ((["--list"], 0.52), (["all"], 0.52), (["all"], 0.9)):
         found = declared(figure, value, 0.03)
-        main(argv, found, tmp_path, sectioned(found))
+        main(argv, found, tmp_path)
         printed = capsys.readouterr().out
         assert max(map(len, printed.splitlines())) <= width
         assert claim.capitalize() in claims(printed)
@@ -308,7 +313,7 @@ def test_a_run_of_another_size_is_held_to_the_noise_of_the_pages(tmp_path, capsy
         return {"alarms": Measured(value, 0.0054 * (3_000 / runs) ** 0.5)}
 
     (tmp_path / "guide.md").write_text("9.8%")
-    assert main(["guide", "--runs", "30000"], {"guide": [sized]}, tmp_path) == 0
+    assert main(["guide", "--runs", "30000"], {"guide": section(sized)}, tmp_path) == 0
     assert "3,000" in capsys.readouterr().err
 
 
@@ -320,9 +325,8 @@ def test_a_section_is_printed_before_the_next_one_runs(tmp_path, capsys):
     def stopped(runs, rng):
         raise KeyboardInterrupt
 
-    sections = sectioned(done | {"long": [stopped]})
     with pytest.raises(KeyboardInterrupt):
-        main(["all"], done | {"long": [stopped]}, tmp_path, sections)
+        main(["all"], done | {"long": section(stopped)}, tmp_path)
     assert cells(capsys.readouterr().out)[2] == "9.8%"
 
 
@@ -362,11 +366,11 @@ def test_a_study_that_fails_is_named_and_the_others_still_run(tmp_path, capsys):
 
     # Alone, so that no other study's failure stands in for this one's.
     for one, reason in [(broken, "returned ['b']"), (raising, "boom"), (errorless, "no error for")]:
-        assert main(["all"], {"other": [one]}, tmp_path) == 1
+        assert main(["all"], {"other": section(one)}, tmp_path) == 1
         assert reason in claims(capsys.readouterr().out)
 
-    failing = {"other": [broken, raising, errorless]} | declared(row())
-    assert main(["all"], failing, tmp_path, sectioned(failing)) == 1
+    failing = {"other": section(broken, raising, errorless)} | declared(row())
+    assert main(["all"], failing, tmp_path) == 1
     printed = capsys.readouterr().out
     assert all(name in printed for name in ("broken", "raising", "errorless"))
     assert cells(printed)[2] == "9.8%"
@@ -390,7 +394,7 @@ def test_a_ranking_nobody_confirms_measures_nothing(monkeypatch, capsys):
         validation = SimpleNamespace(finding="not confirmed")
 
     monkeypatch.setattr(incr.targeting, "rule", lambda *args, **kwargs: Unconfirmed())
-    assert main(["targeting", "--runs", "2"], {"targeting": [targeting.curse]}) == 1
+    assert main(["targeting", "--runs", "2"], {"targeting": section(targeting.curse)}) == 1
     assert "2 do not match" in capsys.readouterr().out
 
 
@@ -404,7 +408,7 @@ def test_a_targeting_case_without_an_interval_is_not_passed_over(monkeypatch, ca
         return SimpleNamespace(finding="not confirmed", groups=[group])
 
     monkeypatch.setattr(incr.targeting, "validate", checked)
-    assert main(["targeting", "--runs", "2"], {"targeting": [targeting.skewed_nulls]}) == 1
+    assert main(["targeting", "--runs", "2"], {"targeting": section(targeting.skewed_nulls)}) == 1
     assert "2 do not match" in capsys.readouterr().out  # its lowest and highest
 
 

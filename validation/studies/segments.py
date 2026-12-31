@@ -223,9 +223,6 @@ def split_by_outcome(runs: int, rng: np.random.Generator) -> dict[str, Measured]
             "some segment reported, one metric with a role and one without",
             "16%",
             near="With one of each",
-            tried="50 and 50 users, a metric with a role= and one without: is one reported?",
-            right="10% or less",
-            verdict="higher: two groups",
         ),
     },
 )
@@ -266,7 +263,7 @@ def _claimed(
             "test claims a difference, lognormal sigma 1 values, ten segments of 180 and 20 users",
             "19%",
             near="claimed a difference",
-            tried="180 and 20 users, mildly skewed values: is a difference claimed?",
+            tried="180 and 20 users, skewed values: is a difference claimed?",
             right="5% or less",
             verdict="too high",
         )
@@ -304,7 +301,7 @@ def small_segment_difference(runs: int, rng: np.random.Generator) -> dict[str, M
             "shrunk 95% interval holds the truth, twelve segments, where there is one",
             "93%",
             near="A shrunk interval",
-            tried="Does the shrunk 95% interval hold the true effect?",
+            tried="Twelve segments: how often does the shrunk 95% interval hold the true effect?",
             right="95%",
             verdict="a little low",
         )
@@ -385,7 +382,8 @@ SECTIONS = (
         "A row gives the users of each segment in control and in treatment.",
         (skewed_segments, large_equal_segments, large_unequal_segments, role_families),
         "What helps: equal arms, more users, and a cap set from earlier data. Metrics with a "
-        "role= and those without are each held to 10% on their own.",
+        "role= and those without are each held to 10% on their own: with one of each, some "
+        "segment was reported in {one of each} of experiments.",
     ),
     Section(
         "Segments: what if users are split by something the treatment changed?",
@@ -402,17 +400,19 @@ SECTIONS = (
     ),
     Section(
         "Segments: how often does a shrunk interval hold the true effect?",
-        "We made up {runs} sets of results for twelve segments whose true effects differ, some "
-        "measured more precisely than others.",
+        "incr.heterogeneity.test pulls the results of noisy segments toward the others, "
+        "which is called shrinking. We made up {runs} sets of results for twelve segments "
+        "whose true effects differ, some measured more precisely than others.",
         (shrunk_intervals,),
     ),
     Section(
         "Segments: what does rollout() say when nothing has an effect?",
-        "We made up {runs} sets of segment results without any effect, for each of 2, 5, 10 and "
-        "30 segments.",
+        'rollout() says where a change pays: "gains" when it is at least 95% sure of a '
+        'segment, "expected_gain" when it only expects one. We made up {runs} sets of '
+        "segment results without any effect, for each of 2, 5, 10 and 30 segments.",
         (rollout_without_effect,),
-        "The verdict was gains in {gains low} experiments at the fewest and {gains high} at the most. "
-        "For expected_gain the share was {expected gain}. Act on gains, not on "
-        "expected_gain.",
+        'Depending on the number of segments it said "gains" in {gains low} to {gains high} '
+        'experiments. Over all of them it said "expected_gain" in {expected gain}. Act on '
+        '"gains", not on "expected_gain".',
     ),
 )

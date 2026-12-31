@@ -111,7 +111,8 @@ def accuracy(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 SECTIONS = (
     Section(
         "Caps: is a result still right when extreme values are cut off?",
-        "We made up {runs} experiments where we know the true effect, and analyzed each one.",
+        "We made up {runs} experiments where we know the true effect, and analyzed each one. "
+        "Each has 10,000 users per arm, and one in ten buys.",
         (false_alarms, accuracy),
         "Why use a cap: it found the real effect in {found capped} of experiments, "
         "against {found raw} without.",

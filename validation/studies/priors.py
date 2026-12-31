@@ -36,7 +36,7 @@ def _covered(users: int, runs: int, rng: np.random.Generator) -> Measured:
             "12.5%",
             tried="3 users per arm: how often does the 95% interval miss the true difference?",
             right="5%",
-            verdict="too high: too sure",
+            verdict="too high",
         ),
         "10 users": Figure(
             GUIDE,
@@ -67,11 +67,12 @@ def nothing_known(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 
 SECTIONS = (
     Section(
-        "Priors: with few users, can the interval after a prior be trusted?",
-        "We made up {runs} experiments of each size, with ordinary bell-shaped values and no "
-        "real difference. We gave incr.mean a prior that says next to nothing.",
+        "Priors: with few users, can the interval be trusted when you use a prior?",
+        "A prior says which effects you expect before you see the data. We made up {runs} "
+        "experiments of each size, with ordinary bell-shaped values and no real difference, "
+        "and gave incr.mean a prior that says next to nothing.",
         (nothing_known,),
-        "A prior takes the noise as known, so with few users it is too sure of itself. "
-        "Below 30 users a note on the result says so.",
+        "The method takes the spread of the data as exactly known. With few users it is not, "
+        "so the interval is too narrow. Below 30 users a note on the result says so.",
     ),
 )

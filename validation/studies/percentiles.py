@@ -28,7 +28,7 @@ LIMITS = "docs/limitations.md"
             also=(LIMITS,),
             tried="No real difference: how often is treatment reported higher?",
             right="2.5%",
-            verdict="too high on one side",
+            verdict="a little high",
         ),
         "smaller side": Figure(
             PAGE,
@@ -37,7 +37,7 @@ LIMITS = "docs/limitations.md"
             also=(LIMITS,),
             tried="No real difference: how often is treatment reported lower?",
             right="2.5%",
-            verdict="too low on one side",
+            verdict="a little low",
         ),
     },
 )
@@ -65,10 +65,11 @@ def one_sided_shares(runs: int, rng: np.random.Generator) -> dict[str, Measured]
 
 SECTIONS = (
     Section(
-        "Percentiles: are false alarms fair when the arms differ in size?",
-        "We made up {runs} experiments with no real difference, with long-tailed values "
-        "such as page load times. Control had 500 users, treatment 4,500. "
-        "We compared the 95th percentile with incr.quantile.",
+        "Percentiles: when the arms differ in size, how often is an effect reported that "
+        "isn't there?",
+        "We made up {runs} experiments with no real difference, with long-tailed values such "
+        "as page load times. Control had 500 users, treatment 4,500. We compared the 95th "
+        "percentiles of the two arms (incr.quantile).",
         (one_sided_shares,),
         "So read the result as one test of any difference. Do not read it as a test of "
         "higher alone, or of lower alone.",

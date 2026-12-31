@@ -253,7 +253,7 @@ def _curse(rng: np.random.Generator, b: float, runs: int) -> Measured:
             "two or three times",
             value=3.0,
             rounding=0.5,
-            tried="Effect hardly differs between users: the gain shown is how many times the true one?",
+            tried="Effect hardly differs between users: how many times the true gain is shown?",
             right="1",
             verdict="far too high",
             near="and a small p-value does not protect you",
@@ -265,7 +265,7 @@ def _curse(rng: np.random.Generator, b: float, runs: int) -> Measured:
             "two or three times",
             value=2.0,
             rounding=0.5,
-            tried="Effect differs twice as much: the gain shown is how many times the true one?",
+            tried="Effect differs twice as much: how many times the true gain is shown?",
             right="1",
             verdict="too high",
             near="and a small p-value does not protect you",
@@ -284,26 +284,29 @@ def curse(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 SECTIONS = (
     Section(
         "Targeting: when whole shops are assigned, is a real difference confirmed?",
-        "The effect truly grew with one trait of the user (0.6 per standard deviation, noise 2). "
-        "We made up {runs} experiments of each size, assigning whole shops, half of them treated.",
+        "incr.targeting.validate checks whether users can be ranked by how much they gain. "
+        "The effect truly ran from about -1.2 to +1.2 with one trait of the user, beside "
+        "noise of 2. We made up {runs} experiments of each size, assigning whole shops, half "
+        "of them treated.",
         (few_shops,),
         "The check confirmed {20 shops} experiments with 20 shops and 1,000 users, {40 shops} "
         "with 40 shops and 1,000 users, and {80 shops} with 80 shops and 2,000 users. With few "
         "shops a real difference is often missed.",
     ),
     Section(
-        "Targeting: with skewed values and unequal arms, is the check still right?",
-        "No effect at all, and 1 in 10 or 9 in 10 users treated. We made up {runs} experiments "
-        "each of skewed spending (2,000 users), mostly zeros (2,000) and rare conversions "
-        "(10,000). Best and worst of these six cases are shown.",
+        "Targeting: with skewed values and unequal arms, is a ranking confirmed that isn't there?",
+        "No effect at all, and 1 in 10 or 9 in 10 users treated. We made up {runs} "
+        "experiments each of skewed spending (2,000 users), mostly zeros (2,000) and rare "
+        "conversions (10,000). Best and worst of these six cases are shown. The check also "
+        "gives the effect in five groups of users.",
         (skewed_nulls,),
         "A note says when the intervals of the five groups can't be relied on.",
     ),
     Section(
         "Targeting: does a confirmed rule gain as much as it shows?",
-        "We made up {runs} experiments of 2,000 users, half treated, fit a rule that treats 40%, "
-        "and kept those it confirmed. The gain is how much more the treated users gain than the "
-        "average user.",
+        "We made up {runs} experiments of 2,000 users, half treated. On half of the users we "
+        "fit a rule that treats 40%, and we kept the rules that the other half confirmed. "
+        "The gain is how much more the treated users gain than the average user.",
         (curse,),
         "A small p-value does not protect you. Only a new experiment on the treated settles it.",
     ),

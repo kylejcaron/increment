@@ -119,9 +119,12 @@ def thousand_people(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 SECTIONS = (
     Section(
         "Not randomized: when people chose for themselves, can the interval be trusted?",
-        "Who opted in depended clearly on one trait that also raised the outcome and the effect. "
-        "We made up {runs} experiments of each size and told the analysis about that trait.",
+        "Who opted in depended clearly on one trait that also raised the outcome and the "
+        "effect. We made up {runs} experiments of each size and told the analysis about that "
+        "trait. The few it refused, because some users were almost sure to choose one side, "
+        "are left out.",
         (two_hundred_people, thousand_people),
-        'Way out: method="aipw". All of this assumes you named every reason for the choice.',
+        'Way out: method="aipw", which held at 200 people. All of this assumes you named '
+        "every reason for the choice.",
     ),
 )

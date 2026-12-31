@@ -84,7 +84,7 @@ def _withheld(label: str, count: int, runs: int) -> None:
             "4.3%",
             tried="50 users per arm, bell-shaped noise, no effect: how often is one reported?",
             right="5%",
-            verdict="right",
+            verdict="about right",
         ),
         "50 lognormal held": Figure(
             PAGE,
@@ -118,7 +118,7 @@ def _withheld(label: str, count: int, runs: int) -> None:
             "5.3%",
             tried="500 users per arm, bell-shaped noise, no effect: how often is one reported?",
             right="5%",
-            verdict="right",
+            verdict="about right",
         ),
         "500 lognormal held": Figure(
             PAGE,
@@ -159,8 +159,10 @@ def mixed_adjustment(runs: int, rng: np.random.Generator) -> dict[str, Measured]
 SECTIONS = (
     Section(
         "Mixed covariates: is a result right when a number and a category are adjusted for?",
-        "We made up {runs} experiments per row, with equal arms, where a number and a category of "
-        "three levels both move the outcome. Each was adjusted for both.",
+        "We made up {runs} experiments per row, with equal arms, where a number and a "
+        "category with three values, both known beforehand, move the outcome. Each was "
+        "adjusted for both (covariate=).",
         (mixed_adjustment,),
+        '"About right": 4,000 experiments can miss by this much through luck alone.',
     ),
 )

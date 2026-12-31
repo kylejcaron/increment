@@ -147,7 +147,7 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "strongly skewed (94%)",
             value=0.94,
             rounding=0.005,
-            tried="Strongly skewed values: how often does the interval hold the truth?",
+            tried="Skewed values: how often does the interval hold the truth?",
             right="95%",
             verdict="a little low",
         ),
@@ -157,7 +157,7 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "miss the same way",
             kind="at least",
             value=0.9,
-            tried="Strongly skewed values: of the intervals that miss, how many say 'lower'?",
+            tried="Skewed values: of the intervals that miss, how many say 'lower'?",
             right="50%",
             verdict="nearly one-sided",
         ),
@@ -251,9 +251,6 @@ def _size(baseline: object, *, diff: float, cycles: int) -> tuple[int, float, fl
             "pilot of pairs, 4 stores, power the plan says",
             "0.82",
             near=PAIRS,
-            tried="Pilot of 4 stores: how much power does the plan claim?",
-            right="67%",
-            verdict="too high",
         ),
         "has 4": Figure(
             GUIDE,
@@ -269,9 +266,6 @@ def _size(baseline: object, *, diff: float, cycles: int) -> tuple[int, float, fl
             "pilot of pairs, 5 units, power the plan says",
             "0.82",
             near=FEW_PILOT,
-            tried="Pilot of 5 stores: how much power does the plan claim?",
-            right="69%",
-            verdict="too high",
         ),
         "has 5": Figure(
             LATER,
@@ -298,7 +292,7 @@ def _size(baseline: object, *, diff: float, cycles: int) -> tuple[int, float, fl
             near=PAIRS,
             tried="Pilot of 20 stores: how often would the planned switchback find the effect?",
             right="80% or more",
-            verdict="a little low",
+            verdict="about right",
         ),
     },
 )
@@ -355,18 +349,12 @@ def _coin_plan(windows: int, effect: float) -> tuple[int, float, float]:
             "0.815",
             near="for a coin when a store",
             also=((LATER, FEW), (DIFFERENCES, "by simulated studies")),
-            tried="20 windows a store: how much power does the plan claim?",
-            right="75.4%",
-            verdict="too high",
         ),
         "80": Figure(
             LATER,
             "coin at 0.3, 80 windows, power the plan says",
             "0.824",
             near=FEW,
-            tried="80 windows a store: how much power does the plan claim?",
-            right="80.7%",
-            verdict="a little high",
         ),
     },
 )
@@ -458,9 +446,6 @@ ZERO_CLAIM = Figure(
     "0.86",
     near="90% zeros and 4 of 5",
     also=((LATER, ZEROS),),
-    tried="25 stores, own schedules, 6 cycles: how much power does the plan claim?",
-    right="80%",
-    verdict="too high",
 )
 
 
@@ -471,7 +456,6 @@ ZERO_CLAIM = Figure(
         "shared": replace(
             ZERO_CLAIM,
             claim="90% zeros, 4 of 5 treated, power the plan says, one schedule",
-            tried="3 stores, one shared schedule, 60 cycles: how much power does the plan claim?",
         ),
     },
 )
@@ -500,7 +484,7 @@ ZERO_POWER = Figure(
     "0.80",
     near="90% zeros and 4 of 5",
     also=((LATER, ZEROS),),
-    tried="25 stores, own schedules, plan claims 86%: how often is the effect found?",
+    tried="25 stores, each on its own schedule, plan claims 86%: how often is the effect found?",
     right="86%",
     verdict="a little low",
 )
@@ -513,7 +497,7 @@ ZERO_POWER = Figure(
         "shared": replace(
             ZERO_POWER,
             claim="90% zeros, 4 of 5 treated, power of the planned size, one schedule",
-            tried="3 stores, one shared schedule, claims 86%: how often is the effect found?",
+            tried="3 stores sharing one schedule, plan claims 86%: how often is the effect found?",
         ),
     },
 )
@@ -537,17 +521,18 @@ def mostly_zero_power(runs: int, rng: np.random.Generator) -> dict[str, Measured
 SECTIONS = (
     Section(
         "Switchbacks: with only 4 stores, can the interval be trusted?",
-        "We made up {runs} switchbacks of 4 stores, one cycle each, taking turns in pairs of "
-        "periods. Nothing truly changed; results drifted over time and were noisy only under "
-        "treatment.",
+        "In a switchback each store takes turns between treatment and control. We made up "
+        "{runs} with 4 stores, each running both once, in random order. Nothing truly "
+        "changed; results drifted over time and were noisy only under treatment.",
         (four_stores,),
-        "Way out: more stores, or a coin for each window. Below 20 stores the result carries "
-        "a note.",
+        "Way out: more stores, or a coin toss for each store and period "
+        "(incr.switchback.Coin). Below 20 stores the result carries a note.",
     ),
     Section(
         "Switchbacks: with rare events or lopsided values, can the interval be trusted?",
-        "We made up {runs} switchbacks of 20 stores with 20 windows each and no real effect. "
-        "A coin picked each window's arm, treating 1 in 5 unless a row says one half.",
+        "We made up {runs} switchbacks of 20 stores with no real effect. A window is one "
+        "period of one store, and each store had 20. A coin picked each window's arm, "
+        "treating 1 in 5 unless a row says one half.",
         (rare_events,),
         "A note appears when too few windows have an event, or too few have none. No note "
         "appears for mostly zero or skewed values. A coin at one half avoids the rare-event "
@@ -555,23 +540,26 @@ SECTIONS = (
     ),
     Section(
         "Switchbacks: can a plan from a small pilot be trusted?",
-        "Stores took turns in pairs of periods for 6 cycles. From each of {runs} made-up pilots "
-        "we asked how many stores would find the true effect 80% of the time; the true power of "
-        "each answer is worked out exactly.",
+        "Each store ran both arms 6 times, in random order. From each of {runs} made-up "
+        "pilots we asked how many stores would find the true effect 80% of the time; the "
+        "true chance of each answer is worked out exactly.",
         (small_pilots,),
-        "Below 10 stores the plan carries a note that says how far off the size can be.",
+        "The plans from 4 and 5 stores claimed a chance of {says 4} and {says 5}. Below 10 "
+        "stores the plan carries a note that says how far off the size can be.",
     ),
     Section(
         "Switchbacks: with a coin per window, can a plan be trusted?",
-        "A coin treated 30% of windows. We asked for plans with 80% power, then made up {runs} "
-        "experiments of each planned size, every store at its own level.",
+        "A coin treated 30% of windows. We asked for plans with an 80% chance to find the "
+        "effect, then made up {runs} experiments of each planned size, every store at its "
+        "own level.",
         (coin_windows_claimed, coin_windows_found),
-        "With few windows a store the plan carries a note.",
+        "With few windows a store the plan claims more than it delivers, and carries a note.",
     ),
     Section(
         "Switchbacks: when most windows are zero, can a plan be trusted?",
-        "9 windows in 10 were zero and 4 of 5 periods were treated. We made up {runs} pilots "
-        "and planned each, then made up experiments of the planned size.",
+        "9 windows in 10 were zero and 4 of 5 periods were treated. From each of {runs} "
+        "made-up pilots we asked how often an experiment of a set size finds the effect, "
+        "then made up experiments of that size.",
         (mostly_zero_claimed, mostly_zero_power),
         "No note warns that the plan claims too much.",
     ),
