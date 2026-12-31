@@ -416,7 +416,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | Keyword | Values | Default | Required |
 |---|---|---|---|
 | `metrics` | a list of metrics with different names | | always |
-| `arm`, `control` | the column of arms; the arm the others are compared with, which can be any arm | | always, unless `data` or `design` names them |
+| `arm`, `control` | the column of arms; the arm the others are compared with, which can be any arm. `incr.summarize` takes `control` but does not need it | | always where arms are compared, unless `data` or `design` names them |
 | `unit` | the column of user ids | every row is one unit | with `date=`, `sequential=` or `incr.Interleaved` |
 | `by` | one column to split by, known before the experiment | no split | |
 | `design` | `incr.Randomized(...)`, a switchback schedule, `incr.Encouragement(...)`, `incr.Observational(...)`, `incr.Interleaved(...)` | `incr.Randomized()` | |
