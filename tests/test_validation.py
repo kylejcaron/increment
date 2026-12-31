@@ -98,10 +98,48 @@ def declared(figure, value=0.098, error=0.003):
     return {"guide": [one]}
 
 
-def test_the_command_fails_when_a_figure_moved(tmp_path):
+def test_the_command_fails_when_a_figure_moved(tmp_path, capsys):
     (tmp_path / "guide.md").write_text("false alarms came to 9.8% of experiments")
     assert main(["guide"], declared(alarms(), 0.101), tmp_path) == 0
+    assert "1 same" in capsys.readouterr().out
     assert main(["guide"], declared(alarms(), 0.13), tmp_path) == 1
+    assert "1 moved" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("figure", "measured", "text"),
+    [
+        (
+            Figure("guide.md", "false alarms", "9.8%"),
+            Measured(0.0972, 0.0054),
+            "says 9.8%; measured 9.7% ± 0.5",
+        ),
+        (
+            Figure("guide.md", "estimate", "+17.6%"),
+            Measured(0.1694, 0.0058),
+            "measured +16.9% ± 0.6",
+        ),
+        (
+            Figure("guide.md", "found", "99 of 100"),
+            Measured(0.9914, 0.00016),
+            "measured 99.140 of 100 ± 0.016",
+        ),
+        (
+            Figure("guide.md", "alarms", "1,000", kind="at most", value=0.001),
+            Measured(0.00062, 0.00008),
+            'says "1,000", read as at most 0.001; measured 0.00062 ± 0.00008',
+        ),
+        (
+            Figure("guide.md", "user", "user 3,500", value=3500, rounding=50),
+            Measured(3512.4, 54.0),
+            "measured 3,512 ± 54",
+        ),
+    ],
+)
+def test_a_measurement_is_printed_in_the_unit_of_its_page(tmp_path, capsys, figure, measured, text):
+    (tmp_path / "guide.md").write_text("9.8% +17.6% 99 of 100 1,000 user 3,500")
+    main(["guide"], declared(figure, measured.value, measured.error), tmp_path)
+    assert text in capsys.readouterr().out
 
 
 ONE = Figure("guide.md", "arms", "1")
@@ -127,7 +165,8 @@ def test_a_figure_is_found_whole_and_on_its_own_line(tmp_path, capsys, figure, t
     (tmp_path / "guide.md").write_text(text)
     assert main(["--list"], declared(figure), tmp_path) == (0 if found else 1)
     main([], declared(figure), tmp_path)
-    assert capsys.readouterr().out.count("not on page guide.md") == (0 if found else 2)
+    lines = capsys.readouterr().out.splitlines()
+    assert sum(line.strip().startswith("not on page") for line in lines) == (0 if found else 2)
 
 
 def test_a_page_of_also_that_lacks_the_figure_is_named(tmp_path, capsys):
@@ -136,10 +175,10 @@ def test_a_page_of_also_that_lacks_the_figure_is_named(tmp_path, capsys):
     figure = Figure("guide.md", "false alarms", "9.8%", also=("other.md",))
     for argv in (["--list"], []):
         assert main(argv, declared(figure), tmp_path) == 1
-        assert "not on page other.md" in capsys.readouterr().out
+        assert "other.md no longer shows" in capsys.readouterr().out
 
 
-def test_a_run_of_another_size_is_held_to_the_noise_of_the_pages(tmp_path):
+def test_a_run_of_another_size_is_held_to_the_noise_of_the_pages(tmp_path, capsys):
     @study(runs=3_000, figures={"alarms": alarms()})
     def sized(runs, rng):
         value = 0.110 if runs == 30_000 else 0.5
@@ -147,6 +186,7 @@ def test_a_run_of_another_size_is_held_to_the_noise_of_the_pages(tmp_path):
 
     (tmp_path / "guide.md").write_text("9.8%")
     assert main(["guide", "--runs", "30000"], {"guide": [sized]}, tmp_path) == 0
+    assert "3,000" in capsys.readouterr().out
 
 
 def test_every_figure_of_the_studies_is_on_its_page():
@@ -158,7 +198,8 @@ def test_a_study_that_cannot_be_imported_is_named(monkeypatch, capsys):
     found.append(pkgutil.ModuleInfo(None, "no_such_study", False))
     monkeypatch.setattr(pkgutil, "iter_modules", lambda path: found)
     assert main(["--list"]) == 1
-    assert "no_such_study  ModuleNotFoundError" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "no_such_study" in printed and "ModuleNotFoundError" in printed
 
 
 def test_a_name_that_is_no_study_runs_nothing(tmp_path, capsys):
@@ -213,4 +254,4 @@ def test_a_ranking_nobody_confirms_measures_nothing(monkeypatch, capsys):
     monkeypatch.setattr(incr.targeting, "rule", lambda *args, **kwargs: Unconfirmed())
     assert main(["targeting", "--runs", "2"], {"targeting": [targeting.curse]}) == 1
     lines = capsys.readouterr().out.splitlines()
-    assert sum(line.endswith("moved") for line in lines) == 2
+    assert sum(line.split()[:1] == ["moved"] for line in lines) == 2

@@ -13,10 +13,33 @@ uv run python -m validation --list       # every figure and its page; runs nothi
 uv run python -m validation caps --runs 300
 ```
 
-A name is the file's name without `.py`. Each line reads: the topic and its study
-(`caps.false_alarms`; the command takes only the topic), the page, the claim, the page's text,
-the measured value, its simulation error (`-` for an exact sum), the runs, and the verdict. A
-percentage is compared with a share: `88%` against `0.8755`.
+A name is the file's name without `.py`: `caps` runs every study of `studies/caps.py`.
+
+```text
+caps.false_alarms: 3,000 runs
+  same         false alarms, cap taken in each arm
+               docs/guides/caps.md says 9.8%; measured 11.0% ± 0.6
+  same         false alarms, cap fixed beforehand
+               docs/guides/caps.md says 5%; measured 4.9% ± 0.4
+  took 26 s
+
+caps.accuracy: 3,000 runs
+  same         capped estimate of a true +20%
+               docs/guides/caps.md says +17.6%; measured +17.26% ± 0.19
+  same         effect found with the cap
+               docs/guides/caps.md says 42%; measured 39.6% ± 0.9
+  same         effect found without the cap
+               docs/guides/caps.md says 31%; measured 29.8% ± 0.8
+  took 21 s
+
+5 figures: 5 same.
+same: the page and the measurement agree within the simulation's noise and the page's rounding. ± is one standard error.
+```
+
+Each figure has two lines: its verdict and what it is, then what the page says and what the
+study measured, in the page's unit. `±` is one standard error of the simulation; an exact sum
+has none. Where the page prints words, the number they stand for follows: `says "1,000", read
+as at most 0.001`.
 
 - `same`: within five errors plus the page's rounding, at the study's own number of runs. A
   bound gets no rounding.

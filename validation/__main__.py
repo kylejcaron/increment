@@ -2,19 +2,28 @@
 
 import argparse
 import importlib
+import math
 import pkgutil
 import re
 import sys
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
 
 from validation import studies as study_modules
-from validation._report import Figure, Study, verdict
+from validation._report import Figure, Measured, Study, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
+
+SAME = (
+    "same: the page and the measurement agree within the simulation's noise and the page's "
+    "rounding. ± is one standard error."
+)
+MOVED = 'moved: they do not. See "A figure that moved" in validation/README.md.'
+FEWER = 'Fewer runs than a study declares make "same" weaker: it can miss a real change.'
 
 
 def _topic(text: str) -> str:
@@ -64,53 +73,150 @@ def _lacking(figure: Figure, root: Path) -> str | None:
     return None
 
 
-def _failed(label: str, error: Exception) -> None:
-    print(f"{label}  {type(error).__name__}: {' '.join(str(error).split())}")
+def _unit(figure: Figure) -> tuple[float, str]:
+    """The scale and the suffix of the unit a page prints its figure in."""
+    if "%" in figure.shown and (figure.value is None or abs(figure.value) <= 1):
+        return 100.0, "%"
+    if figure.value is None and " of " in figure.shown:
+        total = figure.shown.rsplit(" of ", 1)[1]
+        return float(total.replace(",", "")), f" of {total}"
+    return 1.0, ""
 
 
-def _list(label: str, one: Study, root: Path) -> bool:
-    ok = True
+def _digits(value: float) -> str:
+    """A number to 4 significant digits, never in scientific notation, with commas."""
+    text = np.format_float_positional(float(f"{value:.4g}"), trim="-")
+    whole, dot, rest = text.partition(".")
+    return re.sub(r"\B(?=(?:\d{3})+$)", ",", whole) + dot + rest
+
+
+def _measured(figure: Figure, measured: Measured) -> str:
+    """A measurement in the page's unit, to the digits its error supports."""
+    scale, suffix = _unit(figure)
+    value = measured.value * scale
+    error = None if measured.error is None else measured.error * scale
+    sign = "+" if figure.shown.startswith("+") and value >= 0 else ""
+    if error is None or not error > 0 or not math.isfinite(error):
+        return f"{sign}{_digits(value)}{suffix}"
+    lead, exponent = f"{error:.1e}".split("e")
+    decimals = max(0, (1 if lead[0] in "12" else 0) - int(exponent))
+    return f"{sign}{value:,.{decimals}f}{suffix} ± {error:,.{decimals}f}"
+
+
+def _says(figure: Figure) -> str:
+    """What the page says: its number, or its words with the number they stand for."""
+    kind = "" if figure.kind == "about" else f"{figure.kind} "
+    if figure.value is None:
+        return f"says {kind}{figure.shown}"
+    scale, suffix = _unit(figure)
+    return f'says "{figure.shown}", read as {kind}{_digits(figure.value * scale)}{suffix}'
+
+
+def _figure(figure: Figure, word: str, lacking: str | None, measured: Measured | None) -> str:
+    """The verdict and the claim, then what the page says and, in a run, what was measured."""
+    says = _says(figure)
+    if lacking is not None:
+        says += f", which {lacking} no longer shows"
+    if measured is not None:
+        says += f"; measured {_measured(figure, measured)}"
+    return f"  {word:<13}{figure.claim}\n{' ' * 15}{figure.page} {says}"
+
+
+def _title(one: Study, runs: int) -> str:
+    """How many runs a heading names: the study's own, or the size it is run at."""
+    if one.runs == 1:
+        return "an exact sum"
+    if runs == one.runs:
+        return f"{runs:,} runs"
+    return f"{runs:,} runs, where the study declares {one.runs:,}"
+
+
+def _took(seconds: float) -> str:
+    if seconds < 1:
+        return "under 1 s"
+    total = int(seconds)
+    if total < 60:
+        return f"{total} s"
+    minutes, rest = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes} min {rest} s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min"
+
+
+def _heading(text: str, blocks: int) -> None:
+    """The heading of a block, flushed before its study runs; a blank line sets it apart."""
+    print(f"\n{text}" if blocks else text, flush=True)
+
+
+def _error(error: Exception) -> str:
+    return f"{type(error).__name__}: {' '.join(str(error).split())}"
+
+
+def _list(one: Study, root: Path) -> Counter[str]:
+    tally: Counter[str] = Counter()
     for figure in one.figures.values():
         page = _lacking(figure, root)
-        ok = ok and page is None
-        note = "" if page is None else f"  not on page {page}"
-        print(f"{label}  {figure.page}  {figure.claim}  {figure.shown}{note}")
-    return ok
+        word = "not on page" if page else "on page"
+        print(_figure(figure, word, page, None))
+        tally[word] += 1
+    return tally
 
 
-def _measure(label: str, one: Study, runs: int, root: Path) -> bool:
-    """Run one study and print a line for each of its figures."""
+def _measure(one: Study, runs: int, root: Path) -> list[tuple[str, str]]:
+    """Run one study; each figure's verdict and its lines, once every figure has them."""
     result = one.simulate(runs, np.random.default_rng(one.seed))
     if result.keys() != one.figures.keys():
         raise ValueError(f"returned {sorted(result)} for the figures {sorted(one.figures)}")
     if one.runs != 1 and (bare := [key for key, got in result.items() if got.error is None]):
         raise ValueError(f"no error for {bare}; only an exact sum, with runs=1, has none")
-    ok = True
+    rows = []
     for key, figure in one.figures.items():
         measured = result[key]
-        if page := _lacking(figure, root):
-            word = f"not on page {page}"
-        else:
-            word = verdict(figure, measured, scale=runs / one.runs)
-        ok = ok and word == "same"
-        error = "-" if measured.error is None else f"{measured.error:.2g}"
-        print(
-            f"{label}  {figure.page}  {figure.claim}  {figure.shown}  "
-            f"{measured.value:.4g}  {error}  {runs}  {word}"
-        )
-    return ok
+        page = _lacking(figure, root)
+        word = "not on page" if page else verdict(figure, measured, scale=runs / one.runs)
+        rows.append((word, _figure(figure, word, page, measured)))
+    return rows
 
 
-def _run(label: str, one: Study, runs: int, root: Path) -> bool:
-    """`_measure`, timed; a study that fails is named and costs the others nothing."""
+def _run(one: Study, runs: int, root: Path) -> Counter[str]:
+    """Run one study; a failure is named and costs the others nothing."""
     start = time.perf_counter()
+    tally: Counter[str] = Counter()
     try:
-        ok = _measure(label, one, runs, root)
+        rows = _measure(one, runs, root)
     except Exception as error:
-        _failed(label, error)
-        ok = False
-    print(f"{label}  {time.perf_counter() - start:.1f} s", flush=True)
-    return ok
+        print(f"  failed       {_error(error)}")
+        tally["failed"] += 1
+    else:
+        for word, text in rows:
+            print(text)
+            tally[word] += 1
+    print(f"  took {_took(time.perf_counter() - start)}")
+    return tally
+
+
+def _close(tally: Counter[str], *, listing: bool, fewer: bool) -> list[str]:
+    """The last lines: how the figures came out, and what the words mean."""
+    if listing:
+        words = (("on page", "on their pages"), ("not on page", "not on page"))
+    else:
+        words = (("same", "same"), ("moved", "moved"), ("not on page", "not on page"))
+    counts = [f"{tally[word]} {text}" for word, text in words if tally[word]]
+    figures = sum(tally[word] for word, _ in words)
+    shown = ", ".join(counts) or f"0 {words[0][1]}"
+    summary = f"{figures} {'figure' if figures == 1 else 'figures'}: {shown}"
+    studies = tally["failed"]
+    if studies:
+        summary += f"; {studies} {'study' if studies == 1 else 'studies'} failed"
+    if listing:
+        return [f"{summary}. Nothing was run."]
+    lines = [f"{summary}.", SAME]
+    if tally["moved"]:
+        lines.append(MOVED)
+    if fewer:
+        lines.append(FEWER)
+    return lines
 
 
 def main(
@@ -129,20 +235,32 @@ def main(
         studies = _found()
     if unknown := [name for name in args.names if name not in studies]:
         parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(studies))}")
-    ok = True
+    tally: Counter[str] = Counter()
+    blocks = 0
+    fewer = False
     for name in args.names or studies:
         found = studies[name]
         if isinstance(found, Exception):
-            _failed(name, found)
-            ok = False
+            _heading(name, blocks)
+            blocks += 1
+            print(f"  failed       {_error(found)}")
+            tally["failed"] += 1
             continue
         for one in found:
             label = f"{name}.{one.name}"
             if args.list:
-                ok &= _list(label, one, root)
+                _heading(f"{label}: {_title(one, one.runs)}", blocks)
+                tally.update(_list(one, root))
             else:
-                ok &= _run(label, one, one.runs if args.runs is None else args.runs, root)
-    return 0 if ok else 1
+                runs = one.runs if args.runs is None else args.runs
+                _heading(f"{label}: {_title(one, runs)}", blocks)
+                fewer = fewer or runs < one.runs
+                tally.update(_run(one, runs, root))
+            blocks += 1
+    print()
+    for line in _close(tally, listing=args.list, fewer=fewer):
+        print(line)
+    return 1 if tally["moved"] or tally["not on page"] or tally["failed"] else 0
 
 
 if __name__ == "__main__":
