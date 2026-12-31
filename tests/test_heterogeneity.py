@@ -457,6 +457,13 @@ def test_a_contrast_asks_for_no_more_than_its_scale_needs():
     assert said(table.with_columns(diff_df=pl.lit(None, pl.Float64))) != without
 
 
+def test_a_rollout_says_the_same_of_errors_with_degrees_of_freedom_or_without():
+    table = pl.DataFrame({"segment": ["a", "b"], "diff": [0.0, 1.0], "diff_se": 1.0}).with_columns(
+        better=pl.lit("higher"), n_control=pl.lit(5), n_treatment=pl.lit(5)
+    )
+    assert HET.rollout(table.with_columns(diff_df=pl.lit(8.0))).notes == HET.rollout(table).notes
+
+
 def test_an_end_that_no_number_holds_costs_only_its_own_row():
     """At this level t on 2 degrees of freedom puts the pooled lift's upper end past the floats."""
     y, z = [0.0, 0.2, 0.9], {"metric": "z"}
