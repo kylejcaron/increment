@@ -153,6 +153,7 @@ def options() -> dict[str, dict]:
     metric |= {"name": {"name": "another"}, "description": {"description": "what it measures"}}
     metric |= {"cap": {"cap": 7.0}, "floor": {"floor": 6.0}}
     metric |= {"days": {"days": 3}, "method": {"method": "exact"}, "takes": {"takes": "units"}}
+    metric["band"] = {"band": (1, 4)}
     metric |= {f"prior={word}": {"prior": prior} for word, prior in PRIORS.items()}
     metric |= {"prior on diff": {"prior": bayes.Normal(0.0, 1.0, on="diff")}}
     metric |= {name: {name: 0.2, **SECOND[name]} for name in ("margin_lift", "margin_diff")}
@@ -234,12 +235,14 @@ def written(found: dict) -> tuple[str, dict]:
     gaps = given.get("missing", "refuse") != "refuse"
     binary = kind in ("conversion", "retention")
     first = ("lapse" if gaps else "hit") if binary else ("hole" if gaps else "y")
-    columns = {"ratio": (first, "w"), "retention": (first, (2, 4)), "quantile": (first, 0.5)}
+    columns = {"ratio": (first, "w"), "quantile": (first, 0.5)}
     columns["custom"] = (first, counted if "takes" in given else mean_gain)
     columns["long_term"] = (GAPPY if gaps else INDEX,)
     # On a table by day the long-term row needs its window, as it needs unit= and exposed=.
     if kind == "long_term" and "date" in call:
         given = {"days": 7} | given
+    if kind == "retention":
+        given = {"band": (2, 4)} | given
     call["design"] = own if own is SCHEDULE else own(**found["with"])
     call["metrics"] = [KINDS[kind](*columns.get(kind, (first,)), **given)]
     if own is SCHEDULE:
@@ -250,7 +253,7 @@ def written(found: dict) -> tuple[str, dict]:
         return "credit", call
     if "sequential" in call and "by" in call:  # a plan names its segments before the first look
         call["sequential"] = replace(call["sequential"], segments={"country": ["br", "us"]})
-    by_day = "trend" in call or "date" in call or "days" in given or kind == "retention"
+    by_day = "trend" in call or "date" in call or "days" in given or "band" in given
     if by_day or "sequential" in call or "uptake_days" in found["with"]:
         call |= {"unit": "user", "exposed": "since"}
     if own is incr.Observational:
@@ -462,7 +465,7 @@ def test_every_option_the_package_has_is_among_these():
         for place, keywords in given.items():
             keywords.update(option.get(place, {}))
     of_metric = {name for make in KINDS.values() for name in inspect.signature(make).parameters}
-    always = {"column", "numerator", "denominator", "q", "fn", "band", "others", "index"}
+    always = {"column", "numerator", "denominator", "q", "fn", "others", "index"}
     assert of_metric - always == given["metric"]
     assert set(specs.KEYWORDS) - {"metrics", "arm", "control", "design"} == given["call"]
     assert {type(prior).__name__ for prior in PRIORS.values()} == bayes.SHAPES.keys()

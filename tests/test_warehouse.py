@@ -510,8 +510,17 @@ def test_a_log_of_a_past_experiment_is_checked_as_its_units_are(logs):
 
 
 @pytest.mark.cloud
-@pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
-def test_days_since_exposure_are_those_of_a_panel(trend, logs):
+@pytest.mark.parametrize(
+    ("trend", "window"),
+    [
+        ("daily", {"days": 4}),
+        ("cumulative", {"days": 4}),
+        ("completed", {"days": 4}),
+        ("cumulative", {"band": (1, 4)}),
+        ("daily", {"band": 0}),  # from the day of entry on: no window, on both ways in
+    ],
+)
+def test_days_since_exposure_are_those_of_a_panel(trend, window, logs):
     """The same log as a table of units and days that a user could have made."""
     users, rows = enrolled(), []
     arm = dict(LOG.select("user", "arm").iter_rows())
@@ -525,7 +534,7 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
             rows.append((user, arm[user], at.date(), day, totals[user, day]))
     panel = pl.DataFrame(rows, schema=["user", "arm", "on", "day", "x"], orient="row")
     found = incr.analyze(
-        exposures(logs, {"x": measure.total(logs[1], days=4, column="amount", missing="zero")}),
+        exposures(logs, {"x": measure.total(logs[1], column="amount", missing="zero", **window)}),
         control="a",
         metrics=[incr.mean("x")],
         trend=trend,
@@ -537,7 +546,7 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
         unit="user",
         date="day",
         exposed="on",
-        metrics=[incr.mean("x", days=4)],
+        metrics=[incr.mean("x", **window)],
         trend=trend,
     )
     assert_same(found, expected, but=OF_EVENTS)
@@ -1474,6 +1483,44 @@ def test_names_keep_their_capitals_and_their_signs(con, logs):
     assert near(replace(signed.rows[0], metric="plain"), plain.rows[0])
 
 
+@pytest.mark.parametrize(
+    ("made", "code", "field"),
+    [
+        (lambda events: measure.total(events, "amount", dayz=7), "invalid_option", "dayz"),
+        (lambda events: measure.count(events, days=7, band=(7, 14)), "conflicting_option", "band"),
+        (lambda events: measure.latest(events, "amount", band=(7, 14)), "unsupported", "band"),
+    ],
+    ids=["a word of no measure", "two windows", "a window on a trait"],
+)
+def test_a_measure_refuses_what_it_does_not_take_as_a_metric_does(made, code, field, logs):
+    with pytest.raises(IncrementError) as caught:
+        made(logs[1])
+    assert (caught.value.code, caught.value.field) == (code, field) and caught.value.route
+
+
+def test_a_later_window_has_no_row_of_a_single_day_in_a_warehouse_either(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=(1, 4), **AMOUNT)})
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], trend="daily")
+    assert (caught.value.code, caught.value.field) == ("unsupported", "trend")
+
+
+def test_a_look_of_a_window_that_starts_later_names_the_band_that_ends_it(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=7, **AMOUNT)})
+    looks = incr.Sequential(method="asymptotic", expected_units=500)
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], sequential=looks, design=design)
+    assert "band=(7, <the first day left out>)" in caught.value.route
+
+
+def test_a_trend_by_day_offers_no_band_with_an_end_for_an_open_window(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=7, **AMOUNT)})
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], trend="daily")
+    assert "band with an end" not in caught.value.route
+
+
 def test_different_words_have_no_zero(logs):
     with pytest.raises(IncrementError) as caught:
         measure.distinct(logs[1], "kind", missing="zero")
@@ -1612,8 +1659,8 @@ metrics:
     type: ratio
     preferred_direction: increase
     entity: user
-    numerator: {fact: paid, aggregation: sum, window_days: 4}
-    denominator: {fact: seen, window_days: 4}
+    numerator: {fact: paid, aggregation: sum, window_days: [1, 4]}
+    denominator: {fact: seen, window_days: [1, 4]}
 experiments:
   - name: checkout
     description: Whether the new checkout changes spend
@@ -1665,7 +1712,8 @@ def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs
             "before": measure.total(paid, pre_days=5, **AMOUNT),
             "bought": measure.occurred(paid, days=2, **AMOUNT),
             "back": measure.occurred(seen, band=(2, 4)),
-            "visits": measure.count(seen, days=4),
+            "spend_later": measure.total(paid, band=(1, 4), **AMOUNT),
+            "visits": measure.count(seen, band=(1, 4)),
         },
         utc_offset=-5.5,
         observed_through="latest_event",
@@ -1688,7 +1736,7 @@ def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs
             incr.conversion("bought", role="secondary", better="lower"),
             incr.conversion("back", role="secondary"),
             incr.ratio(
-                "spend",
+                "spend_later",
                 "visits",
                 name="per_visit",
                 role="guardrail",
@@ -1835,6 +1883,7 @@ metrics:
   - {name: a, entity: user, fact: seen}
   - {name: b, type: mean, entity: user, fact: seen, filters: [{property: kind, op: like, values: [x]}]}
   - {name: c, type: mean, entity: user, fact: seen, window_days: 0}
+  - {name: j, type: mean, entity: user, fact: seen, window_days: [7]}
 fact_sources:
   - {name: d, sql: " ", timestamp_column: ts, entities: user, facts: []}
   - {name: e, sql: SELECT 1, timestamp_column: ts, entities: user, facts: []}
@@ -1848,6 +1897,7 @@ OF_SHAPE = {
     "metrics[0] (a).type": "'type' is missing",
     "metrics[1] (b).filters[0].op": "none of equals",
     "metrics[2] (c).window_days": "below 1",
+    "metrics[3] (j).window_days": "a pair such as [21, 28]",
     "fact_sources[0] (d).sql": "empty",
     "fact_sources[1] (e).entities": "not a list",
     "experiments[0] (f).start": "not a day",
@@ -1879,6 +1929,10 @@ metrics:
   - {name: m5, type: retention, entity: user, fact: seen, threshold_days: [4, 2]}
   - {name: m6, type: active, entity: user, fact: seen, window_days: 3}
   - {name: m7, type: total, fact: seen}
+  - {name: m8, type: conversion, entity: user, fact: seen, window_days: [7, 14]}
+  - {name: m9, type: mean, entity: user, fact: paid, aggregation: sum, window_days: [14, 7]}
+  - {name: m10, type: conversion, entity: user, fact: seen, window_days: [7, 7]}
+  - {name: m11, type: conversion, entity: user, fact: seen, window_days: [0, 7]}
 experiments:
   - &e {name: e, exposure: log, unit: user, start: 2025-03-03, control_group: a, plan: {primary: m}}
   - {<<: *e, name: e0, trigger: nope}
@@ -1908,6 +1962,10 @@ OF_MEANING = {
     "(m4)": "no property 'age'",
     "(m5)": "such as [7, 14]",
     "(m6)": "does not go with type: active",
+    "(m8)": "type: retention with threshold_days: [7, 14]",
+    "(m9)": "such as [21, 28]",
+    "(m10)": "such as [21, 28]",
+    "(m11)": "window_days: 7",
     "(e0)": "no exposure 'nope'",
     "(e1)": "ends before it starts",
     "(e2)": "needs an end",

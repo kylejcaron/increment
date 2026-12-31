@@ -330,7 +330,30 @@ PROPERTY = Record(
         "as_of": optional(one_of("event_time", "pre_exposure", "static"), "event_time"),
     },
 )
-WINDOW = {"filters": optional(many(FILTER), ()), "window_days": optional(whole(1))}
+
+
+WINDOW_WORDS = (
+    "window_days must be a number of days, such as 7, or a day and a later one, such as [21, 28]"
+)
+
+
+def days(least: int | None = None) -> Shape:
+    """A whole number of days, or a list of two whole numbers: a day and a later one."""
+    number, pair = whole(least), many(whole(), 2)
+
+    def shape(value: object) -> int | tuple:
+        if not isinstance(value, list | tuple):
+            return number(value)
+        if len(value) != 2:
+            raise Faulty(
+                f"it is a list of {len(value)}; a window is one number, or a pair such as [21, 28]"
+            )
+        return pair(value)
+
+    return shape
+
+
+WINDOW = {"filters": optional(many(FILTER), ()), "window_days": optional(days(1))}
 MEASURE = Record({"fact": text}, WINDOW | {"aggregation": optional(one_of(*AGGREGATIONS), "count")})
 NAMED = {
     "description": optional(text, ""),
@@ -353,10 +376,6 @@ LIMITS = Record(
 )
 
 
-def _days(value: object) -> int | tuple[int, int]:
-    return many(whole(), 2)(value) if isinstance(value, list | tuple) else whole()(value)
-
-
 METRICS = {
     "mean": Record(
         {"name": text, "entity": text, "fact": text},
@@ -364,7 +383,7 @@ METRICS = {
     ),
     "conversion": Record({"name": text, "entity": text, "fact": text}, JUDGED | WINDOW),
     "retention": Record(
-        {"name": text, "entity": text, "fact": text, "threshold_days": _days},
+        {"name": text, "entity": text, "fact": text, "threshold_days": days()},
         JUDGED | WINDOW | {"window_days": optional(whole())},
     ),
     "ratio": Record(

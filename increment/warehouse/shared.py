@@ -14,12 +14,14 @@ from typing import NoReturn
 import ibis
 
 from increment.errors import refuse
+from increment.metrics import band_days
 from increment.warehouse.files import (
     JUDGED,
     Faults,
     Faulty,
     Item,
     Record,
+    days,
     faulty,
     filled,
     many,
@@ -28,12 +30,11 @@ from increment.warehouse.files import (
     read_file,
     shaped,
     text,
-    whole,
     within,
 )
 
 KEY = "metric_definitions"
-OPTIONS = Record({"entity": text, "window_days": whole(1)}, JUDGED, empty=("window_days",))
+OPTIONS = Record({"entity": text, "window_days": days(1)}, JUDGED, empty=("window_days",))
 BLOCK = Record(
     {"file": filled, "use": many(text, 1)},
     {
@@ -156,6 +157,22 @@ class _Translation:
         names = () if formula is None else self._sides(formula)
         if options is None:
             raise Faulty("it is missing, and says the entity and the window_days")
+        if isinstance(options["window_days"], tuple):
+            first, after = options["window_days"]
+            conversion = hasattr(metric, "conversion")
+            if band_days(options["window_days"]) is None:
+                route = (
+                    "type: retention with threshold_days: [21, 28]"
+                    if conversion
+                    else "a pair such as [21, 28] under metrics:"
+                )
+            elif first == 0:
+                route = f"window_days: {after}"
+            elif conversion:
+                route = f"type: retention with threshold_days: [{first}, {after}]"
+            else:
+                route = f"the metric under metrics:, with window_days: [{first}, {after}]"
+            self._unsupported("window_days is one number here", route)
         judged = {one: options[one] for one in options["given"] if one in JUDGED}
         if names:
             (top, unit, key), (bottom, other, second) = (

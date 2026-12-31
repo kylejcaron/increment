@@ -30,6 +30,7 @@ incr.analyze(
         incr.mean(
             "spent", days=7, name="spent_in_week_1"
         ),  # the day of exposure and the 6 after it
+        incr.mean("spent", band=(21, 28), name="spent_in_week_4"),  # days 21 to 27
         incr.retention("active", band=(7, 14)),  # active on any of days 7 to 13
         incr.retention("active", band=7, name="active_later"),  # on day 7 or any later day
     ],
@@ -38,11 +39,14 @@ incr.analyze(
 ```text
 metric           arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding
 spent_in_week_1  treatment  12.9376  13.6515    0.0552  0.0137        0.0984        0.00871   higher
+spent_in_week_4  treatment  2.3759   3.2586     0.3715  0.2318        0.5270        8.7e-09   higher
 active           treatment  0.5566   0.6334     0.1379  0.0809        0.1984        7.87e-07  higher
 active_later     treatment  0.8415   0.8997     0.0691  0.0438        0.0955        4.08e-08  higher
 effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
+
+`days=7` and `band=(0, 7)` are one window, which a mean saves and prints as `days=7`. On a mean, a ratio and `incr.custom`, `band=0` is no window at all. `days=` counts each user's first days, `band=` from one day up to another, on a mean, a ratio and `incr.custom` as on retention. In `band=(a, b)` the second number is the first day left out: `band=(7, 14)` is days 7 to 13.
 
 A user whose window is not over by the last day in the table is left out of that metric. With a window that ends, every user counted had the same number of days; `band=7` has no end, and who entered earlier had more days to come back. A note says so when more than one in ten is left out.
 
@@ -71,6 +75,8 @@ For a chart with a line for each arm, `to_frame(detail="full")` has `control` an
 | `"cumulative"` | everything up to that day |
 | `"daily"` | that day's data alone |
 | `"completed"` | everything up to that day, of the users whose window is over by then |
+
+Under `"daily"`, a window that starts after the day of exposure is refused, as `band=21` is: use `"cumulative"` for it, or `"completed"` when it has an end.
 
 Every such row reads `monitoring`: it is for watching and concludes nothing, because looking every day would find something by chance. To stop early, plan [looks](looks.md).
 

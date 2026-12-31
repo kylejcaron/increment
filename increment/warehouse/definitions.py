@@ -511,7 +511,9 @@ class _Reader:
         if metric["type"] == "retention":
             first, after = _band(metric)
             return self.measure("occurred", ref, first=first, after=after)
-        window = {"after": ref["window_days"], "promises": self.promises(metric)}
+        days = ref["window_days"]
+        first, after = days if isinstance(days, tuple) else (0, days)
+        window = {"first": first, "after": after, "promises": self.promises(metric)}
         if metric["type"] == "conversion":
             return self.measure("occurred", ref, **window)
         kind = KINDS[ref["aggregation"]]

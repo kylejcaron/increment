@@ -125,6 +125,11 @@ REFUSALS = [
     ("conflicting_option", "floor", 5, mean, {"column": "y", "cap": 5, "floor": 5}),
     ("out_of_range", "cap", math.inf, mean, {"column": "y", "cap": math.inf}),
     ("out_of_range", "days", 0, mean, {"column": "y", "days": 0}),
+    ("conflicting_option", "band", "<tuple>", mean, {"column": "y", "days": 7, "band": (7, 14)}),
+    ("unsupported", "band", "<tuple>", conversion, {"column": "y", "band": (7, 14)}),
+    ("unsupported", "band", "<tuple>", conversion, {"column": "y", "band": (0, 7)}),
+    ("unsupported", "band", 0, conversion, {"column": "y", "band": 0}),
+    ("unsupported", "band", None, conversion, {"column": "y", "band": None}),
     ("invalid_option", "band", 7, retention, {"column": "y", "band": (7, 7)}),
     ("invalid_option", "band", None, retention, {"column": "y", "band": None}),
     ("out_of_range", "q", 1, quantile, {"column": "y", "q": 1}),
@@ -237,6 +242,13 @@ REFUSALS = [
     ("unsupported", "days", 7, Spec, {"design": CLUSTERS, "metrics": [mean("y", days=7)]}),
     (
         "unsupported",
+        "band",
+        7,
+        names,
+        {"arm": "a", "control": "c", "design": CLUSTERS, "metrics": [mean("y", band=7)]},
+    ),
+    (
+        "unsupported",
         "method",
         "exact",
         Spec,
@@ -257,6 +269,14 @@ REFUSALS = [
         *(Spec, {"trend": "cumulative", "metrics": [mean("y", cap=5, floor=1)]}),
     ),
     ("unsupported", "band", 7, Spec, {"trend": "daily", "metrics": [Y, retention("r", 7)]}, "14"),
+    (
+        "unsupported",
+        "band",
+        21,
+        Spec,
+        {"trend": "completed", "metrics": [mean("y", band=21)]},
+        "28",
+    ),
     ("unsupported", "segment_correction", "fdr", Spec, {"trend": "daily", **FDR}),
     ("conflicting_option", "metrics", "a", Spec, {"arm": "a", "metrics": [mean("a")]}),
     ("conflicting_option", "metrics", "d", Spec, {"date": "d", "metrics": [ratio("y", "d")]}),
@@ -320,6 +340,23 @@ REFUSALS = [
         *(to_dict, {"metrics": [Y, custom("y", max, name="own")]}),
     ),
 ]
+
+
+@pytest.mark.parametrize(
+    ("band", "route"),
+    [
+        (7, "incr.retention('y', band=7) or without band="),
+        ((0, 7), "days=7 without band="),
+        (0, "without band="),
+        ((0, 0), "without band="),
+        ((7, 7), "without band="),
+    ],
+    ids=["a later start", "from the day of entry", "no window", "no days", "no later days"],
+)
+def test_a_conversion_is_sent_to_the_window_its_band_names(band, route):
+    with pytest.raises(incr.Unsupported) as raised:
+        conversion("y", band=band)
+    assert raised.value.route == route
 
 
 class Said(NamedTuple):
@@ -483,6 +520,7 @@ SPECS = [
     spec(design=Encouragement(uptake="clicked", exclusion="only by the click", scheme="quota")),
     spec(design=Observational(adjust=["age"], method="dml", folds=3, trim=True, max_imbalance=0)),
     spec(mean("y", days=7), trend="completed", by="c", segment_correction="bonferroni"),
+    spec(mean("y", band=(21, 28)), ratio("y", "w", band=7)),
     spec(
         design=DRAWN,
         by="country",

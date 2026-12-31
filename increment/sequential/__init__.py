@@ -17,7 +17,7 @@ import numpy as np
 from increment.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
 from increment.columns import among
 from increment.errors import listed, one_of, refuse
-from increment.metrics import Metric, written
+from increment.metrics import Metric, made_by, written
 from increment.moments import Moments, bernoulli, covariance, exact_mean
 from increment.numerics import Ends, down, gap_skewness, nearest
 from increment.plan import beyond_margin, finished, first_test, select
@@ -83,10 +83,12 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
         reason = "the mean changes with every look, and what a look has read may not"
         _refuse("covariate_missing", "mean", route, reason)
     if spec.date is not None and metric.days is None and (metric.band or (0, None))[1] is None:
-        route = written(metric, "days=<days after exposure>")
-        if metric.band:
-            route = written(metric, f"band=({metric.band[0]}, <the first day left out>)")
-        _refuse("days", None, route, "a total that never ends is never final")
+        first = (metric.band or (0, None))[0]
+        reason = "a total that never ends is never final"
+        if made_by(metric) == "retention" or first > 0:
+            route = written(metric, f"band=({first}, <the first day left out>)")
+            _refuse("band", first, route, reason)
+        _refuse("days", None, written(metric, "days=<days after exposure>"), reason)
 
 
 def _check_design(spec: Spec) -> None:

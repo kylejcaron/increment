@@ -1324,6 +1324,9 @@ REFUSED = {
     "a total without an end": (
         PLAN | {"date": "ds"}, "days", {"metrics": [incr.mean("spend", days=1)]}
     ),
+    "a later window without an end": (
+        PLAN | {"date": "ds", "metrics": [incr.mean("spend", band=1)]}, "band", {"metrics": [incr.mean("spend", band=(1, 2))]}
+    ),
     "segments not asked for": (
         {"sequential": incr.Sequential(method="exact", segments={"land": ["us"]})}, "segments", {"by": "land"}
     ),
@@ -1359,6 +1362,17 @@ def test_a_plan_with_no_test_for_looks_is_refused_with_a_way_that_works(case):
         look(DAYS, **given)
     assert refused.value.field == field and refused.value.route
     assert look(DAYS, **given | mended).rows
+
+
+def test_an_open_window_under_looks_is_named_with_its_first_day_and_its_own_route():
+    with pytest.raises(incr.Unsupported) as refused:
+        look(DAYS, date="ds", sequential=ROUGH, metrics=[incr.mean("spend", band=21)])
+    assert (refused.value.field, refused.value.value) == ("band", 21)
+    assert "band=(21, <the first day left out>)" in refused.value.route
+    with pytest.raises(incr.Unsupported) as refused:
+        look(DAYS, date="ds", sequential=ROUGH, metrics=[incr.retention("spend", band=0)])
+    assert refused.value.field == "band"
+    assert "band=(0, <the first day left out>)" in refused.value.route
 
 
 def test_a_rate_too_small_to_divide_is_refused():
