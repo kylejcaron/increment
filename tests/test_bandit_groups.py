@@ -651,8 +651,20 @@ def test_a_truth_column_is_met_by_a_truth_value(library):
 
 
 def test_groups_stop_at_the_most(monkeypatch):
+    # Of 200 units per cell: free is led strongly by a, team weakly by a, pro by b.
+    table = frame(
+        [
+            ("free", "a", 200, 190),
+            ("free", "b", 200, 10),
+            ("team", "a", 200, 110),
+            ("team", "b", 200, 90),
+            ("pro", "a", 200, 80),
+            ("pro", "b", 200, 120),
+        ]
+    )
+
+    assert len(bandit_weights(table, **SAID, vary_by=["plan"]).segments) == 3
+
     monkeypatch.setattr("increment.assignment.groups.MOST_GROUPS", 2)
 
-    w = bandit_weights(planned(PLANNED), **SAID, vary_by=["plan", "visits"])
-
-    assert len(w.segments) == 2
+    assert len(bandit_weights(table, **SAID, vary_by=["plan"]).segments) == 2
