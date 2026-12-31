@@ -131,10 +131,14 @@ class _OneSide:
             rate = (counts.mean() + 0.5) / (self.n + 1.0)
             few = max(min(self.n, self.m) * min(rate, 1.0 - rate), 0.5)
             whole = self.n * self.m <= exact.WHOLE
-            width, settled = WIDEST if whole else NEAR[0] + NEAR[1] / math.sqrt(few), False
-            while not settled:
-                edge, settled = _Edge(self, counts, width).found()
-                width *= 2.0
+            width = WIDEST if whole else NEAR[0] + NEAR[1] / math.sqrt(few)
+            edge, some = np.empty(counts.size), counts
+            while True:  # wider, for those counts whose edge the width could not tell
+                found, unsure = _Edge(self, some, width).found()
+                edge[int(some[0] - counts[0]) :][: some.size] = found
+                if width >= WIDEST or unsure.sum() < 0.01 * counts.size:
+                    break
+                some, width = some[unsure.argmax() : some.size - unsure[::-1].argmax()], 2 * width
             self._found |= zip(counts.tolist(), edge.tolist(), strict=True)
             if self.from_control and new[0] == 0.0 and self.null == 0.0:
                 self._found[0.0] = self._without_a_lift(int(edge[0]))
@@ -197,8 +201,8 @@ class _Edge:
         ends = critical - self.width, critical + self.width
         return tuple(exact.first_where(i, j, lambda i, j, at=at: far(i, j) >= at) for at in ends)
 
-    def found(self) -> tuple[np.ndarray, bool]:
-        """`_OneSide._by_exact`, and whether the width was enough to tell."""
+    def found(self) -> tuple[np.ndarray, np.ndarray]:
+        """`_OneSide._by_exact`, and the counts for which the width was not enough to tell."""
         rows, places = self.rows, self.places
         mine = (self.i[rows] >= self.counts[0]) & (self.i[rows] <= self.counts[-1])
         rejected = np.ones(mine.sum(), dtype=bool)
@@ -213,7 +217,7 @@ class _Edge:
         beyond = np.append(self.j, self.side.m + 1.0)
         unsure = (edge == self.first[some]) & (edge > 0) | (edge == self.last[some])
         unsure &= self.first[some] < self.j.size
-        return beyond[edge], self.width >= WIDEST or unsure.mean() < 0.01
+        return beyond[edge], unsure
 
     def _allowed(self, i: np.ndarray, j: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The places of the first and the last rate of the grid that each table allows."""

@@ -224,9 +224,9 @@ CPU seconds of `incr.sample_size` for a rate by its counts, one call each:
 | 0.031 | 0.01 | 10% | 0.60 |
 | 0.0001 | 0.00005 | 90% | 1.1 |
 | 0.031 | 0.01 | 1% | 4.8 |
-| 0.0001 | 0.00005 | 10% | 10.0 |
+| 0.0001 | 0.00005 | 10% | 1.9 |
 
-The last two are over the 2 seconds a planning call may take. An arm of 1% gives a grid of a thousand rates and more, each with thousands of tables; at a rate of 0.0001 a few counts of control lie below the margin, where treatment's null rate is 0, and their tables are worked out again at a wider reach.
+The arm of 1% is over the 2 seconds a planning call may take: its grid has a thousand rates and more, each with thousands of tables. At a rate of 0.0001 a few counts of control lie below the margin, where treatment's null rate is 0; only their tables are worked out again at a wider reach.
 
 ### 3.4 A quantile
 
