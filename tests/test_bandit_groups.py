@@ -111,14 +111,12 @@ def test_vary_by_beside_sums_or_a_summary_is_refused():
         assert caught.value.route
 
 
-def test_vary_by_needs_a_text_property():
-    numbers = TABLE.with_columns(tier=pl.col("id") % 2)
+def test_vary_by_refuses_a_date():
     dates = TABLE.with_columns(day=pl.lit("2026-01-01").str.to_date())
-    for table, column in ((numbers, "tier"), (dates, "day")):
-        with pytest.raises(incr.IncrementError) as caught:
-            bandit_weights(table, **SAID, vary_by=[column])
-        assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
-        assert caught.value.route
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(dates, **SAID, vary_by=["day"])
+    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+    assert caught.value.route
 
 
 def alternating(low, high, n):
@@ -547,3 +545,114 @@ def test_two_splits_at_zero_chance_do_not_depend_on_the_order_of_vary_by():
     for order in (["os", "plan"], ["plan", "os"]):
         w = bandit_weights(table, **COST, vary_by=order)
         assert [one.segment for one in w.segments] == ["os=app", "os=web"]
+
+
+def planned(cells):
+    """A table from (plan, visits, arm, n, yes) cells: visits is a number."""
+    rows = {"id": [], "plan": [], "visits": [], "arm": [], "y": []}
+    for plan, visits, arm, n, yes in cells:
+        first = len(rows["id"])
+        rows["id"] += range(first, first + n)
+        rows["plan"] += [plan] * n
+        rows["visits"] += [visits] * n
+        rows["arm"] += [arm] * n
+        rows["y"] += cell(n, yes)
+    return pl.DataFrame(rows)
+
+
+PLANNED = [
+    ("free", 2, "a", 2000, 600),
+    ("free", 2, "b", 2000, 400),
+    ("free", 8, "a", 2000, 600),
+    ("free", 8, "b", 2000, 400),
+    ("pro", 2, "a", 2000, 600),
+    ("pro", 2, "b", 2000, 400),
+    ("pro", 8, "a", 2000, 600),
+    ("pro", 8, "b", 2000, 760),
+]
+
+
+def test_two_properties_together_are_found():
+    w = bandit_weights(planned(PLANNED), **SAID, vary_by=["plan", "visits"])
+
+    assert [one.segment for one in w.segments] == [
+        "plan=free",
+        "plan=pro & visits<8",
+        "plan=pro & visits>=8",
+    ]
+    unit = w.for_unit({"plan": "pro", "visits": 12})
+    assert unit.when == {"plan": ["pro"], "visits": {"at_least": 8.0}}
+    assert unit.segment == "plan=pro & visits>=8"
+
+
+def by_visits(values, yes):
+    """A table with 100 units an arm at each value of `visits`; `yes(value, arm)` of them say yes."""
+    rows = {"id": [], "visits": [], "arm": [], "y": []}
+    for value in values:
+        for arm in ("a", "b"):
+            first = len(rows["id"])
+            rows["id"] += range(first, first + 100)
+            rows["visits"] += [value] * 100
+            rows["arm"] += [arm] * 100
+            rows["y"] += cell(100, yes(value, arm))
+    return pl.DataFrame(rows)
+
+
+def flips_at(cut):
+    """Arm a says yes 20 times in 100 below the cut and 50 from it; arm b the other way round."""
+    return lambda value, arm: (
+        (20 if arm == "a" else 50) if value < cut else (50 if arm == "a" else 20)
+    )
+
+
+def test_a_number_of_few_values_is_cut_at_a_value():
+    w = bandit_weights(by_visits(range(1, 11), flips_at(6)), **SAID, vary_by=["visits"])
+
+    assert [one.segment for one in w.segments] == ["visits<6", "visits>=6"]
+
+
+def test_a_number_of_many_values_is_cut_at_a_decile_of_all_units():
+    visits = np.repeat(np.arange(1, 21), 200)  # 100 units an arm at each value, 4,000 in all
+    deciles = np.unique(np.quantile(visits, np.arange(1, 10) / 10, method="lower"))
+    assert 10 in deciles and 11 not in deciles
+
+    w = bandit_weights(by_visits(range(1, 21), flips_at(10)), **SAID, vary_by=["visits"])
+
+    assert [one.segment for one in w.segments] == ["visits<10", "visits>=10"]
+
+
+def flagged(cells):
+    """A table from (paid, arm, n, yes) cells, `paid` a truth value."""
+    rows = {"id": [], "paid": [], "arm": [], "y": []}
+    for paid, arm, n, yes in cells:
+        first = len(rows["id"])
+        rows["id"] += range(first, first + n)
+        rows["paid"] += [paid] * n
+        rows["arm"] += [arm] * n
+        rows["y"] += cell(n, yes)
+    return pl.DataFrame(rows)
+
+
+def test_a_truth_column_is_met_by_a_truth_value(library):
+    table = flagged(
+        [
+            (False, "a", 1900, 380),
+            (False, "b", 1900, 570),
+            (True, "a", 100, 60),
+            (True, "b", 100, 20),
+        ]
+    )
+    assert table["paid"].mean() == pytest.approx(0.05)
+
+    w = bandit_weights(library(table), **SAID, vary_by=["paid"])
+
+    assert len(w.segments) == 2
+    assert w.for_unit({"paid": True}).segment != w.for_unit({"paid": False}).segment
+
+
+def test_groups_stop_at_the_most(monkeypatch):
+    monkeypatch.setattr("increment.assignment.groups.MOST_GROUPS", 2)
+
+    w = bandit_weights(planned(PLANNED), **SAID, vary_by=["plan", "visits"])
+
+    assert len(w.segments) == 2

@@ -477,17 +477,23 @@ class _TableResults(NamedTuple):
     bar_metric: Metric | None  # the metric of the bar, which the groups are split on beside it
 
 
-def _check_text(data: object, names: Sequence[str]) -> None:
-    """Refuse a `vary_by=` column that holds something other than text, before any is read."""
+def _check_properties(data: object, names: Sequence[str]) -> None:
+    """Refuse a `vary_by=` column that holds a date or nothing a group can split on."""
     frame = open_table(data, "arms")
     for name in names:
         if name not in frame.columns:
             continue
         column = frame[name]
-        if holds(column) != "category" and not missing(column).all():
-            route = "a text column, or without vary_by="
-            reason = "groups are split on the values of text columns"
-            refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
+        kind = holds(column)
+        if kind in ("category", "number", "boolean") or missing(column).all():
+            continue
+        if kind == "time":
+            route = "the days since a fixed day, as a number, or without vary_by="
+            reason = "groups are not split on dates"
+        else:
+            route = "a text, number or truth column, or without vary_by="
+            reason = "groups are split on the values of text, numbers and truth values"
+        refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
 
 
 def _table(
@@ -517,7 +523,7 @@ def _table(
     else:
         spec = _as_read(spec, used)
         if vary_by is not None:
-            _check_text(data, vary_by)
+            _check_properties(data, vary_by)
             needs = {name: Needs(columns=tuple(vary_by), values=True) for _, name in named}
         try:
             summary = summary_of(data, spec)

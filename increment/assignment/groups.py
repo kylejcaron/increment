@@ -1,10 +1,10 @@
-"""The groups of units that get their own weights, found by splitting on text properties."""
+"""The groups of units that get their own weights, found by splitting on their properties."""
 
 import math
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 import numpy as np
 from scipy import special
@@ -12,11 +12,14 @@ from scipy import special
 from increment.pool import spread_of
 
 LIMIT = 0.01  # the chance of the best split, times the splits tested, must stay under this
+MOST_GROUPS = 20  # growing stops at this many groups
+FEW_VALUES = 10  # a number with this many values or fewer is cut at each value but the first
+When = dict[str, list[str] | dict[str, float]]  # a group's conditions, by property
 
 
 @dataclass(eq=False)
 class _Node:
-    when: dict[str, list[str]]  # the properties of a unit in the group
+    when: When  # the conditions a unit of the group meets, by property
     rows: np.ndarray  # a mask over every unit
     sides: tuple["_Node", "_Node"] | None = None
 
@@ -35,15 +38,38 @@ class _Tally(NamedTuple):
     floor: float = 0.0  # a number: the least variance an arm's results may have, per unit
 
 
+class _Labels(NamedTuple):
+    """A text property: its labels, sorted, and each unit's place among them; -1 where none."""
+
+    labels: tuple[str, ...]
+    codes: np.ndarray
+
+
+class _Cuts(NamedTuple):
+    """A number property: its cuts, found over all units with a value, and each unit's bin.
+
+    A unit's bin counts the cuts at or below its value; -1 where it has no value.
+    """
+
+    cuts: np.ndarray
+    codes: np.ndarray
+
+
+class _Half(NamedTuple):
+    """One side of a split, by arm: units with a value and a metric, and their sums (§2.5)."""
+
+    n: np.ndarray
+    s: np.ndarray
+    q: np.ndarray | None
+
+
 @dataclass(frozen=True, slots=True)
 class _Chosen:
     log_chance: float  # the log of the chance: the chance itself underflows to 0 for a large Q
     node: _Node
     name: str
-    labels: tuple[str, ...]  # the values of the property, sorted
-    codes: np.ndarray  # each unit's place among them; -1 where none
-    value: int  # the place of the value on the side that is split off
-    present: np.ndarray  # the places present in the group, sorted
+    prop: _Labels | _Cuts
+    value: int  # the place of the value, or the index of the cut, on the side split off
 
 
 def find_groups(
@@ -53,19 +79,23 @@ def find_groups(
     enough: Sequence[int],
     properties: dict[str, np.ndarray],
     leading: Callable[[np.ndarray], int],
-) -> list[tuple[dict[str, list[str]], np.ndarray]]:
+) -> list[tuple[When, np.ndarray]]:
     """The groups as (when, mask over units), or none when no split is found (§2.5).
 
     `arm` is each unit's place; `values` each metric's value per unit, NaN where missing, and
     `rates` says which metrics are yes or no; the others are numbers, with `enough` results per
-    arm on each side. With two metrics, the second is a bar. `properties` are the text columns
-    to split on, by name. `leading` names the arm that leads a side's units, or -1.
+    arm on each side. With two metrics, the second is a bar. `properties` are each property's
+    column by name: a float column is a number, any other is text. `leading` names the arm that
+    leads a side's units, or -1.
     """
-    texts = {name: _text(column) for name, column in properties.items()}
+    props = {
+        name: _numbers(column) if column.dtype.kind == "f" else _text(column)
+        for name, column in properties.items()
+    }
     arms = int(arm.max()) + 1 if arm.size else 0
     root = _Node({}, np.ones(arm.shape, dtype=bool))
-    while True:
-        best, tested = _cheapest(_leaves(root), texts, arm, arms, values, rates, enough)
+    while len(_leaves(root)) < MOST_GROUPS:
+        best, tested = _cheapest(_leaves(root), props, arm, arms, values, rates, enough)
         if best is None or best.log_chance + math.log(tested) >= math.log(LIMIT):
             break
         _grow(best)
@@ -73,13 +103,29 @@ def find_groups(
     return [] if groups == [root] else [(dict(node.when), node.rows) for node in groups]
 
 
-def _text(column: np.ndarray) -> tuple[tuple[str, ...], np.ndarray]:
+def _text(column: np.ndarray) -> _Labels:
     """A text column's labels, sorted, and each unit's place among them; -1 where it has none."""
     values = [None if v is None or (isinstance(v, float) and np.isnan(v)) else v for v in column]
     labels = tuple(sorted({v for v in values if v is not None}))
     place = {label: k for k, label in enumerate(labels)}
     codes = np.array([-1 if v is None else place[v] for v in values], dtype=np.intp)
-    return labels, codes
+    return _Labels(labels, codes)
+
+
+def _numbers(column: np.ndarray) -> _Cuts:
+    """A number's cuts (§2.5), over all units with a value, and each unit's bin among them.
+
+    Each value but the smallest when there are FEW_VALUES values or fewer, else the nine deciles.
+    """
+    have = column[~np.isnan(column)]
+    values = np.unique(have)
+    if values.size <= FEW_VALUES:
+        cuts = values[1:]
+    else:
+        cuts = np.unique(np.quantile(have, np.arange(1, 10) / 10, method="lower"))
+    codes = np.searchsorted(cuts, column, side="right")
+    codes[np.isnan(column)] = -1
+    return _Cuts(cuts, codes)
 
 
 def _leaves(node: _Node) -> list[_Node]:
@@ -88,7 +134,7 @@ def _leaves(node: _Node) -> list[_Node]:
 
 def _cheapest(
     leaves: list[_Node],
-    texts: dict[str, tuple[tuple[str, ...], np.ndarray]],
+    props: dict[str, _Labels | _Cuts],
     arm: np.ndarray,
     arms: int,
     values: Sequence[np.ndarray],
@@ -100,30 +146,50 @@ def _cheapest(
     log_twice = math.log(2) if len(values) == 2 else 0.0  # with a bar, a split's chance doubles
     for node in leaves:
         rows = np.flatnonzero(node.rows)
-        for name, (labels, codes) in texts.items():
-            code = codes[rows]
-            present = np.unique(code[code >= 0])
-            if present.size < 2:
-                continue
+        for name, prop in props.items():
+            code = prop.codes[rows]
+            if isinstance(prop, _Labels):
+                present = np.unique(code[code >= 0])
+                if present.size < 2:
+                    continue
+                width = len(prop.labels)
+                # with two values, one split: the first value's side against the other
+                places = present[:1] if present.size == 2 else present
+            else:
+                width = prop.cuts.size + 1
+                places = range(prop.cuts.size)
             tests = [
                 tally
                 for m, rate in enumerate(rates)
                 if (
-                    tally := _counts(
-                        code, arm[rows], values[m][rows], len(labels), arms, enough[m], rate
-                    )
+                    tally := _counts(code, arm[rows], values[m][rows], width, arms, enough[m], rate)
                 )
                 is not None
             ]
-            # with two values, one split: the first value's side against the other
-            for value in present[:1] if present.size == 2 else present:
-                log_chance = _chance_of(int(value), tests)
+            if isinstance(prop, _Labels):
+                sums = [(t, t.n, t.s, t.q) for t in tests]
+            else:  # a cut's sides are running totals of the bins
+                sums = [
+                    (
+                        t,
+                        np.cumsum(t.n, axis=0),
+                        np.cumsum(t.s, axis=0),
+                        None if t.q is None else np.cumsum(t.q, axis=0),
+                    )
+                    for t in tests
+                ]
+            for place in places:
+                splits = [
+                    (t, _Half(n[place], s[place], None if q is None else q[place]))
+                    for t, n, s, q in sums
+                ]
+                log_chance = _chance_of(splits)
                 if log_chance is None:
                     continue
                 log_chance = min(0.0, log_twice + log_chance)  # a chance is at most 1
                 tested += 1
                 if best is None or log_chance < best.log_chance:
-                    best = _Chosen(log_chance, node, name, labels, codes, int(value), present)
+                    best = _Chosen(log_chance, node, name, prop, int(place))
     return best, tested
 
 
@@ -166,22 +232,24 @@ def _counts(
     return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need, q, q.sum(axis=0), floor)
 
 
-def _chance_of(value: int, tests: list[_Tally]) -> float | None:
-    """The smallest log chance over the metrics tested on this split; None when none is tested."""
+def _chance_of(splits: list[tuple[_Tally, _Half]]) -> float | None:
+    """The smallest log chance over the metrics tested on a split; None when none is tested.
+
+    Each metric comes with one side's sums; the other side is the rest of the node.
+    """
     found = None
-    for tally in tests:
-        n_side, s_side = tally.n[value], tally.s[value]
-        n_rest, s_rest = tally.n_all - n_side, tally.s_all - s_side
-        arms = np.flatnonzero((n_side >= tally.need) & (n_rest >= tally.need))
+    for tally, part in splits:
+        n_rest, s_rest = tally.n_all - part.n, tally.s_all - part.s
+        arms = np.flatnonzero((part.n >= tally.need) & (n_rest >= tally.need))
         if arms.size < 2:
             continue
-        q_side = q_rest = None
-        if tally.q is not None:
-            q_side = tally.q[value][arms]
-            q_rest = (tally.q_all - tally.q[value])[arms]
-        side, side_var = _side(n_side[arms], s_side[arms], q_side, tally.floor)
+        q_part = q_rest = None
+        if part.q is not None and tally.q_all is not None:
+            q_part = part.q[arms]
+            q_rest = (tally.q_all - part.q)[arms]
+        mean, var = _side(part.n[arms], part.s[arms], q_part, tally.floor)
         rest, rest_var = _side(n_rest[arms], s_rest[arms], q_rest, tally.floor)
-        spread = spread_of(side - rest, side_var + rest_var, 0.05)
+        spread = spread_of(mean - rest, var + rest_var, 0.05)
         log_chance = _log_chance(spread.q, arms.size - 1)
         if found is None or log_chance < found:
             found = log_chance
@@ -239,15 +307,27 @@ def _gamma_fraction(a: float, x: float) -> float:
 
 
 def _grow(split: _Chosen) -> None:
-    """Replace the group by its two sides: the value's, and the others the group has."""
-    node = split.node
-    side = node.rows & (split.codes == split.value)
-    rest = node.rows & (split.codes >= 0) & (split.codes != split.value)
-    others = [split.labels[int(k)] for k in split.present if k != split.value]
-    node.sides = (
-        _Node({**node.when, split.name: [split.labels[split.value]]}, side),
-        _Node({**node.when, split.name: others}, rest),
-    )
+    """Replace the group by its two sides: a text value's, and the others the group has; or a
+    number's below its cut, and from it. A number's sides keep the bounds the group has."""
+    node, prop, codes, k = split.node, split.prop, split.prop.codes, split.value
+    if isinstance(prop, _Labels):
+        side = node.rows & (codes == k)
+        rest = node.rows & (codes >= 0) & (codes != k)
+        present = np.unique(codes[node.rows & (codes >= 0)])
+        others = [prop.labels[int(j)] for j in present if j != k]
+        node.sides = (
+            _Node({**node.when, split.name: [prop.labels[k]]}, side),
+            _Node({**node.when, split.name: others}, rest),
+        )
+    else:
+        cut = float(prop.cuts[k])
+        bounds = cast("dict[str, float]", node.when.get(split.name, {}))
+        below = node.rows & (codes >= 0) & (codes <= k)
+        above = node.rows & (codes > k)
+        node.sides = (
+            _Node({**node.when, split.name: {**bounds, "below": cut}}, below),
+            _Node({**node.when, split.name: {**bounds, "at_least": cut}}, above),
+        )
 
 
 def _settle(node: _Node, leading: Callable[[np.ndarray], int]) -> list[_Node]:
