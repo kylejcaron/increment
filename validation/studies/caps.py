@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, average, share, study
+from validation._report import Figure, Measured, Section, average, share, study
 
 PAGE = "docs/guides/caps.md"
 USERS = 10_000  # per arm
@@ -38,8 +38,23 @@ def _rows(columns: dict[str, np.ndarray], metrics: list) -> Sequence:
 @study(
     runs=3_000,
     figures={
-        "each arm": Figure(PAGE, "false alarms, cap taken in each arm", "9.8%"),
-        "fixed": Figure(PAGE, "false alarms, cap fixed beforehand", "5%", near="against 5%"),
+        "fixed": Figure(
+            PAGE,
+            "false alarms, cap fixed beforehand",
+            "5%",
+            near="against 5%",
+            tried="No real effect, cap set beforehand: how often is one reported?",
+            right="5%",
+            verdict="right",
+        ),
+        "each arm": Figure(
+            PAGE,
+            "false alarms, cap taken in each arm",
+            "9.8%",
+            tried="No real effect, cap taken from each arm: how often is one reported?",
+            right="5%",
+            verdict="too high: don't do this",
+        ),
     },
 )
 def false_alarms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -62,7 +77,14 @@ def false_alarms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 @study(
     runs=3_000,
     figures={
-        "estimate": Figure(PAGE, "capped estimate of a true +20%", "+17.6%"),
+        "estimate": Figure(
+            PAGE,
+            "capped estimate of a true +20%",
+            "+17.6%",
+            tried="Real effect of +20%, cap set beforehand: what is reported on average?",
+            right="+20%",
+            verdict="a little low",
+        ),
         "found capped": Figure(PAGE, "effect found with the cap", "42%"),
         "found raw": Figure(PAGE, "effect found without the cap", "31%"),
     },
@@ -84,3 +106,14 @@ def accuracy(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         "found capped": share(capped, runs),
         "found raw": share(raw, runs),
     }
+
+
+SECTIONS = (
+    Section(
+        "Caps: is a result still right when extreme values are cut off?",
+        "We made up {runs} experiments where we know the true effect, and analyzed each one.",
+        (false_alarms, accuracy),
+        "Why use a cap: it found the real effect in {found capped} of experiments, "
+        "against {found raw} without.",
+    ),
+)

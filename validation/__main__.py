@@ -18,7 +18,7 @@ import numpy as np
 
 from validation import _tools
 from validation import studies as study_modules
-from validation._report import Figure, Measured, Study, verdict
+from validation._report import Figure, Measured, Section, Study, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,14 +28,11 @@ MOVED = (
     'See "A\xa0figure\xa0that\xa0moved" in validation/README.md'
 )
 ABSENT = "the page no longer shows the text that the study looks for"
-YES = (
-    '"yes" means the number agrees with the docs: within simulation noise, '
-    "or to the rounding of an exact sum."
-)
 NOISE = '"±" is that noise: one standard error.'
 QUICK = "This was a quick run with fewer simulations than usual, so it can miss a real change."
 RUN_HEAD = ("What was measured", "Docs say", "We measured", "Match")
 LIST_HEAD = ("What is measured", "Docs say", "In docs")
+ANSWER_HEAD = ("What we tried", "Right answer", "We got", "Verdict")
 REFERENCE_HEAD = ("What we compared", "Other tool", "Theirs", "Ours", "Same")
 
 
@@ -46,6 +43,7 @@ class Entry(NamedTuple):
     says: str
     measured: str  # "" when nothing is run
     kind: str  # "same", "moved" or "absent"
+    got: str = ""  # the measurement as a reader sees it, without its error
 
 
 def _topic(text: str) -> str:
@@ -63,9 +61,14 @@ def _runs(text: str) -> int:
     return runs
 
 
-def _found() -> dict[str, list[Study] | Exception]:
-    """Each module's studies in the order they are defined, or why it cannot be imported."""
-    found: dict[str, list[Study] | Exception] = {}
+Found = dict[str, list[Study] | Exception]
+
+
+def _found() -> tuple[Found, dict[str, tuple[Section, ...]]]:
+    """Each module's studies in the order they are defined, or why it cannot be imported;
+    and each module's sections."""
+    found: Found = {}
+    sections: dict[str, tuple[Section, ...]] = {}
     for info in pkgutil.iter_modules(study_modules.__path__):
         try:
             module = importlib.import_module(f"{study_modules.__name__}.{info.name}")
@@ -73,7 +76,8 @@ def _found() -> dict[str, list[Study] | Exception]:
             found[info.name] = error
             continue
         found[info.name] = [value for value in vars(module).values() if isinstance(value, Study)]
-    return found
+        sections[info.name] = getattr(module, "SECTIONS", ())
+    return found, sections
 
 
 def _lacking(figure: Figure, root: Path) -> str | None:
@@ -112,19 +116,19 @@ def _digits(value: float) -> str:
     return re.sub(r"\B(?=(?:\d{3})+$)", ",", whole) + dot + rest
 
 
-def _measured(figure: Figure, measured: Measured) -> str:
-    """A measurement in the page's unit, to the digits its error supports."""
+def _rounded(figure: Figure, measured: Measured, unit: tuple[float, str]) -> tuple[str, str]:
+    """A measurement in a unit, to the digits its error supports; and the error, "" if none."""
     if math.isnan(measured.value):
-        return "no run gave a value"
-    scale, suffix = _unit(figure)
+        return "no run gave a value", ""
+    scale, suffix = unit
     value = measured.value * scale
     error = None if measured.error is None else measured.error * scale
     sign = "+" if figure.shown.startswith("+") and value >= 0 else ""
     if error is None or not error > 0 or not math.isfinite(error):
-        return f"{sign}{_digits(value)}{suffix}"
+        return f"{sign}{_digits(value)}{suffix}", ""
     lead, exponent = f"{error:.1e}".split("e")
     decimals = max(0, (1 if lead[0] in "12" else 0) - int(exponent))
-    return f"{sign}{value:,.{decimals}f}{suffix} ± {error:,.{decimals}f}"
+    return f"{sign}{value:,.{decimals}f}{suffix}", f"{error:,.{decimals}f}"
 
 
 def _says(figure: Figure) -> str:
@@ -200,16 +204,47 @@ def _cells(entry: Entry, *, listing: bool) -> tuple[str, ...]:
     return entry.claim, entry.says, entry.measured, word
 
 
-def _show(
-    topic: str, entries: Sequence[Entry], headers: Sequence[str], width: int, *, listing: bool
-) -> None:
-    """Print the tables of a topic, one for each page; at once, as the next may take hours."""
+def _show(topic: str, entries: Sequence[Entry], width: int) -> None:
+    """Print what a topic declares, one table for each page."""
     pages: dict[str, list[Entry]] = {}
     for entry in entries:
         pages.setdefault(entry.page, []).append(entry)
     for page, rows in pages.items():
-        table = _table(headers, [_cells(entry, listing=listing) for entry in rows], width)
+        table = _table(LIST_HEAD, [_cells(entry, listing=True) for entry in rows], width)
         print(f"{topic}: {page}\n\n{table}\n", flush=True)
+
+
+def _answer(
+    section: Section,
+    done: Sequence[tuple[Study, Sequence[Entry]]],
+    runs: int,
+    width: int,
+) -> None:
+    """Print a section from its studies that did not fail; at once, as the next may take hours."""
+    if not done:
+        return
+    rows = []
+    got: dict[str, str] = {}
+    for one, entries in done:
+        for (key, figure), entry in zip(one.figures.items(), entries, strict=True):
+            got[key] = entry.got
+            if not (figure.tried and figure.right and figure.verdict):
+                continue
+            if entry.kind == "same":
+                word = figure.verdict
+            elif entry.kind == "moved":
+                word = f"CHANGED, was {entry.says}"
+            else:
+                word = "not in docs"
+            rows.append((figure.tried, figure.right, entry.got, word))
+    how = section.how.format(runs=f"{runs:,}")
+    blocks = [f"{_wrap(section.question, width)}\n{_wrap(how, width)}"]
+    if rows:
+        blocks.append(_table(ANSWER_HEAD, rows, width))
+    # A closing sentence may name a figure of any of the studies.
+    if section.closing and len(done) == len(section.studies):
+        blocks.append(_wrap(section.closing.format_map(got), width))
+    print("\n\n".join(blocks), end="\n\n", flush=True)
 
 
 def _reason(error: Exception) -> str:
@@ -263,9 +298,14 @@ def _measure(label: str, one: Study, runs: int, root: Path) -> list[Entry]:
         lacking = _lacking(figure, root)
         kind = "absent" if lacking else verdict(figure, measured, scale=runs / one.runs)
         claim = _about(figure, lacking)
-        entries.append(
-            Entry(label, figure.page, claim, _says(figure), _measured(figure, measured), kind)
-        )
+        unit = _unit(figure)
+        number, error = _rounded(figure, measured, unit)
+        text = f"{number} ± {error}" if error else number
+        # Beside a right answer in percent, "half" or "4 of 100" is read as one too.
+        fraction = figure.value is None or abs(figure.value) <= 1
+        if "%" in (figure.right or "") and unit[1] != "%" and fraction:
+            number = _rounded(figure, measured, (100.0, "%"))[0]
+        entries.append(Entry(label, figure.page, claim, _says(figure), text, kind, number))
     return entries
 
 
@@ -294,18 +334,9 @@ def _summary(entries: Sequence[Entry], failures: int, *, listing: bool) -> list[
     return lines
 
 
-def _legend(entries: Sequence[Entry], *, quick: bool, listing: bool) -> list[str]:
-    """What the words and signs of the tables mean, each only where a table uses them."""
-    if listing:
-        return []
-    lines = []
-    if any(entry.kind == "same" for entry in entries):
-        lines.append(YES)
-    if any("±" in entry.measured for entry in entries):
-        lines.append(NOISE)
-    if quick:
-        lines.append(QUICK)
-    return lines
+def _agreed(entries: Sequence[Entry]) -> str:
+    pages = ", ".join(dict.fromkeys(entry.page for entry in entries))
+    return f"The docs still print the right numbers ({pages})."
 
 
 def _number(value: Any, form: str = ".6f") -> str:
@@ -364,10 +395,98 @@ def _reference(width: int) -> int:
     return 1 if needs else 0
 
 
+class Ran(NamedTuple):
+    entries: list[Entry]
+    failures: list[tuple[str, str]]  # each failed study, with its reason
+    quick: bool  # whether a study ran at fewer runs than its own
+
+
+def _topic_run(
+    name: str,
+    studies: Sequence[Study],
+    sections: Sequence[Section],
+    given: int | None,
+    root: Path,
+    width: int,
+) -> Ran:
+    """Run a topic section by section; `given` replaces each study's own number of runs."""
+    entries: list[Entry] = []
+    failures: list[tuple[str, str]] = []
+    quick = False
+    # A study in no section is still run and held to its page.
+    loose = tuple(one for one in studies if not any(one in s.studies for s in sections))
+    for section, members in [*((s, s.studies) for s in sections), (None, loose)]:
+        done: list[tuple[Study, list[Entry]]] = []
+        sizes: list[int] = []
+        for one in members:
+            label = f"{name}.{one.name}"
+            runs = one.runs if given is None else given
+            quick |= runs < one.runs
+            if one.runs > 1:
+                sizes.append(runs)
+            title = _title(one, runs)
+            print(f"running {label}, {title} ...", end="", file=sys.stderr, flush=True)
+            start = time.perf_counter()
+            try:
+                measured = _measure(label, one, runs, root)
+                done.append((one, measured))
+                entries += measured
+            except Exception as error:
+                failures.append((label, _reason(error)))
+            if sys.stderr.isatty():
+                print("\r\x1b[K", end="", file=sys.stderr, flush=True)
+            else:
+                print(f" {_took(time.perf_counter() - start)}", file=sys.stderr, flush=True)
+        if section is not None:
+            # The fewest any of its simulations had, so that no more is claimed.
+            _answer(section, done, min(sizes, default=1), width)
+    return Ran(entries, failures, quick)
+
+
+def _report(
+    entries: Sequence[Entry],
+    failures: Sequence[tuple[str, str]],
+    *,
+    quick: bool,
+    listing: bool,
+    width: int,
+) -> int:
+    """The last lines, once for all topics; 1 if anything needs a look."""
+    headers = LIST_HEAD if listing else RUN_HEAD
+    needs: list[tuple[str, ...]] = []
+    for entry in entries:
+        if entry.kind != "same":
+            claim, *cells = _cells(entry, listing=listing)
+            needs.append((f"{entry.study}: {claim}", *cells))
+    needs += [(f"{label}: {reason}", *([""] * (len(headers) - 1))) for label, reason in failures]
+    if entries and not needs and not listing:
+        summary = [_agreed(entries)]
+    else:
+        summary = _summary(entries, len(failures), listing=listing)
+    printed = ["\n".join(_wrap(line, width) for line in summary)] if summary else []
+    if needs:
+        printed.append("Needs a look:\n" + _table(headers, needs, width))
+    notes: list[str] = []
+    if any("±" in cell for row in needs for cell in row[1:]):
+        notes.append(NOISE)
+    if quick:
+        notes.append(QUICK)
+    if notes:
+        note = "\n".join(_wrap(line, width) for line in notes)
+        if needs or not printed:
+            printed.append(note)
+        else:
+            printed[-1] += f"\n{note}"
+    if printed:
+        print("\n\n".join(printed))
+    return 1 if needs else 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     studies: Mapping[str, Sequence[Study] | Exception] | None = None,
     root: Path = ROOT,
+    sections: Mapping[str, Sequence[Section]] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m validation", description=__doc__)
     parser.add_argument(
@@ -385,11 +504,11 @@ def main(
     if not args.names and not args.list:
         return _reference(width)
     if studies is None:
-        studies = _found()
+        studies, sections = _found()
+    sections = sections or {}
     if unknown := [name for name in args.names if name != "all" and name not in studies]:
         parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(studies))}")
     names = list(studies) if "all" in args.names or not args.names else args.names
-    headers = LIST_HEAD if args.list else RUN_HEAD
     entries: list[Entry] = []
     failures: list[tuple[str, str]] = []  # each failed study, with its reason
     quick = False  # whether a study ran at fewer runs than its own
@@ -398,44 +517,16 @@ def main(
         if isinstance(found, Exception):
             failures.append((name, _reason(found)))
             continue
-        before = len(entries)
-        for one in found:
-            label = f"{name}.{one.name}"
-            if args.list:
-                entries += _listed(label, one, root)
-                continue
-            runs = one.runs if args.runs is None else args.runs
-            quick |= runs < one.runs
-            title = _title(one, runs)
-            print(f"running {label}, {title} ...", end="", file=sys.stderr, flush=True)
-            start = time.perf_counter()
-            try:
-                entries += _measure(label, one, runs, root)
-            except Exception as error:
-                failures.append((label, _reason(error)))
-            if sys.stderr.isatty():
-                print("\r\x1b[K", end="", file=sys.stderr, flush=True)
-            else:
-                print(f" {_took(time.perf_counter() - start)}", file=sys.stderr, flush=True)
-        _show(name, entries[before:], headers, width, listing=args.list)
-    blocks: list[str] = []
-    summary = _summary(entries, len(failures), listing=args.list)
-    if summary:
-        blocks.append("\n".join(_wrap(line, width) for line in summary))
-    needs: list[tuple[str, ...]] = []
-    for entry in entries:
-        if entry.kind != "same":
-            claim, *cells = _cells(entry, listing=args.list)
-            needs.append((f"{entry.study}: {claim}", *cells))
-    needs += [(f"{label}: {reason}", *([""] * (len(headers) - 1))) for label, reason in failures]
-    if needs:
-        blocks.append("Needs a look:\n" + _table(headers, needs, width))
-    legend = _legend(entries, quick=quick, listing=args.list)
-    if legend:
-        blocks.append("\n".join(_wrap(line, width) for line in legend))
-    if blocks:
-        print("\n\n".join(blocks))
-    return 1 if needs else 0
+        if args.list:
+            listed = [e for one in found for e in _listed(f"{name}.{one.name}", one, root)]
+            entries += listed
+            _show(name, listed, width)
+            continue
+        ran = _topic_run(name, found, sections.get(name, ()), args.runs, root, width)
+        entries += ran.entries
+        failures += ran.failures
+        quick |= ran.quick
+    return _report(entries, failures, quick=quick, listing=args.list, width=width)
 
 
 if __name__ == "__main__":
