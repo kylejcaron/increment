@@ -588,7 +588,7 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
         (frame, [left_out], [left_out], []),
         (frame.drop("users_diff_se", "users_log_lift_se", "weights_df"), [unknown], [], [unknown]),
         (nulled, [unknown], [], [unknown]),
-        (frame.drop("weights_df"), [unknown], [], [unknown]),
+        (frame.drop("weights_df"), [left_out, unknown], [left_out], [unknown]),
         (scored_result, [], [], []),
         (scored_frame, [], [], []),
     ):
@@ -695,8 +695,7 @@ def test_a_table_needs_no_more_than_segments_estimates_and_errors():
     plain = table.drop("users_diff_se", "users_log_lift_se", "weights_df")
     found = HET.test(table)
     assert found.rows == HET.test(plain).rows
-    (unknown,) = [note for note in found.notes if note.code == "shared_error_unknown"]
-    assert "users_diff_se" not in unknown.message
+    assert "shared_error_unknown" in [note.code for note in found.notes]
 
 
 # Two segments
