@@ -985,6 +985,8 @@ def test_the_spread_mean_is_zero_when_no_residual_is_above_zero():
 
 
 def test_the_diff_clause_counts_the_experiments_its_range_rests_on():
+    from increment import words
+
     # Five experiments carry a difference; the one whose control mean is below zero has no lift.
     index = incr.surrogate.fit(world(-4, n=20000).filter(pl.col("arm") == "c"), **FIT)
     named = {f"e{k}": world(k) for k in range(5)}
@@ -998,6 +1000,10 @@ def test_the_diff_clause_counts_the_experiments_its_range_rests_on():
 
     assert found.details["experiments"] == 4 and found.details["experiments_diff"] == 5
     assert found.details["new_gap_diff"] is not None
+    printed = re.search(
+        r"allowing for what (\d+) past experiments", words._past(found.metric, [found], "diff")
+    )
+    assert int(printed[1]) == 5
 
 
 @pytest.mark.parametrize(
