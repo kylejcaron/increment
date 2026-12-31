@@ -13,8 +13,6 @@ from scipy import stats
 import increment as incr
 from increment import quantiles
 
-from .references import cases
-
 LIBRARIES = {"polars": pl.DataFrame, "pandas": pd.DataFrame, "pyarrow": pa.table}
 SIX = [8.0, 9.0, 10.0, 12.0, 13.0, 14.0]
 Z = 1.959963984540054
@@ -58,32 +56,6 @@ def test_the_ranks_leave_half_the_level_on_each_side(n, q, level, want):
         most, (low, high) = level / 2 * (1 + 1e-12), want
         assert stats.binom.cdf(low - 1, n, q) <= most < stats.binom.cdf(low, n, q)
         assert stats.binom.sf(high - 1, n, q) <= most < stats.binom.sf(high - 2, n, q)
-
-
-@pytest.mark.parametrize("case", cases("percentiles"))
-def test_a_percentile_and_its_lift_match_r_pbinom_and_quantile(case):
-    """The ranks that R's pbinom gives, and the percentiles, SE and lift that R's
-    quantile and the note's formulas give, frozen by validation/references/percentiles.R."""
-    inputs, expected = case["inputs"], case["expected"]
-    q, level = inputs["quantile"], inputs["level"]
-    row = analyze(
-        table(inputs["control"], inputs["treatment"]), incr.quantile("y", q), alpha=level
-    ).rows[0]
-    low_c, high_c = quantiles.ranks(len(inputs["control"]), q, level)
-    low_t, high_t = quantiles.ranks(len(inputs["treatment"]), q, level)
-    shown = {
-        "control_low_rank": low_c,
-        "control_high_rank": high_c,
-        "treatment_low_rank": low_t,
-        "treatment_high_rank": high_t,
-        "control_percentile": row.control,
-        "treatment_percentile": row.treatment,
-        "se": row.se,
-        "lift": row.lift,
-        "lift_lower": row.lift_lower,
-        "lift_upper": row.lift_upper,
-    }
-    assert shown == pytest.approx(expected, rel=1e-9, abs=0.0)
 
 
 def test_a_row_by_hand():

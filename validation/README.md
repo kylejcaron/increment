@@ -7,26 +7,66 @@ holds the generators of the reference cases in `tests/references/`.
 ## Run
 
 ```bash
+uv run python -m validation              # our numbers beside other tools'; seconds
+uv run python -m validation all          # every topic: hours
 uv run python -m validation caps looks   # the named studies
-uv run python -m validation              # all of them: hours
 uv run python -m validation --list       # every figure and its page; runs nothing
 uv run python -m validation caps --runs 300
 ```
 
-A name is the file's name without `.py`. Each line reads: the topic and its study
-(`caps.false_alarms`; the command takes only the topic), the page, the claim, the page's text,
-the measured value, its simulation error (`-` for an exact sum), the runs, and the verdict. A
-percentage is compared with a share: `88%` against `0.8755`.
+With no name, the command gives the package the reference cases and prints its numbers beside
+those the other tools gave, saved in `tests/references/`:
 
-- `same`: within five errors plus the page's rounding, at the study's own number of runs. A
+```text
+| What we compared            | Other tool   | Theirs    | Ours      | Same |
+|-----------------------------|--------------|-----------|-----------|------|
+| Difference between two arms | R t.test     | 0.449889  | 0.449889  | yes  |
+|   interval, low end         | R t.test     | -0.581518 | -0.581518 | yes  |
+|   interval, high end        | R t.test     | 1.481296  | 1.481296  | yes  |
+```
+
+`yes` means within 1e-9 in every case, though the table prints six decimals of one case.
+
+With a name, it runs that topic's simulations; `all` runs every topic. A name is the file's name
+without `.py`: `caps` runs every study of `studies/caps.py`.
+
+```text
+caps: docs/guides/caps.md
+
+| What was measured                   | Docs say | We measured    | Match |
+|-------------------------------------|----------|----------------|-------|
+| False alarms, cap taken in each arm | 9.8%     | 11.0% ± 0.6    | yes   |
+| False alarms, cap fixed beforehand  | 5%       | 4.9% ± 0.4     | yes   |
+| Capped estimate of a true +20%      | +17.6%   | +17.26% ± 0.19 | yes   |
+| Effect found with the cap           | 42%      | 39.6% ± 0.9    | yes   |
+| Effect found without the cap        | 31%      | 29.8% ± 0.8    | yes   |
+
+All 5 numbers match the docs.
+
+"yes" means the number agrees with the docs: within simulation noise, or to the rounding of an exact sum.
+"±" is that noise: one standard error.
+```
+
+Each table is one page of a topic, printed when the topic is done. A row is a number the page
+prints and the study measures. `Docs say` is the page's number, or the number its words stand
+for. `We measured` is this run's number in the same unit; `±` is one standard error, and an
+exact sum has none. `Match` is:
+
+- `yes`: within five errors plus the page's rounding, at the study's own number of runs. A
   bound gets no rounding.
-- `moved`: not within them. The page and the code disagree, or the code changed.
-- `not on page`: the page no longer shows that text.
+- `NO`: not within them. The page and the code disagree, or the code changed.
+- `not in docs`: the page no longer shows that text.
 
-The command exits 0 when every figure is `same`, 1 otherwise, and 2 for an unknown name or a
-`--runs` below 2. `--runs` is a quick look: its `same` can miss a real change, and an exact sum
-ignores it. No test measures a figure, so a study can stop matching its page unseen: run the
-ones your change touches, and all of them before a release.
+Progress goes to stderr. Each figure that is not `yes`, and each study that failed, is repeated
+under `Needs a look:` with its study.
+
+The command exits 0 when every figure is `yes`, 1 when a figure is `NO` or `not in docs` or a
+study failed, and 2 for an unknown name or a `--runs` below 2. With no name, the command exits 1
+when a reference number differs, a case fails, or a saved number has no row in `LINES`; `--runs`
+with no name exits 2. `--runs` is a quick look: its
+`yes` can miss a real change, and an exact sum ignores it. No test measures a figure, so a
+study can stop matching its page unseen: run the ones your change touches, and all of them
+before a release.
 
 ## Add a study
 
@@ -45,12 +85,12 @@ when a page no longer shows a declared figure.
 
 ## A figure that moved
 
-`not on page`: the page's text and the study's declared text differ. Correct whichever one
+`not in docs`: the page's text and the study's declared text differ. Correct whichever one
 disagrees with the measurement. Editing only the page gives this.
 
-`moved`: the two agree with each other but not with the measurement. Run the study at the
-commit that last changed the figure. If it was `same` there, the code or the study changed
-since, and an intended change updates the page and the study together. If it was `moved`
+`NO`: the two agree with each other but not with the measurement. Run the study at the
+commit that last changed the figure. If it was `yes` there, the code or the study changed
+since, and an intended change updates the page and the study together. If it was `NO`
 there too, the page or the study was wrong from the start. Say which in the pull request.
 
 ## Reference cases
@@ -61,4 +101,7 @@ Each overwrites its file in `tests/references/`, which names the tool, its versi
 generator, and each case's inputs, settings (such as `folds`) and expected numbers.
 `git diff` should then be empty; if only the tool's version line differs, restore the file; if
 numbers differ, find out why before you commit them. A generator never imports `increment`,
-and the tests need neither R nor the generators.
+and the tests need neither R nor the generators. A new file in `tests/references/` needs a method
+in `METHODS` in `validation/_tools.py` that runs the package on its cases, and rows in `LINES`
+that show its numbers; without a row, a saved number is reported as unplaced and the bare command
+exits 1.

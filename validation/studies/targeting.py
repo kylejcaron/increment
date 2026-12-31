@@ -173,11 +173,13 @@ def skewed_nulls(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
                 holding += together == 1
             alarms.append(share(confirmed, runs))
             holds.append(share(holding, with_groups))
+    # A case where no run showed an interval measured nothing; min and max would pass it over.
+    lost = [one for one in holds if math.isnan(one.value)]
     return {
         "false alarms, lowest": min(alarms),
         "false alarms, highest": max(alarms),
-        "groups hold, lowest": min(holds),
-        "groups hold, highest": max(holds),
+        "groups hold, lowest": lost[0] if lost else min(holds),
+        "groups hold, highest": lost[0] if lost else max(holds),
         # The page's "stays right" reads the 4 to 7% false alarms of the figures above.
         "false alarms, guide": max(alarms),
     }
