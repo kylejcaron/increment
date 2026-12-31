@@ -566,7 +566,8 @@ def _fits(measure: Measure, table: object) -> object:
 
 def _days_read(measure: Measure, end: object) -> object:
     """How many days of its window a measure has read when `end` days since the start are seen."""
-    return (end if measure.after is None else ibis.least(end, measure.after)) - measure.first
+    end = end if measure.after is None else ibis.least(end, measure.after)
+    return end if measure.first == 0 else end - measure.first
 
 
 def _within(measure: Measure, since: object) -> object:

@@ -1505,6 +1505,22 @@ def test_a_later_window_has_no_row_of_a_single_day_in_a_warehouse_either(logs):
     assert (caught.value.code, caught.value.field) == ("unsupported", "trend")
 
 
+def test_a_look_of_a_window_that_starts_later_names_the_band_that_ends_it(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=7, **AMOUNT)})
+    looks = incr.Sequential(method="asymptotic", expected_units=500)
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], sequential=looks, design=design)
+    assert "band=(7, <the first day left out>)" in caught.value.route
+
+
+def test_a_trend_by_day_offers_no_band_with_an_end_for_an_open_window(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=7, **AMOUNT)})
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], trend="daily")
+    assert "band with an end" not in caught.value.route
+
+
 def test_different_words_have_no_zero(logs):
     with pytest.raises(IncrementError) as caught:
         measure.distinct(logs[1], "kind", missing="zero")

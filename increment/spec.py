@@ -465,8 +465,9 @@ def _check_days(spec: Spec, metric: Metric) -> None:
         refuse("unsupported", field=limits[0], value=value, route=route, reason=reason)
     if metric.band is not None and metric.band[1] is None and spec.trend != "cumulative":
         first = metric.band[0]
-        route = written(metric, f"band=({first}, <the first day left out>)")
-        route += " or trend='cumulative'"
+        route = "trend='cumulative'"
+        if spec.trend == "completed":  # a window with an end is only over under this trend
+            route = written(metric, f"band=({first}, <the first day left out>)") + " or " + route
         reason = "a band without an end is never over"
         refuse("unsupported", field="band", value=first, route=route, reason=reason)
 
