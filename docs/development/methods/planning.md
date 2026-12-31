@@ -120,7 +120,7 @@ The reported power is the power at the answer, not the target.
 
 ### 2.4 The guard on the log scale (`core:2148-2253`)
 
-The analysis refuses a lift whose combined log-scale error is 0.5 or more (plain §6.1). Where it will use that test, a plan must stay **strictly below 0.5**: a fixed-horizon, unclustered, randomised plan without an absorbed factor and not decided from counts. Uptake, clusters, an absorbed factor, an "observational" label and sequential plans have no guard.
+The analysis refuses a lift whose combined log-scale error is 0.5 or more (plain §6.1). Where it will use that test, a plan must stay **strictly below 0.5**: a fixed-horizon, unclustered, randomised plan without an absorbed factor, not decided from counts and not on the difference (§3.3.1). Uptake, clusters, an absorbed factor, an "observational" label and sequential plans have no guard.
 
 `se = hypot(s_t, s_c)`, `s = exp((ln V - ln N - 2 ln μ)/2)`, with control `V = v`, `μ = m0`; treatment `μ = m0·(1 + L·c)`, and `V = v` for a mean, `v·μ(1-μ)/(m0(1-m0))` with `μ <= 1` for a rate (0 variance gives 0). For an effect search `μ = m0·(1+L0)(1+m·c)` at `m = 0` or `L0 = 0`, else `m0·(1 + A(m)·c)`.
 
@@ -147,6 +147,62 @@ A plan decided from counts is enumerated by `conversion-exact`, unless, under `c
 - the lattice is too large: the product over arms of `F⁻¹(1 - 5e-13) - F⁻¹(5e-13) + 1` binomial counts exceeds 100,000 (`bin:173`, `bin:206`, `bin:1424-1431`).
 
 Then every formula of §2 applies, with whole analysed counts and no guard. A smallest effect is closed-form only when every effect from the null to the answer is; a size only when the answer is. `finite_sample` always enumerates. All closed-form rate rows of the saved calls reproduce with this rule.
+
+### 3.3.1 A margin on the difference
+
+A metric with `margin_diff=` is tested on the difference of the arms, so it is planned on it. §2 is read with these changes; the three questions and their searches are the same.
+
+- **Effect.** A lift `L` is the difference `D = m0·L` (`Plan.diff`). The null `δ` is the margin in the metric's units, signed by the side; `L0 = δ/m0`.
+- **Error.** `a = V_t/N_t`, `b = V_c/N_c`, with `V_c` the effective variance (§1.5) and `N` the analysed units (§2.1 step 1). Treatment: `V_t = V_c·max(1, 1 + L)²` for a mean or a ratio (an increase multiplies every value, a decrease keeps the spread), `V_t = V_c·p_t(1 - p_t)/(m0(1 - m0))` for a rate at `p_t = m0(1 + L)`.
+- **Distance.** `g = D - δ`, taken toward the side of the test.
+- **Reference.** The chance that Welch's one-sided test at level `p` rejects, with `u` an arm's independent units: its represented clusters (§2.1 step 5), else `N`.
+  - 30 or more in both arms: `P(T'(ν, g/√(a+b)) > T(p, ν))`, `ν` Welch's degrees of freedom of `a` and `b` with `u - 1` each.
+  - Fewer in an arm: that arm's sample variance is far from the planned one and the test's degrees of freedom move with it, so the chance is summed over it: `Σ w_i w_j Φ((g - T(p, ν_ij)·√(a·x_i + b·y_j))/√(a+b))`. `x_i`, `w_i` are the values and chances of a chi-square with `u - 1` degrees of freedom over its degrees, from 60 nodes of generalised Gauss-Laguerre; an arm of 30 or more has the one value 1. `ν_ij` is Welch's at that pair. It is exact for Normal values.
+  - A metric fitted by regression is tested at Bell and McCaffrey's degrees of freedom. A baseline does not say how many columns are fitted, so its plan takes Welch's (§3.3.2).
+- **No guard** (§2.4): the verdict is read from the difference also where the lift is withheld.
+- **The smallest size** rises from the first size that passes, as in §2.2.
+- **The smallest effect.** A decrease keeps the spread, so a larger one is always easier to find. An increase multiplies treatment's spread and is easier to find the larger it is, but for a mean or a ratio with `better="higher"` and `L0 < -1`: there `g/√(a+b)` rises up to `1 + L = (b/a)/(-L0 - 1)`, `a` and `b` taken at no effect, and falls beyond. The search ends there, or at no effect when that is not an increase.
+- **A rate** is refused when its null rate `m0 + δ` is not from 0 to 1. Inside, a larger rate `p` is always further from the null rate `q` in standard errors, which the searches rely on. With `n` treated units and `c > 0` control's term, the derivative in `p` of `(p - q)/√(p(1-p)/n + c)` has the sign of `[2p(1-p) - (p-q)(1-2p)]/(2n) + c`. For `p < 1/2`, `(p-q)(1-2p) <= p(1-2p)`, so the bracket is at least `p > 0`; for `p >= 1/2` the second term only adds. With 3 or 4 treated units and a margin near the average the power may fall by at most 0.039, as Welch's degrees of freedom move too.
+- **A conversion by its counts** (§3.3) is summed over its tables with the null on the difference. Where its counts are large the usual test's statistic is `(p̂_t - p̂_c - δ)/√(p̂_t(1-p̂_t)/(n_t-1) + p̂_c(1-p̂_c)/(n_c-1))`. With `n_c·n_t <= 8192` the grid of rates holds both ends of every table's allowed rates: one table is much of the power there, and its chance can turn at an end.
+- **Looks** take the same scale (the looks sizing note §2.2). The exact method of looks tests the lift and takes no `margin_diff=`.
+- **Refused:** a `prior=` or a baseline with `uptake` below 1 (`unsupported`); a rate's null outside 0 to 1 (`out_of_range`); a margin over the average that no float holds (`not_representable`).
+
+**Why the sum.** Before this was built, with the formulas written out and the analysis run as it is, Normal values, no effect:
+
+| Units, control and treatment | One Student's t at the plan's degrees of freedom | The sum | Welch's test, 400,000 simulated |
+|---|---|---|---|
+| 3, 3 | 0.800 | 0.738 | 0.738 |
+| 4, 4 | 0.800 | 0.774 | 0.774 |
+| 5, 5 | 0.800 | 0.786 | 0.786 |
+| 10, 10 | 0.800 | 0.797 | 0.797 |
+| 30, 30 | 0.800 | 0.800 | 0.800 |
+| 27, 3 | 0.800 | 0.790 | 0.790 |
+| 90, 10 | 0.800 | 0.800 | 0.800 |
+
+### 3.3.2 Does it hold
+
+Run once on the built planner: Normal values with mean 20 (an effect multiplies every value of treatment) and, last, a rate, each cell at the size `incr.sample_size` gives, read by `incr.analyze`, 4,000 experiments a cell (standard error 0.006). Treated is treatment's share.
+
+| Spread | Margin | Covariates | Treated | True difference | Units, control and treatment | Planned power | Read `no_worse` | Runs |
+|---|---|---|---|---|---|---|---|---|
+| 20 | 5 | none | 50% | 0 | 199, 199 | 0.801 | 0.815 | 4,000 |
+| 20 | 5 | none | 10% | 0 | 1,008, 112 | 0.803 | 0.805 | 4,000 |
+| 20 | 5 | none | 50% | 2.5 | 898, 898 | 0.800 | 0.800 | 4,000 |
+| 20 | 5 | none | 10% | 2.5 | 4,914, 546 | 0.800 | 0.802 | 4,000 |
+| 2 | 6 | none | 50% | 0 | 3, 3 | 0.866 | 0.870 | 4,000 |
+| 2 | 6 | none | 10% | 0 | 27, 3 | 0.938 | 0.935 | 4,000 |
+| 20 | 11 | two, 36% of the variance | 50% | 0 | 27, 27 | 0.802 | 0.787 | 4,000 |
+| refunds of 3.1% | 0.01 | none | 50% | 0 | 3,758, 3,758 | 0.800 | 0.792 | 4,000 |
+
+The row with two covariates is the one the plan approximates, as its test has fewer degrees of freedom than Welch's (§3.3.1). At about 11 units an arm the analysis withheld that row for `high_leverage` in 22.6% of experiments; no plan allows for a withheld row.
+
+Seconds for `incr.sample_size` of a rate by its counts, on a busy laptop (wall, CPU):
+
+| Rate | Margin | Treated | Wall | CPU |
+|---|---|---|---|---|
+| 0.031 | 0.01 | 50% | 0.8 | 0.5 |
+| 0.005 | 0.002 | 50% | 0.4 | 0.3 |
+| 0.031 | 0.01 | 10% | 3.2 | 1.1 |
 
 ### 3.4 A quantile
 

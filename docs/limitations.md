@@ -88,7 +88,6 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - A plan is as good as the numbers it starts from. From 1,000 users of whom 5% buy, one plan in three has less than 70% power where 80% was asked. A note gives the range.
 - It assumes that a lift multiplies every value.
-- It cannot size a guardrail with `margin_diff=`.
 - For switchbacks it promises too much from small pilots, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
 
 ### Switchbacks
