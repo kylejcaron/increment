@@ -814,6 +814,61 @@ def test_a_table_of_days_gives_the_baseline_of_the_users_whose_window_is_over():
     assert found.variance == pytest.approx(13.0 * 11 / stats.chi2.ppf(0.2, 11), rel=1e-12)
 
 
+# Day 0 is 3 March. Each user of the pattern is a copy of 3, so that 12 units of each arm have a value.
+# Control: 2 of 4 users whose window is over took up within 3 days; the taker after its window and
+# the entrant on 8 March, whose window is not over, do not count. Treatment: 3 of 4 did.
+UPTAKE_PATTERN = [
+    ("c", 0, [(0, 1, 10.0)]),  # takes up on the day of entry
+    ("c", 0, [(0, 0, 4.0), (2, 1, 6.0)]),  # takes up on day 2
+    ("c", 0, [(0, 0, 2.0), (4, 1, 3.0)]),  # takes up on day 4, after the window
+    ("c", 0, [(0, 0, 5.0)]),  # never takes up
+    ("c", 5, [(5, 0, 1.0), (6, 0, 0.0)]),  # enters on 8 March, its window ends after 9 March
+    ("t", 0, [(0, 0, 3.0), (1, 1, 2.0)]),  # takes up on day 1
+    ("t", 0, [(0, 1, 9.0)]),  # takes up on the day of entry
+    ("t", 0, [(0, 0, 1.0), (3, 1, 7.0)]),  # takes up on day 3, after the window
+    ("t", 0, [(0, 0, 2.0), (2, 1, 2.0)]),  # takes up on day 2
+    ("t", 5, [(5, 1, 4.0)]),  # enters on 8 March and has taken up, but its window is not over
+]
+UPTAKE_ROWS = [
+    (100 * copy + number, arm, entry, day, took, spent)
+    for copy in range(3)
+    for number, (arm, entry, shown) in enumerate(UPTAKE_PATTERN)
+    for day, took, spent in shown
+]
+UPTAKE_DAILY = pl.DataFrame(
+    UPTAKE_ROWS, schema=["user_id", "arm", "entry", "after", "took", "spent"], orient="row"
+).select(
+    "user_id",
+    "arm",
+    "took",
+    "spent",
+    day=pl.lit(DAY.date()) + pl.duration(days="after"),
+    entered=pl.lit(DAY.date()) + pl.duration(days="entry"),
+)
+# Treatment enters on 3 March; control's 2 users enter on 10 March, after the table's last day, 9
+# March, so no control unit has entered by then.
+NO_CONTROL_YET = pl.DataFrame(
+    [(u, "t", 0, 0, float(u)) for u in range(1, 13)] + [(u, "c", 7, 6, 1.0) for u in (13, 14)],
+    schema=["user_id", "arm", "entry", "after", "spent"],
+    orient="row",
+).select(
+    "user_id",
+    "arm",
+    "spent",
+    day=pl.lit(DAY.date()) + pl.duration(days="after"),
+    entered=pl.lit(DAY.date()) + pl.duration(days="entry"),
+)
+
+
+def test_uptake_from_a_table_of_days_counts_takers_within_their_days():
+    """Control 2 of 4 and treatment 3 of 4 took up in their window: 3/4 - 2/4 = 0.25."""
+    design = incr.Encouragement(uptake="took", uptake_days=3)
+    found = Baseline.from_data(
+        UPTAKE_DAILY, incr.mean("spent", days=3), arm="arm", control="c", design=design, **DAYS
+    )
+    assert found.uptake == pytest.approx(3 / 4 - 2 / 4, rel=1e-12)
+
+
 @pytest.mark.integration
 def test_a_table_of_days_and_the_same_users_in_a_warehouse_give_one_baseline():
     con = connect()
@@ -1492,6 +1547,14 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
             "and control=",
         ),
         (lambda: incr.power(CLUSTERS, lift=0.1, n_control=9), InvalidData, "n_control", "clusters"),
+        (
+            lambda: Baseline.from_data(
+                NO_CONTROL_YET, incr.quantile("spent", 0.5), arm="arm", control="c", **DAYS
+            ),
+            OutOfRange,
+            "data",
+            "data=",
+        ),
         (
             lambda: incr.sample_size(
                 Baseline.from_data(DAILY.unique("user_id"), incr.mean("spent"), unit="user_id"),

@@ -284,7 +284,7 @@ def _eligible(metric: Metric, control: str, valued: int, source: Summary | UnitT
     """
     if isinstance(source, UnitTable):
         over = source.assigned().units[control] - source.waiting(metric).get(control, 0)
-        return valued / max(over, valued)
+        return valued / max(over, valued, 1)
     every = source.arms.units[control]
     picked = every if source.trigger is None else source.trigger.arms.units[control]
     over = picked - source.waiting.get(Slice(metric.name, control), 0)
@@ -325,7 +325,8 @@ def _pilot_table(
     if stored := source_of(data):
         data, spec = _units.require(stored, "units")(data, spec)
     if uptake is not None:
-        spec = spec.replace(metrics=(*spec.metrics, conversion(uptake, name="(uptake)")))
+        days = spec.design.uptake_days
+        spec = spec.replace(metrics=(*spec.metrics, conversion(uptake, name="(uptake)", days=days)))
         if log:  # a unit whose days to take up are not over has no value of it yet
             data = nw.from_native(data).drop_nulls(uptake).to_native()
     control = spec.names()["control"]
@@ -528,12 +529,18 @@ def _clustered(
 
 
 def _uptake(table: UnitTable, control: str) -> float:
-    """The share that took up because of the encouragement, the same in every treatment arm."""
-    took = table.columns(table.metrics[-1])[table.metrics[-1].outcome]
-    totals = np.bincount(table.arm, weights=took, minlength=len(table.arms))
-    units = table.count()
+    """The share that took up because of the encouragement, the same in every treatment arm.
+
+    A unit whose window for uptake is not over has no value of it yet, so it is left out.
+    """
+    metric = table.metrics[-1]
+    took = table.columns(metric)[metric.outcome]
+    known = ~np.isnan(took)
+    totals = np.bincount(table.arm[known], weights=took[known], minlength=len(table.arms))
+    counts = np.bincount(table.arm[known], minlength=len(table.arms))
     shares = {
-        arm: Fraction(int(total), units[arm]) for arm, total in zip(table.arms, totals, strict=True)
+        arm: Fraction(int(total), int(count))
+        for arm, total, count in zip(table.arms, totals, counts, strict=True)
     }
     base = shares.pop(control)
     gains = {arm: float(share - base) for arm, share in shares.items()}
