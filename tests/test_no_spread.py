@@ -154,7 +154,8 @@ def test_a_covariate_that_is_one_number_has_no_slope(con):
 @pytest.mark.parametrize("law", ["paired", "coin"])
 def test_nor_is_a_switchback(law, shared, con):
     window = {"shared": shared, "washout": 0, "observe": 2}
-    law = Paired(**window) if law == "paired" else Coin(probability={"b": 0.5}, **window)
+    paired = law == "paired"
+    law = Paired(**window) if paired else Coin(probability={"b": 0.5}, **window)
     schedule = draw(law, units=["n", "s", "e", "w"], cycles=12, seed=3, control="a")
     table = schedule.to_frame("polars")
     rng, treated = np.random.default_rng(1), pl.col("arm") == "b"
@@ -170,9 +171,14 @@ def test_nor_is_a_switchback(law, shared, con):
     )
     metrics = [PRICE, SAME, incr.mean("line", covariate="past")]
     held = con.create_table("steps", table.to_arrow(), overwrite=True)
+    # `treated` never holds: the arms are "a" and "treatment". So `same` has no effect and no
+    # spread, its centre is within rounding of 0, and every schedule is as far out: p = 1.
+    expected = [("zero_variance", None), (None, 1.0), ("zero_variance", None)]
+    if not paired:
+        expected = [("zero_variance", None)] * 3
     for data in (table, held):
         rows = incr.analyze(data, metrics=metrics, design=schedule).rows
-        assert [(row.reason, row.p_value) for row in rows] == [("zero_variance", None)] * 3
+        assert [(row.reason, row.p_value) for row in rows] == expected
     baseline = incr.Baseline.from_data(table, SAME, design=schedule)
     length = {} if shared else {"cycles": 12}
     assert incr.sample_size(baseline, diff=0.1, **length).reason == "flat_baseline"

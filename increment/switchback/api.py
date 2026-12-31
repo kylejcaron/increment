@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from functools import partial
+from functools import cache, partial
 
 from narwhals.dependencies import is_ibis_table
 
@@ -13,8 +13,8 @@ from increment.metrics import Metric, written
 from increment.numerics import nearest
 from increment.plan import first_test
 from increment.spec import Spec
-from increment.switchback import row, schedule
-from increment.switchback.estimate import estimate
+from increment.switchback import redraw, row, schedule
+from increment.switchback.estimate import METHODS, estimate
 from increment.switchback.panel import read_panel, with_forecasts
 from increment.switchback.schedule import Schedule, admit, counts, windows
 from increment.switchback.types import Panel, SwitchbackEstimate
@@ -127,15 +127,24 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     spec.names()  # refuses a column declared twice, or a call without a metric
     panel = panel_of(data, spec.design, spec.metrics)
     law = panel.law
-    found = {
-        (m.name, arm): estimate(panel, m, arm) for m in panel.measures for arm in law.treatments
+    # Each arm's schedules are drawn once, at the first metric whose estimate needs them.
+    draws = {
+        arm: None if law.coin else cache(partial(redraw.draw, panel, arm)) for arm in law.treatments
     }
+    found = {
+        (m.name, arm): estimate(panel, m, arm, draws[arm])
+        for m in panel.measures
+        for arm in law.treatments
+    }
+    # Only the t-tests are named as approximations; a schedule's test is exact.
+    t_methods = {METHODS[kind] for kind in ("windows", "ratio", "forecast")}
     tested: dict[str, set[str]] = {}
     for metric in spec.metrics:
         test = first_test(metric, spec, len(law.treatments))
         for arm in law.treatments:
-            if row.untested(found[metric.name, arm], test) is None:
-                tested.setdefault(arm, set()).add(found[metric.name, arm].method)
+            one = found[metric.name, arm]
+            if one.method in t_methods and row.untested(one, test) is None:
+                tested.setdefault(arm, set()).add(one.method)
     remote = is_ibis_table(data)
     return Reading(
         metrics=spec.metrics,

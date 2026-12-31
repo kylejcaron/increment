@@ -7,8 +7,9 @@ from fractions import Fraction
 from increment.cells import Effect, Key, Note, Row, Test
 from increment.metrics import Metric
 from increment.numerics import fieller_set, interval, p_value, t_quantile
+from increment.switchback import redraw
 from increment.switchback.schedule import counts, kept
-from increment.switchback.types import Control, Gap, Panel, PeriodValues, SwitchbackEstimate
+from increment.switchback.types import Control, Gap, Panel, PeriodValues, Pieces, SwitchbackEstimate
 
 FEW_WINDOWS = 40  # an arm with fewer windows than this is warned about
 FEW_REPEATS = 20  # and so is a test on fewer units or blocks
@@ -35,17 +36,37 @@ def cut(
     if found.point is None or reason not in (None, WITHOUT_POINT):
         return Row(diff=None if found.point is None else Effect(found.point), **known)
     spent = test.spent(tested=True)
-    lower, upper = interval(found.point, found.se, found.df, spent / 2.0)
-    diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
     # The null is subtracted before anything is rounded: a margin may lie next to the estimate.
     off = found.centre - Fraction(test.null)
-    try:
-        p = p_value(float(off / Fraction(found.se)), found.df, test.side)
-    except OverflowError:
-        p = p_value(math.inf if off > 0 else -math.inf, found.df, test.side)
+    if found.pieces is None:  # a ratio or a forecast: Student's t, as before
+        lower, upper = interval(found.point, found.se, found.df, spent / 2.0)
+        try:
+            p = p_value(float(off / Fraction(found.se)), found.df, test.side)
+        except OverflowError:
+            p = p_value(math.inf if off > 0 else -math.inf, found.df, test.side)
+        decisive = (lower, upper)
+    else:
+        p = redraw.p_value(found.pieces, found.se, off, test.side)
+        lower, upper = redraw.ends(found.pieces, found.se, test.side, test.level)
+        decisive = {"two-sided": (lower, upper), "greater": (lower,), "less": (upper,)}[test.side]
+    if None in decisive:  # the interval is open where the test needs it
+        known["reason"] = _without_end(found.pieces, found.least, test)
+        diff = Effect(found.point, found.se, found.df)
+    else:
+        diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
     rejected = p < test.level
     direction = ("higher" if off > 0 else "lower") if rejected else None
     return Row(diff=diff, p_value=p, rejected=rejected, direction=direction, **known)
+
+
+def _without_end(pieces: Pieces | None, least: Mapping[str, float] | None, test: Test) -> str:
+    """Why an end the test needs is missing: too few schedules can stop the effects, or the law's
+    schedules tie at every size the row has (§5)."""
+    if pieces is None or least is None:
+        raise ValueError("a schedule's end is missing without its pieces")
+    if pieces.few_units or least[test.side] >= test.level or not pieces.uneven:
+        return "too_few_schedules"
+    return "common_schedule"
 
 
 def untested(found: SwitchbackEstimate, test: Test) -> str | None:

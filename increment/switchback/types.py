@@ -4,7 +4,7 @@ A table becomes a Panel, one metric and arm of it a SwitchbackEstimate, a test o
 Section numbers in this folder are those of docs/development/methods/switchback.md.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import NamedTuple
@@ -104,6 +104,25 @@ class Control(NamedTuple):
     covariance: Fraction
 
 
+class Pieces(NamedTuple):
+    """Per-schedule pieces of the adjusted statistic of one estimate, for the redraws (§5)."""
+
+    p: np.ndarray  # per schedule: mean of P over replicates, shape (S,)
+    q: np.ndarray  # per schedule: mean of Q
+    pp: np.ndarray  # centred cross sums of P with itself, shape (S,)
+    pq: np.ndarray  # centred cross sums of P with Q
+    qq: np.ndarray  # centred cross sums of Q with itself
+    chances: np.ndarray | None  # per schedule chance; None when the schedules were drawn
+    n: int  # replicates
+    centre: Fraction  # the estimate the pieces are taken at
+    recheck: Callable[
+        [int, Fraction], bool
+    ]  # whether schedule i has no spread at effect tau, exactly
+    ends: dict  # the ends already found, by side, level and standard error
+    uneven: bool  # a paired order whose control-first probability is not one half
+    few_units: bool  # own orders with fewer than three units
+
+
 @dataclass(frozen=True, slots=True)
 class SwitchbackEstimate:
     """One metric and arm against control, before it is known at which level it is tested."""
@@ -118,3 +137,5 @@ class SwitchbackEstimate:
     denominators: tuple[tuple[str, Fraction, float], ...] = ()
     # of a ratio, by arm: the relative variance of the mean denominator and its df
     adjusts: bool = False  # a ratio or a forecast-adjusted mean: neither gives a lift
+    pieces: Pieces | None = None  # for the redraws of a mean or a conversion without a covariate
+    least: Mapping[str, float] | None = None  # the smallest p-value by side, from the redraws

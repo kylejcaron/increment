@@ -18,7 +18,7 @@ from increment.design import label
 from increment.errors import check_count, check_text, keep, refuse
 from increment.switchback import declare
 from increment.switchback.declare import Declared, arm_label, check_law, chosen, named
-from increment.switchback.numeric import SPLIT_FLOOR, split_p
+from increment.switchback.numeric import accepted_counts
 from increment.switchback.panel import check_quotas, coded, labels, need, numbered, on_roster
 from increment.switchback.types import Law, Panel
 from increment.tables import library
@@ -318,13 +318,44 @@ def draws(panel: Panel) -> np.ndarray:
     return arms.reshape(-1, panel.law.periods)
 
 
+def split_fits(law: Law, first: np.ndarray, draws: int) -> np.ndarray:
+    """Where the control-first count lies among the counts the split check accepts (§2.2)."""
+    least, greatest = accepted_counts(draws, law.probability_ct)
+    return (first >= least) & (first <= greatest)
+
+
+def both_orders(first: np.ndarray, draws: int) -> np.ndarray:
+    """Where a shared schedule runs both orders in some cycle (§2.2)."""
+    return (first > 0) & (first < draws)
+
+
+def unsupported(treated: np.ndarray, control: np.ndarray, draws: int) -> np.ndarray:
+    """Where the pair is held in some draw, and the arm or control is always or never drawn there:
+    counts of draws per position, shape (..., periods) (§2.2)."""
+    single = (treated == 0) | (treated == draws) | (control == 0) | (control == draws)
+    return (treated + control > 0) & single
+
+
+def admitted(
+    law: Law,
+    first: np.ndarray | None,
+    treated: np.ndarray | None,
+    control: np.ndarray | None,
+    draws: int,
+) -> np.ndarray:
+    """Whether each candidate schedule passes the checks its law applies, from its summaries."""
+    if law.paired:
+        fits = split_fits(law, first, draws)
+        return fits & both_orders(first, draws) if law.shared else fits
+    return ~unsupported(treated, control, draws).any(-1)
+
+
 def unsupported_positions(panel: Panel, arm: str) -> list[int]:
     """Positions of the cycle the pair holds in some draw, where one of the two is always or
     never drawn (§2.2)."""
     rows, code = draws(panel), panel.law.treatments.index(arm) + 1
     treated, control = (rows == code).sum(axis=0), (rows == 0).sum(axis=0)
-    single = [(count == 0) | (count == len(rows)) for count in (treated, control)]
-    return np.flatnonzero((treated + control > 0) & (single[0] | single[1])).tolist()
+    return np.flatnonzero(unsupported(treated, control, len(rows))).tolist()
 
 
 def windows(panel: Panel, arm: str) -> np.ndarray:
@@ -394,10 +425,10 @@ def _fault(panel: Panel) -> tuple[str, object, str, str] | None:
     if law.paired:
         first = int((rows[:, 0] == 0).sum())
         shown = f"{first} of {n} control first"
-        if split_p(first, n, law.probability_ct) < SPLIT_FLOOR:
+        if not split_fits(law, np.array([first]), n)[0]:
             reason = f"orders drawn with probability={law.probability_ct} do not split like this"
             return "implausible_split", shown, reason, "the probability the schedule was drawn with"
-        if law.shared and first in (0, n):
+        if law.shared and not both_orders(np.array([first]), n)[0]:
             reason = "every cycle runs the same order, so nothing tells the arms from the periods"
             route = "more cycles, or a probability nearer 0.5"
             return "unsupported_schedule", shown, reason, route

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from decimal import MAX_PREC, Context, Decimal, localcontext
 from fractions import Fraction
+from functools import cache
 
 import narwhals as nw
 import numpy as np
@@ -83,6 +84,7 @@ def split_p(control_first: int, draws: int, probability: float) -> float:
     return float(binomtest(control_first, draws, probability).pvalue)
 
 
+@cache  # each exact binomial test takes milliseconds, and redraws ask once a chunk
 def accepted_counts(draws: int, probability: float) -> tuple[int, int]:
     """The least and the greatest control-first count the split check accepts (§10.4).
 

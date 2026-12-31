@@ -363,7 +363,7 @@ def _noise(
 
 def _windows(panel: Panel, measure: PeriodValues, arm: str) -> Windows:
     """The spread of the pilot's windows about their own series' mean, by arm (§1.4)."""
-    found = estimate(panel, measure, arm)
+    found = estimate(panel, measure, arm, None)
     if found.reason == "too_few_windows":
         reason = "no unit has two windows of this arm and two of control"
         route = "a pilot with more windows per unit"

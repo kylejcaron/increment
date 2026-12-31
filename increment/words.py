@@ -215,6 +215,10 @@ ADVICE = {
     "missing_forecast": "Give every period a forecast, or leave out covariate=.",
     "too_few_windows": _CYCLES,
     "too_few_repeats": _CYCLES,
+    "too_few_schedules": "Run more cycles, or more units: the row's columns next_units and "
+    "next_cycles say how many.",
+    "common_schedule": "Draw the order at probability=0.5 next time: the row's column next_cycles "
+    "says with how many cycles, if more are needed.",
     "high_leverage": "Look at that unit and its covariates, or leave out covariate=.",
     # Notes
     "single_precision": "Store the column with 64 bits where it is made: a later cast mends nothing.",
