@@ -87,10 +87,12 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
         reason = "the mean changes with every look, and what a look has read may not"
         _refuse("covariate_missing", "mean", route, reason)
     if spec.date is not None and metric.days is None and (metric.band or (0, None))[1] is None:
-        route = written(metric, "days=<days after exposure>")
-        if metric.band:
-            route = written(metric, f"band=({metric.band[0]}, <the first day left out>)")
-        _refuse("days", None, route, "a total that never ends is never final")
+        first = (metric.band or (0, None))[0]
+        route, field = written(metric, "days=<days after exposure>"), "days"
+        if first > 0:
+            route = written(metric, f"band=({first}, <the first day left out>)")
+            field = "band"
+        _refuse(field, None, route, "a total that never ends is never final")
 
 
 def _check_design(spec: Spec, *, exact: bool) -> None:

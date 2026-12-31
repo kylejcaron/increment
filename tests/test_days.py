@@ -606,3 +606,13 @@ def test_what_cannot_be_read_by_day_is_refused_with_a_route(code, field, change,
     assert (error.code, error.field) == (code, field) and error.route
     for copied in (copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
         assert (type(copied), copied.code, str(copied)) == (type(error), code, str(error))
+
+
+def test_a_table_refuses_an_open_window_under_looks_as_a_warehouse_does():
+    looks = incr.Sequential(method="asymptotic", expected_units=500)
+    design = incr.Randomized(allocation={"c": 1, "t": 1}, scheme="independent")
+    with pytest.raises(incr.IncrementError) as caught:
+        incr.analyze(
+            table(), metrics=[incr.mean("y", band=7)], sequential=looks, design=design, **KEYS
+        )
+    assert (caught.value.code, caught.value.field) == ("unsupported", "band")
