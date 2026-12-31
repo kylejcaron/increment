@@ -508,13 +508,13 @@ def smallest_size(
     low = crossing(model.least - 1, max(_start(model, lift, shift), model.least))
     # Lattices of counts lift one size and let the next fall: up to the first with a run behind it.
     # No such run ends before the crossing, as the size just below that lacks the power. A run is
-    # asked from its end back: a size answered without the power moves it past that size, unasked
-    # below. A size without an answer is met walking up, as it decides where a run is cut short.
+    # asked from its end back: a size without the power moves it past that size, unasked below. Beyond
+    # the last size the exact test serves, where some have no answer and cut a run short, it is not.
     high = low
     while low is not None and high <= low + NEXT and high <= MOST_ASSIGNED:
         end = min(low + NEXT, MOST_ASSIGNED)
         back = next((n for n in range(end, high, -1) if not enough(n)), high)
-        if back > high and found(back) is not None:
+        if high < back <= last:
             low = high = back + 1
         elif enough(high):
             high += 1

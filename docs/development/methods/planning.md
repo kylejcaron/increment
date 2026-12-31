@@ -161,8 +161,8 @@ A metric with `margin_diff=` is tested on the difference of the arms, so it is p
   - A metric fitted by regression is tested at Bell and McCaffrey's degrees of freedom. A baseline does not say how many columns are fitted, so its plan takes Welch's (§3.3.2).
 - **No guard** (§2.4): the verdict is read from the difference also where the lift is withheld.
 - **The smallest size** rises from the first size that passes, as in §2.2.
-- **The smallest effect.** A decrease keeps the spread, so a larger one is always easier to find. An increase multiplies treatment's spread and is easier to find the larger it is, but for a mean or a ratio with `better="higher"` and `L0 < -1`: there `g/√(a+b)` rises up to `1 + L = (b/a)/(-L0 - 1)`, `a` and `b` taken at no effect, and falls beyond. The search ends there, or at no effect when that is not an increase. Under looks with skewed units held back (the sequential sizing note §2.4) the power can peak away from that lift; then, when the power there falls short, the search covers every increase (sequential sizing note §5).
-- **A rate** is refused when its null rate `m0 + δ` is not from 0 to 1. Inside, a larger rate `p` is always further from the null rate `q` in standard errors, which the searches rely on. With `n` treated units and `c > 0` control's term, the derivative in `p` of `(p - q)/√(p(1-p)/n + c)` has the sign of `[2p(1-p) - (p-q)(1-2p)]/(2n) + c`. For `p < 1/2`, `(p-q)(1-2p) <= p(1-2p)`, so the bracket is at least `p > 0`; for `p >= 1/2` the second term only adds. With 3 or 4 treated units and a margin near the average the power may fall by at most 0.039, as Welch's degrees of freedom move too.
+- **The smallest effect.** A decrease keeps the spread, so a larger one is always easier to find. An increase multiplies treatment's spread and is easier to find the larger it is, but for a mean or a ratio with `better="higher"` and `L0 < -1`: there `g/√(a+b)` rises up to `1 + L = (b/a)/(-L0 - 1)`, `a` and `b` taken at no effect, and falls beyond. The search ends there, or at no effect when that is not an increase. With a margin up to the average and 3 or 4 treated units the power fell by up to 0.039 as the lift rose, in the designs tried, as Welch's degrees of freedom move too. Under looks with skewed units held back (the sequential sizing note §2.4) the power can peak away from that lift; then, when the power there falls short, the search covers every increase (sequential sizing note §5).
+- **A rate** is refused when its null rate `m0 + δ` is not from 0 to 1. Inside, a larger rate `p` is always further from the null rate `q` in standard errors, which the searches rely on. With `n` treated units and `c > 0` control's term, the derivative in `p` of `(p - q)/√(p(1-p)/n + c)` has the sign of `[2p(1-p) - (p-q)(1-2p)]/(2n) + c`. For `p < 1/2`, `(p-q)(1-2p) <= p(1-2p)`, so the bracket is at least `p > 0`; for `p >= 1/2` the second term only adds.
 - **A conversion by its counts** (§3.3) is summed over its tables with the null on the difference. Where its counts are large the usual test's statistic is `(p̂_t - p̂_c - δ)/√(p̂_t(1-p̂_t)/(n_t-1) + p̂_c(1-p̂_c)/(n_c-1))`. With `n_c·n_t <= 8192` the grid of rates holds both ends of every table's allowed rates: one table is much of the power there, and its chance can turn at an end.
 - **Looks** take the same scale (the looks sizing note §2.2). The exact method of looks tests the lift and takes no `margin_diff=`.
 - **Refused:** a `prior=` or a baseline with `uptake` below 1 (`unsupported`); a rate's null outside 0 to 1 (`out_of_range`); a margin over the average that no float holds (`not_representable`).
@@ -194,15 +194,20 @@ Run once on the built planner: Normal values with mean 20 (an effect multiplies 
 | 20 | 11 | two, 36% of the variance | 50% | 0 | 27, 27 | 0.802 | 0.787 | 4,000 |
 | refunds of 3.1% | 0.01 | none | 50% | 0 | 3,758, 3,758 | 0.800 | 0.792 | 4,000 |
 
-Every row is within 0.02 of its plan, where one standard error is 0.006. The row with two covariates falls short by most, 1.5 points: its test has fewer degrees of freedom than Welch's, which the plan takes (§3.3.1).
+Every row is within 0.02 of its plan, where one standard error is 0.006. The row with two covariates falls short by most: 1.5 points, and 1.9 in 12,000 further runs. Its test has fewer degrees of freedom than Welch's, which the plan takes (§3.3.1).
 
-Seconds for `incr.sample_size` of a rate by its counts, on a busy laptop (wall, CPU):
+CPU seconds of `incr.sample_size` for a rate by its counts, one call each:
 
-| Rate | Margin | Treated | Wall | CPU |
-|---|---|---|---|---|
-| 0.031 | 0.01 | 50% | 0.8 | 0.5 |
-| 0.005 | 0.002 | 50% | 0.4 | 0.3 |
-| 0.031 | 0.01 | 10% | 3.2 | 1.1 |
+| Rate | Margin | Treated | CPU seconds |
+|---|---|---|---|
+| 0.031 | 0.01 | 50% | 0.65 |
+| 0.005 | 0.002 | 50% | 0.36 |
+| 0.031 | 0.01 | 10% | 0.60 |
+| 0.0001 | 0.00005 | 90% | 1.1 |
+| 0.031 | 0.01 | 1% | 4.8 |
+| 0.0001 | 0.00005 | 10% | 10.0 |
+
+The last two are over the 2 seconds a planning call may take. An arm of 1% gives a grid of a thousand rates and more, each with thousands of tables; at a rate of 0.0001 a few counts of control lie below the margin, where treatment's null rate is 0, and their tables are worked out again at a wider reach.
 
 ### 3.4 A quantile
 
