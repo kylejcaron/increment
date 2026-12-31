@@ -54,7 +54,10 @@ def test_the_page_opens_on_the_first_column_of_the_first_view():
 @pytest.mark.parametrize(
     ("rule", "said"),
     [
-        ({"segment_correction": "bonferroni"}, "97.5% intervals · corrected within each metric"),
+        (
+            {"segment_correction": "bonferroni"},
+            "97.5% intervals · corrected for the number of segments",
+        ),
         ({"segment_fdr": 0.07}, "false discoveries held to 7%"),
         (
             {"segment_correction": "none"},

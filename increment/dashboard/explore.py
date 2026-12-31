@@ -155,7 +155,7 @@ def _head(result: incr.Result) -> str:
     rule, rate = result.spec.segment_rule
     allowed = {
         "fdr": f"false discoveries held to {confidence(rate)}",
-        "bonferroni": "corrected within each metric",
+        "bonferroni": "corrected for the number of segments",
         "none": "not corrected for the number of segments",
     }
     return " · ".join(["Exploratory", *sure, allowed[rule]])
