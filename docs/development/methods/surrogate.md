@@ -138,8 +138,9 @@ by construction.
 - Change of a weight: `again - own`; its error `sqrt(var_again + var_index)`, each variance with
   the constant taken at zero of the columns, as the index holds them.
 - A refit the users cannot support (collinear columns, a weight one user decides, a constant
-  outcome) leaves every weight with no change and the reason `refit_refused`; the level and the
-  tenths stay. Too few users are still refused.
+  outcome) leaves each fitted weight and the constant with no change and the reason
+  `refit_refused`; a column that is constant among these users keeps `constant_among_users`. The
+  level and the tenths stay. Too few users are still refused.
 - Tenths: the index's tenths over these users, grouped by rank as the table path groups them.
   Each reports its users, mean outcome and mean index. An index of zero for every user puts them all
   in one tenth, as the table path does.
