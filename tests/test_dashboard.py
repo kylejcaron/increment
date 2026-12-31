@@ -394,12 +394,10 @@ def test_a_warehouse_gives_the_page_its_table_would():
     # A trigger changes who is compared, and not whose arms are shown by day: everyone assigned.
     log = logged(table())
     fires = incr.measure.occurred(log.measures["spend"].events, where=_.amount > 10)
+    health = [read(one, plan).held["health"] for one in (replace(log, trigger=fires), log)]
+    assert "Days read: Spend" in health[0]  # by the name the page gives it, not the code's
     picked, every = (
-        read(one, plan)
-        .held["health"]
-        .partition("Allocation over time")[2]
-        .partition("Other checks")[0]
-        for one in (replace(log, trigger=fires), log)
+        said.partition("Allocation over time")[2].partition("Other checks")[0] for said in health
     )
     assert "50.0%" in picked and picked == every
     assert "Effects by day, completed: back" in left.held["readout"]
