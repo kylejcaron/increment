@@ -138,8 +138,8 @@ def pooled_mean(
     else:
         w = 1.0 / (v + tau2)
         total = w.sum()
+        mean = float((w * y).sum() / total)
         part = w / total
-        mean = float(part @ y)
         variance = float((w * (y - mean) ** 2).sum() / (df * total))
         varies = variance >= ALIKE / total
         half = critical(alpha / 2.0, df if varies else None) * math.sqrt(
