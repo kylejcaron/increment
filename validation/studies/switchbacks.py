@@ -395,7 +395,7 @@ def coin_windows_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measu
             "right at 200",
             value=0.0,
             rounding=0.005,
-            tried="200 windows a store: how far is the true power from the plan's claim?",
+            tried="200 windows a store: how far is the plan's claimed chance from the true one?",
             right="0%",
             verdict="right",
         ),
@@ -522,8 +522,8 @@ SECTIONS = (
     Section(
         "Switchbacks: with only 4 stores, can the interval be trusted?",
         "In a switchback each store takes turns between treatment and control. We made up "
-        "{runs} with 4 stores, each running both once, in random order. Nothing truly "
-        "changed; results drifted over time and were noisy only under treatment.",
+        "{runs} switchbacks with 4 stores, each running both once, in random order. Nothing "
+        "truly changed; results drifted over time and were noisy only under treatment.",
         (four_stores,),
         "Way out: more stores, or a coin toss for each store and period "
         "(incr.switchback.Coin). Below 20 stores the result carries a note.",
