@@ -1,3 +1,4 @@
+import functools
 import math
 from dataclasses import replace
 from datetime import datetime
@@ -7,11 +8,11 @@ import numpy as np
 import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
-from scipy import stats
+from scipy import integrate, stats
 
 import increment as incr
 from increment.surrogate.record import LevelGap
-from tests.surrogate_support import ARMS, FIT, PLAN, duckdb, experiment, past
+from tests.surrogate_support import ARMS, FIT, PLAN, checked_world, duckdb, experiment, past, world
 from tests.warehouse_support import connect
 
 
@@ -748,3 +749,169 @@ def test_users_whose_index_differs_only_in_rounding_share_a_tenth():
     found = incr.surrogate.check_users(incr.surrogate.scored("s1", outcome="y"), users)
     assert sum(one.users for one in found.tenths) == 10
     assert all(one.users % 2 == 0 for one in found.tenths)
+
+
+HALF = incr.Randomized(allocation={"c": 1, "t": 1})
+
+
+@functools.cache
+def _past_index():
+    return incr.surrogate.fit(past(20_000, seed=5), **FIT)
+
+
+@pytest.mark.parametrize(
+    ("metric", "moved", "null", "end"),
+    [
+        ({"role": "primary", "better": "higher"}, 0.6, 0.0, "lift_lower"),
+        (
+            {"role": "guardrail", "better": "higher", "margin_lift": 0.05},
+            0.6,
+            -0.05,
+            "lift_lower",
+        ),
+        (
+            {"role": "guardrail", "better": "higher", "margin_diff": 0.1},
+            0.6,
+            -0.1,
+            "diff_lower",
+        ),
+        (
+            {"role": "guardrail", "better": "lower", "margin_lift": 0.05},
+            -0.6,
+            0.05,
+            "lift_upper",
+        ),
+    ],
+)
+def test_the_tipping_gap_is_the_way_from_the_nearer_end_to_the_null(metric, moved, null, end):
+    index = _past_index()
+    result = incr.analyze(
+        experiment(moved=moved),
+        metrics=[incr.long_term(index, **metric)],
+        design=HALF,
+        **ARMS,
+    )
+    row = result.to_frame(detail="full").row(0, named=True)
+
+    if end.startswith("diff"):
+        expected = null - row[end]
+    else:
+        expected = (1 + null) / (1 + row[end]) - 1
+    assert row["tipping_gap"] == pytest.approx(expected, rel=1e-12)
+
+
+def test_a_row_whose_interval_holds_its_null_has_no_tipping_gap():
+    index = _past_index()
+    result = incr.analyze(
+        experiment(moved=0.0), metrics=[incr.long_term(index)], design=HALF, **ARMS
+    )
+    assert result.to_frame(detail="full").row(0, named=True)["tipping_gap"] is None
+
+
+def test_the_tipping_gap_from_a_summary_is_the_one_from_the_table():
+    index = _past_index()
+    metric = incr.long_term(index, role="primary", better="higher")
+    table = experiment(moved=0.6)
+
+    direct = incr.analyze(table, metrics=[metric], design=HALF, **ARMS)
+    summary = incr.summarize(table, metrics=[metric], design=HALF, **ARMS)
+    expected = direct.to_frame(detail="full").row(0, named=True)["tipping_gap"]
+    found = incr.analyze(summary).to_frame(detail="full").row(0, named=True)["tipping_gap"]
+    assert found == pytest.approx(expected, rel=1e-9)
+
+
+@pytest.mark.integration
+def test_the_tipping_gap_from_a_warehouse_is_the_one_from_the_table():
+    index = _past_index()
+    metric = incr.long_term(index, role="primary", better="higher")
+    table = experiment(moved=0.6)
+
+    direct = incr.analyze(table, metrics=[metric], design=HALF, **ARMS)
+    warehouse = incr.analyze(duckdb(table), metrics=[metric], design=HALF, **ARMS)
+    expected = direct.to_frame(detail="full").row(0, named=True)["tipping_gap"]
+    found = warehouse.to_frame(detail="full").row(0, named=True)["tipping_gap"]
+    assert found == pytest.approx(expected, rel=1e-9)
+
+
+def test_each_look_has_the_tipping_gap_from_its_own_lift_lower():
+    index = _past_index()
+    metric = incr.long_term(index, role="primary", better="higher")
+    table = experiment(moved=0.6).with_columns(user=pl.int_range(6000), exposed=pl.int_range(6000))
+    gaps = []
+    for size in (2_000, 4_000, 6_000):  # each look reads the arrivals so far
+        row = incr.analyze(table.head(size), metrics=[metric], **PLAN).rows[0]
+        if row.lift_lower > 0:
+            gaps.append((row.extra["tipping_gap"], 1 / (1 + row.lift_lower) - 1))
+        else:
+            assert row.extra["tipping_gap"] is None
+    assert gaps
+    for found, expected in gaps:
+        assert found == pytest.approx(expected, rel=1e-12)
+
+
+def test_a_row_without_a_role_has_the_tipping_gap_column():
+    index = _past_index()
+    result = incr.analyze(
+        experiment(moved=0.6), metrics=[incr.long_term(index)], design=HALF, **ARMS
+    )
+    assert "tipping_gap" in result.to_frame(detail="full").columns
+
+
+def test_a_group_of_residuals_counts_by_its_mean():
+    from increment.surrogate import slope
+
+    # One group of two residuals with equal variance: Q(t) = mean(r^2 / (1 + t)) = 2 / (1 + t).
+    value = slope.spread_mean([1.0, 3.0], [1.0, 1.0], [0, 0], 3.0)
+    expected = integrate.quad(lambda t: stats.chi2.cdf(2.0 / (1.0 + t), 3.0), 0.0, np.inf)[0]
+    assert value == pytest.approx(expected, rel=1e-8)
+
+
+def test_a_new_experiment_s_gap_is_ranged_with_the_mean_of_the_spread_s_distribution():
+    from increment.surrogate import slope
+    from increment.surrogate.record import ExperimentGap, IndexCheck
+
+    gaps = np.array([0.01, -0.02, 0.03, 0.00])
+    v = 0.01**2
+    ss = float(((gaps - gaps.mean()) ** 2).sum())
+    spread2 = ss * stats.chi2.cdf(ss / v, 1) - v * stats.chi2.cdf(ss / v, 3)
+    half = stats.t.isf(0.025, 3) * math.sqrt(ss / 12 + spread2)
+    ends = (gaps.mean() - half, gaps.mean() + half)
+
+    assert ends == pytest.approx((-0.110115, 0.120115), abs=1e-6)
+    spread = slope.spread_mean((gaps - gaps.mean()) ** 2, np.full(4, v), np.arange(4), 3)
+    assert spread == pytest.approx(spread2, rel=1e-8)
+
+    experiments = tuple(
+        ExperimentGap(f"e{k}", 1, 1000, 1000, float(gap), 0.01, None, None, None, None)
+        for k, gap in enumerate(gaps)
+    )
+    check = IndexCheck(
+        outcome="y",
+        columns=("s1", "s2"),
+        constant=0.0,
+        weights=(1.0, 0.0),
+        alpha=0.05,
+        better=None,
+        arms=(),
+        experiments=experiments,
+    )
+    assert check.new_gap("diff") == pytest.approx(ends, rel=1e-8)
+
+
+def _signed(share):
+    return f"{abs(100 * share):.1f}% {'lower' if share < 0 else 'higher'}"
+
+
+def test_the_printed_gap_of_a_check_is_named_only_with_a_prediction():
+    check = checked_world()
+    low, high = check.new_gap("lift")
+    history = world(-4, n=20000).filter(pl.col("arm") == "c")
+    index = incr.surrogate.fit(history, **FIT).with_check(check)
+    table = experiment(moved=0.6)
+
+    bare = str(incr.analyze(table, metrics=[incr.long_term(index)], design=HALF, **ARMS))
+    assert f"{low:.4f}" not in bare and f"{high:.4f}" not in bare
+
+    primary = incr.long_term(index, role="primary", better="higher")
+    named = str(incr.analyze(table, metrics=[primary], design=HALF, **ARMS))
+    assert _signed(low) in named and _signed(high) in named

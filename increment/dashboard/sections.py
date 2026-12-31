@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import increment as incr
+from increment import words
 from increment.dashboard.checks import about, check_name, checks
 from increment.dashboard.days import days
 from increment.dashboard.effects import by_metric, by_segment, effects, exact, label
@@ -62,15 +63,10 @@ def answer(page: Page) -> Section:
         said.append(h("p", h("strong", text), " It passes only when every arm does."))
     else:
         said = _verdict(page, decision)
-    predicted = [
-        metric.name
-        for metric in whole.spec.metrics
-        if metric.index is not None and metric.role in ("primary", "guardrail")
+    said += [
+        h("p", sentence)
+        for sentence in words.on_prediction(whole.spec, decision, whole.rows, whole.notes)
     ]
-    reached = any(one.verdict != "not_evaluated" for one in (decision, *arms.values()))
-    if predicted and reached:
-        sentence = incr.explain("verdict_on_prediction")
-        said.append(h("p", f"{sentence} Predicted: {listing(predicted)}."))
     lead = [row for row in whole.rows if _leads(row)]
     if order:  # a result of one part of the units has no verdict by arm
         lead.sort(key=lambda row: order.index(row.arm))

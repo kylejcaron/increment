@@ -453,6 +453,29 @@ class Row:
     finding: str | None = None  # the row's conclusion in the API page's words
 
 
+def tipping_gap(row: Row, test: Test) -> float | None:
+    """How far the outcome may move from the shown end nearer the null before the finding flips.
+
+    It is the way from that end to the null on the scale of the test: a ratio for a lift, a
+    difference for a diff. None where the interval holds the null, or no such end is shown.
+    """
+    effect = {"lift": row.lift, "diff": row.diff}.get(test.scale)
+    if effect is None or effect.point is None:
+        return None
+    lower, upper = test.shown(effect.lower, effect.upper)
+    if test.null < effect.point:
+        end = lower
+        if end is None or end <= test.null:
+            return None
+    else:
+        end = upper
+        if end is None or end >= test.null:
+            return None
+    if test.scale == "diff":
+        return test.null - end
+    return (1.0 + test.null) / (1.0 + end) - 1.0
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Cell:
     """One estimate, before it is known at which level it is tested."""

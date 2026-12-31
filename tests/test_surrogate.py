@@ -1344,14 +1344,13 @@ def test_a_checked_index_says_so_on_its_row(experiments):
     few = experiments < 3
     assert (pooled.mean is None, pooled.spread is None, pooled.q_p_value is None) == (few,) * 3
     assert (pooled.lower is None, pooled.upper is None) == (few, few)
-    assert note.details == pytest.approx(
-        {
-            "experiments": experiments,
-            "gap": None if few else math.expm1(pooled.mean),
-            "spread": pooled.spread,
-            "beyond": pooled.beyond,
-        }
-    )
+    expected = {
+        "experiments": experiments,
+        "gap": None if few else math.expm1(pooled.mean),
+        "spread": pooled.spread,
+        "beyond": pooled.beyond,
+    }
+    assert {key: note.details[key] for key in expected} == pytest.approx(expected)
     assert ("too few" in repr(check)) == few == ("too few" in repr(checked))
     assert ("could be compared" in note.message) == few
     # However few the experiments, the arms beyond their own error are said.

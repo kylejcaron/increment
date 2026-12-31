@@ -13,6 +13,7 @@ from increment.errors import check_choice
 from increment.metrics import conflict
 from increment.numerics import critical
 from increment.result import as_plain
+from increment.surrogate import slope
 from increment.tables import Piece, Printed, as_frame
 
 CALLS = ("higher", "lower", "inconclusive")
@@ -161,6 +162,30 @@ class IndexCheck(Printed):
         out, arms = self._beyond(scale)
         beyond = out / arms if arms else None
         return Pooled(len(gaps), *_pooled(gaps, self.alpha), beyond)
+
+    def new_gap(self, scale: str = "lift") -> tuple[float, float] | None:
+        """Where a new experiment's gap is likely to fall: the ratio for a lift, the difference
+        for a diff. The mean of the gaps, ranged with their spread and its own uncertainty.
+
+        None below four experiments: fewer cannot say how much the gaps vary.
+        """
+        check_choice("scale", scale, ("lift", "diff"))
+        of = ("log", "log_lift_se") if scale == "lift" else ("diff", "diff_se")
+        gaps = [(getattr(one, of[0]), getattr(one, of[1])) for one in self.experiments]
+        gaps = [(gap, se) for gap, se in gaps if gap is not None]
+        if len(gaps) < 4:
+            return None
+        y = np.array([gap for gap, _ in gaps])
+        v = np.array([se * se for _, se in gaps])
+        w = 1.0 / (v + pool.spread_of(y, v, self.alpha).tau2)
+        mean = float(np.sum(w * y) / np.sum(w))
+        k = len(y)
+        se2 = float(np.sum(w * (y - mean) ** 2) / ((k - 1) * np.sum(w)))
+        spread = slope.spread_mean((y - mean) ** 2, v, np.arange(k), k - 1)
+        half = critical(self.alpha / 2, k - 1) * math.sqrt(se2 + spread)
+        if scale == "lift":
+            return math.expm1(mean - half), math.expm1(mean + half)
+        return mean - half, mean + half
 
     def uneven(self) -> tuple[int, int]:
         """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two

@@ -21,6 +21,7 @@ from increment.cells import (
     Row,
     Test,
     Verdict,
+    tipping_gap,
 )
 from increment.errors import refuse, removed
 from increment.metrics import Metric, written
@@ -286,7 +287,10 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
     side = None if row.scale == "own" else test.side
     # Its own interval says otherwise, so the row must say why it is inconclusive.
     reason = row.reason or ("not_selected" if lost and row.rejected else None)
-    return replace(row, role=role, alternative=side, finding=finding, reason=reason)
+    extra = dict(row.extra)
+    if metric and metric.index:
+        extra["tipping_gap"] = tipping_gap(row, test)
+    return replace(row, role=role, alternative=side, finding=finding, reason=reason, extra=extra)
 
 
 # The decision (§4.3)

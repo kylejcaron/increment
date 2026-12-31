@@ -192,6 +192,8 @@ class Index(Printed):
                 "spread": pooled.spread,
                 # as `outliers` counts
                 "beyond": self.check.pooled(self.check._shown_scale()).beyond,
+                "new_gap_lift": self.check.new_gap("lift"),
+                "new_gap_diff": self.check.new_gap("diff"),
             }
             notes = [Note("checked", message, metric, details=details)]
         if self.units is None:

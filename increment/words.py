@@ -1,9 +1,14 @@
 """What a word of a result or a refusal means, in a sentence, and what to do about it."""
 
+from collections.abc import Sequence
 from difflib import get_close_matches
+from typing import TYPE_CHECKING
 
 from increment import _units, cells, errors, sample_ratio
 from increment.errors import refuse
+
+if TYPE_CHECKING:
+    from increment.spec import Spec
 
 # The words a result is printed and read with. The table in docs/api.md has the same sentences.
 _TABLE = {
@@ -16,6 +21,11 @@ _TABLE = {
     "themselves, the averages after adjustment, with the plain ones as unadjusted_control and "
     "unadjusted_treatment in full detail",
     ("effect",): "the estimate, on the scale named beside it or under the table",
+    (
+        "tipping_gap",
+    ): "how far the outcome may move from the predicted one, toward the null, before "
+    "the row's finding flips: a ratio for a lift, a difference for a diff; full detail on a "
+    "long-term row",
     ("effect_lower", "effect_upper", "lift_lower", "lift_upper", "diff_lower", "diff_upper"): "the "
     "ends of the interval: every effect between them still fits the data",
     ("scale",): "what the effect is: lift, diff, or own for a statistic of your own",
@@ -147,6 +157,8 @@ FINDINGS = {
     "conclusion drawn from it",
     "verdict_on_prediction": "the verdict rests on a prediction of a long-term outcome, so it holds "
     "only under the conditions that the note on that metric's row states",
+    "tips_at": "how far the outcome may move from its prediction before the finding flips, beside "
+    "how far one past experiment has moved on the same scale",
     "consistent": "the arm sizes are not shown to differ from the planned shares",
     "mismatch": "the arm sizes do not fit the planned shares: a gap this large is unlikely to be "
     "chance",
@@ -297,6 +309,72 @@ ADVICE = {
     "the looks before the correction, the two can raise a false alarm twice as often, up to 0.10 at "
     "0.05.",
 }
+
+
+_FINDING_WORDS = {"better": "better", "worse": "worse", "no_worse": "no worse"}
+
+
+def _size(share: float, scale: str) -> str:
+    """A gap without its sign: a percent to one decimal for a lift, else a difference."""
+    return f"{abs(100 * share):.1f}%" if scale == "lift" else f"{abs(share):.3g}"
+
+
+def _way(share: float, scale: str) -> str:
+    """An end of a gap with its direction, as a reader says it: '1.4% lower'."""
+    return f"{_size(share, scale)} {'lower' if share < 0 else 'higher'}"
+
+
+def _past(metric: str, notes: "Sequence[cells.Note]", scale: str) -> str:
+    """What the past experiments say of the gap on its scale, or why they say nothing."""
+    check = next((one for one in notes if one.code == "checked" and one.metric == metric), None)
+    if check is None:
+        return "no past experiment shows how large the gap has been"
+    count, ends = check.details["experiments"], check.details[f"new_gap_{scale}"]
+    if ends is None:
+        if 0 < count < 4:
+            return f"the {count} past experiments are too few to show how large the gap has been"
+        return "no past experiment shows how large the gap has been"
+    noun = "ratio" if scale == "lift" else "difference"
+    low, high = ends
+    return (
+        f"allowing for what {count} past experiments cannot rule out, one experiment's {noun} "
+        f"lay between {_way(low, scale)} and {_way(high, scale)}"
+    )
+
+
+def on_prediction(
+    spec: "Spec",
+    decision: "cells.Decision",
+    rows: "Sequence[cells.Row]",
+    notes: "Sequence[cells.Note]",
+) -> list[str]:
+    """What a verdict resting on a long-term prediction says: that it holds on it, and how far the
+    outcome may move from the prediction before each concluding row's finding flips."""
+    roles = ("primary", "guardrail")
+    predicted = [one.name for one in spec.metrics if one.index and one.role in roles]
+    verdicts = {one.verdict for one in (decision, *decision.arms.values())}
+    if not predicted or verdicts == {"not_evaluated"}:
+        return []
+    found = [f"{explain('verdict_on_prediction')} Predicted: {', '.join(predicted)}."]
+    many = len(decision.arms) > 1
+    for row in rows:
+        gap = row.extra.get("tipping_gap")
+        if row.role not in roles or row.finding not in _FINDING_WORDS or gap is None:
+            continue
+        one = decision.arms.get(row.arm, decision) if many else decision
+        if one.verdict == "not_evaluated":
+            continue
+        head = f"{row.metric} stays {_FINDING_WORDS[row.finding]}"
+        if many:
+            head = f"For {row.arm}, {head}"
+        scale = row.scale
+        what = "treatment-to-control ratio" if scale == "lift" else "difference"
+        way = f"{_size(gap, scale)} {'higher' if gap > 0 else 'lower'}"
+        past = _past(row.metric, notes, scale)
+        found.append(
+            f"{head} unless the outcome's {what} is more than {way} than the predicted one, {past}."
+        )
+    return found
 
 
 def _vocabulary() -> dict[str, str]:
