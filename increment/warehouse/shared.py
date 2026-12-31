@@ -157,10 +157,13 @@ class _Translation:
         if options is None:
             raise Faulty("it is missing, and says the entity and the window_days")
         if isinstance(options["window_days"], tuple):
-            route = (
-                "the metric under metrics:, with window_days: <one number>, or for a conversion "
-                "from a later day type: retention with threshold_days: [<first day>, <first day left out>]"
-            )
+            first, after = options["window_days"]
+            if not hasattr(metric, "conversion"):
+                route = f"the metric under metrics:, with window_days: [{first}, {after}]"
+            elif first == 0:
+                route = f"window_days: {after}"
+            else:
+                route = f"type: retention with threshold_days: [{first}, {after}]"
             self._unsupported("window_days is one number here", route)
         judged = {one: options[one] for one in options["given"] if one in JUDGED}
         if names:
