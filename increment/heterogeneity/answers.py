@@ -483,7 +483,10 @@ def _small(
     if weighted:
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
     if any(row.method == "index" and _unread(row, weighted=weighted) for row in members):
-        notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
+        text = NOTES[
+            "shared_error_unknown" if word == "segments" else "shared_error_unknown_experiments"
+        ]
+        notes.append(Note("shared_error_unknown", text, key[0], key[2]))
     return [note for note in notes if note.code != omit]
 
 

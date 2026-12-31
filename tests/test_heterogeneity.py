@@ -695,7 +695,8 @@ def test_a_table_needs_no_more_than_segments_estimates_and_errors():
     plain = table.drop("users_diff_se", "users_log_lift_se", "weights_df")
     found = HET.test(table)
     assert found.rows == HET.test(plain).rows
-    assert "shared_error_unknown" in [note.code for note in found.notes]
+    (unknown,) = [note for note in found.notes if note.code == "shared_error_unknown"]
+    assert "users_diff_se" not in unknown.message
 
 
 # Two segments

@@ -131,6 +131,9 @@ NOTES = {
     "share, so pooled and shrunken effects and a rollout's chances can be too sure when they share "
     "one index: give that index's result, or its full-detail table with `users_diff_se`, "
     "`users_log_lift_se` and `weights_df`",
+    "shared_error_unknown_experiments": "the table does not show how much of a long-term row's "
+    "error its experiments share, so pooled and shrunken effects and a rollout's chances can be "
+    "too sure where they share one index",
     "few_clusters": "with so few clusters intervals can be too narrow",
     "imprecise_denominator": "a ratio's denominator is imprecise",
     "skewed_denominator": "a ratio's denominator is skewed for this many units",
