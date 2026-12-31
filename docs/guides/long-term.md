@@ -287,7 +287,7 @@ effects are lifts, relative to control; 95% intervals
 ...
 ```
 
-`incr.heterogeneity.test(by_country)` asks whether the effect differs. Its comparisons leave out the error of the weights, so with under about 5,000 past users they are too narrow. At weekly looks, `by=` needs its segments in the plan, and takes no `"fdr"` correction. Under Bonferroni, the default, each segment takes a share of the level, and from the third metric on, at the default rates, each further metric widens every row's interval too.
+`incr.heterogeneity.test(by_country)` asks whether the effect differs. Its comparisons leave out the error of the weights, which all rows share ([when that matters](../limitations.md)); its pooled effect and the chances of a roll-out hold it. At weekly looks, `by=` needs its segments in the plan, and takes no `"fdr"` correction. Under Bonferroni, the default, each segment takes a share of the level, and from the third metric on, at the default rates, each further metric widens every row's interval too.
 
 To decide whom to treat, add the prediction with `index.score(table)` and give `revenue_180d_index` to [targeting](targeting.md) as an ordinary column.
 

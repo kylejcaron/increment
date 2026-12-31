@@ -43,6 +43,8 @@ REASONS = {
     "zero_relative_variance": "the lift has no error",
     "no_values": "an arm enrolled units and none has a value of this metric",
     "no_units": "no unit of the arm is here",
+    "not_a_count": "a value is not a whole number: within one merged list only counts and yes or no "
+    "are compared",
     "too_few_units": "an arm has too few units or clusters with a value, or a part of it has",
     "unknown_spread": "an arm's standard deviation is not given, so there is no error",
     "weak_denominator": "a ratio's denominator is too close to zero for its noise",
@@ -87,7 +89,7 @@ NEVER_SELECTED = frozenset(
     {"nonpositive_mean", "zero_variance", "unreliable_lift", "zero_relative_variance", "no_values"}
     | {"missing_covariate", "constant_covariate", "redundant_covariates", "rare_category"}
     | {"too_many_covariates", "high_leverage", "too_few_for_quantile", "nonpositive_quantile"}
-    | {"not_representable", "too_few_units", "unknown_spread"}
+    | {"not_representable", "too_few_units", "unknown_spread", "not_a_count"}
 )
 
 EXACT_FLOOR = 1e-9  # the least one-sided p-value of the exact test itself, whatever the counts
@@ -101,6 +103,7 @@ METHODS = {
     "order_statistic": "bounds on a quantile from the ordered values",
     "custom": "a statistic of your own",
     "index": "a surrogate index's arm means, with the error of its weights added",
+    "paired_t": "the differences of each unit's two values, and Student's t",
     "wald": "an encouragement's effect on takers, or its uptake",
     "asymptotic": "a boundary that holds at every look, for many units",
     "iptw": "units weighted by their chance of the arm they chose",
@@ -121,8 +124,12 @@ NOTES = {
     "and its spread",
     "own_model_error_not_counted": "the error of the model that scored a column is not in the "
     "interval",
-    "weights_error_left_out": "the intervals that compare segments leave out the error of a "
-    "surrogate index's weights",
+    "weights_error_left_out": "the test for a difference, the spread and "
+    "`incr.heterogeneity.contrast` leave out the error that a long-term metric's rows share; where "
+    "segments move different inputs they find differences too often",
+    "shared_error_unknown": "the table does not show how much of a long-term row's error its "
+    "segments share, so pooled and shrunken effects and a rollout's chances can be too sure: give "
+    "the result itself",
     "few_clusters": "with so few clusters intervals can be too narrow",
     "imprecise_denominator": "a ratio's denominator is imprecise",
     "skewed_denominator": "a ratio's denominator is skewed for this many units",
@@ -139,6 +146,9 @@ NOTES = {
     "values_skipped": "units without a value of a metric are left out of it",
     "single_precision": "values of 32 bits hold seven digits, and the spread may be their rounding",
     "values_limited": "how many values `cap` and `floor` moved",
+    "merged_lists": "every user saw both rankers in one list",
+    "first_picks": "the competing pairs in which each ranker's item was placed first, which a fair "
+    "merge splits in half",
     "segment_without_value": "the segment '__null__' holds the units without a value",
     "segments_differ_by_arm": "arms are unlike between segments, as if treatment changed the segment",
     "skewed_segments": "skewed values: segments without an effect are reported too often",

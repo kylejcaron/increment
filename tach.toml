@@ -39,6 +39,11 @@ layer = "units"
 depends_on = ["increment"]
 
 [[modules]]
+path = "increment.interleaving"
+layer = "units"
+depends_on = ["increment"]
+
+[[modules]]
 path = "increment.health"
 layer = "units"
 depends_on = ["increment"]

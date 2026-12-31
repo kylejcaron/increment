@@ -179,8 +179,9 @@ def estimates(
         errors = math.sqrt(max(total, 0.0)) / compare.as_float(other), errors[1]
     if any(errors):
         # The errors of these users alone, which segments of one index are compared by.
-        users = {"_users_diff_se": diff.se, "_users_log_lift_se": log and log.se}
-        known, df = replace(known, extra=users), cast(int, index.units) - len(weights) - 1
+        df = cast(int, index.units) - len(weights) - 1
+        users = {"_users_diff_se": diff.se, "_users_log_lift_se": log and log.se, "_shared_df": df}
+        known = replace(known, extra=users)
         log, diff = log and _with_error(log, errors[0], df), _with_error(diff, errors[1], df)
         if log and log.se >= compare.UNRELIABLE:
             known, log = replace(known, reason="unreliable_lift"), None

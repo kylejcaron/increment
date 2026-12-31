@@ -839,3 +839,14 @@ def test_looking_every_day_does_not_raise_the_chance_of_a_false_alarm():
     paths = np.array([[path >> i & 1 for i in range(12)] for path in range(2**12)]).cumsum(axis=1)
     ever = np.mean([any(alarms[n + 1, k] for n, k in enumerate(path)) for path in paths.tolist()])
     assert 0 < ever <= 0.05
+
+
+@pytest.mark.parametrize(
+    ("picks", "said"),
+    [({"old": 2500, "new": 3500}, "old 2,500, new 3,500 competing pairs"), (None, "first_picks=")],
+)
+def test_a_merged_list_is_checked_in_pairs_and_not_users(picks, said):
+    table = pl.DataFrame({"user": [1, 1, 2, 2], "ranker": ["old", "new"] * 2, "y": [1, 0, 0, 1]})
+    design = incr.Interleaved(first_picks=picks)
+    found = health.check(table, unit="user", arm="ranker", control="old", design=design)
+    assert said in repr(found) and "units" not in repr(found.rows[0])
