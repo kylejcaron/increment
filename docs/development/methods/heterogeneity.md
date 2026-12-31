@@ -38,7 +38,7 @@ Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the com
 |---|---|---|
 | the prior scale `S = 0.30` is read in the unit of each scale (§4) | a share of control's mean on both. On the additive scale `S = 0.30·|m|`, `m` the mean of the segments' control values weighted by their units (equal weights if any count is missing). `prior_spread={"diff": s}` gives `s` in the metric's units | the shrunken differences changed with the unit; 95% intervals covered 24% (four segments, spread 10, error 2.5, control 200), now 95.0% |
 | | no shrunken differences, reason `no_scale`, when a control value is unknown; or `√(Σn²v)/Σn ≥ |m|/2`; or `|m| < ½ Σn|m_k|/Σn`, where segments above and below zero cancel | a mean at or near zero is no scale |
-| a rollout says no more than its verdict (§6) | each segment has the chance `E[Φ((m_k − c)/√V_k)]` over `p(τ)` that it gains more than the cost. The words say "gains" from 95% on, "expected to gain" from 50%, else nothing. The verdict says the same: `gains` with a value above zero and a chosen segment at 95%, `expected_gain` with such a value and none, `no_gain` for `no_net_benefit`, `not_evaluated` for `refuse` | with no effect anywhere the value is above zero about half of the time |
+| a rollout says no more than its verdict (§6) | each segment has the chance `E[Φ((m_k − c)/hypot(√V_k, h_k))]` over `p(τ)` that it gains more than the cost, with `h_k` the shared error of §4. The words say "gains" from 95% on, "expected to gain" from 50%, else nothing. The verdict says the same: `gains` with a value above zero and a chosen segment at 95%, `expected_gain` with such a value and none, `no_gain` for `no_net_benefit`, `not_evaluated` for `refuse` | with no effect anywhere the value is above zero about half of the time |
 | a metric without a direction is priced as if higher were better | refused; uptake, which has no good side, is left out | a slower page was recommended |
 | a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain, and Q is then too large |
 | the pooled interval of two segments (§3) | none, reason `interval_needs_three_segments` | it has one degree of freedom: +10% and +5% with errors of 0.02 give −20% to +44% |
@@ -92,9 +92,11 @@ Both scales are answered, because equal ratios are not equal differences when se
 
 ## 3. The pooled effect
 
-Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± t(alpha/2, K−1) √V`. No floor on `V`.
+Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± hypot(t(alpha/2, K−1) √V, t_s(alpha/2) h)`, where `h = Σ (u_k/Σu) s_k`, and `t_s` has the index's residual df, its units less its weights less 1. No floor on `V`.
+`s_k` is the shared error of row `k`: the part of its error that its users' error leaves out, `√(own² − users²)`, zero when either is missing. The test and the spread of §2 and the comparison of §5 leave it out.
+`h` takes the parts to move all together, an upper bound since no weight is negative: segments that move different inputs, or move them opposite ways, get a wider interval than they need. It is the index's error and not estimated from the `K` segments, so it has its own reference: the interval then holds at least its level wherever each part alone does. On `t(K−1)` for both, with three or four segments and a well-known shared error, it covered 0.97 to 1.00.
 
-If `V < 1e-8 / Σu`, the segments are the same to rounding: the interval is `μ ± z(alpha/2)/√Σu`, with a warning. On the relative scale the point and both ends are shown as `e^x − 1`.
+If `V < 1e-8 / Σu`, the segments are the same to rounding: the first term is `z(alpha/2)/√Σu`, with a warning. On the relative scale the point and both ends are shown as `e^x − 1`.
 
 With three or four segments this interval can be too narrow (`docs/limitations.md`).
 
@@ -102,9 +104,9 @@ With three or four segments this interval can be too narrow (`docs/limitations.m
 
 A segment's own estimate is pulled toward the others by as much as the data say the segments are alike. Morris (1983), with `τ` integrated out (`meta:880-950`):
 
-- Given `τ`: `u_k = 1/(v_k+τ²)`, `μ(τ) = Σuy/Σu`, `λ_k = τ²/(v_k+τ²)`; `θ_k` is Normal with mean `μ + λ_k(y_k−μ)` and variance `λ_k v_k + (1−λ_k)²/Σu`.
+- Given `τ`: `u_k = 1/(v_k+τ²)`, `μ(τ) = Σuy/Σu`, `λ_k = τ²/(v_k+τ²)`; `θ_k` is Normal with mean `μ + λ_k(y_k−μ)` and variance `λ_k v_k + (1−λ_k)²/Σu`, and carries the shared error `h_k = λ_k s_k + (1−λ_k) Σ(u/Σu) s`.
 - Weight of a `τ`: `p(τ) ∝ exp(−τ²/(2S²)) · Π(v_k+τ²)^{−1/2} · (Σu)^{−1/2} · exp(−½ Σu(y−μ)²)`: a half-Normal prior with scale `S` times the likelihood with the mean profiled out.
-- Averages over `p`: the shrunken effect `E θ_k`; its variance `E[var] + Var[mean]`; the weight `E λ_k`; the pooled mean `E μ`.
+- Averages over `p`: the shrunken effect `E θ_k`; its variance `E[var + h_k²] + Var[mean]`; the weight `E λ_k`; the pooled mean `E μ`.
 - Interval: `Eθ_k ± z(alpha/2) √Var`. A Normal summary, not quantiles of the posterior.
 
 `S` is 0.30 by default, on the scale of the estimates: right for a log ratio, and far too narrow for most additive effects, which it shrinks hard. One `S` serves both scales of a call.
@@ -130,9 +132,9 @@ On the relative scale only (`est`, `rol`). `cost` is the lift below which rollin
 | Number | Formula |
 |---|---|
 | chosen | `y_k > c`: the value of a set of segments is the sum over its members, so this set has the largest |
-| offset | `(c − E μ)/√(mean of v_k)`, `E μ` of §4 |
+| offset | `(c − E μ)/√(mean of σ_k²)`, `E μ` of §4, `σ_k² = v_k + s_k²` the variance of the segment's own estimate |
 | raw value | `Σ over chosen (y_k − c)` |
-| selection bias | `Σ over all k of v_k · E[ φ((c − m_k)/√(v_k+V_k)) / √(v_k+V_k) ]`, with `m_k`, `V_k` the mean and variance of §4 given `τ`, `φ` the Normal density, `E` over `p(τ)`. It is the posterior mean of `s_k φ((c−θ_k)/s_k)`, the bias of keeping an estimate only when it exceeds `c` |
+| selection bias | `Σ over all k of σ_k² · E[ φ((c − m_k)/ω_k) / ω_k ]`, `ω_k² = σ_k² + V_k + h_k²`, with `m_k`, `V_k`, `h_k` those of §4 given `τ`, `φ` the Normal density, `E` over `p(τ)`. It is the posterior mean of `σ_k φ((c−θ_k)/σ_k)`, the bias of keeping an estimate only when it exceeds `c` |
 | value | raw value − bias |
 | share | bias / raw value; none when nothing is chosen |
 
@@ -142,7 +144,7 @@ On the relative scale only (`est`, `rol`). `cost` is the lift below which rollin
 | `rollout` | value > 0 |
 | `no_net_benefit` | value ≤ 0: not a forecast of a loss |
 
-Every segment counts the same, however many units it has. The limit 2 was measured in simulation (`est` text): the corrected value keeps at most a quarter of the bias, and at most 2.3% of healthy cases are withheld. An integral that fails (§4) raises.
+Every segment counts the same, however many units it has. The limit 2 was measured in simulation (`est` text): the corrected value keeps at most a quarter of the bias, and at most 2.3% of healthy cases are withheld. That was for segments that share no error. An integral that fails (§4) raises.
 
 ## 7. Planning
 
