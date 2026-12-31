@@ -562,10 +562,10 @@ def _check_expected(looks: Sequential) -> None:
     if looks.method == "asymptotic" and looks.expected_units is None:
         route = (
             "sequential=incr.Sequential(..., expected_units=<about how many users you expect in "
-            "all>) or sequential=incr.sample_size(<a baseline>, <this spec>, lift=<the lift to "
-            "find>).sequential"
+            "control and one treatment arm together>) or sequential=incr.sample_size(<a baseline>, "
+            "<this spec>, lift=<the lift to find>).sequential"
         )
-        reason = "the interval is narrowest at that number of users, all arms together"
+        reason = "the interval of each comparison is narrowest at that number of users"
         refuse("missing_option", field="expected_units", value=None, route=route, reason=reason)
 
 

@@ -182,6 +182,12 @@ def _off_plan(sizes: SampleRatio, *, looks: bool) -> Note:
             "before it (previous=). If one arm is always written on a later date than the other, begin "
             "again on tables cut at the end of the writing job's own day (utc_offset= of an Exposures)"
         )
+        if sizes.expected and len(sizes.expected) > 2:
+            message += (
+                ". If one arm gets no more users while the others go on at their shares, go on with "
+                "the others as a plan of their own (see incr.explain('arms_off_plan')); the stopped "
+                "arm's result is its row in the last look before that day"
+            )
     return Note("arms_off_plan", message, details={"units": dict(sizes.tested)})
 
 

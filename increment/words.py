@@ -259,7 +259,9 @@ ADVICE = {
     "nw.col('<arm>').str.strip_chars() of narwhals takes the spaces off.",
     "no_spread": "Check that the column is still filled: a broken log looks like this too.",
     "arms_off_plan": "Find out why. If the share was raised on the way, leave out the users from before it "
-    "was reached, or give each share a plan of its own.",
+    "was reached, or give each share a plan of its own. If one of several arms gets no more users, go on "
+    "with the others as a plan of their own, without previous=: the page on looks has it, with the alpha "
+    "to give.",
     "entry_not_dated": "Give exposed= a column of dates, of times, of ISO text or of days counted from a "
     "first one. date= alone is not enough.",
     # Findings and decisions
