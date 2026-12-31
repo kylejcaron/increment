@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 from increment.errors import check_choice, refuse
 from increment.spec import Spec
 from increment.stored import EXPOSED_DAY, TAKEN_DAY, check_table, name_of
-from increment.warehouse.measure import Measure
+from increment.warehouse.measure import Measure, earlier, plain_occurred
 from increment.warehouse.statement import check_column, check_spelling
 
 LATEST = "latest_event"
@@ -164,10 +164,24 @@ class Exposures:
                 )
         if self.trigger is not None:
             one = self.trigger
-            plain = isinstance(one, Measure) and one.kind == "occurred" and one.pre_days is None
-            if not plain or (one.first, one.after) != (0, None):
-                route = "trigger=incr.measure.occurred(<events>) without days= and band="
+            plain = isinstance(one, Measure) and plain_occurred(one)
+            if not plain:
+                route = "trigger=incr.measure.occurred(<events>) without days=, band= and after="
                 refuse("invalid_option", field="trigger", value=one, route=route)
+        for name, one in given.items():
+            lacking = tuple(step for step in earlier(one) if step not in given.values())
+            if lacking:
+                route = f"measures={{'<a name>': <each step of details['missing']>, {name!r}: ...}}"
+                reason = f"each step that {name!r} follows is a measure of its own"
+                details = {"missing": tuple(repr(step) for step in reversed(lacking))}
+                refuse(
+                    "invalid_option",
+                    field="measures",
+                    value=name,
+                    route=route,
+                    reason=reason,
+                    details=details,
+                )
         mine = self.table[self.unit].type()
         for one in filter(None, [*given.values(), self.trigger]):
             check_column("unit", self.unit, one.events.table)

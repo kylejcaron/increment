@@ -8,7 +8,8 @@ day of exposure counts whole, as after it. Rows are matched by the unit's column
 name in the events table as in the exposures.
 """
 
-from dataclasses import KW_ONLY, dataclass
+from collections.abc import Mapping
+from dataclasses import KW_ONLY, dataclass, replace
 from inspect import signature
 from typing import Never
 
@@ -66,12 +67,13 @@ class Measure:
     events: Events
     column: str | None = None
     first: int = 0  # the days after exposure whose rows count: from this one,
-    after: int | None = None  # up to and without this one; None: no end
+    after: int | None = None  # the window's end, up to and without this one; None: no end
     pre_days: int | None = None  # rows before exposure count instead
     where: object = None  # a condition on rows; how far the table is loaded is judged on all rows
     missing: str = "refuse"  # what a null in `column` means: one of MISSING
     no_rows: str = "zero"  # what a unit without a row gets: one of NO_ROWS
     promises: tuple = ()  # what a file of shared metrics says of the tables, to check on their rows
+    follows: "Measure | None" = None  # a step: its rows count from where this one was reached
 
     @property
     def last(self) -> int:
@@ -93,6 +95,7 @@ class Measure:
             del given["no_rows"]
         said = [f"{name}={value!r}" for name, value in given.items() if value is not None]
         said += [] if self.where is None else ["where=..."]
+        said += [] if self.follows is None else [f"after={self.follows!r}"]
         what = table if self.column is None else f"{table}.{self.column}"
         return f"{self.kind}({', '.join([what, *said])})"
 
@@ -142,16 +145,59 @@ def occurred(
     pre_days: int | None = None,
     where: object = None,
     missing: str = "refuse",
+    after: Measure | None = None,
     **others: Never,
 ) -> Measure:
     """1 for a unit with a row, else 0.
 
     `band=(7, 14)` asks for a row on days 7 to 13 after exposure; `band=7` for one on day 7 or any
-    later day.
+    later day. `after=` is a step before it: the rows count from the moment the unit reached that
+    step, which must itself be an `occurred` after exposure.
     """
-    return _measure(
+    made = _measure(
         "occurred", events, column, (days, band, pre_days), where, missing, "zero", others
     )
+    if after is None:
+        return made
+    if pre_days is not None:
+        route = "without pre_days= or without after="
+        reason = "a step happens after exposure"
+        refuse("conflicting_option", field="pre_days", value=pre_days, route=route, reason=reason)
+    if after.kind != "occurred" or after.pre_days is not None:
+        route = "after=incr.measure.occurred(<events>, days=<days>, where=...) without pre_days="
+        reason = "a step follows a step taken after exposure"
+        refuse("invalid_option", field="after", value=after, route=route, reason=reason)
+    return replace(made, follows=after)
+
+
+def plain_occurred(one: Measure) -> bool:
+    """An `occurred` that reads every row after exposure: no window, no step before it."""
+    return (
+        one.kind == "occurred"
+        and one.first == 0
+        and one.after is None
+        and one.pre_days is None
+        and one.follows is None
+    )
+
+
+def earlier(one: Measure) -> tuple[Measure, ...]:
+    """The steps `one` follows, nearest first."""
+    steps: list[Measure] = []
+    while one.follows is not None:
+        one = one.follows
+        steps.append(one)
+    return tuple(steps)
+
+
+def followed(named: Mapping[str, Measure], known: Mapping[str, Measure]) -> dict[str, Measure]:
+    """`named`, with each step they follow added under the name `known` gives it."""
+    found = dict(named)
+    for one in named.values():
+        for step in earlier(one):
+            name = next(name for name, other in known.items() if other is step)
+            found.setdefault(name, step)
+    return found
 
 
 def distinct(
