@@ -154,15 +154,15 @@ print(incr.analyze(early, people, metrics=weeks).notes[-1])
 note: week 4: 2000 of 4000 units entered too late for their window to be over, and are left out
 ```
 
-The weeks have no role and decide nothing; read them as a picture. Whether the effect changed is a test of the last week against the first, on a table with each user's two weeks. `since.is_between(0, 6)` and `since.is_between(21, 27)` are the days of `band=(0, 7)` and `band=(21, 28)`.
+The weeks have no role and decide nothing; read them as a picture. Whether the effect changed is a test of the last week against the first, on a table with each user's two weeks. `age.is_between(0, 6)` and `age.is_between(21, 27)` are the days of `band=(0, 7)` and `band=(21, 28)`.
 
 ```python
-since = (pl.col("day") - pl.col("exposed_on")).dt.total_days()
+age = (pl.col("day") - pl.col("exposed_on")).dt.total_days()
 both = (
     aged.group_by("user_id", "variant")
     .agg(
-        week_1=pl.col("spent").filter(since.is_between(0, 6)).sum(),
-        week_4=pl.col("spent").filter(since.is_between(21, 27)).sum(),
+        week_1=pl.col("spent").filter(age.is_between(0, 6)).sum(),
+        week_4=pl.col("spent").filter(age.is_between(21, 27)).sum(),
     )
     .with_columns(change=pl.col("week_4") - pl.col("week_1"))
 )
