@@ -54,6 +54,7 @@ class ExperimentGap(NamedTuple):
     level: float | None  # control's mean outcome over its mean index, less one
     level_se: float | None
     reason: str | None = None
+    shift: float | None = None  # control's joint shift of the index's columns
 
     @property
     def lift(self) -> float | None:
@@ -195,7 +196,7 @@ class IndexCheck(Printed):
     def to_frame(self, backend: str | None = None) -> Any:
         """One row per experiment, with its gap on both scales, as a dataframe."""
         names = ("experiment", "arms", "n_control", "n_treatment", "lift", "log_lift_se")
-        names += ("diff", "diff_se", "level", "level_se", "reason")
+        names += ("diff", "diff_se", "level", "level_se", "reason", "shift")
         return as_frame(self.experiments, names, backend, ExperimentGap)
 
     def to_dict(self) -> dict[str, object]:
@@ -224,13 +225,14 @@ class IndexCheck(Printed):
         z = critical(self.alpha / 2.0, None)
         level = f"{1.0 - self.alpha:.4g}"
         head = ["experiment", "users", "lift gap", f"{level} interval"]
-        head += ["diff gap", f"{level} interval", "level"]
+        head += ["diff gap", f"{level} interval", "level", "shift"]
         rows = [head]
         for one in self.experiments:
             log, diff = (one.log, one.log_lift_se), (one.diff, one.diff_se)
             gaps = self._gaps(log, diff, one.reason, z)
             level = "none" if one.level is None else f"{one.level:+.1%}"
-            rows.append([one.experiment, str(one.n_control + one.n_treatment), *gaps, level])
+            shift = "none" if one.shift is None else f"{one.shift:.2f}"
+            rows.append([one.experiment, str(one.n_control + one.n_treatment), *gaps, level, shift])
             arms = [arm for arm in self.arms if arm.experiment == one.experiment]
             for arm in arms if len(arms) > 1 else ():
                 log, diff = (None, None), (None, None)
@@ -241,7 +243,7 @@ class IndexCheck(Printed):
                 gaps = [
                     cell if cell != "none" else "" for cell in self._gaps(log, diff, arm.reason, z)
                 ]
-                rows.append([f"  {arm.arm}", str(arm.n_control + arm.n_treatment), *gaps, ""])
+                rows.append([f"  {arm.arm}", str(arm.n_control + arm.n_treatment), *gaps, "", ""])
         return rows
 
     @staticmethod

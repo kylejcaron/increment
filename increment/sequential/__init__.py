@@ -403,8 +403,7 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         (_, below), (above, _) = found.pieces
         extra["lift_pieces"] = f"up to {below!r}, and from {above!r}"
     if cell.metric is not None and cell.metric.index is not None:
-        name, shift = cell.metric.index.furthest(control)
-        extra |= {"furthest_input": name, "furthest_input_shift": shift}
+        extra |= cell.metric.index.extras(control)
     counted = cell.metric is None or cell.metric.kind == "conversion"
     return Row(
         key=cell.key,

@@ -500,6 +500,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`, the `metrics` of each, and the same for each treatment arm in `arms`. A call with `by=` or `trend=` never decides |
 | arm sizes | whether the arms have the shares planned: `consistent`, `mismatch` or `unavailable`. With `exposed=` it is made at the end of every day, so a share that was raised on the way is a `mismatch` too. The check may be repeated daily and raises a false alarm once in 1,000 experiments |
 | `estimand` | whose effect, under an encouragement: `itt` of being encouraged, `late` of taking it up; `unadjusted` where people chose their arm and nothing is adjusted for |
+| `inputs_shift` | how far control's means of the index's columns lie from the past users', all together, in the standard deviations of the weighted sum of columns that shows it most, less what chance alone gives; empty for a column you scored |
 
 `incr.explain(word)` gives a sentence for every column, also those of full detail, and for every finding, reason, note and refusal, with what to do about it.
 

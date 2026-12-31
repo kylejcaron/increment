@@ -283,10 +283,13 @@ def _gap(
         if mean(weighted(control, "index", _fitted(index), index.constant)) > 0.0:
             ratio, error = _level(control, index)
             level = ratio - 1.0, error
+    shift = index.inputs_shift(control)
     found = _effects(key, control, treatment, index)
     if isinstance(found, str):
-        return ExperimentGap(name, arms, *n, None, None, None, None, *level, found)
+        return ExperimentGap(name, arms, *n, None, None, None, None, *level, found, shift=shift)
     diff, log, log_se = found.gap[2], None, found.log_se
     if log_se is not None:
         log = found.outcome[1].point - found.index[1].point
-    return ExperimentGap(name, arms, *n, diff.point, diff.se, log, log_se, *level, found.no_lift)
+    return ExperimentGap(
+        name, arms, *n, diff.point, diff.se, log, log_se, *level, found.no_lift, shift=shift
+    )

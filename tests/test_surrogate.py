@@ -16,19 +16,15 @@ from increment import moments
 from increment.cells import REASONS
 from increment.sequential.boundary import Boundary
 from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
-from tests.warehouse_support import connect
+from tests.surrogate_support import ARMS, FIT, LOOKS, PLAN
+from tests.surrogate_support import arrivals as _arrivals
+from tests.surrogate_support import checked_world as _checked_world
+from tests.surrogate_support import duckdb as _duckdb
+from tests.surrogate_support import experiment as _experiment
+from tests.surrogate_support import note as _note
+from tests.surrogate_support import past as _past
 
 HET = incr.heterogeneity
-
-
-def _past(n: int = 4000, seed: int = 1) -> pl.DataFrame:
-    rng = np.random.default_rng(seed)
-    s1, s2, x = rng.gamma(2.0, 1.0, n), (rng.random(n) < 0.3).astype(float), rng.normal(0.0, 1.0, n)
-    y = 1.0 + 2.0 * s1 + 3.0 * s2 + 0.5 * x + rng.normal(0.0, 1.0 + s1, n)
-    return pl.DataFrame({"y": y, "s1": s1, "s2": s2, "x": x})
-
-
-FIT = {"outcome": "y", "short_term": ["s1", "s2"], "covariate": ["x"]}
 
 
 def test_the_weights_are_least_squares_with_errors_that_assume_no_equal_variance():
@@ -71,12 +67,6 @@ def test_the_units_of_a_column_change_its_weight_alone():
         table = _experiment(400).with_columns(s1=moved)
         rows.append(incr.analyze(table, metrics=[incr.long_term(fitted)], **ARMS).rows[0])
     assert rows[1].log_lift_se == pytest.approx(rows[0].log_lift_se, rel=1e-6)
-
-
-def _duckdb(frame: pl.DataFrame) -> ibis.Table:
-    con = connect()
-    con.create_table("past", frame.to_arrow())
-    return con.table("past")
 
 
 @pytest.mark.parametrize(
@@ -128,8 +118,10 @@ def test_an_index_file_reads_back_or_says_it_is_stale(tmp_path):
     with pytest.raises(incr.StaleArtifact):
         incr.load(path)
     of_another = json.loads(json.dumps(checked.to_dict())) | {"outcome": "revenue_180d"}
-    wrong = [{"weights": []}, {"means": [1.0, 2.0], "spreads": [1.0, 2.0]}, of_another]
-    wrong += [{"means": [1.0]}, {"means": [1.0], "spreads": [0.0]}]
+    p = len(checked.columns)
+    wrong = [{"weights": []}, of_another, {"means": [1.0]}]
+    wrong += [{"means": [1.0] * (p + 1), "scatter": [[1.0] * (p + 1)] * (p + 1)}]
+    wrong += [{"means": [0.0] * p, "scatter": [[0.0] * p] * p}]
     for body in ({"outcome": "y"}, *(saved["body"] | one for one in wrong), [1]):
         path.write_text(json.dumps(saved | {"body": body}))
         with pytest.raises(incr.InvalidData) as refused:
@@ -282,17 +274,6 @@ def test_a_column_that_is_mostly_ones_keeps_its_zeros_apart():
     index = incr.surrogate.fit(past, outcome="y", short_term=["s2"])
 
     assert [(one.users, one.mean) for one in index.tenths] == [(5, 0.0), (95, 1.0)]
-
-
-ARMS = {"arm": "arm", "control": "c"}
-
-
-def _experiment(n: int = 6000, seed: int = 2, moved: float = 0.3) -> pl.DataFrame:
-    past = _past(n, seed)
-    treated = np.arange(n) % 2 == 1
-    arm = pl.Series(np.where(treated, "t", "c"))
-    place = pl.when(pl.col("x") > 0).then(pl.lit("north")).otherwise(pl.lit("south"))
-    return past.with_columns(arm=arm, place=place, s1=pl.col("s1") + moved * treated)
 
 
 def _d_and_g(index, table, covariate):
@@ -802,14 +783,6 @@ def _by_day(users: int = 400) -> tuple[pl.DataFrame, pl.DataFrame]:
     return daily, complete
 
 
-LOOKS = {
-    "design": incr.Randomized(allocation={"c": 1, "t": 1}),
-    "sequential": incr.Sequential(method="asymptotic", expected_units=400),
-    "unit": "user",
-    "exposed": "exposed",
-}
-
-
 @pytest.mark.parametrize(
     ("given", "field", "way"),
     [
@@ -899,19 +872,6 @@ def test_the_print_of_the_metric_names_the_outcome_and_no_weight():
 
     assert "'y'" in shown
     assert not any(str(weight) in shown for weight in (index.constant, *index.weights))
-
-
-def _note(result, code):
-    (note,) = (note for note in result.notes if note.code == code)
-    return note
-
-
-PLAN = {**ARMS, **LOOKS}
-
-
-def _arrivals(n: int) -> pl.DataFrame:
-    """Users in the order they arrived, control and treatment in turn."""
-    return _experiment(n).with_columns(user=pl.int_range(n), exposed=pl.int_range(n))
 
 
 @pytest.mark.parametrize(
@@ -1132,7 +1092,8 @@ def test_the_gap_and_the_level_are_their_formulas():
         level,
         (1 + level) * uc.std(ddof=1) / math.sqrt(len(yc)),
     )
-    _same_gap(gap, expected)
+    # The joint shift has its own test; here it is only the gap and the level.
+    _same_gap(gap._replace(shift=None), expected)
     assert (arm.outcome_diff, arm.outcome_diff_se) == pytest.approx(
         (yt.mean() - yc.mean(), error(yc, yt)), rel=1e-9
     )
@@ -1330,30 +1291,6 @@ def test_the_pooled_gap_is_what_a_table_of_the_gaps_gives():
     wide, narrow = check.pooled(), incr.surrogate.check(index, named, alpha=0.2, **ARMS).pooled()
     ratio = stats.t.ppf(0.9, 4) / stats.t.ppf(0.975, 4)
     assert (narrow.upper - narrow.lower) / (wide.upper - wide.lower) == pytest.approx(ratio)
-
-
-def _world(k: int, *, unseen: float = 0.0, direct: float = 0.0, n: int = 4000) -> pl.DataFrame:
-    """Treatment moves `s1`, by which alone it moves `y`, but for `direct`. An `unseen` cause of
-    both is in the history too, and biases the weight fitted on `s1`.
-    """
-    rng = np.random.default_rng(100 + k)
-    u = unseen * rng.normal(0.0, 1.0, n)
-    s1, s2 = rng.gamma(2.0, 1.0, n) + u, (rng.random(n) < 0.3).astype(float)
-    x = rng.normal(0.0, 1.0, n)
-    treated = np.arange(n) % 2 == 1
-    moved = 0.15 + 0.025 * k  # a lift of 5 to 15% of a mean near 6
-    s1 += moved * treated
-    y = 1 + 2 * s1 + 3 * s2 + 0.5 * x + u + rng.normal(0.0, 1.0, n) + direct * treated
-    arm = np.where(treated, "t", "c")
-    return pl.DataFrame({"arm": arm, "y": y, "s1": s1, "s2": s2, "x": x})
-
-
-def _checked_world(*, unseen: float = 0.0, direct: float = 0.0) -> incr.surrogate.IndexCheck:
-    """Twelve experiments of a world, checked against an index fitted on its past users."""
-    past = _world(-4, unseen=unseen, n=20000).filter(pl.col("arm") == "c")
-    index = incr.surrogate.fit(past, **FIT)
-    named = {f"e{k}": _world(k, unseen=unseen, direct=direct * (-1) ** k) for k in range(12)}
-    return incr.surrogate.check(index, named, **ARMS)
 
 
 def test_a_check_tells_a_valid_index_from_two_that_are_not():

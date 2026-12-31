@@ -20,7 +20,7 @@ from increment.columns import open_table, read_numbers
 from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.metrics import conflict
-from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
+from increment.moments import Moments, covariance, exact_mean, exact_sum, mean, weighted
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck
@@ -64,9 +64,9 @@ class Index(Printed):
     units: int | None = None  # past users fitted on; None for a scored column
     left_out: int = 0  # past users with a gap, under missing="skip"
     tenths: tuple[Tenth, ...] = ()  # of each column, in order
-    # Each column's mean and standard deviation over the past users; empty for a scored column.
+    # Each column's mean over the past users, and their covariance; empty for a scored column.
     means: tuple[float, ...] = ()
-    spreads: tuple[float, ...] = ()
+    scatter: tuple[tuple[float, ...], ...] = ()
     check: IndexCheck | None = None  # how it did on past experiments, once checked
 
     kind: ClassVar[str] = HOLDS
@@ -75,6 +75,11 @@ class Index(Printed):
     def columns(self) -> tuple[str, ...]:
         """The columns the index is made of, those from after exposure first."""
         return (*self.short_term, *self.covariate)
+
+    @property
+    def spreads(self) -> tuple[float, ...]:
+        """Each column's standard deviation over the past users; empty for a scored column."""
+        return tuple(math.sqrt(self.scatter[at][at]) for at in range(len(self.scatter)))
 
     def with_check(self, check: IndexCheck) -> "Index":
         """The index with the check of its gap on past experiments, which must be of this index.
@@ -126,19 +131,43 @@ class Index(Printed):
         gap, cross, base = _form(d, v, d), _form(d, v, a), _form(a, v, a)
         return max(gap, 0.0), -cross, max(base, 0.0)
 
-    def furthest(self, control: Moments | None) -> tuple[str | None, float | None]:
-        """The column whose mean in control lies furthest from the past users', and how far in
-        their standard deviations; Nones where that cannot be told.
+    def extras(self, control: Moments | None) -> dict[str, float | str | None]:
+        """The words on the inputs of a row: the column whose mean in control lies furthest from the
+        past users', how far in their standard deviations, and the joint shift.
         """
-        if not (self.means and control is not None and control.n):
-            return None, None
-        past = zip(self.columns, self.means, self.spreads, strict=True)
-        shifts = (
-            (abs(mean(control, control.names.index(column)) - centre) / spread, column)
-            for column, centre, spread in past
+        name, shift = None, None
+        if self.means and control is not None and control.n:
+            past = zip(self.columns, self.means, self.spreads, strict=True)
+            shifts = (
+                (abs(mean(control, control.names.index(column)) - centre) / spread, column)
+                for column, centre, spread in past
+            )
+            shift, name = max(shifts, key=lambda one: one[0])
+        return {
+            "furthest_input": name,
+            "furthest_input_shift": shift,
+            "inputs_shift": self.inputs_shift(control),
+        }
+
+    def inputs_shift(self, control: Moments | None) -> float | None:
+        """How far control's means of the columns lie from the past users', all together, in the
+        standard deviations of the sum that shows it most, less what chance alone gives.
+        """
+        if not (self.scatter and self.units and self.units >= 2):
+            return None
+        if control is None or control.n < 2:
+            return None
+        at = [control.names.index(column) for column in self.columns]
+        delta = np.array(
+            [
+                float(exact_mean(control, one) - Fraction(centre))
+                for one, centre in zip(at, self.means, strict=True)
+            ]
         )
-        shift, name = max(shifts, key=lambda one: one[0])
-        return name, shift
+        held = np.array([[covariance(control, one, other) for other in at] for one in at])
+        solved = np.linalg.solve(np.array(self.scatter), np.column_stack([delta, held]))
+        chance = np.trace(solved[:, 1:]) / control.n + len(at) / self.units
+        return math.sqrt(max(delta @ solved[:, 0] - chance, 0.0))
 
     def notes(self, metric: str) -> list[Note]:
         """What a row of this index rests on."""
@@ -315,7 +344,7 @@ def fit(
             details = {"rows": int(wrong[:, at].sum())}
             refuse("missing_values", field=role, value=name, route=route, details=details)
     y, x = values[kept, 0], values[kept, 1:]
-    constant, weights, covariance, means, spreads = _weights(
+    constant, weights, covariance, means, scatter = _weights(
         y, x, outcome, columns, len(short_term)
     )
     return Index(
@@ -329,7 +358,7 @@ def fit(
         left_out=int((~kept).sum()),
         tenths=_tenths(columns, x, y, constant + x @ weights),
         means=tuple(means.tolist()),
-        spreads=tuple(spreads.tolist()),
+        scatter=tuple(map(tuple, scatter.tolist())),
     )
 
 
@@ -354,9 +383,9 @@ def load(saved: Mapping[str, object]) -> Index:
     if any(found.covariance[at][at] < 0.0 for at in range(size)):
         raise ValueError("the index has a weight with a negative variance")
     fitted = 0 if found.units is None else size - 1
-    if len(found.means) != len(found.spreads) or len(found.means) != fitted:
-        raise ValueError("the index has a column without a mean or a spread")
-    if not all(spread > 0.0 for spread in found.spreads):
+    if len(found.means) != fitted or [*map(len, found.scatter)] != [fitted] * fitted:
+        raise ValueError("the index has a column without a mean, or a covariance of the wrong size")
+    if any(found.scatter[at][at] <= 0.0 for at in range(fitted)):
         raise ValueError("the index has a column with no spread")
     if found.check is not None and not found.check.is_of(found):
         raise ValueError("the check in the index is of another index")
@@ -417,8 +446,8 @@ def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -
 def _weights(
     y: np.ndarray, x: np.ndarray, outcome: str, columns: tuple[str, ...], short: int
 ) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """The constant, the weights, their covariance as `Index` holds it, and each column's mean and
-    standard deviation.
+    """The constant, the weights, their covariance as `Index` holds it, each column's mean, and the
+    columns' covariance over the past users.
     """
     n, p = x.shape
     if n <= p + 1:
@@ -457,10 +486,10 @@ def _weights(
     back = np.diag(np.concatenate([[largest], largest / size]))  # to the columns as they are
     back[0, 1:] = -(x[0] + mean) * largest / size
     coefficients = back @ b
-    spreads = size * np.linalg.norm(z[:, 1:], axis=0) / np.sqrt(n - 1)
+    scatter = size[:, None] * (z[:, 1:].T @ z[:, 1:]) * size[None, :] / (n - 1)
     back[0, 1:] = 0.0  # its error is kept at the past users' means, not at 0
     covariance = back @ v @ back.T
-    return float(y[0] + coefficients[0]), coefficients[1:], covariance, x[0] + mean, spreads
+    return float(y[0] + coefficients[0]), coefficients[1:], covariance, x[0] + mean, scatter
 
 
 def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -> NoReturn:

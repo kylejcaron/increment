@@ -122,11 +122,11 @@ check
 ```text
 checked on 4 past experiments, 4 treatment arms
 
-experiment  users  lift gap  0.95 interval   diff gap  0.95 interval    level
-coupon      20000  +0.1%     -0.9% to +1.2%  +0.185    -0.791 to +1.16  +0.7%
-paywall     20000  +0.5%     -0.5% to +1.5%  +0.375    -0.479 to +1.23  +0.1%
-bundles     20000  +0.3%     -0.8% to +1.3%  +0.262    -0.693 to +1.22  +0.2%
-onboarding  20000  +1.1%     +0.0% to +2.1%  +1.06     +0.109 to +2.01  +0.1%
+experiment  users  lift gap  0.95 interval   diff gap  0.95 interval    level  shift
+coupon      20000  +0.1%     -0.9% to +1.2%  +0.185    -0.791 to +1.16  +0.7%  0.00
+paywall     20000  +0.5%     -0.5% to +1.5%  +0.375    -0.479 to +1.23  +0.1%  0.00
+bundles     20000  +0.3%     -0.8% to +1.3%  +0.262    -0.693 to +1.22  +0.2%  0.00
+onboarding  20000  +1.1%     +0.0% to +2.1%  +1.06     +0.109 to +2.01  +0.1%  0.01
 ...
 in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain (p = 0.62)
 ...
@@ -143,6 +143,7 @@ of the call to launch ('higher'): precision 100%, recall 100%
 
 - **The gap**: how much larger the outcome's lift was than the index's; `diff gap` the same for differences. Several treatment arms get a row each.
 - **The level**: control's mean outcome over its mean index, less one.
+- **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. The print also gives the average gap in the outcome's units, and in how many arms the index moved: a wrong weight can show only there.
 
 To judge a check, set three things beside the effect you want to claim:
@@ -191,7 +192,7 @@ A row needs every column of the index, over the same window as the past users ha
 - **A warehouse.** Give an `incr.Exposures` with a measure for each column, named as in the index. Users whose window is not over are left out. To fit, fetch rows first: `exposures.units().to_pyarrow()`.
 - **A table by user and day.** Pass `days=`, the window of the columns: `incr.long_term(index, days=14)`. Each column is added up over the user's first `days`, so a yes/no column must be 1 on one day at most. A transformed column is added up wrongly, and an index with a covariate cannot be read this way.
 
-In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3.
+In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. `inputs_shift` is the same for all the columns at once, less what chance alone gives; it is empty for a column you scored.
 
 ## What should decide
 

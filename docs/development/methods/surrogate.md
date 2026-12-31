@@ -84,7 +84,7 @@ The code applies the two-part rule twice (the arms, then the result with `w`), w
 
 **Finding.** The method is `index`. A row has a level, a side, a p-value and a finding as a mean of its role does, checked or not; a primary or a guardrail adds to a verdict the sentence that it rests on a prediction. Without a role the finding of a tested row is `reported`, with no word of "higher" or "lower". Where `by=` selects rows under a false-discovery rate, long-term rows without a role are a family of their own: they conclude nothing, so beside the other metrics they would use up rejections that no claim shows, and change what those metrics claim.
 
-**Full detail** adds `furthest_input` and `furthest_input_shift`: the input `j` with the largest `|m_cj − mean_j| / sd_j` against the past users' mean and standard deviation, and that ratio. It decides nothing.
+**Full detail** adds `furthest_input` and `furthest_input_shift`: the input `j` with the largest `|m_cj − mean_j| / sd_j` against the past users' mean and standard deviation, and that ratio. It also adds `inputs_shift`, the joint shift: the square root of `δᵀΣ⁻¹δ − tr(Σ⁻¹C)/n_c − p/n`, floored at zero, with `δ` the control means less the past users' means, `Σ` the past users' covariance, `C` control's covariance, `n_c` control's users, `n` the past users and `p` the number of columns. It decides nothing.
 
 ## 3. The check
 

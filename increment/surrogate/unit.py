@@ -132,9 +132,9 @@ def _cell(key: Key, *pair: object, **given: object) -> Cell:
 
 
 def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
-    """The cell whose row names the input whose mean in control lies furthest from its history."""
-    name, shift = index.furthest(control)
-    added = {"furthest_input": name, "furthest_input_shift": shift}
+    """The cell whose row names the inputs: the one whose mean in control lies furthest from its
+    history, and how far all of them lie together."""
+    added = index.extras(control)
 
     def cut(test: Test) -> Row:
         row = cell.cut(test)

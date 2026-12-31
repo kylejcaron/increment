@@ -110,6 +110,11 @@ _TABLE = {
         "furthest_input_shift",
     ): "how far control's mean of furthest_input is from the past users' mean of it, in their "
     "standard deviations",
+    (
+        "inputs_shift",
+    ): "how far control's means of the index's columns lie from the past users', all "
+    "together, in the standard deviations of the weighted sum of columns that shows it most, less "
+    "what chance alone gives; empty for a column you scored",
     ("run",): "the run of the store that the row is from",
     ("saved",): "when that run was saved",
     # Words that stand in the cells of a table.
