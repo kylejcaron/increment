@@ -14,6 +14,7 @@ from scipy import stats
 import increment as incr
 from increment.cells import Needs
 from increment.reading import read
+from increment.result import DEGREES
 
 SIZES = {"eu": (60, 60, 60), "us": (90, 80, 50), "apac": (60, 49, 60)}  # units of a, b and c
 
@@ -177,9 +178,12 @@ def test_whole_clusters_are_counted_within_each_segment(design):
     result = analyze(STORES, spec)
     for segment in SIZES:
         alone = incr.analyze(STORES.filter(country=segment), spec.replace(segment_correction=None))
-        assert [replace(row, segment=None) for row in result.rows if row.segment == segment] == [
-            replace(row, segment=None) for row in alone.rows
-        ]
+        own = [row for row in result.rows if row.segment == segment]
+        # A segment's row also holds the degrees of freedom that segments are compared with.
+        shown = [{k: v for k, v in row.extra.items() if k not in DEGREES.values()} for row in own]
+        assert [
+            replace(row, segment=None, extra=extra) for row, extra in zip(own, shown, strict=True)
+        ] == [replace(row, segment=None) for row in alone.rows]
     assert {row.clusters_control for row in result.rows} == {30}
 
 
