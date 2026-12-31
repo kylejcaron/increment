@@ -297,6 +297,7 @@ Each code was recorded by the saved call named, unless marked *read*. Codes of d
 | not a dataframe | `source.frame.input_type` | `refuse.argument_types` |
 | retention without a band | `frame.metric.type_retention_needs` | `doc.summary_refuses_days` |
 | a window on a quantile | `frame.metric.window_days_supported` | `doc.summary_refuses_days` |
+| a band on another kind (0.1; see §2.8) | `frame.metric.sets_threshold_days` | `doc.summary_refuses_days` |
 | band start negative; end not above start | `definition.retention.threshold_days_non_negative`, `definition.retention.threshold_days_lower_bound_non_negative`, `definition.retention.threshold_days_upper_exceeds_lower` | `option.threshold_days` |
 | retention under encouragement | `readout.encouragement.retention` | `combo.encouragement_panel` |
 | a covariate on a windowed or retention metric | `frame.validation.from_unit_panel` | `refuse.declarations` |

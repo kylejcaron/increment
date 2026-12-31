@@ -445,7 +445,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `covariate_missing` | an empty covariate `"refuse"`s the call, or is filled: `"indicator"`, `"mean"`, `"zero"` ([which one](guides/covariates.md)) | `"refuse"` |
 | `cap`, `floor` | limits on a unit's value, for a mean | |
 | `days` | count only so many days, the day of exposure first. In a warehouse the measure has this option | every day |
-| `band` | count from one day up to another: `band=(21, 28)` is days 21 to 27, the day of exposure being 0, and `band=21` day 21 and every later one. For a mean, a ratio, a custom metric and retention; a conversion from a later day on is retention. In a warehouse the measure has this option | every day |
+| `band` | count from one day up to another: `band=(21, 28)` is days 21 to 27, the day of exposure being 0; the second number is the first day left out, and `band=21` day 21 and every later one. For a mean, a ratio, a custom metric and retention; a conversion from a later day on is retention. In a warehouse the measure has this option | every day |
 | `method` | `"exact"`: a conversion is always tested exactly | exact below about 2,100 conversions per arm |
 | `prior` | `incr.bayes.Normal(mean, sd)`, `incr.bayes.StudentT(df, scale)`, `incr.bayes.Mixture(weights, means, sds)` | |
 | `takes` | for `incr.custom`: `"arms"`, or `"units"` for a function that needs everyone at once | `"arms"` |
@@ -487,7 +487,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=`, `band=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate or `trend=`, and a window (`days=`, `band=`) or retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
 
 ## The words in a result
 

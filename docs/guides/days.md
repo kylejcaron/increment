@@ -46,7 +46,7 @@ effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
-`days=7` and `band=(0, 7)` are one window, which a mean saves and prints as `days=7`; `band=0` is no window at all. `days=` counts each user's first days, `band=` from one day up to another, on a mean, a ratio and `incr.custom` as on retention.
+`days=7` and `band=(0, 7)` are one window, which a mean saves and prints as `days=7`. On a mean, a ratio and `incr.custom`, `band=0` is no window at all. `days=` counts each user's first days, `band=` from one day up to another, on a mean, a ratio and `incr.custom` as on retention.
 
 A user whose window is not over by the last day in the table is left out of that metric. With a window that ends, every user counted had the same number of days; `band=7` has no end, and who entered earlier had more days to come back. A note says so when more than one in ten is left out.
 
@@ -75,6 +75,8 @@ For a chart with a line for each arm, `to_frame(detail="full")` has `control` an
 | `"cumulative"` | everything up to that day |
 | `"daily"` | that day's data alone |
 | `"completed"` | everything up to that day, of the users whose window is over by then |
+
+Under `"daily"`, a window that starts after the day of exposure is refused, as `band=21` is: use `"cumulative"` for it, or `"completed"` when it has an end.
 
 Every such row reads `monitoring`: it is for watching and concludes nothing, because looking every day would find something by chance. To stop early, plan [looks](looks.md).
 

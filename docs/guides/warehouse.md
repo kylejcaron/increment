@@ -71,7 +71,7 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 | `incr.measure.count`, `incr.measure.occurred`, `incr.measure.distinct` | how many events; whether any; how many different values |
 | `incr.measure.latest` | a trait before exposure, such as the plan: for `covariate=` or `by=` |
 
-`days=7` reads the day of exposure and the 6 after it, `band=(21, 28)` days 21 to 27, as in `incr.measure.total(payments, "amount", band=(21, 28))`, and `pre_days=7` the days before. Every measure but `latest` takes them. `where=` keeps some events: `where=payments.table.amount > 20`. An event with an empty amount refuses the call; `missing="skip"` on the measure leaves out that event and keeps the user, and a note counts such events; `missing="zero"` counts it as 0. No events count as 0; `no_rows="missing"` leaves the user out instead.
+`days=7` reads the day of exposure and the 6 after it, `band=(21, 28)` days 21 to 27, the second number being the first day left out, as in `incr.measure.total(payments, "amount", band=(21, 28))`, and `pre_days=7` the days before. Every measure but `latest` takes them. `where=` keeps some events: `where=payments.table.amount > 20`. An event with an empty amount refuses the call; `missing="skip"` on the measure leaves out that event and keeps the user, and a note counts such events; `missing="zero"` counts it as 0. No events count as 0; `no_rows="missing"` leaves the user out instead.
 
 **Three days to get right**
 
