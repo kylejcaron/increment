@@ -44,7 +44,11 @@ def checks(page: Page) -> Section:
             f"(p = {p_text(sizes.p_value)})."
         )
     tone = {"consistent": "good", "mismatch": "bad"}.get(sizes.finding, "open")
-    parts = [h("p", text, class_=f"verdict {tone}"), h("p", why), _sizes(sizes)]
+    parts = [
+        h("p", text, class_=f"verdict {tone}"),
+        h("p", why),
+        _sizes(sizes, pairs=page.first.spec.design.kind == "interleaved"),
+    ]
     if shares is not None and shares.rows:
         drawn = _share_drawing(page, shares.rows)
         parts += [h("h3", "Arm sizes by day"), drawn, csv_link(shares.rows, SHARES)]
@@ -54,7 +58,7 @@ def checks(page: Page) -> Section:
     return Section("Data checks", joined(parts))
 
 
-def _sizes(sizes: object) -> Html | None:
+def _sizes(sizes: object, *, pairs: bool) -> Html | None:
     if not sizes.counts:
         return None
     total = 0 if straddled(sizes) else sum(sizes.counts.values())
@@ -62,7 +66,9 @@ def _sizes(sizes: object) -> Html | None:
     first = sum(then.values())
     return table(
         [
-            *("Arm", "Clusters" if sizes.clusters else "Units", "Share", "Planned"),
+            "Arm",
+            "First picks" if pairs else "Clusters" if sizes.clusters else "Units",
+            *("Share", "Planned"),
             *([f"Of the first {first:,}"] if then else []),
         ],
         [

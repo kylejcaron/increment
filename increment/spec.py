@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Any, NoReturn, TypedDict, Unpack
 
 from increment import __version__, _units
-from increment.design import Encouragement, Observational, Randomized, Sequential, label
+from increment.design import (
+    Encouragement,
+    Interleaved,
+    Observational,
+    Randomized,
+    Sequential,
+    label,
+)
 from increment.errors import (
     ALTERNATIVES,
     check_alpha,
@@ -32,7 +39,10 @@ GOOD = {"greater": "higher", "less": "lower"}  # the good side a one-sided `alte
 COLUMNS = ("arm", "unit", "by", "exposed", "date")
 FORMAT = 1  # of saved files; a file with another number is refused
 UNIT_VALUES = ("prior", "index")  # the options of a metric whose values are a unit's
-VALUES = {value.kind: value for value in (Randomized, Encouragement, Observational, Sequential)}
+VALUES = {
+    value.kind: value
+    for value in (Randomized, Encouragement, Interleaved, Observational, Sequential)
+}
 _UNSET: Any = None
 
 

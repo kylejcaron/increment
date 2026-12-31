@@ -46,8 +46,9 @@ def analyze(  # noqa: PLR0913
     """Compare every arm with control on each metric, and decide if the metrics have roles.
 
     `data` is a polars, pandas or pyarrow table with one row per unit, or per unit and
-    day when `date` names the column of days; a `Summary`; or for a switchback schedule a table of
-    its steps or events, which may lie in a warehouse. The keywords are those of `Spec`, whose
+    day when `date` names the column of days, or per unit and ranker with `incr.Interleaved`; a
+    `Summary`; or for a switchback schedule a table of its steps or events, which may lie in a
+    warehouse. The keywords are those of `Spec`, whose
     defaults they take: `arm` is the column of arms and `control` the arm the others are compared
     with. A `spec` holds them as one value; what it leaves out may be given.
 
