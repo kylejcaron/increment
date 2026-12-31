@@ -935,3 +935,57 @@ def test_the_printed_gap_of_a_check_is_named_only_with_a_prediction():
     primary = incr.long_term(index, role="primary", better="higher")
     named = str(incr.analyze(table, metrics=[primary], design=HALF, **ARMS))
     assert _signed(low) in named and _signed(high) in named
+
+
+@pytest.mark.parametrize("scale", [0.2, 1.0, 20.0], ids=["close", "brief", "wide"])
+@pytest.mark.parametrize("se", [1e-5, 1e-3, 1e-2, 1e3])
+def test_the_spread_mean_is_the_closed_form_at_any_size_of_error(se, scale):
+    from increment.surrogate import slope
+
+    # Four equal errors; the brief's gaps are its pattern at a standard error of 0.01.
+    gaps = scale * se * np.array([1.0, -2.0, 3.0, 0.0])
+    v = se * se
+    ss = float(((gaps - gaps.mean()) ** 2).sum())
+    expected = ss * stats.chi2.cdf(ss / v, 1) - v * stats.chi2.cdf(ss / v, 3)
+    spread = slope.spread_mean((gaps - gaps.mean()) ** 2, np.full(4, v), np.arange(4), 3)
+    assert spread == pytest.approx(expected, rel=1e-6)
+
+
+def test_the_spread_mean_is_zero_when_no_residual_is_above_zero():
+    from increment.surrogate import slope
+
+    assert slope.spread_mean(np.zeros(4), np.full(4, 1e-4), np.arange(4), 3) == 0.0
+
+
+def test_the_diff_clause_counts_the_experiments_its_range_rests_on():
+    from increment import words
+    from increment.cells import Note
+
+    # Five experiments carry a difference; one has no lift, so four carry a lift.
+    note = Note(
+        "checked",
+        "",
+        "y",
+        details={
+            "experiments": 4,
+            "experiments_diff": 5,
+            "new_gap_lift": None,
+            "new_gap_diff": (-0.1, 0.1),
+        },
+    )
+    assert words._past("y", [note], "diff") == (
+        "allowing for what 5 past experiments cannot rule out, a new experiment's difference "
+        "lies between 0.1 lower and 0.1 higher than the predicted one"
+    )
+    few = Note(
+        "checked",
+        "",
+        "y",
+        details={
+            "experiments": 2,
+            "experiments_diff": 2,
+            "new_gap_lift": None,
+            "new_gap_diff": None,
+        },
+    )
+    assert "too few" in words._past("y", [few], "lift")
