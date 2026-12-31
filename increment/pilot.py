@@ -538,6 +538,11 @@ def _uptake(table: UnitTable, control: str) -> float:
     known = ~np.isnan(took)
     totals = np.bincount(table.arm[known], weights=took[known], minlength=len(table.arms))
     counts = np.bincount(table.arm[known], minlength=len(table.arms))
+    if not counts.all():
+        arm = table.arms[int(np.flatnonzero(counts == 0)[0])]
+        reason = f"no unit of {arm} has its uptake window over by the last day"
+        route = "a smaller uptake_days=, or data= with days past each unit's first exposure"
+        refuse("out_of_range", field="uptake", value=metric.outcome, route=route, reason=reason)
     shares = {
         arm: Fraction(int(total), int(count))
         for arm, total, count in zip(table.arms, totals, counts, strict=True)

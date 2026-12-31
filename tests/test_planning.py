@@ -869,6 +869,17 @@ def test_uptake_from_a_table_of_days_counts_takers_within_their_days():
     assert found.uptake == pytest.approx(3 / 4 - 2 / 4, rel=1e-12)
 
 
+def test_uptake_with_no_unit_whose_window_is_over_is_refused_not_divided():
+    """Every row is on 3 March, so a 7-day uptake window is over for no unit: the share is refused."""
+    first_day = UPTAKE_DAILY.filter(pl.col("day") == DAY.date())
+    design = incr.Encouragement(uptake="took", uptake_days=7)
+    with pytest.raises(OutOfRange) as refused:
+        Baseline.from_data(
+            first_day, incr.mean("spent", days=1), arm="arm", control="c", design=design, **DAYS
+        )
+    assert refused.value.field == "uptake"
+
+
 @pytest.mark.integration
 def test_a_table_of_days_and_the_same_users_in_a_warehouse_give_one_baseline():
     con = connect()
