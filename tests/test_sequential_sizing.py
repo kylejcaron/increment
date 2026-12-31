@@ -397,3 +397,19 @@ def test_segments_are_left_out_together_with_their_column():
     assert "sequential=" in caught.value.route
     plain = incr.Sequential(method="asymptotic")
     assert incr.sample_size(MEAN, declared.replace(by=None, sequential=plain), lift=0.1).n_total
+
+
+def test_a_skewed_mean_under_looks_has_a_smallest_effect_below_the_peak_of_its_power():
+    """A look leaves skewed units out, more as the spread grows: the power peaks near 0.968, at a
+    smaller increase than a plan read once would."""
+    guard = incr.mean("y", role="guardrail", better="higher", margin_diff=25.0)
+    design = incr.Randomized(**HALVES)
+    declared = spec(guard, looks=1, design=design)
+    baseline = incr.Baseline.mean(20.0, 20.0, skewness=2.0)
+    sizes = {"n_control": 50, "n_treatment": 20}
+    found = incr.mde(baseline, declared, **sizes, power=0.966)
+    assert incr.power(baseline, declared, lift=found.lift, **sizes).power >= 0.966
+    assert incr.power(baseline, declared, lift=0.9 * found.lift, **sizes).power < 0.966
+    with pytest.raises(incr.OutOfRange) as refused:
+        incr.mde(baseline, declared, **sizes, power=0.975)
+    assert refused.value.field == "power"

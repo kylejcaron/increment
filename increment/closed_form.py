@@ -520,9 +520,27 @@ class Effects:
             control, treatment = self.arms.analysed
             turn = treatment / control / (-model.null_lift - 1.0) - 1.0
             best = min(best, max(turn, 0.0))
+            # A look leaves skewed units out, more as the spread changes: its peak is then not there.
+            if model.chance is not None and self.power(best) < model.target:
+                best = self._highest()
         if (most := self.power(best)) < self.model.target:
             self.refuse("unattainable", reached=most)
         return best
+
+    def _highest(self) -> float:
+        """An increase with the power asked for, else the one found with the most."""
+        low, high = 0.0, math.log1p(self.farthest())
+        # Whole units left out make small steps in the power: a coarse grid finds its one hump, and
+        # finer ones around the best point climb it to within such a step.
+        for _ in range(4):
+            tried = np.expm1(np.linspace(low, high, 17)).tolist()
+            powers = [self.power(lift) for lift in tried]
+            passing = (at for at, power in enumerate(powers) if power >= self.model.target)
+            at = next(passing, int(np.argmax(powers)))
+            if powers[at] >= self.model.target:
+                break
+            low, high = math.log1p(tried[max(at - 1, 0)]), math.log1p(tried[min(at + 1, 16)])
+        return tried[at]
 
     def refuse(self, reason: str, **details: object) -> NoReturn:
         """Say that no effect is the answer."""

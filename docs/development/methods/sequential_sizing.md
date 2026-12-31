@@ -47,6 +47,12 @@ A look tests the gap between treatment and `r0` times control. At the last look 
 
 from 0, with `v_t = v · max(1, r)²` for a mean or a ratio, and `v_t = v · p_t (1 - p_t) / (p (1 - p))` for a rate `p = m`, `p_t = p r`. `m (r - r0)` is computed as `m r0 · expm1(d)`, `d = ln r - ln r0`, so that a lift beside the null keeps its digits.
 
+For a margin `δ` on the difference (planning note §3.3.1) the look tests treatment less control less `δ`, and control's variance has weight 1 where it had `r0²`:
+
+`z = (m (r - 1) - δ) / √(v_t / n_t + v / n_c)`
+
+`v_t`, the boundary (§2.1) and the cut of skewed values (§2.4) are as above.
+
 **Not as in 0.1, ruled.** 0.1 plans on the log ratio (`pc:1426-1480`, `pc:2081-2087`), as one test at the end is analysed:
 
 `z = d / √(v_t / (n_t m² r²) + v / (n_c m²))`
@@ -120,6 +126,8 @@ This is an approximation, checked by simulating counts: §7. It errs to the safe
 - The floor only adds looks as arms grow.
 - Where units are held back (§2.4) the larger arm's part rises with the units, but a larger increase also raises the skewness of both arms together and so lowers it. No argument covers that; it was computed: 67,200 powers over skewness -2 to 33, rates 0.01 to 0.9, shares 0.02 to 0.98, 1, 5 and 14 looks and each side, and none falls by more than 3e-12 from one size or lift to the next.
 
+On the difference, a mean or a ratio with a margin above control's average is an exception: where units are held back (§2.4) its power can peak away from the planning note's turning lift (§3.3.1), so when the power there falls short the peak is sought over all increases, on a grid refined around its best point.
+
 So bisection finds the first size and the smallest lift, by the planning note's search. For the exact method the cost of the prior moves too; there it was checked on each size from 20 to 499 of three plans, where power fell only below 0.0022, less than any level a plan asks for.
 
 | Question | Answer |
@@ -150,7 +158,6 @@ The spec's own rules (clusters, a prior, a quantile, several arms under the asym
 
 | Condition | Here | 0.1 | |
 |---|---|---|---|
-| `margin_diff` under the asymptotic method: a look tests it, but it cannot be sized yet, with or without looks | `unsupported`, `margin_diff` | the spec is refused | read |
 | `looks` above 256 | `out_of_range`, `looks` | `power.boundary_crossing_quadrature`; answered when the counts merge into fewer looks | ran |
 | a lift above 10^6, or more than 10^12 units an arm | `out_of_range`, the planner's | answered | ran |
 | fewer units in an arm than the floor (§2.1), asymptotic | `out_of_range`, `n_control` or `n_treatment` | below 2: `power.core.n_per_arm_min` | ran |
