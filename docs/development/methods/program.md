@@ -114,7 +114,7 @@ The ends of a lift average are Student's t on the Satterthwaite degrees of freed
 
 The scale follows the experiments' precision, `a = 3 * median(se)`, and the factor 3 is chosen, not derived.
 
-The hyperparameters are integrated on a grid over `(mu, s, b - s, p)`. Axes `s` and `b - s` are Gauss and Legendre's rule in a transformed variable: centre plus scale times `sinh(t)`, with zero as the centre and the smallest standard error as scale. `mu` uses the same transform, with the precision-weighted mean and its standard error as centre and scale in the first pass only; after each pass its centre moves to the density's top. `p` has evenly spaced nodes, with no transform. The sinh spacing is fine near the centre and wide far off. Ten narrowing passes fit a coarse grid of `(13, 9, 9, 9)` nodes, keep each axis's range where the density is within 12 (log) of its top, and shrink the box to that range, keeping one node beyond it on each side. The last grid is `(24, 12, 12, 12)` on the shrunk box.
+The hyperparameters are integrated on a grid over `(mu, s, b - s, p)`. Axes `s` and `b - s` are Gauss and Legendre's rule in a transformed variable: centre plus scale times `sinh(t)`, with zero as the centre and the smallest standard error as scale. `mu` uses the same transform, with the precision-weighted mean and its standard error as centre and scale in the first pass only; after each pass its centre moves to the density's top. `p` uses Gauss and Legendre's rule directly, with no transform. The sinh spacing is fine near the centre and wide far off. Ten narrowing passes fit a coarse grid of `(13, 9, 9, 9)` nodes, keep each axis's range where the density is within 12 (log) of its top, and shrink the box to that range, keeping one node beyond it on each side. The last grid is `(24, 12, 12, 12)` on the shrunk box.
 
 Given the hyperparameters, each true effect is a two-part Normal mixture with a closed-form mean and variance. Each node's posterior share weights those. `mu` is summarised by its mean and variance over the grid. The next effect's ends are the quantiles of the mixture over all nodes. The total's point is the weighted sum of the effects, and given the hyperparameters the total is taken as Normal with the variance of that sum; its ends are the quantiles of that Normal mixed over the grid.
 
@@ -192,6 +192,8 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 - A warehouse: the same saved result; its measured days are in `provenance["measures"]`.
 
 ## 11. What was measured
+
+The Next and Total columns below were measured under the exact integration that the grid replaced; section 5 gives how far the grid moves those numbers. They were not re-run on the grid.
 
 The simulation is [simulate_track_record.py at d7195c0da](https://github.com/kylejcaron/increment/blob/d7195c0daa7050d120b92cfd0e27b944ebb48f5d/scripts/simulate_track_record.py). It ran with seed 20261230 and 200 programmes a setting, each through `incr.analyze`, `incr.Store` and `incr.program.record`: the first fourteen settings at package commit `d0a94356c`, the five added at `6eb5060ac`. No package code changed between them. The rows with looks were run under the look correction that the record applied from ten experiments on, before it was removed (section 6). They describe that method. The plain averages with looks at ten or more experiments have not been simulated since.
 
