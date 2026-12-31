@@ -808,6 +808,26 @@ def test_a_row_whose_interval_holds_its_null_has_no_tipping_gap():
     assert result.to_frame(detail="full").row(0, named=True)["tipping_gap"] is None
 
 
+def test_a_null_of_zero_on_a_non_positive_control_tips_on_the_difference():
+    from increment import words
+
+    # The outcome and its index sit below zero, so no ratio exists: the gap is on the difference.
+    shift = -100.0
+    index = incr.surrogate.fit(past(20_000, seed=5).with_columns(y=pl.col("y") + shift), **FIT)
+    table = experiment(moved=0.6).with_columns(y=pl.col("y") + shift)
+    result = incr.analyze(
+        table, metrics=[incr.long_term(index, role="primary", better="higher")], design=HALF, **ARMS
+    )
+    row = result.to_frame(detail="full").row(0, named=True)
+
+    assert result.rows[0].scale == "diff" and result.rows[0].lift is None
+    assert row["diff_lower"] > 0
+    assert row["tipping_gap"] == pytest.approx(0.0 - row["diff_lower"], rel=1e-12)
+    sentences = words.on_prediction(result.spec, result.decision, result.rows, result.notes)
+    assert f"more than {abs(row['tipping_gap']):.3g} lower than the predicted one" in sentences[1]
+    assert "unless the outcome's difference" in sentences[1]
+
+
 def test_the_tipping_gap_from_a_summary_is_the_one_from_the_table():
     index = _past_index()
     metric = incr.long_term(index, role="primary", better="higher")

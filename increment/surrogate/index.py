@@ -188,6 +188,7 @@ class Index(Printed):
                 message += "; this row's interval includes none of it"
             details = {
                 "experiments": pooled.experiments,
+                "experiments_diff": self.check.pooled("diff").experiments,
                 "gap": None if pooled.mean is None else math.expm1(pooled.mean),
                 "spread": pooled.spread,
                 # as `outliers` counts

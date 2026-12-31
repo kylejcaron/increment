@@ -457,9 +457,11 @@ def tipping_gap(row: Row, test: Test) -> float | None:
     """How far the outcome may move from the shown end nearer the null before the finding flips.
 
     It is the way from that end to the null on the scale of the test: a ratio for a lift, a
-    difference for a diff. None where the interval holds the null, or no such end is shown.
+    difference for a diff. A null of 0 means the same on both, so the row's own scale is used
+    there. None where the interval holds the null, or no such end is shown.
     """
-    effect = {"lift": row.lift, "diff": row.diff}.get(test.scale)
+    scale = row.scale if test.null == 0 else test.scale
+    effect = {"lift": row.lift, "diff": row.diff}.get(scale)
     if effect is None or effect.point is None:
         return None
     lower, upper = test.shown(effect.lower, effect.upper)
@@ -471,7 +473,7 @@ def tipping_gap(row: Row, test: Test) -> float | None:
         end = upper
         if end is None or end >= test.null:
             return None
-    if test.scale == "diff":
+    if scale == "diff":
         return test.null - end
     return (1.0 + test.null) / (1.0 + end) - 1.0
 

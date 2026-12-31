@@ -157,8 +157,6 @@ FINDINGS = {
     "conclusion drawn from it",
     "verdict_on_prediction": "the verdict rests on a prediction of a long-term outcome, so it holds "
     "only under the conditions that the note on that metric's row states",
-    "tips_at": "how far the outcome may move from its prediction before the finding flips, beside "
-    "how far one past experiment has moved on the same scale",
     "consistent": "the arm sizes are not shown to differ from the planned shares",
     "mismatch": "the arm sizes do not fit the planned shares: a gap this large is unlikely to be "
     "chance",
@@ -329,16 +327,18 @@ def _past(metric: str, notes: "Sequence[cells.Note]", scale: str) -> str:
     check = next((one for one in notes if one.code == "checked" and one.metric == metric), None)
     if check is None:
         return "no past experiment shows how large the gap has been"
-    count, ends = check.details["experiments"], check.details[f"new_gap_{scale}"]
+    count = check.details["experiments" if scale == "lift" else "experiments_diff"]
+    ends = check.details[f"new_gap_{scale}"]
     if ends is None:
-        if 0 < count < 4:
+        # A range exists from four experiments on, so any count here is too few.
+        if count:
             return f"the {count} past experiments are too few to show how large the gap has been"
         return "no past experiment shows how large the gap has been"
     noun = "ratio" if scale == "lift" else "difference"
     low, high = ends
     return (
-        f"allowing for what {count} past experiments cannot rule out, one experiment's {noun} "
-        f"lay between {_way(low, scale)} and {_way(high, scale)}"
+        f"allowing for what {count} past experiments cannot rule out, a new experiment's {noun} "
+        f"lies between {_way(low, scale)} and {_way(high, scale)} than the predicted one"
     )
 
 

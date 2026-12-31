@@ -217,7 +217,7 @@ bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        n
 effects are lifts, relative to control; 95% intervals
 decision: pass
 The verdict rests on a prediction of a long-term outcome, so it holds only under the conditions that the note on that metric's row states. Predicted: revenue_180d (predicted).
-revenue_180d (predicted) stays better unless the outcome's treatment-to-control ratio is more than 0.3% lower than the predicted one, allowing for what 5 past experiments cannot rule out, one experiment's ratio lay between 0.4% lower and 1.4% higher.
+revenue_180d (predicted) stays better unless the outcome's treatment-to-control ratio is more than 0.3% lower than the predicted one, allowing for what 5 past experiments cannot rule out, a new experiment's ratio lies between 0.4% lower and 1.4% higher than the predicted one.
 arm sizes: consistent with each unit drawn on its own at these shares
 one_sided: the test looks one way, and the interval has only the end that it needs
 ...
