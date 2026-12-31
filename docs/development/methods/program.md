@@ -148,7 +148,7 @@ A reason ends an experiment's estimate or a line; a note names experiments and c
 ## 10. How it combines
 
 - Covariates: even arms are read as estimated; uneven arms plain. The lift limit applies to both.
-- Ratios: the same rules, with each measured column compared.
+- Ratios: the same rules as an ordinary mean.
 - Clusters: no cluster rule. Without arm errors the lift is averaged uncorrected, and no note says so; read plain, it gets `no_plain_estimate`.
 - Segments: the row with no segment is read; a result whose rows all have a segment gives `no_row`.
 - Looks: read plain and entered as measured (section 6), noted `monitored`.

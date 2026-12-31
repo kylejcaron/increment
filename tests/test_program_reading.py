@@ -50,6 +50,11 @@ CASES = [
         diff={"y": 1.0, "v": 0.5**2, "plain": False, "reason": None},
     ),
     case(
+        "observational-not-randomized",
+        result([arms_row()], design=incr.Observational(adjust=["x"])),
+        both={"reason": "not_randomized", "y": None},
+    ),
+    case(
         "covariate-even-as-estimated",
         result([arms_row()], COVARIATE),
         lift={

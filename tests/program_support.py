@@ -15,11 +15,13 @@ def row(arm="b", *, metric="y", **fields):
     return ResultRow(metric=metric, arm=arm, **fields)
 
 
-def result(rows, metrics=None, *, sequential=None, sample_ratio=CONSISTENT):
+def result(rows, metrics=None, *, sequential=None, design=None, sample_ratio=CONSISTENT):
+    if design is None and sequential is not None:
+        design = HALVES
     spec = incr.Spec(
         metrics=metrics or [incr.mean("y")],
         sequential=sequential,
-        design=HALVES if sequential is not None else None,
+        design=design,
     )
     return Result(
         rows=tuple(rows),
