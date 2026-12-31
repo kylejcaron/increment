@@ -127,8 +127,16 @@ def _rows(reading: Reading, spec: Spec) -> tuple[list[Row], list[Note]]:
     rows = settle(spec, cells)
     if reading.dates:
         rows = with_arms(rows, reading, spec)
+    withheld = {
+        (row.key.metric, row.key.arm, row.key.segment, row.key.date)
+        for row in rows
+        if row.reason == "weak_denominator"
+    }
     notes: list[Note] = []
     for note in (note for cell in cells for note in cell.notes):
+        where = (note.metric, note.arm, note.segment, note.date)
+        if note.code in compare.DENOMINATOR_CODES and where in withheld:
+            continue  # its ratio shows no interval
         # One about the whole result, such as who is compared, comes from each metric alike.
         if note.metric is not None or note not in notes:
             notes.append(note)

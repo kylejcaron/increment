@@ -46,6 +46,10 @@ DENSE = 412, 145  # least count at any level, and its growth with the critical v
 UNRELIABLE = 0.5  # standard error of a log ratio from which the lift is withheld
 IMPRECISE = 0.15  # relative standard error of a mean denominator worth a note (§12.6)
 SKEWED = 0.30  # skewness of a mean denominator worth a note (§12.6)
+# cautions about a ratio's interval, which a row that shows none does not take
+DENOMINATOR_CODES = frozenset(
+    {"imprecise_denominator", "skewed_denominator", "unchecked_denominator"}
+)
 FEW_CLUSTERS = 40  # both arms together
 UNBALANCED = 0.001  # p-value of a covariate's difference below which it is noted
 SMALL_ARM = 30  # units from which one covariate no longer narrows an interval too much

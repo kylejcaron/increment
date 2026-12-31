@@ -246,6 +246,22 @@ def test_a_weak_ratio_keeps_its_row_where_no_float_would_hold_its_interval():
     assert weak.effect == close((8.0 / 2.1) / (7.5 / 3.9) - 1)
 
 
+def test_a_withheld_ratio_says_nothing_of_a_denominators_interval():
+    """Its denominator is imprecise, but it shows no interval, so no caution is about one."""
+    data = pl.DataFrame(
+        {
+            "arm": ["c", "c", "t", "t"],
+            "y": [3.0, 4.5, 3.0, 5.0],
+            "w": [1.0, 2.9, 1.0, 1.1],
+        }
+    )
+    result = incr.analyze(data, arm="arm", control="c", metrics=[incr.ratio("y", "w")], alpha=1e-4)
+    (weak,) = result.rows
+    cautions = {note.code for note in result.notes if note.metric == weak.metric}
+    assert weak.reason == "weak_denominator"
+    assert not cautions & {"imprecise_denominator", "skewed_denominator", "unchecked_denominator"}
+
+
 def test_a_weak_ratio_whose_lift_no_float_holds_shows_its_difference_alone():
     """Its arms are near 1e-150 and 1e270, so the log of their ratio is past what expm1 takes."""
     control = arm([3e-150, 4.5e-150], [1.0, 2.9])
