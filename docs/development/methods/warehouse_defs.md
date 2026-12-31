@@ -47,7 +47,7 @@ A key written twice in one mapping is refused, not overwritten; an unknown key i
 | Aggregating anything but `count` needs a fact with a column | `definition.invalid` |
 | An exposure has either `sql` or `fact`; `filters` go with `fact` | `definition.exposure.*` |
 | A dimension with `validity` names `valid_from` and `valid_to`, or `changed_at`; none of its properties is static. Without it all are | `definition.dim.*` |
-| `ratio`: the two sides differ and have one window. `avg_calendar_day` is for a mean only | `definition.ratio.*` |
+| `ratio`: the two sides differ and may each have their own window. `avg_calendar_day` is for a mean only | `definition.ratio.*` |
 | `retention`: `threshold_days` is `a >= 0` or `[a, b]` with `0 <= a < b`; no `window_days` | `definition.retention.*` |
 | `window_days` is `n >= 1`, or `[a, b]` with `0 <= a < b`, ordered by the check of `threshold_days`; a pair on a `conversion` is refused with `window_days: b` for `[0, b]`, with `type: retention` and `threshold_days: [a, b]` for a later start, and with the words otherwise; a pair in shared metric definitions is `unsupported` | new |
 | `total` and `active` are figures of a period: no window, and no experiment may name them | `definition.total.*`, `definition.active.*` |

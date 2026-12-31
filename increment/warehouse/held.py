@@ -182,8 +182,6 @@ class Held:
             top, bottom = (same(one) for one in parts)
             if top == bottom:
                 blame(faults, metric, "its numerator and denominator are the same")
-            if top["window_days"] != bottom["window_days"]:
-                blame(faults, metric, "its numerator and denominator need the same window_days")
         elif kind in (*REPORTS, "retention") and metric["window_days"] is not None:
             blame(faults, metric, f"window_days does not go with type: {kind}")
         if kind == "retention" and band_days(metric["threshold_days"]) is None:

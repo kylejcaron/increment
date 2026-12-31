@@ -1659,8 +1659,8 @@ metrics:
     type: ratio
     preferred_direction: increase
     entity: user
-    numerator: {fact: paid, aggregation: sum, window_days: [1, 4]}
-    denominator: {fact: seen, window_days: [1, 4]}
+    numerator: {fact: paid, aggregation: sum, window_days: [2, 4]}
+    denominator: {fact: paid, aggregation: sum, window_days: 2}
 experiments:
   - name: checkout
     description: Whether the new checkout changes spend
@@ -1712,8 +1712,8 @@ def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs
             "before": measure.total(paid, pre_days=5, **AMOUNT),
             "bought": measure.occurred(paid, days=2, **AMOUNT),
             "back": measure.occurred(seen, band=(2, 4)),
-            "spend_later": measure.total(paid, band=(1, 4), **AMOUNT),
-            "visits": measure.count(seen, band=(1, 4)),
+            "later": measure.total(paid, band=(2, 4), **AMOUNT),
+            "first": measure.total(paid, days=2, **AMOUNT),
         },
         utc_offset=-5.5,
         observed_through="latest_event",
@@ -1736,8 +1736,8 @@ def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs
             incr.conversion("bought", role="secondary", better="lower"),
             incr.conversion("back", role="secondary"),
             incr.ratio(
-                "spend_later",
-                "visits",
+                "later",
+                "first",
                 name="per_visit",
                 role="guardrail",
                 better="higher",
