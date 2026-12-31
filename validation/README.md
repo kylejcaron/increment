@@ -58,7 +58,7 @@ own number of runs, and it shows only while the run agrees with the page:
 Progress goes to stderr. Each figure that does not agree or is not on its page, and each study
 that failed, is repeated under `Needs a look:` with its study, the page's number (`Docs say`),
 this run's number with one standard error after `±` (an exact sum has none), and `NO` or `not in
-docs` under `Match`. A figure with no row in a table is listed there too.
+docs` under `Match`. That goes for a figure with no row in a table too.
 
 The command exits 0 when every figure agrees, 1 when a figure is `NO` or `not in docs` or a study
 failed, and 2 for an unknown name or a `--runs` below 2. With no name, the command exits 1 when a
