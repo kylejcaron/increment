@@ -557,7 +557,8 @@ def test_a_merge_that_cannot_be_drawn_is_refused_without_repeating_an_id(given, 
     with pytest.raises(incr.InvalidArgument) as caught:
         assignment.interleave(*given)
     assert (caught.value.code, caught.value.field) == ("invalid_option", field)
-    assert caught.value.route and "90210" not in str(caught.value)
+    assert caught.value.route
+    assert not any(shown in str(caught.value) for shown in ("user-6", "90210"))
 
 
 def test_each_way_to_give_lists_wrongly_has_its_own_route():

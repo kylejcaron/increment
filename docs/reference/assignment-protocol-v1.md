@@ -68,7 +68,7 @@ The record does not include the unit ID or delivery metadata. Assignment is not 
 
 Text here means a string UTF-8 can encode, with no lone surrogates. The experiment key, unit ID, request ID, every ranker name and every item must be text that is not empty. Each merged row has exactly `experiment`, `request`, `item`, `position`, `ranker` and `pair`. It has no unit ID and no time; the log adds those.
 
-1. Sort the ranker names by their UTF-8 bytes. Call the first two `first` and `second`. Either list may be empty.
+1. Sort the two ranker names by their UTF-8 bytes. Call them `first` and `second`. Each has an array of items, never a single text. Either array may be empty.
 2. Keep one position in each list. At each step, move each position past items already placed. Then:
    - If both lists still have an item and the two differ, they form a pair. Draw a coin for the pair. A bucket below 5,000 places `first`'s item first; otherwise `second`'s item is first. Each item keeps its ranker and the pair's number.
    - Otherwise place the next item of the list that has one, once, with ranker and pair both `null`. This covers equal items, and the rest of a list after the other has run out.

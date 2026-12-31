@@ -33,7 +33,7 @@ merged.shown
 
 ## What to log
 
-Log one row per item shown, once per request. Log every row of `merged.rows()` with the user's id added, since a row does not hold it. A row names the experiment, the request, the item, its position from 0, its ranker (`None` for an item that belongs to neither) and its pair:
+**When you show a list,** log a row for each item shown: the row of `merged.rows()`, with the user's id added.
 
 ```python
 merged.rows()[1]
@@ -42,26 +42,11 @@ merged.rows()[1]
 {'experiment': 'ranking', 'request': 'req-81', 'item': 'a', 'position': 1, 'ranker': 'current', 'pair': 0}
 ```
 
-Log the request id on every click too. A reload shows the same list and does not log again. A second page merges the same two whole lists again, with the same ids, so it gives the same list. [The steps of the merge](#mix-the-lists) say what a ranker and a pair are.
+`position` counts from 0. `ranker` and `pair` are `None` for an item that belongs to neither. Log them now: later, nobody can tell from the clicks alone which ranker placed an item.
 
-## The table
+**When a user clicks,** log the user, the request id and the item.
 
-One row per user and ranker, and one column per metric: what that ranker's items earned from that user.
-
-| `user` | `ranker` | `clicks` |
-|---|---|---|
-| 1 | current | 3 |
-| 1 | new | 1 |
-| 2 | current | 0 |
-| 2 | new | 2 |
-| 3 | new | 4 |
-
-- A user with a row for one ranker only has 0 for the other. User 3 has 0 for `current`. That 0 is then treated like a written one: `floor=1` makes it 1.
-- A user with no row is not counted. A user who saw the list and clicked nothing needs a row with 0.
-- An empty value in a row that is there refuses the call. `missing="zero"` on the metric counts it as 0.
-- Two rows for one user and ranker are refused: add a user's rows up for each ranker first.
-
-A metric is a count, `incr.mean(column)`, or a yes or no, `incr.conversion(column)`. The table is a dataframe or a warehouse table.
+**On a reload,** call `interleave` again with the same request id and the same two lists: it gives the same merged list. If a list may have changed, keep the merged one and show that. **For a second page,** do the same with the two whole lists, and log only the rows of the page you show.
 
 ## From your log to the table
 
@@ -83,7 +68,8 @@ shown = pl.DataFrame(
     schema=["user", "request", "position", "item", "ranker", "pair"],
     orient="row",
 )
-shown = shown.unique()  # a reload logs its rows again; without this each click counts twice
+# A list that was logged twice would count its clicks twice.
+shown = shown.unique(["user", "request", "item"])
 clicked = pl.DataFrame(
     [("ann", 1, "b"), ("ann", 1, "c"), ("bob", 2, "a"), ("bob", 2, "e"), ("bob", 2, "b")],
     schema=["user", "request", "item"],
@@ -130,7 +116,26 @@ shape: (6, 3)
 
 The join starts from what was shown. Starting from the clicks would lose the users who clicked nothing, and make both means too high. The click on `c` counts for nobody, as `c` has no ranker.
 
-`per_user` is the table for `incr.analyze`, and `first_picks` goes into `incr.Interleaved`.
+`per_user` is the table for `incr.analyze`, and `first_picks` goes into `incr.Interleaved`. Its two names, `current` and `new`, are those of your rankers: change them if yours are called something else.
+
+## The table
+
+One row per user and ranker, and one column per metric: what that ranker's items earned from that user.
+
+| `user` | `ranker` | `clicks` |
+|---|---|---|
+| 1 | current | 3 |
+| 1 | new | 1 |
+| 2 | current | 0 |
+| 2 | new | 2 |
+| 3 | new | 4 |
+
+- A user with a row for one ranker only has 0 for the other. User 3 has 0 for `current`. That 0 is then treated like a written one: `floor=1` makes it 1.
+- A user with no row is not counted. A user who saw the list and clicked nothing needs a row with 0.
+- An empty value in a row that is there refuses the call. `missing="zero"` on the metric counts it as 0.
+- Two rows for one user and ranker are refused: add a user's rows up for each ranker first.
+
+A metric is a count, `incr.mean(column)`, or a yes or no, `incr.conversion(column)`. The table is a dataframe or a warehouse table.
 
 ## The decision
 
@@ -171,8 +176,6 @@ The `new` ranker's items earned 2.27 clicks per user against 1.93 for `current`:
 
 ## What `first_picks` is for
 
-The check of `first_picks` takes the pairs to be drawn one by one, so with one coin for a whole list a fair merge can be flagged. If you merge another way, for example one that gives an item both agree on to one side, use `interleave` or change your merge to [these steps](#mix-the-lists) first.
-
 A fair merge puts each ranker's item first in half of the pairs. Items higher up are chosen more often, so a merge that favours one ranker makes that ranker look better.
 
 Count, for each ranker, the pairs in which its item was placed first. Count them over every merged list you read, whether anyone clicked or not. Name the rankers as the `ranker` column does. If the page ended before the second item of a pair, the pair counts for the item that was shown. A user whose lists had no competing pair can be left out. [From your log to the table](#from-your-log-to-the-table) has the code.
@@ -184,6 +187,8 @@ Count, for each ranker, the pairs in which its item was placed first. Count them
 | nothing | the same rows, but no verdict can be `pass`, as nothing shows that the merge was fair; a primary that is inconclusive or worse still blocks |
 
 With few pairs only a large bias is found.
+
+If your lists were not merged by `interleave`, check that they follow [the same steps](#mix-the-lists). The check takes the pairs to be drawn one by one, so with one coin for a whole list a fair merge can be flagged. An item both rankers agree on must belong to neither.
 
 ## Yes or no, and one vote per user
 
