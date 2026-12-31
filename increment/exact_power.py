@@ -235,7 +235,6 @@ class _Edge:
         """The tables' ranks in the two orders, and how many ranks each rate lets the test reject."""
         side, i, j = self.side, self.i[self.rows], self.j[self.places]
         ranks = [_ranks(side._far(i, j)), _ranks(self._approximate(i, j))]
-        orders = [np.argsort(rank, kind="stable") for rank in ranks]
         reached = [np.empty(self.rates.size, dtype=int) for _ in ranks]
         limit = (side.tail - exact.UNSEEN) / exact.ROOM
         most = max(TOGETHER, AT_ONCE // max(self.rows.size, 1))
@@ -244,13 +243,20 @@ class _Edge:
             here = exact.likely(side.n, rates)
             start, stop = (int(at) for at in np.searchsorted(self.i, (here[0], here[-1] + 1.0)))
             of_i = exact.chances(self.i[start:stop], side.n, rates)
-            of_j = exact.chances(self.j, side.m, exact.treated(rates, side.scale, side.null))
+            # A count of the second arm that these rates cannot give adds nothing.
+            treated = exact.treated(rates, side.scale, side.null)
+            there = exact.likely(side.m, treated)
+            low, high = (int(at) for at in np.searchsorted(self.j, (there[0], there[-1] + 1.0)))
+            of_j = exact.chances(self.j[low:high], side.m, treated)
             beyond = np.pad(np.cumsum(of_j[:, ::-1], axis=1)[:, ::-1], ((0, 0), (0, 1)))
-            surely = np.einsum("ij,ij->i", of_i, beyond[:, self.last[start:stop]])
+            to = np.clip(self.last[start:stop] - low, 0, high - low)
+            surely = np.einsum("ij,ij->i", of_i, beyond[:, to])
             first, last = np.searchsorted(self.rows, (start, stop))
-            for rank, order, into in zip(ranks, orders, reached, strict=True):
-                tables = order[(order >= first) & (order < last)]
-                row, place = self.rows[tables] - start, self.places[tables]
+            places = self.places[first:last]
+            near = first + np.flatnonzero((places >= low) & (places < high))
+            for rank, into in zip(ranks, reached, strict=True):
+                tables = near[np.argsort(rank[near], kind="stable")]
+                row, place = self.rows[tables] - start, self.places[tables] - low
                 step = max(1, AT_ONCE // max(tables.size, 1))
                 for at in range(0, some.size, step):
                     part = slice(at, at + step)
@@ -501,10 +507,16 @@ def smallest_size(
     last = _last_served(model)
     low = crossing(model.least - 1, max(_start(model, lift, shift), model.least))
     # Lattices of counts lift one size and let the next fall: up to the first with a run behind it.
-    # No such run ends before the crossing, as the size just below that lacks the power.
+    # No such run ends before the crossing, as the size just below that lacks the power. A run is
+    # asked from its end back: a size without the power moves it past that size, unasked below. Beyond
+    # the last size the exact test serves, where some have no answer and cut a run short, it is not.
     high = low
     while low is not None and high <= low + NEXT and high <= MOST_ASSIGNED:
-        if enough(high):
+        end = min(low + NEXT, MOST_ASSIGNED)
+        back = next((n for n in range(end, high, -1) if not enough(n)), high)
+        if high < back <= last:
+            low = high = back + 1
+        elif enough(high):
             high += 1
         elif answered(high):
             low = high = high + 1
