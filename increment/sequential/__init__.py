@@ -91,6 +91,10 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
 
 def _check_design(spec: Spec) -> None:
     design = spec.design
+    if len(design.allocation) < 2:
+        route = "allocation={'<control>': 0.5, '<a treatment arm>': 0.5}"
+        reason = "a look compares a treatment arm with control"
+        _refuse("allocation", ", ".join(map(str, design.allocation)), route, reason)
     if design.cluster is not None:
         _refuse("cluster", design.cluster, "without cluster=", "looks need units drawn one by one")
     if design.kind != "encouragement":

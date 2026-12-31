@@ -256,6 +256,7 @@ Codes without a dot-prefix below are `sequential.<code>`, class `CapabilityError
 | design not randomized or encouragement (`so:674-679`, `so:840-845`) | U | `route.unsupported` | V | `directed.sequential_refusals.exact_observational`, `.asymptotic_observational` |
 | assignment declared blocked, adaptive, by quota or fixed counts (`so:947-961`) | U | `route.unsupported` | V | `option.allocation_scheme` |
 | no allocation (`so:326-350`) | A | `source.invalid` | V | `directed.declaration_edges.encouragement_without_allocation` |
+| allocation with fewer than two arms, so no treatment arm, either method | U | `unsupported` | V | `tests/test_sequential.py::test_a_plan_with_no_test_for_looks_is_refused_with_a_way_that_works[no treatment arm]` |
 | a mean or ratio under `always_valid` | U | `definition.inference.always_valid_metric_type`, `DefinitionError` | V | `refuse.declarations.mean_under_always_valid` |
 | quantile (`st:91-96`) | U | `route.unsupported` | V | `directed.declared_shapes.quantile` |
 | a long-term metric under `always_valid`: the exact method tests conversions only | U | `unsupported` (of 0.2, no prefix) | V | read |

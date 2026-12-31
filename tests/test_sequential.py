@@ -1307,6 +1307,16 @@ REFUSED = {
     "a category": (
         PLAN | {"metrics": [incr.mean("spend", covariate="land")]}, "covariate", {"metrics": [incr.mean("spend", covariate="pre")]}
     ),
+    "no treatment arm": (
+        {"design": incr.Randomized(allocation={"a": 1}, scheme="independent")},
+        "allocation",
+        {"design": incr.Randomized(**HALVES)},
+    ),
+    "no treatment arm, asymptotic": (
+        {"design": incr.Randomized(allocation={"a": 1}, scheme="independent"), "sequential": ROUGH},
+        "allocation",
+        {"design": incr.Randomized(**HALVES), "sequential": ROUGH},
+    ),
     "clusters": ({"design": incr.Randomized(cluster="land", **HALVES)}, "cluster", {"design": incr.Randomized(**HALVES)}),
     "a day's rows": (
         {"date": "ds", "trend": "cumulative", "metrics": [incr.conversion("bought", days=1)]}, "trend", {"trend": None}

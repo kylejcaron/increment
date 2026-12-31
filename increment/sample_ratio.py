@@ -172,9 +172,18 @@ def _off_plan(sizes: SampleRatio, *, looks: bool) -> Note:
     """What a mismatch means, and the ways out of a rollout in steps or a look taken too early."""
     message = (
         "no row can be trusted, whatever its interval says, as the arms do not have the planned "
-        f"shares: {sizes.plainest}. If the share was raised on the way, leave out the users who "
-        "came before it reached the planned one (start= of an Exposures, or a filter on the "
-        "table), or give each share a plan of its own"
+        f"shares: {sizes.plainest}. "
+    )
+    if looks and sizes.expected and len(sizes.expected) > 2:
+        message += (
+            "If one arm gets no more users while the others go on at their shares, go on with "
+            "the others as a plan of their own (see incr.explain('arms_off_plan')); the stopped "
+            "arm's result is its row in the last look before that day. "
+        )
+    message += (
+        "If the share was raised on the way, leave out the users who came before it reached the "
+        "planned one (start= of an Exposures, or a filter on the table), or give each share a plan "
+        "of its own"
     )
     if looks:
         message += (
@@ -182,12 +191,6 @@ def _off_plan(sizes: SampleRatio, *, looks: bool) -> Note:
             "before it (previous=). If one arm is always written on a later date than the other, begin "
             "again on tables cut at the end of the writing job's own day (utc_offset= of an Exposures)"
         )
-        if sizes.expected and len(sizes.expected) > 2:
-            message += (
-                ". If one arm gets no more users while the others go on at their shares, go on with "
-                "the others as a plan of their own (see incr.explain('arms_off_plan')); the stopped "
-                "arm's result is its row in the last look before that day"
-            )
     return Note("arms_off_plan", message, details={"units": dict(sizes.tested)})
 
 
