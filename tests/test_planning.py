@@ -18,7 +18,7 @@ import pytest
 from scipy import optimize, special, stats
 
 import increment as incr
-from increment import _units, cells, exact_power
+from increment import _units, cells, exact, exact_power
 from increment import compare as compare_module
 from increment import pilot as pilot_module
 from increment.cells import Key, Test
@@ -272,7 +272,19 @@ def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
     test = cells.Test(0.05, side, null, scale)
     sizes = {"n_control": n_control, "n_treatment": n_treatment}
     plan = incr.power(Baseline.conversion(0.35), spec, lift=lift, **sizes)
-    expected = by_the_verdicts(test, 0.35, lift, n_control, n_treatment)
+    if n_control * n_treatment > exact.WHOLE:  # too many tables to visit one by one
+        expected = by_the_verdicts(test, 0.35, lift, n_control, n_treatment)
+    else:
+        expected = 0.0
+        for x_c in range(n_control + 1):
+            for x_t in range(n_treatment + 1):
+                chance = stats.binom.pmf(x_c, n_control, 0.35)
+                chance *= stats.binom.pmf(x_t, n_treatment, 0.35 * (1 + lift))
+                if chance < 1e-10:  # all such tables together add less than the tolerance
+                    continue
+                arms = bernoulli("y", n_control, x_c), bernoulli("y", n_treatment, x_t)
+                if compare(cells.Key("y", "t"), "conversion", *arms).cut(test).rejected:
+                    expected += chance
     assert plan.power == pytest.approx(expected, abs=1e-5)
 
 
