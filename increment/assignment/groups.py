@@ -214,7 +214,7 @@ def _log_chance(q: float, df: int) -> float:
 
 
 def _gamma_fraction(a: float, x: float) -> float:
-    """The continued fraction of the upper incomplete gamma, by Lentz's method, for x above a + 1."""
+    """Continued fraction of the upper incomplete gamma, by Lentz's method, for x > a + 1."""
     tiny = 1e-300
     b = x + 1 - a
     c, d = 1 / tiny, 1 / b

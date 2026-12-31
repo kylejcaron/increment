@@ -211,7 +211,8 @@ def test_costs_that_differ_only_by_rounding_make_no_group():
 
 
 def bar_table(hard, hard_a, hard_b):
-    """Easy: 190 of 200 clean for a, 194 for b. Hard: `hard` units an arm, `hard_a` and `hard_b` clean."""
+    """Easy: 190 of 200 clean for a, 194 for b.
+    Hard: `hard` units an arm, `hard_a` and `hard_b` clean."""
     cells = [
         ("easy", "a", 200, 190),
         ("easy", "b", 200, 194),
@@ -252,7 +253,8 @@ def test_a_bar_that_differs_by_group_is_found():
 
 
 def test_the_chance_of_a_bar_split_is_doubled_before_the_limit():
-    """Hard: a 168 of 200 clean, b 192. The bar's chance is 0.0062 by hand; doubled, 0.0124 is over 0.01."""
+    """Hard: a 168 of 200 clean, b 192.
+    The bar's chance is 0.0062 by hand; doubled, 0.0124 is over 0.01."""
     table = bar_table(200, 168, 192)
     bar_chance = chance_of_split(table.with_columns(y=pl.col("clean")), "kind")
 
@@ -279,7 +281,8 @@ def test_a_bar_does_not_hide_a_cost_that_flips_by_group():
 
 
 def frame(cells, labels=None):
-    """A table from (plan, arm, n, yes) cells; with `labels`, a text column `noise` dealt in turn."""
+    """A table from (plan, arm, n, yes) cells.
+    With `labels`, a text column `noise` is dealt in turn."""
     rows = {"id": [], "plan": [], "arm": [], "y": []}
     if labels:
         rows["noise"] = []
@@ -296,7 +299,7 @@ def frame(cells, labels=None):
 
 
 def chance_of_split(table, prop, *, naive=False):
-    """The chance of Cochran's Q over the arms, by hand: the first value of `prop` against the second.
+    """The chance of Cochran's Q over the arms, by hand: `prop`'s first value against the second.
 
     With `naive`, plain averages whose variance comes from `(successes + 0.5) / (n + 1)`.
     """
@@ -400,7 +403,7 @@ def leader(group):
 
 
 def test_a_side_is_led_by_the_arm_that_leads_among_the_arms_with_results_there():
-    """On free, c leads. On pro, c has five results, too few to lead, so a does and the sides part."""
+    """On free, c leads. On pro, c has five results, too few to lead: a does, and the sides part."""
     cells = [
         ("free", "a", 10, 5),
         ("free", "b", 1000, 520),
