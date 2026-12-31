@@ -57,6 +57,7 @@ A unit is **complete** for a metric when `S + m <= min(H, L_f)`, with `m` the la
 - Rows of a day later than tomorrow on the user's clock, and than `O`, are mistakes: they are left out before `l_g` is read, with their number in the note `events_in_future`.
 
 A measure reads rows with `T <= Q_g` of its own table, and its window is over when `S + m <= Q_g`. A ratio needs both.
+A step that follows others (`after=`) is over when `S + m <= min Q_g` over every table of its chain, the step's own and those it follows. It is never over while any of those tables has no `Q_g`.
 
 ### 2.4 Values
 
