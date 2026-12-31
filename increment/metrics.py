@@ -591,12 +591,7 @@ def _check_limits(metric: Metric) -> dict[str, object]:
     if metric.band is not None:
         if metric.days is not None:
             conflict("band", metric.band, "without days= or without band=")
-        first, after = metric.band if len(metric.band) == 2 else (None, None)
-        first = check_count("band", first, least=0)
-        after = None if after is None else check_count("band", after, least=0)
-        if after is not None and after <= first:
-            route, reason = f"band=({first}, {first + 1})", "the second day is the first left out"
-            refuse("invalid_option", field="band", value=after, route=route, reason=reason)
+        first, after = check_band(metric.band)
         found["band"] = (first, after)
         # One window, one form: what `days=`, or no window at all, says already.
         if first == 0 and metric.kind != "conversion":
@@ -677,6 +672,17 @@ def has_kind(value: object) -> bool:
 def conflict(field: str, value: object, route: str, reason: str | None = None) -> NoReturn:
     """Refuse an option that repeats or contradicts another one."""
     refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
+
+
+def check_band(band: object) -> tuple[int, int | None]:
+    """A band as its first day and the first day after it, None without an end, in whole days."""
+    first, after = band if isinstance(band, list | tuple) and len(band) == 2 else (band, None)
+    first = check_count("band", first, least=0)
+    after = None if after is None else check_count("band", after, least=0)
+    if after is not None and after <= first:
+        route, reason = f"band=({first}, {first + 1})", "the second day is the first left out"
+        refuse("invalid_option", field="band", value=after, route=route, reason=reason)
+    return first, after
 
 
 def band_days(value: object) -> tuple[int, int | None] | None:

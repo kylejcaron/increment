@@ -669,23 +669,21 @@ class _Exposed(_UnitStatement):
                 )
             if self.spec.sequential is not None and is_outcome(one) and one.after is None:
                 route = f"incr.measure.{one.kind}(..., days=<days after exposure>)"
-                field = "days"
+                field, value = "days", None
                 if one.first > 0:
                     route = f"incr.measure.{one.kind}(..., band=({one.first}, <the first day left out>))"
-                    field = "band"
+                    field, value = "band", one.first
                 reason = "a total that never ends is never final"
-                refuse("unsupported", field=field, value=None, route=route, reason=reason)
-            open_band = one.first > 0 and one.after is None
-            if self.spec.trend and (open_band and self.spec.trend != "cumulative"):
-                route = "trend='cumulative'"
-                if self.spec.trend == "completed":
-                    route += " or a band with an end"
-                refuse("unsupported", field="trend", value=self.spec.trend, route=route)
+                refuse("unsupported", field=field, value=value, route=route, reason=reason)
             if self.spec.trend == "daily" and one.first > 0:
                 route = f"trend='cumulative' or by={DAY!r} without trend="
                 refuse(
                     "unsupported", field="trend", value=self.spec.trend, route=route, reason=LATER
                 )
+            open_band = one.first > 0 and one.after is None
+            if self.spec.trend and open_band and self.spec.trend != "cumulative":
+                route = "trend='cumulative' or a band with an end"
+                refuse("unsupported", field="trend", value=self.spec.trend, route=route)
 
     def _facts(self) -> object:
         """One row: how far the tables are loaded, and the units that no arm can have."""

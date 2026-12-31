@@ -186,7 +186,7 @@ class Held:
                 blame(faults, metric, "its numerator and denominator need the same window_days")
         elif kind in (*REPORTS, "retention") and metric["window_days"] is not None:
             blame(faults, metric, f"window_days does not go with type: {kind}")
-        if kind == "retention" and not in_days(metric["threshold_days"]):
+        if kind == "retention" and band_days(metric["threshold_days"]) is None:
             blame(
                 faults,
                 metric,
@@ -195,7 +195,7 @@ class Held:
         later = [one["window_days"] for one in parts if isinstance(one.get("window_days"), tuple)]
         if kind == "conversion" and later:
             blame(faults, metric, _conversion_window(later[0]))
-        elif any(not in_days(days) for days in later):
+        elif any(band_days(days) is None for days in later):
             blame(faults, metric, WINDOW_WORDS)
         if kind not in REPORTS:
             self._check_margin(metric, metric, faults)
@@ -514,13 +514,6 @@ def _conversion_window(pair: tuple) -> str:
             f"a conversion from a later day on is type: retention with threshold_days: {list(pair)}"
         )
     return f"a conversion's window from the day of entry is window_days: {after}"
-
-
-def in_days(days: int | tuple) -> bool:
-    """A day of 0 or later, or a day and a later one."""
-    if isinstance(days, tuple):
-        return len(days) == 2 and 0 <= days[0] < days[1]
-    return days >= 0
 
 
 def in_order(low: object, high: object) -> bool:

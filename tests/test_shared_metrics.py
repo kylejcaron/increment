@@ -283,7 +283,7 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
     "a window from a later day": (
         swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [1, 2],"),
         "unsupported",
-        "window_days: [",
+        "window_days is one number here",
     ),
     "a conversion from day 0 with a window": (
         swap(
@@ -291,7 +291,7 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
             "purchase_conversion: {entity: customer, window_days: [0, 7],",
         ),
         "unsupported",
-        "window_days: 7",
+        "window_days is one number here",
     ),
     "a conversion from a later day": (
         swap(
@@ -299,23 +299,7 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
             "purchase_conversion: {entity: customer, window_days: [7, 14],",
         ),
         "unsupported",
-        "threshold_days: [7, 14]",
-    ),
-    "a conversion with a pair that is no window": (
-        swap(
-            "purchase_conversion: {entity: customer, window_days: 1,",
-            "purchase_conversion: {entity: customer, window_days: [7, 1],",
-        ),
-        "invalid_definition",
-        "such as [21, 28]",
-    ),
-    "a conversion from a day before entry": (
-        swap(
-            "purchase_conversion: {entity: customer, window_days: 1,",
-            "purchase_conversion: {entity: customer, window_days: [-1, 5],",
-        ),
-        "invalid_definition",
-        "such as [21, 28]",
+        "threshold_days: [<first day>",
     ),
     "a window of three numbers": (
         swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [1, 2, 3],"),

@@ -14,10 +14,8 @@ from typing import NoReturn
 import ibis
 
 from increment.errors import refuse
-from increment.metrics import band_days
 from increment.warehouse.files import (
     JUDGED,
-    WINDOW_WORDS,
     Faults,
     Faulty,
     Item,
@@ -159,13 +157,11 @@ class _Translation:
         if options is None:
             raise Faulty("it is missing, and says the entity and the window_days")
         if isinstance(options["window_days"], tuple):
-            if hasattr(metric, "conversion"):
-                self._conversion_window(options["window_days"])
             route = (
-                "the metric under metrics:, with window_days: [<first day>, <first day left out>]"
+                "the metric under metrics:, with window_days: <one number>, or for a conversion "
+                "from a later day type: retention with threshold_days: [<first day>, <first day left out>]"
             )
-            reason = "the shared format has no window that starts after the day of entry"
-            self._unsupported(reason, route)
+            self._unsupported("window_days is one number here", route)
         judged = {one: options[one] for one in options["given"] if one in JUDGED}
         if names:
             (top, unit, key), (bottom, other, second) = (
@@ -262,18 +258,6 @@ class _Translation:
             raise Faulty(f"its population {name!r} is of {population.entity!r}", "entity")
         source = self.catalog.sources[population.source]
         return source.table, source.row_key
-
-    def _conversion_window(self, pair: tuple) -> NoReturn:
-        """A conversion's pair, refused with the route its kind takes under metrics:."""
-        window = band_days(pair)
-        if window is None:
-            raise Faulty(WINDOW_WORDS)
-        first, after = window
-        if first == 0:
-            route = f"the metric under metrics:, with window_days: {after}"
-            self._unsupported("a window from the day of entry is one number", route)
-        route = f"the metric under metrics:, as type: retention with threshold_days: {list(pair)}"
-        self._unsupported("a conversion from a later day on is retention", route)
 
     def _unsupported(self, reason: str, route: str) -> NoReturn:
         details = {"file": self.block.file}

@@ -13,6 +13,7 @@ from inspect import signature
 from typing import Never
 
 from increment.errors import check_choice, check_count, refuse
+from increment.metrics import check_band
 from increment.stored import check_table, name_of
 from increment.warehouse.statement import check_column
 
@@ -287,24 +288,13 @@ def _measure(
         refuse("conflicting_option", field="band", value=band, route=route)
     days = None if days is None else check_count("days", days)
     pre_days = None if pre_days is None else check_count("pre_days", pre_days)
-    first, after = (0, days) if band is None else _band(band)
+    first, after = (0, days) if band is None else check_band(band)
     if where is not None:
         _check_condition(events.table, where)
     check_choice("missing", missing, MISSING)
     if kind not in UNDEFINED:
         check_choice("no_rows", no_rows, NO_ROWS)
     return Measure(kind, events, column, first, after, pre_days, where, missing, no_rows)
-
-
-def _band(band: object) -> tuple[int, int | None]:
-    """The first day of a band and the first one after it, None without an end."""
-    first, after = band if isinstance(band, tuple | list) and len(band) == 2 else (band, None)
-    first = check_count("band", first, least=0)
-    after = None if after is None else check_count("band", after, least=0)
-    if after is not None and after <= first:
-        route, reason = f"band=({first}, {first + 1})", "the second day is the first left out"
-        refuse("invalid_option", field="band", value=after, route=route, reason=reason)
-    return first, after
 
 
 def _refuse_others(kind: str, others: dict[str, object]) -> None:
