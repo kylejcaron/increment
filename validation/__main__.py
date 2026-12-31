@@ -5,7 +5,9 @@ import importlib
 import math
 import pkgutil
 import re
+import shutil
 import sys
+import textwrap
 import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -18,14 +20,15 @@ from validation._report import Figure, Measured, Study, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# \xa0 holds together what wrapping must not part.
 SAME = (
     "the page is within the simulation's noise of the measurement: "
-    "{times} × the ± shown, plus the page's rounding"
+    "{times}\xa0x the ± shown, plus the page's rounding"
 )
 EXACT = "the page is the measurement, within the page's rounding"
 MOVED = (
     "it is further away: the page or the code has changed. "
-    'See "A figure that moved" in validation/README.md'
+    'See "A\xa0figure\xa0that\xa0moved" in validation/README.md'
 )
 ABSENT = "the page no longer shows the text that the study looks for"
 ERROR = "one standard error of the measurement; an exact sum has none"
@@ -123,23 +126,50 @@ def _says(figure: Figure) -> str:
 
 
 def _about(figure: Figure, lacking: str | None) -> str:
-    """What the figure is and where the page says it."""
-    place = figure.page if figure.value is None else f'"{figure.shown}" in {figure.page}'
+    """What the figure is, the words the page prints it in and another page that lacks them."""
+    text = figure.claim
+    if figure.value is not None:
+        text += f' ("{figure.shown}")'
     if lacking and lacking != figure.page:
-        place += f" (missing from {lacking})"
-    return f"{figure.claim} — {place}"
+        text += f" (missing from {lacking})"
+    return text
 
 
-def _row(widths: Sequence[int], cells: Sequence[str], last: str) -> str:
-    """One row of the table; the last column is left as it is."""
-    padded = (f"  {cell:<{width}}" for cell, width in zip(cells, widths, strict=True))
-    return f"{''.join(padded)}  {last}"
+def _wrap(text: str, width: int, first: str = "", rest: str = "") -> str:
+    """Lines of the width; a word or a path that is longer by itself is left whole."""
+    return textwrap.fill(
+        text,
+        width,
+        initial_indent=first,
+        subsequent_indent=rest,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+
+
+def _row(widths: Sequence[int], cells: Sequence[str], last: str, width: int) -> str:
+    """One row of the table, its last column wrapped under where it starts on this row."""
+    padded = (f"  {cell:<{size}}" for cell, size in zip(cells, widths, strict=True))
+    start = f"{''.join(padded)}  "
+    return _wrap(last, max(width, len(start) + 30), start, " " * len(start))
+
+
+def _under(rows: Sequence[tuple[str, str, str]]) -> list[str]:
+    """The rows of a study, each page on its own line before the first of its rows."""
+    lines: list[str] = []
+    above = None
+    for _, page, row in rows:
+        if page != above:
+            lines.append(f"  {page}")
+            above = page
+        lines.append(row)
+    return lines
 
 
 def _title(one: Study, runs: int) -> str:
     """How many runs a heading names: the study's own, or the size it is run at."""
     if one.runs == 1:
-        return "exact, no simulation"
+        return "exact sum"
     if runs == one.runs:
         return f"{runs:,} runs"
     if runs < one.runs:
@@ -160,23 +190,26 @@ def _took(seconds: float) -> str:
     return f"{hours} h {minutes} min"
 
 
-def _failed(error: Exception) -> str:
-    return f"  failed: {type(error).__name__}: {' '.join(str(error).split())}"
+def _failed(error: Exception, width: int) -> str:
+    text = f"failed: {type(error).__name__}: {' '.join(str(error).split())}"
+    return _wrap(text, width, "  ", "    ")
 
 
-def _list(one: Study, root: Path, widths: Sequence[int]) -> list[tuple[str, str]]:
-    """Whether each figure is on its pages, and its row."""
+def _list(one: Study, root: Path, widths: Sequence[int], width: int) -> list[tuple[str, str, str]]:
+    """Whether each figure is on its pages, its page and its row."""
     rows = []
     for figure in one.figures.values():
-        page = _lacking(figure, root)
-        word = "not on page" if page else "on page"
-        cells = (_says(figure), "no" if page else "yes")
-        rows.append((word, _row(widths, cells, _about(figure, page))))
+        lacking = _lacking(figure, root)
+        word = "not on page" if lacking else "on page"
+        cells = (_says(figure), "no" if lacking else "yes")
+        rows.append((word, figure.page, _row(widths, cells, _about(figure, lacking), width)))
     return rows
 
 
-def _measure(one: Study, runs: int, root: Path, widths: Sequence[int]) -> list[tuple[str, str]]:
-    """Run one study; each figure's verdict and its row, once every figure has them."""
+def _measure(
+    one: Study, runs: int, root: Path, widths: Sequence[int], width: int
+) -> list[tuple[str, str, str]]:
+    """Run one study; each figure's verdict, page and row, once every figure has them."""
     result = one.simulate(runs, np.random.default_rng(one.seed))
     if result.keys() != one.figures.keys():
         raise ValueError(f"returned {sorted(result)} for the figures {sorted(one.figures)}")
@@ -185,27 +218,29 @@ def _measure(one: Study, runs: int, root: Path, widths: Sequence[int]) -> list[t
     rows = []
     for key, figure in one.figures.items():
         measured = result[key]
-        page = _lacking(figure, root)
-        word = "not on page" if page else verdict(figure, measured, scale=runs / one.runs)
+        lacking = _lacking(figure, root)
+        word = "not on page" if lacking else verdict(figure, measured, scale=runs / one.runs)
         cells = (_says(figure), _measured(figure, measured), word)
-        rows.append((word, _row(widths, cells, _about(figure, page))))
+        rows.append((word, figure.page, _row(widths, cells, _about(figure, lacking), width)))
     return rows
 
 
 def _run(
-    one: Study, runs: int, root: Path, widths: Sequence[int]
-) -> list[tuple[str, str]] | Exception:
+    one: Study, runs: int, root: Path, widths: Sequence[int], width: int
+) -> list[tuple[str, str, str]] | Exception:
     """Run one study and complete its heading; a failure costs the others nothing."""
     start = time.perf_counter()
     try:
-        rows = _measure(one, runs, root, widths)
+        rows = _measure(one, runs, root, widths, width)
     except Exception as error:
         rows = error
-    print(f" · {_took(time.perf_counter() - start)}")
+    print(f", {_took(time.perf_counter() - start)}")
     return rows
 
 
-def _close(tally: Counter[str], *, listing: bool, sizes: set[float], exact: bool) -> list[str]:
+def _close(
+    tally: Counter[str], *, listing: bool, sizes: set[float], exact: bool, width: int
+) -> list[str]:
     """The count and, after a run, what the words of its rows mean."""
     if listing:
         words = (("on page", "on their pages"), ("not on page", "not on page"))
@@ -218,7 +253,7 @@ def _close(tally: Counter[str], *, listing: bool, sizes: set[float], exact: bool
     studies = tally["failed"]
     if studies:
         summary += f"; {studies} {'study' if studies == 1 else 'studies'} failed"
-    lines = [f"{summary}."]
+    lines = [_wrap(f"{summary}.", width)]
     if listing:
         return lines
     meanings = {}
@@ -233,10 +268,30 @@ def _close(tally: Counter[str], *, listing: bool, sizes: set[float], exact: bool
         meanings["not on page"] = ABSENT
     if sizes:
         meanings["±"] = ERROR
-    lines += [f"  {word:<11}  {text}" for word, text in meanings.items()]
+    lines += [
+        _wrap(text, width, f"  {word:<11}  ", " " * 15).replace("\xa0", " ")
+        for word, text in meanings.items()
+    ]
     if min(sizes, default=1.0) < 1:
-        lines.append(FEWER)
+        lines.append(_wrap(FEWER, width))
     return lines
+
+
+def _head(says: Sequence[int], *, listing: bool, width: int) -> list[int]:
+    """Print the first line and the head of the table; the widths of its columns."""
+    widths = [max([len("Page says"), *says])]
+    if listing:
+        first = "Each row is a number a docs page prints and a study measures. Nothing is run."
+        head, last = ["Page says", "On page"], "What is measured"
+        widths += [7]
+    else:
+        first = "Each row is a number that a docs page prints, measured again by this run."
+        head, last = ["Page says", "Measured", "Result"], "What was measured"
+        widths += [19, 6]
+    print(f"{_wrap(first, width)}\n")
+    print(_row(widths, head, last, width))
+    print(_row(widths, ["-" * size for size in widths], "-" * len(last), width))
+    return widths
 
 
 def main(
@@ -256,6 +311,7 @@ def main(
     if unknown := [name for name in args.names if name not in studies]:
         parser.error(f"no study named {', '.join(unknown)}; known: {', '.join(sorted(studies))}")
     chosen = [(name, studies[name]) for name in args.names or studies]
+    width = max(60, shutil.get_terminal_size((80, 24)).columns)
     says = [
         len(_says(figure))
         for _, found in chosen
@@ -263,56 +319,44 @@ def main(
         for one in found
         for figure in one.figures.values()
     ]
-    widths = [max([len("Page says"), *says])]
-    if args.list:
-        first = "Each row is a number that a docs page prints and a study measures. Nothing is run."
-        head, last = ["Page says", "On page"], "What is measured, and where the page says it"
-        widths += [11]
-        good = "on page"
-    else:
-        first = "Each row is a number that a docs page prints, measured again by this run."
-        head = ["Page says", "Measured", "Result"]
-        last = "What was measured, and where the page says it"
-        widths += [22, 11]
-        good = "same"
-    print(f"{first}\n")
-    print(_row(widths, head, last))
-    print(_row(widths, ["-" * width for width in widths], "-" * len(last)))
+    widths = _head(says, listing=args.list, width=width)
+    good = "on page" if args.list else "same"
     tally: Counter[str] = Counter()
     apart: list[str] = []  # what needs a look, printed again: each study's rows under its name
     sizes: set[float] = set()  # of each simulated study that ran: its runs over its own
     exact = False  # whether an exact sum ran
     for name, found in chosen:
         if isinstance(found, Exception):
-            print(f"{name}\n{_failed(found)}")
-            apart += [name, _failed(found)]
+            failed = _failed(found, width)
+            print(f"{name}\n{failed}")
+            apart += [name, failed]
             tally["failed"] += 1
             continue
         for one in found:
             label = f"{name}.{one.name}"
             if args.list:
-                print(f"{label} · {_title(one, one.runs)}")
-                rows = _list(one, root, widths)
+                print(f"{label}, {_title(one, one.runs)}")
+                rows = _list(one, root, widths, width)
             else:
                 runs = one.runs if args.runs is None else args.runs
-                print(f"{label} · {_title(one, runs)}", end="", flush=True)
-                rows = _run(one, runs, root, widths)
+                print(f"{label}, {_title(one, runs)}", end="", flush=True)
+                rows = _run(one, runs, root, widths, width)
                 if isinstance(rows, Exception):
-                    print(_failed(rows))
-                    apart += [label, _failed(rows)]
+                    failed = _failed(rows, width)
+                    print(failed)
+                    apart += [label, failed]
                     tally["failed"] += 1
                     continue
                 if one.runs == 1:  # an exact sum has no size
                     exact = True
                 else:
                     sizes.add(runs / one.runs)
-            for word, row in rows:
-                print(row)
-                tally[word] += 1
-            if others := [row for word, row in rows if word != good]:
-                apart += [label, *others]
+            print(*_under(rows), sep="\n")
+            tally.update(word for word, _, _ in rows)
+            if others := [row for row in rows if row[0] != good]:
+                apart += [label, *_under(others)]
     print()
-    for line in _close(tally, listing=args.list, sizes=sizes, exact=exact):
+    for line in _close(tally, listing=args.list, sizes=sizes, exact=exact, width=width):
         print(line)
     if apart:
         print("\nNeeds a look:", *apart, sep="\n")

@@ -112,27 +112,27 @@ def test_the_command_fails_when_a_figure_moved(tmp_path, capsys):
         (
             Figure("guide.md", "false alarms", "9.8%"),
             Measured(0.0972, 0.0054),
-            "9.8% 9.7% ± 0.5 same false alarms — guide.md",
+            "9.8% 9.7% ± 0.5 same false alarms",
         ),
         (
             Figure("guide.md", "estimate", "+17.6%"),
             Measured(0.1694, 0.0058),
-            "+17.6% +16.9% ± 0.6 same estimate — guide.md",
+            "+17.6% +16.9% ± 0.6 same estimate",
         ),
         (
             Figure("guide.md", "found", "99 of 100"),
             Measured(0.9914, 0.00016),
-            "99 of 100 99.140 of 100 ± 0.016 same found — guide.md",
+            "99 of 100 99.140 of 100 ± 0.016 same found",
         ),
         (
             Figure("guide.md", "alarms", "1,000", kind="at most", value=0.001),
             Measured(0.00062, 0.00008),
-            'at most 0.001 0.00062 ± 0.00008 same alarms — "1,000" in guide.md',
+            'at most 0.001 0.00062 ± 0.00008 same alarms ("1,000")',
         ),
         (
             Figure("guide.md", "user", "user 3,500", value=3500, rounding=50),
             Measured(3512.4, 54.0),
-            '3,500 3,512 ± 54 same user — "user 3,500" in guide.md',
+            '3,500 3,512 ± 54 same user ("user 3,500")',
         ),
     ],
 )
@@ -141,6 +141,21 @@ def test_a_measurement_is_printed_in_the_unit_of_its_page(tmp_path, capsys, figu
     main(["guide"], declared(figure, measured.value, measured.error), tmp_path)
     lines = capsys.readouterr().out.splitlines()
     assert text in [" ".join(line.split()) for line in lines]
+
+
+def test_no_line_is_wider_than_the_terminal(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "80")
+    claim = (
+        "the share of experiments with equal arms in which a finding is made after every "
+        "look at the data"
+    )
+    (tmp_path / "guide.md").write_text("it is right half of the time")
+    figure = Figure("guide.md", claim, "half", value=0.5, rounding=0.1)
+    for argv in (["--list"], []):
+        main(argv, declared(figure, 0.52, 0.03), tmp_path)
+        printed = capsys.readouterr().out
+        assert max(map(len, printed.splitlines())) <= 80
+        assert claim in " ".join(printed.split())
 
 
 ONE = Figure("guide.md", "arms", "1")
@@ -175,7 +190,7 @@ def test_a_page_of_also_that_lacks_the_figure_is_named(tmp_path, capsys):
     figure = Figure("guide.md", "false alarms", "9.8%", also=("other.md",))
     for argv in (["--list"], []):
         assert main(argv, declared(figure), tmp_path) == 1
-        assert "missing from other.md" in capsys.readouterr().out
+        assert "missing from other.md" in " ".join(capsys.readouterr().out.split())
 
 
 def test_a_run_of_another_size_is_held_to_the_noise_of_the_pages(tmp_path, capsys):
