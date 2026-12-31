@@ -1,6 +1,7 @@
 """The one entry: what was declared and the data go in, a result comes out, or first a summary."""
 
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from typing import Never, Unpack
 
 from increment import __version__, _units, compare
@@ -172,8 +173,15 @@ def _declared(data: object, spec: Spec | None, **given: object) -> Spec:
         route = "spec=incr.Spec(...) or each option by its keyword"
         refuse("invalid_option", field="spec", value=spec, route=route)
     spec = (spec or Spec()).adding(**given)
-    if isinstance(data, Summary) and spec.metrics is None:
-        return spec.adding(metrics=data.metrics)
+    if not isinstance(data, Summary):
+        return spec
+    if spec.metrics is None:
+        spec = spec.adding(metrics=data.metrics)
+    column, design = data.columns.get("cluster"), spec.design
+    # A covariate over clusters needs the clusters the summary was made of.
+    if column and design.kind == "randomized" and design.cluster is None:
+        if any(metric.covariates for metric in spec.metrics):
+            spec = spec.replace(design=replace(design, cluster=column))
     return spec
 
 

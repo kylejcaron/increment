@@ -243,7 +243,9 @@ class _UnitStatement:
                 units=units,
                 cubed=self.cubed,
             )
-            parts.append(self.sums.of(units, "whole"))
+            if not all(one.clusters for one in self.asked):
+                parts.append(self.sums.of(units, "whole"))
+            parts += self.sums.clusters(units)
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
         day = None if clustered else self.entry_day()
         self.dated = day is not None
@@ -277,7 +279,8 @@ class _UnitStatement:
         found = self.query.run()
         part = found["part"]
         splits = [f"split_{at}" for at in range(len(self.by))]
-        names = ("facts", "arms", "entered", "units", "whole", *splits, *self.trends)
+        clusters = [f"clusters_{at}" for at in range(len(self.by) + 1)]
+        names = ("facts", "arms", "entered", "units", "whole", *clusters, *splits, *self.trends)
         parts = {name: found.filter(pa.compute.equal(part, name)) for name in names}
         self.fact = parts["facts"].to_pylist()[0]
         self.arm_rows = parts["arms"].to_pylist()
@@ -408,6 +411,10 @@ class _UnitStatement:
             for by in (None, *self.by):
                 trends[trend, by] = self.sums.moments(rows, by)
         splits = {by: self.sums.moments(whole, by) for by in self.by}
+        if self.cluster is not None:  # empty parts where no request keeps rows
+            sums |= self.sums.of_clusters(parts["clusters_0"], None)
+            for at, by in enumerate(self.by, 1):
+                splits[by] |= self.sums.of_clusters(parts[f"clusters_{at}"], by)
         held = {(by, None): one for by, one in {None: sums, **splits}.items()}
         held |= {(by, trend): one for (trend, by), one in trends.items()}
         single = partial(single_precision, self.metrics, single=self.single())

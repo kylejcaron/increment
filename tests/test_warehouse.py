@@ -156,6 +156,15 @@ SHARED = {
         "design": incr.Randomized(cluster="shop"),
         "by": "plan",
     },
+    "clusters with covariates": {
+        "metrics": [
+            incr.mean("y", covariate="before"),
+            incr.ratio("y", "w", covariate=["before", "often"]),
+            incr.mean("y", covariate="gappy", covariate_missing="mean", name="filled"),
+        ],
+        "design": incr.Randomized(cluster="shop"),
+        "by": "plan_known",
+    },
     "shares": {"metrics": [MEAN], "design": incr.Randomized(allocation=SHARES), "unit": "id"},
     "one covariate": {
         "metrics": [
@@ -231,6 +240,46 @@ def test_a_table_gives_what_the_same_dataframe_gives(given, con):
     given = {"arm": "arm", "control": "a"} | given
     found = incr.analyze(con.table("users"), **given)
     assert_same(found, incr.analyze(USERS, **given), but=("skewed_segments",))  # needs every value
+
+
+def test_clusters_with_covariates_give_one_answer_on_every_way_in(con, tmp_path):
+    given = {
+        "metrics": [
+            incr.mean("y", covariate="before"),
+            incr.ratio("y", "w", covariate=["before", "often"]),
+        ],
+        "arm": "arm",
+        "control": "a",
+        "design": incr.Randomized(cluster="shop"),
+    }
+    expected = incr.analyze(USERS, **given)
+    incr.summarize(con.table("users"), **given).save(tmp_path / "saved")
+    half = pl.col("shop").str.slice(1).cast(pl.Int64) % 2 == 0  # half of each arm's shops
+    parts = [incr.summarize(USERS.filter(one), **given) for one in (half, ~half)]
+    for found in (
+        incr.analyze(con.table("users"), **given),
+        incr.analyze(incr.load(tmp_path / "saved"), control="a"),
+        incr.analyze(parts[0] + parts[1], control="a"),
+    ):
+        assert_same(found, expected)
+
+
+def test_a_category_with_whole_clusters_is_refused_before_rows_are_read(con):
+    given = {"arm": "arm", "control": "a", "design": incr.Randomized(cluster="shop")}
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.analyze(con.table("users"), metrics=[incr.mean("y", covariate="plan")], **given)
+    assert refused.value.field == "covariate"
+
+
+def test_a_gap_under_the_default_rule_from_a_warehouse_offers_mean_and_zero(con):
+    given = {"arm": "arm", "control": "a", "design": incr.Randomized(cluster="shop")}
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(con.table("users"), metrics=[incr.mean("y", covariate="gappy")], **given)
+    assert "'indicator'" not in refused.value.route
+    for rule in ("mean", "zero"):
+        assert f"covariate_missing='{rule}'" in refused.value.route
+        metric = incr.mean("y", covariate="gappy", covariate_missing=rule)
+        assert incr.analyze(con.table("users"), metrics=[metric], **given).rows[0].lift is not None
 
 
 ENCOURAGED = incr.Encouragement(uptake="took", exclusion="it does nothing else")
