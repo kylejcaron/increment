@@ -211,10 +211,20 @@ class _UnitStatement:
             "odd_uptake": self.units.count(where=~empty & took.notin([0.0, 1.0])),
         }
 
+    def steps(self) -> tuple[str, ...]:
+        """The steps that no request names: their gaps and events still count in the sums."""
+        return ()
+
     def ask(self) -> None:
         """Add the last steps and send the statement."""
         units, clustered = self.units, self.cluster is not None
-        found = account(units, self.asked, clustered=clustered, by_day=bool(self.trends))
+        found = account(
+            units,
+            self.asked,
+            clustered=clustered,
+            by_day=bool(self.trends),
+            steps=self.steps(),
+        )
         if self.piloted and clustered:
             (metric,) = self.metrics
             over = reduce(and_, [units[f"in_{name}"] for name in metric.measured], units.counted)
@@ -709,6 +719,10 @@ class _Exposed(_UnitStatement):
             found = found.cross_join(rows.aggregate(**{f"matched_{at}": rows.count()}))
         return self.found.with_promises(found.cross_join(self.found.loaded))
 
+    def steps(self) -> tuple[str, ...]:
+        """The steps the chain reads that no metric names, by their name."""
+        return tuple(name for name in self.found.windows if name not in self.found.names)
+
     def by_day(self, trend: str) -> object:
         return self.found.by_day(trend)
 
@@ -769,9 +783,7 @@ class _Exposed(_UnitStatement):
     def edge(self, metric: Metric) -> date | None:
         """The last day a metric's windows are judged on."""
         own = [self.data.measures.get(name) for name in metric.columns]
-        edges = [
-            self.fact[f"edge_{self.found.source(one)}"] for one in own if one and is_outcome(one)
-        ]
+        edges = [self.found.edge(one, self.fact) for one in own if one and is_outcome(one)]
         return min(filter(None, edges), default=None)
 
     def trigger(self) -> Trigger | None:
@@ -863,7 +875,7 @@ class _Exposed(_UnitStatement):
             outcomes = [
                 one
                 for one in self.found.measures.values()
-                if self.found.source(one) == at and is_outcome(one)
+                if at in self.found.tables(one) and is_outcome(one)
             ]
             last, edge = fact[f"last_{at}"], fact[f"edge_{at}"]
             if later := int(fact[f"future_{at}"] or 0):

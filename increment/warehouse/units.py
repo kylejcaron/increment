@@ -370,6 +370,26 @@ class UnitSteps:
         self.reach[id(measure)] = made = self.query.step(f"reached_{name}", made)
         return made
 
+    def tables(self, measure: Measure) -> tuple[int, ...]:
+        """The tables of a measure and of the steps it follows, each once."""
+        return tuple(dict.fromkeys(self.source(one) for one in (measure, *earlier(measure))))
+
+    def edge(self, measure: Measure, held: object) -> object:
+        """The last day a measure's chain is over: over in each of its tables, so the least of their
+        edges. A table that has no edge yet holds the chain back: its edge is null.
+        """
+        at = self.tables(measure)
+        if isinstance(held, Mapping):
+            edges = [held[f"edge_{one}"] for one in at]
+            return None if any(one is None for one in edges) else min(edges)
+        if len(at) == 1:
+            return held[f"edge_{at[0]}"]
+        edges = [held[f"edge_{one}"] for one in at]
+        never = ibis.literal(date(9999, 12, 31))  # not every warehouse's LEAST passes over a null
+        unknown = reduce(or_, [edge.isnull() for edge in edges])
+        least = ibis.least(*(edge.coalesce(never) for edge in edges))
+        return ibis.ifelse(unknown, ibis.null("date"), least)
+
     def _before(self, at: int, rows: object, day: object) -> object:
         """Whether rows of a table came before their unit's exposure; by date, on an earlier day."""
         if self.dated[at] or self.dated_log:
@@ -477,7 +497,7 @@ class UnitSteps:
         """
         measure = self.measures[name]
         if is_outcome(measure):
-            left = units[f"edge_{self.source(measure)}"].delta(units.start_day, unit="day")
+            left = self.edge(measure, units).delta(units.start_day, unit="day")
             days = _days_read(measure, left + 1)
             over = units.counted & (left >= measure.last).coalesce(False)
         else:
@@ -542,7 +562,7 @@ class UnitSteps:
         found = step(f"{trend}_so_far", found.mutate(**held))
         columns, takers = self._takers(found, trend)
         for name, one in outcomes.items():
-            edge = found[f"edge_{self.source(one)}"]
+            edge = self.edge(one, found)
             known = takers & (found.date <= edge).coalesce(False)
             days, counts = ibis.literal(1), _within(one, found.since)
             if trend != "daily":

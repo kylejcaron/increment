@@ -5,6 +5,7 @@ gives what the per-unit values worked out here, row by row in Python, give as a 
 definitions in YAML give what the same `Exposures` and `Spec` give when written by hand.
 """
 
+import itertools
 import json
 import math
 from collections import defaultdict
@@ -134,6 +135,59 @@ STEP_DAYS = {
     "end": date(2025, 3, 3),
     "observed_through": date(2025, 3, 12),
 }
+EDGE_USERS = pl.DataFrame(
+    {
+        "user": ["e1", "e2", "e3", "e4"],
+        "arm": ["a", "b", "a", "b"],
+        "seen": [hour(14, 9)] * 2 + [hour(15, 9)] * 2,
+    }
+)
+EDGE_LOG = pl.DataFrame(  # its last day, 21 March, may be a part of one: whole through the 20th
+    [
+        ("e1", "view", hour(14, 10)),
+        ("e1", "cart", hour(15, 10)),
+        ("e2", "view", hour(14, 10)),
+        ("e3", "view", hour(15, 10)),
+        ("e3", "cart", hour(16, 10)),
+        ("e4", "view", hour(15, 10)),
+        ("zz", "view", hour(21, 10)),
+    ],
+    schema=["user", "kind", "at"],
+    orient="row",
+)
+EDGE_ORDERS = pl.DataFrame(
+    {"user": ["e1", "e3", "zz"], "on": [date(2025, 3, 16), date(2025, 3, 21), date(2025, 3, 23)]}
+)
+# Every row after exposure and inside its window, so that the order alone decides.
+STEP_RNG = np.random.default_rng(11)
+RANDOM_USERS = pl.DataFrame(
+    {
+        "user": [f"r{i:02d}" for i in range(60)],
+        "arm": ["a", "b"] * 30,
+        "seen": [hour(3, 9)] * 60,
+    }
+)
+RANDOM_LOG = pl.DataFrame(
+    [
+        (
+            f"r{u:02d}",
+            str(STEP_RNG.choice(["view", "cart", "buy"])),
+            hour(3, 10) + timedelta(hours=int(STEP_RNG.integers(0, 100))),
+        )
+        for u in range(60)
+        for _row in range(STEP_RNG.integers(0, 7))
+    ]
+    + [("zz", "view", hour(12, 0))],
+    schema=["user", "kind", "at"],
+    orient="row",
+)
+RANDOM_ORDERS = pl.DataFrame(
+    {
+        "user": [f"r{u:02d}" for u in STEP_RNG.integers(0, 60, 40)] + ["zz"],
+        "on": [date(2025, 3, 3) + timedelta(days=int(d)) for d in STEP_RNG.integers(0, 5, 40)]
+        + [date(2025, 3, 12)],
+    }
+)
 
 
 @pytest.fixture(scope="module")
@@ -146,6 +200,13 @@ def con():
     con.create_table("step_users", STEP_USERS.to_arrow())
     con.create_table("step_log", STEP_LOG.to_arrow())
     con.create_table("step_orders", STEP_ORDERS.to_arrow())
+    con.create_table("step_none", STEP_LOG.head(0).to_arrow())
+    con.create_table("edge_users", EDGE_USERS.to_arrow())
+    con.create_table("edge_log", EDGE_LOG.to_arrow())
+    con.create_table("edge_orders", EDGE_ORDERS.to_arrow())
+    con.create_table("random_users", RANDOM_USERS.to_arrow())
+    con.create_table("random_log", RANDOM_LOG.to_arrow())
+    con.create_table("random_orders", RANDOM_ORDERS.to_arrow())
     return con
 
 
@@ -1805,6 +1866,121 @@ def test_a_step_after_what_is_not_a_measure_is_refused(logs):
     with pytest.raises(IncrementError) as caught:
         measure.occurred(logs[1], after=7)
     assert (caught.value.code, caught.value.field) == ("invalid_option", "after")
+
+
+def ordered_choice(rows: list[list[tuple]]) -> float:
+    """1 if one row of each step can be picked so that days never fall, and times never fall
+    between rows of tables with times; `rows` holds, by step, its rows as (day, instant, by date).
+    """
+    for pick in itertools.product(*rows):
+        if all(
+            b[0] >= a[0] and (a[2] or b[2] or b[1] >= a[1])
+            for i, a in enumerate(pick)
+            for b in pick[i + 1 :]
+        ):
+            return 1.0
+    return 0.0
+
+
+def test_steps_on_a_random_log_are_what_a_search_of_every_ordered_choice_finds(con):
+    log = measure.Events(con.table("random_log"), time="at")
+    viewed = measure.occurred(log, days=7, where=_.kind == "view")
+    ordered = measure.occurred(
+        measure.Events(con.table("random_orders"), time="on"), days=7, after=viewed
+    )
+    bought = measure.occurred(log, days=7, where=_.kind == "buy", after=ordered)
+    measures = {"viewed": viewed, "ordered": ordered, "bought": bought}
+    data = incr.Exposures(
+        con.table("random_users"),
+        unit="user",
+        arm="arm",
+        exposed="seen",
+        measures=measures,
+        **STEP_DAYS,
+    )
+    spec = incr.Spec(control="a", metrics=[incr.conversion("bought")])
+    copy = data.units(spec).to_polars()
+    found = dict(copy.select("user", "bought").iter_rows())
+    rows = defaultdict(list)
+    for user, kind, at in RANDOM_LOG.iter_rows():
+        rows[user, kind].append((at.date(), at, False))
+    for user, on in RANDOM_ORDERS.iter_rows():
+        rows[user, "order"].append((on, datetime.combine(on, datetime.min.time()), True))
+    expected = {
+        user: ordered_choice([rows[user, kind] for kind in ("view", "order", "buy")])
+        for user in found
+    }
+    assert found == expected and 0 < sum(expected.values()) < len(expected)
+    baseline = incr.Baseline.from_data(data, incr.conversion("bought"), control="a")
+    control = [
+        expected[user] for user, arm in RANDOM_USERS.select("user", "arm").iter_rows() if arm == "a"
+    ]
+    assert baseline.average == pytest.approx(sum(control) / len(control), rel=1e-12)
+
+
+def test_a_step_that_the_call_does_not_name_is_checked(con):
+    with_gap = stepped(con, steps_of(con, column="note"))  # s09's cart has no note
+    with pytest.raises(IncrementError) as analysed:
+        incr.analyze(with_gap, control="a", metrics=[incr.conversion("ordered")])
+    with pytest.raises(IncrementError) as planned:
+        incr.Baseline.from_data(with_gap, incr.conversion("ordered"), control="a")
+    for caught in (analysed, planned):
+        assert (caught.value.code, caught.value.value) == ("missing_values", "carted")
+    skipped = stepped(con, steps_of(con, column="note", missing="skip"))
+    result = incr.analyze(skipped, control="a", metrics=[incr.conversion("ordered")])
+    (note,) = [note for note in result.notes if note.code == "events_skipped"]
+    assert (note.details["measure"], note.details["events"]) == ("carted", 1)
+
+
+def test_a_step_after_a_table_without_rows_is_never_over(con):
+    nothing = measure.occurred(measure.Events(con.table("step_none"), time="at"), days=7)
+    paid = measure.occurred(
+        measure.Events(con.table("step_orders"), time="on"), days=7, after=nothing
+    )
+    measures = {"nothing": nothing, "paid": paid}
+    assert step_values(con, measures, ["paid"]) == {"paid": [None] * 16}
+    result = incr.analyze(stepped(con, measures), control="a", metrics=[incr.conversion("paid")])
+    told = {
+        (note.details["table"], note.details["measure"])
+        for note in result.notes
+        if note.code == "no_events"
+    }
+    assert ("step_none", "nothing") in told
+
+
+def test_a_step_is_over_when_every_table_of_its_chain_is(con):
+    log = measure.Events(con.table("edge_log"), time="at")
+    viewed = measure.occurred(log, days=7, where=_.kind == "view")
+    carted = measure.occurred(log, days=7, where=_.kind == "cart", after=viewed)
+    bought = measure.occurred(
+        measure.Events(con.table("edge_orders"), time="on"), days=7, after=carted
+    )
+    days = {
+        "start": date(2025, 3, 14),
+        "end": date(2025, 3, 15),
+        "observed_through": date(2025, 3, 23),
+    }
+    measures = {"viewed": viewed, "carted": carted, "bought": bought}
+    data = incr.Exposures(
+        con.table("edge_users"), unit="user", arm="arm", exposed="seen", measures=measures, **days
+    )
+    spec = incr.Spec(control="a", metrics=[incr.conversion("bought")])
+    copy = data.units(spec).to_polars().sort("user")
+    assert copy["bought"].to_list() == [1.0, 0.0, None, None]
+    # By the orders alone, e1 and e2 would count from 21 March on, e3 and e4 from the 22nd.
+    counted = {}
+    for trend in ("completed", "cumulative"):
+        rows = incr.analyze(
+            data, control="a", metrics=[incr.conversion("bought")], trend=trend
+        ).rows
+        counted[trend] = {
+            row.date: row.n_control + row.n_treatment
+            for row in rows
+            if row.n_control + row.n_treatment
+        }
+    assert counted["completed"] == {}
+    assert max(counted["cumulative"]) == date(2025, 3, 20)
+    assert counted["cumulative"][date(2025, 3, 20)] == 4
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
