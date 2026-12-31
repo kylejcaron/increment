@@ -518,6 +518,7 @@ def _asked(
         _units.require(metric.kind, "baseline")(baseline, metric, spec)
     if metric is not None and pilot is not None:
         designed = pilot.clusters is not None or getattr(baseline, "uptake", 1.0) != 1.0
+        designed |= getattr(baseline, "designed", False)
         gains = bool(getattr(baseline, "rho", 0.0))
         refuse_other(pilot.metric, metric, gains=gains, designed=designed)
     spec = (spec or Spec()).adding(alpha=alpha, alternative=alternative)
@@ -640,7 +641,7 @@ def _effect(
         if _treatments(baseline) and isinstance(diff, Mapping):
             return {"diff": diff}
         diff = check_number("diff", diff)
-        if not isinstance(baseline, Baseline):
+        if getattr(baseline, "average", None) is None:  # its unit says what it is added to
             return {"diff": diff}
         if not -1.0 < diff / baseline.average < math.inf:
             route = f"diff=<a number above {-baseline.average:g}>"
@@ -673,8 +674,10 @@ def _sizes(
             asked, check_count("n_total", n_total, 2 * (2 + len(asked.get("others", ()))))
         )
     if not given:
-        route = "n_control=<units in control> or n_total=<units in all arms>"
-        refuse("missing_option", field="n_control", value=None, route=route)
+        field, route = "n_control", "n_control=<units in control> or n_total=<units in all arms>"
+        if getattr(asked["baseline"], "crossed", False):  # every unit is in every arm
+            field, route = "n_total", "n_total=<units>"
+        refuse("missing_option", field=field, value=None, route=route)
     if len(given) == 2 and allocation is not None:
         route = "without allocation= or without n_treatment="
         reason = "both sizes are given"
@@ -829,21 +832,26 @@ def _shift(model: PlannedTest, request: Request) -> Shift:
     return shift
 
 
+def check_side(test: Test, distance: float, lift: float) -> None:
+    """Refuse a size for a lift that is not on the side of the null where the test looks."""
+    if distance * {"greater": 1.0, "less": -1.0}.get(test.side, distance) > 0.0:
+        return
+    null = f"{test.null:g}"
+    reason = f"the test asks whether the lift is away from {null}, and this one is not"
+    route = f"lift=<a number other than {null}>"
+    if test.side != "two-sided":
+        way = "above" if test.side == "greater" else "below"
+        reason = f"the test looks for a lift {way} {null}"
+        route = f"lift=<a number {way} {null}>"
+    refuse("conflicting_option", field="lift", value=lift, route=route, reason=reason)
+
+
 def _size(
     model: PlannedTest, request: Request, shift: Shift
 ) -> tuple[SizedPlan, object, str | None]:
     """The smallest arms with the power, that power, and `Plan.set_by` (§2.2)."""
     lift = request.lift
-    toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
-    if not shift.distance * toward > 0.0:
-        null = f"{model.test.null:g}"
-        reason = f"the test asks whether the lift is away from {null}, and this one is not"
-        route = f"lift=<a number other than {null}>"
-        if model.test.side != "two-sided":
-            way = "above" if model.test.side == "greater" else "below"
-            reason = f"the test looks for a lift {way} {null}"
-            route = f"lift=<a number {way} {null}>"
-        refuse("conflicting_option", field="lift", value=lift, route=route, reason=reason)
+    check_side(model.test, shift.distance, lift)
     if model.counted and model.average * (1.0 + lift * model.uptake) <= 0.0:
         found = None
     elif model.counted:
@@ -930,7 +938,8 @@ def plan_for(
 
 def refuse_effect(request: Request, lost: NoEffect) -> NoReturn:
     """Say why arms of these sizes have no smallest effect (§6)."""
-    route = "larger n_control= and n_treatment= or power=<a lower one>"
+    sizes = "n_control= and n_treatment=" if request.n_total is None else "n_total="
+    route = f"larger {sizes} or power=<a lower one>"
     if lost.reason == "at_or_below_null_power":
         route = f"power=<above {lost.details['reached']:.4g}>"
     details = {"reason": lost.reason, **lost.details}

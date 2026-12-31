@@ -7,8 +7,6 @@ from scipy import stats
 
 import increment as incr
 
-RNG = np.random.default_rng(11)
-
 
 def table(current, new):
     """One row per user and ranker."""
@@ -33,13 +31,14 @@ def pilot(current, new, metric=None):
     )
 
 
-def clicks(users, gain=1.0):
+def clicks(seed, users, gain=1.0):
     """What the two rankers' items earn from the same users, who click more or less."""
-    activity = RNG.gamma(2.0, 1.0, users)
-    return RNG.poisson(activity), RNG.poisson(gain * activity)
+    rng = np.random.default_rng(seed)
+    activity = rng.gamma(2.0, 1.0, users)
+    return rng.poisson(activity), rng.poisson(gain * activity)
 
 
-CURRENT, NEW = clicks(200, 1.3)
+CURRENT, NEW = clicks(11, 200, 1.3)
 PILOT = pilot(CURRENT, NEW)
 YES = incr.conversion("clicks")
 # 20 users: 10 yes for current, 12 for new, and 6 whose answers differ.
@@ -62,12 +61,15 @@ def noncentral(diff, variance, n, side, alpha=0.05):
 
 
 def counted_variance(current, new, lift):
-    """The pilot's own lift taken out and `lift` put in; a decrease keeps the spread."""
+    """The pilot's own lift taken out, click by click, and `lift` put in; a decrease keeps the
+    spread.
+    """
     cov = np.cov(new, current)
 
     def at(one):
         g = (1 + one) * current.mean() / new.mean()
-        return g * g * cov[0, 0] + cov[1, 1] - 2 * g * cov[0, 1]
+        fewer = g * (1 - g) * new.mean() if g < 1 else 0.0  # each click is kept with chance g
+        return g * g * cov[0, 0] + fewer + cov[1, 1] - 2 * g * cov[0, 1]
 
     return max(at(lift), at(0.0)) * raised(len(current))
 
@@ -108,15 +110,6 @@ def test_the_smallest_lift_and_the_size_invert_each_other(base, side):
     assert incr.sample_size(base, lift=0.99 * found.lift, alternative=side).n_total > 1000
 
 
-def test_a_pilot_with_a_lift_of_its_own_plans_as_the_same_users_without_it():
-    doubled = pilot(CURRENT, 2 * NEW)
-    for lift in (0.05, -0.1):
-        assert (
-            incr.sample_size(doubled, lift=lift).n_total
-            == incr.sample_size(PILOT, lift=lift).n_total
-        )
-
-
 def test_a_difference_in_clicks_is_the_lift_it_makes():
     by_diff = incr.sample_size(PILOT, diff=0.3)
     by_lift = incr.sample_size(PILOT, lift=0.3 / CURRENT.mean())
@@ -138,10 +131,19 @@ def test_an_equal_allocation_changes_nothing():
     assert incr.sample_size(PILOT, lift=0.1, allocation=equal) == incr.sample_size(PILOT, lift=0.1)
 
 
+def test_the_smallest_lift_is_found_where_noise_outgrows_the_farthest_one():
+    rng = np.random.default_rng(3)
+    heavy = rng.poisson(rng.gamma(0.2, 10.0, 50))  # few of them click, and then a lot
+    base = pilot(heavy, rng.binomial(heavy, 0.5) + rng.poisson(0.5, 50))
+    assert incr.power(base, lift=1000.0, n_total=20).power < 0.8
+    found = incr.mde(base, n_total=20)
+    assert found.lift < 1000.0 and found.power == pytest.approx(0.8)
+
+
 def test_a_small_pilot_is_noted():
     noted = incr.sample_size(pilot(CURRENT[:30], NEW[:30]), lift=0.2)
     assert [note.code for note in noted.notes] == ["small_pilot"]
-    same = clicks(2000)
+    same = clicks(13, 2000)
     assert incr.sample_size(pilot(*same), lift=0.2).notes == ()
 
 
@@ -179,7 +181,6 @@ ONES = np.ones(20, dtype=int)
             "unsupported",
             "allocation",
         ),
-        (lambda: incr.sample_size(PILOT, lift=0.1, units=10), "unsupported", "units"),
         (lambda: pilot(1.5 * CURRENT, NEW), "out_of_range", "data"),
         (lambda: pilot(CURRENT[:9], NEW[:9]), "out_of_range", "data"),
         (lambda: pilot(0 * ONES, ONES * np.arange(20)), "out_of_range", "data"),
@@ -190,18 +191,6 @@ ONES = np.ones(20, dtype=int)
             "conflicting_option",
             "baseline",
         ),
-        (
-            lambda: incr.sample_size(
-                PILOT,
-                incr.Spec(
-                    metrics=[
-                        incr.mean("clicks", role="guardrail", better="higher", margin_lift=0.1)
-                    ]
-                ),
-            ),
-            "unsupported",
-            "margin_lift",
-        ),
         (lambda: incr.sample_size(PILOT, lift=0.0), "conflicting_option", "lift"),
         (
             lambda: incr.sample_size(PILOT, lift=-0.1, alternative="greater"),
@@ -211,6 +200,7 @@ ONES = np.ones(20, dtype=int)
         (lambda: incr.sample_size(PILOT, lift=1e-12), "out_of_range", "lift"),
         (lambda: incr.sample_size(VOTES, lift=1.5), "out_of_range", "lift"),
         (lambda: incr.sample_size(PILOT, diff=-99.0), "out_of_range", "diff"),
+        (lambda: incr.sample_size(PILOT, diff=1e300), "out_of_range", "diff"),
         (lambda: incr.mde(PILOT, n_total=1000, power=0.04), "out_of_range", "power"),
         (lambda: incr.mde(VOTES, n_total=4), "out_of_range", "power"),
     ],
@@ -222,13 +212,30 @@ def test_what_cannot_be_sized_is_refused_with_a_route(ask, code, field):
     assert raised.value.route
 
 
+@pytest.mark.parametrize(
+    ("ask", "route"),
+    [
+        (lambda: typed(spec=interleaved(incr.mean("views"))), "incr.mean('views')"),
+        (lambda: incr.mde(PILOT), "n_total="),
+        (lambda: incr.power(PILOT, lift=0.1), "n_total="),
+    ],
+)
+def test_a_refusal_is_routed_to_what_this_design_takes(ask, route):
+    with pytest.raises(incr.IncrementError) as raised:
+        ask()
+    assert route in raised.value.route and "n_control" not in raised.value.route
+
+
+# The planned lifts are small: an increase is planned as multiplying each user's clicks, which is
+# more noise than the clicks added one by one that are simulated here.
 @pytest.mark.slow
-def test_the_planned_power_is_the_share_of_experiments_that_find_the_lift():
-    plan = incr.sample_size(pilot(*clicks(200_000)), lift=0.05)
+@pytest.mark.parametrize(("won", "lift"), [(1.0, 0.05), (1.5, 0.08)], ids=["equal", "had a winner"])
+def test_the_planned_power_is_the_share_of_experiments_that_find_the_lift(won, lift):
+    plan = incr.sample_size(pilot(*clicks(14, 200_000, won)), lift=lift)
     rng, found, rounds = np.random.default_rng(12), 0, 100
     for _ in range(rounds):  # 20,000 experiments, 200 at a time
         activity = rng.gamma(2.0, 1.0, (200, plan.n_total))
-        gaps = rng.poisson(1.05 * activity) - rng.poisson(activity)
+        gaps = rng.poisson((1 + lift) * activity) - rng.poisson(activity)
         t = gaps.mean(1) / (gaps.std(1, ddof=1) / np.sqrt(plan.n_total))
         found += int((np.abs(t) > stats.t.isf(0.025, plan.n_total - 1)).sum())
     assert found / (200 * rounds) == pytest.approx(plan.power, abs=0.02)

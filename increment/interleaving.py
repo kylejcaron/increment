@@ -17,7 +17,7 @@ from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row, Test
 from increment.closed_form import (
     MOST_LIFT,
     MOST_UNITS,
-    NO_EFFECT,
+    NoEffect,
     chance,
     first_float,
     first_whole,
@@ -30,9 +30,9 @@ from increment.errors import percent, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, centred, covariance, exact_mean, spread
 from increment.numerics import root
-from increment.pilot import FEWEST, Pilot, raised, refuse_other, settled, skewness, small_pilot
+from increment.pilot import FEWEST, Pilot, raised, settled, skewness, small_pilot
 from increment.pilot import centred as about_mean
-from increment.planning import Request
+from increment.planning import Request, check_side, refuse_effect
 from increment.reading import limited, source_of
 from increment.spec import Spec
 from increment.stored import check_table as check_stored
@@ -109,14 +109,6 @@ def _check_metric(metric: Metric) -> None:
         refuse("unsupported", field="missing", value="skip", route=route, reason=reason)
 
 
-@dataclass(frozen=True, slots=True)
-class _Rests:
-    """What `small_pilot` reads: the pilot, and its variance raised for how few its users are."""
-
-    pilot: Pilot
-    variance: float
-
-
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
 class InterleavedBaseline:
     """A pilot of the two rankers: what each user's two values were."""
@@ -124,9 +116,12 @@ class InterleavedBaseline:
     metric: Metric
     moments: Moments  # the other ranker's column, then control's
     differ: int | None  # users whose two answers differ, of a yes or no
-    rests: _Rests
+    pilot: Pilot
+    variance: float  # of a user's difference, raised for how few they are
 
     kind: ClassVar[str] = "interleaved"
+    designed: ClassVar[bool] = True  # it is read with a `design=`
+    crossed: ClassVar[bool] = True  # every user is in both arms, so a size is a total
 
     @property
     def average(self) -> float:
@@ -187,8 +182,7 @@ def baseline(data: object, metric: Metric, spec: Spec) -> InterleavedBaseline:
     # The variance of a user's difference as the pilot had it; `raised` allows for how few they are.
     measured = float(spread(both, [(0, Fraction(1)), (1, Fraction(-1))]))
     pilot = Pilot(metric, measured, both.n, df)
-    rests = _Rests(pilot, raised(measured, both.n - 1))
-    return InterleavedBaseline(metric, both, differ, rests)
+    return InterleavedBaseline(metric, both, differ, pilot, raised(measured, both.n - 1))
 
 
 def _refuse_pilot(metric: Metric, reason: str, route: str) -> NoReturn:
@@ -212,16 +206,17 @@ def solve(request: Request) -> InterleavedPlan:
         alpha=level,
         alternative=side,
         pilot_units=base.moments.n,
-        notes=small_pilot(base.rests),
+        notes=small_pilot(base),
     )
 
 
 def _check_request(request: Request) -> InterleavedBaseline:
     """The pilot, once the question and the spec fit an experiment in which users see both."""
-    base, spec, metric = request.baseline, request.spec, request.metric
+    base, spec = request.baseline, request.spec
     if not isinstance(base, InterleavedBaseline):
+        metric = "incr.mean('<column>')" if request.metric is None else repr(request.metric)
         route = "baseline=incr.Baseline.from_data(<a pilot: a row per user and ranker>, "
-        route += "incr.mean('<column>'), unit=, arm=, control=, design=incr.Interleaved())"
+        route += f"{metric}, unit=, arm=, control=, design=incr.Interleaved())"
         reason = "an interleaved experiment is sized from a pilot of each user's two values"
         refuse("conflicting_option", field="baseline", value=base, route=route, reason=reason)
     if spec.design.kind != base.kind:
@@ -230,8 +225,6 @@ def _check_request(request: Request) -> InterleavedBaseline:
             value = spec.design.kind
             refuse("conflicting_option", field="design", value=value, route=route, reason=reason)
         spec.replace(design=Interleaved())  # refuses what merged lists do not combine with
-    if metric is not None:
-        refuse_other(base.metric, metric, designed=True)
     if request.n_total is None:
         for name in ("n_control", "n_treatment"):
             if (value := getattr(request, name)) is not None:
@@ -247,37 +240,31 @@ def _check_request(request: Request) -> InterleavedBaseline:
 
 
 def _lift(base: InterleavedBaseline, request: Request) -> float:
-    """The lift asked about, from `diff=` too; a yes or no cannot pass a rate of 1."""
+    """The lift asked about; a yes or no cannot pass a rate of 1."""
     lift, average = request.lift, base.average
-    if (diff := request.diff) is not None:
-        if not -1.0 < diff / average <= MOST_LIFT:
-            route = f"diff=<a number above {-average:g}, at most {MOST_LIFT * average:g}>"
-            reason = "it is added to control's average, which has to stay above 0"
-            refuse("out_of_range", field="diff", value=diff, route=route, reason=reason)
-        lift = lift_of(diff, average)
-    if _is_rate(base) and exact_mean(base.moments, 1) * (1 + Fraction(repr(lift))) > 1:
+    if lift > MOST_LIFT:  # only from `diff=`: the core bounds a `lift=` itself
+        route = f"diff=<at most {MOST_LIFT * average:g}>"
+        refuse("out_of_range", field="diff", value=request.diff, route=route)
+    if base.differ is not None and exact_mean(base.moments, 1) * (1 + Fraction(repr(lift))) > 1:
         route = f"lift=<at most {lift_of(1.0 - average, average):.6g}>"
         reason = "the rate would be above 1"
         refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
     return lift
 
 
-def _is_rate(base: InterleavedBaseline) -> bool:
-    return base.metric.kind == "conversion"
-
-
 def _variance(base: InterleavedBaseline, lift: float) -> float:
     """The variance of a user's difference under a lift of control's average, before it is raised."""
     both = base.moments
     t, c = exact_mean(both, 0), exact_mean(both, 1)
-    if _is_rate(base):  # at least the share who differ must change an answer to move the difference
+    if base.differ is not None:  # at least the share who differ must change an answer to move it
         diff = lift * float(c)
         changing = base.differ / both.n + abs(diff - float(t - c))
         return max(min(1.0, changing) - diff * diff, 0.0)
 
     def at(one: float) -> Fraction:  # the pilot's own lift is taken out and `one` put in
         g = (1 + Fraction(one)) * c / t
-        return spread(both, [(0, g), (1, Fraction(-1))])
+        fewer = max(g * (1 - g), 0) * t  # each click is kept with chance g, which adds noise
+        return spread(both, [(0, g), (1, Fraction(-1))]) + fewer
 
     return float(max(at(lift), at(0.0)))  # a decrease keeps the spread
 
@@ -294,14 +281,7 @@ def _power(base: InterleavedBaseline, test: Test, lift: float, users: int) -> fl
 
 def _users(base: InterleavedBaseline, request: Request, lift: float) -> int:
     """The fewest users with the power asked for."""
-    side = request.test.side
-    if not lift * {"greater": 1.0, "less": -1.0}.get(side, lift) > 0.0:
-        reason = "the test asks whether the lift is away from 0, and this one is not"
-        route = "lift=<a number other than 0>"
-        if side != "two-sided":
-            way = "above" if side == "greater" else "below"
-            reason, route = f"the test looks for a lift {way} 0", f"lift=<a number {way} 0>"
-        refuse("conflicting_option", field="lift", value=lift, route=route, reason=reason)
+    check_side(request.test, lift, lift)
 
     def enough(users: int) -> bool:
         return _power(base, request.test, lift, users) >= request.power
@@ -322,31 +302,42 @@ def _smallest_lift(base: InterleavedBaseline, request: Request) -> float:
         return _power(base, test, lift, users) >= request.power
 
     if found(0.0):
-        route = f"power=<above {test.level:.4g}>"
-        _refuse_effect(request, "at_or_below_null_power", route, test.level)
+        refuse_effect(request, NoEffect("at_or_below_null_power", reached=test.level))
     if test.side == "less":
         farthest = math.nextafter(-1.0, 0.0)
-    elif _is_rate(base):
+    elif base.differ is not None:
         farthest = min(lift_of(1.0 - base.average, base.average), MOST_LIFT)
     else:
         farthest = MOST_LIFT
-    if not found(farthest):
-        reached = _power(base, test, farthest, users)
-        route = "n_total=<more users> or power=<a lower one>"
-        _refuse_effect(request, "unattainable", route, reached)
+    if not found(farthest):  # noise can outgrow the lift: the easiest to find is then nearer
+        nearer = _easiest(base, farthest)
+        passing = next(filter(found, nearer), None)
+        if passing is None:
+            reached = max(_power(base, test, one, users) for one in (farthest, *nearer))
+            refuse_effect(request, NoEffect("unattainable", reached=reached))
+        farthest = passing
     return first_float(0.0, farthest, found)
 
 
-def _refuse_effect(request: Request, why: str, route: str, reached: float) -> NoReturn:
-    details = {"reason": why, "reached": reached}
-    refuse(
-        "out_of_range",
-        field="power",
-        value=request.power,
-        route=route,
-        reason=NO_EFFECT[why],
-        details=details,
-    )
+def _easiest(base: InterleavedBaseline, farthest: float) -> list[float]:
+    """The lifts short of `farthest` among which the most power of a count lies, nearest first.
+
+    With `g` as in `_variance`, L²/V peaks where one of its two quadratics in `g` peaks, where one
+    reaches V(0), or at g = 1, where they meet. A yes or no has its most at the farthest lift.
+    """
+    if base.differ is not None:
+        return []
+    both = base.moments
+    t, c = float(exact_mean(both, 0)), float(exact_mean(both, 1))
+    gain, level = c / t, _variance(base, 0.0)
+    vt, cov, vc = (covariance(both, *pair) for pair in ((0, 0), (0, 1), (1, 1)))
+    shares = [1.0]
+    for square, line in ((vt, -2.0 * cov), (vt - t, t - 2.0 * cov)):  # g from 1, then below
+        if slope := line + 2.0 * square * gain:
+            shares.append(-(2.0 * vc + gain * line) / slope)
+        shares += [one.real for one in np.roots([square, line, vc - level]) if not one.imag]
+    lifts = (one / gain - 1.0 for one in shares)
+    return sorted((one for one in lifts if 0.0 < one / farthest < 1.0), key=abs)
 
 
 def sql(data: object, spec: Spec) -> str:
