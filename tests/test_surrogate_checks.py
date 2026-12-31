@@ -565,6 +565,14 @@ def test_a_scored_column_is_set_against_zero_and_one():
     assert [one.weight for one in found.weights] == [0.0, 1.0]
     slope, intercept = np.polyfit(newer["s1"].to_numpy(), newer["y"].to_numpy(), 1)
     assert [one.again for one in found.weights] == pytest.approx([intercept, slope], rel=1e-9)
+    b, v = _hc2(
+        np.column_stack([np.ones(len(newer)), newer["s1"].to_numpy()]), newer["y"].to_numpy()
+    )
+    assert [one.change for one in found.weights] == pytest.approx([b[0], b[1] - 1.0], rel=1e-9)
+    assert [one.change_se for one in found.weights] == pytest.approx(np.sqrt(np.diag(v)), rel=1e-9)
+    r = newer["y"].mean() / newer["s1"].mean() - 1
+    own = np.var(newer["y"].to_numpy() - (1 + r) * newer["s1"].to_numpy(), ddof=1) / len(newer)
+    assert (found.level, found.level_se) == pytest.approx((r, math.sqrt(own) / newer["s1"].mean()))
 
 
 def test_tenths_rank_users_by_the_index_not_by_the_outcome():
@@ -649,3 +657,94 @@ def test_users_that_cannot_be_checked_are_refused_as_fit_refuses(made, code, val
     assert refused.value.code == code
     assert value is None or refused.value.value == value
     assert route in refused.value.route
+
+
+def _hc2(x, y):
+    """Ordinary least squares with HC2 errors, from the textbook sandwich formula."""
+    bread = np.linalg.inv(x.T @ x)
+    beta = bread @ x.T @ y
+    residual = y - x @ beta
+    leverage = np.einsum("ij,jk,ik->i", x, bread, x)
+    meat = x.T @ (x * (residual**2 / (1 - leverage))[:, None])
+    return beta, bread @ meat @ bread
+
+
+def test_the_count_of_moved_weights_includes_the_constant():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    found = incr.surrogate.check_users(index, newer.with_columns(y=pl.col("y") + 1.0))
+    assert "leaves out zero in 1 of 4 numbers, the constant included" in str(found)
+
+
+def test_a_text_column_of_users_is_asked_for_as_numbers_not_as_0_1_columns():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    users = newer.with_columns(
+        s2=pl.when(pl.col("s1") > 1).then(pl.lit("hi")).otherwise(pl.lit("lo"))
+    )
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check_users(index, users)
+    assert refused.value.code == "not_numeric" and "as numbers" in refused.value.route
+    assert "0/1" not in refused.value.route
+
+
+def test_the_same_users_in_another_order_are_the_fitted_users_though_a_weight_is_only_rounding():
+    # The noise is exactly orthogonal to [1, s1, s2], so the weight of s2 is zero but for rounding.
+    rng = np.random.default_rng(9)
+    n = 2000
+    s1, s2 = rng.gamma(2.0, 1.0, n), rng.normal(0.0, 1.0, n)
+    design = np.column_stack([np.ones(n), s1, s2])
+    noise = rng.normal(0.0, 1.0, n)
+    noise -= design @ np.linalg.lstsq(design, noise, rcond=None)[0]
+    history = pl.DataFrame({"y": 3.0 + 2.0 * s1 + noise, "s1": s1, "s2": s2})
+    index = incr.surrogate.fit(history, outcome="y", short_term=["s1", "s2"])
+    shuffled = history.sample(fraction=1.0, shuffle=True, seed=1)
+    assert incr.surrogate.check_users(index, shuffled).reason == "fitted_on_these_users"
+
+
+def test_a_column_within_rounding_of_one_value_is_constant_among_users():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    rounded = (
+        pl.when(pl.int_range(pl.len()) % 2 == 0).then(pl.lit(0.1 + 0.2)).otherwise(pl.lit(0.3))
+    )
+    found = incr.surrogate.check_users(index, newer.with_columns(x=rounded))
+    (covariate,) = [one for one in found.weights if one.column == "x"]
+    assert covariate.reason == "constant_among_users"
+
+
+def test_a_refused_refit_keeps_a_constant_column_its_own_reason():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    found = incr.surrogate.check_users(
+        index, newer.with_columns(s2=2 * pl.col("s1"), x=pl.lit(1.0))
+    )
+    reasons = {one.column: one.reason for one in found.weights}
+    assert reasons["x"] == "constant_among_users"
+    assert reasons["s1"] == reasons["s2"] == "refit_refused"
+
+
+def test_a_users_check_given_a_table_instead_of_an_index_is_refused():
+    older, newer = _split()
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check_users(newer, older)
+    assert refused.value.code == "invalid_option" and refused.value.field == "index"
+    assert "incr.surrogate.fit" in refused.value.route
+
+
+def test_no_users_are_refused_naming_the_columns_the_index_has():
+    older, newer = _split()
+    index = incr.surrogate.fit(older, **FIT)
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check_users(index, newer.head(0))
+    assert refused.value.code == "unusable_model" and "for 3 columns" in str(refused.value)
+
+
+def test_users_whose_index_differs_only_in_rounding_share_a_tenth():
+    # Five pairs of users whose index differs by 1e-12: a pair is one rank, so no tenth splits it.
+    steps = np.repeat(np.arange(5, dtype=float), 2)
+    steps[1::2] += 1e-12
+    users = pl.DataFrame({"s1": steps, "y": steps + np.sin(np.arange(10))})
+    found = incr.surrogate.check_users(incr.surrogate.scored("s1", outcome="y"), users)
+    assert sum(one.users for one in found.tenths) == 10
+    assert all(one.users % 2 == 0 for one in found.tenths)
