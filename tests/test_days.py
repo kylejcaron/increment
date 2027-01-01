@@ -11,6 +11,8 @@ import pytest
 
 import increment as incr
 
+from .warehouse_support import connect
+
 FIRST = date(2025, 3, 1)
 KEYS = {"arm": "arm", "control": "c", "unit": "unit", "date": "day", "exposed": "seen"}
 # arm, exposure and value on days 1 to 4; None is a day without a row. Each unit is there twice.
@@ -711,3 +713,16 @@ def test_whole_clusters_of_a_table_of_days_are_sent_to_one_row_per_unit(call):
     with pytest.raises(incr.InvalidData) as again:
         ask(days, metrics=[incr.mean("y")], **given)
     assert "date=" not in again.value.route.replace("without date=", "")
+
+
+@pytest.mark.integration
+def test_a_warehouse_table_of_days_under_clusters_is_not_offered_date():
+    place = pl.col("unit").rank("dense").over("arm") // 4
+    days = random_table().with_columns(shop=pl.format("{}-{}", "arm", place))
+    table = connect().create_table("days", days)
+    design = incr.Randomized(cluster="shop", allocation={"c": 0.5, "t": 0.5})
+    given = {"arm": "arm", "control": "c", "unit": "unit", "design": design}
+    with pytest.raises(incr.InvalidData) as refused:
+        incr.analyze(table, metrics=[incr.mean("y")], **given)
+    assert refused.value.code == "duplicate_units"
+    assert "date=" not in refused.value.route

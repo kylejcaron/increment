@@ -3,6 +3,7 @@
 import itertools
 import math
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import polars as pl
@@ -185,8 +186,9 @@ def test_a_plan_says_where_its_power_was_measured_away_from_the_tests(base, size
     assert [n.details["probability"] for n in notes] == (
         [] if probability == "none" else [probability]
     )
-    # The guide has a section of this name.
-    assert all('"A plan promises too much"' in note.message for note in notes)
+    # What a note sends the reader to is a section of the guide.
+    guide = (Path(__file__).parents[1] / "docs/guides/switchbacks.md").read_text(encoding="utf-8")
+    assert all(f"**{note.message.split(chr(34))[1]}**" in guide for note in notes)
 
 
 @pytest.mark.parametrize(
@@ -829,7 +831,7 @@ def test_a_plan_whose_schedules_are_nearly_all_refused_says_so_and_is_no_size_to
     run = {"units": stores, "seed": 1, "control": "c"}
     plan = incr.power(base, diff=0.4, units=8, cycles=1)
     (note,) = [n for n in plan.notes if n.code == "unsupported_schedule"]
-    assert "nearly every schedule of this size is refused: run more cycles" in note.message
+    assert note.details["unusable"] >= 0.95
     with pytest.raises(incr.InvalidData) as refused:
         draw(law, cycles=1, **run)
     assert refused.value.code == note.code

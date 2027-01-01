@@ -265,7 +265,7 @@ decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
-Such files take no funnel yet: read one from an `incr.Exposures` in code, as [above](#from-a-warehouse).
+Such files take no funnel yet: read one from an `incr.Exposures` in code, as in the funnel example above.
 
 **Which warehouses.** DuckDB and PostgreSQL are tested with every change. Snowflake and BigQuery are tested before a release, by fewer tests: each kind of measure, means, ratios, conversions, covariates, segments, clusters, looks, days since exposure, switchbacks, definitions in files and saved results have to give what the same data give as a dataframe. Other warehouses that Ibis reaches are not tested.
 

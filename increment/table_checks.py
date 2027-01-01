@@ -76,11 +76,7 @@ def check_table(
     if names["unit"] is not None and spec.date is None:
         repeated = len(frame) - frame[names["unit"]].n_unique()
         if repeated:
-            route = "data=<the table with one row per unit>"
-            if names["cluster"] is None:
-                route += " or date='<the column of each row's day>'"
-            else:  # which has no date=, so the days are added up first
-                route = "data=<the table with one row per unit, its days added up>"
+            route = one_row_each("data=<the table with one row per unit", names["cluster"])
             _refuse_repeated(repeated, route, names["unit"])
     if control is not None:
         known_control(control, known_arms(labels, spec), names["arm"])
@@ -116,6 +112,14 @@ def _asked(frame: nw.DataFrame, needs: Mapping[str, Needs]) -> dict[str, np.ndar
         for name in columns
         if name not in (UPTAKE, TAKEN)
     }
+
+
+def one_row_each(table: str, cluster: object) -> str:
+    """The route for a unit with more rows than one; `table` opens it and `>` may close it."""
+    end = ">" if "<" in table else ""
+    if cluster is None:
+        return f"{table}{end} or date='<the column of each row's day>'"
+    return f"{table}, its days added up{end}"  # whole clusters have no date=
 
 
 def _repeats(cell: np.ndarray, cells: int) -> int:
