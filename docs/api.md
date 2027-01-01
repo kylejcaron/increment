@@ -490,6 +490,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate or `trend=`, and a window (`days=`, `band=`) or retention only from a warehouse; an encouragement read once takes `band=` only on a warehouse measure; `trend=` takes no cap, and a covariate only from a warehouse.
 
+A step of `incr.funnel` is a conversion and the rate between two steps a ratio, so they combine as those columns say.
+
 ## The words in a result
 
 What all rows share is printed once, under the table: the `scale` and the `confidence`. `reason` is printed when a row has one. `result.to_frame()` always has these columns.

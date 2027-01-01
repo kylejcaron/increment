@@ -79,6 +79,8 @@ A row at the instant of exposure itself is neither before nor after it: not an o
 
 **Times that are dates.** Without an hour no row says whether it came before or after an exposure of the same day. If the events, the exposures or the trigger are by date, the two are compared by day: the day of exposure counts whole as after it, and only earlier days are before it (note `exposure_day_whole`). A date is a day already, so `utc_offset` does not move it. 0.1 refuses a column of dates.
 
+**A step.** A step counts the rows its table counts for any measure: those after the start, up to `Q_g`, inside its window and with a value. Of these, the earliest of the step before gives that step's day and, from a table of times, its instant. A step on a table of dates passes on the instant of the step before. A row of the next step counts when its day is at or after that day and, where its table holds times and an instant is known, its instant at or after that instant. Repeated rows need no rule, as the earliest match decides whether any order exists.
+
 ### 2.5 What came before
 
 - **A metric's own covariate**, with `n` pre-exposure days: `Σ v` (a count for occurrence facts) over rows with `E - n <= T` and `t < e` (`bld:1368-1387`); 0 without a row (`bld:1403-1417`).
@@ -181,6 +183,7 @@ With two faults: assignment first, then nulls, then arms.
 | units exposed before `start` | any | none |
 | rows of the exposures without a unit or a time (`exposures_torn`) | any; they are left out | none |
 | no event in any unit's days | a measure | none |
+| a ratio of two occurrences whose numerator need not follow its denominator (`steps_unordered`) | its measures say so | none |
 
 When a table has rows and none belongs to an enrolled unit, `no_events` says so for the table, with the number of its events: a wrong id column, a filter, or an experiment too young to have events. It is no refusal, since a daily job on the first day must not fail. Ids of types that cannot be compared are refused.
 

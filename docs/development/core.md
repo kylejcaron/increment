@@ -76,7 +76,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `by` | `segments.py` for the moments, `plan.py` for the family |
 | `date`, `exposed`, `trend`, `days=`, `band=`, `incr.retention` | `days.py` |
 | `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
-| `incr.mean`, `incr.ratio`, `incr.conversion` | `compare.py`; `exact.py` for `method="exact"` and small counts |
+| `incr.mean`, `incr.ratio`, `incr.conversion`, and the rows of `incr.funnel` | `compare.py`; `exact.py` for `method="exact"` and small counts |
 | `covariate` | one number: `compare.py`; several, or a category: the CUPED unit |
 | `incr.long_term` | `surrogate/` |
 | `incr.quantile` (`quantiles.py`), `incr.custom` (`statistics.py`), `prior` (`bayes.py`), `Encouragement` (`encouragement.py`), `Interleaved` (`interleaving.py`), `Observational` with `incr.observational.sensitivity` | their units, through the table below; the five in brackets are one file each |

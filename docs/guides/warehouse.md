@@ -68,7 +68,7 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 |---|---|
 | `incr.measure.total`, `incr.measure.average`, `incr.measure.daily_average` | the sum of a column; its average over events; the sum per calendar day |
 | `incr.measure.min`, `incr.measure.max` | its smallest, its largest value |
-| `incr.measure.count`, `incr.measure.occurred`, `incr.measure.distinct` | how many events; whether any; how many different values |
+| `incr.measure.count`, `incr.measure.occurred`, `incr.measure.distinct` | how many events; whether any, also in order after another step (`after=`); how many different values |
 | `incr.measure.latest` | a trait before exposure, such as the plan: for `covariate=` or `by=` |
 
 `days=7` reads the day of exposure and the 6 after it, `band=(21, 28)` days 21 to 27, the second number being the first day left out, as in `incr.measure.total(payments, "amount", band=(21, 28))`, and `pre_days=7` the days before. Every measure but `latest` takes them. `where=` keeps some events: `where=payments.table.amount > 20`. An event with an empty amount refuses the call; `missing="skip"` on the measure leaves out that event and keeps the user, and a note counts such events; `missing="zero"` counts it as 0. No events count as 0; `no_rows="missing"` leaves the user out instead.
@@ -83,6 +83,92 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 **A user in two arms** refuses the call; `conflicting="skip"` drops such users and a note counts them.
 
 **Only users who could react.** `trigger=incr.measure.occurred(views)` counts users from the first such event on. The verdict then rests on two checks of the arm sizes, with the planned shares in the design: of all users assigned, and of those the trigger picked. If only the second fails, the treatment changes for whom the trigger fires, and the verdict is `block` (`trigger_mismatch`). Then compare all users, without `trigger=`, or take an event from before anyone can tell the arms apart, such as opening the page and not using what is new on it. That both fit does not prove that the treatment left the trigger alone.
+
+**A funnel.** `after=` on `incr.measure.occurred` names the step before. A step then counts only at or after the moment the user reached the step before, within its own `days=` or `band=` from exposure. Steps may be on different tables, and a step may name any earlier one, as buying after viewing whether or not the user carted. `incr.funnel` gives the share of all users who reached each step, and of each step's users the share that went on:
+
+<details>
+<summary>The example: two dataframes of shoppers and their clicks, loaded into DuckDB</summary>
+
+```python
+import numpy as np
+from datetime import datetime, timedelta
+
+rng = np.random.default_rng(3)
+n = 4000
+seen = [datetime(2025, 3, 3) + timedelta(minutes=int(m)) for m in rng.integers(0, 1440, n)]
+shoppers = pl.DataFrame(
+    {"user_id": range(n), "arm": np.where(np.arange(n) % 2, "new", "old"), "seen_at": seen}
+)
+rows = []
+for user, arm, at in shoppers.iter_rows():
+    if rng.random() < 0.06:  # some buy without a cart
+        rows.append((user, "buy", at + timedelta(hours=rng.uniform(0, 100))))
+    if rng.random() < 0.05:  # some carted before the experiment
+        rows.append((user, "cart", at - timedelta(hours=5)))
+    for kind, chance in (
+        ("view", 0.5),
+        ("cart", 0.4 + 0.04 * (arm == "new")),
+        ("checkout", 0.6),
+        ("buy", 0.7),
+    ):
+        if rng.random() >= chance:
+            break
+        at = at + timedelta(hours=rng.uniform(0, 24))
+        rows.append((user, kind, at))
+clicks = pl.DataFrame(rows, schema=["user_id", "kind", "at"], orient="row")
+```
+
+</details>
+
+Then the call:
+
+```python
+_ = con.create_table("shoppers", shoppers)
+_ = con.create_table("clicks", clicks)
+log = incr.measure.Events(con.table("clicks"), time="at")
+viewed = incr.measure.occurred(log, days=4, where=ibis._.kind == "view")
+carted = incr.measure.occurred(log, days=4, where=ibis._.kind == "cart", after=viewed)
+paying = incr.measure.occurred(log, days=4, where=ibis._.kind == "checkout", after=carted)
+bought = incr.measure.occurred(log, days=4, where=ibis._.kind == "buy", after=paying)
+shop = incr.Exposures(
+    con.table("shoppers"),
+    unit="user_id",
+    arm="arm",
+    exposed="seen_at",
+    start="2025-03-03",
+    end="2025-03-03",
+    observed_through="2025-03-06",
+    measures={"viewed": viewed, "carted": carted, "paying": paying, "bought": bought},
+)
+incr.analyze(
+    shop,
+    control="old",
+    design=incr.Randomized(allocation={"old": 0.5, "new": 0.5}),
+    metrics=incr.funnel("viewed", "carted", "paying", "bought", role="primary", better="higher"),
+)
+```
+```text
+metric         arm  control  treatment  effect   effect_lower  effect_upper  p_value  finding
+viewed         new  0.4900   0.4985     0.0173   -0.0446       0.0834        0.604    inconclusive
+carted         new  0.1840   0.2235     0.2147   0.0737        0.3750        0.00193  better
+paying         new  0.1055   0.1390     0.3175   0.1140        0.5602        0.00122  better
+bought         new  0.0775   0.0955     0.2323   0.0062        0.5114        0.0432   better
+carted/viewed  new  0.3755   0.4483     0.1940   0.0737        0.3277        0.00107  better
+paying/carted  new  0.5734   0.6219     0.0847   -0.0322       0.2157        0.162    inconclusive
+bought/paying  new  0.7346   0.6871     -0.0647  -0.1651       0.0477        0.248    inconclusive
+effects are lifts, relative to control; 95% intervals
+decision: pass
+arm sizes: consistent with each unit drawn on its own at these shares
+```
+
+- `role=` goes to the last share, and the decision rests on it. Here only carting changed: more users carted, so more checked out and bought. The rates after the cart differ by chance.
+- A rate between steps describes and does not decide: it moves when other users reach a step, though nothing at that step changed. With 1,000 users an arm, 200 and 400 carting and 100 and 140 buying, buying per user rises from 10% to 14%, while the share of carters who buy falls from 0.50 to 0.35.
+- Every step that another follows is a measure of `measures=`; a missing one is refused, with the steps to add. A step the call does not name is read and checked, but has no row.
+- A rate of two occurrences, where the first need not come after the second, carries the note `steps_unordered`: a funnel's steps out of the order of their `after=`, or a step with no `after=`.
+- With dates and no times the order within a day is lost: a row on the day the step before was reached counts as after it.
+- Only `after=` makes steps nest. Over 0/1 columns of a dataframe made by hand, `incr.funnel` checks nothing, and a rate can read above 1.
+- With few users at the earlier step, a rate may show no interval; the row says why.
+- A table held in memory (`ibis.memtable`) is refused, and so are tables of two connections: put every dataframe in one connection with `con.create_table`, as above.
 
 **Read once, look several times.** One query can serve the overall reading, segments and days:
 
