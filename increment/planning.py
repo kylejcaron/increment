@@ -900,7 +900,9 @@ def _answer_for(request: Request, weeks: int | None) -> Plan:
     reason = (
         refused.reason or "the units that enter in those weeks give arms too small for the test"
     )
-    refuse(refused.code, field=field, value=value, route=route, reason=reason)
+    allowed = refused.allowed if field == refused.field else None  # it describes that field
+    said = {"reason": reason, "details": refused.details, "allowed": allowed}
+    refuse(refused.code, field=field, value=value, route=route, **said)
 
 
 # What this module serves: means, ratios and conversions

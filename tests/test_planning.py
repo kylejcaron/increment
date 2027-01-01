@@ -457,6 +457,15 @@ def test_a_baseline_read_with_a_window_counts_its_wait_without_a_spec():
     assert "window_not_counted" not in [note.code for note in plan.notes]
 
 
+def test_a_refusal_under_weeks_keeps_what_it_says_by_machine():
+    said = []
+    for given in ({"n_total": 10}, {"traffic": TEN, "weeks": 1}):
+        with pytest.raises(OutOfRange) as refused:
+            incr.mde(SPEND, **given)
+        said.append(refused.value.details)
+    assert said[1] == said[0] != {}
+
+
 @pytest.mark.parametrize(
     ("refused", "error", "field", "route", "followed"),
     [
