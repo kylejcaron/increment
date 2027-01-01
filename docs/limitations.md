@@ -172,7 +172,7 @@ What a check cannot show:
 
 ### Assignment and bandits
 
-The numbers come from simulated bandits whose true rates are known: three arms and a yes-or-no goal, or for the bar case two arms, a cost and a quality bar. They run 10 updates unless said (12 at 408 units in the bar case), 400 bandits a row and 100 at 200,000 units, and are made by `scripts/simulate_bandit_groups.py`. Regret is what a yes-or-no goal loses against giving every unit its best arm, averaged over units. In the table of regret, groups are shown as a share of what one set of weights loses: under 100% is a gain.
+The numbers come from simulated bandits whose true rates are known: three arms and a yes-or-no goal, or for the bar case two arms, a cost and a quality bar. They run 10 updates unless said (12 at 408 units in the bar case), 400 bandits a row and 100 at 200,000 units, and come out again with `uv run python -m validation bandit_groups`, which takes about an hour on eight cores. Regret is what a yes-or-no goal loses against giving every unit its best arm, averaged over units. In the table of regret, groups are shown as a share of what one set of weights loses: under 100% is a gain.
 
 Cases are named by what the best arm does. Where the best arm is the same for every unit, the cases are: one arm is best for everyone; visits raise every arm's rate by the same amount; visits multiply every arm's rate alike; all arms are equally good.
 
@@ -190,7 +190,7 @@ Cases are named by what the best arm does. Where the best arm is the same for ev
 | The best arm differs only for pro users with 5 visits or more | 100.0% | 98.9% | 56.4% |
 
 - A group can appear by chance: where the best arm is the same for every unit, groups appear at no more than 1.3% of updates at 2,000 and 20,000 units (visits multiply every arm's rate alike, 20,000 units, 10 updates), and in 10.7% of bandits at some time in that row. With visits multiplying every arm's rate alike at 200,000 units, groups appear at 1.6% of updates and in 12.0% of bandits.
-- A confident group is not always right: where the best arm differs, 96.8% to 100% of groups that read 0.9 or more for an arm are right at 20,000 units. Where the best arm is the same for every unit, a group is a fluke, and such readings are right only 35% to 83% of the time.
+- A confident group is not always right: where the best arm differs, 96.8% to 100% of groups that read 0.9 or more for an arm are right at 20,000 units. Where the best arm is the same for every unit, a group is a fluke, and such readings are right only 35% to 83% of the time at 2,000 and 20,000 units, and 63% to 92% at 20,000 units over 50 updates.
 - Groups need volume to move traffic to the right arm: where a cheap arm fails a quality bar on hard work only, later traffic on the right arm is 54.1% with groups at 408 units, against 35.8% with one set of weights. The share of later traffic on the right arm (higher is better):
 
 | Units | One set of weights | By groups |
