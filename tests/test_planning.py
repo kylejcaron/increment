@@ -6,6 +6,7 @@ import pickle
 import re
 import sys
 import warnings
+from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import cache, partial
@@ -26,6 +27,7 @@ from increment.compare import compare
 from increment.errors import IncrementError, InvalidArgument, InvalidData, OutOfRange, Unsupported
 from increment.moments import bernoulli
 from increment.planning import Baseline, Plan
+from increment.warehouse.statement import Statement
 
 from .warehouse_support import connect
 
@@ -1466,6 +1468,9 @@ def test_a_table_of_days_and_the_same_users_in_a_warehouse_give_one_baseline():
     assert refused.value.field == "date" and ".to_polars()" in refused.value.route
 
 
+TWELVE_WEEKS = (30, 20, 15, 12, 10, 10, 10, 9, 9, 9, 8, 8, 8, 8) * 6
+
+
 def spent_log(new=(30, 20, 15, 12, 10, 10, 10, 9, 9, 9, 8, 8, 8, 8) * 3, seed=4):
     """A row on each unit's day of entry and on three later days, for 42 days."""
     rng = np.random.default_rng(seed)
@@ -1980,6 +1985,19 @@ def test_a_steps_weeks_end_with_the_table_of_the_step_before_it():
 
 
 @pytest.mark.integration
+def test_a_statement_of_weeks_names_no_step_more_often_for_more_weeks(monkeypatch):
+    """BigQuery writes a step out wherever it is named, and cannot plan one that grows by weeks."""
+    sent, run, named = [], Statement.run, []
+    monkeypatch.setattr(Statement, "run", lambda self: sent.append(self.sql()) or run(self))
+    for days in (28, 84):
+        data = spent_log_in_a_warehouse(spent_log(TWELVE_WEEKS), totals(None), days)
+        Baseline.from_data(data, incr.mean("spent"), control="all")
+        named.append([Counter(re.findall(r'(?:FROM|JOIN) "(incr_\w+)"', sql)) for sql in sent])
+        sent.clear()
+    assert named[0] == named[1]
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("measures", "covariate"),
     [
@@ -2000,10 +2018,10 @@ def test_a_week_of_a_log_is_the_log_read_through_its_end(measures, covariate, mo
 
     def read(days):
         buyers = pl.col("user_id") % 3 == 0
-        data = spent_log_in_a_warehouse(spent_log(), measures, days, buyers=buyers)
+        data = spent_log_in_a_warehouse(spent_log(TWELVE_WEEKS), measures, days, buyers=buyers)
         return Baseline.from_data(data, incr.mean("spent", covariate=covariate), control="all")
 
-    whole = read(42)
+    whole = read(84)  # as many weeks as are read: the statement is at its largest
     for week in (1, 4):
         found, same = assert_week(week, whole, read(7 * week))
         assert small_pilot(found) == pytest.approx(small_pilot(same), rel=1e-9)
