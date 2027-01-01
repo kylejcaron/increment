@@ -12,7 +12,7 @@ import polars as pl
 from scipy.stats import binom
 
 import increment as incr
-from validation._report import Figure, Measured, study
+from validation._report import Figure, Measured, Section, study
 
 PAGE = "docs/guides/small-samples.md"
 CHECKED = "docs/validation.md"
@@ -117,6 +117,9 @@ def _margin_chance(n: int, m: int, kind: str, margin: float, rows: list[list[Any
             value=0.05,
             kind="at most",
             near="true null is rejected",
+            tried="Same rate in both arms: worst chance that a difference is reported?",
+            right="5% or less",
+            verdict="right",
         ),
         "coverage": Figure(
             PAGE,
@@ -126,6 +129,9 @@ def _margin_chance(n: int, m: int, kind: str, margin: float, rows: list[list[Any
             value=0.95,
             kind="at least",
             near="Few conversions",
+            tried="Any two rates: lowest chance that the 95% interval holds the truth?",
+            right="95% or more",
+            verdict="right",
         ),
         "null checked": Figure(CHECKED, "largest chance of a finding with equal rates", "4.98%"),
         "coverage checked": Figure(
@@ -160,6 +166,9 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             value=0.05,
             kind="at most",
             near="a margin alike",
+            tried="Guardrail, true harm exactly at the allowed limit: worst chance that it passes?",
+            right="5% or less",
+            verdict="right",
         ),
         "margin, differences": Figure(
             "docs/differences.md",
@@ -177,6 +186,9 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             value=0.90,
             kind="at least",
             near="Few conversions, a guardrail",
+            tried="Guardrail: lowest chance that its 90% interval holds the truth?",
+            right="90% or more",
+            verdict="right",
         ),
         "coverage guardrail checked": Figure(
             CHECKED,
@@ -193,6 +205,10 @@ def exact_sums(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
             value=0.90,
             kind="at least",
             near="Few conversions, a guardrail",
+            tried="Main metric tested one way: lowest chance that its 90% interval holds the "
+            "truth?",
+            right="90% or more",
+            verdict="right",
         ),
         "coverage one way checked": Figure(
             CHECKED,
@@ -273,3 +289,27 @@ def found_power(_runs: int, _rng: np.random.Generator) -> dict[str, Measured]:
         )
         power += control[x] * treatment[least:].sum()
     return {"power": Measured(power)}
+
+
+SECTIONS = (
+    Section(
+        "Conversions: does the exact test keep its promise, however few users convert?",
+        "Nothing is simulated: every possible result is analyzed and the chances are added up. "
+        "Arms have 2 to 120 users and convert at 202 rates from 0.02% to 99.5%.",
+        (exact_sums,),
+    ),
+    Section(
+        "Conversions: can you trust a guardrail, or a test that looks one way only?",
+        "Nothing is simulated: every possible result is analyzed and the chances are added "
+        "up. Arms have 12 to 50 users. A guardrail is a metric that must not get worse: here "
+        "by no more than 5 or 10 points, or by half.",
+        (margins,),
+    ),
+    Section(
+        "Conversions: how often is a real rise found?",
+        "Nothing is simulated: with 1,000 users per arm, one converting at 10% and the other "
+        "at 14%, the chances of the results are added up.",
+        (found_power,),
+        "The rise from 10% to 14% is found in {power} of experiments.",
+    ),
+)

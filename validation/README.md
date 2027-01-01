@@ -31,48 +31,50 @@ With a name, it runs that topic's simulations; `all` runs every topic. A name is
 without `.py`: `caps` runs every study of `studies/caps.py`.
 
 ```text
-caps: docs/guides/caps.md
+Caps: is a result still right when extreme values are cut off?
+We made up 300 experiments where we know the true effect, and analyzed each one. Each has 10,000 users per arm, and one in ten buys.
 
-| What was measured                   | Docs say | We measured    | Match |
-|-------------------------------------|----------|----------------|-------|
-| False alarms, cap taken in each arm | 9.8%     | 11.0% ± 0.6    | yes   |
-| False alarms, cap fixed beforehand  | 5%       | 4.9% ± 0.4     | yes   |
-| Capped estimate of a true +20%      | +17.6%   | +17.26% ± 0.19 | yes   |
-| Effect found with the cap           | 42%      | 39.6% ± 0.9    | yes   |
-| Effect found without the cap        | 31%      | 29.8% ± 0.8    | yes   |
+| What we tried                                                         | Right answer | We got       | Full run says           |
+|-----------------------------------------------------------------------|--------------|--------------|-------------------------|
+| No real effect, cap set beforehand: how often is one reported?        | 5%           | 4.3% ± 1.2   | right                   |
+| No real effect, cap taken from each arm: how often is one reported?   | 5%           | 10.0% ± 1.8  | too high: don't do this |
+| Real effect of +20%, cap set beforehand: what is reported on average? | +20%         | +16.9% ± 0.6 | a little low            |
 
-All 5 numbers match the docs.
+Why use a cap: it found the real effect in 38.7% of experiments, against 31.0% without.
 
-"yes" means the number agrees with the docs: within simulation noise, or to the rounding of an exact sum.
-"±" is that noise: one standard error.
+The docs still print the right numbers (docs/guides/caps.md).
+This was a quick run with fewer experiments, so it can miss a real change. "±" is its noise: about two runs in three land this close to the
+long-run number.
 ```
 
-Each table is one page of a topic, printed when the topic is done. A row is a number the page
-prints and the study measures. `Docs say` is the page's number, or the number its words stand
-for. `We measured` is this run's number in the same unit; `±` is one standard error, and an
-exact sum has none. `Match` is:
+Each table answers one question, and is printed when its simulations are done. `Right answer` is
+what a correct method gives: the level for false alarms, the confidence for an interval, the
+true effect. `We got` is this run's number; a study run with fewer runs than its own shows its
+standard error after `±`. `Verdict` is our reading of the number at the study's own number of
+runs, so where a study of the table has fewer, the column is headed `Full run says`. The verdict
+shows only while the run agrees with the page:
 
-- `yes`: within five errors plus the page's rounding, at the study's own number of runs. A
-  bound gets no rounding.
-- `NO`: not within them. The page and the code disagree, or the code changed.
+- agrees: within five errors plus the page's rounding. A bound gets no rounding.
+- `CHANGED, was 9.8%`: it does not. The page and the code disagree, or the code changed.
 - `not in docs`: the page no longer shows that text.
 
-Progress goes to stderr. Each figure that is not `yes`, and each study that failed, is repeated
-under `Needs a look:` with its study.
+Progress goes to stderr. Each figure that does not agree or is not on its page, and each study
+that failed, is repeated under `Needs a look:` with its study, the page's number (`Docs say`),
+this run's number with one standard error after `±` (an exact sum has none), and `NO` or `not in
+docs` under `Match`. That goes for a figure with no row in a table too.
 
-The command exits 0 when every figure is `yes`, 1 when a figure is `NO` or `not in docs` or a
-study failed, and 2 for an unknown name or a `--runs` below 2. With no name, the command exits 1
-when a reference number differs, a case fails, or a saved number has no row in `LINES`; `--runs`
-with no name exits 2. `--runs` is a quick look: its
-`yes` can miss a real change, and an exact sum ignores it. No test measures a figure, so a
-study can stop matching its page unseen: run the ones your change touches, and all of them
-before a release.
+The command exits 0 when every figure agrees, 1 when a figure is `NO` or `not in docs` or a study
+failed, and 2 for an unknown name or a `--runs` below 2. With no name, the command exits 1 when a
+reference number differs, a case fails, or a saved number has no row in `LINES`; `--runs` with no
+name exits 2. `--runs` is a quick look: it can miss a real change, and an exact sum ignores it.
+No test measures a figure, so a study can stop matching its page unseen: run the ones your change
+touches, and all of them before a release.
 
 ## Add a study
 
 Name the file after its topic; the command finds it without registering. Start from
-`studies/percentiles.py`, whose import line is
-`from validation._report import Figure, Measured, share, study`; add `average` for a mean.
+`studies/caps.py`, whose import line is
+`from validation._report import Figure, Measured, Section, average, share, study`.
 
 Return one value for each key of `figures`: `share(hits, runs)` or `average(values)`.
 `Figure` also takes `near=` (words of its own line, if the page repeats the number), `also=`
@@ -80,18 +82,22 @@ Return one value for each key of `figures`: `share(hits, runs)` or `average(valu
 the page prints words, with `rounding=` unless it is a bound. `@study(runs=1)` marks an exact
 sum. `_report.py` has the rest.
 
+Put every study in exactly one `Section` of the module's `SECTIONS`. A figure with `tried=`,
+`right=` and `verdict=` is a row of its section's table; a section's `closing` sentence can name
+any figure of its studies, as `{found capped}`.
+
 Then run the study at full size, and `make test TESTS=tests/test_validation.py`, which fails
-when a page no longer shows a declared figure.
+when a page no longer shows a declared figure or a study is in no section.
 
 ## A figure that moved
 
 `not in docs`: the page's text and the study's declared text differ. Correct whichever one
 disagrees with the measurement. Editing only the page gives this.
 
-`NO`: the two agree with each other but not with the measurement. Run the study at the
-commit that last changed the figure. If it was `yes` there, the code or the study changed
-since, and an intended change updates the page and the study together. If it was `NO`
-there too, the page or the study was wrong from the start. Say which in the pull request.
+`CHANGED`: the two agree with each other but not with the measurement. Run the study at the
+commit that last changed the figure. If it agreed there, the code or the study changed
+since, and an intended change updates the page and the study together. If it did not
+agree there either, the page or the study was wrong from the start. Say which in the pull request.
 
 ## Reference cases
 

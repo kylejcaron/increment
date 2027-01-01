@@ -6,7 +6,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, held, share, study
+from validation._report import Figure, Measured, Section, held, share, study
 
 PAGE = "docs/guides/logged-policies.md"
 LIMITS = "docs/limitations.md"
@@ -64,13 +64,9 @@ def _compared(
             "95% interval for amounts, about 20 buyers under the new policy",
             "90%",
             also=((LIMITS, "logged amounts with about 20 buyers"),),
-        ),
-        "bought or not, 20 buyers": Figure(
-            PAGE,
-            "95% interval for bought or not, 20 buyers under the new policy",
-            "95% with 20",
-            value=0.95,
-            rounding=0.005,
+            tried="Amount spent, 20 buyers: how often does the 95% interval hold the true gain?",
+            right="95%",
+            verdict="too low: few buyers",
         ),
         "misses below, 20 buyers": Figure(
             PAGE,
@@ -79,6 +75,19 @@ def _compared(
             kind="at least",
             # 0.9 is this study's reading of "nearly every"; the page prints no number.
             value=0.9,
+            tried="Amount spent, 20 buyers: of the misses, how many make the new policy look worse?",
+            right="50%",
+            verdict="nearly one-sided",
+        ),
+        "bought or not, 20 buyers": Figure(
+            PAGE,
+            "95% interval for bought or not, 20 buyers under the new policy",
+            "95% with 20",
+            value=0.95,
+            rounding=0.005,
+            tried="Bought or not, 20 buyers: how often does the 95% interval hold the true gain?",
+            right="95%",
+            verdict="right",
         ),
     },
 )
@@ -100,8 +109,25 @@ def twenty_buyers(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             PAGE,
             "95% interval for amounts, about 100 buyers under the new policy",
             "93%",
+            tried="Amount spent, 100 buyers: how often does the 95% interval hold the true gain?",
+            right="95%",
+            verdict="a little low",
         ),
     },
 )
 def hundred_buyers(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return {"amounts, 100 buyers": held(_compared(rng, runs, 20_000, amounts=True), "diff")}
+
+
+SECTIONS = (
+    Section(
+        "Logged policies: can the estimate for a policy you never ran be trusted?",
+        "A policy decides which offer a user sees. We made up {runs} logs where offer B was "
+        "shown to 5% of users and 10% of users buy, then asked what always showing B would "
+        "gain over always showing A: in truth, nothing. With 4,000 users about 20 buyers saw "
+        "B; with 20,000 users, about 100.",
+        (twenty_buyers, hundred_buyers),
+        "Amounts, where a few buyers spend far more than the rest, need many more buyers "
+        "than a yes or no such as bought or not.",
+    ),
+)
