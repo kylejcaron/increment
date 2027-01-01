@@ -1,9 +1,15 @@
 """What a word of a result or a refusal means, in a sentence, and what to do about it."""
 
+from collections.abc import Sequence
+from decimal import Decimal
 from difflib import get_close_matches
+from typing import TYPE_CHECKING
 
 from increment import _units, cells, errors, sample_ratio
 from increment.errors import refuse
+
+if TYPE_CHECKING:
+    from increment.result import Result
 
 # The words a result is printed and read with. The table in docs/api.md has the same sentences.
 _TABLE = {
@@ -16,6 +22,11 @@ _TABLE = {
     "themselves, the averages after adjustment, with the plain ones as unadjusted_control and "
     "unadjusted_treatment in full detail",
     ("effect",): "the estimate, on the scale named beside it or under the table",
+    (
+        "tipping_gap",
+    ): "how much the outcome's effect may differ from the predicted one before the row's "
+    "interval reaches zero, or its margin; empty where it already does. The ratio less one "
+    "for a lift, the difference for a diff; full detail on a long-term row",
     ("effect_lower", "effect_upper", "lift_lower", "lift_upper", "diff_lower", "diff_upper"): "the "
     "ends of the interval: every effect between them still fits the data",
     ("scale",): "what the effect is: lift, diff, or own for a statistic of your own",
@@ -124,6 +135,11 @@ _TABLE = {
         "furthest_input_shift",
     ): "how far control's mean of furthest_input is from the past users' mean of it, in their "
     "standard deviations",
+    (
+        "inputs_shift",
+    ): "how far control's means of the index's columns lie from the past users', all "
+    "together, in the standard deviations of the weighted sum of columns that shows it most, less "
+    "what chance alone gives; empty for a column you scored",
     ("run",): "the run of the store that the row is from",
     ("saved",): "when that run was saved",
     # Words that stand in the cells of a table.
@@ -311,6 +327,74 @@ ADVICE = {
     "the looks before the correction, the two can raise a false alarm twice as often, up to 0.10 at "
     "0.05.",
 }
+
+
+def _way(share: float, scale: str) -> str:
+    """A gap as a reader says it, two digits in fixed notation and its direction: '1.4% lower'."""
+    size = Decimal(f"{abs(100 * share if scale == 'lift' else share):.2g}").normalize()
+    return f"{size:f}{'%' if scale == 'lift' else ''} {'lower' if share < 0 else 'higher'}"
+
+
+def _past(metric: str, notes: "Sequence[cells.Note]", scale: str, gap: float) -> str:
+    """What the past experiments say of the gap on its scale, and whether that reaches past the
+    tipping gap `gap` on the side of the flip; or why they say nothing."""
+    checked = (one.details for one in notes if one.code == "checked" and one.metric == metric)
+    found = next(checked, {})
+    lift = scale == "lift"
+    count = found.get("experiments" if lift else "experiments_diff")
+    if not count:
+        if found.get("experiments") or found.get("experiments_diff"):  # on the other scale
+            return f"no past experiment has a gap of the {'lift' if lift else 'difference'}"
+        return "no past experiment shows how large the gap has been"
+    if (ends := found[f"new_gap_{scale}"]) is None:
+        few = "one past experiment is" if count == 1 else f"{count} past experiments are"
+        return f"{few} too few to show how large the gap has been"
+    if ends[0] < gap if gap < 0 else ends[1] > gap:
+        said = "that is enough to flip it"
+    elif found["depends_on_index"]:  # the range is of average gaps, which can cancel
+        said = (
+            f"but in {found['uneven']} of {found['with_tenths']} of them the gap depends on the "
+            "index, so it may be off by more"
+        )
+    elif not found["tenths_shown"]:  # silence of the tenths is no reassurance
+        said = (
+            "that would not flip it, but too few of them can show whether the gap depends on the "
+            "index"
+        )
+    else:
+        said = "that would not flip it"
+    low, high = (_way(end, scale) for end in ends)
+    return (
+        f"for a change like those checked, allowing for what {count} past experiments cannot rule "
+        f"out, a new experiment's {'ratio' if lift else 'difference'} lies between {low} and "
+        f"{high} than it; {said}"
+    )
+
+
+def on_prediction(result: "Result") -> list[str]:
+    """What a verdict resting on a long-term prediction says: that it holds on it, and how far the
+    outcome may move from the prediction before each concluding row's finding flips."""
+    roles, decision = ("primary", "guardrail"), result.decision
+    predicted = [one.name for one in result.spec.metrics if one.index and one.role in roles]
+    if not predicted or all(
+        one.verdict == "not_evaluated" for one in (decision, *decision.arms.values())
+    ):
+        return []
+    found = [f"{explain('verdict_on_prediction')} Predicted: {', '.join(predicted)}."]
+    for row in result.rows:
+        gap = row.extra.get("tipping_gap")
+        concluding = ("better", "worse", "no_worse", "higher", "lower")
+        judged = decision.arms.get(row.arm, decision).verdict != "not_evaluated"
+        if not (gap and judged and row.role in roles and row.finding in concluding):
+            continue
+        arm = f"For {row.arm}, " if len(decision.arms) > 1 else ""
+        what = "treatment-to-control ratio" if row.scale == "lift" else "difference"
+        found.append(
+            f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's {what} "
+            f"is more than {_way(gap, row.scale)} than the predicted one; "
+            f"{_past(row.metric, result.notes, row.scale, gap)}."
+        )
+    return found
 
 
 def _vocabulary() -> dict[str, str]:

@@ -469,6 +469,25 @@ class Row:
     finding: str | None = None  # the row's conclusion in the API page's words
 
 
+def tipping_gap(row: Row, test: Test) -> float | None:
+    """How much the effect may differ before the row's interval reaches zero, or its margin.
+
+    The ratio less one for a lift, the difference for a diff; a null of 0 is the same on both, so
+    there the row's own scale is used. None where the interval holds the null, or shows no such end.
+    """
+    scale = row.scale if test.null == 0 else test.scale
+    effect = row.lift if scale == "lift" else row.diff
+    if effect is None or effect.point is None:
+        return None
+    lower, upper = test.shown(effect.lower, effect.upper)
+    end = lower if effect.point > test.null else upper
+    if end is None or (end - test.null) * (effect.point - test.null) <= 0.0:
+        return None
+    if scale == "diff":
+        return test.null - end
+    return (1.0 + test.null) / (1.0 + end) - 1.0
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Cell:
     """One estimate, before it is known at which level it is tested."""

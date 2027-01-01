@@ -153,15 +153,18 @@ Segments of a long-term row share the error of the index's weights. The [test fo
 
 An index is one value for each user, so a long-term ratio, such as revenue per order, has none. The error of a model that scored a column is not in the interval.
 
+`inputs_shift` compares means only: a column that changed in spread or shape and kept its mean is not seen. `incr.surrogate.check_users` names the fit's own users only when the table is exactly them, not when it holds them among others.
+
 What a check cannot show:
 
 - A weight that is off by a proportion, where most past experiments moved nothing: the gap is in proportion to the effect.
 - Effects of both signs, which cancel in the average; the spread and the share beyond their error still show them.
 - Anything about changes unlike those checked, or experiments picked for how they came out.
-- An experiment the index was fitted on, whose gap is too small.
+- An index fitted on users of an experiment it is then checked on: the gap comes out too small, and nothing catches it.
 - A clean check of few or small experiments shows little; read the interval of the gap.
 - A failed condition apart from a small history, since the fitted weights' own error is a gap too.
 - Gaps with heavy tails, which the average's interval takes as Normal.
+- Where exactly a new experiment's gap will fall. The allowance beside a verdict held it in about 98 of 100 simulated runs or more with four past experiments, and in 92 of 100 with thirty that differ by half their own error.
 
 ### Priors
 
