@@ -1,6 +1,8 @@
 """The simulated figures of docs/guides/covariates.md, docs/limitations.md and the pages that
 repeat them."""
 
+import math
+
 import numpy as np
 import polars as pl
 
@@ -131,3 +133,50 @@ def covariate_coverage(runs: int, rng: np.random.Generator) -> dict[str, Measure
         result[name] = result[f"{name} later"] = held(adjusted, "diff")
         result[f"{name} plain"] = held(plain, "diff")
     return result
+
+
+def _stores(rng: np.random.Generator, arm: str) -> pl.DataFrame:
+    """Ten stores of one arm, of lognormal sizes, no effect; the covariate's store effect is correlated 0.834 with the value's."""
+    sizes = np.maximum(2, np.round(40 * rng.lognormal(0, 0.9, 10))).astype(int)
+    store = np.repeat(np.arange(10), sizes)
+    effect = rng.normal(size=10)
+    x_effect = 0.834 * effect + math.sqrt(1 - 0.834**2) * rng.normal(size=10)
+    n = len(store)
+    return pl.DataFrame(
+        {
+            "arm": [arm] * n,
+            "store": [f"{arm}{s}" for s in store],
+            "y": 10 + effect[store] + 3 * rng.normal(size=n),
+            "x": 10 + x_effect[store] + 3 * rng.normal(size=n),
+        }
+    )
+
+
+@study(
+    runs=3_000,
+    figures={
+        "held": Figure(
+            LIMITS,
+            "covariate with 10 stores an arm of very different sizes, interval holds 0",
+            "93%",
+            near="a covariate with 10 stores an arm of very different sizes",
+        ),
+    },
+)
+def covariate_unequal_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    metric = incr.mean("y", covariate="x", name="lift")
+    design = incr.Randomized(cluster="store")
+    rows = []
+    for _ in range(runs):
+        data = pl.concat([_stores(rng, "control"), _stores(rng, "treatment")])
+        data = data.with_row_index("id")
+        found = incr.analyze(
+            data,
+            arm="arm",
+            control="control",
+            unit="id",
+            metrics=[metric],
+            design=design,
+        ).rows
+        rows.append(found[0])
+    return {"held": held(rows, "lift", 0.0)}
