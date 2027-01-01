@@ -273,7 +273,7 @@ ADVICE = {
     "no_events": "Check the id column, the filter and the dates of the events table.",
     "events_end_early": "Load the missing days, or give observed_through= the last full one.",
     "events_in_future": "Check the clock of whatever wrote them.",
-    "exposure_day_whole": "With times on both tables, only what follows the exposure counts.",
+    "exposure_day_whole": "With times on both tables, an event counts from the instant of exposure on.",
     "exposures_torn": "Check the exposure log.",
     "exposed_before_start": "Give start= the first day of the experiment, if they belong to it.",
     "events_skipped": "A unit keeps what its other events say, so its value may be too low.",
