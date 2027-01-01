@@ -366,31 +366,40 @@ class UnitSteps:
         return step("units", units.select(*kept, **columns))
 
     def through(self, units: object, names: Sequence[str], offsets: Sequence[int]) -> object:
-        """`units` with, for each week's end `offsets[w - 1]` days after the first unit's entry, each
-        measure of `names` read as if nothing came after it: `value_<name>_<w>`, `in_<name>_<w>` for
-        whether its window is over, and `counted_<w>`, whether the unit had started. `begun` counts
-        the days from that entry to the unit's start.
+        """`units` with, for each week's end `offsets[w - 1]` days after the first unit's entry, what
+        `state` gives as of then, each column ending in `_<w>`; and `events`, whether the unit has
+        rows of days. `begun` counts the days from that entry to the unit's start.
         """
-        step, found = self.query.step, units
+        step, found, seen = self.query.step, units, [ibis.literal(False)]
         for at, days in enumerate(self.days):
             mine = [name for name in names if self.source(self.windows[name]) == at]
             if not mine:
                 continue
             rows = days.join(units.select("unit", "begun"), "unit")
-            totals = {}
+            totals = {f"seen_{at}": rows.count()}
             for w, offset in enumerate(offsets, 1):
                 held = self._totals(rows, mine, rows.since + rows.begun <= offset)
                 totals |= {f"{column}_{w}": total for column, total in held.items()}
             totals = rows.group_by("unit").aggregate(**totals)
             found = _joined(found, step(f"through_{at}", totals))
-        columns = {}
-        for w, offset in enumerate(offsets, 1):
-            left = offset - found.begun
-            for name in names:
-                value, over = self._value(name, found, left=left, held=f"{name}_{w}")
-                columns |= {f"value_{name}_{w}": value, f"in_{name}_{w}": over}
-            columns[f"counted_{w}"] = found.counted & (left >= 0).fill_null(False)
-        return step("through", found.mutate(**columns))
+            seen.append(found[f"seen_{at}"].notnull())
+        found = found.mutate(events=reduce(or_, seen))
+        columns = {
+            f"{column}_{w}": one
+            for w, offset in enumerate(offsets, 1)
+            for column, one in self.state(found, names, offset - found.begun, w).items()
+        }
+        return found.mutate(**columns)
+
+    def state(self, units: object, names: Sequence[str], left: object, w: int) -> dict:
+        """Each measure of `names` `left` days after the unit's start, of its rows through week w:
+        `value_<name>`, `in_<name>` for whether its window is over; and `counted`, whether it began.
+        """
+        found = {"counted": units.counted & (left >= 0).fill_null(False)}
+        for name in names:
+            value, over = self._value(name, units, left=left, held=f"{name}_{w}")
+            found |= {f"value_{name}": value, f"in_{name}": over}
+        return found
 
     def _totals(
         self, days: object, names: Iterable[str] | None = None, by_then: object = None

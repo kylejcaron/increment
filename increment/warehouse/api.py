@@ -188,10 +188,24 @@ def _stacked(
         week = ibis.literal(0, "int64")
         chosen = ["arm", "counted", "value_entered", *columns]
         return rows.select(*chosen, value_week=week, value_until=week)
-    # A unit is in a week it entered by, of which every table is complete.
-    held = [(units.value_entered <= offset + 1) & (units.complete >= offset) for offset in offsets]
+    # A unit is in the weeks from the one it entered in to the last every table is complete for.
+    units = units.mutate(
+        value_week=(units.value_entered + 6) // 7,
+        value_until=ibis.least((units.complete + 1) // 7, last),
+    )
     state = [f"{word}_{name}" for name in metric.measured for word in ("value", "in")]
     state.append("counted")
+    others = [name for name in columns if name not in state]
+    # A unit without events holds one value throughout, and flags that turn once at most.
+    ends_of = (7 * units[week] - 1 - units.begun for week in ("value_week", "value_until"))
+    opens, closes = (source.found.state(units, metric.measured, left, 1) for left in ends_of)
+    same = [opens[name].identical_to(closes[name]) for name in state]
+    plain = reduce(and_, same, ~units.events & (units.value_week <= units.value_until))
+    still = units.filter(plain).select(
+        "arm", "value_entered", "value_week", "value_until", *others, **closes
+    )
+    units = units.filter(~plain)
+    held = [(units.value_week <= w) & (w <= units.value_until) for w in range(1, last + 1)]
 
     # Whether a unit is in week w as it was in week w - 1; a run of weeks starts where it is not.
     kept = {
@@ -220,7 +234,6 @@ def _stacked(
     units = units.filter(units.value_week.notnull())
     at = units.value_week - 1
     own = {name: units[f"all_{name}"][at] for name in state}
-    others = [name for name in columns if name not in own]
     rows = units.select(
         "arm",
         "value_entered",
@@ -229,7 +242,7 @@ def _stacked(
         value_until=units.until_all[at].cast("int64"),
         **own,
     )
-    return source.query.step("stacked", rows)
+    return source.query.step("stacked", union([still, rows]))
 
 
 def _spread(query: Statement, rows: object, weeks: int, part: str) -> object:
