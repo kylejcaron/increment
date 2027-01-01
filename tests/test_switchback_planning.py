@@ -256,7 +256,7 @@ def test_the_power_of_several_arms_leaves_out_the_schedules_that_cannot_reject()
         run = draw(law, units=["s", "t", "u", "v"], cycles=2, seed=seed, control="control")
         table = run.to_frame("polars").with_columns(step=0)
         noise = np.random.default_rng(seed).normal(size=len(table)) * 0.01
-        table = table.with_columns(y=noise + 50 * (pl.col("arm") == "b"))
+        table = table.with_columns(y=pl.Series(noise) + 50 * (pl.col("arm") == "b"))
         metrics = [incr.mean("y")]
         rows = incr.analyze(table.drop("arm"), design=run, metrics=metrics, alpha=0.032).rows
         rejected += next(row.p_value for row in rows if row.arm == "b") < 0.016
