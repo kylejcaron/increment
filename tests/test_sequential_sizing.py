@@ -232,6 +232,8 @@ def test_a_look_with_fewer_than_twenty_units_an_arm_gives_no_verdict():
 def test_when_only_the_last_look_can_stop_the_days_on_average_are_the_most():
     few = incr.power(MEAN, spec(looks=4), lift=0.5, n_control=26, traffic=incr.Traffic.weekly(70))
     assert (few.n_expected, few.days, few.days_expected) == (52, 6, 6)  # 10 a day: day 6
+    weeks = incr.power(MEAN, spec(looks=2), lift=0.1, traffic=BENDING, weeks=2)
+    assert (weeks.n_total, weeks.days) == (1_035, 14)  # the 1,035 in by day 14 are in on day 14
 
 
 # The search, and what a plan declares

@@ -191,6 +191,7 @@ LATE = incr.retention("active", (21, 28), role="primary", better="higher")  # wa
 GUARD = incr.retention(
     "active", (7, 14), role="guardrail", better="higher", margin_diff=0.02
 )  # waits 13
+FORTNIGHT = incr.mean("spent", days=14)  # waits 13 days
 THREE = incr.Randomized(allocation={"control": 1, "a": 1, "b": 1})
 
 
@@ -245,6 +246,22 @@ def test_traffic_changes_no_size():
         pl.DataFrame({"y": [float(i) for i in range(1, 201)]}), incr.quantile("y", 0.5)
     )
     assert incr.power(middle, lift=0.05, n_total=40_000, traffic=WEEK).days == 14
+
+
+def test_weeks_are_the_whole_length_of_the_experiment():
+    windowed = incr.Spec(metrics=[incr.mean("y", days=7)])
+    found = incr.power(SPEND, windowed, lift=0.05, traffic=WEEK, weeks=2)
+    same = incr.power(SPEND, windowed, lift=0.05, n_total=40_000)  # 14 - 6 = 8 days of 5,000
+    assert (found.n_total, found.days, found.days_to_enter, found.power) == (
+        40_000,
+        14,
+        8,
+        same.power,
+    )
+    smallest = incr.mde(SPEND, traffic=WEEK, weeks=2)  # no window: 14 days of 5,000
+    assert (smallest.n_total, smallest.days) == (70_000, 14)
+    assert smallest.lift == incr.mde(SPEND, n_total=70_000).lift
+    assert incr.power(SPEND, lift=0.05, traffic=BENT, weeks=1).n_total == 31_500
 
 
 NEW_USERS = [80, 60, 50, 40, 35, 30, 25, 22, 20, 18, 16, 15, 14, 13, 13, 13] + [12] * 33
@@ -358,6 +375,54 @@ def test_a_baseline_read_with_a_window_counts_its_wait_without_a_spec():
             "traffic",
             "more than 10 days",
             lambda: incr.power(SPEND, lift=0.05, n_total=32_401, traffic=read([*CURVE, 100])),
+        ),
+        (
+            lambda: incr.power(SPEND, lift=0.05, n_total=40_000, traffic=WEEK, weeks=2),
+            InvalidArgument,
+            "weeks",
+            "without",
+            lambda: incr.power(SPEND, lift=0.05, n_total=40_000, traffic=WEEK),
+        ),
+        (
+            lambda: incr.power(SPEND, lift=0.05, weeks=2),
+            InvalidArgument,
+            "traffic",
+            "incr.Traffic.weekly(",
+            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=2),
+        ),
+        (
+            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=0),
+            OutOfRange,
+            "weeks",
+            "weeks=1",
+            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=1),
+        ),
+        (
+            lambda: incr.power(
+                SPEND, incr.Spec(metrics=[FORTNIGHT]), lift=0.05, traffic=WEEK, weeks=1
+            ),
+            OutOfRange,
+            "weeks",
+            "weeks=2",
+            lambda: incr.power(
+                SPEND, incr.Spec(metrics=[FORTNIGHT]), lift=0.05, traffic=WEEK, weeks=2
+            ),
+        ),
+        (
+            lambda: incr.power(SPEND, lift=0.05, traffic=BENT, weeks=2),
+            OutOfRange,
+            "traffic",
+            "more than 10 days",
+            lambda: incr.power(
+                SPEND, lift=0.05, traffic=read([*CURVE, 100, 100, 100, 100]), weeks=2
+            ),
+        ),
+        (
+            lambda: incr.power(SPEND, lift=0.05, traffic=incr.Traffic.weekly(1e12), weeks=52),
+            OutOfRange,
+            "weeks",
+            "fewer",
+            lambda: incr.power(SPEND, lift=0.05, traffic=incr.Traffic.weekly(1e12), weeks=1),
         ),
     ],
 )

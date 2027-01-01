@@ -45,7 +45,7 @@ from increment.pilot import Pilot, fields_of, refuse_other, small_pilot
 from increment.plan import planned_test
 from increment.spec import Spec
 from increment.tables import as_call
-from increment.traffic import Traffic, days_for
+from increment.traffic import Traffic, days_for, units_in
 
 # The words this module serves; any other names a unit with a `solve` and a `baseline`.
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
@@ -474,6 +474,7 @@ def power(  # noqa: PLR0913
     units: int | None = None,
     cycles: int | None = None,
     traffic: Traffic | None = None,
+    weeks: int | None = None,
 ) -> Plan:
     """The chance that arms of these sizes find a lift; the arm not given follows `allocation`.
 
@@ -481,10 +482,14 @@ def power(  # noqa: PLR0913
     For a metric with a margin both may be left out, and there is then no effect.
     `units`, `cycles` and a `diff` by treatment arm are for a switchback.
     With `traffic`, the plan also says how many days the experiment takes.
+    `weeks` is the whole length of the experiment, with the wait for the last window; the units that
+    enter in it are divided as `n_total` is.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
-    _check_traffic(asked, traffic)
     arms = {"n_control": n_control, "n_treatment": n_treatment, "n_total": n_total}
+    _check_traffic(asked, traffic, weeks, arms)
+    if weeks is not None:
+        arms["n_total"] = _entered_in(asked, traffic, weeks)
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
@@ -516,6 +521,7 @@ def mde(  # noqa: PLR0913
     units: int | None = None,
     cycles: int | None = None,
     traffic: Traffic | None = None,
+    weeks: int | None = None,
 ) -> Plan:
     """The smallest lift that arms of these sizes find with the power asked for.
 
@@ -523,11 +529,15 @@ def mde(  # noqa: PLR0913
     divides. The lift is an increase, unless the test looks for a decrease; for a metric with a margin
     it is the true effect from which on it is shown no worse. `units` and `cycles` are for a
     switchback. With `traffic`, the plan also says how many days the experiment takes.
+    `weeks` is the whole length of the experiment, with the wait for the last window; the units that
+    enter in it are divided as `n_total` is.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
-    _check_traffic(asked, traffic)
     power = check_fraction("power", power, 0.8)
     arms = {"n_control": n_control, "n_treatment": n_treatment, "n_total": n_total}
+    _check_traffic(asked, traffic, weeks, arms)
+    if weeks is not None:
+        arms["n_total"] = _entered_in(asked, traffic, weeks)
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
     request = Request(question="effect", power=power, **asked, **sizes)
@@ -707,9 +717,7 @@ def _sizes(
             route = f"without n_total= or without {'= and '.join(given)}="
             reason = "the shares divide the total among the arms"
             refuse("conflicting_option", field="n_total", value=n_total, route=route, reason=reason)
-        return _divided(
-            asked, check_count("n_total", n_total, 2 * (2 + len(asked.get("others", ()))))
-        )
+        return _divided(asked, check_count("n_total", n_total, _fewest_total(asked)))
     if not given:
         route = "n_control=<units in control> or n_total=<units in all arms>"
         refuse("missing_option", field="n_control", value=None, route=route)
@@ -721,6 +729,11 @@ def _sizes(
         )
     _check_most(given)
     return given
+
+
+def _fewest_total(asked: Mapping[str, object]) -> int:
+    """The fewest units of a whole experiment: two an arm."""
+    return 2 * (2 + len(asked.get("others", ())))
 
 
 def _divided(asked: Mapping[str, object], total: int) -> dict[str, int]:
@@ -746,23 +759,58 @@ def _check_most(given: Mapping[str, int]) -> None:
             refuse("out_of_range", field=name, value=n, route=f"{name}=<at most {MOST_UNITS}>")
 
 
-def _check_traffic(asked: Mapping[str, object], traffic: object) -> None:
-    """Refuse what is no traffic, and a plan that has no days."""
-    if traffic is None:
+def _check_traffic(
+    asked: Mapping[str, object],
+    traffic: object,
+    weeks: object = None,
+    sizes: Mapping[str, object] | None = None,
+) -> None:
+    """Refuse what is no traffic or no length, and a plan that has no days."""
+    if traffic is None and weeks is None:
         return
+    # First of all, as giving what is missing would not get such a plan its days.
+    if undated := _undated(asked):
+        given = [name for name, one in (("traffic", traffic), ("weeks", weeks)) if one is not None]
+        route, reason = undated
+        route = route.replace("traffic=", "= and ".join(given) + "=")
+        value = weeks if traffic is None else traffic
+        refuse("unsupported", field=given[0], value=value, route=route, reason=reason)
+    route = "traffic=incr.Traffic.weekly(<units new to the experiment a week>)"
+    if weeks is not None:
+        if traffic is None:
+            refuse("missing_option", field="traffic", value=None, route=route)
+        check_count("weeks", weeks)
+        if given := [name for name, n in (sizes or {}).items() if n is not None]:
+            reason = "weeks= gives the units of the whole experiment"
+            without = f"without weeks= or without {'= and '.join(given)}="
+            refuse("conflicting_option", field="weeks", value=weeks, route=without, reason=reason)
     if not isinstance(traffic, Traffic):
-        route = "traffic=incr.Traffic.weekly(<units new to the experiment a week>)"
         refuse("invalid_option", field="traffic", value=traffic, route=route)
+
+
+def _undated(asked: Mapping[str, object]) -> tuple[str, str] | None:
+    """For a plan that has no days, the route that plans it and why."""
     baseline, spec, metric = asked["baseline"], asked["spec"], asked["metric"]
     clusters = getattr(baseline, "cluster_size", None), getattr(spec.design, "cluster", None)
     if clusters != (None, None):
         reason = "more days bring more units to each cluster, not more clusters"
-        route = "without traffic="
-        refuse("unsupported", field="traffic", value=traffic, route=route, reason=reason)
+        return "without traffic=", reason
     for word in (baseline.kind, spec.design.kind, metric and metric.kind):
         if word in _units.UNDATED:
-            route, reason = _units.UNDATED[word]
-            refuse("unsupported", field="traffic", value=traffic, route=route, reason=reason)
+            return _units.UNDATED[word]
+    return None
+
+
+def _entered_in(asked: Mapping[str, object], traffic: Traffic, weeks: int) -> int:
+    """The units of a whole experiment `weeks` long."""
+    wait = _wait(asked["baseline"], asked["spec"], asked["metric"]) or 0
+    units = units_in(traffic, weeks, wait, _fewest_total(asked))
+    if units > MOST_UNITS:
+        reason = (
+            f"the units that enter in {weeks} weeks are more than the {MOST_UNITS} a plan holds"
+        )
+        refuse("out_of_range", field="weeks", value=weeks, route="weeks=<fewer>", reason=reason)
+    return units
 
 
 def _wait(baseline: object, spec: Spec, metric: Metric | None) -> int | None:

@@ -132,6 +132,25 @@ def days_for(
     return {"days": days, "days_to_enter": to_enter, "days_expected": expected}
 
 
+def units_in(traffic: Traffic, weeks: int, wait: int, least: int) -> int:
+    """The units in by the last day of entry of an experiment `weeks` long, which is `wait` days
+    before its end; refused when that is too few days for `least` units.
+    """
+    reached = traffic._day_of(least)
+    if reached is None:
+        _beyond(traffic, f"the arms need {least}")
+    fewest = math.ceil((reached + wait) / WEEK)
+    if weeks < fewest:
+        reason = f"{WEEK * weeks} days, less {wait} for the last window, are too few for {least} "
+        reason += "units to enter"
+        route = f"weeks={fewest}"
+        refuse("out_of_range", field="weeks", value=weeks, route=route, reason=reason)
+    entry = WEEK * weeks - wait
+    if traffic.days is not None and entry > traffic.days:
+        _beyond(traffic, f"the {entry} days to enter go past them")
+    return math.floor(round(traffic._entered(entry), 6))
+
+
 def _beyond(traffic: Traffic, needed: str) -> NoReturn:
     """Refuse a plan that the days read do not reach: nothing is projected."""
     brought = round(traffic._entered(traffic.days))

@@ -924,6 +924,10 @@ def test_two_segments_sized_together_take_no_traffic():
     with pytest.raises(incr.Unsupported) as refused:
         incr.sample_size(pair, lift=0.1, traffic=incr.Traffic.weekly(35_000))
     assert (refused.value.field, refused.value.route) == ("traffic", "without traffic=")
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.power(pair, lift=0.1, n_total=400, weeks=2)
+    assert (refused.value.field, refused.value.route) == ("weeks", "without weeks=")
+    assert incr.power(pair, lift=0.1, n_total=400).n_total == 400
     assert incr.sample_size(pair, lift=0.1).n_total
 
 
