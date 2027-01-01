@@ -135,7 +135,7 @@ KEYWORDS: dict[str, dict[str, tuple[str, str]]] = {
     "Metric": dict.fromkeys(
         (
             "type fact filters aggregation window_days winsorization threshold_days quantile "
-            "numerator denominator entity description preferred_direction margin margin_abs "
+            "numerator denominator entity preferred_direction margin margin_abs "
             "rollout_cost"
         ).split(),
         ("a metric is made by the function of its kind", ""),
