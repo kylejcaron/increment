@@ -170,8 +170,9 @@ def _stacked(
     *,
     ends: bool,
 ) -> object:
-    """A row for each unit and each run of weeks through which it holds the same values: each with
-    its day of entry, 1 being the first unit's, the first week of the run and its last, `until`.
+    """One row for a unit without events, which holds the same values through all its weeks, and one
+    for each week of any other: each with its day of entry, 1 being the first unit's, the first
+    week it stands for and the last, `until`.
     """
     units, last = source.units.cross_join(first), len(offsets)
     since = [units[f"edge_{source.found.source(one)}"] for one in limits]

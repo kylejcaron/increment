@@ -2727,9 +2727,9 @@ def test_a_week_of_a_log_is_the_log_read_through_its_end(measures, metric):
     whole = incr.Baseline.from_data(logged_weeks(measures, 42), metric, control="all")
     for week in (1, 2, 4, 6):
         cut = incr.Baseline.from_data(logged_weeks(measures, 7 * week), metric, control="all")
-        found = incr.power(whole, lift=0.1, traffic=incr.Traffic.weekly(35_000), weeks=week)
-        same = incr.power(cut, lift=0.1, n_total=found.n_total)
-        assert (found.pilot_units, found.power) == (
+        found = incr.mde(whole, traffic=incr.Traffic.weekly(35_000), weeks=week)
+        same = incr.mde(cut, n_total=found.n_total)
+        assert (found.pilot_units, found.lift) == (
             same.pilot_units,
-            pytest.approx(same.power, rel=1e-9),
+            pytest.approx(same.lift, rel=1e-9),
         )
