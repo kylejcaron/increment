@@ -1,6 +1,7 @@
 """The simulated figures of docs/guides/segments.md and the pages that repeat them."""
 
 from collections.abc import Callable, Sequence
+from functools import partial
 
 import numpy as np
 import polars as pl
@@ -223,49 +224,121 @@ def role_families(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 
 
 def _claimed(
-    runs: int, control: int, treatment: int, scale: str, draw: Callable[[int], np.ndarray]
+    runs: int,
+    segments: int,
+    control: int,
+    treatment: int,
+    scales: Sequence[str],
+    draw: Callable[[int], np.ndarray],
 ) -> dict[str, Measured]:
-    """How often the test says that the effect differs between ten segments where none does."""
-    columns = _layout(10, control, treatment)
-    differs = 0
+    """How often the test says that the effect differs between segments, on each scale."""
+    columns = _layout(segments, control, treatment)
+    differs = dict.fromkeys(scales, 0)
     for _ in range(runs):
         columns["y"] = draw(len(columns["arm"]))
         test = incr.heterogeneity.test(_analyze(columns, [incr.mean("y")]))
-        rows = test.to_frame(backend="polars").filter(scale=scale)
-        differs += rows["finding"].item() == "differs"
-    return {"differs": share(differs, runs)}
+        found = test.to_frame(backend="polars")
+        for scale in scales:
+            differs[scale] += found.filter(scale=scale)["finding"].item() == "differs"
+    return {scale: share(count, runs) for scale, count in differs.items()}
 
 
 @study(
     runs=10_000,
     figures={
-        "differs": Figure(
+        "lift": Figure(
             GUIDE,
             "test claims a difference, lognormal sigma 1 values, ten segments of 180 and 20 users",
-            "19%",
-            near="claimed a difference",
-        )
+            "14%",
+            near="claimed a difference in",
+        ),
+        "diff": Figure(
+            GUIDE,
+            "test claims a difference on the difference, lognormal sigma 1 values, ten segments of 180 and 20 users",
+            "6%",
+            near="on the difference",
+        ),
     },
 )
 def skewed_difference(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     # Sigma 1, as first measured: milder than the 1.5 of the table's skewed values.
-    return _claimed(runs, 180, 20, "lift", lambda users: rng.lognormal(0, 1, users))
+    return _claimed(runs, 10, 180, 20, ("lift", "diff"), lambda users: rng.lognormal(0, 1, users))
 
 
 @study(
     runs=10_000,
     figures={
-        "differs": Figure(
-            LIMITS,
-            "test claims a difference, ten segments of 5 users an arm",
-            "16.5%",
-            near="ten segments of 5 users",
-            also=((LATER, "ten segments of 5 units"),),
+        "diff": Figure(
+            GUIDE,
+            "test claims a difference, ten segments of 5 users an arm, values close to normal",
+            "5%",
+            near="even at 5 users an arm",
         )
     },
 )
 def small_segment_difference(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return _claimed(runs, 5, 5, "diff", rng.standard_normal)
+    return _claimed(runs, 10, 5, 5, ("diff",), rng.standard_normal)
+
+
+@study(
+    runs=10_000,
+    figures={
+        "lift": Figure(
+            LIMITS,
+            "test claims a difference on the lift, lognormal sigma 1 values, ten segments of 20 users an arm",
+            "13.6%",
+            near="at ten segments of 20 users an arm",
+        )
+    },
+)
+def skewed_twenty(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    return _claimed(runs, 10, 20, 20, ("lift",), lambda users: rng.lognormal(0, 1, users))
+
+
+def _normal_shifted(rng: np.random.Generator, shift: np.ndarray, size: int) -> np.ndarray:
+    return rng.standard_normal(size) + shift
+
+
+def _sized(se: np.ndarray, shape: np.ndarray, power: float = 0.8) -> np.ndarray:
+    """Effects in the shape given, scaled so that `test_power` with known errors finds them `power` of the time."""
+    low, high = 0.0, 10.0
+    for _ in range(60):
+        mid = (low + high) / 2
+        if incr.heterogeneity.test_power(list(se), diffs=list(mid * shape)) < power:
+            low = mid
+        else:
+            high = mid
+    return mid * shape
+
+
+@study(
+    runs=4_000,
+    figures={
+        "at 5": Figure(
+            GUIDE,
+            "test finds a difference between five segments, 5 users an arm, where it promised 80%",
+            "65%",
+            near="65% at 5",
+        ),
+        "at 20": Figure(
+            GUIDE,
+            "test finds a difference between five segments, 20 users an arm, where it promised 80%",
+            "77%",
+            near="finds 77%",
+        ),
+    },
+)
+def known_errors_power(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    result: dict[str, Measured] = {}
+    for name, users in (("at 5", 5), ("at 20", 20)):
+        treated = _layout(5, users, users)["arm"] == "treatment"
+        se = np.full(
+            5, np.sqrt(2.0 / users)
+        )  # the error of each segment's difference, values with SD 1
+        shift = np.repeat(_sized(se, np.linspace(-1.0, 1.0, 5)), 2 * users) * treated
+        draw = partial(_normal_shifted, rng, shift)
+        result[name] = _claimed(runs, 5, users, users, ("diff",), draw)["diff"]
+    return result
 
 
 @study(
