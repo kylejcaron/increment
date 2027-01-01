@@ -568,7 +568,7 @@ reading data:
   `readout_table`. Before, it read "does not reject; inconclusive" beside
   `stat_sig=True`. Bounds that exclude the null keep their "excludes zero" and
   "rejects the null" wording. Estimates, intervals, p-values and `stat_sig()`
-  are unchanged. t-reference contrasts (`switchback_unit_t`,
+  are unchanged. t-reference contrasts (`switchback_unit_t_approximation`,
   `switchback_block_t`) never carry the field, and their saved form is
   byte-for-byte unchanged; a t result that carries it refuses with
   `estimation.contrast.reference_metadata`, as does an envelope result whose
