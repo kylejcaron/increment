@@ -20,7 +20,7 @@ import pyarrow as pa
 from increment.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from increment.columns import RESERVED
 from increment.days import LATER, MOST_DAYS, entry_days, not_over
-from increment.design import label
+from increment.design import in_order, label
 from increment.errors import SHOWN, hidden, refuse
 from increment.metrics import Metric, made_by, written
 from increment.pilot import MOST_WEEKS, Entries, week_edges
@@ -528,11 +528,12 @@ class _UnitStatement:
         return sum(int(row.get(name) or 0) for row in self.arm_rows)
 
     def by_arm(self, name: str) -> dict[str, int]:
-        return {
+        found = {
             label(row["arm"]): int(row[name] or 0)
             for row in self.arm_rows
             if row["arm"] is not None
         }
+        return {arm: found[arm] for arm in in_order(found)}  # a warehouse has none of its own
 
     def check_arms(self) -> None:
         """Refuse arms whose labels read the same, or as one of ours."""

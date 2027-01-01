@@ -2,10 +2,12 @@
 matter, and each refusal with its way out."""
 
 import copy
+import datetime as dt
 import math
 import pickle
 from dataclasses import replace
 
+import ibis
 import numpy as np
 import pandas as pd
 import polars as pl
@@ -17,6 +19,8 @@ import increment as incr
 from increment.plan import Decision
 from increment.result import DEGREES, Result, ResultRow
 from increment.sample_ratio import SampleRatio
+
+from .warehouse_support import connect
 
 HET = incr.heterogeneity
 SAME = pytest.approx
@@ -1460,3 +1464,60 @@ def test_a_refusal_names_the_field_and_the_way_out(case):
     assert error.route
     for again in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
         assert str(again) == str(error)
+
+
+def _stores_with_a_trigger(shared):
+    """Per arm 12 stores of 20 users, of which `shared` hold both countries and the rest one, and as
+    many stores more, at least one, in which nobody fires the trigger."""
+    users, events, rng = [], [], np.random.default_rng(1)
+    at = dt.datetime(2025, 3, 3, 5)
+    for arm in "ct":
+        for store in range(12 + max(shared, 1)):
+            for k in range(20):
+                user = len(users)
+                country = ("br", "us")[(k if store < shared else store) % 2]
+                users.append((user, arm, f"{arm}{store}", country, at))
+                if store < 12:
+                    events.append((user, "open", 0.0, at + dt.timedelta(hours=1)))
+                events.append((user, "pay", 20.0 + rng.normal(), at + dt.timedelta(hours=4)))
+    events.append((-1, "pay", 1.0, dt.datetime(2025, 3, 10, 23)))
+    con = connect()
+    log = con.create_table(
+        "u", pl.DataFrame(users, schema=["user", "arm", "store", "country", "at"], orient="row")
+    )
+    paid = con.create_table(
+        "e", pl.DataFrame(events, schema=["user", "kind", "y", "at"], orient="row")
+    )
+    read = incr.measure.Events(paid, time="at")
+    return incr.Exposures(
+        log,
+        unit="user",
+        arm="arm",
+        exposed="at",
+        start="2025-03-03",
+        end="2025-03-03",
+        observed_through="2025-03-10",
+        trigger=incr.measure.occurred(read, where=ibis._.kind == "open"),
+        measures={"y": incr.measure.total(read, "y", days=7, where=ibis._.kind == "pay")},
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("shared", [0, 3])
+def test_the_clusters_of_triggered_units_are_compared_with_all_that_a_trigger_picked(shared):
+    log = _stores_with_a_trigger(shared)
+    plan = incr.Spec(
+        control="c",
+        by="country",
+        metrics=[incr.mean("y")],
+        design=incr.Randomized(cluster="store"),
+    )
+    found = incr.analyze(log, plan)
+    if shared:  # the silent stores must not make room for a store in two segments
+        with pytest.raises(incr.Unsupported) as refused:
+            HET.contrast(found, "br", "us", scale="diff")
+        assert refused.value.field == "by"
+        return
+    by_hand = incr.analyze(log.units(plan), plan, arm="arm", unit="user")
+    asked = [HET.contrast(one, "br", "us", scale="diff") for one in (found, by_hand)]
+    assert asked[0].effect == SAME(asked[1].effect)

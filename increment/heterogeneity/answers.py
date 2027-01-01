@@ -246,11 +246,15 @@ def _opened(result: object) -> _Declared:
 
 
 def _apart(result: Result) -> bool:
-    """Whether every cluster lies in one segment: then those of the segments add up to all there are.
+    """Whether every cluster lies in one segment: then those of the segments add up to all there are,
+    or to all a trigger picked.
 
     One metric that leaves no unit out shows it for all. A segment without an estimate has no count.
     """
-    whole = result.sample_ratio.counts if result.sample_ratio.clusters else {}
+    # Rows are of the units a trigger picked, so their clusters are held against those.
+    sizes = result.sample_ratio
+    held_in_all = sizes.counts if sizes.picked is None else sizes.picked
+    whole = held_in_all if sizes.clusters else {}
     short = {note.metric for note in result.notes if note.code in LEFT_OUT}
     held: dict[tuple, list[ResultRow]] = {}
     for row in result.rows:

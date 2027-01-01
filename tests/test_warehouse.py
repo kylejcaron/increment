@@ -3673,3 +3673,21 @@ def test_a_margin_diff_key_where_no_margin_is_taken_does_not_suggest_one(tmp_pat
         incr.warehouse.load(written(tmp_path, text), con)
     assert "margin_diff" in str(caught.value)
     assert "margin_abs" not in str(caught.value)
+
+
+def test_the_arms_inside_a_note_are_in_the_order_of_the_rows(con):
+    """A warehouse gives its groups in any order."""
+    units = pl.DataFrame(
+        {
+            "user": range(300),
+            "arm": ["x", "t", "c"] * 100,
+            "y": [float(i % 7) for i in range(300)],
+            "past": [None if i % 4 == 0 else float(i % 5) for i in range(300)],
+        }
+    )
+    table = con.create_table("units", units)
+    metric = incr.mean("y", covariate="past", covariate_missing="zero")
+    for _run in range(6):
+        found = incr.analyze(table, arm="arm", control="c", unit="user", metrics=[metric])
+        (note,) = [one for one in found.notes if one.code == "covariate_filled"]
+        assert list(note.details["filled"]) == list(note.details["units"]) == ["c", "t", "x"]
