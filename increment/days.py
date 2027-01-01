@@ -386,6 +386,13 @@ def windowed(metric: Metric) -> bool:
     return metric.days is not None or metric.band is not None
 
 
+def window_end(metric: Metric) -> float:
+    """The day a metric's window ends, counted from a unit's first day; an open band ends last."""
+    if metric.band is not None:
+        return math.inf if metric.band[1] is None else metric.band[1]
+    return metric.days or 0
+
+
 def read_panel(
     date: nw.Series,
     exposed: nw.Series | None,
@@ -456,7 +463,7 @@ def check(spec: Spec) -> None:
 
 def not_over(metric: Metric, left: Mapping[str, int], units: Mapping[str, int]) -> Note | None:
     """A note when many units entered too late for their window to be over (§10)."""
-    if not windowed(metric) or ONE_IN * sum(left.values()) <= sum(units.values()):
+    if ONE_IN * sum(left.values()) <= sum(units.values()):
         return None
     message = f"{sum(left.values())} of {sum(units.values())} units entered too late for their "
     message += "window to be over, and are left out"

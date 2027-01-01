@@ -424,6 +424,23 @@ def test_notes_say_what_is_thin_and_what_is_left_out():
     ]
 
 
+def test_a_look_counts_the_units_waiting_for_any_metric_once():
+    # 200 units, 20 entering on each of days 1 to 10, half of each day in each arm; data to day 11.
+    rows = [
+        (f"u{at}", "ct"[at // 10 % 2], day(1 + at % 10), day(number), 1.0 + number)
+        for at in range(200)
+        for number in range(1 + at % 10, 12)
+    ]
+    data = pl.DataFrame(rows, schema=["unit", "arm", "seen", "day", "y"], orient="row")
+    metrics = [incr.mean("y", days=4, name="short"), incr.mean("y", days=6, name="long")]
+    design = incr.Randomized(allocation={"c": 1, "t": 1})
+    sequential = incr.Sequential(method="asymptotic", expected_units=200)
+    found = incr.analyze(data, metrics=metrics, design=design, sequential=sequential, **KEYS).notes
+    (waiting,) = [note for note in found if note.code == "window_not_over"]
+    assert waiting.metric == "long"  # the longest window: the units it waits for are all of them
+    assert waiting.details == {"left_out": {"c": 40, "t": 40}, "units": {"c": 100, "t": 100}}
+
+
 @pytest.mark.parametrize("few", ["c", "t"])
 def test_a_day_is_thin_when_either_arm_is(few):
     units = [(few if at < 49 else {"c": "t", "t": "c"}[few], 1, (at, 2)) for at in range(120)]

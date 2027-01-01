@@ -4,6 +4,7 @@ Sums are taken in the warehouse. A metric whose unit needs a value of every unit
 one row per unit, which `incr.reading` then reads as it reads any table.
 """
 
+import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -18,7 +19,7 @@ import pyarrow as pa
 
 from increment.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from increment.columns import RESERVED
-from increment.days import MOST_DAYS, ONE_IN, entry_days
+from increment.days import MOST_DAYS, entry_days, not_over
 from increment.design import label
 from increment.errors import SHOWN, hidden, refuse
 from increment.metrics import Metric, written
@@ -39,9 +40,9 @@ from increment.table_checks import (
     value_routes,
 )
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import UNDEFINED
+from increment.warehouse.measure import UNDEFINED, Measure
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
-from increment.warehouse.sums import Sums, account, number, requests, segment_of
+from increment.warehouse.sums import SumRequest, Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
     UnitSteps,
     is_outcome,
@@ -151,6 +152,12 @@ def _source(
 ) -> "_LazyTable | _Exposed":
     kind = _Exposed if isinstance(data, Exposures) else _LazyTable
     return kind(data, spec, needs, by, trends)
+
+
+def _window_end(one: SumRequest, *, measures: Mapping[str, Measure]) -> float:
+    """The day a metric's windows end after exposure, as far as its measures read; open last."""
+    ends = [measures[name].after for name in one.own]
+    return max((math.inf if end is None else end for end in ends), default=0)
 
 
 class _UnitStatement:
@@ -821,14 +828,20 @@ class _Exposed(_UnitStatement):
             )
             found.append(Note("exposed_before_start", message, details={"units": early}))
         units = self.by_arm("used")
-        for m, one in enumerate(self.asked):
-            left = self.by_arm(f"open{m}")
-            many = ONE_IN * sum(left.values()) > sum(units.values())
-            if one.metric is not None and many:
-                message = f"{sum(left.values())} of {sum(units.values())} units entered too late "
-                message += "for their window to be over, and are left out"
-                details = {"left_out": left, "units": units}
-                found.append(Note("window_not_over", message, one.metric.name, details=details))
+        if self.spec.sequential is None:  # each metric tells of the units its own window holds
+            waiting = [
+                (one.metric, self.by_arm(f"open{m}"))
+                for m, one in enumerate(self.asked)
+                if one.metric is not None
+            ]
+        else:  # a look leaves out a unit waiting for any metric: one note, on the longest window
+            measures = self.found.measures
+            ones = [one for one in self.asked if one.metric is not None]
+            longest = max(ones, key=partial(_window_end, measures=measures), default=None)
+            waiting = [] if longest is None else [(longest.metric, self.by_arm("open_all"))]
+        for metric, left in waiting:
+            if note := not_over(metric, left, units):
+                found.append(note)
         others = [
             at for at in self.found.matched if fact[f"held_{at}"] > fact[f"matched_{at}"] == 0
         ]
