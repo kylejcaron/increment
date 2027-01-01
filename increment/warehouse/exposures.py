@@ -185,6 +185,7 @@ class Exposures:
                 step
                 for step in earlier(one)
                 if not any(same(step, other) for other in given.values())
+                and not (self.trigger is not None and same(step, self.trigger))
             )
             if lacking:
                 route = f"measures={{'<a name>': <each step of details['missing']>, {name!r}: ...}}"
