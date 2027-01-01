@@ -189,14 +189,16 @@ def one_of(field: str, values: Iterable[object]) -> str:
 
 
 def _shown(value: object) -> object:
-    """A single value as it is, and a short list of numbers as typed, such as a window.
+    """A single value as it is, and a pair of numbers as typed, such as a window.
 
     Labels and ids may be data, so any other list or tuple is shown as its type.
     """
-    if isinstance(value, list | tuple) and len(value) <= SHOWN:
-        if all(isinstance(item, Number) for item in value):
+    if isinstance(value, list | tuple) and len(value) <= 2:
+        if all(item is None or isinstance(item, Number) for item in value):
             shown = [plain(item) for item in value]
-            return shown if isinstance(value, list) else tuple(shown)
+            shown = shown if isinstance(value, list) else tuple(shown)
+            if len(repr(shown)) <= 100:  # a number of thousands of digits is no window
+                return shown
     return hidden(value) if isinstance(value, Mapping | list | tuple) else plain(value)
 
 

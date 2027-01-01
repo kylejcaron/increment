@@ -709,10 +709,13 @@ class _Exposed(_UnitStatement):
             if name in metric.before:
                 continue
             one = self.data.measures.get(name)
+            # a retention takes no call without band=
+            other = f"{written(metric)} without {field}="
+            other = f"incr.mean({name!r})" if field == "band" else other
             if one is None:
                 if name not in (*self.data.table.columns, DAY):
                     continue  # no such name: the reader refuses it with the names there are
-                route = f"{written(metric)} without {field}=, or a measure made with {spelled}"
+                route = f"{other}, or a measure made with {spelled}"
                 reason = f"{name!r} is a column of the log, which has no window"
                 refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
             if (one.first, one.after) != asked:

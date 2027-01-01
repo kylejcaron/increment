@@ -404,7 +404,7 @@ def _refuse_design(kind: str, route: str) -> None:
     refuse("unsupported", field="design", value=kind, route=route, reason=reason)
 
 
-_CLUSTER_ROUTE = "incr.analyze(<the table>, design=incr.Randomized(cluster=...))"
+_CLUSTER_ROUTE = "incr.analyze(<the table or summary>, design=incr.Randomized(cluster=...))"
 
 
 def _refuse_clusters(value: object) -> None:

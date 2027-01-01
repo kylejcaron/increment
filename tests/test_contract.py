@@ -9,6 +9,7 @@ import random
 import re
 import sys
 from dataclasses import dataclass, fields, replace
+from decimal import Decimal
 from fractions import Fraction
 from types import ModuleType
 from typing import NamedTuple
@@ -37,7 +38,7 @@ from increment import (
 )
 from increment.cells import Test
 from increment.design import in_order, label
-from increment.errors import CODES, SHOWN, check_alpha, check_number, hidden, refuse
+from increment.errors import CODES, check_alpha, check_number, hidden, refuse
 from increment.metrics import as_call
 
 HALVES = {"control": 0.5, "treatment": 0.5}
@@ -392,10 +393,18 @@ def test_a_refusal_names_the_fault_and_each_way_it_offers_works(refusal):
         assert str(same) == str(error)
 
 
-def test_a_list_longer_than_a_message_lists_is_shown_as_its_type():
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ((7, None), (7, None)),  # band=7 as it is stored
+        ([101, 102, 103], "<list>"),  # more than a pair may be ids
+        ([Decimal("1." + "3" * 3000)], "<list>"),
+    ],
+)
+def test_a_refusal_prints_a_pair_of_numbers_and_no_longer_list(value, shown):
     with pytest.raises(incr.IncrementError) as raised:
-        Spec(by=list(range(SHOWN + 1)))
-    assert raised.value.value == "<list>"
+        refuse("invalid_option", field="band", value=value, route="band=(0, 7)")
+    assert raised.value.value == shown and len(str(raised.value)) < 300
 
 
 def test_a_short_list_of_huge_numbers_is_shown_as_floats_not_refused_by_the_printer():

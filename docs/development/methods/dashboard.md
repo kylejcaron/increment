@@ -13,7 +13,7 @@
 
 A click on a metric opens its panel. It begins with the metric's `description`, and a line with the options that change the number: band, days, floor, cap, missing, covariates. Without a description that line also says what is measured, from the columns.
 
-The tabs keep their order. `parts=` names the ones to show. `by=`, `trend=` and `interactions=` need `explore` among them, or they are refused. `trend=` shows cumulative and daily days, and completed ones when they count other units than the cumulative, unless you name them.
+The tabs keep their order. `parts=` names the ones to show. `by=`, `trend=` and `interactions=` need `explore` among them, or they are refused. `trend=` shows cumulative and daily days, and completed ones when they count other units than the cumulative, unless you name them; `trend=[]` asks for no days, and the page says why.
 
 ## 2. Inputs and refusals
 

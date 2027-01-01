@@ -653,6 +653,9 @@ def test_a_window_on_a_column_of_the_log_is_refused_not_dropped(metric, field, c
         incr.analyze(exposures((log, logs[1]), {}), control="a", metrics=[metric])
     assert (caught.value.code, caught.value.field) == ("conflicting_option", field)
     assert "spent" in caught.value.route
+    if field == "band":  # a retention takes no call without band=
+        assert "incr.mean('spent')" in caught.value.route
+        incr.analyze(exposures((log, logs[1]), {}), control="a", metrics=[incr.mean("spent")])
 
 
 @pytest.mark.parametrize(
