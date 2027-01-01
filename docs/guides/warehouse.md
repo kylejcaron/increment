@@ -163,7 +163,7 @@ arm sizes: consistent with each unit drawn on its own at these shares
 
 Add a guardrail by passing `incr.conversion("carted", name="carted guard", role="guardrail", better="higher", margin_diff=0.02)` to `metrics=`: its row joins the decision.
 
-- `role=` goes to the last share, and the decision rests on it and on the guardrail. Here only carting changed: more users carted, so more checked out and bought. The rates after the cart differ by chance.
+- `role=` goes to the last share, and the decision rests on it, and on a guardrail where there is one. Here only carting changed: more users carted, so more checked out and bought. The rates after the cart differ by chance.
 - A rate between steps describes and does not decide: it moves when other users reach a step, though nothing at that step changed. With 1,000 users an arm, 200 and 400 carting and 100 and 140 buying, buying per user rises from 10% to 14%, while the share of carters who buy falls from 0.50 to 0.35.
 - Every step that another follows is a measure of `measures=`; a missing one is refused, with the steps to add. A step the call does not name is read and checked, but has no row.
 - A rate of two occurrences, where the first need not come after the second, carries the note `steps_unordered`: a funnel's steps out of the order of their `after=`, or a step with no `after=`.
