@@ -975,6 +975,37 @@ def test_with_units_each_unit_has_the_weights_of_its_group():
     ]
 
 
+def test_every_column_of_units_is_kept_in_its_order():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    units = pl.DataFrame(
+        {
+            "name": ["Ada", "Bo"],
+            "id": [7, 8],
+            "plan": ["pro", "free"],
+            "visits": [3, 4],
+            "note": ["first", "second"],
+        }
+    )
+
+    table = w.to_frame(units)
+
+    assert table.columns == ["name", "id", "plan", "visits", "note", "segment", "a", "b"]
+    assert table["name"].to_list() == ["Ada", "Bo"]
+    assert table["note"].to_list() == ["first", "second"]
+    assert table["segment"].to_list() == ["plan=pro", "plan=free"]
+
+
+@pytest.mark.parametrize("taken", ["b", "segment"])
+def test_a_column_of_units_named_as_an_arm_or_segment_is_refused(taken):
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    units = pl.DataFrame({"id": [7], "plan": ["pro"], taken: [1]})
+
+    with pytest.raises(incr.IncrementError) as caught:
+        w.to_frame(units)
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", "units")
+    assert caught.value.route
+
+
 def test_expected_values_are_the_centre_of_each_arm_in_its_group():
     w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
 
@@ -990,7 +1021,10 @@ def test_a_result_from_a_mapping_has_one_row_for_everybody():
 
     assert w.to_frame().to_dicts() == [{"segment": "", "units": None, **shares(w)}]
     visitors = pl.DataFrame({"visitor": [1, 2]})
-    assert w.to_frame(visitors).to_dicts() == [{"segment": "", **shares(w)}] * 2
+    assert w.to_frame(visitors).to_dicts() == [
+        {"visitor": 1, "segment": "", **shares(w)},
+        {"visitor": 2, "segment": "", **shares(w)},
+    ]
 
 
 def test_a_unit_at_a_cut_is_in_the_group_that_for_unit_gives_it():

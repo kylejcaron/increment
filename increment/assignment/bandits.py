@@ -155,11 +155,10 @@ class BanditWeights:
                     allowed=tuple(frame.columns),
                     route=route,
                 )
-        kept = [name for name in (self.unit, *self.vary_by) if name in frame.columns]
-        if "segment" in kept:
-            route = "units=<a table whose column 'segment' is renamed>"
-            refuse("conflicting_option", field="units", value="segment", route=route)
-        _check_arms(arms, [*kept, "segment"])
+        for name in frame.columns:
+            if name == "segment" or name in arms:
+                route = f"units=<a table whose column {name!r} is renamed>"
+                refuse("conflicting_option", field="units", value=name, route=route)
 
         given = [as_values(frame[name]) for name in self.vary_by]
         found: dict[tuple, BanditWeights] = {}
@@ -179,7 +178,7 @@ class BanditWeights:
             nw.new_series(arm, [cells[id(one)][arm] for one in picked], nw.Float64, backend=source)
             for arm in arms
         ]
-        table = frame.with_columns(new).select([*kept, "segment", *arms])
+        table = frame.with_columns(new).select([*frame.columns, "segment", *arms])
         lib = library(backend) if backend is not None else str(source)
         if lib == str(source):
             return table.to_native()
