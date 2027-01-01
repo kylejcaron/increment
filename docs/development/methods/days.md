@@ -391,7 +391,7 @@ None. No simulation and no seed.
 
 | Note | When | Cite |
 |---|---|---|
-| warning `frame.censoring.dropped_units` | **more** than 10% of the enrolled units of a windowed metric were dropped as not mature: whole window, and the warehouse's cohort series; exactly 10% is silent | `fp:643-681`, `qb:1922` |
+| warning `frame.censoring.dropped_units` | **more** than 10% of the enrolled units of a windowed metric were dropped as not mature: whole window, and the warehouse's cohort series; exactly 10% is silent. At a look one note, with no metric, counts the units that wait for any metric or to take up, as a look leaves them out of every metric | `fp:643-681`, `qb:1922` |
 | warning `source.native.fact_no_rows` | a windowed metric's fact has no row at all | `nat:3348-3367` |
 | warning `breakout.estimates.daily_partial_guarded_arms` | daily lift only: on some day one arm's estimate was refused (§3.2) and another's stands | `be:5420-5425` |
 | `low_reliability` | §4.2 | |
