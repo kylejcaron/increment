@@ -710,6 +710,13 @@ def test_what_a_bandit_cannot_use_is_refused_before_a_table_is_read(call, code, 
     assert caught.value.route
 
 
+def test_a_bandit_sends_whole_clusters_to_an_ordinary_test():
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(Unread(), **said(design=incr.Randomized(cluster="team")))
+    assert "without cluster=" not in caught.value.route
+    assert "incr.analyze" in caught.value.route
+
+
 def lacking():
     return incr.Randomized(allocation={"haiku": 1, "opus": 1})
 
@@ -750,6 +757,7 @@ def test_a_summary_is_refused_what_it_does_not_hold():
     with pytest.raises(incr.IncrementError) as caught:  # its sums count stores, not tasks
         bandit_weights(clustered, **GOAL)
     assert (caught.value.code, caught.value.field) == ("unsupported", "cluster")
+    assert "without cluster=" not in caught.value.route
     design = incr.Encouragement(uptake="clean", exclusion="none")
     encouraged = incr.summarize(
         TASKS, arm="model", control="haiku", metrics=[incr.mean("cost")], design=design
