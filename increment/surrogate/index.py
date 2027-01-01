@@ -27,7 +27,7 @@ from increment.numerics import critical
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck, times_said
-from increment.surrogate.slope import Slope, at_lift
+from increment.surrogate.slope import Slope, Three
 from increment.tables import Piece, Printed, as_frame, as_text
 from increment.words import way
 
@@ -161,18 +161,19 @@ class Index(Printed):
         that say so; None where no slope was learned or there is no effect on its scale.
         """
         fit = self.learned()
-        if fit is None or (fit.scale == "lift" and min(control, treatment) <= 0):
+        if (
+            fit is None
+            or variance[0] <= 0
+            or (fit.scale == "lift" and min(control, treatment) <= 0)
+        ):
             return None
-        three = cast("tuple[float, float, float]", tuple(map(float, variance)))
-        x = compare.as_float(treatment / control - 1) if fit.scale == "lift" else 0.0
-        if at_lift(three, x) <= 0:
-            return None
+        three = cast(Three, tuple(map(float, variance)))
         done = fit.applied(control, treatment, three, math.inf)
         # A look reads on the Normal scale: widened for the history's degrees of freedom.
         rho = critical(level / 2.0, done.df) / critical(level / 2.0, None)
         widened = tuple(Fraction(rho * rho * one) for one in done.variance)
-        columns = {"slope": fit.slope, "beyond_checked": fit.beyond(done.effect)}
-        return Fraction(done.treatment), widened, columns
+        columns = {"slope": fit.slope, "beyond_checked": done.beyond}
+        return control + Fraction(done.step), widened, columns
 
     def extras(self, control: Moments | None) -> dict[str, float | str | None]:
         """The words on the inputs of a row: the column whose mean in control lies furthest from the

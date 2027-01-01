@@ -11,10 +11,12 @@ import numpy as np
 from scipy import integrate, special, stats
 
 from increment import compare
+from increment.moments import exact_sum
 from increment.numerics import welch_df
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from fractions import Fraction
 
     from increment.surrogate.record import ArmGap
 
@@ -37,29 +39,27 @@ Three = tuple[float, float, float]
 `gap + 2 cross x + base x^2`."""
 
 
-def carried(three: Three, p: float, q: float) -> Three:
-    """The three numbers of C and T carried to C and `p T + q C`."""
-    gap, cross, base = three
-    r = p + q - 1.0
-    return p * p * gap - 2.0 * p * r * cross + r * r * base, p * cross - r * base, base
-
-
 def at_lift(three: Three, x: float) -> float:
     gap, cross, base = three
-    return max(gap + 2.0 * cross * x + base * x * x, 0.0)
+    return max(exact_sum([gap, 2.0 * cross * x, base * x * x]), 0.0)
 
 
 class Applied(NamedTuple):
-    """A comparison of an index moved by the slope; all errors on the slope's scale but `variance`."""
+    """A comparison of an index, T and C, moved by the slope to `p T + q C` and C."""
 
-    treatment: float  # control moved by the calibrated effect
-    variance: Three  # of control and that treatment
-    df: float
-    effect: float  # the index's own, not calibrated
-    history: float  # the variance that the past experiments add
-    history_df: float
-    p: float  # the treatment moves as `p T + q C`
+    step: float  # how far it lies from C
+    p: float
     q: float
+    variance: Three
+    df: float
+    history: float  # the error that the past experiments add, on the slope's scale
+    history_df: float
+    beyond: bool  # no checked arm moved the index as far in this direction
+
+    def carried(self, three: Three) -> Three:
+        """The three numbers of C and T as those of C and `p T + q C`."""
+        (gap, cross, base), p, r = three, self.p, self.p + self.q - 1.0
+        return p * p * gap - 2.0 * p * r * cross + r * r * base, p * cross - r * base, base
 
 
 class Slope(NamedTuple):
@@ -83,35 +83,29 @@ class Slope(NamedTuple):
     spread_df: float | None = None  # the spread's own degrees of freedom
     reach: tuple[float, float] | None = None  # the checked arms' index effects, with 0
 
-    def beyond(self, effect: float) -> bool:
-        """Whether no checked arm moved the index as far in the effect's direction."""
-        low, high = self.reach
-        return not low <= effect <= high
-
-    def applied(self, control, treatment, variance: Three, df: float) -> Applied:
-        """The effect of `treatment` on `control`, means of the index, moved by the slope, with the
-        slope's error and the spread of past experiments about the line added."""
-        b, se, spread = self.slope, self.se, self.spread
-        c, t = float(control), float(treatment)
+    def applied(
+        self, control: "Fraction", treatment: "Fraction", variance: Three, df: float
+    ) -> Applied:
+        """The comparison of two means of the index moved by the slope, with the slope's error and
+        the spread of past experiments about the line added."""
+        b, c, t = self.slope, float(control), float(treatment)
         if self.scale == "lift":
             e = compare.log_ratio(treatment / control)
-            x = compare.as_float(treatment / control - 1)
-            own = at_lift(variance, x) / (t * t)
-            moved = c * math.exp(b * e)
-            p, q = b * moved / t, (1.0 - b) * moved / c
+            own = math.sqrt(at_lift(variance, compare.as_float(treatment / control - 1))) / t
+            step, unit = c * math.expm1(b * e), c * math.exp(b * e)
+            p, q = b * unit / t, (1.0 - b) * unit / c
         else:
-            e, own = compare.as_float(treatment - control), variance[0]
-            moved, p, q = c + b * e, b, 1.0 - b
-        size = math.sqrt(e * e + own) * se
-        history = size * size + spread * spread
-        history_df, joint = math.inf, df
+            e, own = compare.as_float(treatment - control), math.sqrt(variance[0])
+            step, unit, p, q = b * e, 1.0, b, 1.0 - b
+        size = math.hypot(e, own) * self.se
+        history, history_df = math.hypot(size, self.spread), math.inf
         if history:
-            history_df = welch_df(size, self.experiments - 1, spread, self.spread_df)
-            part = abs(b) * math.sqrt(own), math.sqrt(history)
-            joint = min(df, welch_df(part[0], df, part[1], history_df))
-        gap, cross, base = carried(variance, p, q)
-        gap += history * (moved * moved if self.scale == "lift" else 1.0)
-        return Applied(moved, (gap, cross, base), joint, e, history, history_df, p, q)
+            history_df = welch_df(size, self.experiments - 1, self.spread, self.spread_df)
+            df = min(df, welch_df(abs(b) * own, df, history, history_df))
+        beyond = not self.reach[0] <= e <= self.reach[1]
+        done = Applied(step, p, q, variance, df, history, history_df, beyond)
+        gap, *rest = done.carried(variance)
+        return done._replace(variance=(gap + (history * unit) ** 2, *rest))
 
 
 def _row(one: "ArmGap", scale: str) -> tuple | None:
