@@ -243,7 +243,8 @@ class _UnitStatement:
                 units=units,
                 cubed=self.cubed,
             )
-            if not all(one.clusters for one in self.asked):
+            # With clusters and by=, the cluster parts give every request's whole row.
+            if not all(one.clusters for one in self.asked) and not (clustered and self.by):
                 parts.append(self.sums.of(units, "whole"))
             parts += self.sums.clusters(units)
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]

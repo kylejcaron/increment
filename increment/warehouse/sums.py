@@ -381,7 +381,7 @@ class Sums:
             third=True,
             units=int(units.sum()),
             clipped=clipped,
-            by_cluster=cluster_rows(totals, units, gaps),
+            by_cluster=cluster_rows(totals, units, gaps) if one.clusters else None,
         )
         self._check_held(one, found.ref, found.c2)
         return found
