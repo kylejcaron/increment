@@ -22,7 +22,6 @@ if TYPE_CHECKING:  # only named here, so that `import increment` needs no NumPy
 
     from increment.cells import Note
     from increment.moments import Moments
-    from increment.result import ResultRow
 
 ROLES = ("primary", "guardrail", "secondary")
 BETTER = ("higher", "lower")
@@ -65,21 +64,20 @@ class Indexed(Kinded, Protocol):
 
     def extras(self, control: "Moments | None") -> dict[str, float | str | None]: ...
 
-    def notes(self, metric: str, *, calibrated: bool) -> "list[Note]": ...
+    def notes(
+        self,
+        metric: str,
+        *,
+        calibrated: bool = False,
+        tail: float | None = None,
+        settles: float | None = None,
+    ) -> "list[Note]": ...
 
     def calibrated(
-        self,
-        control: "Fraction",
-        treatment: "Fraction",
-        variance: "tuple[Fraction, Fraction, Fraction]",
-        level: float,
+        self, control: "Fraction", treatment: "Fraction", three: "Sequence[Fraction]", level: float
     ) -> "tuple[Fraction, tuple[Fraction, ...], dict[str, float | bool]] | None": ...
 
-    def unsettled(self, metric: str, settles: float) -> "Note | None": ...
-
-    def past(self, scale: str, gap: float, *, calibrated: bool) -> str: ...
-
-    def apart(self, row: "ResultRow") -> list[str]: ...
+    def past(self, scale: str, gap: float, *, calibrated: bool = False) -> str: ...
 
 
 @renamed

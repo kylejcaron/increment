@@ -470,12 +470,16 @@ def test_the_sentence_says_what_past_experiments_can_and_cannot_rule_out(index, 
     assert says in _sentence(index(), table())
 
 
+def test_a_calibrated_row_still_says_that_the_gap_depends_on_the_index():
+    uneven, even = _checked_offsets(6, 0), _checked_offsets(1, 3)  # one in four is chance
+    said = [one.past("lift", -0.001, calibrated=True) for one in (uneven, even)]
+    assert ["depends on the index" in one for one in said] == [True, False]
+
+
 def test_the_range_in_the_sentence_is_that_of_the_row_s_scale():
     index = _checked_worlds(4, spoiled=1)  # four gaps of the lifts, five of the differences
     for scale, what, count, unit in (("lift", "ratio", 4, "%"), ("diff", "difference", 5, "")):
-        said = index.past(
-            scale, -0.001, calibrated=False
-        )  # as under a row that no slope calibrates
+        said = index.past(scale, -0.001)
         ends = (
             rf"what {count} past .* {what} lies between (\S+?){unit} (\w+) and (\S+?){unit} (\w+)"
         )
@@ -540,11 +544,7 @@ def test_the_note_says_of_tenths_only_what_enough_experiments_show(experiments):
     named = {f"e{seed}": _offset(20_000, seed, buyers=1.0) for seed in range(1, experiments + 1)}
     check = incr.surrogate.check(SCORED, named, **ARMS)
 
-    (note,) = [
-        one
-        for one in SCORED.with_check(check).notes("y", calibrated=False)
-        if one.code == "checked"
-    ]
+    (note,) = [one for one in SCORED.with_check(check).notes("y") if one.code == "checked"]
 
     assert ("between tenths" in note.message) == (experiments == 3)
     assert "between tenths" in str(check)

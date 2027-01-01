@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from increment import _units, cells, errors, sample_ratio
 from increment.errors import refuse
+from increment.tables import cell_text
 
 if TYPE_CHECKING:
     from increment.result import Result
@@ -119,6 +120,8 @@ _TABLE = {
     "weights and any past experiments; present only where there is one",
     ("slope",): "how many times the index's effect the outcome's was in past experiments, by which "
     "a long-term row is calibrated",
+    ("slope_se",): "the standard error of slope",
+    ("slope_df",): "the degrees of freedom of slope_se: the past experiments less one",
     ("uncalibrated",): "a calibrated long-term row's effect without the past experiments, on the "
     "scale the row shows",
     ("uncalibrated_lower", "uncalibrated_upper"): "the ends of uncalibrated's interval",
@@ -356,15 +359,25 @@ def on_prediction(result: "Result") -> list[str]:
         if not (judged and row.role in roles and row.metric in predicted):
             continue
         arm = f"For {row.arm}, " if len(decision.arms) > 1 else ""
-        index = predicted[row.metric]
+        calibrated = row.extra.get("slope") is not None
         if gap and row.finding in concluding:
+            past = predicted[row.metric].past(row.scale, gap, calibrated=calibrated)
             what = "treatment-to-control ratio" if row.scale == "lift" else "difference"
             found.append(
                 f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's "
-                f"{what} is more than {way(gap, row.scale)} than the predicted one; "
-                f"{index.past(row.scale, gap, calibrated=row.extra.get('slope') is not None)}."
+                f"{what} is more than {way(gap, row.scale)} than the predicted one; {past}."
             )
-        found += [f"{arm}{said}" for said in index.apart(row)]
+        if calibrated:
+            names = ("uncalibrated", "uncalibrated_lower", "uncalibrated_upper")
+            point, low, high = (cell_text("effect", row.extra[name]) for name in names)
+            found.append(
+                f"{arm}{row.metric} without the past experiments: {point} ({low} to {high})."
+            )
+        if row.extra.get("beyond_checked"):
+            found.append(
+                f"{arm}{row.metric}: this change moved the index further than any past experiment "
+                "did in that direction, so the slope is not shown to hold for it."
+            )
     return found
 
 

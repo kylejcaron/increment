@@ -126,8 +126,10 @@ USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF = "users_diff_se", "users_log_lift_
 # used where a covariate is left out for one of them.
 NOTES = {
     "not_checked": "no past experiment has checked the surrogate index behind a row",
-    "look_cannot_settle": "past experiments pin a surrogate index's slope down too poorly for any "
-    "look to give a finding",
+    "slope_cannot_settle": "past experiments pin a surrogate index's slope down too poorly for more "
+    "users to give a finding",
+    "differences_rest_on_slope": "segments of a calibrated long-term row differ only as far as the "
+    "slope differs from 0, so its own test bounds their p-value",
     "checked": "past experiments have checked the surrogate index behind a row, with its gap "
     "and its spread",
     "own_model_error_not_counted": "the error of the model that scored a column is not in the "

@@ -10,6 +10,7 @@ from fractions import Fraction
 from functools import partial
 from typing import NoReturn
 
+import numpy as np
 from scipy import special
 
 from increment.errors import refuse
@@ -22,6 +23,8 @@ SKEWED_GAP = 0.1  # `gap_skewness` from which false alarms exceed their level to
 # standard deviation is at most the first of these, relative to it; and a covariance, a few roundings
 # of sums that are each rounded once, is off by less than the second, relative to what it multiplies.
 ALIKE, LOST = 1.5 * UNIT, 64.0 * UNIT
+# The larger squared errors that `narrowest_df` tries, as shares of `more^2`.
+_LARGER = np.concatenate(([0.0], np.geomspace(1e-3, 1e3, 200)))
 
 
 # Exact values and rounding
@@ -102,6 +105,24 @@ def welch_df(se_one: float, df_one: float, se_other: float, df_other: float) -> 
     largest = max(se_one, se_other)
     one, other = (se_one / largest) ** 2, (se_other / largest) ** 2
     return (one + other) ** 2 / (one * one / df_one + other * other / df_other)
+
+
+def narrowest_df(own: float, own_df: float, more: float, more_df: float, tail: float) -> float:
+    """The degrees of freedom at which `hypot(own, more)` has the least half-width that any error in
+    place of `own`, and no smaller, gives by `welch_df`.
+
+    A larger error of one's own is always allowed, so a smaller one never widens an interval.
+    """
+    if not more:
+        return own_df
+    if not 1e-100 <= tail < 0.5:  # no quantile to search by
+        return min(own_df, more_df)
+    ratio = min(own / more, 1e60)  # whose square and fourth power are floats
+    total = ratio * ratio + _LARGER
+    df = (total + 1.0) ** 2 / (total * total / own_df + 1.0 / more_df)
+    width = float(np.min(-special.stdtrit(df, tail) * np.sqrt(total + 1.0)))
+    width /= math.hypot(ratio, 1.0)
+    return math.inf if width <= -special.ndtri(tail) else float(special.stdtridf(tail, -width))
 
 
 # Tails, quantiles and intervals (§4.1)

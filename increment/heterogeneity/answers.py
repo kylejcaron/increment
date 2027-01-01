@@ -12,6 +12,7 @@ from typing import Any, ClassVar, NamedTuple
 
 import narwhals as nw
 import numpy as np
+from scipy import special
 
 from increment.cells import NEVER_MEMBER, NOTES, USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF, Note
 from increment.cells import REASONS as ROW_REASONS
@@ -19,7 +20,7 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.numerics import critical
+from increment.numerics import critical, narrowest_df
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
 from increment.result import Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
@@ -199,6 +200,7 @@ LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
 ALONE = {"lift": USERS_LOG_LIFT_SE, "diff": USERS_DIFF_SE}
+SLOPE = ("slope", "slope_se", "slope_df")  # of a calibrated long-term row
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
@@ -276,12 +278,14 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     if column in given:
         frame = frame.rename({column: "segment"})
     # Experiments may come from separate indexes, so their errors are compared whole.
-    shared = (*ALONE.values(), WEIGHTS_DF) if column == "segment" else ()
+    shared = (*ALONE.values(), WEIGHTS_DF, *SLOPE) if column == "segment" else ()
     held = [
         name
         for name in (*WORDS, *ENDS, *ERRORS.values(), *shared, *LEVELS, *COUNTS)
         if name in frame.columns
     ]
+    if "df" in frame.columns and {*ALONE.values()} & {*held}:  # no other row is read by it
+        held.append("df")
     if "lift_se" in frame.columns and "log_lift_se" not in held:
         reason = "the error of log(1 + lift) is needed, and lift_se may be that of the lift itself"
         route = "a column log_lift_se: the error of the lift divided by 1 + lift"
@@ -297,7 +301,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        floor = 0.0 if name == WEIGHTS_DF else -math.inf
+        floor = 0.0 if name in (WEIGHTS_DF, "df") else -math.inf
         read = label if name in WORDS else partial(check_number, name, above=floor)
         columns[name] = [None if gone else read(value) for value, gone in cells]
     for name in (*ERRORS.values(), *ALONE.values()):
@@ -520,6 +524,12 @@ def test(
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
         notes += [note for note in _small(key, members, source.word) if note not in notes]
+        if any(map(_slope_of, members)):
+            message = (
+                f"these rows are calibrated by a slope, and the {source.word}' effects differ only "
+                "if it differs from 0: a p-value is the larger of Cochran's and the slope's own"
+            )
+            notes.append(Note("differences_rest_on_slope", message, key[0], key[2]))
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
             row, equal = _difference(group, scale, alpha)
@@ -591,17 +601,20 @@ def _no_scale(key: tuple) -> Note:
 
 def _shared_df(group: _Siblings) -> float | None:
     """The fewest degrees of freedom of the shared error; a row that holds none has none."""
-    return min(
-        (row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), default=None
-    )
+    held = [row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra]
+    return min(held, default=None)
 
 
-def _widened(group: _Siblings, alpha: float) -> np.ndarray:
+def _widened(group: _Siblings, tail: float) -> np.ndarray:
     """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
-    df = _shared_df(group)
-    if df is None:
-        return group.shared
-    return group.shared * (critical(alpha / 2.0, df) / critical(alpha / 2.0, None))
+    wider = [critical(tail, row.df) for row in group.used]
+    return group.shared * wider / critical(tail, None)
+
+
+def _slope_of(row: ResultRow) -> list[float] | None:
+    """The slope a long-term row is calibrated by, its error and that error's degrees of freedom."""
+    held = [row.extra.get(name) for name in SLOPE]
+    return None if None in held else held
 
 
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
@@ -618,6 +631,12 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     (pooled, *ends), reason = _shown(pooled, scale)
     if len(group.y) < FEWEST:
         ends, reason = (None, None), "interval_needs_three_segments"
+    p_value = found.p_value
+    if held := next(filter(None, map(_slope_of, group.used)), None):
+        # Differences of calibrated effects are the slope times those of the index.
+        slope, se, slope_df = held
+        own = 2.0 * float(special.stdtr(slope_df, -abs(slope) / se)) if se else float(not slope)
+        p_value = max(p_value, own)
     known |= {"spread": math.sqrt(found.tau2), "i2": found.i2}
     known |= {"i2_lower": found.i2_lower, "i2_upper": found.i2_upper}
     if group.lost["lost_to_outcomes"]:
@@ -625,8 +644,8 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
         known |= dict.fromkeys(("spread", "i2", "i2_lower", "i2_upper"))
     row = Difference(
         **known,
-        finding="differs" if found.p_value < alpha else "inconclusive",
-        p_value=found.p_value,
+        finding="differs" if p_value < alpha else "inconclusive",
+        p_value=p_value,
         q=found.q,
         pooled=pooled,
         pooled_lower=ends[0],
@@ -653,7 +672,9 @@ def _effects(
     drawn, reason, z = {}, "too_few_segments", critical(alpha / 2.0, None)
     if len(group.y) > 1:
         reason = "no_scale" if prior is None else "not_integrated"
-        if prior is not None and (found := shrink(group.y, group.v, _widened(group, alpha), prior)):
+        if prior is not None and (
+            found := shrink(group.y, group.v, _widened(group, alpha / 2.0), prior)
+        ):
             for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
                 half = z * math.sqrt(variance)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
@@ -792,8 +813,15 @@ def contrast(
         reason = "a segment does not differ from itself"
         refuse("conflicting_option", field="against", value=against, route=route, reason=reason)
     (one, var_one), (other, var_other) = pair
-    apart, se = one - other, math.sqrt(var_one + var_other)
-    half = critical(alpha / 2.0, None) * se
+    apart, se, df = one - other, math.sqrt(var_one + var_other), None
+    sides = (rows[label(segment)], rows[label(against)])
+    if held := next(filter(None, map(_slope_of, sides)), None):
+        # The slope's relative error moves the difference as a whole.
+        slope, slope_se, slope_df = held
+        more = abs(apart) * slope_se / abs(slope) if slope else 0.0
+        df = narrowest_df(se, math.inf, more, slope_df, alpha / 2.0)
+        se = math.hypot(se, more)
+    half = critical(alpha / 2.0, df) * se
     (effect, lower, upper), lost = _shown((apart, apart - half, apart + half), scale)
     if lost:
         route = "alpha=<a larger level>, or the metric in larger units"
@@ -870,7 +898,7 @@ def rollout(
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
-        row, ones, chances = _rollout(group, scale, cost, prior, source.alpha)
+        row, ones, chances = _rollout(group, scale, cost, prior)
         if row.reason == "no_scale":
             notes.append(_no_scale(key))
         rows.append(row)
@@ -939,11 +967,11 @@ def _check_direction(names: Iterable[str | None], source: _Declared) -> None:
 
 
 def _rollout(
-    group: _Siblings, scale: str, cost: float, prior: float | None, alpha: float
+    group: _Siblings, scale: str, cost: float, prior: float | None
 ) -> tuple[Rollout, list[RolloutSegment], dict[str, float]]:
     """The price of the segments beyond the cost; every segment; and the chances of those beyond."""
     least = math.log1p(cost) if scale == "lift" else cost
-    shared = _widened(group, alpha)
+    shared = _widened(group, 1.0 - SURE)  # of the chance that decides
     own = group.v + shared * shared
     clears = group.y > least
     row = Rollout(

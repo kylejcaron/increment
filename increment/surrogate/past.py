@@ -31,13 +31,12 @@ EXPERIMENTS = "experiments={'<name>': <the experiment's table>, ...}"
 APART = "; if the other experiments are read otherwise, check this one in a call of its own and add them with +"
 
 Weights = list[tuple[int, float]]  # a column's place in the moments, and its weight
-Estimates = tuple[Any, compare.Estimate | None, compare.Estimate, Any]  # as `unit.estimates`
 
 
 class _Sides(NamedTuple):
-    outcome: Estimates
-    index: Estimates  # with the weights taken as known
-    gap: Estimates  # of outcome - index
+    outcome: compare.Compared
+    index: compare.Compared  # with the weights taken as known
+    gap: compare.Compared  # of outcome - index
     log_se: float | None  # of the gap of the lifts, where both have one
     no_lift: str | None  # why not, else
 
@@ -281,8 +280,8 @@ def _arm(
         return ArmGap(name, key.arm, *n, *blank, "inconclusive", "inconclusive", found)
     # What the long-term row of this arm would have been tested by, the weights' error included.
     row = unit.estimates(key, control, treatment, _fitted(index), index.constant, index=index)
-    _, log, diff, _ = found.outcome
-    _, index_log, index_diff, _ = found.index
+    _, log, diff, *_ = found.outcome
+    _, index_log, index_diff, *_ = found.index
     test = replace(test, scale="lift" if log and row[1] else "diff")
     return ArmGap(
         name,
@@ -304,9 +303,9 @@ def _arm(
     )
 
 
-def _call(found: Estimates, test: Test) -> str:
+def _call(found: compare.Compared, test: Test) -> str:
     """Which way the test says the effect goes, or "inconclusive"."""
-    known, log, diff, _ = found
+    known, log, diff, *_ = found
     row = compare.unit_row(known, log, diff, test)
     return (row.rejected and row.direction) or "inconclusive"
 

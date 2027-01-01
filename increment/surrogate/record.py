@@ -292,7 +292,8 @@ class IndexCheck(Printed):
                 "beyond its noise, and if they were kept because it did, the slope may be off"
             )
         lines = [
-            f"across {fit.experiments} past experiments {times_said(fit)}, and one experiment's true "
+            f"across {fit.experiments} past experiments the outcome's {what} was {fit.slope:.2f} "
+            f"times the index's ({fit.lower:.2f} to {fit.upper:.2f}), and one experiment's true "
             f"effect may lie from about {below} below to {above} above that line; it holds for "
             f"changes like the checked ones, in size and kind{kept}"
         ]
@@ -428,15 +429,6 @@ class IndexCheck(Printed):
             f"to move in {moved} of {_of(len(arms))}"
         )
         return lines
-
-
-def times_said(fit: Slope) -> str:
-    """How many times the index's effect the outcome's was, where a slope is learned."""
-    what = "lift" if fit.scale == "lift" else "difference"
-    return (
-        f"the outcome's {what} was {fit.slope:.2f} times the index's "
-        f"({fit.lower:.2f} to {fit.upper:.2f})"
-    )
 
 
 def _differ(pooled: Pooled, alpha: float, size: str) -> str:
