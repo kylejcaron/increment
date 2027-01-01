@@ -16,6 +16,7 @@ from scipy import integrate, stats
 
 import increment as incr
 from increment.plan import Decision
+from increment.pool import pooled_mean
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
 from tests.surrogate_support import narrowest_half
@@ -166,6 +167,14 @@ def test_a_pooled_effect_of_few_past_users_takes_the_t_of_the_index():
     assert row.pooled_upper - row.pooled == SAME(half)
 
 
+def test_a_well_known_shared_error_is_not_read_as_if_three_segments_had_told_it():
+    shared = np.ones(3)  # beside which the segments' own errors are small
+    mean, lower, upper, _ = pooled_mean(
+        np.array([0.0, 0.01, 0.02]), np.full(3, 1e-4), 0.0, 0.05, shared, 1000
+    )
+    assert (mean - lower, upper - mean) == SAME((stats.t.isf(0.025, 1000),) * 2, rel=1e-3)
+
+
 def test_the_answer_in_words_warns_only_when_nothing_was_found():
     differs = HET.test(by_segment([0.0, 9.0], [1.0, 1.0]))
     alike = HET.test(by_segment([0.0, 1.0], [1.0, 1.0]))
@@ -193,7 +202,7 @@ def averaged(y, v, prior, what):
 
 
 # `by_segment` gives shared errors 9 degrees of freedom; a Normal reference alone would be too sure.
-WIDER = stats.t.isf(0.025, 9) / stats.norm.isf(0.025)
+WIDER, SURER = (stats.t.isf(tail, 9) / stats.norm.isf(tail) for tail in (0.025, 0.05))
 
 
 def given_spread(y, v, k, spread):
@@ -786,13 +795,13 @@ def test_large_counts_have_an_error_also_where_the_exact_test_gave_the_p_value()
 @pytest.mark.parametrize(("y", "errors", "prior"), SETS)
 def test_the_value_has_the_luck_of_choosing_taken_out(y, errors, prior, share):
     v, least, shared = [one**2 for one in errors], 0.04, [share * one for one in errors[::-1]]
-    own = np.add(v, np.square(np.multiply(WIDER, shared)))
+    own = np.add(v, np.square(np.multiply(SURER, shared)))
     found = HET.rollout(
         by_segment(lifts=np.expm1(y).tolist(), errors=errors, shared=shared),
         cost_lift=math.expm1(least),
         prior_spread=prior,
     ).rows[0]
-    shared = [WIDER * one for one in shared]
+    shared = [SURER * one for one in shared]
 
     def luck(spread):
         total = 0.0
@@ -828,7 +837,7 @@ def test_the_chance_of_a_gain_by_segment(shared):
 
     def gains(spread, k):
         mean, var, _ = given_spread(y, v, k, spread)
-        share = WIDER * given_spread(shared or [0.0] * 3, v, k, spread)[0]
+        share = SURER * given_spread(shared or [0.0] * 3, v, k, spread)[0]
         return stats.norm.sf(least, mean, math.hypot(math.sqrt(var), share))
 
     chances = [averaged(y, v, 0.3, lambda s, k=k: gains(s, k)) for k in range(3)]
@@ -876,7 +885,7 @@ def test_the_offset_is_from_the_centre_of_the_posterior():
         return (w * y).sum() / w.sum()
 
     result = by_segment(lifts=np.expm1(y).tolist(), errors=errors, shared=shared)
-    own = math.sqrt(np.mean(np.add(v, np.square(np.multiply(WIDER, shared)))))
+    own = math.sqrt(np.mean(np.add(v, np.square(np.multiply(SURER, shared)))))
     found = HET.rollout(result).rows[0]
     assert found.offset == SAME(-averaged(y, v, 0.3, centre) / own, rel=1e-6)
 

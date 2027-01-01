@@ -605,11 +605,10 @@ def _shared_df(group: _Siblings) -> float | None:
     return min(held, default=None)
 
 
-def _widened(group: _Siblings, alpha: float) -> np.ndarray:
+def _widened(group: _Siblings, tail: float) -> np.ndarray:
     """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
-    z = critical(alpha / 2.0, None)
-    wider = [critical(alpha / 2.0, row.df) / z for row in group.used]
-    return group.shared * wider
+    wider = [critical(tail, row.df) for row in group.used]
+    return group.shared * wider / critical(tail, None)
 
 
 def _slope_of(row: ResultRow) -> list[float] | None:
@@ -673,7 +672,9 @@ def _effects(
     drawn, reason, z = {}, "too_few_segments", critical(alpha / 2.0, None)
     if len(group.y) > 1:
         reason = "no_scale" if prior is None else "not_integrated"
-        if prior is not None and (found := shrink(group.y, group.v, _widened(group, alpha), prior)):
+        if prior is not None and (
+            found := shrink(group.y, group.v, _widened(group, alpha / 2.0), prior)
+        ):
             for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
                 half = z * math.sqrt(variance)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
@@ -897,7 +898,7 @@ def rollout(
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
-        row, ones, chances = _rollout(group, scale, cost, prior, source.alpha)
+        row, ones, chances = _rollout(group, scale, cost, prior)
         if row.reason == "no_scale":
             notes.append(_no_scale(key))
         rows.append(row)
@@ -966,11 +967,11 @@ def _check_direction(names: Iterable[str | None], source: _Declared) -> None:
 
 
 def _rollout(
-    group: _Siblings, scale: str, cost: float, prior: float | None, alpha: float
+    group: _Siblings, scale: str, cost: float, prior: float | None
 ) -> tuple[Rollout, list[RolloutSegment], dict[str, float]]:
     """The price of the segments beyond the cost; every segment; and the chances of those beyond."""
     least = math.log1p(cost) if scale == "lift" else cost
-    shared = _widened(group, alpha)
+    shared = _widened(group, 1.0 - SURE)  # of the chance that decides
     own = group.v + shared * shared
     clears = group.y > least
     row = Rollout(

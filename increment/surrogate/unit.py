@@ -166,7 +166,7 @@ def _cell(
     (known, log, diff), errors = _calibrated(fit, index.weights_variance(pair, covariate), found)
 
     def cut(test: Test) -> Row:
-        df = narrowest_df(*errors, test.tail)
+        df = min(tested.df, narrowest_df(*errors, test.tail))
         row = compare.unit_row(known, log and log._replace(df=df), diff._replace(df=df), test)
         today = getattr(plain(test), row.scale)
         ends = {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}

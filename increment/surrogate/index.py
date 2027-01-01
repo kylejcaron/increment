@@ -283,14 +283,13 @@ class Index(Printed):
         if check is not None:
             uneven, several = check.uneven()
             if bdtrc(uneven - 1, several, check.alpha) < check.alpha:  # more than chance
-                doubt = f"in {uneven} of {several} of them the gap depends on the index, so it may "
-                doubt += "be off by more"
+                doubt = f"in {uneven} of {several} of them the gap depends on the index"
         if calibrated:
             said = (
                 "the interval allows for how far past experiments were from the prediction, for a "
                 "change of about their usual size; a larger one can be off by more"
             )
-            return f"{said}; but {doubt}" if doubt else said
+            return f"{said}, and so can any other: {doubt}" if doubt else said
         lift = scale == "lift"
         count = 0 if check is None else check.pooled(scale).experiments
         if not count:
@@ -306,7 +305,7 @@ class Index(Printed):
         if ends[0] < gap if gap < 0 else ends[1] > gap:
             said = "that is enough to flip it"
         elif doubt:  # the range is of average gaps, which can cancel
-            said = f"but {doubt}"
+            said = f"but {doubt}, so it may be off by more"
         elif several < pool.FEWEST:  # silence of the tenths is no reassurance
             said = (
                 "that would not flip it, but too few of them can show whether the gap depends on "

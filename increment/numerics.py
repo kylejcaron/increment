@@ -109,7 +109,7 @@ def welch_df(se_one: float, df_one: float, se_other: float, df_other: float) -> 
 
 def narrowest_df(own: float, own_df: float, more: float, more_df: float, tail: float) -> float:
     """The degrees of freedom at which `hypot(own, more)` has the least half-width that any error in
-    place of `own`, and no smaller, gives by `welch_df`, never above `own_df`.
+    place of `own`, and no smaller, gives by `welch_df`.
 
     A larger error of one's own is always allowed, so a smaller one never widens an interval.
     """
@@ -119,13 +119,10 @@ def narrowest_df(own: float, own_df: float, more: float, more_df: float, tail: f
         return min(own_df, more_df)
     ratio = min(own / more, 1e60)  # whose square and fourth power are floats
     total = ratio * ratio + _LARGER
-    df = np.minimum((total + 1.0) ** 2 / (total * total / own_df + 1.0 / more_df), own_df)
-    width = float(np.min(-special.stdtrit(df, tail) * np.sqrt(total + 1.0))) / math.hypot(
-        ratio, 1.0
-    )
-    if width <= -special.stdtrit(own_df, tail):
-        return own_df
-    return min(float(special.stdtridf(tail, -width)), own_df)
+    df = (total + 1.0) ** 2 / (total * total / own_df + 1.0 / more_df)
+    width = float(np.min(-special.stdtrit(df, tail) * np.sqrt(total + 1.0)))
+    width /= math.hypot(ratio, 1.0)
+    return math.inf if width <= -special.ndtri(tail) else float(special.stdtridf(tail, -width))
 
 
 # Tails, quantiles and intervals (§4.1)

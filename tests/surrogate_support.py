@@ -18,7 +18,7 @@ def narrowest_half(own, own_df, more, more_df, tail):
     """The least half-width over any error in place of `own` and no smaller, by brute force."""
     own2 = own**2 + np.r_[0.0, np.geomspace(1e-4, 1e4, 4001)] * more**2
     total = own2 + more**2
-    df = np.minimum(own_df, total**2 / (own2**2 / own_df + more**4 / more_df))
+    df = total**2 / (own2**2 / own_df + more**4 / more_df)
     return float(np.min(stats.t.isf(tail, df) * np.sqrt(total)))
 
 
