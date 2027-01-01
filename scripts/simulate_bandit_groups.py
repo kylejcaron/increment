@@ -57,7 +57,8 @@ REPORT_EVERY = 120.0
 TIMED_UNITS = 1_000_000
 TIMED_SMOKE_UNITS = 100_000
 BAR_ASKS = (
-    "a new group in at most 1.5% of updates, each of 18 rows held alone: the four yes cases "
+    "updates at which groups appear after none in at most 1.5%, each of 18 rows held alone: "
+    "the four yes cases "
     "where no unit's best arm differs, at 2,000 and 20,000 units over 10 updates and at 20,000 "
     "over 50, and the three bar cases at 2,000 and 20,000 over 10",
     "regret at most 1.05 times one set of weights in every yes row, and later right-arm traffic "
@@ -756,7 +757,9 @@ def encode_run(config: Config, run: int, runs: dict[str, Run], elapsed: float) -
         "config": asdict(config),
         "run": run,
         "elapsed": elapsed,
-        "runs": {name: asdict(one) for name, one in runs.items()},
+        "runs": {
+            name: {**asdict(one), "refusals": dict(one.refusals)} for name, one in runs.items()
+        },
     }
     return json.dumps(record)
 
@@ -851,6 +854,15 @@ def run_jobs(
         os.environ.pop(POLARS_THREADS, None)
 
 
+def refusals_met(results: Results) -> Counter[str]:
+    total: Counter[str] = Counter()
+    for runs_list in results.values():
+        for runs in runs_list:
+            for run in runs.values():
+                total += run.refusals
+    return total
+
+
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--runs", type=int, help="runs for every row")
@@ -894,6 +906,7 @@ def main(arguments: list[str]) -> int:
 
     try:
         run_jobs(todo, args.jobs, finish, len(jobs) - len(todo), len(jobs))
+        print(f"refusals met: {dict(refusals_met(results)) or 'none'}", file=sys.stderr)
         record = None
         if "time" in tables:
             units = TIMED_SMOKE_UNITS if args.smoke else TIMED_UNITS
