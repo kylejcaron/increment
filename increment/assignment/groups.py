@@ -97,11 +97,22 @@ def find_groups(
     """
     arms = int(arm.max()) + 1 if arm.size else 0
     root = _Node({}, np.ones(arm.shape, dtype=bool))
+    known: dict[_Node, tuple[_Chosen | None, int]] = {}  # each leaf's best split and splits tested
     while len(_leaves(root)) < MOST_GROUPS:
-        best, tested = _cheapest(_leaves(root), props, arm, arms, values, rates, enough, within)
+        leaves = _leaves(root)
+        for leaf in leaves:
+            if leaf not in known:
+                known[leaf] = _cheapest([leaf], props, arm, arms, values, rates, enough, within)
+        best, tested = None, 0
+        for leaf in leaves:
+            leaf_best, leaf_tested = known[leaf]
+            tested += leaf_tested
+            if leaf_best is not None and (best is None or leaf_best.log_chance < best.log_chance):
+                best = leaf_best
         if best is None or best.log_chance + math.log(tested) >= math.log(LIMIT):
             break
         _grow(best)
+        known.pop(best.node)
     groups = _settle(root, leading)
     return [] if groups == [root] else [(dict(node.when), node.rows) for node in groups]
 
