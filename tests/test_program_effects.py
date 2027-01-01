@@ -1,8 +1,10 @@
 """The programme model matches a dense grid, and stays finite and stable."""
 
-from math import isfinite
+from math import isfinite, sqrt
 
+import numpy as np
 import pytest
+from scipy.special import ndtri
 
 from increment.program import effects
 
@@ -40,6 +42,14 @@ def test_a_total_is_near_a_dense_grids(name):
     assert (got.total_lower, got.total_upper) == pytest.approx(
         (expected["lower"], expected["upper"]), abs=0.15 * width
     )
+
+
+def test_the_forecast_is_not_narrower_than_the_spread_of_precise_estimates():
+    # Twelve estimates of error 1 spread by 10: their between-experiment variance is var - 1.
+    y = 10 * ndtri((np.arange(1, 13) - 0.5) / 12)
+    got = effects.fit(y, np.ones(12))
+    tau2 = np.var(y, ddof=1) - 1
+    assert got.next_upper - got.next_lower >= 2 * 1.96 * sqrt(tau2)
 
 
 def test_equal_weights_give_the_mean_of_a_large_programme():

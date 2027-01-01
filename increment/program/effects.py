@@ -11,6 +11,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import optimize, special
 
+from increment import pool
+
 DROP = 12.0  # log density below its top at which the grid is cut
 PASSES = 10  # narrowings of the box; five suffice unless an estimate is millions of errors off
 COARSE, FINE = (13, 9, 9, 9), (24, 12, 12, 12)  # nodes for mu, s, b - s, p
@@ -41,7 +43,7 @@ def fit(y: Seq, se: Seq, weights: Seq | None = None) -> ProgramEffects:
     y, se = np.asarray(y, dtype=float), np.asarray(se, dtype=float)
     v = se * se
     use = np.zeros(len(y)) if weights is None else np.asarray(weights, dtype=float)
-    a = 3.0 * float(np.median(se))
+    a = 3.0 * math.sqrt(float(np.median(se)) ** 2 + pool.spread_of(y, v, 0.05).tau2)
     reach = 6.0 * a + 2.0 * math.sqrt(a * float(np.ptp(y)))
     fine = float(se.min())
     box = [(min(y.min(), 0.0) - a, max(y.max(), 0.0) + a), (0.0, reach), (0.0, reach), (0.0, 0.5)]

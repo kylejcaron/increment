@@ -84,9 +84,9 @@ scale  average  average_lower  average_upper  wins  losses  judged
 lift   0.0426   0.0372         0.0481         5     3       12
 diff   0.9465   0.8396         1.0534         5     3       12
 average_lower and average_upper are a 95% range
-lift: the next experiment's true effect is above zero with a chance of 66%, and lies between -11.0% and +17.2% with a chance of 95%
-diff: the next experiment's true effect is above zero with a chance of 66%, and lies between -2.44 and +3.31 with a chance of 95%
-shipped: units times each launched experiment's modelled difference add up to +204,000 in all, with a 95% range between +173,000 and +234,000; units times measured difference add up to +206,000; 5 of 5 launched experiments are counted
+lift: the next experiment's true effect is above zero with a chance of 64%, and lies between -20.4% and +35.9% with a chance of 95%
+diff: the next experiment's true effect is above zero with a chance of 65%, and lies between -4.77 and +6.53 with a chance of 95%
+shipped: units times each launched experiment's modelled difference add up to +206,000 in all, with a 95% range between +175,000 and +237,000; units times measured difference add up to +206,000; 5 of 5 launched experiments are counted
 left out: the store holds no run of this experiment, or none before the day asked: 'checkout 10'
 ```
 
@@ -107,7 +107,7 @@ record.shipped.launched, record.shipped.counted
 ```
 
 ```text
-('203,538', '173,081', '234,118')
+('205,830', '174,846', '236,830')
 '206,304'
 (5, 5)
 ```
@@ -134,9 +134,9 @@ scale  average  average_lower  average_upper  wins  losses  judged
 lift   0.0132   0.0056         0.0208         2     1       6
 diff   0.3108   0.1598         0.4619         2     1       6
 average_lower and average_upper are a 95% range
-lift: the next experiment's true effect is above zero with a chance of 62%, and lies between -8.7% and +11.6% with a chance of 95%
-diff: the next experiment's true effect is above zero with a chance of 63%, and lies between -1.84 and +2.24 with a chance of 95%
-shipped: units times each launched experiment's modelled difference add up to +135,000 in all, with a 95% range between +107,000 and +162,000; units times measured difference add up to +139,000; 3 of 3 launched experiments are counted
+lift: the next experiment's true effect is above zero with a chance of 58%, and lies between -21.3% and +30.7% with a chance of 95%
+diff: the next experiment's true effect is above zero with a chance of 58%, and lies between -4.81 and +5.44 with a chance of 95%
+shipped: units times each launched experiment's modelled difference add up to +138,000 in all, with a 95% range between +109,000 and +166,000; units times measured difference add up to +139,000; 3 of 3 launched experiments are counted
 note: there are fewer than ten experiments, so the average is noisy: 'checkout 01', 'checkout 02', 'checkout 03', 'checkout 04', 'checkout 05' and 1 more
 ```
 
@@ -163,11 +163,11 @@ shape: (5, 3)
 │ ---                  ┆ ---      ┆ ---       │
 │ str                  ┆ f64      ┆ f64       │
 ╞══════════════════════╪══════════╪═══════════╡
-│ checkout 01          ┆ 2.346487 ┆ 2.314352  │
-│ checkout 03          ┆ 1.192357 ┆ 1.164729  │
-│ checkout 05          ┆ 0.260739 ┆ 0.259553  │
-│ checkout 08          ┆ 0.244553 ┆ 0.245489  │
-│ free shipping, run 3 ┆ 3.976966 ┆ 3.927215  │
+│ checkout 01          ┆ 2.346487 ┆ 2.333964  │
+│ checkout 03          ┆ 1.192357 ┆ 1.188713  │
+│ checkout 05          ┆ 0.260739 ┆ 0.265779  │
+│ checkout 08          ┆ 0.244553 ┆ 0.249742  │
+│ free shipping, run 3 ┆ 3.976966 ┆ 3.954334  │
 └──────────────────────┴──────────┴───────────┘
 ```
 
