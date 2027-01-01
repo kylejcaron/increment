@@ -845,6 +845,75 @@ def test_a_table_of_days_and_its_summary_count_the_users_whose_window_is_over(tm
         assert found.variance == pytest.approx(13.0 * 11 / stats.chi2.ppf(0.2, 11), rel=1e-12)
 
 
+# Five users enter a day for 20 days, and who enters earlier spends more at once; each is back 10 days
+# later. One of the first day is seen only after 15 days.
+PAST = days_table(
+    [(u, u // 5, u // 5, 30.0 - u // 5) for u in range(100)]
+    + [(u, u // 5, u // 5 + 10, 5.0) for u in range(100)]
+    + [(100, 0, 15, 9.0)],
+    "spent",
+)
+
+
+def past_log():
+    con = connect()
+    users = PAST.group_by("user_id").agg(at=pl.col("entered").first(), arm=pl.lit("c"))
+    sales = con.create_table("past_sales", PAST.select("user_id", "spent", ts="day").to_arrow())
+    spent = incr.measure.total(incr.measure.Events(sales, time="ts"), "spent")
+    return incr.Exposures(
+        con.create_table("past_users", users.to_arrow()), unit="user_id", arm="arm",
+        exposed="at", start=DAY, observed_through="latest_event", measures={"spent": spent},
+    )  # fmt: skip
+
+
+@pytest.mark.integration
+def test_a_past_read_as_a_run_of_some_weeks_is_the_table_or_the_log_cut_there():
+    end, metric = DAY + timedelta(days=14), incr.mean("spent")
+    unseen = PAST.filter(user_id=100).with_columns(day="entered", spent=0.0)
+    by_hand = pl.concat([PAST.filter(pl.col("day") < end, pl.col("entered") < end), unseen])
+    cut = Baseline.from_data(by_hand, metric, **DAYS)
+    for found in (
+        Baseline.from_data(PAST, metric, weeks=2, **DAYS),
+        Baseline.from_data(past_log(), metric, control="c", weeks=2),
+    ):
+        assert (found.average, found.variance) == pytest.approx((cut.average, cut.variance))
+        assert found.pilot.units == cut.pilot.units == 71
+
+
+def test_a_plan_for_a_longer_run_takes_another_size():
+    sizes = [
+        incr.sample_size(
+            Baseline.from_data(PAST, incr.mean("spent"), weeks=weeks, **DAYS), lift=0.05
+        ).n_control
+        for weeks in (1, 4)
+    ]
+    assert sizes[0] != pytest.approx(sizes[1], rel=0.1)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "data, options, code",
+    [
+        (PAST, DAYS | {"weeks": 5}, "out_of_range"),
+        (PAST.filter(pl.col("day") < DAY + timedelta(days=3)), DAYS | {"weeks": 1}, "out_of_range"),
+        (past_log, {"control": "c", "weeks": 5}, "out_of_range"),
+        (PAST.unique("user_id"), {"weeks": 1}, "unsupported"),
+        (incr.summarize(PAST, metrics=[incr.mean("spent")], arm="user_id", **DAYS),
+         {"weeks": 1}, "unsupported"),
+    ],
+)  # fmt: skip
+def test_weeks_that_the_past_cannot_show_are_refused_with_a_call_that_works(data, options, code):
+    data = data() if callable(data) else data
+    with pytest.raises(IncrementError) as refused:
+        Baseline.from_data(data, incr.mean("spent"), **options)
+    assert (refused.value.code, refused.value.field) == (code, "weeks")
+    if code == "out_of_range":
+        route = refused.value.route
+        kept = {k: v for k, v in options.items() if k != "weeks"}
+        kept |= {} if route == "without weeks=" else {"weeks": int(route.removeprefix("weeks="))}
+        Baseline.from_data(data, incr.mean("spent"), **kept)
+
+
 def test_uptake_from_a_table_of_days_counts_takers_within_their_days():
     """Of the users whose 3 days are over, 2 of 4 took up in control and 3 of 4 in treatment."""
     design = incr.Encouragement(uptake="took", uptake_days=3)

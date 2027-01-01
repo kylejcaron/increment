@@ -63,6 +63,8 @@ Everything is the **control arm** of the analysed population: the assigned units
 
 `Baseline.eligible` is the share of control units a trigger picks, times the share of those with a value among those whose window of the metric is over; a unit still waiting (in a table of days, its summary or a log) is not lost. From a table of days, uptake is likewise read over the units whose `uptake_days` are over.
 
+`weeks=k` reads a past as a run of `d = 7k` days from the first entry: the users who entered in those days, with their rows of those days (a log: `end` and `observed_through` on day `d`), and 0 for one without such a row. A past that holds fewer than `d` days is refused, a log's being counted to the last day its tables are complete.
+
 A frame, a panel and a moments file carry no trigger: they plan the assigned units at `trigger_rate = 1`. The entry points give the same baseline to about 1e-15 (ran: `ingress.*`), not bit for bit.
 
 ### 1.4 What a baseline must satisfy, in this order (`core:558-629`)

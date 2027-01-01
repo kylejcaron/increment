@@ -4,6 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- `incr.Baseline.from_data` takes `weeks=`: it reads the past as a run of that many weeks from its first day would have left it, from a table with a row per user and day or from a log (`incr.Exposures`), so that the average is that of a run of the length you plan. This is new: no earlier number changes.
 - `incr.Baseline.from_data` reads a table with a row per user and day, with `date=` and `exposed=` as in `incr.Spec`, so a metric with `days=` can be planned from a table in memory. **A plan made from a summary of such a table no longer asks for too many users:** if you planned a metric with `days=` from an `incr.summarize` summary made in memory while some users' days were not over, those users were counted as users without a value and the size was too large by their share. Plans from the table itself, from a warehouse and from tables without days are as they were; a summary saved earlier still gives the old size, so summarize the table again.
 
 - `incr.summarize` no longer asks for `control=`. Totals saved without one hold none, and `incr.analyze` asks for it then. Every call that worked gives what it gave; no number changes.

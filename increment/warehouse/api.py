@@ -129,6 +129,12 @@ def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
     return source.rows()
 
 
+def held(data: Exposures, metric: Metric) -> date | None:
+    """The last day a log's tables of a metric are complete; None where no day is."""
+    found = UnitSteps(data, metric.measured)
+    return found.query.look(found.loaded.select("horizon"))["horizon"]
+
+
 def armed(data: object, spec: Spec) -> tuple[object, int | None]:
     """A table without the units that have no arm in any row, and how many those are. An
     `Exposures` counts its own.

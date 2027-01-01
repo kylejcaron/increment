@@ -28,6 +28,8 @@ Plan(n_total=27980, n_control=22384, n_treatment=5596, lift=0.05 (+5%), power=0.
      alternative='two-sided')
 ```
 
+**A past longer than the run.** Users who visit often enter first, so an average depends on how long users have been coming in, and a plan from a past much longer or shorter than the run can be far off. With a row per user and day, or a log (`incr.Exposures`), `incr.Baseline.from_data(..., weeks=8)` reads the past as a run of 8 weeks would have left it. Plan once, see how long the experiment takes, then read the past with that many weeks and plan again.
+
 `n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse.
 
 **What a plan rests on.** An increase is planned as one that multiplies every value, so that the spread grows with it; a decrease keeps today's spread. Read from data, the spread of a mean is raised a little for what a pilot cannot know, and a rate is taken as measured. A plan prints how many users it rests on (`pilot_units=`). It carries the note `small_pilot` when they are too few, or when a few of them hold most of the value, and `plan.notes` says between which sizes the right one lies. With `missing="skip"` a plan counts everyone you enroll, and `eligible_control=` those with a value.
