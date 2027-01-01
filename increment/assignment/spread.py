@@ -1,6 +1,7 @@
 """Whether a table shows that arms were handed out by a property, and the weights that spread each
 arm over the properties' bins as the units of a comparison are spread."""
 
+import math
 from collections.abc import Sequence
 from typing import NamedTuple
 
@@ -133,10 +134,15 @@ def cells_of(codes: Sequence[np.ndarray]) -> tuple[np.ndarray, list[np.ndarray]]
     """The combinations of the properties' bins that occur: each unit's, and each property's bin
     in each. `codes` holds each property's bin of each unit, from 0.
     """
-    cross = np.zeros(codes[0].shape, dtype=np.int64)
-    for code in codes:
-        cross = cross * (int(code.max()) + 1) + code
-    _, first, of = np.unique(cross, return_index=True, return_inverse=True)
+    widths = [int(code.max()) + 1 for code in codes]
+    if math.prod(widths) < 2**62:
+        cross = np.zeros(codes[0].shape, dtype=np.int64)
+        for code, width in zip(codes, widths, strict=True):
+            cross = cross * width + code
+        _, first, of = np.unique(cross, return_index=True, return_inverse=True)
+    else:
+        rows = np.stack(codes, axis=1)
+        _, first, of = np.unique(rows, axis=0, return_index=True, return_inverse=True)
     return of, [code[first] for code in codes]
 
 

@@ -102,3 +102,17 @@ def test_cells_are_the_combinations_of_bins_that_occur():
     np.testing.assert_array_equal(of, [0, 1, 2, 2, 3, 3])
     np.testing.assert_array_equal(bins[0], [0, 0, 1, 2])
     np.testing.assert_array_equal(bins[1], [0, 1, 0, 1])
+
+
+def test_many_properties_keep_each_unit_in_a_cell_of_its_own_bins():
+    # Units share 200 profiles on the last 16 properties and differ in the first four. A product
+    # of 20 widths of 16 wraps past 64 bits and drops the first four, so units that differ only
+    # there would merge.
+    rng = np.random.default_rng(20261230)
+    profiles = rng.integers(0, 16, size=(200, 16))
+    heads = rng.integers(0, 16, size=(3000, 4))
+    rows = np.hstack([heads, profiles[rng.integers(0, 200, size=3000)]])
+    of, bins = spread.cells_of([rows[:, p] for p in range(20)])
+    for p in range(20):
+        np.testing.assert_array_equal(bins[p][of], rows[:, p])
+    assert len(bins[0]) == len(np.unique(rows, axis=0))
