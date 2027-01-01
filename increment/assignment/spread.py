@@ -98,8 +98,14 @@ def weights_of(
     arm's weights spread them over each property's bins as the set's units are spread, in rounds
     that stop once settled or after SWEEPS. The rows of the weights follow the cells kept.
     """
+    return weights_kept(n, bins, compared, kept_cells(n, bins, compared))
+
+
+def weights_kept(
+    n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray, keep: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """`weights_of` over the cells `keep`, as `kept_cells` found them; a caller finds them once."""
     nc = n[:, compared]
-    keep = kept_cells(n, bins, compared)
     if not keep.any():
         return keep, np.empty((0, compared.size))
     cells = nc[keep]
@@ -138,7 +144,19 @@ def weigh(
     `n`, `s` and `q` hold by cell and arm the set's units, the sums of their outcomes and the sums
     of the squares of their outcomes. `bins` gives each property's bin of each cell.
     """
-    keep, w = weights_of(n, bins, compared)
+    return weigh_kept(n, s, q, bins, compared, kept_cells(n, bins, compared))
+
+
+def weigh_kept(
+    n: np.ndarray,
+    s: np.ndarray,
+    q: np.ndarray,
+    bins: Sequence[np.ndarray],
+    compared: np.ndarray,
+    keep: np.ndarray,
+) -> Weighed | None:
+    """`weigh` over the cells `keep`, as `kept_cells` found them; a caller finds them once."""
+    _, w = weights_kept(n, bins, compared, keep)
     if not keep.any():
         return None
     counts = n[keep][:, compared]

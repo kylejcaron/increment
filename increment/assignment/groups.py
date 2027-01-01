@@ -15,7 +15,7 @@ from increment.assignment.spread import (
     cells_of,
     handed_out_by,
     kept_cells,
-    weigh,
+    weigh_kept,
 )
 from increment.pool import spread_of
 
@@ -313,10 +313,14 @@ def weighed_over(
         tallies.append((n, s, q, centre))
     while compared.size:
         raw = np.min([n[:, compared].sum(axis=0) for n, _, _, _ in tallies], axis=0)
+        kept = [kept_cells(n, within.cells.bins, compared) for n, _, _, _ in tallies]
         if compared.size <= 2 or all(
-            _holds(n, within.cells.bins, compared) for n, _, _, _ in tallies
+            _holds(n, keep) for (n, _, _, _), keep in zip(tallies, kept, strict=True)
         ):
-            got = [weigh(n, s, q, within.cells.bins, compared) for n, s, q, _ in tallies]
+            got = [
+                weigh_kept(n, s, q, within.cells.bins, compared, keep)
+                for (n, s, q, _), keep in zip(tallies, kept, strict=True)
+            ]
             if all(one is not None for one in got):
                 return compared, [
                     Weighed(one.mean + centre, one.variance, one.count)
@@ -329,13 +333,12 @@ def weighed_over(
     return compared, []
 
 
-def _holds(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) -> bool:
-    """Whether the cells `weights_of` keeps hold at least half of a set's units (§2.5).
+def _holds(n: np.ndarray, keep: np.ndarray) -> bool:
+    """Whether the cells `keep` hold at least half of a set's units (§2.5).
 
-    While more than two arms are compared and this fails, the arm with fewest results leaves,
-    before any weighing, so that a late arm cannot take the others down to its own cells.
+    While more than two arms are compared and this fails, an arm leaves before any weighing
+    (`_leaving`), so that a late arm cannot take the others down to its own cells.
     """
-    keep = kept_cells(n, bins, compared)
     return n[keep].sum() >= 0.5 * n.sum()
 
 
@@ -368,14 +371,15 @@ def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -
         ns, nr = side[0].sum(axis=0), rest[0].sum(axis=0)
         compared = np.flatnonzero((ns >= one.need) & (nr >= one.need))
         while compared.size >= 2:
+            kept = [kept_cells(table, within.cells.bins, compared) for table in (side[0], rest[0])]
             under = [
                 table
-                for table in (side[0], rest[0])
-                if compared.size > 2 and not _holds(table, within.cells.bins, compared)
+                for table, keep in zip((side[0], rest[0]), kept, strict=True)
+                if compared.size > 2 and not _holds(table, keep)
             ]
             if not under:
-                near = weigh(*side, within.cells.bins, compared)
-                far = weigh(*rest, within.cells.bins, compared)
+                near = weigh_kept(*side, within.cells.bins, compared, kept[0])
+                far = weigh_kept(*rest, within.cells.bins, compared, kept[1])
                 if near is not None and far is not None:
                     break
                 leaving = int(np.argmin(np.minimum(ns, nr)[compared]))
