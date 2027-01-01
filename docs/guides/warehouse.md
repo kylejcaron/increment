@@ -269,6 +269,22 @@ arm sizes: consistent with each unit drawn on its own at these shares
 - **What is checked:** the file says that `row_key` names each row once. If one repeats or is empty, or a payment has no user or no time, there is no result. That holds for every row of the fact, also of people outside the experiment.
 - **A population** (for `per_unit_mean` and `conversion`) must hold exactly the users enrolled, each once, and the experiment can have no `trigger:`. A metric written under `metrics:` needs no such table: it counts every user enrolled.
 
+## Margins in a definitions file
+
+A guardrail in a definitions file takes one margin, under `plan: guardrails:`:
+
+```yaml
+plan:
+  guardrails:
+    - {metric: refunds, margin: 0.05}               # a lift: 5% of the control's value
+    - {metric: balance, margin_abs: 0.5}            # a difference, in the metric's own units
+```
+
+- `margin:` is relative. The guardrail passes only when the metric is shown to lose less than that share of the control. `margin: 0.005` is half a percent.
+- `margin_abs:` is in the metric's units. `margin_abs: 0.005` is half a point on a rate of 0 to 1. Use it for a metric that can be zero or below, such as a balance.
+
+The key `margin_diff:` is refused: the file takes `margin_abs:`. Give one of the two per guardrail.
+
 ## What is fetched
 
 | Only totals, whatever the number of users | A row per user, to the memory of your machine |

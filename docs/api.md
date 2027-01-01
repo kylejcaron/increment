@@ -486,6 +486,10 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `by=` | yes | yes | yes | yes | no | yes | yes |
 | `trend=` | yes | yes | yes | yes | no | yes | no |
 | `Randomized(cluster=)` | yes | yes | yes | yes | no | no | no |
+| `Randomized(cluster=)` with looks | no | no | no | no | no | no | no |
+| `prior=` with looks | no | no | no | no | no | no | no |
+| `covariate=` of several columns with looks | no | no | no | no | no | no | no |
+| `margin_diff=` with `Sequential(method="exact")` | no | no | no | no | no | no | no |
 | `Sequential(method="exact")` | no | no | yes | yes | no | no | no |
 | `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
 | `Encouragement(...)` | yes | no | yes | no | no | no | no |
@@ -493,7 +497,9 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take a covariate only as numbers, without `"indicator"`, and no `trend=`, and a window (`days=`, `band=`) or retention only from a warehouse; an encouragement read once takes `band=` only on a warehouse measure; `trend=` takes no cap, and a covariate only from a warehouse.
+Looks take no `prior=`: drop it, or analyze once at the end. Looks take one covariate at most: keep one column, or analyze once at the end. At looks with `Sequential(method="exact")` a guardrail takes `margin_lift=`, not `margin_diff=`; `method="asymptotic"` keeps a margin in points. `incr.heterogeneity` takes no result with looks: run `incr.analyze(..., by=...)` without `sequential=`, then compare the segments of that result, once, at the end fixed beforehand.
+
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take a covariate only as numbers, without `"indicator"`, no `trend=` and no looks, and a window (a measure's `days=`, or `band=`) or retention only from a warehouse; an encouragement read once takes `band=` only on a warehouse measure; `trend=` takes no cap, and a covariate only from a warehouse. Whole clusters are read once, at an end fixed beforehand.
 
 A step of `incr.funnel` is a conversion and the rate between two steps a ratio, so they combine as those columns say. A rate that refuses refuses the call: with exact looks, or an encouragement with `exclusion=`, then name the shares alone, with `incr.conversion`.
 

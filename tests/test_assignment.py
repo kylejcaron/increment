@@ -711,6 +711,17 @@ def test_what_a_bandit_cannot_use_is_refused_before_a_table_is_read(call, code, 
     assert caught.value.route
 
 
+def test_the_route_a_bandit_names_for_whole_clusters_reads_them():
+    stores = TASKS.with_columns(store=pl.col("task_id") // 2)
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(
+            stores, **SAID, **GOAL, control="haiku", design=incr.Randomized(cluster="store")
+        )
+    assert (caught.value.code, caught.value.field) == ("unsupported", "cluster")
+    frame = incr.analyze(stores, **SAID, control="haiku", design=incr.Randomized(cluster="store"))
+    assert "opus" in frame.to_frame()["arm"].to_list()
+
+
 def lacking():
     return incr.Randomized(allocation={"haiku": 1, "opus": 1})
 

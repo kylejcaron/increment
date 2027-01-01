@@ -9,6 +9,7 @@ import random
 import re
 import sys
 from dataclasses import dataclass, fields, replace
+from decimal import Decimal
 from fractions import Fraction
 from types import ModuleType
 from typing import NamedTuple
@@ -110,7 +111,7 @@ REFUSALS = [
     ("invalid_option", "description", " ", mean, {"column": "y", "description": " "}),
     ("invalid_option", "description", "<int>", mean, {"column": "y", "description": 5}),
     ("invalid_option", "covariate", "x", mean, {"column": "y", "covariate": ["x", "x"]}),
-    ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": []}),
+    ("invalid_option", "covariate", [], mean, {"column": "y", "covariate": []}),
     ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": ["x", "x", [1]]}),
     ("conflicting_option", "covariate", "y", mean, {"column": "y", "covariate": "y"}),
     (
@@ -125,11 +126,11 @@ REFUSALS = [
     ("conflicting_option", "floor", 5, mean, {"column": "y", "cap": 5, "floor": 5}),
     ("out_of_range", "cap", math.inf, mean, {"column": "y", "cap": math.inf}),
     ("out_of_range", "days", 0, mean, {"column": "y", "days": 0}),
-    ("conflicting_option", "band", "<tuple>", mean, {"column": "y", "days": 7, "band": (7, 14)}),
-    ("unsupported", "band", "<tuple>", conversion, {"column": "y", "band": (7, 14)}),
-    ("unsupported", "band", "<tuple>", conversion, {"column": "y", "band": (0, 7)}),
+    ("conflicting_option", "band", (7, 14), mean, {"column": "y", "days": 7, "band": (7, 14)}),
+    ("unsupported", "band", (7, 14), conversion, {"column": "y", "band": (7, 14)}),
+    ("unsupported", "band", (0, 7), conversion, {"column": "y", "band": (0, 7)}),
     ("unsupported", "band", 0, conversion, {"column": "y", "band": 0}),
-    ("unsupported", "band", "<tuple>", conversion, {"column": "y", "band": (7, 7)}),
+    ("unsupported", "band", (7, 7), conversion, {"column": "y", "band": (7, 7)}),
     ("unsupported", "band", None, conversion, {"column": "y", "band": None}),
     ("invalid_option", "band", 7, retention, {"column": "y", "band": (7, 7)}),
     ("invalid_option", "band", None, retention, {"column": "y", "band": None}),
@@ -222,8 +223,9 @@ REFUSALS = [
     ("unknown_control", "control", "ctrl", Spec, {"design": DRAWN, "control": "ctrl"}),
     ("invalid_option", "metrics", "spend", Spec, {"metrics": ["spend"]}),
     ("invalid_option", "metrics", "spend", Spec, {"metrics": "spend"}),
-    ("invalid_option", "metrics", "<list>", Spec, {"metrics": []}),
+    ("invalid_option", "metrics", [], Spec, {"metrics": []}),
     ("invalid_option", "by", "<list>", Spec, {"by": ["country", "plan"]}),
+    ("invalid_option", "by", [1, 2], Spec, {"by": [1, 2]}),
     ("duplicate_metric_name", "metrics", "y", Spec, {"metrics": [Y, Y]}),
     ("conflicting_option", "alternative", "less", Spec, {"metrics": [UP], "alternative": "less"}),
     (
@@ -422,6 +424,26 @@ def test_a_refusal_names_the_fault_and_each_way_it_offers_works(refusal):
     for same in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
         assert type(same) is type(error) and vars(same) == vars(error)
         assert str(same) == str(error)
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ((7, None), (7, None)),  # band=7 as it is stored
+        ([101, 102, 103], "<list>"),  # more than a pair may be ids
+        ([Decimal("1." + "3" * 3000)], "<list>"),
+    ],
+)
+def test_a_refusal_prints_a_pair_of_numbers_and_no_longer_list(value, shown):
+    with pytest.raises(incr.IncrementError) as raised:
+        refuse("invalid_option", field="band", value=value, route="band=(0, 7)")
+    assert raised.value.value == shown and len(str(raised.value)) < 300
+
+
+def test_a_short_list_of_huge_numbers_is_shown_as_floats_not_refused_by_the_printer():
+    with pytest.raises(incr.IncrementError) as raised:
+        Spec(by=[Fraction(10**5000, 3), 2])
+    assert raised.value.value == [math.inf, 2]
 
 
 def test_a_refusal_carries_several_values_and_never_a_units_id_or_data():

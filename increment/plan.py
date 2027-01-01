@@ -340,7 +340,7 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
 
 # The verdict is that of the first line with a code that was found, and names that line's codes.
 LINES = (
-    ("not_evaluated", {"incomplete_scope"}),
+    ("not_evaluated", {"incomplete_scope", "split_scope"}),
     ("not_evaluated", {"primary_unavailable"}),
     (
         "block",
@@ -367,7 +367,7 @@ def decide(spec: Spec, rows: Sequence[Row], sizes: SampleRatio) -> Decision:
     """
     sized = dict.fromkeys(_arm_reasons(sizes), ())
     if spec.by is not None or spec.trend is not None:
-        whole, arms = _verdict({"incomplete_scope": (), **sized}), {}
+        whole, arms = _verdict({"split_scope": (), **sized}), {}
     else:
         by_arm = defaultdict(list)
         for row in rows:

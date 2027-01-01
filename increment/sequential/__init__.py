@@ -74,7 +74,7 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
     if metric.prior is not None:
         _refuse("prior", metric.prior, f"{own} without prior=", "it has no rule for looks")
     if metric.margin_diff is not None and (exact or metric.method == "exact"):
-        route = f"{own} with margin_lift= in place of margin_diff="
+        route = f"{own} with margin_lift=<the lift you accept> in place of margin_diff="
         _refuse("margin_diff", metric.margin_diff, route, "the exact method tests the lift")
     if metric.missing == "skip":
         route = written(metric, "missing='zero'") + " or without missing="
@@ -99,7 +99,8 @@ def _check_design(spec: Spec) -> None:
         reason = "a look compares a treatment arm with control"
         _refuse("allocation", ", ".join(map(str, design.allocation)), route, reason)
     if design.cluster is not None:
-        _refuse("cluster", design.cluster, "without cluster=", "looks need units drawn one by one")
+        why = "looks need units drawn one by one; whole clusters are read once, at an end"
+        _refuse("cluster", design.cluster, "without sequential=", f"{why} fixed beforehand")
     if design.kind != "encouragement":
         return
     for metric in spec.metrics or ():

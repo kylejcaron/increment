@@ -464,7 +464,7 @@ def check(spec: Spec) -> None:
 
 def not_over(metric: Metric, left: Mapping[str, int], units: Mapping[str, int]) -> Note | None:
     """A note when many units entered too late for their window to be over (§10)."""
-    if not windowed(metric) or ONE_IN * sum(left.values()) <= sum(units.values()):
+    if ONE_IN * sum(left.values()) <= sum(units.values()):
         return None
     message = f"{sum(left.values())} of {sum(units.values())} units entered too late for their "
     message += "window to be over, and are left out"

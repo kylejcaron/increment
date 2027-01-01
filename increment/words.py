@@ -295,8 +295,9 @@ ADVICE = {
     "unavailable": "The reason beside it says why.",
     "consistent": "The test assumes each unit was drawn on its own, at shares that did not change.",
     "mismatch": "Find out why before you read a result: assignment, logging or the plan is wrong.",
-    "incomplete_scope": "Make the same incr.analyze call without by= and trend=. In "
-    "incr.overlap.analyze name two experiments, and leave out compare= or put 'both' in it.",
+    "split_scope": "Make the same incr.analyze call without by= and trend=.",
+    "incomplete_scope": "In incr.overlap.analyze name two experiments, and leave out compare= "
+    "or put 'both' in it.",
     "primary_unavailable": "Give a metric role='primary', or see the reason on its row.",
     "primary_inconclusive": "Read its interval: every effect inside it still fits the data.",
     "direction_unspecified": _DIRECTION,

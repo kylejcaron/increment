@@ -372,7 +372,7 @@ def _check_options(spec: Spec, data: object) -> None:
     if spec.design.kind != "randomized":
         _refuse_design(spec.design.kind, "without design=")
     if spec.design.cluster is not None:
-        _refuse_clusters(spec.design.cluster, "without cluster=")
+        _refuse_clusters(spec.design.cluster)
 
 
 def _refuse_table(refused: IncrementError) -> NoReturn:
@@ -404,9 +404,14 @@ def _refuse_design(kind: str, route: str) -> None:
     refuse("unsupported", field="design", value=kind, route=route, reason=reason)
 
 
-def _refuse_clusters(value: object, route: str) -> None:
-    reason = "a bandit counts units, not whole clusters"
-    refuse("unsupported", field="cluster", value=value, route=route, reason=reason)
+_CLUSTER_ROUTE = "incr.analyze(<the table or summary>, design=incr.Randomized(cluster=...))"
+
+
+def _refuse_clusters(value: object) -> None:
+    reason = (
+        "a bandit takes units assigned one by one; whole clusters are weighed by an ordinary test"
+    )
+    refuse("unsupported", field="cluster", value=value, route=_CLUSTER_ROUTE, reason=reason)
 
 
 def _metrics(metrics: Iterable[Metric], named: list[tuple[str, str]]) -> list[Metric]:
@@ -448,8 +453,7 @@ def _check_metric(word: str, metric: Metric) -> None:
 def _check_by_unit(summary: Summary) -> None:
     """Refuse a summary of clusters or of an encouragement, as the table it was made from is."""
     if summary.arms.clusters is not None:
-        route = "incr.summarize(<the table>, ...) without cluster="
-        _refuse_clusters(summary.columns.get("cluster"), route)
+        _refuse_clusters(summary.columns.get("cluster"))
     if summary.uptake is not None:
         route = "incr.summarize(<the table>, ...) without design="
         _refuse_design("encouragement", route)

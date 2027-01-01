@@ -115,6 +115,15 @@ def _asked(frame: nw.DataFrame, needs: Mapping[str, Needs]) -> dict[str, np.ndar
     }
 
 
+def _repeats(cell: np.ndarray, cells: int) -> int:
+    """The rows beyond the first of each of `cells` possible places."""
+    if cells > 4 * len(cell):  # mostly empty: sorting takes less memory than a mark for each
+        return int(np.count_nonzero(np.diff(np.sort(cell)) == 0))
+    seen = np.zeros(cells, dtype=bool)
+    seen[cell] = True
+    return len(cell) - int(np.count_nonzero(seen))
+
+
 def _refuse_repeated(rows: int, route: str, unit: str, *day: str) -> NoReturn:
     """Refuse a unit with more rows than one, or than one a day, with code that finds them."""
     found = f"nw.len().over({', '.join(map(repr, (unit, *day)))}) > 1"
@@ -136,7 +145,7 @@ def _one_per_unit(table: UnitTable, spec: Spec) -> UnitTable:
     np.minimum.at(first, unit, np.arange(len(unit)))
     exposed = None if names["exposed"] is None else frame[names["exposed"]]
     panel, enters = read_panel(frame[names["date"]], exposed, unit, first, spec.trend)
-    repeated = np.count_nonzero(np.diff(np.sort(unit * len(panel.labels) + panel.day)) == 0)
+    repeated = _repeats(unit * len(panel.labels) + panel.day, len(first) * len(panel.labels))
     if repeated:
         route = "data=<the table with one row per unit and day>"
         _refuse_repeated(repeated, route, names["unit"], names["date"])

@@ -1292,6 +1292,11 @@ REFUSED = {
         "unsupported",
         "sequential",
     ),
+    "looks, rollout": (
+        lambda: HET.rollout(by_segment([1.0], [1.0], **SEQUENTIAL)),
+        "unsupported",
+        "sequential",
+    ),
     "metric": (lambda: HET.test(RESULT, "z"), "unknown_metric", "metric"),
     "alpha": (lambda: HET.test(RESULT, alpha=1.0), "out_of_range", "alpha"),
     "prior": (lambda: HET.test(RESULT, prior_spread=0.0), "out_of_range", "prior_spread"),

@@ -18,10 +18,10 @@ import pyarrow as pa
 
 from increment.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from increment.columns import RESERVED
-from increment.days import LATER, MOST_DAYS, ONE_IN, entry_days
+from increment.days import LATER, MOST_DAYS, entry_days, not_over
 from increment.design import label
 from increment.errors import SHOWN, hidden, refuse
-from increment.metrics import Metric, written
+from increment.metrics import Metric, made_by, written
 from increment.reading import read as read_table
 from increment.reading import read_summary, split_arms, told_once, triggered
 from increment.segments import split_by
@@ -41,7 +41,7 @@ from increment.table_checks import (
 from increment.warehouse.exposures import DAY, LATEST, Exposures
 from increment.warehouse.measure import UNDEFINED, Measure, earlier, same
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
-from increment.warehouse.sums import Sums, account, number, requests, segment_of
+from increment.warehouse.sums import SumRequest, Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
     UnitSteps,
     is_outcome,
@@ -183,6 +183,22 @@ def _source(
 ) -> "_LazyTable | _Exposed":
     kind = _Exposed if isinstance(data, Exposures) else _LazyTable
     return kind(data, spec, needs, by, trends)
+
+
+def _window_end(one: SumRequest, *, measures: Mapping[str, Measure]) -> int:
+    """The day a metric's windows end after exposure. For a look, where only a measure of the days
+    before exposure has no end.
+    """
+    return max((measures[name].after or 0 for name in one.own if name in measures), default=0)
+
+
+def _spelled(first: int, after: int | None) -> str:
+    """A window of a measure as the keyword that makes it."""
+    if first == 0 and after is None:
+        return "every day"
+    if first == 0:
+        return f"days={after}"
+    return f"band={first}" if after is None else f"band=({first}, {after})"
 
 
 class _UnitStatement:
@@ -709,12 +725,8 @@ class _Exposed(_UnitStatement):
     def _check_metric(self, metric: Metric) -> None:
         """Refuse what a measure says already, and a covariate or outcome of the wrong time."""
         refuse_itself(metric)
-        for name in ("days", "band"):
-            if getattr(metric, name) is not None:
-                route = f"{written(metric)} of a measure made with {name}="
-                reason = "in a warehouse the window is the measure's"
-                value = getattr(metric, name)
-                refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
+        if metric.days is not None or metric.band is not None:
+            self._check_window(metric)
         if metric.missing == "zero":  # "skip" is what is done anyway
             route = "missing='zero' on the measure, without missing= on the metric"
             reason = "a unit without events counts as 0 already, and an open window is no 0"
@@ -755,6 +767,34 @@ class _Exposed(_UnitStatement):
             if self.spec.trend and open_band and self.spec.trend != "cumulative":
                 route = "trend='cumulative' or a band with an end"
                 refuse("unsupported", field="trend", value=self.spec.trend, route=route)
+
+    def _check_window(self, metric: Metric) -> None:
+        """Refuse a window the metric asks that a measured column does not have: a column of the
+        log has none, and a measure has its own.
+        """
+        field = "days" if metric.days is not None else "band"
+        asked = (0, metric.days) if field == "days" else tuple(metric.band)
+        spelled, value = _spelled(*asked), getattr(metric, field)
+        for name in metric.measured:
+            if name in metric.before:
+                continue
+            one = self.data.measures.get(name)
+            if one is None:
+                if name not in (*self.data.table.columns, DAY):
+                    continue  # no such name: the reader refuses it with the names there are
+                route = f"{written(metric)} without {field}=, or a measure made with {spelled}"
+                if made_by(metric) == "retention":  # it takes no call without band=
+                    route = f"a measure made with {spelled}, or incr.mean({name!r}, ...) "
+                    route += "for the column as it is"
+                reason = f"{name!r} is a column of the log, which has no window"
+                refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
+            if (one.first, one.after) != asked:
+                route = f"{written(metric)} of a measure made with {spelled}"
+                if name == self.uptake and field == "days":  # its days are the design's
+                    route = f"{written(metric)} without days="
+                counts = _spelled(one.first, one.after)
+                reason = f"the metric asks {spelled}, and {name!r} counts {counts}"
+                refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
 
     def _facts(self) -> object:
         """One row: how far the tables are loaded, and the units that no arm can have."""
@@ -889,14 +929,20 @@ class _Exposed(_UnitStatement):
             )
             found.append(Note("exposed_before_start", message, details={"units": early}))
         units = self.by_arm("used")
-        for m, one in enumerate(self.asked):
-            left = self.by_arm(f"open{m}")
-            many = ONE_IN * sum(left.values()) > sum(units.values())
-            if one.metric is not None and many:
-                message = f"{sum(left.values())} of {sum(units.values())} units entered too late "
-                message += "for their window to be over, and are left out"
-                details = {"left_out": left, "units": units}
-                found.append(Note("window_not_over", message, one.metric.name, details=details))
+        if self.spec.sequential is None:  # each metric tells of the units its own window holds
+            waiting = [
+                (one.metric, self.by_arm(f"open{m}"))
+                for m, one in enumerate(self.asked)
+                if one.metric is not None
+            ]
+        else:  # a look leaves out a unit waiting for any metric: one note, on the longest window
+            measures = self.found.measures
+            ones = [one for one in self.asked if one.metric is not None]
+            longest = max(ones, key=partial(_window_end, measures=measures), default=None)
+            waiting = [] if longest is None else [(longest.metric, self.by_arm("open_all"))]
+        for metric, left in waiting:
+            if note := not_over(metric, left, units):
+                found.append(note)
         others = [
             at for at in self.found.matched if fact[f"held_{at}"] > fact[f"matched_{at}"] == 0
         ]
@@ -1018,8 +1064,11 @@ class _Exposed(_UnitStatement):
         # A unit whose window is not over, or without a value, is left out of that metric alone; the
         # days of uptake have been counted.
         spec = self.spec.replace(arm=said.arm, unit=said.unit, exposed=said.exposed)
+        # The measures have counted their windows, and a row per unit has no day to count one by.
+        metrics = [replace(one, days=None, band=None) for one in self.metrics]
         if spec.sequential is None:
-            spec = spec.replace(metrics=[replace(one, missing="skip") for one in self.metrics])
+            metrics = [replace(one, missing="skip") for one in metrics]
+        spec = spec.replace(metrics=metrics)
         if self.uptake is not None:
             spec = spec.replace(design=replace(spec.design, uptake_days=None))
         return frame, spec

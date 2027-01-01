@@ -218,7 +218,7 @@ def test_segments_of_all_metrics_are_selected_together_and_decide_nothing():
         assert (row.finding in ("higher", "lower")) == row.selected
     assert {row.selected for row in result.rows} == {True, False}
     assert result.decision.verdict == "not_evaluated"
-    assert "incomplete_scope" in result.decision.reasons
+    assert "split_scope" in result.decision.reasons
 
 
 def test_a_bonferroni_level_is_shared_by_the_segments_a_metric_can_be_tested_in():

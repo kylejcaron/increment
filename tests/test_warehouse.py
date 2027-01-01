@@ -892,6 +892,117 @@ def test_how_far_tables_are_loaded_can_be_read_from_them(logs):
     )
 
 
+def test_a_window_the_metric_asks_that_the_measure_does_not_have_is_refused(logs):
+    """The refusal names both windows, so the analyst sees which one to change."""
+    measures = {"n": measure.count(logs[1], days=7)}
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(exposures(logs, measures), control="a", metrics=[incr.mean("n", days=5)])
+    assert "days=5" in str(caught.value) and "days=7" in str(caught.value)
+
+
+def test_who_took_up_is_read_without_days_of_its_own(logs):
+    """The days to take up are the design's, and a measure of uptake takes none."""
+    data = exposures(logs, {"took": measure.occurred(logs[1])})
+    given = {"control": "a", "design": incr.Encouragement(uptake="took", uptake_days=3)}
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, metrics=[incr.conversion("took", days=7)], **given)
+    assert caught.value.route == "incr.conversion('took', ...) without days="
+
+
+@pytest.mark.parametrize(
+    ("plain", "windowed"),
+    [
+        (incr.mean("n"), incr.mean("n", days=3)),
+        (incr.conversion("r"), incr.retention("r", band=(2, 4), name="r")),
+        (incr.mean("later"), incr.mean("later", band=(2, 4))),
+    ],
+    ids=["days", "band", "band of a mean"],
+)
+def test_a_spec_with_its_measures_window_is_read_on_every_way_in(plain, windowed, logs, tmp_path):
+    measures = {
+        "n": measure.count(logs[1], days=3),
+        "r": measure.occurred(logs[1], band=(2, 4)),
+        "later": measure.count(logs[1], band=(2, 4)),
+    }
+    data = exposures(logs, measures)
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    looks = incr.Sequential(method="asymptotic", expected_units=500)
+
+    def read(metric):
+        spec = incr.Spec(control="a", metrics=[metric], design=design)
+        saved = incr.summarize(data, spec)
+        saved.save(tmp_path / "s.json")
+        beside = spec.replace(metrics=[metric, incr.quantile("n", 0.5, name="median")])
+        found = [
+            incr.analyze(data, spec),
+            incr.analyze(saved, spec),
+            incr.analyze(incr.load(tmp_path / "s.json"), spec),
+            incr.analyze(data, spec, sequential=looks),
+            incr.analyze(data, beside),
+        ]
+        incr.dashboard.html(data, spec)
+        baseline = incr.Baseline.from_data(data, metric, control="a")
+        return found, replace(baseline, pilot=None)
+
+    (results, baseline), (expected, said) = read(windowed), read(plain)
+    for one, other in zip(results, expected, strict=True):
+        assert_same(one, other)
+    assert baseline == said
+
+
+@pytest.mark.parametrize(
+    ("metric", "field"),
+    [
+        (incr.mean("spent", days=7), "days"),
+        (incr.retention("spent", band=(7, 14)), "band"),
+        (incr.mean("spent", band=(7, 14)), "band"),
+    ],
+    ids=["days", "band", "band of a mean"],
+)
+def test_a_window_on_a_column_of_the_log_is_refused_not_dropped(metric, field, con, logs):
+    """A log column has no window, so the metric's window on it is refused, with the way to fix it."""
+    spent = LOG.with_columns(spent=pl.int_range(pl.len()).cast(pl.Float64))
+    log = con.create_table("log_spent", spent.to_arrow(), overwrite=True)
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(exposures((log, logs[1]), {}), control="a", metrics=[metric])
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", field)
+    assert "spent" in caught.value.route
+    if metric.kind == "mean":
+        assert f"incr.mean('spent', ...) without {field}=" in caught.value.route
+    else:  # a retention takes no call without band=
+        assert "incr.mean('spent', ...)" in caught.value.route
+        incr.analyze(exposures((log, logs[1]), {}), control="a", metrics=[incr.mean("spent")])
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [incr.mean("revneue", days=7), incr.retention("revneue", band=(7, 14))],
+    ids=["days", "band"],
+)
+def test_a_window_on_a_misspelled_name_is_the_unknown_column_refusal(metric, logs):
+    """A name that is neither a measure nor a column is the reader's to refuse."""
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(exposures(logs, {}), control="a", metrics=[metric])
+    assert caught.value.code == "unknown_column"
+
+
+def test_a_window_on_the_day_of_exposure_is_refused_as_a_log_column(logs):
+    """The day of exposure is a column the log has, so a window on it is refused, not dropped."""
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(exposures(logs, {}), control="a", metrics=[incr.mean("exposed_day", days=7)])
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", "days")
+
+
+def test_a_band_the_metric_asks_that_the_measure_does_not_have_is_refused(logs):
+    """The refusal names both bands."""
+    measures = {"r": measure.occurred(logs[1], band=(7, 14))}
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(
+            exposures(logs, measures), control="a", metrics=[incr.retention("r", band=(7, 21))]
+        )
+    assert "band=(7, 21)" in str(caught.value) and "band=(7, 14)" in str(caught.value)
+
+
 @pytest.mark.cloud
 def test_a_health_check_counts_units_without_an_arm_as_of_a_dataframe(con):
     empty = pl.when(pl.int_range(pl.len()) < 12).then(None)
@@ -3268,6 +3379,39 @@ def test_a_look_checks_the_arms_of_units_whose_windows_are_open_and_reads_no_out
     assert found[0] == found[1]  # what the open units did so far is nowhere
 
 
+def test_a_look_names_the_units_waiting_for_any_metric_once(con):
+    """Units enter on ten days, 200 a day, one in ten in arm b. Through day 11, the 4-day metric
+    waits for days 8 and 9, the 7-day one for days 5 to 9: one note counts the 1,000 waiting."""
+    at = pl.datetime(2025, 3, 1, 9) + pl.duration(days="day", minutes="k")
+    users = (
+        pl.DataFrame({"day": range(10)})
+        .join(pl.DataFrame({"k": range(200)}), how="cross")
+        .with_columns(at=at, id=pl.format("{}-{}", "day", "k"))
+        .with_columns(arm=pl.when(pl.col("k") % 10 == 0).then(pl.lit("b")).otherwise(pl.lit("a")))
+        .with_columns(y=1.0)  # a column of the table, which no measure makes
+    )  # fmt: skip
+    con.create_table("entries", users.to_arrow(), overwrite=True)
+    events = users.select("id", ts=pl.col("at") + pl.duration(hours=1))
+    last = pl.DataFrame({"id": ["nobody"], "ts": [datetime(2025, 3, 20)]})
+    con.create_table("answers", pl.concat([events, last]).to_arrow(), overwrite=True)
+    source = measure.Events(con.table("answers"), time="ts")
+    data = incr.Exposures(
+        con.table("entries"), unit="id", arm="arm", exposed="at", start=date(2025, 3, 1),
+        observed_through=date(2025, 3, 11),
+        measures={"short": measure.count(source, days=4), "long": measure.count(source, days=7)},
+    )  # fmt: skip
+    look = incr.analyze(
+        data,
+        sequential=incr.Sequential(method="asymptotic", expected_units=2000),
+        control="a",
+        metrics=[incr.mean("short"), incr.mean("long"), incr.mean("y")],
+        design=incr.Randomized(allocation={"a": 0.9, "b": 0.1}, scheme="independent"),
+    )
+    (waiting,) = [note for note in look.notes if note.code == "window_not_over"]
+    assert waiting.metric == "long"  # the longest window
+    assert waiting.details == {"left_out": {"a": 900, "b": 100}, "units": {"a": 1800, "b": 200}}
+
+
 @pytest.mark.cloud
 def test_a_day_of_entry_is_one_in_utc_whatever_the_clock_of_the_session(con):
     """Of a time with a zone, where a session of its own may stand on another day."""
@@ -3508,3 +3652,21 @@ def test_a_log_fetched_into_pandas_is_read_as_it_was_stored(con, zone):
     one, other = (incr.analyze(data, **given) for data in (users, fetched))
     assert one.rows == other.rows and one.sample_ratio == other.sample_ratio
     assert incr.analyze(stored, **given).sample_ratio == other.sample_ratio
+
+
+def test_a_margin_diff_key_in_a_file_names_the_absolute_margin(tmp_path, con):
+    text = FILES.replace("margin: 0.2", "margin_diff: 0.2", 1)
+    with pytest.raises(IncrementError) as caught:
+        incr.warehouse.load(written(tmp_path, text), con)
+    assert caught.value.code == "invalid_definition"
+    assert "margin_abs" in str(caught.value)
+
+
+def test_a_margin_diff_key_where_no_margin_is_taken_does_not_suggest_one(tmp_path, con):
+    text = FILES.replace(
+        "metrics:\n", "metrics:\n  - {name: total, type: total, fact: paid, margin_diff: 0.1}\n", 1
+    )
+    with pytest.raises(IncrementError) as caught:
+        incr.warehouse.load(written(tmp_path, text), con)
+    assert "margin_diff" in str(caught.value)
+    assert "margin_abs" not in str(caught.value)
