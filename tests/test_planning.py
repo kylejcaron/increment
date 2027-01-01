@@ -1731,6 +1731,15 @@ def test_the_smallest_effect_of_a_ratio_is_refused_where_its_margin_exceeds_its_
     assert power == pytest.approx(expected, abs=1e-6)
 
 
+def test_the_model_refuses_a_prior_before_a_margin_above_the_average():
+    guard = incr.mean("cost", role="guardrail", better="higher", margin_diff=25.0, prior=GUESS)
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[guard])
+    sizes = {"n_control": 40, "n_treatment": 40}
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.mde(Baseline.mean(20, 20), plan_of, metric="cost", **sizes, power=0.8)
+    assert refused.value.field == "prior"
+
+
 def test_three_units_an_arm_are_planned_as_welchs_test_does():
     """4,000,000 simulated tests rejected in 0.7436. One Student's t says 0.805, the Normal 0.922."""
     plan_of = incr.Spec(control="control", arm="variant", metrics=[COST])
