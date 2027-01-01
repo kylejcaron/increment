@@ -511,7 +511,12 @@ class UnitSteps:
                 found = found.left_join(right, ["unit", "since"], rname="{name}_right")
                 found = found.drop("unit_right", "since_right")
                 found = step(f"{trend}_events_{at}", found)
-        outcomes = {name: one for name, one in self.windows.items() if is_outcome(one)}
+        # A step before those asked for is read, and has no value of its own.
+        outcomes = {
+            name: one
+            for name, one in self.windows.items()
+            if is_outcome(one) and name in self.names
+        }
         so_far = ibis.cumulative_window(group_by=found.unit, order_by=found.since)
         held = {}
         for name, one in outcomes.items():

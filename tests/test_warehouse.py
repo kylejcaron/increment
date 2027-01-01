@@ -2771,6 +2771,34 @@ def test_a_funnel_is_the_units_of_its_steps_with_the_rates_between_them(funnel_c
     assert_same(found, expected)
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
+def test_the_last_steps_of_a_longer_funnel_read_as_in_the_whole_one(funnel_con, trend):
+    data, asked = _funnel_data(funnel_con, _steps(funnel_con)), {"control": "a", "trend": trend}
+    whole = incr.analyze(data, metrics=incr.funnel("viewed", "carted", "bought"), **asked)
+    found = incr.analyze(data, metrics=incr.funnel("carted", "bought"), **asked)
+    assert list(found.rows) == [row for row in whole.rows if not row.metric.endswith("viewed")]
+
+
+@pytest.mark.integration
+def test_a_step_waits_for_the_table_of_the_step_before_it(funnel_con):
+    """Carts are loaded to 12 March and views to 6 March: no week from 3 March is over for either."""
+    rows = [("u1", _at(3, 11), "view"), ("u2", _at(6, 11), "view")]
+    early = pl.DataFrame(rows, schema=["user", "ts", "kind"], orient="row")
+    late = pl.DataFrame({"user": ["u1", "u7"], "ts": [_at(4, 9), _at(12, 9)], "kind": "cart"})
+    views = measure.Events(funnel_con.create_table("views", early.to_arrow()), time="ts")
+    carts = measure.Events(funnel_con.create_table("carts", late.to_arrow()), time="ts")
+    measures = {
+        "viewed": measure.occurred(views, days=7),
+        "carted": measure.occurred(carts, days=7, after="viewed"),
+        "carted_at_all": measure.occurred(carts, days=7),
+    }
+    data = _funnel_data(funnel_con, measures, observed_through="latest_event")
+    found = _values(data, tuple(measures))
+    assert found["carted"] == found["viewed"] == [None] * 7
+    assert found["carted_at_all"] == [1, 0, 0, 0, 0, 0, 0]
+
+
 @pytest.mark.parametrize(
     "build",
     [
