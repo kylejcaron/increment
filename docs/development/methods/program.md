@@ -46,16 +46,6 @@ The code applies these rules in order:
 
 For a covariate row the second test binds, because the adjusted error is smaller. A lift with no value can carry the analysis's own reason: `zero_variance`, or `nonpositive_mean` for an ordinary mean with an arm's average at or below zero, or for a conversion that nobody in control has. On the plain path, an arm at or below zero gives `nonpositive_mean`.
 
-A probe, not the package, draws 400,000 sets of averages directly (2,500 units an arm, a true lift of 5%, a covariate with R² of 0.9), with the slope known. Here `r` is one arm's plain relative error; at equal arms `r = 0.354` gives `sqrt(q_c + q_t) = 0.5`.
-
-| r | stated error of the log lift | its real spread | truth outside 1.96 stated errors |
-|---|---|---|---|
-| 0.05 | 0.022 | 0.022 | 5.1% |
-| 0.20 | 0.087 | 0.091 | 6.0% |
-| 0.354 (the limit) | 0.155 | 0.180 | 7.9% |
-| 0.5 | 0.218 | 0.314 | 10.4% |
-| 1.0 | 0.437 | 0.681 | 12.0% |
-
 The rule rests on one derivation. An arm's average adjusted at the pooled covariate mean keeps `1 - R² × (the other arm's share of the units)` of its plain variance: `1 - R²/2` at even arms, so at least half. The plain errors therefore still set the limit.
 
 ## 3. The average
