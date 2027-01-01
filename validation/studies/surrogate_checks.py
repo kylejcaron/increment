@@ -245,7 +245,7 @@ SECTIONS = (
         "does.",
         (slope_interval,),
         "Where a slope was learned, its range held the true one in {4 held} of cases with 4 past "
-        "experiments and {30 held} with 30. Where the experiments differed tenfold in precision, "
+        "experiments and {30 held} with 30. Where the experiments' errors differed up to tenfold, "
         "in {4 held unlike} and {30 held unlike}.",
     ),
     Section(
