@@ -2437,6 +2437,7 @@ def test_a_look_names_the_units_waiting_for_any_metric_once(con):
         .join(pl.DataFrame({"k": range(200)}), how="cross")
         .with_columns(at=at, id=pl.format("{}-{}", "day", "k"))
         .with_columns(arm=pl.when(pl.col("k") % 10 == 0).then(pl.lit("b")).otherwise(pl.lit("a")))
+        .with_columns(y=1.0)  # a column of the table, which no measure makes
     )  # fmt: skip
     con.create_table("entries", users.to_arrow(), overwrite=True)
     events = users.select("id", ts=pl.col("at") + pl.duration(hours=1))
@@ -2452,7 +2453,7 @@ def test_a_look_names_the_units_waiting_for_any_metric_once(con):
         data,
         sequential=incr.Sequential(method="asymptotic", expected_units=2000),
         control="a",
-        metrics=[incr.mean("short"), incr.mean("long")],
+        metrics=[incr.mean("short"), incr.mean("long"), incr.mean("y")],
         design=incr.Randomized(allocation={"a": 0.9, "b": 0.1}, scheme="independent"),
     )
     (waiting,) = [note for note in look.notes if note.code == "window_not_over"]

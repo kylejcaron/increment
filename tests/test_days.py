@@ -441,6 +441,30 @@ def test_a_look_counts_the_units_waiting_for_any_metric_once():
     assert waiting.details == {"left_out": {"c": 40, "t": 40}, "units": {"c": 100, "t": 100}}
 
 
+def test_a_look_counts_the_units_waiting_for_any_metric_once_when_a_column_ends_sooner():
+    # As above, but "z" is null after day 8: its 4-day window waits for units entering from day 6,
+    # the 6-day window of "y" from day 7. The note counts the union, days 6 to 10.
+    rows = [
+        (
+            f"u{at}", "ct"[at // 10 % 2], day(1 + at % 10), day(number),
+            1.0 + number, 1.0 + number if number <= 8 else None,
+        )
+        for at in range(200)
+        for number in range(1 + at % 10, 12)
+    ]  # fmt: skip
+    data = pl.DataFrame(rows, schema=["unit", "arm", "seen", "day", "y", "z"], orient="row")
+    metrics = [
+        incr.mean("z", days=4, name="short", missing="zero"),
+        incr.mean("y", days=6, name="long"),
+    ]
+    design = incr.Randomized(allocation={"c": 1, "t": 1})
+    sequential = incr.Sequential(method="asymptotic", expected_units=200)
+    found = incr.analyze(data, metrics=metrics, design=design, sequential=sequential, **KEYS).notes
+    (waiting,) = [note for note in found if note.code == "window_not_over"]
+    assert waiting.metric == "long"
+    assert waiting.details == {"left_out": {"c": 50, "t": 50}, "units": {"c": 100, "t": 100}}
+
+
 @pytest.mark.parametrize("few", ["c", "t"])
 def test_a_day_is_thin_when_either_arm_is(few):
     units = [(few if at < 49 else {"c": "t", "t": "c"}[few], 1, (at, 2)) for at in range(120)]

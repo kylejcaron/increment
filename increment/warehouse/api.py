@@ -156,7 +156,7 @@ def _source(
 
 def _window_end(one: SumRequest, *, measures: Mapping[str, Measure]) -> float:
     """The day a metric's windows end after exposure, as far as its measures read; open last."""
-    ends = [measures[name].after for name in one.own]
+    ends = [measures[name].after for name in one.own if name in measures]
     return max((math.inf if end is None else end for end in ends), default=0)
 
 
