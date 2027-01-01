@@ -334,16 +334,16 @@ Small, unequal experiments stay a little above 0.05. In a separate run of 8,400 
 
 It held 0.98 or more with four past experiments, or where the experiments do not differ, and 0.92 to 0.96 otherwise, least with many past experiments that differ by about half their own error.
 
-**The slope's interval.** Arms drawn with a true slope of 0, 0.5 and 1, index effects spread over 2 and 4 times their error, and outcomes that lie off the line by 0, 1 and 3 times theirs; 5,000 histories that taught a slope in each of 72 cells. Nothing was kept for its result.
+**The slope's interval.** `python -m validation surrogate_checks` draws it again. Arms with a true slope of 0, 0.5 or 1, index effects spread over 2 or 4 times their error, and outcomes that lie off the line by 0, 1 or 3 times theirs; 5,000 histories that taught a slope in each of 72 cells, none kept for its result.
 
-| Past experiments | Learned a slope, effects 2 and 4 times their error | The interval held the true slope |
+| Past experiments | Share that learned a slope, effects 2 and 4 times their error | The interval held the true slope, lowest to highest cell |
 |---|---|---|
-| 4 | 0.36, 0.87 | 0.931 to 0.945 |
-| 6 | 0.55, 0.96 | 0.924 to 0.947 |
-| 12 | 0.87, 1.00 | 0.928 to 0.946 |
+| 4 | 0.27, 0.76 | 0.926 to 0.941 |
+| 6 | 0.48, 0.93 | 0.924 to 0.941 |
+| 12 | 0.85, 1.00 | 0.928 to 0.946 |
 | 30 | 1.00, 1.00 | 0.936 to 0.954 |
 
-So it is a little short of the 0.95 it is made for, by at most 0.026.
+So it is a little short of the 0.95 it is made for. With errors that differ tenfold between experiments, which the table leaves out, a smaller run gave 0.91 to 0.92 at 4 and 6 experiments. Without the rule on one experiment alone, 4% to 6% of the slopes learned from 4 experiments had an interval wider than 10.
 
 **The shift of alike users.** The 95th percentile of `inputs_shift` in 1,000 runs, where the experiment's users are like the past ones.
 

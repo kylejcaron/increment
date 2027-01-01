@@ -7,7 +7,8 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from increment.surrogate.record import ExperimentGap, IndexCheck
+from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
+from increment.surrogate.slope import learn
 from validation._report import Figure, Measured, Section, share, study
 
 GUIDE, LIMITS = "docs/guides/long-term.md", "docs/limitations.md"
@@ -167,6 +168,51 @@ def joint(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return {"below": share(below, runs)}
 
 
+NOTE = "docs/development/methods/surrogate.md"
+
+
+def _taught(rng: np.random.Generator, past: int) -> bool | None:
+    """Whether the slope's interval holds the true one, on effects of a random size and spread;
+    None where no slope is learned."""
+    slope, moved = rng.choice([0.0, 0.5, 1.0]), rng.choice([2.0, 4.0])
+    off = rng.choice([0.0, 1.0, 3.0])
+    sx, sy, both = 0.010, 0.012, 0.4 * 0.010 * 0.012  # errors of the two effects, and covariance
+    noise = rng.multivariate_normal([0.0, 0.0], [[sx**2, both], [both, sy**2]], past)
+    true = rng.normal(0.0, moved * sx, past)
+    x, y = true + noise[:, 0], slope * true + rng.normal(0.0, off * sy, past) + noise[:, 1]
+    gap = float(np.sqrt(sx**2 + sy**2 - 2 * both))
+    arms = []
+    for k, (a, b) in enumerate(zip(x.tolist(), y.tolist(), strict=True)):
+        effects = (b, sy, a, sx, gap)
+        arms.append(ArmGap(f"e{k}", "t", 9, 9, *effects, *effects, "inconclusive", "inconclusive"))
+    found = learn(arms, 0.05)
+    if found.lower is None or found.upper is None:
+        return None
+    return found.lower <= slope <= found.upper
+
+
+@study(
+    runs=5000,
+    figures={
+        f"{past} past": Figure(
+            NOTE, f"slope held, {past} past", shown, near=f"| {past} | {learned}"
+        )
+        for past, learned, shown in (
+            (4, "0.27", "0.926 to 0.941"),
+            (6, "0.48", "0.924 to 0.941"),
+            (12, "0.85", "0.928 to 0.946"),
+            (30, "1.00", "0.936 to 0.954"),
+        )
+    },
+)
+def slope_interval(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    found = {past: [_taught(rng, past) for _ in range(runs)] for past in (4, 6, 12, 30)}
+    return {
+        f"{past} past": share(sum(map(bool, held)), sum(one is not None for one in held))
+        for past, held in found.items()
+    }
+
+
 SECTIONS = (
     Section(
         "Long-term index: how large may the error of a new experiment be?",
@@ -176,6 +222,14 @@ SECTIONS = (
         (allowance,),
         "With 4 past experiments the range held the new error in {four} cases, and with 30 in "
         "{thirty} cases. Read it as an allowance, not as a 95% interval.",
+    ),
+    Section(
+        "Long-term index: does the range of the slope hold the true one?",
+        "We made up {runs} histories of each length, whose outcomes followed the index's effect by "
+        "a slope of 0, 0.5 or 1, and asked incr.surrogate.check for the slope and its 95% range.",
+        (slope_interval,),
+        "Where a slope was learned, its range held the true one in {4 past} of cases with 4 past "
+        "experiments, {6 past} with 6, {12 past} with 12 and {30 past} with 30: close to 95, a little below.",
     ),
     Section(
         "Long-term index: does the check by groups of users see an error that isn't there?",
