@@ -171,7 +171,7 @@ A windowed outcome on a panel's whole window refuses (`fr:1938-1950`).
 ### 2.8 A window from a later day (0.2)
 
 - `band=(a, b)` reads days `a <= t < b` on a mean, a ratio and a custom metric, as on retention; `band=a` has no end. On those kinds `band=(0, w)` is stored as `days=w` and `band=0` as no window.
-- `days=` beside `band=` is refused. A conversion takes no band, and `daily` refuses a band with `LATER`.
+- `days=` beside `band=` is refused. A conversion takes no band. Under `daily`, a band with an end is refused with `LATER` (field `trend`), and a band with no end is refused first as never over (field `band`).
 - Maturity, the as-of and completed readings follow §2 for retention, with `a` for a band with no end.
 
 ### 2.9 The last week against the first (0.2)
