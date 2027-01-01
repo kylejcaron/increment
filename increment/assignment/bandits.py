@@ -10,6 +10,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
+from difflib import get_close_matches
 from hashlib import sha256
 from itertools import repeat
 from numbers import Number, Real
@@ -37,7 +38,7 @@ from increment.reading import (
     summary_of,
     unit_table,
 )
-from increment.spec import Spec, Unsplit, check_names
+from increment.spec import KEYWORDS, Spec, Unsplit
 from increment.summary import Summary
 from increment.tables import library
 from increment.unit_table import Groups, UnitTable, group_moments, group_rows
@@ -265,7 +266,7 @@ def bandit_weights(
         reason = "groups are read from the rows of a table"
         refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
     if isinstance(arms, Mapping):
-        check_names(given)
+        _check_names(given)
         for name, value in {"spec": spec, **given}.items():
             if value is not None:
                 route = f"without {name}=, or arms=<a table with a row for each unit>"
@@ -709,6 +710,8 @@ def _table(
     if spec is not None and not isinstance(spec, Spec):
         route = "spec=incr.Spec(...) or each option by its keyword"
         refuse("invalid_option", field="spec", value=spec, route=route)
+    _check_names(given)
+    _check_refused({name: value for name, value in given.items() if value is not None}, data)
     spec = (spec or Spec()).adding(**given)
     _check_options(spec, data)
     allocation = spec.design.allocation
@@ -765,21 +768,37 @@ def _table(
     )
 
 
-def _check_options(spec: Spec, data: object) -> None:
-    """Refuse, before data is read, what says to read more than one total per arm, and what
-    says how to test a difference between arms.
+def _check_names(given: Mapping[str, object]) -> None:
+    """Refuse a keyword no spec has, suggesting one a bandit takes; the core lists all of them."""
+    refused = ("by", "trend", "sequential", "date", *OF_A_TEST)
+    takes = tuple(name for name in KEYWORDS if name not in refused)
+    for name, value in given.items():
+        if name not in KEYWORDS:
+            near = [f"{one}=" for one in get_close_matches(name, takes, n=1)]
+            route = " or ".join([*near, f"without {name}="])
+            refuse("invalid_option", field=name, value=value, allowed=takes, route=route)
+
+
+def _check_refused(set_: Mapping[str, object], data: object) -> None:
+    """Refuse, before data is read, the keywords set that say to read more than one total per arm,
+    or how to test a difference between arms.
     """
     for name in ("by", "trend", "sequential", "date"):
-        if (value := getattr(spec, name)) is not None:
+        if (value := set_.get(name)) is not None:
             value = value.method if name == "sequential" else value
             reason = "a bandit reads one total per arm"
             route = _without_days(data) if name == "date" else f"without {name}="
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
     for name in OF_A_TEST:
-        if name in spec.declared:
+        if name in set_:
             reason = "a bandit tests no difference between arms"
-            value, route = getattr(spec, name), f"without {name}="
+            value, route = set_[name], f"without {name}="
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
+
+
+def _check_options(spec: Spec, data: object) -> None:
+    """Refuse, before data is read, the keywords of a spec that a bandit does not take."""
+    _check_refused({name: getattr(spec, name) for name in spec.declared}, data)
     if spec.design.kind != "randomized":
         _refuse_design(spec.design.kind, "without design=")
     if spec.design.cluster is not None:

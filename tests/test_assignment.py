@@ -716,6 +716,23 @@ def test_what_a_bandit_cannot_use_is_refused_before_a_table_is_read(call, code, 
     assert caught.value.route
 
 
+def test_a_sequential_test_with_no_design_is_refused_for_sequential():
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(Unread(), **said(sequential=incr.Sequential(method="exact")))
+    assert (caught.value.code, caught.value.field) == ("unsupported", "sequential")
+    assert caught.value.route
+
+
+def test_an_unknown_keyword_lists_only_the_keywords_a_bandit_takes():
+    refused = {"by", "trend", "sequential", "date", "alpha", "alternative"}
+    refused |= {"fdr", "segment_correction", "segment_fdr"}
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(Unread(), **said(days=7))
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "days")
+    assert not refused & set(caught.value.allowed)
+    assert not any(f"{name}=" in caught.value.route for name in refused)
+
+
 def lacking():
     return incr.Randomized(allocation={"haiku": 1, "opus": 1})
 
