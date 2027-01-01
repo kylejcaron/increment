@@ -207,20 +207,26 @@ class SizedPlan:
         """The chance that the test rejects."""
         if self.model.chance is not None:
             return self.model.chance(self, shift)
-        if self.model.test.scale == "diff":
+        if self.model.test.scale == "diff" and not self.model.welch:
             return self._welch(shift)
         away, test = self.away(shift), self.model.test
-        if self.model.moves:
+        if self.model.moves and test.scale != "diff":
             away = self._at_the_edge(shift, away)
         if not (self.model.welch and away) or math.isinf(away):
             return chance(away, test, self.df) if away else test.level
+        return self._welch_chance(shift, away)
+
+    def _welch_chance(self, shift: Shift, away: float) -> float:
+        """The chance of Welch's test over units, `away` standard errors from the null (§2.1
+        step 6)."""
         terms, units = self._terms(shift)
         error = math.sqrt(sum(terms))
+        test = self.model.test
         sides = {"two-sided": (away, -away), "greater": (away,), "less": (-away,)}[test.side]
         return min(1.0, sum(welch_chance(one * error, terms, units, test.tail) for one in sides))
 
     def _welch(self, shift: Shift) -> float:
-        """The chance of Welch's test of the difference, on its own scale (§12.2)."""
+        """The chance of a clustered difference's test, on its own scale, with Welch's df (§12.2)."""
         control, treatment = (math.exp(one) for one in self.log_variances(shift.log_ratio))
         units_c, units_t = self.units
         df = welch_df(math.sqrt(treatment), units_t - 1, math.sqrt(control), units_c - 1)

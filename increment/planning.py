@@ -795,7 +795,7 @@ def model_for(request: Request) -> PlannedTest:
         target=request.power or 0.8,
         share=request.share,
         moves=not rate,
-        welch=not (clustered or by_counts or on_difference),
+        welch=not (clustered or by_counts),
         rising=on_difference,
     )
     if rate and not 0 <= model.treated_rate(0.0, model.null_lift) <= 1:
