@@ -53,8 +53,8 @@ incr.sample_size(incr.Baseline.conversion(0.031), spec, metric="refunded")  # to
 ```text
 Plan(n_total=44976, n_control=22488, n_treatment=22488, lift=0.03 (+3%), power=0.8, alpha=0.025,
      alternative='two-sided', pilot_units=20000)
-Plan(n_total=7432, n_control=3716, n_treatment=3716, lift=0.0 (no true effect), margin_diff=0.01,
-     power=0.8001, alpha=0.05, alternative='less')
+Plan(n_total=7432, n_control=3716, n_treatment=3716, lift=0.0 (no true effect), diff=0.0,
+     margin_diff=0.01, power=0.8001, alpha=0.05, alternative='less')
 ```
 
 **Whole stores.** When stores are assigned, name the arms and the cluster, so that the pilot shows how much stores differ:
