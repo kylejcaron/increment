@@ -6,7 +6,7 @@ Section numbers are those of docs/development/methods/planning.md.
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from fractions import Fraction
 from functools import reduce
@@ -26,7 +26,7 @@ from increment.compare import slope
 from increment.errors import OutOfRange, refuse
 from increment.metrics import Metric, conversion, written
 from increment.moments import Moments, mean, spread
-from increment.numerics import ALIKE
+from increment.numerics import ALIKE, LOST
 from increment.reading import read, schema, source_of, summary_of
 from increment.spec import Spec
 from increment.summary import Summary
@@ -60,7 +60,9 @@ class Pilot:
     # when not read from a log
     waits: tuple[tuple[str, int], ...] | None = None
     triggered: bool = False  # only the units a trigger picks were read
-    late: Note | None = None  # that units entered before the first day of a table of days
+    late: Note | None = field(
+        default=None, hash=False
+    )  # that units entered before the first day of a table of days
 
 
 # Of one arm on one day of entry: its moments, None without a value; their cubes; and its units
@@ -250,7 +252,13 @@ def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, 
             held = [one for (at, day), one in by_day.items() if at == key and day <= cut]
             if held:  # an arm that had not begun is not in the table cut here
                 arms[arm] = reduce(Moments.__add__, held)
-        found = _from_moments(metric, ALONE, arms, {ALONE: _joined(parts, summed)})
+        # A part's sums are about its own centre, which a log shares between weeks: how far off
+        # they can round, by column.
+        off = [
+            math.sqrt(LOST * sum(held.c2[j][j] for held, _ in parts) / summed.n)
+            for j in range(len(summed.names))
+        ]
+        found = _from_moments(metric, ALONE, arms, {ALONE: _joined(parts, summed)}, off=off)
     except OutOfRange as refused:
         return refused.reason
     assigned, picked, over = map(sum, zip(*(counts for _, _, counts in days), strict=True))
@@ -468,10 +476,15 @@ def _of_sums(
 
 
 def _from_moments(
-    metric: Metric, control: str, arms: Mapping[str, Moments], cubes: Mapping[str, Cubes]
+    metric: Metric,
+    control: str,
+    arms: Mapping[str, Moments],
+    cubes: Mapping[str, Cubes],
+    *,
+    off: Sequence[float] = (),
 ) -> dict[str, object]:
     """A baseline from sums and, for its skewness, the sums of products of three residuals."""
-    found = _unclustered(metric, control, arms)
+    found = _unclustered(metric, control, arms, off=off)
     skewness = None if metric.kind == "conversion" else _of_cubes(metric, control, arms, cubes)
     if skewness is not None:
         pilot = found["pilot"]
@@ -716,11 +729,17 @@ def _settled(average: float, score: np.ndarray, left: np.ndarray, skewness: floa
 
 
 def _unclustered(
-    metric: Metric, control: str, arms: Mapping[str, Moments], *, differ: bool = False
+    metric: Metric,
+    control: str,
+    arms: Mapping[str, Moments],
+    *,
+    differ: bool = False,
+    off: Sequence[float] = (),
 ) -> dict[str, object]:
     """A baseline from sums: with a covariate, what it leaves of the variance (§1.3 steps 1-3).
 
     `differ`: the values are known not to be one, though their variance be too small for a float.
+    `off`: by column, the standard deviation that rounding alone can give these sums.
     """
     held = arms[control]
     _check_enough(metric, held.n, "units")
@@ -731,6 +750,12 @@ def _unclustered(
     by = top / bottom if ratio else Fraction(0)
     weights = [Fraction(1), -by] if ratio else [Fraction(1)]
     raw = spread(held, list(enumerate(weights)))
+    # No more than the sums can round off by: the values are one.
+    if (
+        off
+        and raw <= sum(abs(by) * Fraction(one) for by, one in zip(weights, off, strict=False)) ** 2
+    ):
+        raw = Fraction(0)
     average = _positive(metric, float(top / bottom))
     variance = _varying(metric, float(raw / bottom**2), average, differ=differ or raw > 0)
     if metric.kind == "conversion" and not metric.adjusted:

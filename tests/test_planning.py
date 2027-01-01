@@ -2135,6 +2135,65 @@ def test_the_weeks_of_a_log_count_from_its_first_user_not_its_start():
     assert (plan.pilot_units, told) == (15 * 20, [])
 
 
+def joining_log(kind):
+    """20 users enter on each of 56 days, with a row that day and, six in ten, one 30 days later.
+    Weeks 1 to 4 hold one value for every user: 9.99 paid, 3 spent per x, or all active."""
+    unit = np.arange(20 * 56)
+    again = unit % 10 < 6
+    entry = np.concatenate([unit // 20, unit[again] // 20])
+    rows = np.concatenate([unit, unit[again]])
+    later = np.arange(len(rows)) >= len(unit)
+    x = 1.0 + rows % 7
+    paid = {"mean": np.full(len(rows), 9.99), "ratio": x * np.where(later, 1000.0, 3.0)}
+    table = pl.DataFrame(
+        {
+            "user_id": rows,
+            "spent": paid.get(kind, paid["mean"]),
+            "x": x,
+            "active": (rows // 20 < 28) | (rows % 2 == 0),
+            "entered": entry,
+            "after": np.where(later, 30, 0),
+        }
+    ).with_columns(exposed_on=pl.lit(START) + pl.duration(days="entered"))
+    table = table.with_columns(day=pl.col("exposed_on") + pl.duration(days="after"))
+    return table.filter(pl.col("day") < START + timedelta(days=70)).drop("entered", "after")
+
+
+def spent_per_x(events, paid):
+    return {"spent": incr.measure.total(events, "spent"), "x": incr.measure.total(events, "x")}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("kind", "measures", "logged", "held"),
+    [
+        ("mean", totals(None), incr.mean("spent"), incr.mean("spent", missing="zero")),
+        ("ratio", spent_per_x, incr.ratio("spent", "x"), incr.ratio("spent", "x", missing="zero")),
+        (
+            "conversion",
+            came_back(days=7),
+            incr.conversion("active"),
+            incr.conversion("active", days=7, missing="zero"),
+        ),
+    ],
+)
+def test_a_week_in_which_every_user_has_one_value_is_without_spread(kind, measures, logged, held):
+    table = joining_log(kind)
+    stored = Baseline.from_data(
+        spent_log_in_a_warehouse(table, measures, recorded=70), logged, control="all"
+    )
+    here = Baseline.from_data(table, held, **DAILY_PLAN)
+    traffic = incr.Traffic.weekly(140)
+    there, found = (incr.power(one, lift=-0.01, traffic=traffic, weeks=2) for one in (stored, here))
+    assert (there.pilot_units, spans(there)) == (found.pilot_units, spans(found))
+    assert spans(found)[0][1] > 4 and there.power == pytest.approx(found.power, rel=1e-9)
+
+
+def test_a_baseline_of_a_table_that_starts_late_can_be_hashed():
+    table = spent_log().filter(pl.col("day") >= START + timedelta(days=7))
+    assert hash(Baseline.from_data(table, incr.mean("spent", days=7), **DAILY_PLAN))
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("picked", [1.0, 0.5])
 def test_clusters_still_waiting_are_not_clusters_without_a_value(picked):
