@@ -320,6 +320,8 @@ def _fixed_least(controls: int, held: int, draws: int, side: str) -> float:
                 * ways
                 * math.comb(size - never - always, held - always) ** draws
             )
+    if not number:  # no draw of this size passes the checks
+        return 1.0
     return float(Fraction(_tied(controls, held, side), number))
 
 

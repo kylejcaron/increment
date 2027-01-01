@@ -225,6 +225,8 @@ ADVICE = {
     "says with how many cycles, if more are needed.",
     "high_leverage": "Look at that unit and its covariates, or leave out covariate=.",
     # Notes
+    "power_off_test": "Read the size as the formula's: the guide has the power the test was "
+    "measured to have.",
     "single_precision": "Store the column with 64 bits where it is made: a later cast mends nothing.",
     "few_clusters": "Read a result near the edge as inconclusive.",
     "imprecise_denominator": _WAIT,

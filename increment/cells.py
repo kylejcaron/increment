@@ -125,6 +125,8 @@ METHODS = {
 # The cautions a result can come with: the words of `Note.code`, beside those of REASONS, which are
 # used where a covariate is left out for one of them.
 NOTES = {
+    "power_off_test": "a plan's power from the formula was measured away from the test's for "
+    "this law",
     "draws_near_level": "the p-value of this row is within twice its standard error of the level, "
     "so it is borderline",
     "not_checked": "no past experiment has checked the surrogate index behind a row",

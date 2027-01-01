@@ -20,7 +20,7 @@ from increment.switchback.declare import named
 from increment.switchback.estimate import METHODS, estimate
 from increment.switchback.panel import read_panel, with_forecasts
 from increment.switchback.schedule import Schedule, admit, counts, windows
-from increment.switchback.types import Panel, SwitchbackEstimate
+from increment.switchback.types import Law, Panel, SwitchbackEstimate
 
 SCHEDULED = {METHODS["units"], METHODS["blocks"]}  # tested over the schedules their law could draw
 
@@ -51,16 +51,16 @@ def _check_levels(spec: Spec) -> None:
     p-value FLOOR, so its level must lie above it (§5). A ratio, a covariate, a coin and a wide
     fixed count keep Student's t, which has no such floor."""
     law = named(spec.design.law, spec.design.control)
-    if law.coin or all(redraw.wide(law, arm) for arm in law.treatments):
-        return
     for metric in spec.metrics or ():
-        if metric.kind in ("mean", "conversion") and not metric.adjusted:
-            test = first_test(metric, spec, len(law.treatments))
-            if test.level <= redraw.FLOOR:
-                _refuse_level(spec, test.level)
+        check_level(spec, law, metric, first_test(metric, spec, len(law.treatments)).level)
 
 
-def _refuse_level(spec: Spec, level: float) -> None:
+def check_level(spec: Spec, law: Law, metric: Metric | None, level: float) -> None:
+    """Refuse the level of one metric's test where it is read by redrawing and lies at the floor."""
+    if level > redraw.FLOOR or law.coin or all(redraw.wide(law, arm) for arm in law.treatments):
+        return
+    if metric is not None and (metric.kind == "ratio" or metric.adjusted):
+        return
     reason = "no schedule gives a p-value this small, so a test at this level cannot reject"
     alpha = _smallest_alpha(round(spec.alpha / level))
     route = f"alpha={alpha:g} or more, for the primary metrics and for each arm"
@@ -292,6 +292,11 @@ def _plans(rows: Sequence[Row]) -> list[Note]:
 
 def _plan_message(arm: str | None, listed: str, plan: tuple[object, ...], *, shared: bool) -> str:
     """The note's advice for the next experiment, leading with what to run, of the parts set."""
+    return f"{arm}: to get an interval for {listed}, run {next_run(plan, shared=shared)} next time"
+
+
+def next_run(plan: tuple[object, ...], *, shared: bool) -> str:
+    """The parts of an advice that are set, as what to run: probability, units, cycles."""
     parts = []
     if plan[0] is not None:
         parts.append(f"control first with probability {plan[0]}")
@@ -299,7 +304,7 @@ def _plan_message(arm: str | None, listed: str, plan: tuple[object, ...], *, sha
         parts.append(f"{plan[1]} shared blocks" if shared else f"{plan[1]} units")
     if plan[2] is not None:
         parts.append(f"{plan[2]} cycles for each unit")
-    return f"{arm}: to get an interval for {listed}, run {' and '.join(parts)} next time"
+    return " and ".join(parts)
 
 
 def _unsettled(

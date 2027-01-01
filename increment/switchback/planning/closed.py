@@ -15,11 +15,14 @@ from scipy.optimize import brentq
 from increment.cells import Test
 from increment.closed_form import chance, first_whole
 from increment.numerics import critical, scaled_root
+from increment.switchback import redraw
 from increment.switchback.planning.unusable import positions_lost, split_chances, support
+from increment.switchback.types import Law
 
 ROUNDING = 1e-12  # of the chance to miss an effect that a size may miss it by more
 WALK = 256  # sizes tried in turn on a shared schedule, whose power can fall as it grows
 STEP = 1.25  # between the effects tried one after the other
+DRAWS = 64  # a law that reaches a level within these many draws reaches it with more
 
 
 class Design(NamedTuple):
@@ -73,15 +76,46 @@ class Orders:
     A repeat is what draws its own order: a unit, or a cycle of a schedule that units share.
     """
 
-    shared: bool
+    law: Law
+    arm: str
     noise: Noise  # between repeats
-    chance: float | None = None  # that a cycle runs control first; None: a fixed count
-    periods: tuple[int, int, int] | None = None  # its periods of control, the arm and the others
     at: float = 0.0  # the effect when the noise was measured
     cycles: int | None = None  # of each unit then; None: a shared schedule
     by_cycle: Noise | None = None  # of one cycle about its unit's mean; None: it is not known
     level: float | None = None  # control's average, above 0; None: no lift is planned
     effects: tuple[float, float] = (-math.inf, math.inf)  # that keep a rate between 0 and 1
+
+    @property
+    def shared(self) -> bool:
+        return self.law.shared
+
+    @property
+    def chance(self) -> float | None:
+        """That a cycle runs control first; None: a fixed count."""
+        return self.law.probability_ct
+
+    @property
+    def periods(self) -> tuple[int, int, int] | None:
+        """A fixed count's periods of control, the arm and the others; None: paired orders."""
+        law = self.law
+        if law.paired:
+            return None
+        count = law.treated_periods[self.arm]
+        return law.controls, count, law.periods - law.controls - count
+
+    def unreachable(self, design: Design, test: Test) -> bool:
+        """Whether no schedule of this size gives a p-value below the level, so its test cannot
+        reject. Without the floor of the redraws: a level at or below it is refused where schedules
+        are drawn, and a row of Student's t has none."""
+
+        def missed(units: int | None, cycles: int) -> bool:
+            p = redraw.smallest_p(self.law, self.arm, units, cycles, test.side, 0.0)
+            return p >= test.level
+
+        # The smallest p-value only falls with size, and its exact count grows with the draws.
+        cycles = min(design.cycles, DRAWS)
+        units = None if self.shared else min(design.units, max(1, DRAWS // cycles))
+        return missed(units, cycles) and missed(design.units, design.cycles)
 
     def at_design(self, design: Design, diff: float, test: Test) -> Point:
         """The power against an effect, which includes that a shared schedule is usable (§2.1.1)."""
@@ -92,6 +126,8 @@ class Orders:
         if not se:
             return Point(None, unusable, reason="flat_baseline")
         df = self._repeats(design) - 1
+        if self.unreachable(design, test):
+            return Point(0.0, unusable, se, df)
         return Point(usable * chance((diff - test.null) / se, test, df), unusable, se, df)
 
     def _repeats(self, design: Design) -> int:
@@ -122,6 +158,8 @@ class Orders:
 
     def smallest_effect(self, design: Design, test: Test, power: float, *, down: bool) -> Answer:
         """The effect nearest the null, on the favourable side, with the power (§2.1.3)."""
+        if self.unreachable(design, test):
+            return None, "too_few_schedules"
         if self._usable(design)[0] <= power:
             return None, "not_reached"
         low, high = self.effects
@@ -159,6 +197,8 @@ class Orders:
         def promised(n: int) -> bool:
             """Whether it has the power when every schedule is usable, or all but the simplest."""
             design = sized(n)
+            if self.unreachable(design, test):
+                return False
             both = 1.0
             if self.shared and self.chance is not None:
                 both -= self.chance**n + (1.0 - self.chance) ** n

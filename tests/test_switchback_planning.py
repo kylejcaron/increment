@@ -112,15 +112,86 @@ def test_power_of_a_coin_uses_the_expected_windows():
 
 
 def test_power_includes_that_a_shared_schedule_is_usable():
-    # Of two blocks one must run each order, which half of all draws do.
-    plan = incr.power(Baseline.orders(BLOCK_LAW, 4.0), diff=1e6, cycles=2)
-    assert (plan.unusable, plan.power) == (0.5, pytest.approx(0.5))
+    # Of seven blocks one must run each order, which all but 2 of 128 draws do; 6 is the fewest
+    # blocks whose smallest p, 2 / (2**6 - 2), is below 0.05, and at 2 blocks it is 1.
+    plan = incr.power(Baseline.orders(BLOCK_LAW, 4.0), diff=1e6, cycles=7)
+    assert (plan.unusable, plan.power) == (pytest.approx(1 / 64), pytest.approx(63 / 64))
+    two = incr.power(Baseline.orders(BLOCK_LAW, 4.0), diff=1e6, cycles=2)
+    assert two.power == 0.0 and two.notes[0].details["cycles"] == 6
     assert incr.power(ROSTER, diff=1e6, cycles=4).power == pytest.approx(6 / 16)
     # Units with schedules of their own have the chance beside a power that leaves it out.
     apart = incr.power(UNITS, diff=1.0, units=500, cycles=6)
     known = stats.nct.sf(stats.t.isf(0.025, 499), 499, 1.0 / (4.0 / math.sqrt(500)))
     assert apart.unusable > 1e-7
     assert apart.power == pytest.approx(known, rel=1e-9)
+
+
+def _any_size():
+    """Paired orders at 0.5 from a pilot of several cycles, so that any number of cycles can be asked."""
+    schedule, frame = _pilot(Paired(probability=0.5, **OWN), 40, 6)
+    return incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
+
+
+def test_a_size_too_small_for_any_schedule_to_reach_the_level_has_no_power():
+    base = _any_size()
+    plan = incr.power(base, diff=50.0, units=4, cycles=1)  # smallest p 1/8
+    assert (plan.power, plan.reason) == (0.0, None)
+    (note,) = [n for n in plan.notes if n.code == "too_few_schedules"]
+    assert note.details == {"probability": None, "units": None, "cycles": 2}
+    assert incr.sample_size(base, diff=50.0, units=4).cycles == 2  # 1/128
+    assert incr.sample_size(base, diff=50.0, units=5).cycles == 2  # 1/512
+    assert incr.sample_size(base, diff=50.0, cycles=1).units == 6  # 2**-5 is the first below 0.05
+    assert incr.power(base, diff=50.0, units=6, cycles=1).power > 0.8
+    assert incr.mde(base, units=4, cycles=1).reason == "too_few_schedules"
+    uneven = Baseline.orders(Paired(probability=0.8, **OWN), 4.0, cycles=1)
+    assert incr.power(uneven, diff=50.0, units=4, cycles=1).power > 0.0  # 0.8 * 0.2**3
+
+
+def test_two_units_plan_by_the_law_alone_and_advise_a_third():
+    """Only the law's smallest p-value sets power 0: 2 / 2**2 at one cycle, 2 / 2**12 at six. Two
+    units always carry the caution with the advice of a third."""
+    base = _any_size()
+    flat = incr.power(base, diff=50.0, units=2, cycles=1)
+    assert flat.power == 0.0
+    (note,) = [n for n in flat.notes if n.code == "too_few_schedules"]
+    assert note.details == {"probability": None, "units": 3, "cycles": 2}  # 3 x 2: 2/64
+    six = incr.power(base, diff=50.0, units=2, cycles=6)
+    assert six.power > 0.0
+    (note,) = [n for n in six.notes if n.code == "too_few_schedules"]
+    assert note.details == {"probability": None, "units": 3, "cycles": None}
+    assert incr.sample_size(base, diff=50.0, units=2).cycles >= 3  # 2 x 2 is 2/16; 2 x 3 is 2/64
+
+
+def test_a_plan_of_several_arms_reads_the_one_arm_count_and_says_so():
+    """Arm a holds 1 of the 4 periods beside 1 of control: 62 schedules of 6 draws by the one-arm
+    form (2/62); arm b holds 2 of 3: 540 (1/540). Its own schedules may be fewer, so the note."""
+    law = LAWS[2]  # FixedCount(periods=4, treated={"a": 1, "b": 2}), own orders
+    schedule, frame = _pilot(law, 40, 6)
+    base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
+    for units, cycles in ((3, 2), (30, 6)):
+        plan = incr.power(base, diff=1e6, units=units, cycles=cycles)
+        assert all(one.power > 0 for one in plan.arms.values())
+        assert "power_off_test" in [n.code for n in plan.notes]
+
+
+@pytest.mark.parametrize(
+    ("base", "size", "probability"),
+    [
+        (BLOCKS, {"cycles": 20}, 0.5),  # shared at 0.8: every size
+        (SKEW, {"units": 9, "cycles": 6}, 0.5),  # own orders at 0.3: every size
+        (RATE, {"units": 9, "cycles": 6}, None),  # a fixed count: below 20 units
+        (RATE, {"units": 20, "cycles": 6}, "none"),
+        (Baseline.orders(BLOCK_LAW, 4.0), {"cycles": 12}, None),  # shared at 0.5: below 20 blocks
+        (Baseline.orders(BLOCK_LAW, 4.0), {"cycles": 20}, "none"),
+        (UNITS, {"units": 9, "cycles": 6}, "none"),  # own orders at 0.5: never
+    ],
+)
+def test_a_plan_says_where_its_power_was_measured_away_from_the_tests(base, size, probability):
+    diff = 0.1 if base is RATE else 1.0
+    notes = [n for n in incr.power(base, diff=diff, **size).notes if n.code == "power_off_test"]
+    assert [n.details for n in notes] == (
+        [] if probability == "none" else [{"probability": probability}]
+    )
 
 
 # The searches
@@ -549,6 +620,17 @@ LIFT = incr.Spec(metrics=[incr.mean("y", role="guardrail", better="higher", marg
     ("ask", "code", "field"),
     [
         (lambda: incr.sample_size(UNITS, lift=0.1, cycles=6), "unsupported", "lift"),
+        (
+            lambda: incr.power(
+                UNITS,
+                incr.Spec(metrics=[incr.mean("y")], alpha=1e-4),
+                diff=1.0,
+                units=9,
+                cycles=6,
+            ),
+            "out_of_range",
+            "alpha",
+        ),
         (lambda: incr.sample_size(COIN, diff=1.0), "missing_option", "cycles"),
         (
             lambda: incr.sample_size(COIN, diff=1.0, units=9, cycles=9),
