@@ -4,6 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- **The last date of `uptake_days=` from a warehouse counts.** It touches an encouragement with `uptake_days=` read from an `incr.Exposures` where the exposures or the events of uptake are dates. A user whose last date of the window was the last one loaded was left out, and a day of users is now counted, as in a table of days, so the numbers of units, uptake and effects can change. Logs with times are as they were.
 - **A funnel.** `incr.measure.occurred(..., after=<the step before>)` counts a step only from where the user reached the one before, and `incr.funnel(...)` gives the share reaching each step and the rate from step to step. A ratio of two occurrences that need not be in order says so (`steps_unordered`). New; no earlier number changes.
 
 - **A later window on every kind of metric.** `band=(21, 28)` counts days 21 to 27 since entering on `incr.mean`, `incr.ratio` and `incr.custom`, as it did on `incr.retention`, and on every warehouse measure but `latest`, as it did on `incr.measure.occurred`; a definitions file writes `window_days: [21, 28]`. On a mean, `band=(0, 7)` is `days=7` and `band=0` is no window, and they are saved and printed so. A measure given a word it does not take is refused with a code, where it was Python's `TypeError`. No number changes.

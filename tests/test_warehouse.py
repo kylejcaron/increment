@@ -924,6 +924,101 @@ def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
     assert_same(found, expected, but=OF_EVENTS)
 
 
+# User, arm, day of March entered, days from entry to taking up, amount spent on the day entered.
+# Data run to 30 March: who entered on the 24th has had all of seven dates, on the 25th not.
+WEEK_USERS = [
+    ("u1", "a", 20, 6, 2.0),  # on the seventh date: in
+    ("u2", "a", 20, 7, 4.0),  # a date later: out
+    ("u3", "a", 24, 6, 6.0),
+    ("u4", "a", 25, 0, 100.0),
+    ("v1", "b", 20, 0, 5.0),
+    ("v2", "b", 21, 2, 7.0),
+    ("v3", "b", 24, None, 9.0),
+    ("v4", "b", 24, 0, 11.0),
+    ("v5", "b", 25, 1, 100.0),
+]
+# Units of a and b, share of a that took up, its difference in b, and a's mean spend, which b doubles.
+WHOLE_DATES = ((3, 4), 2 / 3, 1 / 12, 4.0)
+TIMES = ((2, 2), 1 / 2, 1 / 2, 3.0)  # 24 hours times 7: over from the 23rd back
+
+
+@pytest.mark.parametrize(
+    ("exposed_by_date", "events_by_date", "expected"),
+    [
+        (True, True, WHOLE_DATES),
+        (True, False, WHOLE_DATES),
+        (False, True, WHOLE_DATES),
+        (False, False, TIMES),
+    ],
+    ids=["dates", "exposed by date", "events by date", "times"],
+)
+def test_uptake_days_of_a_log_count_whole_dates(exposed_by_date, events_by_date, expected, con):
+    def moment(day, hour, dated):
+        return date(2025, 3, day) if dated else datetime(2025, 3, day, hour)
+
+    users = pl.DataFrame(
+        [(user, arm, moment(day, 15, exposed_by_date)) for user, arm, day, *_ in WEEK_USERS],
+        schema=["user", "arm", "at"],
+        orient="row",
+    )
+    last = ("zz", moment(30, 16, events_by_date))  # both tables reach the last day
+    took = [
+        (user, moment(day + taken, 16, events_by_date))
+        for user, _arm, day, taken, _amount in WEEK_USERS
+        if taken is not None
+    ]
+    paid = [(user, moment(day, 16, events_by_date), y) for user, _, day, _, y in WEEK_USERS]
+    log = con.create_table("week_log", users.to_arrow(), overwrite=True)
+    took = pl.DataFrame([*took, last], schema=["user", "at"], orient="row")
+    paid = pl.DataFrame([*paid, (*last, 0.0)], schema=["user", "at", "amount"], orient="row")
+    clicked = con.create_table("week_took", took.to_arrow(), overwrite=True)
+    spent = con.create_table("week_paid", paid.to_arrow(), overwrite=True)
+    data = incr.Exposures(
+        log,
+        unit="user",
+        arm="arm",
+        exposed="at",
+        start=date(2025, 3, 20),
+        end=date(2025, 3, 25),
+        observed_through=date(2025, 3, 30),
+        measures={
+            "spend": measure.total(measure.Events(spent, time="at"), "amount", days=3),
+            "took": measure.occurred(measure.Events(clicked, time="at")),
+        },
+    )
+    design = incr.Encouragement(uptake="took", uptake_days=7, exclusion="it says nothing else")
+    given = {"control": "a", "design": design}
+    found = incr.analyze(data, metrics=[incr.mean("spend")], **given)
+
+    units, share, gain, spend = expected
+    uptake, itt = found.row(estimand="uptake"), found.row(estimand="itt")
+    assert (uptake.n_control, uptake.n_treatment) == units
+    assert (uptake.control, uptake.effect) == pytest.approx((share, gain))
+    assert (itt.control, itt.effect) == pytest.approx((spend, 1.0))
+    if expected is TIMES:
+        return
+
+    panel = pl.DataFrame(
+        [
+            (user, arm, date(2025, 3, day), date(2025, 3, d), y * (d == day), d - day == taken)
+            for user, arm, day, taken, y in WEEK_USERS
+            if day <= 24  # a table of days does not wait: it counts a later user as it stands
+            for d in range(20, 31)
+        ],
+        schema=["user", "arm", "exposed", "day", "spend", "took"],
+        orient="row",
+    )
+    columns = {"arm": "arm", "unit": "user", "date": "day", "exposed": "exposed"}
+    for trend in (None, "completed"):  # "completed" is a date later, in both
+        mine = incr.analyze(data, metrics=[incr.mean("spend")], trend=trend, **given)
+        theirs = incr.analyze(
+            panel, metrics=[incr.mean("spend", days=3)], trend=trend, **columns, **given
+        )
+        # the log's sample ratio keeps the users still waiting, so the rows are compared
+        assert all(near(*pair) for pair in zip(mine.rows, theirs.rows, strict=True))
+        assert mine.decision == theirs.decision
+
+
 def test_a_look_reads_only_units_whose_window_is_over(logs):
     data = exposures(logs, {"x": measure.total(logs[1], days=4, **AMOUNT)})
     frame = by_hand({"x": worked_out(lambda r, _days: math.fsum(amounts(r)), 0, 3)}).drop_nulls()

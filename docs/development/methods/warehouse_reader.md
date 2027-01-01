@@ -97,7 +97,7 @@ All are anchored at `e`, also with a trigger (`nat:2953-2966`).
 
 With an encouragement, `d = 1` if a row of the uptake fact has `t >= e` and `t < e + 24h·u` for an uptake window of `u` days, else 0 (`bld:2066-2104`). Hours, not local days, and the instant of exposure counts. A null value does not matter. Uptake is not limited by `H` unless a snapshot certifies a day.
 
-In 0.2 a row counts up to the table's last whole day, and a unit whose time to take up is not over (`E + u > Q_g`) is in no estimate: that it has not taken up yet says nothing. It is counted like other open windows. By date, the time is days `0 <= T - E < u`.
+In 0.2 a row counts up to the table's last whole day, and a unit whose time to take up is not over is in no estimate: that it has not taken up yet says nothing. It is counted like other open windows. Where the exposures or the events of uptake are dates, the time is the days `0 <= T - E < u`, over when `E + u - 1 <= Q_g`, as a window of outcomes is. Where both are times it is `24h·u` from `e`, over when `E + u <= Q_g`.
 
 ### 2.8 By day
 

@@ -392,9 +392,13 @@ class UnitSteps:
 
     def _before(self, at: int, rows: object, day: object) -> object:
         """Whether rows of a table came before their unit's exposure; by date, on an earlier day."""
-        if self.dated[at] or self.dated_log:
+        if self._by_date(at):
             return day < rows.exposed_day
         return rows["at"] < rows.exposed
+
+    def _by_date(self, at: int) -> bool:
+        """Whether a table and the exposures can be compared by date alone: either gives no hour."""
+        return self.dated[at] or self.dated_log
 
     def _first_of_value(self, rows: object, names: Iterable[str]) -> dict[str, object]:
         """For each measure of different values, whether a row is the first of its unit's window
@@ -446,9 +450,11 @@ class UnitSteps:
             elif name in self.windows:
                 found, counts = self._value(name, units)
             elif self.uptake and name == self.uptake[0] and name in self.measures:
-                edge = units[f"edge_{self.source(self.measures[name])}"]
-                left = edge.delta(units.exposed_day, unit="day")
-                counts &= (left >= (self.uptake[1] or 0)).coalesce(False)
+                at, within = self.source(self.measures[name]), self.uptake[1]
+                left = units[f"edge_{at}"].delta(units.exposed_day, unit="day")
+                # 24-hour days end during date E + within; whole dates are over a date sooner.
+                last = 0 if within is None else within - self._by_date(at)
+                counts &= (left >= last).coalesce(False)
                 found = ibis.ifelse(counts, units[value].coalesce(0.0), _NONE)
             else:
                 found = without_nan(units[value])
@@ -531,8 +537,8 @@ class UnitSteps:
         within = [~self._before(at, rows, day), day <= rows.edge]
         if days is not None:
             timed = rows["at"] < rows.exposed + ibis.interval(hours=24 * days)
-            dated = self.dated[at] or self.dated_log
-            within.append(day.delta(rows.exposed_day, unit="day") < days if dated else timed)
+            by_date = day.delta(rows.exposed_day, unit="day") < days
+            within.append(by_date if self._by_date(at) else timed)
         took = rows.filter(*within).group_by("unit").aggregate(taken=rows["at"].min())
         found = {f"value_{name}": 1.0, "taken_day": local_day(took.taken, self.said.offset)}
         return self.query.step(f"{name}_taken", took.select("unit", **found))
