@@ -394,6 +394,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
 | Which of two rankers do users choose from? | `incr.analyze(df, unit="user", arm="ranker", control="current", design=incr.Interleaved(first_picks={"current": 5012, "new": 4988}), metrics=[...])` | [interleaving](guides/interleaving.md) |
 | Which ranker earned each click? | `incr.interleaving.credit(shown, {"clicks": clicks}, unit="user")` | [interleaving](guides/interleaving.md) |
+| Which ranker earned each order? | `incr.interleaving.credit(shown, {"clicks": clicks, "orders": orders}, unit="user", within=timedelta(days=7))` | [interleaving](guides/interleaving.md#orders) |
 | How does it develop day by day? | `trend="cumulative"` | [days](guides/days.md) |
 | Is the data in order? | `incr.health.check(df, spec)` | [data checks](guides/health.md) |
 | **Beyond one result** | | |

@@ -24,6 +24,24 @@ The p-value is the paired t's on every row, for two sides and for one (`alternat
 
 With `n < 2` the row reads `too_few_units`.
 
+## Credit
+
+`incr.interleaving.credit` builds the table from logs. `shown` has one row per item shown (`unit`, `request`, `item`, `position`, `ranker`, `pair`, as `merged.rows()` logs them, with the user's id), and each table of events has `unit` and `item`, with `request` if it names its lists, and with `time` if any table does not. Every count is whole.
+
+1. **Lists.** A list is the rows of one unit and request, so a request id need be unique for its user only. Rows equal in every column used count once. A list whose rows disagree (one item with two rankers, pairs or positions, or two items in one position) is left out whole and counted in `lists_left_out`: find the fault in the log first.
+2. **First picks.** In each pair, the ranker of the item with the lower position, summed over every kept list, clicked or not: the lists whose events are credited are the lists whose merge is checked. A pair of which one item was logged counts for that item's ranker, as a page that ends cuts off the later one.
+3. **An event that names its list** is matched to the shown row with the same unit, request and item, and its ranker gets one credit. A row with no ranker counts as `nobody`; no match, or no request, as `no_list`. The same event logged twice counts twice.
+4. **An event without a request** (an order) follows the same user's last event on that item at or before its time, in any table that names its lists, whether or not that event names a shown list. If it names none, the order is `no_list`. With no such event, or two of different lists at the same time, it is `no_click`: no order of text decides, which a warehouse would sort by its own collation. With `within=`, an order more than that long after the event is `too_late`, taken out before the next rule; one at the limit is credited. An event has at most one order of each table: the earliest of those that follow it; the others are `no_click`. An order placed after two clicks on the item follows the later one, so the earlier click has none. Orders equal in unit, item and time are not merged: one is credited and the others are `no_click`. Each credited order is counted in `delays` as within an hour, a day or a week of its click, or later.
+5. **The table** has both rankers' rows for every user with a competing pair in a kept list: the unit column, `ranker` and one column per table of events. It is sorted by unit, then ranker, after it is collected.
+
+**Never by item alone.** Without a click, nothing ties an order to one list: the item may have been in many lists, by either ranker, or bought without looking at any.
+
+**No default limit.** Published limits run from an hour to 90 days, so none suits every product. Without `within=` every order with a click behind it is credited, and `delays` shows how long the clicks were before.
+
+**Another rule** goes in `_by_list` and `_by_click`, the two functions that match an event to a list. Nothing after them knows how an event was matched.
+
+Held to a table worked by hand in `tests/test_interleaving_credit.py`.
+
 ## The table
 
 - **Absent rows.** A user with a row for one ranker only has 0 for the other, before any `cap=` or `floor=`, so an absent row and a written 0 are the same. A user with no row is not counted.

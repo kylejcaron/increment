@@ -162,20 +162,11 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(clicked, mo, pl, shown):
-    def count_clicks(shown, clicked):
-        per_item = clicked.group_by("user", "request", "item").len("clicks")
-        return (
-            shown.join(per_item, on=["user", "request", "item"], how="left")
-            .filter(pl.col("ranker").is_not_null())
-            .group_by("user", "ranker")
-            .agg(pl.col("clicks").sum())
-            .sort("user", "ranker")
-        )
-
-    per_user = count_clicks(shown, clicked)
+def _(clicked, incr, mo, shown):
+    credit = incr.interleaving.credit(shown, {"clicks": clicked}, unit="user")
+    per_user = credit.to_frame()
     mo.show_code(per_user.head(6), position="above")
-    return count_clicks, per_user
+    return credit, per_user
 
 
 @app.cell(hide_code=True)
@@ -189,15 +180,10 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(mo, pl, shown):
-    def count_first_picks(shown):
-        firsts = shown.filter(pl.col("pair").is_not_null()).sort("position")
-        firsts = firsts.group_by("user", "request", "pair").agg(pl.col("ranker").first())
-        return {"current": 0, "new": 0} | dict(firsts.group_by("ranker").len().iter_rows())
-
-    first_picks = count_first_picks(shown)
+def _(credit, mo):
+    first_picks = credit.first_picks
     mo.show_code(first_picks, position="above")
-    return count_first_picks, first_picks
+    return (first_picks,)
 
 
 @app.cell(hide_code=True)
@@ -284,22 +270,23 @@ def _(SEED, mo, simulate):
 
 
 @app.cell(hide_code=True)
-def _(broken_clicked, broken_shown, count_clicks, count_first_picks, incr, mo):
+def _(broken_clicked, broken_shown, incr, mo):
+    broken_credit = incr.interleaving.credit(broken_shown, {"clicks": broken_clicked}, unit="user")
     broken = incr.analyze(
-        count_clicks(broken_shown, broken_clicked),
+        broken_credit.to_frame(),
         unit="user",
         arm="ranker",
         control="current",
-        design=incr.Interleaved(first_picks=count_first_picks(broken_shown)),
+        design=incr.Interleaved(first_picks=broken_credit.first_picks),
         metrics=[incr.mean("clicks", role="primary", better="higher")],
     )
     mo.show_code(broken, position="above")
-    return (broken,)
+    return broken, broken_credit
 
 
 @app.cell(hide_code=True)
-def _(broken, broken_shown, count_first_picks, mo):
-    picks = count_first_picks(broken_shown)
+def _(broken, broken_credit, mo):
+    picks = broken_credit.first_picks
     mo.md(f"""
     The row says `{broken.to_frame()["finding"][0]}` for new, yet the verdict is
     `{broken.decision.verdict}`, for the reason `{", ".join(broken.decision.reasons)}`.
