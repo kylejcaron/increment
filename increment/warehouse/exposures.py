@@ -19,7 +19,7 @@ CONFLICTING = ("refuse", "skip")
 
 def _repeats(step: Measure, trigger: Measure) -> bool:
     """Whether a step counts the trigger's own event from exposure, whatever its window ends."""
-    return step.first == 0 and same_event(step, trigger)
+    return step.first == 0 and step.follows is None and same_event(step, trigger)
 
 
 @dataclass(frozen=True, slots=True, eq=False)

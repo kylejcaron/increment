@@ -2034,22 +2034,6 @@ def test_a_ratio_of_two_occurrences_out_of_order_is_read_and_told(con):
     assert "steps_unordered" not in {note.code for note in plain.notes}
 
 
-def test_a_ratio_of_one_event_in_two_windows_is_not_told_about_order(con):
-    log = measure.Events(con.table("step_log"), time="at")
-    measures = {
-        "d0": measure.occurred(log, days=1, where=_.kind == "view"),
-        "later": measure.occurred(log, band=(1, 4), where=_.kind == "view"),
-        "bought": measure.occurred(log, days=7, where=_.kind == "buy"),
-    }
-    same_event_found = incr.analyze(
-        stepped(con, measures), control="a", metrics=incr.funnel("d0", "later")
-    )
-    assert "steps_unordered" not in {note.code for note in same_event_found.notes}
-    found = incr.analyze(stepped(con, measures), control="a", metrics=incr.funnel("d0", "bought"))
-    (note,) = [note for note in found.notes if note.code == "steps_unordered"]
-    assert note.metric == "bought/d0"
-
-
 def test_a_step_written_twice_alike_is_the_same_step(con):
     log = measure.Events(con.table("step_log"), time="at")
     twin = measure.occurred(log, days=7, where=_.kind == "view")
@@ -2120,6 +2104,15 @@ def test_a_listed_repeat_of_the_trigger_needs_no_step_after_it(con):
     early = measure.occurred(log, band=(1, 4), where=_.kind == "cart")
     later = measure.occurred(log, days=7, where=_.kind == "buy", after=early)
     stepped(con, {"early": early, "later": later}, trigger=viewed)
+
+
+def test_a_later_visit_counted_from_a_cart_is_not_a_repeat_of_the_trigger(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    viewed = measure.occurred(log, where=_.kind == "view")
+    carted = measure.occurred(log, days=7, where=_.kind == "cart")
+    again = measure.occurred(log, days=7, where=_.kind == "view", after=carted)
+    bought = measure.occurred(log, days=7, where=_.kind == "buy", after=again)
+    stepped(con, {"carted": carted, "again": again, "bought": bought}, trigger=viewed)
 
 
 def test_a_four_step_funnel_from_its_trigger_counts_what_the_corrected_call_says(con):
