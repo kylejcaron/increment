@@ -1757,6 +1757,29 @@ def test_the_plans_of_a_closed_form_have_their_weeks_and_their_power(lift, share
     assert 0.78 <= normal_power(entrants(entered)[1], lift, plan.n_total) <= 0.83
 
 
+@pytest.mark.parametrize(
+    ("sequential", "wait"),
+    [(None, 6), (incr.Sequential(method="asymptotic", looks=14), 9)],
+    ids=["read once: the metric's window", "looks: also the days to take up, of a table"],
+)
+def test_a_table_of_days_with_weeks_is_still_a_table_for_the_days_to_take_up(sequential, wait):
+    spec = incr.Spec(
+        metrics=[incr.conversion("bought", days=7)],
+        design=incr.Encouragement(
+            uptake="took", uptake_days=10, allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        sequential=sequential,
+        control="control",
+        arm="variant",
+        unit="user_id",
+        date="day",
+        exposed="exposed_on",
+    )
+    baseline = Baseline.from_data(bought_log(), BOUGHT, **DAILY_PLAN)
+    plan = incr.sample_size(baseline, spec, lift=0.3, traffic=QUICK)
+    assert plan.days - plan.entry_days == wait
+
+
 THREE = incr.Spec(
     metrics=[incr.conversion("bought", days=7)],
     design=incr.Randomized(allocation={"control": 0.5, "a": 0.25, "b": 0.25}),
@@ -2017,6 +2040,7 @@ def test_a_weeks_eligible_share_counts_the_triggers_that_fired_by_its_end():
     baseline = Baseline.from_data(data, incr.mean("spent"), control="all")
     plan = incr.power(baseline, lift=0.1, traffic=WEEK, weeks=2)
     assert (plan.pilot_units, plan.eligible_control) == (80, round(0.75 * plan.n_control))
+    assert "trigger_delay_not_counted" in [note.code for note in plan.notes]
     # A trigger's table that stops on day 20 is complete through day 19: week 3 is not read.
     seen = con.create_table(
         "seen_early", seen.filter(pl.col("ts") < START + timedelta(days=20)).to_arrow()
