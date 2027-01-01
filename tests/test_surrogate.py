@@ -600,7 +600,7 @@ def test_a_result_keeps_the_index_it_used(tmp_path):
     metrics = [incr.long_term(index, covariate="x", missing="zero")]
     metrics += [incr.long_term(replace(index, constant=-1e6, check=None), name="no lift")]
     result = incr.analyze(table, metrics=metrics, **ARMS)
-    assert result.rows[1].extra["_users_log_lift_se"] is None
+    assert result.rows[1].extra["users_log_lift_se"] is None
 
     result.save(tmp_path / "result.json")
     saved = incr.load(tmp_path / "result.json")
