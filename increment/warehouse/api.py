@@ -247,14 +247,18 @@ class _UnitStatement:
             self.sums = Sums(
                 self.query,
                 self.asked,
-                splits=self.by,
                 clustered=clustered,
                 uptake=self.uptake,
                 units=units,
                 cubed=self.cubed,
             )
-            parts.append(self.sums.of(units, "whole"))
-            parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
+            # A cluster may have users in several segments, so each cut adds its clusters up itself.
+            parts.append(self.sums.of(units, "whole", [] if clustered else self.by))
+            if clustered:
+                parts += [
+                    self.sums.of(units, f"cut_{at}", [name]) for at, name in enumerate(self.by)
+                ]
+            parts += [self.sums.of(self.by_day(trend), trend, self.by) for trend in self.trends]
         day = None if clustered else self.entry_day()
         self.dated = day is not None
         if self.dated:
@@ -287,7 +291,8 @@ class _UnitStatement:
         found = self.query.run()
         part = found["part"]
         splits = [f"split_{at}" for at in range(len(self.by))]
-        names = ("facts", "arms", "entered", "units", "whole", *splits, *self.trends)
+        cuts = [f"cut_{at}" for at in range(len(self.by))]
+        names = ("facts", "arms", "entered", "units", "whole", *cuts, *splits, *self.trends)
         parts = {name: found.filter(pa.compute.equal(part, name)) for name in names}
         self.fact = parts["facts"].to_pylist()[0]
         self.arm_rows = parts["arms"].to_pylist()
@@ -417,7 +422,10 @@ class _UnitStatement:
             rows = [row for row in parts[trend].to_pylist() if self.shown(row["date"])]
             for by in (None, *self.by):
                 trends[trend, by] = self.sums.moments(rows, by)
-        splits = {by: self.sums.moments(whole, by) for by in self.by}
+        cut = dict.fromkeys(self.by, whole)
+        if self.cluster is not None:
+            cut = {by: parts[f"cut_{at}"].to_pylist() for at, by in enumerate(self.by)}
+        splits = {by: self.sums.moments(cut[by], by) for by in self.by}
         held = {(by, None): one for by, one in {None: sums, **splits}.items()}
         held |= {(by, trend): one for (trend, by), one in trends.items()}
         single = partial(single_precision, self.metrics, single=self.single())
