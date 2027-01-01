@@ -223,3 +223,43 @@ The table may be in a [warehouse](warehouse.md): give `from_data` the table of e
 - With `eligible=`, read the events where users are assigned, not where the trigger fires.
 - A plan waits for the windows of the metric it sizes and of the spec's primaries and guardrails, also a window that a measure has in the log its baseline was read from. A secondary's window is not waited for. When it is given neither a window nor such a log, its days end when the last user enters, with the note `window_not_counted`: if each user is measured for k days from entry, type the baseline and give a spec whose metric has `days=k`.
 - Whole stores, switchbacks and two segments sized together have no days. More days bring no more stores, and a switchback's schedule is its calendar.
+
+**Why a plan for two weeks is not the plan for eight.** The users who come often enter an experiment first. So the users of a two-week run buy more than those of an eight-week run: the numbers a plan starts from depend on how long it runs, and so do its size and what it can find.
+
+A baseline read from a table with a row per user and day, or from an `incr.Exposures`, holds each whole week of its past table, up to 12. With `traffic=` the plan rests on a week of it. Here is a made-up past of eight weeks, in which the users who come often also buy more:
+
+```python
+often = rng.gamma(0.3, 0.05 / 0.3, 100_000)  # each user's chance to come on a day
+came = rng.exponential(1 / often)  # days until the first visit
+often, came = often[came < 56], came[came < 56].astype(int)
+past = pl.DataFrame(
+    {
+        "user_id": np.arange(len(came)),
+        "entered": came,
+        "bought": rng.random(len(came)) < 0.05 + often,
+    }
+).with_columns(day=pl.lit(date(2025, 1, 6)) + pl.duration(days="entered"))
+past = past.with_columns(exposed_on="day")
+
+baseline = incr.Baseline.from_data(
+    past, incr.conversion("bought", days=7), unit="user_id", date="day", exposed="exposed_on"
+)
+weekly = incr.Traffic.weekly(20_000)
+incr.sample_size(baseline, lift=0.05, traffic=weekly)
+[round(incr.mde(baseline, traffic=weekly, weeks=w).lift, 3) for w in range(1, 9)]  # by length
+```
+```text
+Plan(n_total=68482, n_control=34241, n_treatment=34241, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided',
+     days=35 (29 to enter, 6 for the last window; baseline of week 5: rate 0.158),
+     pilot_units=40959)
+[0.188, 0.076, 0.059, 0.051, 0.045, 0.042, 0.039, 0.036]
+```
+
+`sample_size` takes the first week, counted up, whose own users have the power and are as many as the size. `power` and `mde` take the week the run lasts. The plan prints that week and its numbers inside `days`, as `baseline of week 4: rate 0.127`. A run of the size found reads back with `n_total=` or `weeks=` alike.
+
+- A past table shorter than the plan, or a week with too few users, gives the nearest week that can be read, with the note `baseline_span`. At most 12 weeks are read.
+- For a metric with a window, weeks stop at the last day on which every column of the metric has a value, as where revenue arrives some days late.
+- If the traffic begins on another day than the baseline, the note `different_start` says so. That is expected when the baseline is an earlier experiment's control, and a mistake when one table was filtered to another day.
+- A metric with `missing="skip"` or `covariate_missing="mean"` has no weeks and plans on the whole table. So do clusters, encouragements, percentiles, several covariates, a category, a typed baseline and a summary.
+- A plan without `traffic=` rests on the whole table. Read over 7 days of entry and run over 56, it had 0.70 power where 0.80 was planned; for a metric without a window, read over 56 and run over 7, 0.41. Give `traffic=`, or read the past users of as many weeks as the run.
