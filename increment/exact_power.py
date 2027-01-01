@@ -59,11 +59,8 @@ class _OneSide:
     turned "less". Units and nulls are of the arms in that order.
     """
 
-    def __init__(
-        self, n: int, m: int, null: float, tail: float, large: int | None, *, from_control: bool
-    ) -> None:
+    def __init__(self, n: int, m: int, null: float, tail: float, large: int | None) -> None:
         self.n, self.m, self.null, self.tail, self.large = n, m, null, tail, large
-        self.from_control = from_control  # the first arm is control
         self.arms = Counts(0, n, 0, m)
         self.critical = exact.score(tail)
         self._found: dict[int, float] = {}  # for a count of the first arm, `_by_exact`
@@ -117,24 +114,7 @@ class _OneSide:
                 edge, settled = _Edge(self, counts, width).found()
                 width *= 2.0
             self._found |= zip(counts.tolist(), edge.tolist(), strict=True)
-            if self.from_control and new[0] == 0.0 and self.null == 0.0:
-                self._found[0.0] = self._without_a_lift(int(edge[0]))
         return np.array([self._found[count] for count in i.tolist()])
-
-    def _without_a_lift(self, near: int) -> float:
-        """The same where control has no conversion, beside the count found on the lift: the analysis
-        then tests the difference, whose ends rank the tables a little differently.
-        """
-
-        def rejects(j: int) -> bool:
-            counts = Counts(0, self.n, j, self.m)
-            return bool(exact.compare(counts, "diff", "greater", 0.0, (self.tail, None)).direction)
-
-        while near <= self.m and not rejects(near):
-            near += 1
-        while near and rejects(near - 1):
-            near -= 1
-        return float(near)
 
 
 class _Edge:
@@ -280,8 +260,8 @@ class _CountedPlan:
             self.large = max(DENSE[0], math.ceil(DENSE[1] * critical(test.tail, None) ** 4))
         self.answers = exact.resolves(Counts(0, n_c, 0, n_t), test.tail)
         tail, back = test.tail, exact.turned(test.null, "lift")
-        self.greater = _OneSide(n_c, n_t, test.null, tail, self.large, from_control=True)
-        self.less = _OneSide(n_t, n_c, back, tail, self.large, from_control=False)
+        self.greater = _OneSide(n_c, n_t, test.null, tail, self.large)
+        self.less = _OneSide(n_t, n_c, back, tail, self.large)
 
     def treated(self, shift: Shift) -> float:
         """Treatment's true rate."""

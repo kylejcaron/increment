@@ -96,7 +96,8 @@ there too, the page or the study was wrong from the start. Say which in the pull
 ## Reference cases
 
 From the repository's root, regenerate a case with `Rscript validation/references/segments.R`
-(R, with `jsonlite` and `metafor`) or `uv run --python 3.12 validation/references/adjustment.py`.
+(R, with `jsonlite`, `metafor` and `exact2x2`) or
+`uv run --python 3.12 validation/references/adjustment.py`.
 Each overwrites its file in `tests/references/`, which names the tool, its version, the
 generator, and each case's inputs, settings (such as `folds`) and expected numbers.
 `git diff` should then be empty; if only the tool's version line differs, restore the file; if
@@ -104,4 +105,5 @@ numbers differ, find out why before you commit them. A generator never imports `
 and the tests need neither R nor the generators. A new file in `tests/references/` needs a method
 in `METHODS` in `validation/_tools.py` that runs the package on its cases, and rows in `LINES`
 that show its numbers; without a row, a saved number is reported as unplaced and the bare command
-exits 1.
+exits 1. The exact conversion test is not in the table: `tests/test_exact.py` holds it to
+exact2x2 at a tolerance of its own.

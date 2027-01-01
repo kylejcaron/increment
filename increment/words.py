@@ -23,7 +23,8 @@ _TABLE = {
     ("diff",): "treatment minus control, in the metric's units",
     ("confidence",): "how often an interval made this way covers the truth. A guardrail and a "
     "one-sided test show 0.9 at alpha=0.05 with both ends, each of which fails in 5%, and 0.95 with "
-    "one end",
+    "one end. A two-sided row with one end, as a conversion that nobody in control has, shows 0.975 "
+    "at alpha=0.05",
     ("p_value",): "how often chance alone would give a result at least this far from no effect, or "
     "from the margin of a metric that has one. It is not the chance that there is no "
     "effect. In a conversion tested exactly, 2e-09 or less means at most that",
@@ -192,8 +193,10 @@ ADVICE = {
     "chance.",
     "not_a_count": "Use a count or a yes or no column. An amount turned into cents is still an "
     "amount, and a few large ones can make a difference look sure.",
-    "nonpositive_mean": "Read the difference, in the metric's units. A guardrail takes "
-    "margin_diff= in place of margin_lift=.",
+    "nonpositive_mean": "Read the difference, in the metric's units, where it is shown. A "
+    "conversion tested exactly shows the lowest lift the counts allow, unless only a decrease is "
+    'tested; without looks it keeps the difference in to_frame(detail="full"). Where the '
+    "difference is shown, a guardrail takes margin_diff= in place of margin_lift=.",
     "zero_variance": "Check that the column holds what you expect.",
     "unreliable_lift": _BOTH_ENDS,
     "no_values": "Check the column's missing values, and that the metric's days are over.",

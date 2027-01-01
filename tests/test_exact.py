@@ -17,6 +17,7 @@ from increment import exact
 from increment.cells import SIZE, Key, Test
 from increment.exact import Counts, compare, interval, p_value
 from increment.moments import bernoulli, centred
+from validation._tools import cases
 
 BOTH = (0.025, 0.025)
 TABLES = [
@@ -308,8 +309,7 @@ def test_every_kind_of_row_is_tested_at_its_own_level(scale, null, side, use):
         row = rows.compare(Key("y", "treatment"), "conversion", *arms).cut(test)
         assert row.method == "exact"
         assert row.rejected == (row.p_value < test.level), counts
-        # Without a conversion in control only a lift other than 0 can still be asked about.
-        assert row.scale == ("lift" if scale == "lift" and (x_c or null) else "diff"), counts
+        assert row.scale == scale, counts
         shown = row.lift if row.scale == "lift" else row.diff
         ends = interval(counts, row.scale, (test.tail, test.tail))
         for end, own, way in ((shown.lower, ends[0], "greater"), (shown.upper, ends[1], "less")):
@@ -317,6 +317,26 @@ def test_every_kind_of_row_is_tested_at_its_own_level(scale, null, side, use):
                 assert end == own or (not row.rejected and end == null), counts
         found.add((row.rejected, not x_c, not x_t))
     assert len(found) >= 3
+
+
+@pytest.mark.parametrize(
+    ("n_c", "n_t", "control", "treatment"), [(12, 12, 0.0015, 0.49), (8, 20, 0.355, 0.12)]
+)
+def test_the_interval_a_row_shows_holds_the_truth_in_95_of_100(n_c, n_t, control, treatment):
+    """The request decides the scale of the interval shown, so the data cannot choose it."""
+    covered = 0.0
+    for x_c, x_t in itertools.product(range(n_c + 1), range(n_t + 1)):
+        arms = bernoulli("y", n_c, x_c), bernoulli("y", n_t, x_t)
+        row = rows.compare(Key("y", "treatment"), "conversion", *arms).cut(Test(0.05))
+        if row.scale == "lift":
+            shown, truth = row.lift, treatment / control - 1
+        else:
+            shown, truth = row.diff, treatment - control
+        lower = -math.inf if shown.lower is None else shown.lower
+        upper = math.inf if shown.upper is None else shown.upper
+        if lower <= truth <= upper:
+            covered += stats.binom.pmf(x_c, n_c, control) * stats.binom.pmf(x_t, n_t, treatment)
+    assert covered >= 0.95, covered
 
 
 def held(x_c, n_c, x_t, n_t):
@@ -404,3 +424,35 @@ def test_a_large_row_is_tested_at_its_own_level_too(source, scale, null, side, u
             assert row.rejected == (row.p_value < test.level), z
         seen.add(row.rejected)
     assert seen <= {False, True} and (len(seen) == 2 or not seen)
+
+
+@pytest.mark.parametrize("case", cases("conversion_exact"))
+def test_the_p_value_of_no_effect_agrees_with_r_exact2x2(case):
+    """Every table of 30 against 30: the p-value's side of each level, and on the tables that are
+    their own mirror image a p-value at least R's and at most 1% above it. Not at 1e-9: the package
+    raises its largest chance by 0.4% and tries only rates the data allow, which exact2x2 does not."""
+    inputs, expected = case["inputs"], case["expected"]
+    n, m = inputs["n_control"], inputs["n_treatment"]
+    theirs = np.array(expected["p_values"])
+    ours = np.array(
+        [
+            [p_value(Counts(x, n, y, m), "lift", "two-sided", 0.0) for y in range(m + 1)]
+            for x in range(n + 1)
+        ]
+    )
+    for level in inputs["levels"]:
+        differ = [
+            (x, y, ours[x, y], theirs[x, y])
+            for x, y in np.argwhere((ours < level) != (theirs < level)).tolist()
+        ]
+        assert not differ, (level, differ)
+    # exact2x2 breaks the tie between a table and its mirror image by rounding, so only x + y = n,
+    # where there is no tie, is held to 1%; below 1e-6 the 2e-9 the package adds itself is too
+    # large a share to compare.
+    off = [
+        (x, n - x, ours[x, n - x], theirs[x, n - x])
+        for x in range(n + 1)
+        if theirs[x, n - x] >= 1e-6
+        and not theirs[x, n - x] <= ours[x, n - x] <= 1.01 * theirs[x, n - x]
+    ]
+    assert not off, off
