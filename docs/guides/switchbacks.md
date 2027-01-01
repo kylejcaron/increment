@@ -119,6 +119,6 @@ SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.0
 
 - from a small pilot of pairs: with 4 stores and 6 cycles it said 0.82 and the true power was 0.67 on average; with 12 stores 0.75, with 20 stores 0.79. Below 10 stores the plan carries the note `small_pilot`, which says how far off the size can be;
 - for a coin when a store has few windows: with 20 windows, 30% treated, 0.815 was claimed and 0.754 found; the plan then carries the note `few_windows`;
-- for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 to 0.89 and had 0.80. No note says so.
+- for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 and had 0.80. No note says so.
 
 A forecast made before the first assignment can be a covariate of a mean; its table needs the columns `forecast_at` and `assigned_at`, which are checked. There is no `by=`, no looks, no secondary, and no margin as a lift. Only a coin's arm sizes can be checked, so with the other laws no decision reads `pass`.

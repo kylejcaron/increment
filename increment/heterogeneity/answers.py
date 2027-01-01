@@ -13,7 +13,7 @@ from typing import Any, ClassVar, NamedTuple
 import narwhals as nw
 import numpy as np
 
-from increment.cells import NEVER_MEMBER, NOTES, Note
+from increment.cells import NEVER_MEMBER, NOTES, USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF, Note
 from increment.cells import REASONS as ROW_REASONS
 from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
@@ -198,7 +198,7 @@ WORDS = (*KEYS, "segment", "method", "reason")
 LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
-ALONE = {"lift": "_users_log_lift_se", "diff": "_users_diff_se"}
+ALONE = {"lift": USERS_LOG_LIFT_SE, "diff": USERS_DIFF_SE}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
@@ -275,9 +275,11 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     column = "experiment" if "experiment" in given and "segment" not in given else "segment"
     if column in given:
         frame = frame.rename({column: "segment"})
+    # Experiments may come from separate indexes, so their errors are compared whole.
+    shared = (*ALONE.values(), WEIGHTS_DF) if column == "segment" else ()
     held = [
         name
-        for name in (*WORDS, *ENDS, *ERRORS.values(), *LEVELS, *COUNTS)
+        for name in (*WORDS, *ENDS, *ERRORS.values(), *shared, *LEVELS, *COUNTS)
         if name in frame.columns
     ]
     if "lift_se" in frame.columns and "log_lift_se" not in held:
@@ -295,14 +297,18 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        read = label if name in WORDS else partial(check_number, name)
+        floor = 0.0 if name == WEIGHTS_DF else -math.inf
+        read = label if name in WORDS else partial(check_number, name, above=floor)
         columns[name] = [None if gone else read(value) for value, gone in cells]
-    for name in ERRORS.values():
+    for name in (*ERRORS.values(), *ALONE.values()):
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
-    cells = zip(*columns.values(), strict=True)
     blank = {"metric": None, "arm": None}
-    rows = [ResultRow(**blank | dict(zip(held, line, strict=True))) for line in cells]
+    rows = []
+    for line in zip(*columns.values(), strict=True):
+        named = dict(zip(columns, line, strict=True))
+        extra = {n: v for n in shared if (v := named.pop(n, None)) is not None}
+        rows.append(ResultRow(**blank | named, extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
         reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
@@ -359,7 +365,8 @@ def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
 
 def _error(row: ResultRow, scale: str) -> float | None:
     """The error a segment is compared by: that of its own users, where the row keeps it."""
-    return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
+    alone = row.extra.get(ALONE[scale])
+    return getattr(row, ERRORS[scale]) if alone is None else alone
 
 
 def _shared(row: ResultRow, scale: str) -> float:
@@ -433,6 +440,14 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
+def _unread(row: ResultRow) -> bool:
+    """Whether a long-term row does not say which part of its error its users make."""
+    return row.method == "index" and any(
+        getattr(row, ERRORS[scale]) is not None and row.extra.get(ALONE[scale]) is None
+        for scale in ALONE
+    )
+
+
 def _small(
     key: tuple, members: Collection[ResultRow], word: str = "segments", omit: str | None = None
 ) -> list[Note]:
@@ -463,10 +478,11 @@ def _small(
                 "so differences are found too often"
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
-    if any(ALONE["diff"] in row.extra for row in members):
+    left_out = any(_shared(row, scale) for row in members for scale in ALONE)
+    if left_out:
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
-    # A table's row has no `extra`, where a result's says what an index's weights add.
-    if any(row.method == "index" and not row.extra for row in members):
+    no_df = left_out and not any(WEIGHTS_DF in row.extra for row in members)
+    if no_df or any(map(_unread, members)):
         notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
     return [note for note in notes if note.code != omit]
 
@@ -581,7 +597,7 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
         return Difference(**known, reason="too_few_segments"), False
     found = spread_of(group.y, group.v, alpha)
     # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
-    df = next((row.extra["_shared_df"] for row in group.used if "_shared_df" in row.extra), None)
+    df = next((row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), None)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df)
     if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
         return Difference(**known, reason="not_representable"), False
