@@ -77,7 +77,7 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
     if metric.prior is not None:
         _refuse("prior", metric.prior, f"{own} without prior=", "it has no rule for looks")
     if metric.margin_diff is not None and (exact or metric.method == "exact"):
-        route = f"{own} with margin_lift= in place of margin_diff="
+        route = f"{own} with margin_lift=<the lift you accept> in place of margin_diff="
         _refuse("margin_diff", metric.margin_diff, route, "the exact method tests the lift")
     if metric.missing == "skip":
         route = written(metric, "missing='zero'") + " or without missing="
@@ -96,7 +96,8 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
 def _check_design(spec: Spec, *, exact: bool) -> None:
     design = spec.design
     if design.cluster is not None:
-        _refuse("cluster", design.cluster, "without cluster=", "looks need units drawn one by one")
+        why = "looks need units drawn one by one; whole stores are read once, at an end"
+        _refuse("cluster", design.cluster, "without sequential=", f"{why} fixed beforehand")
     arms = len(design.allocation)
     if not exact and arms != 2:
         reason = "the asymptotic method compares one treatment arm with control; the exact one"

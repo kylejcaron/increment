@@ -1291,7 +1291,6 @@ REFUSED = {
     "a category": (
         PLAN | {"metrics": [incr.mean("spend", covariate="land")]}, "covariate", {"metrics": [incr.mean("spend", covariate="pre")]}
     ),
-    "clusters": ({"design": incr.Randomized(cluster="land", **HALVES)}, "cluster", {"design": incr.Randomized(**HALVES)}),
     "a day's rows": (
         {"date": "ds", "trend": "cumulative", "metrics": [incr.conversion("bought", days=1)]}, "trend", {"trend": None}
     ),
@@ -1333,6 +1332,19 @@ def test_a_plan_with_no_test_for_looks_is_refused_with_a_way_that_works(case):
         look(DAYS, **given)
     assert refused.value.field == field and refused.value.route
     assert look(DAYS, **given | mended).rows
+
+
+STORES = TABLE.with_columns(store=pl.col("id") % 30).with_columns(
+    arm=pl.when(pl.col("store") % 2 == 1).then(pl.lit("b")).otherwise(pl.lit("a"))
+)
+
+
+def test_whole_stores_with_looks_are_refused_with_the_route_that_reads_once():
+    design = incr.Randomized(cluster="store", **HALVES)
+    with pytest.raises(incr.Unsupported) as refused:
+        look(STORES, design=design)
+    assert refused.value.field == "cluster" and "without sequential=" in refused.value.route
+    assert look(STORES, design=design, sequential=None).rows
 
 
 def test_a_rate_too_small_to_divide_is_refused():
