@@ -15,6 +15,8 @@ from numbers import Integral, Real
 from os import PathLike
 from typing import NoReturn
 
+import numpy as np
+
 from increment.cells import NOTES, SIZE, TAKEN, UPTAKE, Arms, Day, Note, Slice, Trigger
 from increment.columns import RESERVED, as_values, open_table
 from increment.design import in_order, label
@@ -413,14 +415,25 @@ def _rows_fit(metric: Metric | None, sums: Moments) -> bool:
     names = (SIZE, *totals, *(GAPS + name for name in filled))
     if not (len(rows) == sums.n and rows.names == names and rows.of(SIZE).sum() == sums.units):
         return False
-    if not all(math.isfinite(value) for value in rows.values.ravel()):
+    # A covariate no unit has leaves its totals NaN, as the library writes them; they are checked
+    # below against the sums, and every other column must be finite.
+    nullable = set(metric.covariates)
+    if not all(np.isfinite(rows.of(name)).all() for name in rows.names if name not in nullable):
         return False
     # Each column's total over the clusters is n * ref + c1, correctly rounded.
-    return all(
-        abs(rows.of(name).sum() - (sums.n * ref + c1)) <= 1e-9 * (1 + abs(sums.n * ref))
-        for name, ref, c1 in zip(sums.names, sums.ref, sums.c1, strict=True)
-        if name != SIZE
-    )
+    for name, ref, c1 in zip(sums.names, sums.ref, sums.c1, strict=True):
+        if name == SIZE:
+            continue
+        column, expected = rows.of(name), sums.n * ref + c1
+        if name in nullable and math.isnan(expected):
+            if not np.isnan(column).all():
+                return False
+        elif not (
+            np.isfinite(column).all()
+            and abs(column.sum() - expected) <= 1e-9 * (1 + abs(sums.n * ref))
+        ):
+            return False
+    return True
 
 
 def _possible(sums: Moments) -> bool:

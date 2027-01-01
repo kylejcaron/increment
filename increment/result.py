@@ -16,6 +16,7 @@ from increment.cells import NUMBERED, Day, Decision, Effect, Note, Row
 from increment.design import label
 from increment.errors import ALTERNATIVES, SHOWN, check_choice, keep, one_of, refuse
 from increment.metrics import Metric
+from increment.moments import ClusterRows
 from increment.sample_ratio import SampleRatio
 from increment.spec import (
     Spec,
@@ -338,6 +339,8 @@ def text_of(result: Result, **beside: object) -> str:
 
 def as_plain(value: object) -> object:
     """A result, a summary or a part of one as plain data."""
+    if isinstance(value, ClusterRows):
+        value = value.in_value_order()
     if isinstance(value, Spec):
         return value.to_dict()
     if isinstance(value, Metric):

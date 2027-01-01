@@ -294,6 +294,28 @@ def test_a_summary_of_clusters_lists_its_rows_in_the_order_of_their_values(tmp_p
     assert rows == sorted(rows)
 
 
+def test_a_clustered_summary_with_a_covariate_no_unit_has_loads_and_says_so(tmp_path):
+    unseen = STORES.with_columns(gone=pl.lit(None, dtype=pl.Float64))
+    metrics = [incr.mean("y", covariate="gone", covariate_missing="mean")]
+    made = incr.summarize(unseen, metrics=metrics, arm="arm", control="c", design=BY_STORE)
+    made.save(tmp_path / "made")
+    (row,) = incr.analyze(incr.load(tmp_path / "made"), control="c").rows
+    assert (row.lift, row.reason) == (None, "missing_covariate")
+
+
+def test_adding_clustered_summaries_in_either_order_gives_the_same_answer(tmp_path):
+    metrics = [incr.mean("y", covariate="x")]
+    given = {"metrics": metrics, "arm": "arm", "control": "c", "design": BY_STORE}
+    half = STORES.height // 2
+    first = incr.summarize(STORES.head(half), **given)
+    second = incr.summarize(STORES.tail(STORES.height - half), **given)
+    (first + second).save(tmp_path / "ab")
+    (second + first).save(tmp_path / "ba")
+    ab, ba = (incr.analyze(incr.load(tmp_path / name), control="c").rows for name in ("ab", "ba"))
+    assert [(row.metric, row.arm) for row in ab] == [(row.metric, row.arm) for row in ba]
+    assert [row.lift for row in ab] == pytest.approx([row.lift for row in ba], nan_ok=True)
+
+
 def _cluster_values(body):
     """The values of the first set of cluster rows found in a saved body."""
     if isinstance(body, dict):

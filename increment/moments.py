@@ -50,6 +50,10 @@ class ClusterRows:
     def of(self, name: str) -> np.ndarray:
         return self.values[:, self.names.index(name)]
 
+    def in_value_order(self) -> "ClusterRows":
+        """The same rows sorted by value, as saved, so a file never follows the clusters' order."""
+        return ClusterRows(self.names, self.values[np.lexsort(self.values.T[::-1])])
+
     def __len__(self) -> int:
         return len(self.values)
 
@@ -275,4 +279,4 @@ def cluster_rows(
     totals = {name: column for name, column in columns.items() if name != SIZE}
     names = (SIZE, *totals, *(GAPS + name for name in gaps))
     rows = np.column_stack([units, *totals.values(), *gaps.values()])
-    return ClusterRows(names, rows[np.lexsort(rows.T[::-1])])
+    return ClusterRows(names, rows)
