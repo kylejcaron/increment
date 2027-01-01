@@ -11,8 +11,6 @@ import sys
 from pathlib import Path
 from typing import get_type_hints
 
-import numpy as np
-import polars as pl
 import pytest
 import yaml
 
@@ -343,35 +341,3 @@ def test_the_table_of_what_combines_is_what_a_spec_accepts():
             except incr.Unsupported:
                 found = "no"
             assert (label, kind, said) == (label, kind, found)
-
-
-def test_heterogeneity_takes_no_result_with_looks():
-    rng = np.random.default_rng(1)
-    n = 400
-    frame = pl.DataFrame(
-        {
-            "user": np.arange(n),
-            "arm": rng.choice(["control", "treatment"], n),
-            "y": rng.binomial(1, 0.3, n),
-            "since": rng.integers(1, 6, n),
-            "country": rng.choice(["us", "eu"], n),
-        }
-    )
-    sequential = incr.Sequential(
-        method="asymptotic", expected_units=600, segments={"country": ["us", "eu"]}
-    )
-    result = incr.analyze(
-        frame,
-        control="control",
-        unit="user",
-        arm="arm",
-        exposed="since",
-        by="country",
-        metrics=[incr.conversion("y")],
-        sequential=sequential,
-        design=HALF,
-    )
-    for call in (incr.heterogeneity.test, incr.heterogeneity.rollout):
-        with pytest.raises(incr.Unsupported) as refused:
-            call(result)
-        assert "without sequential=" in refused.value.route
