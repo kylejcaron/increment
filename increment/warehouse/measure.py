@@ -206,7 +206,7 @@ def _key(one: Measure) -> tuple:
         one.first,
         one.after,
         one.pre_days,
-        repr(one.where),
+        None if one.where is None else one.events.table.bind(one.where)[0].op(),
         one.missing,
         one.no_rows,
         repr(one.promises),
