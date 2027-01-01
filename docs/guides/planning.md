@@ -164,6 +164,8 @@ Plan(n_total=15000, n_control=7500, n_treatment=7500, lift=0.0468 (+4.682%), pow
 
 Users enter on the first `entry_days` days, printed as "to enter", and the rest of `days` waits for the window of the last of them: `days=7` adds 6 days, `band=7` adds 7, and `band=(21, 28)` adds 27. Entry may stop sooner, once the planned users are in. `weeks=`, on `incr.power` and `incr.mde`, is the whole length in place of a size, and the users who enter in time are divided among the arms.
 
+**Several metrics.** Each is planned alone, so take the longest of their plans. Passing two is less likely than the power of either.
+
 **With looks**, here the monitored plan of above:
 
 ```python
@@ -210,7 +212,7 @@ Plan(n_total=13192, n_control=6596, n_treatment=6596, lift=0.05 (+5%), power=0.8
 
 From day 8 to day 20 of this table, 2,000 users visit each day and 1,000 of them are new. Typed, that is `incr.Traffic.weekly(7_000)`, not the 14,000 who visit in a week. Where users return, the new ones are fewer every week, so a number taken from the first week says too few days.
 
-The table may be in a [warehouse](warehouse.md): give `from_data` the table of events as it is there. A baseline read from an `incr.Exposures` brings the windows of its measures with it.
+The table may be in a [warehouse](warehouse.md): give `from_data` the table of events as it is there. A baseline read from an `incr.Exposures` brings the windows of its measures with it, and a typed one knows none: where your data will come from a warehouse, take the baseline from the `incr.Exposures`, or the wait is not counted.
 
 | You know | Traffic |
 |---|---|
