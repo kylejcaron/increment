@@ -101,7 +101,7 @@ def _at_midnight(column: nw.Series) -> bool:
     return bool((times == times.astype("datetime64[D]")).all())
 
 
-def entry_line(column: nw.Series) -> DayLine:
+def entry_line(column: nw.Series, role: str = "exposed") -> DayLine:
     """The day each unit entered, for counting arms by day, of a column without nulls. A time with a
     zone counts on its day in UTC, as in a warehouse, unless all are midnight in their zone; a text on
     the day it begins with, and a part of a day as that day.
@@ -110,9 +110,9 @@ def entry_line(column: nw.Series) -> DayLine:
         column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
     elif column.dtype == nw.String and len(column) and ISO.match(column[0]):
         column = column.str.slice(0, 10)
-    line = read_line(column, "exposed")
+    line = read_line(column, role)
     # Within a time in seconds, say, an arm may be written at once.
-    _check_counted(line, "exposed", column)
+    _check_counted(line, role, column)
     return line._replace(number=np.floor(line.number)) if line.number.dtype.kind == "f" else line
 
 
@@ -307,10 +307,8 @@ class DayPanel:
         """The units whose days could all be seen by the last day the metric has a value (§1.5)."""
         if self.exposed is None or not self.units:
             return np.ones(self.units, dtype=bool)
-        edge, last = self.line[-1], 0
+        edge, last = self.line[-1], wait_of(metric)
         if windowed(metric):
-            first, after = metric.band or (0, metric.days)
-            last = first if after is None else after - 1
             for name in numbers:
                 seen = self.day[~np.isnan(numbers[name])]
                 edge = min(edge, self.line[seen.max()]) if len(seen) else edge
@@ -386,6 +384,15 @@ class DayPanel:
 
 def windowed(metric: Metric) -> bool:
     return metric.days is not None or metric.band is not None
+
+
+def waited(first: int, after: int | None) -> int:
+    """The last day after entry that a window from `first` up to `after`, without it, rests on."""
+    return first if after is None else after - 1
+
+
+def wait_of(metric: Metric) -> int:
+    return waited(*(metric.band or (0, metric.days))) if windowed(metric) else 0
 
 
 def read_panel(

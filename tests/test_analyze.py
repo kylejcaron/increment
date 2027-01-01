@@ -607,7 +607,7 @@ PROMISED = "analyze sample_size power mde load mean ratio conversion Spec Random
 PROMISED += "Sequential Exposures Metric Result Plan Decision IncrementError InvalidArgument InvalidDefinition "
 PROMISED += "InvalidData Unsupported OutOfRange StaleArtifact Store"
 EXPERIMENTAL = "summarize Summary quantile retention custom funnel long_term "
-EXPERIMENTAL += "Encouragement Interleaved Observational explain"
+EXPERIMENTAL += "Encouragement Interleaved Observational explain Traffic"
 
 
 def test_the_package_has_the_names_of_the_page_and_no_others():

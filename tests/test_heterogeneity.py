@@ -1100,6 +1100,18 @@ def test_a_pair_of_typed_baselines_is_sized_beside_a_long_term_metric():
     assert (plan.n_total, plan.power) == (plain.n_total, plain.power)
 
 
+def test_two_segments_sized_together_take_no_traffic():
+    pair = HET.Pair(MEAN, shares=HALVES)
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.sample_size(pair, lift=0.1, traffic=incr.Traffic.weekly(35_000))
+    assert (refused.value.field, refused.value.route) == ("traffic", "without traffic=")
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.power(pair, lift=0.1, n_total=400, weeks=2)
+    assert (refused.value.field, refused.value.route) == ("weeks", "without weeks=")
+    assert incr.power(pair, lift=0.1, n_total=400).n_total == 400
+    assert incr.sample_size(pair, lift=0.1).n_total
+
+
 def test_a_pair_of_segments_is_sized_on_whole_cells():
     pair = HET.Pair({"us": MEAN, "eu": incr.Baseline.mean(10.0, 10.0)}, shares=HALVES)
 

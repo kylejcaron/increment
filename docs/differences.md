@@ -423,7 +423,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | a look at the new units alone | pass every unit at every look | |
 | the uptake with its own level in a plan with looks | `incr.conversion` of the uptake column in a plan of its own | uptake selected together with the outcomes |
 | `select_exploratory_family` | `role="secondary"` in one call | a selection over several results |
-| `power_curve`, `duration_days` | a loop over `incr.power`; a division | |
+| `power_curve`, `duration_days` | a loop over `incr.power`; `traffic=` and `Plan.days` | a table of power by week |
 | clusters that are partly eligible, in a typed baseline | `incr.Baseline.from_data` | planning it from known numbers |
 | a baseline from a published mean and variance with their confidence | `incr.Baseline.from_data` on the pilot, or the numbers alone | the allowance for the pilot's own error |
 | the bound on power under a declared variance for switchbacks | a shared schedule or a coin | a guarantee that rests on a number nobody can state |

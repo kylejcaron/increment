@@ -97,6 +97,10 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - A plan is as good as the numbers it starts from. From 1,000 users of whom 5% buy, one plan in three has less than 70% power where 80% was asked. A note gives the range.
 - It assumes that a lift multiplies every value.
+- A plan's days rest on past entry events, never projected past them, or on one number a week, and count only the windows the plan is given: [how many days](guides/planning.md#how-many-days).
+- If a trigger can fire days after assignment, those days are not counted, as a window starts at the trigger: run the experiment longer by the longest delay you expect.
+- A plan reads its baseline as given. Users of a short run can differ from those of a long one: in a made-up log, a plan read over one week and run over eight had 0.70 power where 0.80 was planned.
+- The number of looks does not follow the days: declare `looks=` as you will look.
 - It takes values to be close to normal. With skewed values, such as revenue that is zero for half the users, the test finds a lift more often than planned when arms are small or unequal: 0.90 where 0.80 was planned with 120 against 30 users and a spread as large as the average. It rarely finds less: 0.098 where 0.108 was planned with 40 against 10 users at +30%.
 - A lift so large that its planned error on the log scale is above a quarter, about +100% at 80% power, is found less often than planned: 0.67 where 0.80 was planned with 10 users an arm and a spread as large as the average.
 - With few whole clusters a plan promises too much: where clusters' totals vary as much as their average, 0.73 is found where 0.80 is planned with 8 clusters an arm (+87%), and 0.76 with 20 (+43%). With a spread of half the average it is 0.78 with 8 (+37%) and 0.81 with 20 (+19%).

@@ -219,7 +219,7 @@ Found while writing this note:
 | 0.1 | Route | Lost |
 |---|---|---|
 | `mde_relative` beside a size or a power | `incr.mde` (ruled, planning) | |
-| `power_curve`, durations | a loop over `incr.power`; a division | |
+| `power_curve`, durations | a loop over `incr.power`; `traffic=` and `Plan.days` | |
 | a segment family planned through the full constructor | the spec without `by=` and `segments=`, `alpha=` divided by the segments, and the units of one segment | for a one-sided test this gives 11 to 15% too few units: a look spends `α` on a segment and `2α` on a metric alone. The same metric as the only `role="secondary"`, with `fdr=` that divided level, gives the right size |
 | an uptake policy counted in the family of secondaries | one more secondary in the spec | |
 | `increment.power.sequential`: boundaries, power and expected share for a drift; enclosures | `Boundary.tuned(...).square(...)` is not public | numbers for a drift without a metric |
@@ -238,3 +238,7 @@ Found while writing this note:
 | `lift`, `power`, `alpha`, `alternative` | as without looks; `alpha` is the metric's level |
 | `sequential` | the `Sequential` to declare |
 | `basis` | `"asymptotic"`, for both methods: a Normal calculation |
+
+## 12. Days (0.2)
+
+The chance `p_k` to stop at each look, and the share `c_k` of the planned units come by then, are `Stop.looks`, from the loop of §4 that also gives `n_expected`. The chance that no look stops is added to the last. `days_expected` weighs the day of each look by that chance (planning note, §14).

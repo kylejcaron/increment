@@ -34,7 +34,7 @@ from increment.compare import UNRELIABLE, log_ratio
 from increment.errors import OutOfRange, refuse
 from increment.metrics import Metric, written
 from increment.numerics import ALIKE, critical, lift_interval
-from increment.pilot import Pilot, values_of
+from increment.pilot import Pilot, measured_waits, read_triggered, values_of
 from increment.planning import Plan, Request, arm_sizes, plan_for, refuse_effect
 from increment.spec import Spec
 from increment.summary import Summary
@@ -342,7 +342,8 @@ def baseline(data: object, metric: Metric, spec: Spec) -> QuantileBaseline:
     low, high = ranks(len(values), metric.q, 0.05)
     # The width is a sum of high - low gaps between values, and the size needed goes with its square:
     # it is as unsure as a Normal variance with half as many degrees of freedom.
-    rests = Pilot(metric=metric, variance=1.0, units=len(values), df=(high - low) / 2.0)
+    df, waits, triggered = (high - low) / 2.0, measured_waits(data), read_triggered(data)
+    rests = Pilot(metric, 1.0, len(values), df, waits=waits, triggered=triggered)
     return QuantileBaseline(metric.q, values, eligible, rests)
 
 

@@ -81,6 +81,7 @@ if TYPE_CHECKING:  # every public name and namespace once more, for type checker
     from increment.spec import Spec as Spec
     from increment.store import Store as Store
     from increment.summary import Summary as Summary
+    from increment.traffic import Traffic as Traffic
     from increment.warehouse import measure as measure
     from increment.warehouse.exposures import Exposures as Exposures
     from increment.words import explain as explain
@@ -100,6 +101,7 @@ _HOMES = {
         "result": ("Result", "load"),
         "spec": ("Spec",),
         "summary": ("Summary",),
+        "traffic": ("Traffic",),
         "words": ("explain",),
     }.items()
     for name in names

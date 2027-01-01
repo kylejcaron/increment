@@ -3,8 +3,10 @@ what is declared from a plan, and the refusals.
 """
 
 import math
+from datetime import date, timedelta
 
 import numpy as np
+import polars as pl
 import pytest
 from scipy import integrate, optimize, special, stats
 
@@ -38,6 +40,20 @@ def ends(level, looks, tuned=0.05):
     """The boundary on the standardized estimate at each of equally spaced looks."""
     squares = (Boundary.tuned(tuned, looks, k).square(level) for k in range(1, looks + 1))
     return [math.sqrt(float(square)) for square in squares]
+
+
+def traffic(counts):
+    """Read from a log of one row per unit, on the day it came: `counts[d]` units on day d + 1."""
+    days = [
+        date(2025, 3, 3) + timedelta(days=day) for day, n in enumerate(counts) for _ in range(n)
+    ]
+    log = pl.DataFrame({"user": range(len(days)), "on": days})
+    return incr.Traffic.from_data(log, unit="user", date="on")
+
+
+# 500 units are in by day 3 and 1,000 by day 13: the curve bends, so the mean of the days differs
+# from the days of the mean units.
+BENDING = traffic([300, 150, 100, 80, 70, 60, 50, 50, 50, 25, 25, 25, 25, 25, 25, 25])
 
 
 # The chance to stop
@@ -113,12 +129,17 @@ def test_two_looks_are_an_integral_over_the_first(side):
         return integrate.quad(at, -first, first, epsabs=1e-13)[0]
 
     above, below = z.sf(first) + then(True), z.cdf(-first) + then(False)
-    found = incr.power(MEAN, spec(looks=2, alternative=side), lift=lift, n_control=n)
+    found = incr.power(
+        MEAN, spec(looks=2, alternative=side), lift=lift, n_control=n, traffic=BENDING
+    )
     chance = {"two-sided": above + below, "greater": above, "less": below}[side]
     assert found.power == pytest.approx(chance, rel=1e-9)
     # A crossing on either side stops the experiment, also one that the test does not look for.
     stopped = z.sf(first) + z.cdf(-first)
     assert found.n_expected == round(n * stopped + 2 * n * (1 - stopped))
+    # Each look's chance to stop at that look's day: 500 units by day 3, all 1,000 by day 13.
+    assert (found.days, found.entry_days) == (13, 13)  # at most, and not rounded to a week
+    assert found.days_expected == round(stopped * 3 + (1 - stopped) * 13)
 
 
 @pytest.mark.slow
@@ -206,6 +227,13 @@ def test_a_look_with_fewer_than_twenty_units_an_arm_gives_no_verdict():
     assert caught.value.field == "n_control"
     counted = incr.power(RATE, spec(method="exact"), lift=8.0, n_control=19)
     assert counted.power > 0.5
+
+
+def test_when_only_the_last_look_can_stop_the_days_on_average_are_the_most():
+    few = incr.power(MEAN, spec(looks=4), lift=0.5, n_control=26, traffic=incr.Traffic.weekly(70))
+    assert (few.n_expected, few.days, few.days_expected) == (52, 6, 6)  # 10 a day: day 6
+    weeks = incr.power(MEAN, spec(looks=2), lift=0.1, traffic=BENDING, weeks=2)
+    assert (weeks.n_total, weeks.days) == (1_035, 14)  # the 1,035 in by day 14 are in on day 14
 
 
 # The search, and what a plan declares

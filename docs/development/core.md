@@ -54,6 +54,7 @@ data + spec
 | `table_checks.py`, `columns.py` | the checks of a table in memory, each refused with the way to mend it; one column, whichever library holds it |
 | `unit_table.py` | one row per unit: clusters, unassigned units, missing values, `cap` and `floor`, and the sums of each group |
 | `summary.py` | `incr.Summary`: sums per arm without the rows, from a table or typed by the user |
+| `traffic.py` | the units that would enter, and the days of a plan |
 | `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the rule for a denominator too close to zero, which looks and switchbacks call; the notes on covariate balance, few clusters and a skewed denominator; the fit of two arms over their clusters' totals |
 | `exact.py` | the finite-sample conversion test |
 | `pool.py` | estimates read together, each with its error, known or of given degrees of freedom: whether they differ, their spread, their pooled mean and each shrunk toward it |
@@ -84,6 +85,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | the switchback laws, `incr.switchback.draw`, `Schedule`, `unusable_chance` | the switchback unit |
 | `Exposures`, `incr.measure` with its `days=`, `band=` and `pre_days=`, `incr.warehouse.load` | the warehouse unit, through `read`. There is no artifacts module: a pinned copy is a table the user saves from `exposures.units(keep=)`, or a saved `Summary` |
 | `sample_size`, `power`, `mde`, `Baseline`, `Plan` | `planning.py`; its formulas in `closed_form.py`, conversions tested exactly in `exact_power.py`; and a unit's `solve` and `baseline` |
+| `incr.Traffic`, `traffic=`, `weeks=`, `Plan.days` | `traffic.py`; the warehouse unit's `traffic`, the sequential unit's `stops` |
 | `incr.load`; a result's `to_frame`, `row`, `save` | `result.py`, and a unit's `load` |
 | a metric's `name`; `Spec.replace`, `Spec.from_dict` and saving | `metrics.py`; `spec.py`, and a unit's `load` |
 | `incr.health`, `heterogeneity`, `targeting`, `surrogate`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |

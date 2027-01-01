@@ -211,6 +211,8 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
 
+With `traffic=`, which is `incr.Traffic.weekly(<users new to the experiment a week>)` or `incr.Traffic.from_data(<visits>, unit=<a column>, date=<a column>)`, a plan also says how many days the experiment takes, and `incr.power` and `incr.mde` take `weeks=` in place of a size: [how many days](guides/planning.md#how-many-days). `incr.Traffic` is experimental: its keywords may change in a release, as with every name but `analyze`, the results, the three solvers and the errors.
+
 ## 7. What if the events are in a warehouse?
 
 Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent. For means, conversions and ratios only totals come back, except a covariate with whole clusters, which fetches a row per cluster; percentiles, several covariates, a category as covariate and looks fetch a row per user ([how much that is](guides/warehouse.md)).
@@ -494,6 +496,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take a covariate only as numbers, without `"indicator"`, and no `trend=`, and a window (`days=`, `band=`) or retention only from a warehouse; an encouragement read once takes `band=` only on a warehouse measure; `trend=` takes no cap, and a covariate only from a warehouse.
 
 A step of `incr.funnel` is a conversion and the rate between two steps a ratio, so they combine as those columns say. A rate that refuses refuses the call: with exact looks, or an encouragement with `exclusion=`, then name the shares alone, with `incr.conversion`.
+
+`traffic=` and `weeks=` of a plan work with whatever the three solvers size, with or without looks. They are refused for whole clusters, a switchback and two segments sized together, which have no days, and the traffic cannot be read from a `Summary` or an `Exposures`.
 
 ## The words in a result
 
