@@ -16,8 +16,9 @@ The answer of 0.1 is wrong, or wrong in some cases. Mostly it gives no warning.
 | set a margin on a secondary metric while the whole plan is one-sided | the margin can be tested on the wrong side, and harm reported as a finding | a margin always asks "is it not worse?" |
 | look one way at a secondary judged on the difference: its margin is in the metric's units, or control's average is not above zero | the end that decides is held to half the level: p = 0.036 at 0.05, selected, and "inconclusive" | the end has the level of the p-value, so the two agree: a finding, beside a 90% interval |
 | set `margin_lift=` on a conversion that nobody in control has | the difference is shown beside the p-value of the lift: 0 against 2 of 50 reads -1.3 to 11.4 points | the lift is shown, which was tested: no estimate, a lower end of the interval; the difference is in full detail |
-| have a conversion that nobody in control has | the interval of the difference beside the p-value of another test, and the two disagree: 0 against 9 of 200 reads 2.4 to 8.3 points beside p = 0.095 and "inconclusive" | both from one exact test of the difference: 2.0 to 8.4 points, p = 0.002, `higher` |
+| have a conversion that nobody in control has | the interval of the difference beside the p-value of another test, and the two disagree: 0 against 9 of 200 reads 2.4 to 8.3 points beside p = 0.095 and "inconclusive" | the lift, shown and tested: no estimate, a lower end of +182%, p = 0.002, `higher`; the difference, 2.0 to 8.4 points, is in full detail |
 | read `confidence` on a one-sided row with one end, of few conversions or of clusters | 0.90, though the one end shown holds in 95% | 0.95, as in every other row with one end |
+| read a one-sided row of few conversions that was not selected, a guardrail or a test of one side alone | one end | both ends, each of which fails in 5%, at a confidence of 0.90, as with many conversions |
 | have a control average at or below zero, with clusters, in an observational design or in a look with the large-sample method | a lift over a negative base, whose sign contradicts the arm averages: from -10 to -5 reads -50% | no lift; the difference is shown and tested, reason `nonpositive_mean`; in a look, a metric with `margin_lift=` gets no verdict there, and one with `margin_diff=` does |
 | pass totals of your own of which one is of nobody or lacks its spread | the call is refused | that row gives its reason, `no_values` or `unknown_spread`, as for the same users in a table, and the others stand |
 | have a secondary with fewer than two units in an arm | the call is refused | that row gives its reason, counts among the secondaries and is not selected; the others stand |
@@ -86,6 +87,7 @@ The answer of 0.1 is wrong, or wrong in some cases. Mostly it gives no warning.
 | look from the second unit on with the large-sample method | up to 18% false alarms instead of 5% | no verdict before 20 units in each arm, or more at a stricter level: 40 at 0.5%, 80 at 0.05% |
 | continue a saved look after changing a cap, or the units it had used | often accepted without a word | refused |
 | have units in a segment that the plan does not name | nothing is said, so a misspelled segment stays empty | the note `unplanned_segments` |
+| look one way, or at a guardrail with a margin, while the experiment runs (here at `alpha=0.05`; several primaries or treatment arms divide a primary's level, and its confidence rises) | one end at a confidence of 0.95; a guardrail shows the lower end, or the upper one when it reads `worse`, and with the large-sample method such a row is sure of 0.90 only | both ends: at 0.90 with the large-sample method for a primary or a guardrail, at 0.95 with the exact one; a secondary or a corrected segment reads 1 minus the level its interval was cut at, and keeps one end only where it was selected and cut again |
 
 ### Sizes and power
 
@@ -93,7 +95,7 @@ The answer of 0.1 is wrong, or wrong in some cases. Mostly it gives no warning.
 |---|---|---|
 | size from a pilot whose covariate served only a second, secondary method | sized as if the covariate decided: 544 units where 1,944 are needed | sized for the test that decides |
 | size a plan with looks and the large-sample method | sized on another scale than the looks test: with 10% treated, 80% power is promised and 63 to 76% given; at equal shares up to three times too large | sized on what the looks test |
-| size a plan with looks, unequal arms and skewed values | the skewness is not known: under a rule that keeps to `alpha`, plans for 80% power gave 25 to 93% | counted: the plan reads the skewness from past users, or takes `skewness=`, and says when it has neither; 77 simulated plans for 80% power gave 79.6% or more |
+| size a plan with looks, unequal arms and skewed values | the skewness is not known: under a rule that keeps to `alpha`, plans for 80% power gave 25 to 93% | counted: the plan reads the skewness from past users, or takes `skewness=`, and says when it has neither; 77 simulated plans for 80% power gave 79% or more |
 | size a secondary metric | sized at `fdr` divided by the number of secondaries, though no row is judged above `alpha`: 1,244 per arm where 1,579 are needed | sized at the level it is judged at |
 | size from a pilot in which half of the users have no value, with `missing="skip"` | counts only users with a value but says users to enroll: 53% power where 80% is promised | `eligible` is read from the pilot, and all users are counted |
 | ask for the smallest lift of a conversion at some sizes: 12,000 to 14,000 per arm at a rate of 6%, 80,000 at 1%, 3,000 at 50% | refused, though the power at the same sizes is given | answered wherever a power is; where both answer, the lifts agree to seven digits |
@@ -324,7 +326,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | You | 0.1 | 0.2 | Why |
 |---|---|---|---|
 | apply a rule that the held-out units did not confirm | it predicts | refused, unless you say `unconfirmed=True` | |
-| check a ranking | a Normal approximation; over clusters a bootstrap, or clusters deleted in turn | the arms are drawn again 4,999 times, so `p_value` stops at 0.0002; of 40 shops with a strong ranking 56% are confirmed for 61% | right for skewed values, unequal arms and few clusters |
+| check a ranking | a Normal approximation; over clusters a bootstrap, or clusters deleted in turn | the arms are drawn again 4,999 times, so `p_value` stops at 0.0002; with 40 shops and a strong ranking 61% of experiments are confirmed, 56% before | right for skewed values, unequal arms and few clusters |
 | read the errors of `fit` over clusters | sums over clusters | the same, corrected for how much each cluster draws the fit to itself, with fewer degrees of freedom | false alarms with few shops |
 | split units into the half that fits and the half that judges | by an odd or even hash; a seed where a share is chosen | dealt to both halves by arm, in the order of the hash | the halves are equal, and there is no seed to try again with |
 | apply a rule over drawn clusters to new users | the share of the clusters in that table | clusters whose mean prediction is above the cut found in the experiment | the same rule as for single users |

@@ -180,6 +180,15 @@ def test_the_panel_has_the_values_the_margin_and_the_test():
     assert "Owner Ann" in page.held["readout"]
 
 
+def test_a_metric_shows_its_authors_words_before_the_line_from_its_options():
+    told = incr.mean("spend", cap=20.0, description="Revenue in the first 14 days")
+    shown = read(table(), spec(metrics=[told])).held["panel"]
+    assert "Revenue in the first 14 days" in shown and "Values above 20 cut to it" in shown
+    assert "Average of spend per unit" not in shown
+    made = read(table(), spec(metrics=[incr.mean("spend", cap=20.0)])).held["panel"]
+    assert "Average of spend per unit; values above 20 cut to it" in made
+
+
 def test_every_result_can_be_saved_with_every_number_unrounded():
     result = incr.analyze(table(), spec())
     page = read(table(), spec())
@@ -247,6 +256,20 @@ def test_the_days_of_six_arms_have_lines_that_differ_and_a_gap_where_there_is_no
     absolute = page.page.partition('data-when="slice:all mode:absolute')[2].partition("</table>")[0]
     assert len(set(re.findall(r'<polyline[^>]* stroke="([^"]+)"', absolute))) == 7
     assert "2 of 5 days have no value." in page.held["explore"]
+
+
+def test_a_conversion_that_nobody_in_control_has_shows_its_lowest_lift_and_each_arms_days():
+    frame, plan = panel()
+    frame = frame.with_columns(at=START, bought=(pl.col("arm") == "new") & (pl.col("id") % 3 == 0))
+    metric = incr.conversion("bought", role="primary", better="higher")
+    page = read(frame, plan.replace(metrics=[metric]))
+    row = incr.analyze(frame, plan.replace(metrics=[metric])).row()
+    assert row.effect is None
+    assert f"[{row.effect_lower:+,.1%}, ∞)" in page.held["readout"]
+    cumulative = page.held["explore"].partition("Daily")[2]
+    assert "Not available" in cumulative  # no day has a lift to draw
+    absolute = page.page.partition('data-when="slice:all mode:absolute')[2].partition("</table>")[0]
+    assert absolute.count("<polyline") == 2  # the days of both arms are drawn all the same
 
 
 def test_the_checks_say_whether_the_data_is_in_order_and_when_it_was_not():
@@ -385,12 +408,10 @@ def test_a_warehouse_gives_the_page_its_table_would():
     # A trigger changes who is compared, and not whose arms are shown by day: everyone assigned.
     log = logged(table())
     fires = incr.measure.occurred(log.measures["spend"].events, where=_.amount > 10)
+    health = [read(one, plan).held["health"] for one in (replace(log, trigger=fires), log)]
+    assert "Days read: Spend" in health[0]  # by the name the page gives it, not the code's
     picked, every = (
-        read(one, plan)
-        .held["health"]
-        .partition("Allocation over time")[2]
-        .partition("Other checks")[0]
-        for one in (replace(log, trigger=fires), log)
+        said.partition("Allocation over time")[2].partition("Other checks")[0] for said in health
     )
     assert "50.0%" in picked and picked == every
     assert "Effects by day, completed: back" in left.held["readout"]

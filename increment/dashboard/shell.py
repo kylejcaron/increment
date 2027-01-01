@@ -49,7 +49,7 @@ def show(
     trend: str | Sequence[str] = (),
     parts: str | Sequence[str] | None = None,
     title: str = "Experiment",
-    description: str = "",
+    description: str | None = None,
     symbols: Mapping[str, str] | None = None,
     about: Mapping[str, str] | None = None,
     css: str = "",

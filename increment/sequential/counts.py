@@ -62,15 +62,22 @@ class SeenCounts:
         """The evidence against the null; infinite when the null cannot give these counts."""
         return self.log_predicted - self._log_best(1.0 + test.null, test.side)
 
+    def spent(self, test: Test) -> float:
+        """The level a test's set is cut at: one minus the confidence its row reads.
+
+        Both ends of a two-sided set spend the whole level: at the true ratio one and the same
+        process bounds both (§2.4).
+        """
+        return test.level
+
     def cut(self, test: Test) -> LiftBounds:
         """The lifts not ruled out at the level of a test, and its verdict."""
-        # Both ends of a two-sided set spend the whole level: at the true ratio one and the same
-        # process bounds both (§2.4).
-        needed = -math.log(test.level)
-        lower, upper = None if test.side == "less" else -1.0, None  # an end not looked for is open
-        if test.side != "less" and self.x_t:
+        needed = -math.log(self.spent(test))
+        side = test.side if test.opens else "two-sided"  # only a selected row opens an end
+        lower, upper = None if side == "less" else -1.0, None  # an end not looked for is open
+        if side != "less" and self.x_t:
             lower = down(Fraction(self._end(needed, "greater")) - 1)
-        if test.side != "greater" and self.x_c:
+        if side != "greater" and self.x_c:
             end = self._end(needed, "less")
             upper = up(Fraction(end) - 1) if end < math.inf else None
         pieces = ((lower, upper),)

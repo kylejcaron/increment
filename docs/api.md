@@ -430,11 +430,12 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `sequential` | `incr.Sequential(...)`: a plan of several looks | one look | |
 | `previous`, `freeze` | the look before; metrics that keep to its units from now on. Only for `analyze` | | `previous` from the second look on |
 
-**A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
+**A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), `description`, one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
 
 | Keyword | Values | Default |
 |---|---|---|
 | `name` | what its row is called | the column, or `numerator/denominator` |
+| `description` | what it measures, in your words. The dashboard shows it when a reader clicks the metric | the dashboard says it from the options |
 | `role` | `"primary"` and `"guardrail"` decide, `"secondary"` informs | reported as it is, and decides nothing |
 | `better` | `"higher"` or `"lower"`; required for a guardrail, and for a primary to `pass` | findings read `higher` or `lower` |
 | `margin_lift`, `margin_diff` | the loss you accept, as a fraction of control or in the metric's units. A guardrail needs one of them; any other metric with one is tested for being no worse, too, instead of for a change | |
@@ -497,7 +498,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |
 | `lift` | treatment over control minus one, so 0.05 is 5% more |
 | `diff` | treatment minus control, in the metric's units |
-| `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end |
+| `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end. It is higher where the level is divided among several rows, and at a look where both ends share the level, as with the exact method. A two-sided row with one end, as a conversion that nobody in control has, shows 0.975 at `alpha=0.05`, and 0.95 at a look |
 | `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect. In a conversion tested exactly, 2e-09 or less means at most that |
 | `finding` | `higher`, `lower` are conclusions given when the metric does not say which way is good, and `better`, `worse` when it does (`worse` with a margin means beyond it); `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic and for a long-term row without a role |
 | `reason` | why a number on the row is missing |
