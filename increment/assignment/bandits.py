@@ -655,9 +655,7 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
         kind = kinds.get(name) if frame is None else holds(frame[name])
         if kind == "category" and frame is not None and _mixes(frame[name]):
             route = f"arms=<the table with {name!r} as text>"
-            reason = (
-                "its cells mix text with numbers or truth values, and a group splits on one kind"
-            )
+            reason = "its cells hold more than one kind of value, and a group splits on one kind"
             refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
         if kind in ("category", "number", "boolean"):
             continue
