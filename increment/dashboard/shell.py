@@ -46,7 +46,7 @@ def show(
     spec: incr.Spec | None = None,
     *,
     by: str | Sequence[str] = (),
-    trend: str | Sequence[str] = (),
+    trend: str | Sequence[str] | None = None,
     parts: str | Sequence[str] | None = None,
     title: str = "Experiment",
     description: str | None = None,
@@ -59,8 +59,9 @@ def show(
 
     `data` and `spec` are those of `incr.analyze`; the page then also has the effects by each column
     in `by`, those by day for each `trend` when the data has days ("completed" counts a unit once its
-    metric's window is over; left out, every trend that says something of its own), and the checks
-    of the data. A `by` in the spec is shown too; a `trend` in it is the only one shown.
+    metric's window is over; left out, every trend that says something of its own; `trend=[]` leaves
+    the days out), and the checks of the data. A `by` in the spec is shown too; a `trend` in it is
+    the only one shown.
     In place of data it takes a result or a list of them, such as a look or one loaded from a file,
     and shows what they hold.
 
@@ -74,7 +75,7 @@ def show(
     `about` is what a reader should know of the experiment, by name. `css` is added after the page's
     own style, whose colours are the variables at its top.
     """
-    trend = (trend,) if isinstance(trend, str) else tuple(trend)
+    trend = None if trend is None else (trend,) if isinstance(trend, str) else tuple(trend)
     shown = interactions is not None
     named = _parts(parts, by=by, trend=trend, interactions=shown)
     if shown:
@@ -142,7 +143,7 @@ def _views(
     data: object,
     spec: incr.Spec | None,
     by: str | Sequence[str],
-    trend: Sequence[str],
+    trend: Sequence[str] | None,
     *,
     explore: bool,
 ) -> views.Views:

@@ -103,7 +103,7 @@ def of_data(
     data: object,
     spec: incr.Spec | None,
     by: Sequence[str],
-    trend: Sequence[str],
+    trend: Sequence[str] | None,
     *,
     explore: bool = True,
 ) -> Views:
@@ -115,8 +115,9 @@ def of_data(
     plan = spec.replace(by=None, trend=None)
     # How segments are corrected says nothing of rows for all units, where it can be refused.
     by_day = plan.replace(segment_correction=None, segment_fdr=None)
-    asked = [spec.trend] if spec.trend else [incr.Spec(trend=one).trend for one in trend]
-    trends = (asked or list(TREND)) if explore else []
+    picked = [spec.trend] if spec.trend else [incr.Spec(trend=one).trend for one in trend or ()]
+    named = bool(spec.trend) or trend is not None  # None: the default, every trend
+    trends = (picked if named else list(TREND)) if explore else []
     source, summed = _read_once(data, by_day, list(columns), trends)
     views = Views(whole=incr.analyze(source, plan), saved=spec.saved)
     for column in columns:
@@ -133,7 +134,7 @@ def of_data(
             if found is not None:
                 shown.append(found)
         # Without a window every unit is complete at once: no view of its own, unless it was named.
-        if trends and not (asked or column):
+        if trends and not (named or column):
             if _counted(shown, "completed") in ([], _counted(shown, "cumulative")):
                 trends.remove("completed")
                 shown[:] = [one for one in shown if one.spec.trend != "completed"]
@@ -142,6 +143,9 @@ def of_data(
     views.shares = views.ask(SHARES, lambda: incr.health.by_day(data, plan))
     if explore and not columns:
         views.missing.append(Missing((SEGMENTS,), "no column was named", "by='<column>'"))
+    if explore and named and not picked:
+        route = "trend='daily', or leave trend= out for all three"
+        views.missing.append(Missing((DAYS, SPLIT_DAYS), "no trend was asked for", route))
     return views
 
 

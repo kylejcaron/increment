@@ -4,6 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- `incr.dashboard.show` and `html` with `trend=[]` leave the day views out, and the page says why; before, `trend=[]` drew all three, as the default does. The default is unchanged.
 - `incr.analyze` over an `incr.Exposures` takes a metric's `days=` or `band=` when it is the window of its measure, so a spec planned with that window reads as it is. Another window is refused with both windows named. No number changes.
 - A metric's `days=` or `band=` on a column of the log, which has no window, is refused with the way that works, where it was dropped without a word. No number changes.
 - A bandit refuses whole clusters with the way that works: `incr.analyze` with `design=incr.Randomized(cluster=...)`. It said `without cluster=`, which made a bandit count the rows of a table of stores as users. No number changes.
