@@ -79,7 +79,7 @@ For every law the estimate is a mean over **independent replicates**; the varian
 
 ### 2.1 Point, variance, degrees of freedom (paired and fixed-count laws)
 
-Point `x̄`, `M2 = Σ(x_i − x̄)²`, `SE = sqrt(M2) / sqrt(n−1) / sqrt(n)` (three separate square roots), `dof = n − 1`, reference Student t (`con:1242-1399`, `con:1286`). The arithmetic differs by law and changes the last bits:
+Point `x̄`, `M2 = Σ(x_i − x̄)²`, `SE = sqrt(M2) / sqrt(n−1) / sqrt(n)` (three separate square roots), `dof = n − 1` (`con:1242-1399`, `con:1286`). The statistic `t = (point − null)/SE` is judged against the schedules the law could have drawn (§4.2.1), not against Student t; only a cycle of more than 64 periods for control and the arm keeps the t. The arithmetic differs by law and changes the last bits:
 
 - **Paired laws.** Each `x_i` is formed exactly and rounded once to a float (`sb:1689-1694`, `sb:1839-1840`). With replicates in text order of their key (unit text; block number as text) and `x_1` the first: `res_i = x_i − x_1`, `mean = fsum(res)/n`, `M2 = fsum((res_i − mean)²)`, point `= fsum(x_1, mean)` (`con:726-740`, `con:810-831`, `con:1277`).
 - **Fixed count.** Exact throughout: `x̄ = Σx_i / n` and `M2` as rationals, each rounded once (`uc:69-90`, `sb:2474-2476`). The exact `x̄` is kept as the test centre (§4.2).
@@ -119,7 +119,7 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 
 | Kind | Period value | Estimator | Method label | Cite |
 |---|---|---|---|---|
-| mean | retained total | §2 | `switchback_unit_t` / `switchback_block_t` | `con:1363-1364` |
+| mean | retained total | §2, §4.2.1 | `switchback_unit_schedule` / `switchback_block_schedule`; `switchback_unit_t` / `switchback_block_t` past 64 periods | `con:1363-1364` |
 | conversion | any-event indicator | §2 on the 0/1 values (a difference of proportions of periods) | same | `sb:1718` |
 | ratio | numerator and denominator totals | §3.1, or §3.3 under a window law | `switchback_ratio_delta_t` | `cres:107-112` |
 | forecast-adjusted mean | retained total, plus one forecast per period | §3.2, or §3.4 under a window law | `switchback_cuped_jackknife_t` | `cres:113-118` |
@@ -177,8 +177,8 @@ One slope per arm, shared by all series. A lone series needs 3 windows per arm (
 
 | Row | Bounds | One-sided plan shows | Cite |
 |---|---|---|---|
-| paired unit-t / block-t | `point ∓ q·SE` in floats | both bounds (a central interval at `1 − 2α`), no open side | `con:997-1024`, `con:1317-1334` |
-| fixed count | `↓(x̄ − F(q)F(SE))`, `↑(x̄ + F(q)F(SE))` from the exact `x̄` | both bounds, no open side | `uc:93-112` |
+| paired or fixed-count mean and conversion | the effects not ruled out (§4.2.1), at level `α` two-sided, `α` on each side one-sided | one bound on its side; the other end stays open | `redraw.py` |
+| the same past 64 periods | `point ∓ q·SE` | both bounds, no open side | `con:997-1024` |
 | ratio, forecast-adjusted, window | the same outward form from the exact centre | one bound; `open_side = "upper"` for `greater`, `"lower"` for `less` | `con:1615-1650` |
 | envelope | §4.6 | one bound, open side as above | `con:1078-1088` |
 | any row with `SE = 0` | none (§5) | — | `con:1302-1303` |
@@ -189,13 +189,29 @@ A one-sided row whose own level is `0.5` or more is refused (`decision.arm_decis
 
 | Row | Statistic and tail | Cite |
 |---|---|---|
-| paired unit-t / block-t | `z = (point − null)/SE` in floats; `greater`: `t.sf(z)`, `less`: `t.cdf(z)`, two-sided: `2·t.sf(abs(z))`, `dof = n−1` (scipy.stats) | `res:2871-2882`, `res:3304-3320` |
-| fixed count, ratio, forecast-adjusted, window | `z = float((centre − F(null)) / F(SE))` from the exact centre; `greater`: `stdtr(dof, −z)`, `less`: `stdtr(dof, z)`, two-sided: `2·stdtr(dof, −abs(z))` (scipy.special). Stored as `residual_p_value`; `residual_side` is the sign of the exact `centre − null` (`greater`, `less`, `split`) | `uc:115-134`, `con:1687-1693` |
+| paired or fixed-count mean and conversion | the share of schedules at least as far out (§4.2.1) | `redraw.py` |
+| ratio, forecast-adjusted, window, and past 64 periods | `z = float((centre − F(null)) / F(SE))` from the exact centre; `greater`: `stdtr(dof, −z)`, `less`: `stdtr(dof, z)`, two-sided: `2·stdtr(dof, −abs(z))` (scipy.special). Stored as `residual_p_value`; `residual_side` is the sign of the exact `centre − null` (`greater`, `less`, `split`) | `uc:115-134`, `con:1687-1693` |
 | envelope | §4.6 | `con:1090-1104` |
 
 The paired p-value is not a row field: it is computed when the result frame is built, and the frame has a `p_value` column only if some row is fixed-count, per-window, ratio or forecast-adjusted (`cres:1364-1376`). Significance is `p < α` where a residual p-value exists, else "the interval excludes the null" (`res:2885-2909`).
 
 A redrawn p-value is the share of schedules at least as far out as the estimate at the null. Past `1e100` scale units from the estimate (`redraw.FAR`), the p-value is the limit as the null goes far away (`redraw.limit_p`), so the null's square is never formed: a margin near `1e300` overflowed to `0.0` before. A schedule that leaves every replicate's contrast equal, decided in whole numbers, has `t = 0` when `|mean| <= 1e-9 · sqrt(max(1, mean², own))`, `own = p² + (pp + δ²qq)/n` being the replicates' own mean square, and `±∞` otherwise: the terms are divided by the largest of them, so rounding in a mean is of the size of `1`, however small the mean and the replicates themselves.
+
+#### 4.2.1 The test over the schedules (paired orders and fixed counts)
+
+**Schedules.** One set for each arm's pair against control, shared by its metrics. A paired law redraws each draw's order; a fixed count redraws which of the pair's positions carry the arm. A schedule is kept if the law admits it (§2.2, §2.3), so the chances of the rest are renormalised. Up to 4,096 schedules are all listed, each with its exact chance; above that 9,999 admitted ones are drawn from a fixed start, in at most 50 batches.
+
+**Pieces.** With the hypothesised effect `τ`, every treated kept window less `τ` is that window under control; under schedule `s` its treated windows get `τ` back. Each replicate contrast is then linear in `τ`, and with `δ = τ − x̄` it is `P_si + δ·Q_si`. Values are subtracted exactly, divided by their largest term, and only then made floats. With `p`, `q` the means over replicates and `pp`, `pq`, `qq` their centred sums, schedule `s` has `t_s(δ) = (p + δq) / sqrt((pp + 2δ pq + δ² qq)/(n(n−1)))`. A schedule without spread, decided in whole numbers, has `t = 0` when its mean is 0 and `±∞` otherwise.
+
+**p-value.** At `τ = null` the observed `t = (x̄ − null)/SE` is compared with every `t_s`, within a relative `1e-9`, two-sided by `|t_s| ≥ |t|` and one-sided by sign. Listed schedules give the sum of the chances of those that hit; drawn ones `(1 + count)/(M + 1)`, with standard error `p_se = sqrt(p(1 − p)/M)`. The note `draws_near_level` says when `|p − α| < 2 p_se`.
+
+**Ends.** The interval holds the effects whose p-value is at least `α`: each end is the farthest such effect on its side. A p-value need not fall steadily from the estimate, so the ends are found from the points where a schedule's membership changes, the roots of `n(n−1) SE² (p + δq)² = δ² (pp + 2δ pq + δ² qq)`, and not by halving. A side whose p-value at the far limit (`τ → ∓∞`) is at least `α` has no end; there the schedules that hit are those with `qq = 0`, `q ≠ 0` and `|q| SE sqrt(n) ≥ sqrt(pp/(n−1))`.
+
+**The smallest p-value** of a law at a size is the chance of the rarest group of schedules that tie, over the admitted chance, with `D` the number of draws (`UC`, or `C` when shared). Own paired orders at 0.5: `2^{1−D}`; shared at 0.5: `2/(2^D − 2)`; at `p ≠ 0.5`, that of the next-rarest schedule, as the schedules of one order throughout tie. A fixed count: `1/N` (`2/N` two-sided with as many periods of each arm), `N` counted by inclusion and exclusion. Several arms under a fixed count count their listed schedules.
+
+**Why a row has no interval.** `too_few_schedules`: the smallest p-value is not below `α`, or the effects at a far limit are not ruled out because too few other schedules exist (also: own orders of fewer than three units). `common_schedule`: an uneven order whose law could reach `α`, where the schedule drawn is so likely that it is not ruled out. The row then shows its estimate and p-value, and says what to run next (§4.4).
+
+A ratio and a forecast-adjusted mean keep Student t. Where the law's smallest p-value is not below `α` they show no p-value and no interval (`too_few_schedules`): the t could read below a level that no schedule of the law can reach, and would then contradict an interval that cannot end.
 
 ### 4.3 Null, sides and guardrail margins (`dec:800-1017`, `mod:1286-1319`, `mod:1754-1820`)
 
@@ -261,6 +277,30 @@ A reference is given per metric name in a mapping. Its value is a t-approximatio
 4. Residual `R = x − null·G`; `v = V0/U`. `p = 1` if `R = 0` or (one-sided) `R` is on the unfavourable side; two-sided `min(1, v/R²)`; one-sided `v/(v + R²)`. Report `↑ min(1, p + r)` as `residual_p_value`; `residual_side` is the sign of `R`.
 5. `standard_error` is the descriptive §2.1 value (null with one unit, reason `insufficient_replicates`); `dof` is null with reason `not_applicable`; lift is condition 1. Labels: `switchback_unit_variance_envelope`, `residual_chebyshev` (two-sided) or `residual_cantelli`, estimand `mean_unit_retained_window_difference`.
 
+### 4.7 Does it hold
+
+No effect, at least 1,000 experiments a case; coverage of the 95% interval unless said. "Test" is the schedule test, "t" is Student t.
+
+| Design | t | Test |
+|---|---|---|
+| own orders, 4 units × 1 cycle at 0.5 / 0.8 | 87.3% / 58.5% | 100% (no interval in 100% / 82.5%) |
+| 4 × 6 at 0.5 / 0.8 | 95.6% / 94.4% | 95.3% / 95.1% |
+| 8 × 1 at 0.5 / 0.8 | 93.6% / 82.1% | 95.5% / 100% |
+| 20 × 1 at 0.8 | 92.0% | 95.8% |
+| 20 × 6 at 0.5 / 0.8 | 94.5% / 94.9% | 94.8% / 95.4% |
+| shared, 3 units, 6 blocks at 0.5 / 6 blocks at 0.8 | 99.6% / 99.9% | 96.4% / 96.5% |
+| shared, 20 blocks at 0.5 / 0.8 | 94.3% / 93.8% | 94.3% / 95.3% |
+| share with p below 0.05: 4 × 2 at 0.5 / 6 × 1 | 4.5% / 4.9% | 4.4% / 2.9% |
+| share with p below 0.05: 4 × 2 / 8 × 1 at 0.8 | 13.9% / 18.0% | 3.6% / 1.5% |
+| coin 0.2, 92% zeros (t only) | 90.3% | 94.6% (a redraw test not shipped) |
+| forecast-adjusted mean, 8 × 1 at 0.8 (t only) | 84.9% | 98.7% (a redraw test not shipped) |
+| fixed count of control, A and B, 8 × 1 / 20 × 6 | 99.1% / 95.2% | 96.9% / 95.3% |
+| the busy period: false difference, fixed count 4 of 5, 48 shared cycles | 7.1% | 3.4% |
+
+**The lift** (effect 3): the difference's interval mapped through control's level covers 95.5% at 20 × 1 at 0.8 and 94.2 / 93.4% at 4 × 6 / 20 × 6 at 0.5; Fieller at the redraws' critical value covered 1.3% to 95.8% there and was rejected. At lifts of 0 and 20% it covers 94.2 to 98.0% at 4 × 2 and 8 × 4, 0.5 and 0.8. Relative to control's level over all stores that could have been drawn, 92 to 94% at 8 × 4.
+
+**The weighted lift point** of an uneven order lay outside the mapped interval in up to 6.6% of experiments (20 × 1 at 0.8), so the point is divided by the same all-windows level.
+
 ## 5. Unavailable results
 
 A row is always returned for each requested metric and arm pair. Columns: E estimate, S standard error, D dof, B bounds, P p-value, L lift point, LB lift bounds, MC `mean_control`. `·` = null.
@@ -276,6 +316,8 @@ A row is always returned for each requested metric and arm pair. Columns: E esti
 | forecast-adjusted window fit, lone series with fewer than 3 windows in an arm (the difference and ratio fits cannot lack replicates: a kept unit has 2 per arm) | · | · | · | · | · | · | · | · | `evidence.p_value.unavailable` · `insufficient_replicates` | same |
 | ratio weak denominator / zero spread; forecast high leverage / zero spread / two replicates | ✓ | · | · | · | · | · | · | · | `evidence.p_value.unavailable` · `weak_denominator` (+ arm), `zero_spread`, `high_leverage`, `insufficient_replicates` | same |
 | interval endpoint, or the float root of the variance (§10), not representable; a window difference keeps its lift point and `mean_control` with lift reason `numeric_range` (§4.5 row 6) | ✓ | · | · | · | · | · | · | · | `evidence.p_value.unavailable` · `numeric_range` | `con:1706`, `met:82-90` |
+| paired or fixed-count mean: the law's schedules cannot reach the level, or a side's far limit is not ruled out | ✓ | ✓ | ✓ | · | ✓ | ✓ | · | ✓ | `too_few_schedules`; `common_schedule` under an uneven order (§4.2.1) | `row.py` |
+| ratio or forecast-adjusted mean, the law cannot reach the level | ✓ | · | · | · | · | · | · | · | `too_few_schedules` | `row.py` |
 | paired or fixed count, `SE = 0` | ✓ | 0.0 | ✓ | · | · | ✓ | · | ✓ | `evidence.p_value.unavailable` · `zero_standard_error`; lift reason the same | `con:1749-1758` |
 | window difference, `V = 0` | ✓ | 0.0 | · | · | · | ✓ | · | ✓ | `evidence.p_value.unavailable` · `zero_standard_error` | `win:293-297` |
 | test available, lift not (§4.5 rows 3–9) | ✓ | ✓ | ✓ | ✓ | ✓ | per §4.5 | · | per §4.5 | none; `relative_unavailable_reason` only | `con:1480-1539` |
@@ -533,7 +575,7 @@ Values near overflow: a period total, contrast or moment that is not a finite fl
 
 In 0.1 a result says in two ways that an interval may be unreliable. Both are read from the finished rows. On 600 random panels of every law, 0.1's analysis emitted no other warning and no other advisory code.
 
-**Advisory `estimation.contrast.approximate_t`.** A row carries it when it has a test (no failure, and a standard error that is not null and not zero) and its reference is one of `block_t`, `unit_t_approximation`, `switchback_ratio_delta_t`, `switchback_cuped_jackknife_t`, `window_welch_t`. An envelope row never does. Its context is the row's `reference`. In 0.1 each row lists the advisories of its own control–treatment pair, distinct by code and reference and sorted by reference. For a result as a whole: the distinct (code, reference) pairs over all rows, sorted; on a two-arm design that is the list on every row.
+**Advisory `estimation.contrast.approximate_t`.** A row carries it when it has a test (no failure, and a standard error that is not null and not zero) and its reference is one of `block_t`, `unit_t_approximation`, `switchback_ratio_delta_t`, `switchback_cuped_jackknife_t`, `window_welch_t`. An envelope row never does. Here only rows still tested by Student t carry the note `approximate_t` (ratios, forecast-adjusted means, coins, and cycles past 64 periods); a redrawn row carries none. Its context is the row's `reference`. In 0.1 each row lists the advisories of its own control–treatment pair, distinct by code and reference and sorted by reference. For a result as a whole: the distinct (code, reference) pairs over all rows, sorted; on a two-arm design that is the list on every row.
 
 The advisory's wording has one extra sentence for a several-arm design: when the row's independent repeats (`n_blocks` if not null, else `n_cycles`) number fewer than 14, "a few unusual periods can sway it". 14 is the fewest shared blocks any design had in the simulations behind 0.1's statement (`_switchback_small_design.py:5-11`). It is wording inside the same advisory, not a second code.
 

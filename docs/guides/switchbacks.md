@@ -46,9 +46,8 @@ incr.analyze(events, design=schedule, metrics=[incr.mean("orders", missing="zero
 ```
 ```text
 metric  arm        control  effect  effect_lower  effect_upper  p_value  finding
-orders  treatment  93.3792  0.7250  -0.9808       2.4308        0.37     inconclusive
+orders  treatment  93.3792  0.7250  -1.0023       2.4608        0.376    inconclusive
 effects are differences, in the metric's units; 95% intervals
-note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
 `missing="zero"` says that an hour without events had none. It works for a ratio too: such an hour adds nothing to either column, as a table with a row of zeros for that hour would. A schedule you did not draw here: `incr.switchback.Schedule(law, log, control="control", units=stores, cycles=20)`, where `log` has a row with the arm of each store, cycle and period; the log and the stores may be tables of a warehouse, and stores may go by whole numbers. `incr.switchback.check(events, design=schedule)` shows what the schedule realised before you read an outcome.
@@ -81,9 +80,8 @@ incr.analyze(con.table("steps"), design=numbered, metrics=[incr.mean("orders", m
 ```
 ```text
 metric  arm        control  effect  effect_lower  effect_upper  p_value  finding
-orders  treatment  93.3792  0.7250  -0.9808       2.4308        0.37     inconclusive
+orders  treatment  93.3792  0.7250  -1.0023       2.4608        0.376    inconclusive
 effects are differences, in the metric's units; 95% intervals
-note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
 Use `MAX` in place of `SUM` for a conversion of 0 and 1. SQL leaves an empty value out of both, so an order without an amount counts as nothing there. The log itself is refused, with the number of steps that have several rows: nothing tells an order from a row that was copied.
@@ -102,6 +100,8 @@ SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.0
                alternative='two-sided', unusable=6.507e-07, lift=0.02 (+2%), pilot_units=12)
 ```
 
+With several treatment arms pass the spec: without one, each arm is planned at the whole `alpha`, and a size can look reachable that the analysis, which splits `alpha` over the arms, cannot reach.
+
 `unusable` is the chance that a drawn schedule cannot be analysed (`incr.switchback.unusable_chance` gives it for any size); `draw` never returns such a one. Without a pilot, type one:
 
 | Law | Baseline | From |
@@ -111,7 +111,35 @@ SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.0
 | a coin | `incr.switchback.Baseline.from_history(law, rows, cycles=24)` | past windows without treatment, a list per store |
 | pairs or a fixed count, for a conversion | `incr.switchback.Baseline.conversion(law, 0.1)` | the share of periods with one |
 
-**Few stores.** The test rests on the number of independent stores (or shared cycles, or windows of a coin). With four stores 87% of the 95% intervals hold the truth, and 59% when the order is drawn at 0.8 instead of 0.5.
+**Few stores.** A switchback's p-value and interval come from the schedules its law could have drawn. With four stores of one cycle there are 16, and none rules out an effect at 95%: the row says `too_few_schedules`, and its columns `next_units` and `next_cycles`, and its note, say how many would do. Drawn at 0.8, the schedule may be so likely that nothing is ruled out either (`common_schedule`); the note then says to draw at 0.5. Ratios are still tested by Student's t, and the note under the result names them. Where the law cannot reach the level, a ratio row shows its estimate alone, with no p-value and no interval, because the t could read a p-value no schedule of the law can give. A p-value from drawn schedules comes with its standard error, `p_se`; when the level lies within twice that of the p-value, the note `draws_near_level` says to treat the row as borderline. Coins and forecast-adjusted means are tested by Student's t too.
+
+```python
+log = pl.DataFrame(
+    {
+        "store": ["north", "north", "south", "south", "east", "east", "west", "west"],
+        "cycle": 0,
+        "period": [0, 1] * 4,
+        "arm": ["control", "treatment", "treatment", "control"] * 2,
+    }
+)
+four = incr.switchback.Schedule(
+    incr.switchback.Paired(shared=False, washout=0, observe=1),
+    log,
+    control="control",
+    units=["north", "south", "east", "west"],
+    cycles=1,
+    unit="store",
+)
+measured = log.with_columns(step=0, orders=pl.Series([31, 36, 41, 35, 28, 33, 46, 40]))
+incr.analyze(measured, design=four, metrics=[incr.mean("orders")])
+```
+```text
+metric  arm        control  effect  effect_lower  effect_upper  confidence  p_value  finding       reason
+orders  treatment  33.5000  5.5000  null          null          null        0.125    inconclusive  too_few_schedules
+effects are differences, in the metric's units
+too_few_schedules: this size leaves too few other schedules for a test to reach this level
+note: treatment: to get an interval for orders, run 2 cycles for each unit next time
+```
 
 **Rare events under an uneven coin.** With a coin at 0.2 and an event in 1 of 20 windows (20 stores, 20 windows each), 92% of the 95% intervals held the truth, and the misses were nearly all on one side: 7.9% said "lower" and 0.4% "higher", where 2.5% each was promised. The result then carries the note `few_events`, when fewer than 10 windows of the rarer arm have an event, or fewer than 10 have none. Values that are mostly zero (92%) or strongly skewed (94%) miss the same way, and no note says so. A coin at 0.5 has no such problem.
 
@@ -120,5 +148,15 @@ SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.0
 - from a small pilot of pairs: with 4 stores and 6 cycles it said 0.82 and the true power was 0.67 on average; with 12 stores 0.75, with 20 stores 0.79. Below 10 stores the plan carries the note `small_pilot`, which says how far off the size can be;
 - for a coin when a store has few windows: with 20 windows, 30% treated, 0.815 was claimed and 0.754 found; the plan then carries the note `few_windows`;
 - for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 to 0.89 and had 0.80. No note says so.
+- for a shared schedule, an order other than 0.5, or a fixed count, the formula's power was measured away from the test's; such a plan carries the note `power_off_test`:
+
+| Design | Planned | The test found |
+|---|---|---|
+| own orders at 0.8: 4 / 8 / 20 stores, 6 cycles | 0.14 / 0.32 / 0.73 | 0.18 / 0.32 / 0.66 |
+| shared order at 0.5: 6 / 12 / 20 cycles | 0.26 / 0.56 / 0.81 | 0.10 / 0.51 / 0.78 |
+| shared order at 0.8: 6 / 12 / 20 cycles | 0.30 / 0.72 / 0.94 | 0.00 / 0.52 / 0.85 |
+| a fixed count of one arm, own orders: 4 / 8 / 20 stores | 0.47 / 0.65 / 0.73 | 0.41 / 0.61 / 0.71 |
+
+For pairs of each store's own drawn at 0.5 the two agree within 0.03, and such a plan has no such note. A size too small for any schedule to reach the level has power 0.
 
 A forecast made before the first assignment can be a covariate of a mean; its table needs the columns `forecast_at` and `assigned_at`, which are checked. There is no `by=`, no looks, no secondary, and no margin as a lift. Only a coin's arm sizes can be checked, so with the other laws no decision reads `pass`.

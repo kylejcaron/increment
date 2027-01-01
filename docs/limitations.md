@@ -26,8 +26,8 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
-| a switchback in four stores | 87% | yes, below 20 stores |
-| the same, with the order drawn at 0.8 and not 0.5 | 59% | the same note |
+| a forecast-adjusted mean in a switchback of 8 stores at 0.8 | 85% | yes, the note names it |
+| a ratio in a switchback of 8 stores of one cycle at 0.8 | 91.4% | yes, the note says intervals can be too narrow |
 | a coin at 0.2 with an event in 1 of 20 windows | 92% | yes, below 10 windows with an event |
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
@@ -90,6 +90,8 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - It assumes that a lift multiplies every value.
 - It cannot size a guardrail with `margin_diff=`.
 - For switchbacks it promises too much from small pilots, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
+- A switchback's lift is relative to control's level in these stores and cycles. Against all stores that could have been drawn, its 95% interval holds 92 to 94% with 8 stores of 4 cycles.
+- A switchback cycle with more than 64 periods for control and an arm is tested by Student's t, not over its schedules.
 
 ### Switchbacks
 

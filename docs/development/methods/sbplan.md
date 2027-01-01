@@ -90,9 +90,13 @@ The bracket is exact, the factor is one float, the product is rounded once and t
 
 An independent schedule's own refusal chance (§2.5) is **not** in the power.
 
+**The schedule test can make a size hopeless** (`switchback.md` §4.2.1). Where the law's smallest p-value at a size is not below the level, the analysis cannot reject there, so the power is **0** (the plan carries `too_few_schedules` and says what to run instead), not the formula's. Plans of a cycle with more than 64 periods for control and the arm follow the same rule with the law's smallest p-value. A level of 1e-4 or less is refused, as in the analysis. A plan of two units with their own orders keeps the formula's power, and the caution that an interval often has no end, with the advice of a third unit.
+
+Where the formula was measured more than 0.03 away from the test, the plan carries `power_off_test`: own orders at `p ≠ 0.5` at every size; a fixed count of one arm below 20 units, of several arms at every size; a shared schedule below 20 blocks at `p = 0.5` or a fixed count, and at every size at `p ≠ 0.5`. The guide has the numbers. Own orders at 0.5 agree within 0.03 (plan/found at 4, 8, 20 units × 6 cycles, effect 1.6: .142/.138, .321/.342, .737/.767, se up to .011) and carry no note.
+
 **2.1.2 A declared domain.** An effect outside `effect_bounds` gives no power (`effect_outside_domain`, `sbp:864-868`).
 
-**2.1.3 Smallest effect** (`sbp:1213-1308`). Work on `x = s(δ - δ0) ≥ 0`, up to the largest float or the far end of the domain; `start` is the null or the near end of the domain. `V = a x² + 2 b x + c`, `a = sd_g²`, `b = s(rho sd_a sd_g + (δ0 - δref) sd_g²)`, `c = V(δ0)`. Two-sided searches the favourable side only. In order:
+**2.1.3 Smallest effect** (`sbp:1213-1308`). Work on `x = s(δ - δ0) ≥ 0`, up to the largest float or the far end of the domain; `start` is the null or the near end of the domain. `V = a x² + 2 b x + c`, `a = sd_g²`, `b = s(rho sd_a sd_g + (δ0 - δref) sd_g²)`, `c = V(δ0)`. Two-sided searches the favourable side only. First, a size at which the law cannot reach the level (§2.1.1) answers `too_few_schedules`. Then, in order:
 
 1. Shared: admission ≤ target → `unattained`; closer to the target than its enclosure → `numerical_resolution` (`sbp:1172-1189`). `want = target / admission`.
 2. No room in the domain → `effect_outside_domain`. The null itself reaches the target → the null.
@@ -103,7 +107,7 @@ An independent schedule's own refusal chance (§2.5) is **not** in the power.
 7. Solve `power(nc) = want` for `nc`, then `(n - nc² a) x² - 2 nc² b x - nc² c = 0` for the smaller root, by the form that does not cancel (`sbp:924-950`, `sbp:964-986`).
 8. Answer the **first float** at which the published power reaches the target (`sbp:989-1059`). None in range: `unattained` at a domain end, else `unrepresentable`.
 
-**2.1.4 Smallest size** (`sbp:1361-1452`). `δ` at or on the wrong side of the null → `non_favorable_effect`; two-sided accepts either side. No power at `n = 2` → that reason. Independent: the smallest `n` in [2, 2^53] by doubling and bisection; power rises with `n`.
+**2.1.4 Smallest size** (`sbp:1361-1452`). A size at which the law cannot reach the level is not answered: the search goes on past it, as reach only grows with size. `δ` at or on the wrong side of the null → `non_favorable_effect`; two-sided accepts either side. No power at `n = 2` → that reason. Independent: the smallest `n` in [2, 2^53] by doubling and bisection; power rises with `n`.
 
 Shared: power is `cond(n) A(n)` and `A` is not monotone. Let `both(n) = 1 - p^n - q^n`. Start at the first `n` with `cond·both ≥ target - 1e-9`, then try up to 4,096 sizes in order; none → `search_budget_exhausted` (`sbp:1319-1358`, `sbp:1413-1420`).
 
