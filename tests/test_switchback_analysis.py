@@ -124,7 +124,8 @@ def statistic(law, arms, seen, arm, y, tau, f=None):
 def _intercept(x, g):
     """The intercept of x on g with a slope, over the last axis."""
     gm, xm = g.mean(-1, keepdims=True), x.mean(-1, keepdims=True)
-    slope = ((g - gm) * (x - xm)).sum(-1) / ((g - gm) ** 2).sum(-1)
+    with np.errstate(divide="ignore", invalid="ignore"):  # alike forecasts leave no intercept
+        slope = ((g - gm) * (x - xm)).sum(-1) / ((g - gm) ** 2).sum(-1)
     return xm[..., 0] - slope * gm[..., 0]
 
 
@@ -137,8 +138,10 @@ def p_of(law, seen, arm, y, tau, side="two-sided", draws=None, f=None):
         other, t = np.abs(other), abs(t)
     if side == "less":
         other, t = -other, -t
-    # Ties within 1e-9 of t, and of 0 however small t is: rounding leaves a t of 1e-16.
+    # Ties within 1e-9 of t, and of 0 however small t is: rounding leaves a t of 1e-16. A forecast
+    # fit without an intercept has no t, and counts as far out.
     far = other >= t if math.isinf(t) else other >= t - 1e-9 * max(1.0, abs(t))
+    far |= np.isnan(other)
     return float(sum(chance[far]))  # exact where the schedules are listed: 1/20 reads 0.05
 
 
@@ -360,7 +363,27 @@ def test_a_redrawn_forecast_fit_without_an_intercept_is_as_far_out_as_any(better
     design, table = paired(firsts, forecast + 10 + effect * treated + NOISE)
     table = table.with_columns(forecast=pl.Series(forecast), **CLOCKS)
     guard = incr.mean("y", covariate="forecast", role="guardrail", better=better, margin_diff=1.0)
-    assert incr.analyze(table, design=design, metrics=[guard]).rows[0].p_value >= 18 / 256
+    row = incr.analyze(table, design=design, metrics=[guard]).rows[0]
+    assert row.p_value >= 18 / 256
+    assert (row.diff_upper if better == "lower" else row.diff_lower) is None  # at any effect
+
+
+def test_the_interval_of_a_forecast_counts_the_fits_without_an_intercept():
+    """9 stores as above: 2 + 18 of 512 schedules leave no intercept, fewer than the level, so a
+    one-sided interval has its end, and it counts them on its side."""
+    firsts = np.arange(9) % 2
+    forecast = np.repeat(np.arange(9.0), 2) + np.tile([0.0, 3.0], 9)
+    treated = np.array([("ba", "ab")[k][p] == "b" for k in firsts for p in (0, 1)])
+    noise = np.random.default_rng(3).normal(size=18)
+    design, table = paired(firsts, forecast + 10 + 2.0 * treated + noise)
+    table = table.with_columns(forecast=pl.Series(forecast), **CLOCKS)
+    metric = incr.mean("y", covariate="forecast")
+    row = incr.analyze(table, design=design, metrics=[metric], alternative="greater").rows[0]
+    (y, seen), f = coded(table, design), coded(table.with_columns(y=pl.col("forecast")), design)[0]
+    law, step = plain(design.law), 1e-6 * row.se
+    assert row.p_value == pytest.approx(both(law, seen, "b", y, 0.0, "greater", f=f), rel=1e-9)
+    assert both(law, seen, "b", y, row.diff_lower + step, "greater", f=f) >= 0.05
+    assert both(law, seen, "b", y, row.diff_lower - step, "greater", f=f) < 0.05
 
 
 def at_any_null(panels, measure):
