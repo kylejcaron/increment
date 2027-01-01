@@ -15,7 +15,7 @@ import numpy as np
 from narwhals.dependencies import is_ibis_table
 from scipy.special import bdtrc
 
-from increment import compare
+from increment import compare, pool
 from increment.cells import Note
 from increment.columns import open_table, read_numbers
 from increment.design import label
@@ -188,6 +188,7 @@ class Index(Printed):
                 "uneven": uneven,
                 "with_tenths": with_tenths,
                 "depends_on_index": depends,
+                "tenths_shown": with_tenths >= pool.FEWEST,
                 "experiments": pooled.experiments,
                 "experiments_diff": self.check.pooled("diff").experiments,
                 "gap": None if pooled.mean is None else math.expm1(pooled.mean),

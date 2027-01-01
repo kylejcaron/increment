@@ -676,6 +676,22 @@ def test_a_range_that_would_not_flip_does_not_reassure_where_the_gap_depends_on_
     assert doubted != alike
 
 
+def test_past_experiments_too_small_for_tenths_do_not_reassure():
+    # 900 users make tenths of about 45 in each arm, none with the 50 that a comparison takes.
+    index = _past_index()
+    named = {f"e{k}": world(k, n=900) for k in range(4)}
+    checked = index.with_check(incr.surrogate.check(index, named, **ARMS))
+    moved = pl.when(pl.col("arm") == "t").then(pl.col("s1") + 2.0).otherwise("s1")
+    metric = incr.long_term(checked, role="primary", better="higher")
+
+    result = incr.analyze(world(0).with_columns(s1=moved), metrics=[metric], design=HALF, **ARMS)
+
+    (note,) = [one for one in result.notes if one.code == "checked"]
+    assert (note.details["with_tenths"], note.details["tenths_shown"]) == (0, False)
+    assert "would not flip it, but too few" in words.on_prediction(result)[-1]
+    assert "depends on the index is not shown" in " ".join(str(checked.check).split())
+
+
 def test_a_primary_without_better_that_passes_has_its_sentence():
     metric = incr.long_term(_past_index(), role="primary")
     table = experiment(moved=0.6)

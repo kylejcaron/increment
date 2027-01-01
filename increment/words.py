@@ -341,6 +341,11 @@ def _past(metric: str, notes: "Sequence[cells.Note]", scale: str, gap: float) ->
             f"but in {details['uneven']} of {details['with_tenths']} of them the gap depends on "
             "the index, so it may be off by more"
         )
+    elif not details["tenths_shown"]:  # silence of the tenths is no reassurance
+        verdict = (
+            "that would not flip it, but too few of them had enough users to show whether the "
+            "gap depends on the index"
+        )
     else:
         verdict = "that would not flip it"
     return (

@@ -385,6 +385,11 @@ class IndexCheck(Printed):
                 tenths += f"; {_counted(left, 'tenth')} left out, with fewer than {_TENTH_FEWEST} "
                 tenths += "users in an arm, or no spread"
             lines.append(tenths)
+        elif self.tenths:
+            lines.append(
+                f"no past experiment has two tenths of users by the index with {_TENTH_FEWEST} "
+                "users or more in each arm, so whether the gap depends on the index is not shown"
+            )
         if trend := self._trend_said():
             lines.append(trend)
         if outliers := self.outliers():
