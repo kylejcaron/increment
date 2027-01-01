@@ -96,7 +96,7 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
 def _check_design(spec: Spec, *, exact: bool) -> None:
     design = spec.design
     if design.cluster is not None:
-        why = "looks need units drawn one by one; whole stores are read once, at an end"
+        why = "looks need units drawn one by one; whole clusters are read once, at an end"
         _refuse("cluster", design.cluster, "without sequential=", f"{why} fixed beforehand")
     arms = len(design.allocation)
     if not exact and arms != 2:
