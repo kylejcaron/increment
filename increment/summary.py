@@ -185,7 +185,7 @@ class Summary:
         """Write the summary to a file that `incr.load` reads: sums and labels, and no unit's id.
 
         Over clusters with a covariate it also holds a row of totals for each cluster, without the
-        cluster's name: a cluster of one user is that user's values.
+        cluster's name: a cluster of one user is that user's values. This file is what to share.
         """
         write_file(path, "summary", _nulled(as_plain(self)))
 
@@ -430,7 +430,7 @@ def _rows_fit(metric: Metric | None, sums: Moments) -> bool:
                 return False
         elif not (
             np.isfinite(column).all()
-            and abs(column.sum() - expected) <= 1e-9 * (1 + abs(sums.n * ref))
+            and abs(column.sum() - expected) <= 1e-9 * (1 + np.abs(column).sum())
         ):
             return False
     return True

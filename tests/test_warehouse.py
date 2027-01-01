@@ -701,6 +701,51 @@ def test_triggered_units_are_held_to_the_planned_shares(metric, logs):
     assert sizes.finding == "mismatch"
 
 
+def clustered_gaps(rows=400):
+    """Shops of ten users; in the treated shops the first few of each lack a covariate, and each
+    shop's tenth user lacks its outcome and its denominator's one, so a rule of kept units shows."""
+    rng = np.random.default_rng(3)
+    shop = np.arange(rows) // 10
+    pos = np.arange(rows) % 10
+    treated = shop >= 20
+    gappy = [
+        None if t and p < s % 10 else float(v)
+        for t, p, s, v in zip(treated, pos, shop, rng.normal(size=rows), strict=True)
+    ]
+    return pl.DataFrame(
+        {
+            "arm": np.where(treated, "t", "c"),
+            "shop": shop,
+            "y": [
+                None if p == 9 else float(v)
+                for p, v in zip(pos, rng.normal(size=rows), strict=True)
+            ],
+            "s": 1.0 + rng.random(rows),
+            "gappy": pl.Series(gappy, dtype=pl.Float64),
+        }
+    )
+
+
+def test_the_gap_notes_of_whole_shops_are_the_same_from_a_warehouse_as_from_a_table(con):
+    metrics = [
+        incr.mean("y", missing="zero", covariate="gappy", covariate_missing="mean"),
+        incr.ratio("y", "s", missing="skip", covariate="gappy", covariate_missing="mean"),
+    ]
+    given = {"arm": "arm", "control": "c", "design": incr.Randomized(cluster="shop")}
+    data = clustered_gaps()
+    table = con.create_table("shops", data.to_arrow(), overwrite=True)
+
+    def gap_ps(source):
+        notes = incr.analyze(source, metrics=metrics, **given).notes
+        return sorted(
+            note.details["p_value"] for note in notes if note.code == "covariate_gaps_differ_by_arm"
+        )
+
+    found, expected = gap_ps(table), gap_ps(data)
+    assert len(expected) == 2
+    assert found == pytest.approx(expected, rel=1e-9)
+
+
 def test_how_far_tables_are_loaded_can_be_read_from_them(logs):
     """The day before the last event ends what is counted, no later than `observation_end`."""
     measures = {"x": measure.total(logs[1], days=4, **AMOUNT), "n": measure.count(logs[1])}

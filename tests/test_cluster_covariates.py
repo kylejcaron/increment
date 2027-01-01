@@ -2,6 +2,7 @@
 costs a row, and the notes. The numbers are R's, as in tests/test_compare.py."""
 
 import json
+import math
 
 import numpy as np
 import polars as pl
@@ -281,6 +282,82 @@ def test_more_gaps_in_treated_stores_are_noted():
     expected = stats.ttest_ind(lacking[20:], lacking[:20], equal_var=False).pvalue
     assert note.code == "covariate_gaps_differ_by_arm"
     assert note.details["p_value"] == pytest.approx(expected, rel=1e-9)
+
+
+def test_every_treated_store_lacking_a_covariate_is_noted_at_its_exact_chance():
+    data = drawn(7, users=4).with_columns(
+        gappy=pl.when(pl.col("arm") == "t").then(None).otherwise("x")
+    )
+    result = analyze(incr.mean("y", covariate="gappy", covariate_missing="mean"), data=data)
+    (note,) = [one for one in result.notes if one.code == "covariate_gaps_differ_by_arm"]
+    assert note.details["p_value"] == pytest.approx(2 / math.comb(14, 7), rel=1e-9)
+
+
+def test_a_gap_note_counts_every_unit_of_a_store_whatever_its_outcome_from_a_table_and_a_summary():
+    data = drawn(20, users=10, seed=3).with_columns(
+        y=pl.when((pl.col("arm") == "t") & (pl.int_range(pl.len()).over("store") == 9))
+        .then(None)
+        .otherwise("y"),
+        gappy=pl.when(
+            (pl.col("arm") == "t") & (pl.int_range(pl.len()).over("store") < pl.col("store") % 10)
+        )
+        .then(None)
+        .otherwise("x"),
+    )
+    metric = incr.mean("y", missing="zero", covariate="gappy", covariate_missing="mean")
+    shares = (
+        data.with_columns(gone=pl.col("gappy").is_null())
+        .group_by("store", "arm")
+        .agg(pl.col("gone").mean())
+        .sort("store")
+    )
+    treated = shares.filter(pl.col("arm") == "t")["gone"].to_numpy()
+    control = shares.filter(pl.col("arm") == "c")["gone"].to_numpy()
+    expected = stats.ttest_ind(treated, control, equal_var=False).pvalue
+    summary = incr.summarize(data, metrics=[metric], arm="arm", control="c", design=BY_STORE)
+    (table_note,) = [
+        one
+        for one in analyze(metric, data=data).notes
+        if one.code == "covariate_gaps_differ_by_arm"
+    ]
+    (summary_note,) = [
+        one
+        for one in incr.analyze(summary, metrics=[metric]).notes
+        if one.code == "covariate_gaps_differ_by_arm"
+    ]
+    assert table_note.details["p_value"] == pytest.approx(expected, rel=1e-9)
+    assert summary_note.details["p_value"] == pytest.approx(expected, rel=1e-9)
+
+
+def test_a_ratio_gap_note_keeps_the_same_units_from_a_table_and_a_summary():
+    data = drawn(20, users=10, seed=3).with_columns(
+        y=pl.when(pl.int_range(pl.len()).over("store") == 8).then(None).otherwise("y"),
+        s=pl.when((pl.col("arm") == "t") & (pl.int_range(pl.len()).over("store") == 9))
+        .then(None)
+        .otherwise(2.0),
+        gappy=pl.when(
+            ((pl.col("arm") == "t") & (pl.int_range(pl.len()).over("store") < pl.col("store") % 10))
+            | (
+                (pl.col("arm") == "c")
+                & (pl.int_range(pl.len()).over("store") < pl.col("store") % 3)
+            )
+        )
+        .then(None)
+        .otherwise("x"),
+    )
+    metric = incr.ratio("y", "s", missing="skip", covariate="gappy", covariate_missing="mean")
+    summary = incr.summarize(data, metrics=[metric], arm="arm", control="c", design=BY_STORE)
+    (table_note,) = [
+        one
+        for one in analyze(metric, data=data).notes
+        if one.code == "covariate_gaps_differ_by_arm"
+    ]
+    (summary_note,) = [
+        one
+        for one in incr.analyze(summary, metrics=[metric]).notes
+        if one.code == "covariate_gaps_differ_by_arm"
+    ]
+    assert table_note.details["p_value"] == pytest.approx(summary_note.details["p_value"], rel=1e-9)
 
 
 def _saved_summary(data, path):

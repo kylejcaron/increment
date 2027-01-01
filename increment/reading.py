@@ -40,6 +40,8 @@ from increment.table_checks import as_spelled, check_table, known_arms, known_co
 from increment.unit_table import NO_NEEDS, UnitTable
 
 DIFFERS = 0.001
+# Shares are in [0, 1]; a spread within a few ulps of 1 is rounding of equal shares, not a spread.
+ROUNDING = 4 * np.spacing(1.0)
 # p-value below which what differs by arm is noted: missing values, segments (§10.3)
 LEAST = 5  # units expected in a cell from which a chi-square is trusted
 FILLED = {  # what became of a covariate's missing values, by `covariate_missing`
@@ -706,19 +708,24 @@ def _shares(
 
 def _clusters_differ(shares: Sequence[np.ndarray]) -> float | None:
     """The least two-sided Welch p-value over every two arms' clusters' shares; each arm's standard
-    error is its shares' deviation over the root of its clusters. None where no pair is testable.
+    error is its shares' deviation over the root of its clusters. Where both arms' shares are each
+    one value, and the values differ, the chance of that split: 2 / C(clusters, clusters of one arm).
+    None where no pair is testable.
     """
     found = [
-        (one.mean(), one.std(ddof=1) / math.sqrt(len(one)), len(one) - 1)
+        (one.mean(), one.std(ddof=1) / math.sqrt(len(one)), len(one) - 1, len(one))
         for one in shares
         if len(one) >= 2
     ]
     best = None
-    for (mean, se, df), (other, other_se, other_df) in combinations(found, 2):
-        if se == 0 and other_se == 0:
-            continue
-        z = (mean - other) / math.hypot(se, other_se)
-        p = p_value(z, welch_df(se, df, other_se, other_df), "two-sided")
+    for (mean, se, df, n), (other, other_se, other_df, other_n) in combinations(found, 2):
+        if se <= ROUNDING and other_se <= ROUNDING:
+            if abs(mean - other) <= ROUNDING:
+                continue
+            p = 2 / math.comb(n + other_n, n)
+        else:
+            z = (mean - other) / math.hypot(se, other_se)
+            p = p_value(z, welch_df(se, df, other_se, other_df), "two-sided")
         best = p if best is None else min(best, p)
     return best
 

@@ -193,7 +193,11 @@ class UnitTable:
         count = int(self.cluster.max()) + 1 if len(self.cluster) else 0
         found = {}
         for metric in self.metrics:
-            kept = ~np.isnan(self.numbers[metric.outcome])
+            kept = (
+                np.ones(len(self.arm), dtype=bool)
+                if metric.missing == "zero"
+                else ~self.left_out(metric)
+            )
             for name, gone in self.filled(metric).items():
                 if not gone.any() or gone.all():
                     continue
