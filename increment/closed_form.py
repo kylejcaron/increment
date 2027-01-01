@@ -2,10 +2,10 @@
 that is likely enough.
 
 A plan compares two arms' means by their logarithms, or for a margin on the difference by Welch's
-test of it. A lift is tested by Welch's t over units around the true log ratio, or by Student over
-clusters. An increase multiplies the spread of a mean too, and a decrease leaves it, whichever needs
-more units; a rate has the variance of its own value. Section numbers are those of
-docs/development/methods/planning.md.
+test of it. A lift is tested by Welch's t over units, by Student's over clusters, and by a Normal
+for a conversion read from its counts. An increase multiplies the spread of a mean too, and a
+decrease leaves it, whichever needs more units; a rate has the variance of its own value. Section
+numbers are those of docs/development/methods/planning.md.
 """
 
 import math
