@@ -145,10 +145,9 @@ def entries(data: object, spec: Spec, control: str) -> Entries | None:
     )
     facts = units.aggregate(first=units.exposed_day.min(), latest=units.exposed_day.max())
     facts = facts.cross_join(source.found.loaded)
-    weeks = 0 if ends else len(offsets)
     parts = [
-        _spread(source.query, sums.of(stacked, "weeks"), weeks, "weeks"),
-        _spread(source.query, step("week_counts", counts), weeks, "counts"),
+        _spread(source.query, sums.of(stacked, "weeks"), "weeks"),
+        _spread(source.query, step("week_counts", counts), "counts"),
         step("week_facts", facts.mutate(part=ibis.literal("facts"))),
     ]
     step("result", union(parts))
@@ -165,6 +164,7 @@ def entries(data: object, spec: Spec, control: str) -> Entries | None:
         for key, moments in sums.moments([row], None).items():
             cubes = sums.cubes([row])[key.arm] if cubed else {}
             held[key.arm, row["value_week"], row["value_entered"]] = moments, cubes
+    weeks = 0 if ends else len(offsets)
     by_week = [{} for _ in range(weeks + 1)]
     for row in sorted(found["counts"], key=lambda row: (row["value_week"], row["value_entered"])):
         week, day, arm = row["value_week"], row["value_entered"], label(row["arm"])
@@ -219,27 +219,37 @@ def _stacked(
     same = [opens[name].identical_to(closes[name]) for name in closes]
     plain = reduce(and_, same, ~units.events & (units.value_week <= units.value_until))
     units = source.query.step("split", units.mutate(plain=plain))
-    still = units.filter(units.plain)
-    rows = [still.select(*kept, "value_week", "value_until", **on(still, still.value_until, 1))]
-    # Any other unit, a row for each week it is in.
-    for w in range(1, last + 1):
-        one = units.filter(~units.plain, units.value_week <= w, units.value_until >= w)
-        week = ibis.literal(w, "int64")
-        rows.append(one.select(*kept, value_week=week, value_until=week, **on(one, w, w)))
-    return source.query.step("stacked", union(rows))
+    # One row for such a unit, and a row for each week of any other; none past the last week. One
+    # pass of `units`: BigQuery writes a step out again wherever it is named.
+    top = ibis.ifelse(units.plain, units.value_week, units.value_until) + 1
+    rows = units.mutate(week=ibis.range(units.value_week, top).unnest())
+    rows = source.query.step("by_week", rows)
+    at = ibis.ifelse(rows.plain, rows.value_until, rows.week)
+    held = ibis.ifelse(rows.plain, 1, rows.week)  # whose columns of `through` the row reads
+    weekly = [on(rows, at, w) for w in range(1, last + 1)]
+    state = {
+        name: ibis.cases(*((held == w, found[name]) for w, found in enumerate(weekly, 1)))
+        for name in weekly[0]
+        if name != "counted"
+    }
+    rows = rows.select(
+        *kept,
+        value_week=ibis.ifelse(rows.plain, rows.value_week, rows.week),
+        value_until=at,
+        counted=weekly[0]["counted"],
+        **state,
+    )
+    return source.query.step("stacked", rows)
 
 
-def _spread(query: Statement, rows: object, weeks: int, part: str) -> object:
+def _spread(query: Statement, rows: object, part: str) -> object:
     """The sums of runs of weeks, each added into every week it holds: runs of one day of entry
     share a centre, so their sums add up.
     """
     keys = ["arm", "value_week", "value_entered"]
-    held = union(
-        rows.filter(rows.value_week <= w, rows.value_until >= w).mutate(
-            value_week=ibis.literal(w, "int64")
-        )
-        for w in range(1, weeks + 1) or (0,)  # windows that end are read as one week, 0
-    )
+    # Windows that end are read as one week, 0.
+    week = ibis.range(rows.value_week, rows.value_until + 1).unnest()
+    held = query.step(f"{part}_each", rows.mutate(value_week=week))
     adds = {}
     for name in held.columns:
         one = held[name]
