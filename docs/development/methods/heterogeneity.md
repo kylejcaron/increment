@@ -42,7 +42,7 @@ Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the com
 | a metric without a direction is priced as if higher were better | refused; uptake, which has no good side, is left out | a slower page was recommended |
 | a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain, and Q is then too large |
 | the pooled interval of two segments (§3) | none, reason `interval_needs_three_segments` | it has one degree of freedom: +10% and +5% with errors of 0.02 give −20% to +44% |
-| the pooled effect weights each segment by its error (§3) | by its units where one arm holds under 45% of them | with skewed values, 100 rows of 9,000 control and 1,000 treated, the 95% range held the truth in 14% of sets; now 96% |
+| the pooled effect weights each segment by its error (§3) | by its units where one arm holds under 45% of them | with skewed values, 100 rows of 9,000 control and 1,000 treated, the 95% range held the truth in 11% of sets; now 96% |
 | a reason beside a missing `I²` | none | nobody misses a number that is not shown |
 | a contrast of rows that the exact test decided is refused (§5) | the error from the counts, as in §2, on both scales | conversions could not be contrasted at any size. From 10 expected conversions per cell the 95% interval held the truth in 94.3 to 95.7% of 400,000 draws, and with 2 to 5 in 94.5 to 99.7% |
 | `cost`, a lift (§6) | `cost_lift`, or `cost_diff` in the metric's units. With the latter §6 runs on the differences: `y = diff`, `v` its variance, `c = cost_diff`, `S` a share of control's mean | money per user was read as a lift |
@@ -109,16 +109,19 @@ If `V < 1e-8 / Σu`, the segments are the same to rounding: the first term is `z
 
 **Why.** With skewed values and a small arm, a row whose estimate is low also reports a small error, so weights by error favour low rows. Units are fixed before the outcomes.
 
-**Measured** (lognormal values with a standard deviation three times the mean, no true effect, share of sets whose 95% range held the truth):
+**Measured** (lognormal values with a standard deviation three times the mean, no true effect; 3,000 runs, each drawing 100 rows, the sets of 10 and 30 being its first rows; share of sets whose 95% range held the truth):
 
-| 10 / 30 / 100 rows of 9,000 control and 1,000 treated | Differences | Lifts |
-|---|---|---|
-| weights by error | 87% / 64% / 14% | 91% / 79% / 40% |
-| weights by units | 98% / 95% / 96% | 98% / 94% / 95% |
+| Rows of 9,000 control and 1,000 treated | Differences by error | Differences by units | Lifts by error | Lifts by units |
+|---|---|---|---|---|
+| 10 rows | 87% | 98% | 90% | 98% |
+| 30 rows | 62% | 96% | 77% | 95% |
+| 100 rows | 11% | 96% | 36% | 94% |
 
-- **The limit of 45%.** With 45% of the units treated, weights by error held 93 to 95% at 10 to 100 rows of 2,000 units and 95 to 96% at 10,000 units. With 40% treated they held 85% at 100 rows of 2,000 units.
-- **The cost of weights by units.** With three to five rows and no spread the range held 99 to 100%: it is wider than needed. With real spread between rows and sizes from 2,000 to 50,000 units it held 93 to 97% and was 30 to 60% wider than by error.
-- **What still leans.** On lifts the mean weighted by units reads low by 0.36 of its error at 100 rows of 9,000 and 1,000 units, and by 0.5 at 100 rows of 1,600 and 400 (93% coverage).
+On lifts by units at 100 rows of 9,000 and 1,000 units, the pooled estimate leans -0.41 of its error on average: it reads low.
+
+- **The limit of 45%.** With 45% of the units treated, weights by error held the truth in 93% of sets of 100 rows of 2,000 units and in 93% at 10,000 units. With 40% treated and 2,000 units it held 86%.
+- **Four rows.** With four rows of 9,000 control and 1,000 treated, weights by units held the differences' 95% ranges in 100% of sets.
+- **What still leans.** With 100 rows of 1,600 control and 400 treated, weights by units held the lifts' 95% ranges in 92% of sets, and the pooled lift leans -0.50 of its error.
 
 With three or four segments this interval can be too narrow (`docs/limitations.md`).
 
