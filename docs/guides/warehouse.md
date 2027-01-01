@@ -144,19 +144,22 @@ incr.analyze(
     shop,
     control="old",
     design=incr.Randomized(allocation={"old": 0.5, "new": 0.5}),
-    metrics=incr.funnel("viewed", "carted", "paying", "bought", role="primary", better="higher"),
+    metrics=[
+        *incr.funnel("viewed", "carted", "paying", "bought", role="primary", better="higher"),
+        incr.conversion("carted", name="carted guard", role="guardrail", better="higher", margin_diff=0.02),
+    ],
 )
 ```
 ```text
-metric         arm  control  treatment  effect   effect_lower  effect_upper  p_value  finding
-viewed         new  0.4900   0.4985     0.0173   -0.0446       0.0834        0.604    inconclusive
-carted         new  0.1840   0.2235     0.2147   0.0737        0.3750        0.00193  better
-paying         new  0.1055   0.1390     0.3175   0.1140        0.5602        0.00122  better
-bought         new  0.0775   0.0955     0.2323   0.0062        0.5114        0.0432   better
-carted/viewed  new  0.3755   0.4483     0.1940   0.0737        0.3277        0.00107  better
-paying/carted  new  0.5734   0.6219     0.0847   -0.0322       0.2157        0.162    inconclusive
-bought/paying  new  0.7346   0.6871     -0.0647  -0.1651       0.0477        0.248    inconclusive
-effects are lifts, relative to control; 95% intervals
+metric         arm  control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding
+viewed         new  0.4900   0.4985     0.0173   -0.0446       0.0834        lift   0.95        0.604     inconclusive
+carted         new  0.1840   0.2235     0.2147   0.0737        0.3750        lift   0.95        0.00193   better
+paying         new  0.1055   0.1390     0.3175   0.1140        0.5602        lift   0.95        0.00122   better
+bought         new  0.0775   0.0955     0.2323   0.0062        0.5114        lift   0.95        0.0432    better
+carted/viewed  new  0.3755   0.4483     0.1940   0.0737        0.3277        lift   0.95        0.00107   better
+paying/carted  new  0.5734   0.6219     0.0847   -0.0322       0.2157        lift   0.95        0.162     inconclusive
+bought/paying  new  0.7346   0.6871     -0.0647  -0.1651       0.0477        lift   0.95        0.248     inconclusive
+carted guard   new  0.1840   0.2235     0.0395   0.0185        0.0605        diff   0.9         1.53e-06  no_worse
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
@@ -165,6 +168,7 @@ arm sizes: consistent with each unit drawn on its own at these shares
 - A rate between steps describes and does not decide: it moves when other users reach a step, though nothing at that step changed. With 1,000 users an arm, 200 and 400 carting and 100 and 140 buying, buying per user rises from 10% to 14%, while the share of carters who buy falls from 0.50 to 0.35.
 - Every step that another follows is a measure of `measures=`; a missing one is refused, with the steps to add. A step the call does not name is read and checked, but has no row.
 - A rate of two occurrences, where the first need not come after the second, carries the note `steps_unordered`: a funnel's steps out of the order of their `after=`, or a step with no `after=`.
+- The event that exposes or triggers a user is not a step: start with the one after it. An exposure row that is the page view itself, at the same instant, reads 0 for the whole funnel.
 - With dates and no times the order within a day is lost: a row on the day the step before was reached counts as after it.
 - Only `after=` makes steps nest. Over 0/1 columns of a dataframe made by hand, `incr.funnel` checks nothing, and a rate can read above 1.
 - With few users at the earlier step, a rate may show no interval; the row says why.
