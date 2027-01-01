@@ -715,18 +715,6 @@ def test_a_truth_column_of_objects_beside_a_missing_value_is_met_by_truth_values
     assert leader(false) == "b"
 
 
-def flagged(cells):
-    """A table from (paid, arm, n, yes) cells, `paid` a truth value."""
-    rows = {"id": [], "paid": [], "arm": [], "y": []}
-    for paid, arm, n, yes in cells:
-        first = len(rows["id"])
-        rows["id"] += range(first, first + n)
-        rows["paid"] += [paid] * n
-        rows["arm"] += [arm] * n
-        rows["y"] += cell(n, yes)
-    return pl.DataFrame(rows)
-
-
 TRUTHS = [
     (False, "a", 1900, 380),
     (False, "b", 1900, 570),
@@ -747,20 +735,20 @@ def assert_truth_groups(w):
 
 
 def test_a_truth_column_is_split_into_its_false_and_true_groups(library):
-    w = bandit_weights(library(flagged(TRUTHS)), **SAID, vary_by=["paid"])
+    w = bandit_weights(library(frame(TRUTHS, "paid")), **SAID, vary_by=["paid"])
 
     assert_truth_groups(w)
 
 
 def test_a_nullable_boolean_column_of_pandas_is_split_into_its_false_and_true_groups():
-    table = flagged(TRUTHS).to_pandas()
+    table = frame(TRUTHS, "paid").to_pandas()
     table["paid"] = table["paid"].astype("boolean")
 
     assert_truth_groups(bandit_weights(table, **SAID, vary_by=["paid"]))
 
 
 def test_a_column_of_zeros_and_ones_is_still_split_by_a_number():
-    table = flagged(TRUTHS).with_columns(pl.col("paid").cast(pl.Int64))
+    table = frame(TRUTHS, "paid").with_columns(pl.col("paid").cast(pl.Int64))
 
     w = bandit_weights(table, **SAID, vary_by=["paid"])
 
