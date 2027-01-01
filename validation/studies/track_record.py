@@ -16,7 +16,7 @@ N = 10_000  # units per experiment
 UNITS = 20_000.0  # units each launched experiment gets
 MEAN = 10.0  # control's average revenue
 SD = 30.0  # control's spread; precise experiments use 3
-LOOKS = 5  # planned looks; each reads one more tenth of the units
+LOOKS = 5  # planned looks; each reads one more fifth of the units
 MONITORED = 0.3  # chance that an experiment in a setting with looks is looked at five times
 METRIC = "revenue"
 Range = tuple[float, float, float] | None  # lower and upper end of a range, and its truth
@@ -182,15 +182,15 @@ def _shares(
             PAGE,
             "average difference, ordinary experiments",
             "95.0%",
-            near="average difference's range held 95.0%",
+            near="Ordinary experiments",
         ),
         "next diff": Figure(
             PAGE,
             "next difference, ordinary experiments",
             "99.5%",
-            near="next difference's range 99.5%",
+            near="Ordinary experiments",
         ),
-        "total": Figure(PAGE, "total, ordinary experiments", "98.4%", near="total's 98.4%"),
+        "total": Figure(PAGE, "total, ordinary experiments", "98.4%", near="Ordinary experiments"),
     },
 )
 def ordinary(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -204,9 +204,9 @@ def ordinary(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             PAGE,
             "next difference, precise experiments",
             "99.5%",
-            near="next difference's range held 99.5%",
+            near="Precise experiments",
         ),
-        "total": Figure(PAGE, "total, precise experiments", "96.0%", near="total's 96.0%"),
+        "total": Figure(PAGE, "total, precise experiments", "96.0%", near="Precise experiments"),
     },
 )
 def precise(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -217,7 +217,7 @@ def precise(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     runs=200,
     figures={
         "total": Figure(
-            PAGE, "total, a few very large effects", "86.5%", near="total's range held 86.5%"
+            PAGE, "total, a few very large effects", "86.5%", near="A few very large effects"
         ),
     },
 )
@@ -228,12 +228,8 @@ def large_winners(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 @study(
     runs=200,
     figures={
-        "next diff": Figure(
-            PAGE, "next difference, uneven arms", "94.5%", near="next difference's range held 94.5%"
-        ),
-        "average lift": Figure(
-            PAGE, "average lift, uneven arms", "93.0%", near="average lift's 93.0%"
-        ),
+        "next diff": Figure(PAGE, "next difference, uneven arms", "94.5%", near="Uneven arms"),
+        "average lift": Figure(PAGE, "average lift, uneven arms", "93.0%", near="Uneven arms"),
     },
 )
 def uneven_arms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -247,7 +243,7 @@ def uneven_arms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             PAGE,
             "average difference, experiments with looks",
             "95.0%",
-            near="average difference's range held 95.0%",
+            near="Experiments with looks",
         ),
     },
 )

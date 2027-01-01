@@ -297,4 +297,12 @@ With two runs the test gives a pooled point and no range, since a range needs th
 
 Long-term metrics, interleaved and encouragement designs, and results that are not of a randomized experiment are not read. Where the model of the effects cannot be integrated to the precision it needs, the scale has no forecast, and its reason is `model_not_integrated`.
 
-Simulated over 200 programmes for each setting, how often each range held its true value. With ordinary experiments (10 of them, even arms of 5,000 each), the average difference's range held 95.0% of the time, the next difference's range 99.5% and the total's 98.4%. With precise experiments (control's spread a tenth as large), the next difference's range held 99.5% and the total's 96.0%. With a few very large effects (100 experiments, arms of 9,000 to 1,000), the total's range held 86.5%, short of 95%. With 100 alike experiments at uneven arms (9,000 to 1,000), the next difference's range held 94.5% and the average lift's 93.0%. With experiments that have looks (30 of them, 30% looked at five times, even arms), the average difference's range held 95.0%. The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured) says what was measured. [The limitations](../limitations.md#track-record) list the record's other limits. Measure again with `uv run python -m validation track_record`.
+Simulated over 200 programmes for each setting, how often each range held its true value:
+
+- Ordinary experiments (10 of them, even arms of 5,000 each): the average difference's range held 95.0% of the time, the next difference's 99.5% and the total's 98.4%.
+- Precise experiments (control's spread a tenth as large): the next difference's range held 99.5% and the total's 96.0%.
+- A few very large effects (100 experiments, arms of 9,000 to 1,000): the total's range held 86.5%, short of 95%.
+- Uneven arms (100 alike experiments, arms of 9,000 to 1,000): the next difference's range held 94.5% and the average lift's 93.0%.
+- Experiments with looks (30 of them, 30% looked at five times, even arms): the average difference's range held 95.0%.
+
+The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured) says what was measured. [The limitations](../limitations.md#track-record) list the record's other limits. Measure again with `uv run python -m validation track_record`.
