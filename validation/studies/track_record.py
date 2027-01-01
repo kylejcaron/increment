@@ -10,7 +10,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, Section, share, study
 
 PAGE = "docs/guides/track-record.md"
 LIMITS = "docs/limitations.md"
@@ -200,14 +200,28 @@ def _shares(
             "average difference, ordinary experiments",
             "95.0%",
             near="Ordinary experiments",
+            tried="Ten ordinary experiments: how often does the range of the average difference hold its truth?",
+            right="95%",
+            verdict="right",
         ),
         "next diff": Figure(
             PAGE,
             "next difference, ordinary experiments",
             "99.5%",
             near="Ordinary experiments",
+            tried="Ten ordinary experiments: how often does the range of the next difference hold its truth?",
+            right="95%",
+            verdict="too high",
         ),
-        "total": Figure(PAGE, "total, ordinary experiments", "98.4%", near="Ordinary experiments"),
+        "total": Figure(
+            PAGE,
+            "total, ordinary experiments",
+            "98.4%",
+            near="Ordinary experiments",
+            tried="Ten ordinary experiments: how often does the range of the total hold its truth?",
+            right="95%",
+            verdict="too high",
+        ),
     },
 )
 def ordinary(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -223,8 +237,19 @@ def ordinary(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "99.5%",
             near="Precise experiments",
             also=((METHOD, "held the next difference 99.5%"),),
+            tried="Ten precise experiments: how often does the range of the next difference hold its truth?",
+            right="95%",
+            verdict="too high",
         ),
-        "total": Figure(PAGE, "total, precise experiments", "96.0%", near="Precise experiments"),
+        "total": Figure(
+            PAGE,
+            "total, precise experiments",
+            "96.0%",
+            near="Precise experiments",
+            tried="Ten precise experiments: how often does the range of the total hold its truth?",
+            right="95%",
+            verdict="right",
+        ),
     },
 )
 def precise(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -240,6 +265,9 @@ def precise(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "86.5%",
             near="A few very large effects",
             also=((LIMITS, "held 86.5%"), (LATER, "held 86.5%")),
+            tried="100 very large effects among the experiments: how often does the range of the total hold its truth?",
+            right="95%",
+            verdict="too low",
         ),
         "total above": Figure(
             PAGE,
@@ -275,6 +303,9 @@ def large_winners(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "94.5%",
             near="Uneven arms",
             also=((LIMITS, "the next difference held 94.5%"),),
+            tried="100 experiments with uneven arms: how often does the range of the next difference hold its truth?",
+            right="95%",
+            verdict="right",
         ),
         "average lift": Figure(
             PAGE,
@@ -282,6 +313,9 @@ def large_winners(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "93.0%",
             near="Uneven arms",
             also=((LIMITS, "the average lift held 93.0%"),),
+            tried="100 experiments with uneven arms: how often does the range of the average lift hold its truth?",
+            right="95%",
+            verdict="a little low",
         ),
     },
 )
@@ -297,6 +331,9 @@ def uneven_arms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "average difference, experiments with looks",
             "95.0%",
             near="Experiments with looks",
+            tried="30 experiments, 30% read at five looks: how often does the range of the average difference hold its truth?",
+            right="95%",
+            verdict="right",
             also=(
                 (LIMITS, "the average difference held 95.0%"),
                 (METHOD, "the average difference held 95.0%"),
@@ -306,3 +343,16 @@ def uneven_arms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 )
 def with_looks(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return _shares(runs, rng, ("average diff",), experiments=30, looks=True)
+
+
+SECTIONS = (
+    Section(
+        "Track record: does a launch's range hold the truth?",
+        "We ran {runs} programmes for each setting on the page. Each programme analyses its "
+        "experiments, saves them and reads the record. A range holds when it contains the truth; "
+        "the method note in section 10 says what was measured.",
+        (ordinary, precise, large_winners, uneven_arms, with_looks),
+        "In a few very large effects the truth was above the total's range in {total above} of "
+        "programmes and below it in {total below}.",
+    ),
+)
