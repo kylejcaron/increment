@@ -386,14 +386,16 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     point = None if lift is None else nearest(lift)
     lower, upper = found.pieces[0] if len(found.pieces) == 1 else (None, None)
     reason = found.reason
+    spent = estimate.spent(test) if estimate else test.level
     difference, shown = None, (lower, upper)
     if isinstance(estimate, JointArms) and (lift is None or test.scale == "diff"):
         shown = found.difference
-        difference = _effect(nearest(estimate.treatment - estimate.control), shown, test)
+        gap = nearest(estimate.treatment - estimate.control)
+        difference = _effect(gap, shown, spent)
     if reason is None and point is None:
         reason = "nonpositive_mean" if lift is None else "not_representable"
     if reason is None and None in shown:
-        one_end = test.side != "two-sided" and shown != (None, None)
+        one_end = test.opens and shown != (None, None)
         reason = "one_sided" if one_end else "disconnected_interval"
     extra = {}
     if isinstance(estimate, SeenCounts) and math.isfinite(evidence := estimate.log_e(test)):
@@ -411,7 +413,7 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         n_control=control.n if control else 0,
         n_treatment=treatment.n if treatment else 0,
         successes=(control.successes, treatment.successes) if counted and estimate else None,
-        lift=_effect(point, (lower, upper), test),
+        lift=_effect(point, (lower, upper), spent),
         diff=difference,
         scale="lift" if difference is None else "diff",
         rejected=found.rejected,
@@ -421,9 +423,9 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     )
 
 
-def _effect(point: float | None, ends: Ends, test: Test) -> Effect:
+def _effect(point: float | None, ends: Ends, spent: float) -> Effect:
     lower, upper = ends
-    confidence = None if lower is None and upper is None else 1.0 - test.level
+    confidence = None if lower is None and upper is None else 1.0 - spent
     return Effect(point, lower=lower, upper=upper, confidence=confidence)
 
 
