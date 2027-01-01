@@ -183,12 +183,16 @@ def _compared(spec: Spec, metric: Metric, row: Row, test: Test) -> float | None:
     return None
 
 
-def _cut_again(cell: Cell, first: Row, test: Test) -> Row:
+def _selected(test: Test, cut: float, alpha: float) -> Test:
+    """The test a selected member is cut again at."""
+    return replace(test, level=min(cut, alpha), use="selected")
+
+
+def _cut_again(row: Row, first: Row) -> Row:
     """The selected cell's row. Its p-value stays the one it was selected by, unless the exact test
     gives this row, whose p-value belongs to its own interval (§3.3). A row this level leaves without
     an effect, as it can a quantile's, has none.
     """
-    row = cell.cut(test)
     if row.method == "exact" or not (row.lift or row.diff):
         return row
     return replace(row, p_value=first.p_value, method=first.method)
@@ -233,13 +237,26 @@ def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
             _compared(spec, metrics[cell.key.metric], rows[cell.key], tests[cell.key])
             for cell in family
         ]
-        chosen, cut = select(p_values, rate, field)
+        # A ratio too weak at the level it is selected at leaves, and the rest are selected again.
+        while True:
+            chosen, cut = select(p_values, rate, field)
+            again = {
+                at: cell.cut(_selected(tests[cell.key], cut, spec.alpha))
+                for at, (cell, won) in enumerate(zip(family, chosen, strict=True))
+                if won
+            }
+            weak = {at: row for at, row in again.items() if row.reason == "weak_denominator"}
+            if not weak:
+                break
+            for at, row in weak.items():
+                p_values[at], rows[family[at].key] = None, row
         numbers = dict(zip(FAMILY, (len(family), cut), strict=True))
-        for cell, won in zip(family, chosen, strict=True):
+        for at, (cell, won) in enumerate(zip(family, chosen, strict=True)):
             both = [cell, *followers[cell.key]]
             for one in both if won else ():
-                test = replace(tests[one.key], level=min(cut, spec.alpha), use="selected")
-                rows[one.key], tests[one.key] = _cut_again(one, rows[one.key], test), test
+                test = _selected(tests[one.key], cut, spec.alpha)
+                row = again[at] if one is cell else one.cut(test)
+                rows[one.key], tests[one.key] = _cut_again(row, rows[one.key]), test
             if not won:
                 level = min(spec.alpha, down(Fraction(rate) / len(family)))
                 lost |= dict.fromkeys((one.key for one in both), level)

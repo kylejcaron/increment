@@ -22,7 +22,8 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 |---|---|---|
 | a skewed mean, 300 users against 60 | 92% | no |
 | a ratio whose denominator is zero for 30% of users, 400 an arm | 93 to 94% | not always |
-| the same with half zeros and far more skewed values, 60 an arm | 76% | yes |
+| a ratio whose average denominator is within the critical value of zero, without clusters and with at most one numeric covariate | no interval, reason `weak_denominator` | the row's reason |
+| a ratio whose average denominator is a little farther from zero than that | less often than promised | yes |
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
@@ -42,6 +43,7 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 
 - They rest on averages being close to normal. A few huge values break that, most of all in arms of unequal size. A [cap](guides/caps.md) from earlier data helps, and then the answer is about capped values.
 - A lift needs a control average above zero. At or below zero the row shows the difference.
+- A ratio read without clusters and with at most one numeric covariate shows no interval when an average denominator is within the critical value of zero: more often at strict levels and in small segments, also where the interval would have held, as for some funnel steps. A plan does not count on this.
 - Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At a stricter level 50 came close: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 5.2% of experiments without an effect, about two of the simulation's errors above the 5% allowed, and no note says so.
 
 ### Conversions

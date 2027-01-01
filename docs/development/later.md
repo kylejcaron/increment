@@ -8,7 +8,7 @@ The numbers come from simulated experiments with a known truth, a few hundred to
 
 | # | What | Why, measured | Where |
 |---|---|---|---|
-| 2 | Ratios with a noisy denominator: withhold the interval, or use one that holds | Coverage 0.93 to 0.94 at 400 per arm with 30% zeros in the denominator, 0.76 at 60 per arm with half zeros and far more skewed values; the row carries a note but looks like any other | `compare.py` |
+| 2 | Ratios with a noisy denominator: an interval that holds where the row shows one | Rows within the critical value of zero show none; some of those that do still hold the truth less often than promised: coverage 0.93 to 0.94 at 400 per arm with 30% zeros in the denominator | `compare.py` |
 | 3 | Switchbacks with few units: a randomization test over the drawn schedule | The default interval covers 87% instead of 95% with four units, 59% when the order is drawn at 0.8. The package holds the schedule and its law, so nothing is asked of the user. The only alternative in 0.1 asks for a variance bound nobody can state honestly; it is retired | switchback unit |
 | 7 | Degrees of freedom of a ratio with several covariates | They depend on the unit the numerator is measured in | CUPED unit |
 | 8 | Propensity model solved to its optimum | 0.1 stops about 1e-6 short; the guide's first p-value moves by 2e-4 | observational unit |

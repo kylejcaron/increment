@@ -518,6 +518,53 @@ def test_lost_segments_are_counted_by_what_lost_them():
     assert reasons == {"lone": "too_few_units", "x": None, "y": None, "z": None}
 
 
+STEADY = {"y": [3.0, 8.0] * 5, "w": [1.0, 2.0] * 5}  # each arm's mean denominator is 9 errors off
+
+
+def of_places(arms, **given):
+    """A ratio by segment, from each segment's control and treatment columns."""
+    parts = [
+        pl.DataFrame({"place": place, "arm": arm, **values})
+        for place, pair in arms.items()
+        for arm, values in zip(("c", "t"), pair, strict=True)
+    ]
+    call = {"arm": "arm", "control": "c", "metrics": [incr.ratio("y", "w", better="higher")]}
+    return incr.analyze(pl.concat(parts), **call, by="place", **given)
+
+
+def test_a_segment_whose_denominator_is_too_close_to_zero_is_lost_with_that_reason():
+    """In "z" treatment's mean denominator lies 1.5 of its errors above zero, below t(0.025, 9)."""
+    arms = {"x": (STEADY, STEADY), "y": (STEADY, {"y": [4.0, 9.0] * 5, "w": [1.0, 2.0] * 5})}
+    arms["z"] = STEADY, {"y": [15.0, 20.0, *[0.0] * 8], "w": [5.0, 5.0, *[0.0] * 8]}
+    result = of_places(arms)
+    for row in HET.test(result).rows:
+        assert (row.lost_to_outcomes, row.reason) == (1, "lost_to_outcomes")
+    reasons = {(one.segment, one.scale): one.reason for one in HET.test(result).segments}
+    assert reasons["z", "lift"] == reasons["z", "diff"] == "weak_denominator"
+
+
+def test_a_segment_is_compared_whatever_the_selection_withholds():
+    """ "z" lies at 2.6 times control, 2.449 errors of its denominators above zero: not too close at
+    t(0.025, 9) = 2.262, but at the cut of one selected segment of ten, t(0.005, 9) = 3.25.
+    """
+    small = {"w": [2.0] * 4 + [0.0] * 6}
+    arms = dict.fromkeys("abcdefghi", (STEADY, STEADY))
+    arms["z"] = (
+        {"y": [2.0, 3.0, 2.0, 3.0, *[0.0] * 6], **small},
+        {"y": [6.0, 7.0, 6.0, 7.0, *[0.0] * 6], **small},
+    )
+    picked, plain = of_places(arms), of_places(arms, segment_correction="none")
+    assert picked.row(segment="z").reason == "weak_denominator"
+    assert plain.row(segment="z").reason is None
+    expected, found = HET.test(plain), HET.test(picked)
+    assert [row.finding for row in expected.rows] == ["differs"] * 2
+
+    assert found.rows == expected.rows
+    assert [one.shrunk for one in found.segments] == [one.shrunk for one in expected.segments]
+    own = [one for one in found.segments if one.segment == "z"]
+    assert [(one.effect_lower, one.reason) for one in own] == [(None, "weak_denominator")] * 2
+
+
 def test_a_segment_without_one_of_the_arms_is_lost_to_counts():
     lone = USERS.filter(~((pl.col("place") == "lone") & (pl.col("arm") == "t")))
     row = HET.test(analyzed(lone, metrics=METRICS[:1])).rows[0]

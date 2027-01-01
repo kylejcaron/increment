@@ -115,7 +115,7 @@ A one-sided level of 1/2 or more is refused (§7.2). A declared arm without unit
 | failed with a "sure non-rejection" code | never selected, even at `q = 1`; counts in `m` |
 | failed otherwise | the run refuses: `family.evidence.incomplete` |
 
-Sure non-rejections (`mult:28-53`): `estimation.engine.lift_guard`; `readout.cell.missing_metric_observations`; `breakout.nonpositive_mean`, `.zero_variance`, `.extreme_ratio`; the eight codes `estimation.cuped_linear.*` of segments §4.2; `frame.validation.metric_covariate_column`, `.metric_covariate_impute_all_null`; and `evidence.p_value.unavailable` with reason `zero_relative_variance`.
+Sure non-rejections (`mult:28-53`): `estimation.engine.lift_guard`; `readout.cell.missing_metric_observations`; `breakout.nonpositive_mean`, `.zero_variance`, `.extreme_ratio`; the eight codes `estimation.cuped_linear.*` of segments §4.2; `frame.validation.metric_covariate_column`, `.metric_covariate_impute_all_null`; `evidence.p_value.unavailable` with reason `zero_relative_variance`; and `weak_denominator` (plain §6.4).
 
 Step up: the largest `k` with `p_(k) <= down(k·q/m)`; the cut is `c = down(k·q/m)`; selected is every member with `p <= c`, ties included; nothing when no `k` holds.
 

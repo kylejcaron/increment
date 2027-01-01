@@ -437,6 +437,8 @@ def _why_lost(row: ResultRow, scale: str) -> str:
     """Why a segment does not take part."""
     if getattr(row, scale) is not None and _error(row, scale):
         return "not_representable"  # it has an error, whose square no float holds
+    if row.reason == "weak_denominator":  # its error is withheld, not missing
+        return row.reason
     return (row.reason if getattr(row, scale) is None else None) or "no_error"
 
 
@@ -643,6 +645,8 @@ def _effects(
             for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
                 half = z * math.sqrt(variance)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
+                # the selection alone can withhold the own interval of a segment that takes part
+                lost = lost or (row.reason if row.reason == "weak_denominator" else None)
                 drawn[row.segment] = [*ends, float(weight), lost]
     used = {row.segment for row in group.used}
 
