@@ -720,6 +720,8 @@ class _Exposed(_UnitStatement):
                 refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
             if (one.first, one.after) != asked:
                 route = f"{written(metric)} of a measure made with {spelled}"
+                if name == self.uptake and field == "days":  # its days are the design's
+                    route = f"{written(metric)} without days="
                 counts = _spelled(one.first, one.after)
                 reason = f"the metric asks {spelled}, and {name!r} counts {counts}"
                 refuse("conflicting_option", field=field, value=value, route=route, reason=reason)

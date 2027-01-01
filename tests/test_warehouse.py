@@ -602,6 +602,15 @@ def test_a_window_the_metric_asks_that_the_measure_does_not_have_is_refused(logs
     assert "days=5" in str(caught.value) and "days=7" in str(caught.value)
 
 
+def test_who_took_up_is_read_without_days_of_its_own(logs):
+    """The days to take up are the design's, and a measure of uptake takes none."""
+    data = exposures(logs, {"took": measure.occurred(logs[1])})
+    given = {"control": "a", "design": incr.Encouragement(uptake="took", uptake_days=3)}
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, metrics=[incr.conversion("took", days=7)], **given)
+    assert caught.value.route == "incr.conversion('took', ...) without days="
+
+
 @pytest.mark.parametrize(
     ("plain", "windowed"),
     [
