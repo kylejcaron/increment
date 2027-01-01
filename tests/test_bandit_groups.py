@@ -547,6 +547,34 @@ def test_the_limit_counts_every_split_tested():
     assert [one.segment for one in many.segments] == keys
 
 
+def test_the_limit_counts_the_splits_of_every_leaf_not_only_the_one_cut():
+    """Plan splits the units cleanly. Inside pro, tier has four values and only t2 differs: arm a
+    converts 0.45 at t2 and 0.50 elsewhere, arm b 0.50 at t2 and 0.47 elsewhere. So a leads the
+    rest of pro and b leads t2, and t2's split has p = 0.00192 (Cochran's Q over the two arms, as
+    chance_of_split does). Inside free, the arms never differ by tier.
+
+    Round one cuts plan: the root tests one plan split and four tier splits. Round two tests
+    pro's four tier splits and free's four, so 8 splits: p * 8 = 0.0153 >= 0.01, no cut. Counting
+    only the leaf the split lies in (pro, 4 splits) would give p * 4 = 0.0077 < 0.01 and a
+    group by tier that the leading arms keep apart.
+    """
+    cells = []
+    for tier in ["t1", "t2", "t3", "t4"]:
+        cells += [
+            ("free", tier, "a", 1000, 200),
+            ("free", tier, "b", 1000, 500),
+            ("pro", tier, "a", 1000, 450 if tier == "t2" else 500),
+            ("pro", tier, "b", 1000, 500 if tier == "t2" else 470),
+        ]
+    table = frame(cells, "plan", "tier")
+    pro = table.filter(pl.col("plan") == "pro").with_columns(at_t2=pl.col("tier") == "t2")
+    p = chance_of_split(pro, "at_t2")
+    assert p * 4 < 0.01 <= p * 8
+
+    w = bandit_weights(table, **SAID, vary_by=["plan", "tier"])
+    assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
+
+
 def test_the_record_lists_the_groups_and_the_revision_names_them():
     w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
     record = w.to_dict()
