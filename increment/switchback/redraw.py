@@ -255,10 +255,11 @@ def _drawn_p(
     schedules left, which depend on the schedule that ran: where they are listed, the analysis' own
     smallest p-value of a few schedules drawn from the law. None where one number holds for all."""
     draws = cycles if law.shared else units * cycles
-    several = len(law.treatments) > 1 and not law.paired
-    if not several or (
-        math.comb(law.controls + law.treated_periods[arm], law.controls) ** draws > ENUMERATED
-    ):
+    if len(law.treatments) == 1 or law.paired:
+        return None
+    if draws >= ENUMERATED.bit_length():  # two orders a draw are too many; the power would be huge
+        return None
+    if math.comb(law.controls + law.treated_periods[arm], law.controls) ** draws > ENUMERATED:
         return None
     counts = tuple(law.treated_periods[one] for one in law.treatments)
     return _typical(law.controls, counts, law.treatments.index(arm), draws)[side]
