@@ -2810,5 +2810,15 @@ def test_a_funnel_whose_later_step_does_not_follow_the_one_before_is_refused(fun
         incr.analyze(_funnel_data(funnel_con, measures), control="a", metrics=funnel)
 
 
+@pytest.mark.integration
+def test_a_saved_funnel_still_refuses_a_later_step_that_does_not_follow(funnel_con):
+    measures = _steps(funnel_con)
+    measures["carted"] = measure.occurred(_ev(funnel_con), days=7, where=_.kind == "cart")
+    spec = incr.Spec(control="a", metrics=incr.funnel("viewed", "carted", "bought"))
+    loaded = incr.Spec.from_dict(spec.to_dict())
+    with pytest.raises(IncrementError):
+        incr.analyze(_funnel_data(funnel_con, measures), control="a", metrics=loaded.metrics)
+
+
 def _ev(con: object) -> measure.Events:
     return measure.Events(con.table("funnel_events"), time="ts")

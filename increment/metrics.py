@@ -527,7 +527,7 @@ def as_call(metric: Metric) -> dict[str, object]:
     found |= dict(zip(own, metric.columns, strict=False)) | {"name": metric.name}
     if metric.adjusted:
         found["covariate"] = list(metric.covariates)
-    options = [one for one in fields(metric) if one.kw_only and one.name != "follows"]
+    options = [one for one in fields(metric) if one.kw_only]
     if metric.index is not None:  # `long_term` sets it itself
         options = [one for one in options if one.name != "covariate_missing"]
     held = {one.name: getattr(metric, one.name) for one in options}
@@ -539,7 +539,8 @@ def from_call(call: Mapping[str, object]) -> Metric:
     given = dict(call)
     kind = given.pop("kind")
     check_choice("kind", kind, tuple(KINDS))
-    return KINDS[kind](**given)
+    follows = given.pop("follows", None)
+    return replace(KINDS[kind](**given), follows=follows)
 
 
 def written(metric: Metric, change: str = "", *, other: str | None = None) -> str:
