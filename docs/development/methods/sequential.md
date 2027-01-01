@@ -53,7 +53,7 @@ A second sequence over the units that triggered, anchored and ordered at the fir
 
 ### 2.1 Which one
 
-`InferenceSpec(kind="always_valid")`: conversions and retentions, any number of arms, no covariate; the claim holds at any sample size. `kind="asymptotic_mean"`: means, ratios, conversions, retentions, one treatment arm; an approximation that improves with units. A plan has one kind; only the uptake of an encouragement is exact inside an asymptotic plan.
+`InferenceSpec(kind="always_valid")`: conversions and retentions, any number of arms, no covariate; the claim holds at any sample size. `kind="asymptotic_mean"`: means, ratios, conversions, retentions, any number of arms, each compared with control; an approximation that improves with units. A plan has one kind; only the uptake of an encouragement is exact inside an asymptotic plan. Each treatment arm is compared with control at its part of `alpha`.
 
 **Assumptions the documents state** (`g:97-128`, `r:386-430`): units assigned independently at fixed shares; every unit's vector revealed whole, in an order that does not depend on outcomes; final values. Exact: 0/1 outcomes with one rate per arm. Asymptotic: independent, identically distributed units; moments of some order above 2; positive limiting variances; a positive control mean; for ratios, denominators bounded away from 0; for covariates, a value fixed before assignment. The unit of independence is the assigned unit; clusters refuse.
 
@@ -246,7 +246,7 @@ Codes without a dot-prefix below are `sequential.<code>`, class `CapabilityError
 | uptake policy with `family=True` beside segments (`ss:47`) | U | `compliance.segmented_family_unsupported` | V | `segments.declarations.with_compliance_family` |
 | uptake policy without a sequential kind (`sm:2855`) | A | `registration.invalid` | H | `directed.sequential_refusals.compliance_without_sequential_inference` |
 | uptake policy: level outside (0, 1), null below -1 (`ss:284-289`) | O | `registration.invalid` | V | `refuse.declarations` |
-| a registration, field by field (`ss:88-130`, `ss:253-271`, `ss:363-371`, `ss:441-486`): priors not proper; `ρ <= 0`; a level or `q` outside (0, 1); no model or cell; duplicates; a cell of control or of no model; Bernoulli null below -1; exact and asymptotic outcomes together; more than one arm, or different shares, for asymptotic models; family levels summing above `q`; two segment columns; uptake and outcome swapped | A, O | `registration.invalid` | V | `manual.registration_fields`, `manual.beta_prior`, `manual.scalar_tuning`, `manual.asymptotic_laws`, `manual.cell_alpha`, `manual.cell_null_lift`, `manual.gaussian_priors` |
+| a registration, field by field (`ss:88-130`, `ss:253-271`, `ss:363-371`, `ss:441-486`): priors not proper; `ρ <= 0`; a level or `q` outside (0, 1); no model or cell; duplicates; a cell of control or of no model; Bernoulli null below -1; exact and asymptotic outcomes together; family levels summing above `q`; two segment columns; uptake and outcome swapped | A, O | `registration.invalid` | V | `manual.registration_fields`, `manual.beta_prior`, `manual.scalar_tuning`, `manual.asymptotic_laws`, `manual.cell_alpha`, `manual.cell_null_lift`, `manual.gaussian_priors` |
 | an assumption flag set to anything but true; a side not one of three | A | `model.field.literal` | V | `manual.registration_fields.reveal_flags`, `manual.cell_alternative` |
 | exact and asymptotic models under one exact or asymptotic policy | A | `registration.mixed_requires_asymptotic_mean` | V | `directed.mixed_policy_refusal` |
 | a fraction: Boolean, NaN, infinity, zero denominator, too many digits, other spelling, JSON float | A | `wire.rational_invalid` | H | `wire.rational_grammar`, `directed.one_float_apart.alpha_as_a_float` |
@@ -258,7 +258,7 @@ Codes without a dot-prefix below are `sequential.<code>`, class `CapabilityError
 | design not randomized or encouragement (`so:674-679`, `so:840-845`) | U | `route.unsupported` | V | `directed.sequential_refusals.exact_observational`, `.asymptotic_observational` |
 | assignment declared blocked, adaptive, by quota or fixed counts (`so:947-961`) | U | `route.unsupported` | V | `option.allocation_scheme` |
 | no allocation (`so:326-350`) | A | `source.invalid` | V | `directed.declaration_edges.encouragement_without_allocation` |
-| asymptotic with two or more treatment arms; no treatment arm (`so:353-356`) | U | `route.unsupported` | V | `auto.exact_three_arms.asymptotic_refused`, `option.allocation` |
+| allocation with no treatment arm, either method | U | `route.unsupported` | V | `tests/test_sequential.py`, `REFUSED` "no treatment arm" |
 | a mean or ratio under `always_valid` | U | `definition.inference.always_valid_metric_type`, `DefinitionError` | V | `refuse.declarations.mean_under_always_valid` |
 | quantile (`st:91-96`) | U | `route.unsupported` | V | `directed.declared_shapes.quantile` |
 | a long-term metric under `always_valid`: the exact method tests conversions only | U | `unsupported` (of 0.2, no prefix) | V | read |

@@ -38,10 +38,6 @@ from increment.sequential.sizing import solve as solve
 from increment.spec import Spec
 from increment.unit_table import group_moments, group_rows
 
-PRICE = (  # sized for 14 looks
-    "which to find +10% on a 10% rate needs 4.6 times the users of one test at the end, or 3.8 times"
-    " with baseline_rate="
-)
 UNBALANCED = 0.001  # the level at which a covariate's difference is noted, at any look
 GOLDEN = (math.sqrt(5.0) - 1.0) / 2.0
 unfilled = ("control", "treatment", "p_value")  # default columns a look has nothing for
@@ -55,7 +51,7 @@ def check(spec: Spec) -> None:
     exact = spec.sequential.method == "exact"
     for metric in spec.metrics or ():
         _check_metric(spec, metric, exact=exact)
-    _check_design(spec, exact=exact)
+    _check_design(spec)
     _check_segments(spec, exact=exact)
     if spec.trend is not None:
         _refuse("trend", spec.trend, "without trend=", "each day's look is a call of its own")
@@ -93,16 +89,16 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
         _refuse("days", None, route, "a total that never ends is never final")
 
 
-def _check_design(spec: Spec, *, exact: bool) -> None:
+def _check_design(spec: Spec) -> None:
     design = spec.design
+    if len(design.allocation) < 2:
+        shares = "allocation={'<control>': 0.5, '<a treatment arm>': 0.5}"
+        route = f"design=incr.{type(design).__name__}({shares})"
+        reason = "a look compares a treatment arm with control"
+        _refuse("allocation", ", ".join(map(str, design.allocation)), route, reason)
     if design.cluster is not None:
-        _refuse("cluster", design.cluster, "without cluster=", "looks need units drawn one by one")
-    arms = len(design.allocation)
-    if not exact and arms != 2:
-        reason = "the asymptotic method compares one treatment arm with control; the exact one"
-        reason += f" compares several, {PRICE}"
-        route = "sequential=incr.Sequential(method='exact') or allocation=<control and one arm>"
-        _refuse("allocation", arms, route, reason)
+        reason = "looks need units drawn one by one; whole clusters are read once, at an end fixed beforehand"
+        _refuse("cluster", design.cluster, "without sequential=", reason)
     if design.kind != "encouragement":
         return
     for metric in spec.metrics or ():
