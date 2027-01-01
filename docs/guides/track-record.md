@@ -251,7 +251,7 @@ The table is not cut to that day, so set `units` (and `launched`, if you use it)
 
 ## One effect over runs of the same change
 
-`record.estimates()` leaves out experiments with looks, which a pooled effect cannot correct. An experiment without arm counts, such as a switchback, makes the pooled effect weight every row by its error. Leave it out of the table where other experiments have one arm much smaller. Filter it to the runs, and pass them to `incr.heterogeneity.test`:
+`record.estimates()` leaves out experiments with looks, which a pooled effect cannot correct. An experiment without arm counts, such as a switchback, makes the pooled difference weight every row by its error; it has no lift, so the pooled lift is as before. Leave it out where you read the difference and other experiments have one arm much smaller. Filter the table to the runs, and pass them to `incr.heterogeneity.test`:
 
 ```python
 free = record.estimates().filter(pl.col("experiment").str.starts_with("free shipping"))
