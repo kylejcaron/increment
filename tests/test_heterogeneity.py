@@ -463,6 +463,18 @@ def test_segments_that_share_no_cluster_are_compared_on_their_differences():
     assert (free.scale, free.verdict) == ("diff", "gains")
 
 
+def test_segments_of_three_or_more_are_tested_by_welch_f_from_the_closed_form():
+    diffs = [0.1, 0.5, -0.2, 0.9, 0.4]
+    errors = [0.2, 0.3, 0.1, 0.5, 0.2]
+    dfs = [20.0, 30.0, 12.0, 8.0, 40.0]
+    row, _ = asked(by_segment(diffs, errors, row={"diff_df": dfs}))
+    k, y, w = len(diffs), np.array(diffs), 1 / np.square(errors)
+    lam = float((((1 - w / w.sum()) ** 2) / np.array(dfs)).sum())
+    q = float((w * (y - (w * y).sum() / w.sum()) ** 2).sum())
+    f = q / ((k - 1) + 2 * (k - 2) * lam / (k + 1))
+    assert row.p_value == SAME(stats.f.sf(f, k - 1, (k * k - 1) / (3 * lam)))
+
+
 def test_few_clusters_are_cautioned_about():
     result = of_shops(SHOPS.filter(pl.col("shop") < 60))
     (theirs,) = (note for note in result.notes if note.code == "few_clusters")

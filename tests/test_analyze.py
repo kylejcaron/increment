@@ -183,6 +183,12 @@ def test_a_further_key_moves_a_column_to_full_detail(keys, moved, tmp_path):
     assert result.row(arm="c", **keys) == result.rows[1]
     result.save(tmp_path / "saved")
     assert incr.load(tmp_path / "saved") == result
+    saved = json.loads((tmp_path / "saved").read_text())
+    for row in saved["body"]["rows"]:
+        del row["log_lift_df"], row["diff_df"]
+    (tmp_path / "earlier").write_text(json.dumps(saved))
+    cleared = tuple(replace(row, log_lift_df=None, diff_df=None) for row in result.rows)
+    assert incr.load(tmp_path / "earlier").rows == cleared
 
 
 @pytest.mark.parametrize(

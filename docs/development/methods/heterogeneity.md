@@ -150,6 +150,8 @@ Every segment counts the same, however many units it has. The limit 2 was measur
 
 ### 7.1 The power of Q
 
+These take the errors as known. Where a segment's error is estimated from few units, `test` uses Welch's F (§2) and finds fewer differences, so these powers are a little high for such segments.
+
 Given the errors `s_k` a design would give (`pc:5073-5210`), and `x = χ²` value with upper tail `alpha` at `K−1`:
 
 | Question | Power |

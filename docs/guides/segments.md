@@ -71,7 +71,7 @@ revenue  treatment  us       diff   2.1342   True    1.0000
 **What to know**
 
 - **Act on `gains`, not on `expected_gain`.** `gains` means that a segment gains more than it costs with a chance of at least 95%; with no effect anywhere it was still the verdict in 4 to 9 of 100 experiments. `expected_gain` is no evidence: in such experiments it is the verdict about half of the time.
-- **Few segments hide a real difference.** Not found is not absent; `incr.heterogeneity.test_power([0.017, 0.016, 0.017], spread=0.05)` gives the chance of finding a spread, from the errors (`log_lift_se`) you expect.
+- **Few segments hide a real difference.** Not found is not absent; `incr.heterogeneity.test_power([0.017, 0.016, 0.017], spread=0.05)` gives the chance of finding a spread, from the errors (`log_lift_se`) you expect. It takes those errors as known, so for segments of few units it promises a little too much.
 - **Small or skewed segments raise false alarms.** With ten segments of 180 against 20 users and revenue less skewed than in the table below, `test` claimed a difference in 14% of experiments that had none, on the lift.
 - **A shrunk interval is slightly narrow:** 93% held the truth with twelve segments, not 95%.
 - **Shrinking assumes that effects typically vary by 30% of control's average.** `prior_spread=` changes that share; where the average is near zero, as for a profit, give it in the metric's units: `prior_spread={"diff": 5.0}`.

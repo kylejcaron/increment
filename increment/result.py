@@ -9,7 +9,7 @@ from functools import partial
 from os import PathLike
 from pathlib import Path
 from types import UnionType
-from typing import Any, get_args, get_origin
+from typing import Any, ClassVar, get_args, get_origin
 
 from increment import _units, cells, sample_ratio, words
 from increment.cells import NUMBERED, Day, Decision, Effect, Note, Row
@@ -65,6 +65,8 @@ class ResultRow:
     df: float | None = None
     log_lift_df: float | None = None  # of log_lift_se; None: its error is known
     diff_df: float | None = None  # of diff_se; None: its error is known
+    # files saved before these two columns have no key for them: they read as None
+    OPTIONAL_SAVED: ClassVar[tuple[str, ...]] = ("log_lift_df", "diff_df")
     role: str | None = None
     alternative: str | None = None
     method: str | None = None
@@ -365,9 +367,13 @@ def from_plain(saved: object, kind: type, name: str, *, gaps: bool = False) -> o
         return Spec.from_dict({"metrics": [saved]}).metrics[0]
     if is_dataclass(kind) and isinstance(saved, dict):
         types = {one.name: one.type for one in fields(kind) if one.init}
-        if wrong := sorted(types.keys() ^ saved.keys()):
+        later = set(getattr(kind, "OPTIONAL_SAVED", ()))
+        if wrong := sorted((types.keys() ^ saved.keys()) - later):
             raise ValueError(f"{name} lacks a field, or has one too many: {', '.join(wrong)}")
-        return kind(**{field: made(saved[field], types[field], field) for field in types})
+        given = {
+            field: made(saved[field], types[field], field) for field in types if field in saved
+        }
+        return kind(**given | dict.fromkeys(types.keys() - given.keys()))
     if isinstance(saved, list) and issubclass(kind, tuple):
         named = getattr(kind, "_fields", ())  # those of a NamedTuple
         parts = tuple(kind.__annotations__[one] for one in named) or parts

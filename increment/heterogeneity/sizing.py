@@ -190,7 +190,7 @@ def _unit_variance(baseline: Baseline) -> float:
 
 def _variance(pair: Pair, arms: SizedPlan, tail: float) -> tuple[float, float] | None:
     """The variance of the log ratio of the two changes, and its degrees of freedom (Welch's,
-    §7.2); None where a cell is too small.
+    §7.3); None where a cell is too small.
 
     Each arm's cell in each segment adds its variance over its units, or clusters, less one.
     """
@@ -267,7 +267,9 @@ def test_power(
     the segments in one of three ways: their `lifts`; their `diffs`; or the `spread` of their
     effects, a standard deviation on the scale of the errors, that of a lift being of its logarithm.
     With a `spread` and unequal errors the chance is approximate, and too high where the spread
-    exceeds the errors.
+    exceeds the errors. The errors are taken as known: `test` takes a segment's error as estimated
+    where it has few units and then finds fewer differences, so the chance here is a little high
+    for such segments.
     """
     alpha = check_alpha(alpha)
     given = {"lifts": lifts, "diffs": diffs, "spread": spread}

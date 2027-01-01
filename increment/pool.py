@@ -36,7 +36,7 @@ def spread_of(y: np.ndarray, v: np.ndarray, alpha: float, df: np.ndarray | None 
     """Cochran's test of equal effects, and how much they vary (§2).
 
     `df` holds each gap's degrees of freedom, where its error is estimated: the test is then
-    Welch's F (§2.1). Without it, or where every error is known, Cochran's chi-square is used.
+    Welch's F (§2). Without it, or where every error is known, Cochran's chi-square is used.
     """
     w, k = 1.0 / v, len(y)
     total = w.sum()
