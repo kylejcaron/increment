@@ -132,7 +132,7 @@ in 4 past experiments the outcome's treatment-to-control ratio was on average 0.
 ...
 in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would
 the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; by chance about 5% of arms would
-across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18), and one experiment's true effect may lie up to about 2.6% either side of that line; it holds for changes like the checked ones, in size and kind, and only if the experiments were not kept for their results
+across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18), and one experiment's true effect may lie from about 2.5% below to 2.6% above that line; it holds for changes like the checked ones, in size and kind, and only if the experiments were not kept for their results
 
 outcome's call \ index's  higher  lower  inconclusive
 higher                    3       0      0

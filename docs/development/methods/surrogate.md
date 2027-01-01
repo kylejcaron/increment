@@ -125,7 +125,7 @@ on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% 
 
 **The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ r²/(v+t)`, `r` the residuals of the average and `F` the chi-square cdf (`spread_mean` in `increment/surrogate/slope.py`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
 
-**The slope** (`check.slope()`, in `increment/surrogate/slope.py`) is the outcome's effect against the index's, `b`, over the arms, each arm's index effect `x` and outcome effect `y` with its errors `s_x`, `s_y`. It weights each arm by its error plus the spread between experiments: a first slope, the spread moment-estimated at it, then the slope again with the weights that spread gives. It is learned only where the index moved beyond its own error: with `d = Σ w(x² − s_x²)`, the slope is learned when `d` exceeds `z_{α/2} · √(Σ_k p_k²)`, where `p_k` is experiment `k`'s share of the error of `d`, each arm's `w · √(2 s_x⁴ + 4 max(x² − s_x², 0) s_x²)`. The same ratio `d / √(Σ_k p_k²)` is then taken with each experiment left out in turn, and must exceed 1 each time: one experiment alone does not carry the move (`one_experiment_carries_it`). Otherwise the check says why. Its error leaves one experiment out at a time, `se² = (K − 1)/K · Σ_k (b₍₋k₎ − b̄)²`, and its interval is `b ± t_{α/2, K−1} · se`. The spread of the outcome about the line, `S̄`, is as in the allowance. On the lift, `b` is a ratio of logs, so the line takes an index lift `ℓ` to `exp(b · log(1 + ℓ)) − 1`: at an index lift of 30% and a slope of 1.5 it gives 48%, not 45%. `held(arms, alpha)`, which only the print uses, counts the arms whose outcome lies inside the interval of the slope learned without their experiment, and how many arms it could not read. The row does not use the slope: its interval and verdict are unchanged.
+**The slope** (`check.slope()`, in `increment/surrogate/slope.py`) is the outcome's effect against the index's, `b`, over the arms, each arm's index effect `x` and outcome effect `y` with its errors `s_x`, `s_y`. It weights each arm by its error plus the spread between experiments: a first slope, the spread moment-estimated at it, then the slope again with the weights that spread gives. It is learned only where the index moved beyond its own error: with `d = Σ w(x² − s_x²)`, the slope is learned when `d` exceeds `z_{α/2} · √(Σ_k p_k²)`, where `p_k` is experiment `k`'s share of the error of `d`, each arm's `w · √(2 s_x⁴ + 4 max(x² − s_x², 0) s_x²)`. The same ratio `d / √(Σ_k p_k²)` is then taken with each experiment left out in turn, and must exceed 1 each time: one experiment alone does not carry the move (`one_experiment_carries_it`). Otherwise the check says why, as it does where an arm's outcome is an exact multiple of its index. Its error leaves one experiment out at a time, `se² = (K − 1)/K · Σ_k (b₍₋k₎ − b̄)²`, and its interval is `b ± t_{α/2, K−1} · se`. The spread of the outcome about the line, `S̄`, is as in the allowance. On the lift, `b` is a ratio of logs, so the line takes an index lift `ℓ` to `exp(b · log(1 + ℓ)) − 1`: at an index lift of 30% and a slope of 1.5 it gives 48%, not 45%. `held(arms, alpha)`, which only the print uses, counts the arms whose outcome lies inside the interval of the slope learned without their experiment, and how many arms it could not read. The row does not use the slope: its interval and verdict are unchanged.
 
 **The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. Wherever the interval leaves out the null, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown.
 
@@ -334,16 +334,16 @@ Small, unequal experiments stay a little above 0.05. In a separate run of 8,400 
 
 It held 0.98 or more with four past experiments, or where the experiments do not differ, and 0.92 to 0.96 otherwise, least with many past experiments that differ by about half their own error.
 
-**The slope's interval.** `python -m validation surrogate_checks` draws it again. Arms with a true slope of 0, 0.5 or 1, index effects spread over 2 or 4 times their error, and outcomes that lie off the line by 0, 1 or 3 times theirs; 5,000 histories that taught a slope in each of 72 cells, none kept for its result.
+**The slope's interval.** Histories with a true slope of 0, 0.5 or 1, index effects spread over 2 or 4 times an error of 0.010, and outcomes that lie off the line by 0, 1 or 3 times theirs, each drawn at random, and none kept for its result; 5,000 of each length, by `python -m validation surrogate_checks`. In the last column the experiments' errors are up to ten times as large, each its own.
 
-| Past experiments | Share that learned a slope, effects 2 and 4 times their error | The interval held the true slope, lowest to highest cell |
-|---|---|---|
-| 4 | 0.27, 0.76 | 0.926 to 0.941 |
-| 6 | 0.48, 0.93 | 0.924 to 0.941 |
-| 12 | 0.85, 1.00 | 0.928 to 0.946 |
-| 30 | 1.00, 1.00 | 0.936 to 0.954 |
+| Past experiments | Learned a slope | Its 0.95 interval held the true slope | The same, errors up to tenfold apart |
+|---|---|---|---|
+| 4 | 50% | 93% | 91% |
+| 6 | 71% | 94% | 89% |
+| 12 | 93% | 94% | 93% |
+| 30 | 100% | 95% | 95% |
 
-So it is a little short of the 0.95 it is made for. With errors that differ tenfold between experiments, which the table leaves out, a smaller run gave 0.91 to 0.92 at 4 and 6 experiments. Without the rule on one experiment alone, 4% to 6% of the slopes learned from 4 experiments had an interval wider than 10.
+So the interval is a little short of what it is made for, and most so with few experiments of very different size.
 
 **The shift of alike users.** The 95th percentile of `inputs_shift` in 1,000 runs, where the experiment's users are like the past ones.
 

@@ -196,7 +196,7 @@ class IndexCheck(Printed):
     def slope(self) -> Slope:
         """The outcome's effects against the index's, learned from the arms of past experiments
         on the lift where any has one; its interval and spread."""
-        return learn(self.arms, self.alpha)
+        return learn(self.arms, self.alpha, self._shown_scale())
 
     def uneven(self) -> tuple[int, int]:
         """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two
@@ -274,49 +274,36 @@ class IndexCheck(Printed):
         """The scale that the arms are counted on."""
         return "lift" if self._beyond("lift")[1] else "diff"
 
-    def _slope_sentence(self, fit: Slope) -> str:
-        """What the slope says of the outcome against the index, with its interval, the experiments'
-        allowance about that line, and what it holds on; "" when no slope is learned."""
-        if fit.slope is None:
-            return ""
-        what = "lift" if fit.scale == "lift" else "difference"
-        allowance = critical(self.alpha / 2, fit.experiments - 1) * fit.spread
-        held_for = "it holds for changes like the checked ones, in size and kind"
-        if fit.one_way is None:
-            clause = f"{held_for}, and only if the experiments were not kept for their results"
-        else:
-            way = {"higher": "up", "lower": "down"}[fit.one_way]
-            clause = (
-                f"{held_for}; every one of them moved the index {way} beyond its noise, and if "
-                "they were kept because it did, the slope is off"
-            )
-        return (
-            f"across {fit.experiments} past experiments the outcome's {what} was {fit.slope:.2f} "
-            f"times the index's ({fit.lower:.2f} to {fit.upper:.2f}), and one experiment's true "
-            f"effect may lie up to about {_size(allowance, fit.scale)} either side of that line; "
-            f"{clause}"
-        )
-
     def _slope_lines(self) -> list[str]:
-        """The slope with what it holds on, and how the leave-one-out reads came out; or why none
-        is learned."""
+        """The slope and what it holds on, and how each experiment read from the others came out; or
+        why none is learned."""
         fit = self.slope()
         if fit.slope is None:
-            return [
-                f"no slope is learned from these experiments: {SLOPE_REASONS[fit.reason]}; more "
-                "past experiments, or ones that moved the index further, would give one"
-            ]
-        lines = [self._slope_sentence(fit)]
+            return [f"no slope is learned from these experiments: {SLOPE_REASONS[fit.reason]}"]
         what = "lift" if fit.scale == "lift" else "difference"
-        if got := held(self.arms, self.alpha):
-            inside, read, arms = got
-            line = (
-                "left out one experiment at a time and read from the others, "
-                f"{inside} of {read} arms had the outcome's {what} inside the interval"
+        reach = critical(self.alpha / 2, fit.experiments - 1) * fit.spread
+        below, above = f"{reach:.3g}", f"{reach:.3g}"
+        if fit.scale == "lift":
+            below, above = f"{-math.expm1(-reach):.1%}", f"{math.expm1(reach):.1%}"
+        kept = ", and only if the experiments were not kept for their results"
+        if fit.one_way:
+            kept = (
+                f"; every one of them moved the index {'up' if fit.one_way == 'higher' else 'down'} "
+                "beyond its noise, and if they were kept because it did, the slope may be off"
             )
-            if read < arms:
-                line += f"; {arms - read} arm{'' if arms - read == 1 else 's'} could not be read so"
-            lines.append(line)
+        lines = [
+            f"across {fit.experiments} past experiments the outcome's {what} was {fit.slope:.2f} "
+            f"times the index's ({fit.lower:.2f} to {fit.upper:.2f}), and one experiment's true "
+            f"effect may lie from about {below} below to {above} above that line; it holds for "
+            f"changes like the checked ones, in size and kind{kept}"
+        ]
+        if read := held(self.arms, self.alpha, fit.scale):
+            inside, count, arms = read
+            unread = f"; {_of(arms - count)} could not be read so" if count < arms else ""
+            lines.append(
+                f"left out one experiment at a time and read from the others, {inside} of "
+                f"{_of(count)} had the outcome's {what} inside the interval{unread}"
+            )
         return lines
 
     def to_frame(self, of: str = "experiments", backend: str | None = None) -> Any:
@@ -449,11 +436,6 @@ def _differ(pooled: Pooled, alpha: float, size: str) -> str:
     if pooled.q_p_value >= alpha or not pooled.spread:
         return "the experiments' gaps differ by no more than chance can explain"
     return f"beyond chance, the gap differs between experiments by about {size}"
-
-
-def _size(spread: float, scale: str) -> str:
-    """A spread about a line on the lift as a percent, on the difference as it is."""
-    return f"{math.expm1(spread):.1%}" if scale == "lift" else f"{spread:.3g}"
 
 
 def _ends(low: float, high: float, digits: str) -> str:

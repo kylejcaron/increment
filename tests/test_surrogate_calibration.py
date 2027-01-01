@@ -57,15 +57,18 @@ def test_the_slope_its_error_and_the_spread_by_hand():
     v = 1 - b + b * b
     ss = sum((y - b * x) ** 2 for x, y in ((2, 2), (4, 2), (-2, -2), (6, 4)))
     spread = math.sqrt(ss * stats.chi2.cdf(ss / v, 1) - v * stats.chi2.cdf(ss / v, 3))
-    found = learn(_hand(), 0.05)
-    assert (found.scale, held(_hand(), 0.05)) == ("diff", None)  # each leaves three: too few
+    found = learn(_hand(), 0.05, "diff")
+    assert (found.scale, held(_hand(), 0.05, "diff")) == (
+        "diff",
+        None,
+    )  # each leaves three: too few
     assert (found.slope, found.se, found.spread) == pytest.approx((b, se, spread), rel=1e-9)
 
 
 def test_each_arm_of_an_experiment_counts_as_a_share_of_it_in_the_spread():
     x, y = np.repeat([2.0, 4.0, -2.0, 6.0], 2), np.repeat([2.0, 2.0, -2.0, 4.0], 2)
-    twice = learn(_arms(x, y, 1.0, 1.0, c=0.5, lift=False, per=2), 0.05)
-    assert twice.spread == pytest.approx(learn(_hand(), 0.05).spread, rel=1e-9)
+    twice = learn(_arms(x, y, 1.0, 1.0, c=0.5, lift=False, per=2), 0.05, "diff")
+    assert twice.spread == pytest.approx(learn(_hand(), 0.05, "diff").spread, rel=1e-9)
 
 
 def test_an_arm_with_a_larger_error_weighs_less():
@@ -92,6 +95,8 @@ def test_an_arm_with_a_larger_error_weighs_less():
             ),
             "one_experiment_carries_it",
         ),
+        # A score whose every user has an outcome of twice it: no noise is left about the line.
+        (_arms(X, np.multiply(2, X), 0.010, 0.020, c=0.010 * 0.020), "outcome_follows_the_index"),
     ],
 )
 def test_a_history_that_teaches_no_slope_says_why(arms, reason):
@@ -111,7 +116,10 @@ def test_each_experiment_is_read_from_the_others():
     # Five lie on y = x / 2 and the sixth far off. Read from the five, it is 27.5 from the line with
     # a half-width of 2.4; each of the five is well inside the spread that the sixth makes.
     x, y = [4.0, -4.0, 6.0, -6.0, 8.0, 5.0], [2.0, -2.0, 3.0, -3.0, 4.0, 30.0]
-    assert held(_arms(x, y, 1.0, 1.0, c=0.5, lift=False), 0.05) == (5, 6, 6)
+    assert held(_arms(x, y, 1.0, 1.0, c=0.5, lift=False), 0.05, "diff") == (5, 6, 6)
+    # Without the first, the second alone carries what the others teach: the first is not read.
+    x, y = [12.0, 12.0, 1.2, -1.2, 1.2], [6.0, 6.0, 0.6, -0.6, 0.6]
+    assert held(_arms(x, y, 1.0, 1.0, c=0.5, lift=False), 0.05, "diff") == (3, 3, 5)
 
 
 def test_a_check_prints_its_slope_and_changes_no_number_of_a_row():

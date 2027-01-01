@@ -18,9 +18,15 @@ if TYPE_CHECKING:
 FEWEST = 4  # past experiments needed before a slope is learned
 
 REASONS = {
-    "too_few_experiments": "fewer than four past experiments can be compared on it",
-    "index_barely_moved": "the index moved too little in the past experiments to tell a slope",
-    "one_experiment_carries_it": "one experiment alone moved the index enough to tell a slope",
+    "too_few_experiments": "fewer than four past experiments can be compared; give more",
+    "index_barely_moved": (
+        "the index moved too little in the past experiments; more of them, or ones that moved it "
+        "further, would give one"
+    ),
+    "one_experiment_carries_it": (
+        "one experiment alone moved the index enough to tell one; another that did would give one"
+    ),
+    "outcome_follows_the_index": "the outcome is an exact multiple of the index",
 }
 
 
@@ -102,6 +108,8 @@ def _fit(names, t, scale: str, alpha: float) -> Slope:
     sx2 = sx * sx
     if K < FEWEST:
         return Slope(scale, K, len(x), *(None,) * 5, "too_few_experiments")
+    if np.any(c * c >= (1 - 1e-9) * (sx * sy) ** 2):  # an arm's noise about its line is then 0
+        return Slope(scale, K, len(x), *(None,) * 5, "outcome_follows_the_index")
     b, ratio = _estimate(t, idx)
     if ratio <= stats.norm.isf(alpha / 2):
         return Slope(scale, K, len(x), *(None,) * 5, "index_barely_moved")
@@ -119,32 +127,33 @@ def _fit(names, t, scale: str, alpha: float) -> Slope:
     )
 
 
-def _table(arms: "Sequence[ArmGap]"):
-    """The arms' numbers on one scale, the lift where any arm has one else the difference: their
-    experiments, the rows (x, sx, y, sy, c), and the index calls the arms made."""
-    scale = "lift" if any(one.gap_log_se is not None for one in arms) else "diff"
+def _table(arms: "Sequence[ArmGap]", scale: str):
+    """The arms' numbers on a scale: their experiments, the rows (x, sx, y, sy, c), and the index
+    calls the arms made."""
     rows = [(one, row) for one in arms if (row := _row(one, scale)) is not None]
     x, sx, y, sy, gap = np.array([row for _, row in rows], dtype=float).reshape(-1, 5).T
     t = np.array([x, sx, y, sy, (sx * sx + sy * sy - gap * gap) / 2])
     names = np.array([one.experiment for one, _ in rows])
-    return scale, names, t, {one.index_call for one, _ in rows}
+    return names, t, {one.index_call for one, _ in rows}
 
 
-def learn(arms: "Sequence[ArmGap]", alpha: float) -> Slope:
-    """The slope on the log of the lift where any arm has one, else on the difference; an arm
-    without a number on that scale is left out. `one_way` is the call every arm used made on the
+def learn(arms: "Sequence[ArmGap]", alpha: float, scale: str = "lift") -> Slope:
+    """The slope on the log of the lift, or on the difference; an arm without a number on that
+    scale is left out. `one_way` is the call every arm used made on the
     index, where they all made the same one."""
-    scale, names, t, calls = _table(arms)
+    names, t, calls = _table(arms, scale)
     call = calls.pop() if len(calls) == 1 else None
     fit = _fit(names, t, scale, alpha)
     return fit._replace(one_way=call if call in ("higher", "lower") else None)
 
 
-def held(arms: "Sequence[ArmGap]", alpha: float) -> tuple[int, int, int] | None:
+def held(
+    arms: "Sequence[ArmGap]", alpha: float, scale: str = "lift"
+) -> tuple[int, int, int] | None:
     """Each experiment left out and read from the others' slope: how many of its arms had the
     outcome inside the interval that slope gives them, out of the arms read and of all arms with a
     number. None where no slope is learned or no arm can be read."""
-    scale, names, t, _ = _table(arms)
+    names, t, _ = _table(arms, scale)
     if _fit(names, t, scale, alpha).slope is None:
         return None
     inside = read = 0
