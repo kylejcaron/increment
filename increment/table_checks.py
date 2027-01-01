@@ -82,7 +82,7 @@ def check_table(
     if control is not None:
         known_control(control, known_arms(labels, spec), names["arm"])
     for metric in metrics:
-        _check_missing(metric, numbers, frame.columns, words)
+        _check_missing(metric, numbers, frame.columns, words, looks=spec.sequential is not None)
     for metric in metrics:
         if metric.kind == "conversion" and metric.band is None:
             _check_binary(metric, numbers[metric.outcome])
@@ -274,12 +274,21 @@ def _check_missing(
     numbers: Mapping[str, np.ndarray],
     columns: Collection[str],
     words: tuple[str, ...],
+    *,
+    looks: bool,
 ) -> None:
     """Refuse a missing outcome that the metric has no rule for."""
     for name in metric.measured if metric.missing == "refuse" else ():
         gone = np.isnan(numbers[name])
-        if gone.any():
-            _refuse_missing("metrics", name, gone, *value_routes(metric, columns, words))
+        if not gone.any():
+            continue
+        route, reason = value_routes(metric, columns, words)
+        if looks:  # a look refuses missing="skip", as who is left out may depend on the outcome
+            route = written(metric, "missing='zero'")
+            route += " at the first look, or data=<the table with 0 for each missing value> later"
+            if EXPOSED_DAY in columns:
+                route = "data=<the incr.Exposures that made the table>"
+        _refuse_missing("metrics", name, gone, route, reason)
 
 
 def _check_gaps(table: UnitTable, metric: Metric, spec: Spec, *, summed: bool) -> None:

@@ -39,7 +39,7 @@ from increment.table_checks import (
     value_routes,
 )
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import UNDEFINED, earlier, same
+from increment.warehouse.measure import UNDEFINED, Measure, earlier, same
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
 from increment.warehouse.sums import Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
@@ -937,6 +937,8 @@ class _Exposed(_UnitStatement):
     def rows(self) -> tuple[pa.Table, Spec]:
         self.ask()
         rows = self.answer()["units"]
+        if self.spec.sequential is not None:
+            self.check_rowless(rows)
         said = self.data
         names = {said.unit: "unit", said.arm: "arm", said.exposed: "exposed"}
         names |= {} if self.cluster is None else {self.cluster: "cluster"}
@@ -962,6 +964,25 @@ class _Exposed(_UnitStatement):
             spec = spec.replace(design=replace(spec.design, uptake_days=None))
         return frame, spec
 
+    def check_rowless(self, rows: pa.Table) -> None:
+        """Refuse an empty value at a look, naming what runs: `missing=` is no way out of it here."""
+        for metric in self.metrics:
+            for name in metric.measured if metric.missing == "refuse" else ():
+                one = self.data.measures.get(name)
+                if one is None or not (gone := rows[f"value_{name}"].null_count):
+                    continue
+                route = _rowless_route(metric, name, one) + ", from the first look on"
+                reason = "a unit without a row has no value here, and a look leaves nobody out"
+                details = {"rows": gone}
+                refuse(
+                    "missing_values",
+                    field="metrics",
+                    value=name,
+                    route=route,
+                    reason=reason,
+                    details=details,
+                )
+
     def reading(self) -> Reading:
         """The analysis of a row per unit, fetched."""
         found = read_table(*self.rows(), self.needs)
@@ -978,6 +999,24 @@ class _Exposed(_UnitStatement):
             trigger=triggered(self.trigger(), arms),
             segment_arms=split_arms(self.segment_arms, self.spec.by),
         )
+
+
+def _rowless_route(metric: Metric, name: str, one: Measure) -> str:
+    """What gives every unit a value: `no_rows=`, or for an average its total over its count."""
+    if one.kind != "average":
+        return f"incr.measure.{one.kind}(..., no_rows='zero') on the measure {name!r}"
+    end = one.after
+    window = f"days={end}" if one.first == 0 else f"band=({one.first}, {end})"
+    said = ["<events>", repr(one.column), window]
+    said += [] if one.where is None else ["where=<the same condition>"]
+    said += [] if one.missing == "refuse" else [f"missing={one.missing!r}"]
+    calls = {kind: f"incr.measure.{kind}({', '.join(said)})" for kind in ("total", "count")}
+    if metric.kind == "ratio":  # a ratio takes no ratio: its average becomes a total
+        return f"measures={{{name!r}: {calls['total']}}}"
+    parts = {f"{name}_{kind}": call for kind, call in calls.items()}
+    measures = ", ".join(f"{part!r}: {call}" for part, call in parts.items())
+    top, bottom = parts
+    return f"incr.ratio({top!r}, {bottom!r}, ...) with measures={{{measures}}}"
 
 
 def _shortened(values: pa.ChunkedArray) -> np.ndarray:
