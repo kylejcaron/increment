@@ -412,36 +412,22 @@ def _fits(metric: Metric, sums: Moments) -> bool:
 
 
 def _rows_fit(metric: Metric | None, sums: Moments) -> bool:
-    """Whether the rows of clusters, where there are any, are those of the sums."""
+    """Whether the rows of clusters are those of the sums, and there where a covariate needs them."""
     rows = sums.by_cluster
-    if rows is None:
-        return True
-    if metric is None:
+    if rows is None or metric is None:
+        return rows is None and not (metric and metric.adjusted and sums.units is not None)
+    totals = [name for name in sums.names if name != SIZE]
+    counts = (SIZE, *(GAPS + name for name in metric.filled))
+    if (len(rows), rows.names) != (sums.n, (SIZE, *totals, *counts[1:])):
         return False
-    filled = metric.covariates if metric.covariate_missing in ("mean", "zero") else ()
-    totals = (name for name in sums.names if name != SIZE)
-    names = (SIZE, *totals, *(GAPS + name for name in filled))
-    if not (len(rows) == sums.n and rows.names == names and rows.of(SIZE).sum() == sums.units):
-        return False
-    # A covariate no unit has leaves its totals NaN, as the library writes them; they are checked
-    # below against the sums, and every other column must be finite.
-    nullable = set(metric.covariates)
-    if not all(np.isfinite(rows.of(name)).all() for name in rows.names if name not in nullable):
-        return False
-    # Each column's total over the clusters is n * ref + c1, correctly rounded.
-    for name, ref, c1 in zip(sums.names, sums.ref, sums.c1, strict=True):
-        if name == SIZE:
-            continue
-        column, expected = rows.of(name), sums.n * ref + c1
-        if name in nullable and math.isnan(expected):
-            if not np.isnan(column).all():
-                return False
-        elif not (
-            np.isfinite(column).all()
-            and abs(column.sum() - expected) <= 1e-9 * (1 + np.abs(column).sum())
-        ):
-            return False
-    return True
+    # Each total over the clusters is n * ref + c1, correctly rounded; NaN for a covariate that no
+    # unit has.
+    at = [sums.names.index(name) for name in totals]
+    told = [sums.units, *(sums.n * sums.ref[j] + sums.c1[j] for j in at)]
+    held = np.column_stack([rows.of(name) for name in (SIZE, *totals)])
+    near = 1e-9 * (1 + np.nansum(np.abs(held), axis=0))
+    alike = np.isclose(held.sum(axis=0), told, rtol=0.0, atol=near, equal_nan=True)
+    return bool(alike.all()) and all(np.isfinite(rows.of(name)).all() for name in counts)
 
 
 def _possible(sums: Moments) -> bool:

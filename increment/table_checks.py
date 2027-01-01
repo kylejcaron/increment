@@ -308,8 +308,6 @@ def gap_routes(metric: Metric, spec: Spec, *, category: bool, summed: bool = Fal
             f"{route} at the first look, or data=<the table with 0 for each missing {gaps}> later"
         )
     if category:
-        if clustered:
-            return written(metric, "covariate=<a column of numbers>")
         words = ("indicator",)
     return " or ".join(written(metric, f"covariate_missing={word!r}") for word in words)
 

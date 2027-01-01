@@ -4,7 +4,6 @@ The formulas are derived in docs/development/methods/cate_targeting.md, §2.1 an
 """
 
 import math
-from typing import NamedTuple
 
 import numpy as np
 
@@ -68,42 +67,31 @@ def least_squares(
     return b, v, alone @ back.T
 
 
-class Totals(NamedTuple):
-    """The fit of clusters' totals."""
-
-    b: np.ndarray
-    v: np.ndarray
-    df: float  # NaN where no error is left
-    alone: bool  # one cluster alone informs a direction
-
-
 def in_totals(
     z: np.ndarray, numerators: np.ndarray, weights: np.ndarray, contrast: np.ndarray
-) -> Totals:
+) -> tuple[np.ndarray, np.ndarray, float] | None:
     """The values b with sum z (numerator - weight z'b) = 0, a row per cluster, and their HC2 error,
     which is CR2 of the regression of the clusters' units; a weight of 0 is a numerator with no
     denominator. The degrees of freedom are Bell and McCaffrey's, from the clusters' hat matrix
-    without forming it. Numerators are to be about 1 per unit of weight, as ROUNDING is judged so.
+    without forming it: NaN where no error is left. None where one cluster alone informs a direction.
     """
     back = np.linalg.inv(np.linalg.cholesky((z * weights[:, None]).T @ z).T)
     bread = back @ back.T
     b = bread @ (z.T @ numerators)
-    fitted = weights * (z @ b)
-    error = numerators - fitted
-    if np.abs(error).max() <= ROUNDING * max(1.0, float(np.abs(fitted).max())):
-        return Totals(b, np.zeros((len(b), len(b))), math.nan, False)
+    error = numerators - weights * (z @ b)
+    if np.abs(error).max() <= ROUNDING * np.abs(numerators).max():
+        return b, np.zeros((len(b), len(b))), math.nan
     pull = weights * np.einsum("ij,jk,ik->i", z, bread, z)
-    left = np.maximum(1.0 - pull, 1.0 - EXACT)
+    if (pull >= EXACT).any():
+        return None
+    left = 1.0 - pull
     scores = z * (error / np.sqrt(left))[:, None]
     v = bread @ (scores.T @ scores) @ bread
-    alone = bool((pull >= EXACT).any())
-    if alone:  # no error is counted where a cluster fits a direction on its own
-        return Totals(b, v, math.nan, True)
     rows = z * np.sqrt(weights)[:, None]
     a = (rows @ (bread @ contrast)) ** 2 / left
     turned = bread @ ((rows * a[:, None]).T @ rows)
-    df = float((a @ (1.0 - pull)) ** 2 / (a * a @ (1.0 - 2.0 * pull) + np.trace(turned @ turned)))
-    return Totals(b, v, df, False)
+    df = float((a @ left) ** 2 / (a * a @ (1.0 - 2.0 * pull) + np.trace(turned @ turned)))
+    return b, v, df
 
 
 def _sums(cluster: np.ndarray, columns: np.ndarray, count: int) -> np.ndarray:

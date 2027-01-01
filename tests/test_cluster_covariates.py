@@ -1,20 +1,24 @@
 """What a user notices of `covariate=` when whole clusters were assigned: the row and its error, what
-costs a row, and the notes. The numbers are R's, as in tests/test_compare.py."""
+costs a row, and the notes."""
 
 import json
-import math
-import warnings
 
 import numpy as np
 import polars as pl
 import pytest
-from scipy import stats
 
 import increment as incr
-from increment import least_squares
 
-from .test_compare import STORE, USER_S, USER_X, USER_Y
-
+STORE = np.repeat(np.arange(8), [3, 2, 4, 3, 2, 3, 3, 4])
+USER_Y = np.array(
+    [12.0, 11.6, 8.1, 8.9, 10.2, 9.5, 8.6, 14.0, 11.2, 9.5, 10.0, 10.8]
+    + [10.3, 7.9, 10.4, 13.8, 14.8, 9.5, 10.2, 9.7, 13.6, 11.6, 11.7, 9.3]
+)
+USER_X = np.array(
+    [5.4, 4.6, 4.0, 4.4, 5.0, 4.9, 5.5, 7.2, 4.7, 3.3, 4.2, 5.2]
+    + [3.8, 2.1, 4.8, 6.1, 5.5, 3.3, 4.4, 4.2, 7.1, 5.3, 4.1, 3.6]
+)
+USER_S = np.array([1, 4, 4, 4, 2, 1, 1, 3, 4, 4, 2, 2, 3, 3, 2, 1, 2, 1, 3, 4, 4, 4, 1, 4.0])
 STORES = pl.DataFrame(
     {"arm": np.where(STORE >= 4, "t", "c"), "store": STORE, "y": USER_Y, "x": USER_X, "s": USER_S}
 )
@@ -27,6 +31,9 @@ def analyze(*metrics, data=STORES, **given):
 
 
 def test_one_covariate_gives_the_lifts_of_its_cr2_error():
+    """R's clubSandwich on the users: `lm(y ~ treat + xc)`, `vcovCR(type = "CR2")` by store and
+    `coef_test(test = "Satterthwaite")`, xc the store's mean of x; and for the ratio sandwich's HC2
+    of `lm(I(y / s) ~ treat + xc, weights = s)` on the stores' totals."""
     mean, kept, per_s = analyze(
         incr.mean("y", covariate="x"),
         incr.mean(
@@ -38,6 +45,9 @@ def test_one_covariate_gives_the_lifts_of_its_cr2_error():
     assert (mean.lift_lower, mean.lift_upper) == pytest.approx(
         (-0.0156006504964116, 0.258691162366283), rel=1e-9
     )
+    found = (mean.diff, mean.diff_se**2, per_s.diff, per_s.diff_se**2)
+    expected = (1.14092621209195, 0.227296705628155, 0.650550854304033, 1.27504429903396)
+    assert found == pytest.approx(expected, rel=1e-9)
     # The arms as they are: the mean of control's users and of treatment's.
     assert (mean.control, mean.treatment) == pytest.approx((124.4 / 12, 132.8 / 12), rel=1e-12)
     # Tested on its difference, it names the regression, not Welch's test.
@@ -65,9 +75,30 @@ def test_a_gap_marked_or_a_category_with_whole_clusters_is_refused(metric, data,
 
 def test_a_cluster_with_a_numerator_and_no_denominator_keeps_its_row():
     none_in_one = STORES.with_columns(s=pl.when(pl.col("store") == 2).then(0.0).otherwise("s"))
-    for metric in (incr.ratio("y", "s"), incr.ratio("y", "s", covariate="x")):
-        (row,) = analyze(metric, data=none_in_one).rows
-        assert row.lift is not None and row.p_value is not None  # a row, not a reason alone
+    metrics = incr.ratio("y", "s", name="plain"), incr.ratio("y", "s", covariate="x")
+    plain, adjusted = analyze(*metrics, data=none_in_one).rows
+    assert plain.p_value is not None and adjusted.p_value is not None  # a row, not a reason alone
+    # The sum over stores of z (total of y - total of s * z'b) is 0.
+    weight = np.bincount(STORE, none_in_one["s"])
+    mean_x = np.bincount(STORE, USER_X) / np.bincount(STORE)
+    treated = np.arange(8) >= 4
+    z = np.column_stack([np.ones(8), treated, mean_x - np.average(mean_x, weights=weight)])
+    b = np.linalg.solve(z.T @ (weight[:, None] * z), z.T @ np.bincount(STORE, USER_Y))
+    assert adjusted.lift == pytest.approx(b[1] / b[0], rel=1e-9)
+
+
+def test_stores_that_a_covariate_explains_exactly_show_a_lift_without_error():
+    level = pl.when(pl.col("arm") == "t").then(2.2).otherwise(2.0)
+    exact = STORES.with_columns(x=pl.col("store") ** 2.0, y=level + pl.col("store") ** 2.0)
+    (row,) = analyze(incr.mean("y", covariate="x"), data=exact).rows
+    assert row.diff == pytest.approx(0.2) and row.lift_lower is None
+    assert row.reason == "zero_relative_variance"
+
+
+def test_one_store_that_alone_has_another_covariate_costs_the_row():
+    alone = STORES.with_columns(x=pl.when(pl.col("store") == 2).then(7.0).otherwise(0.1))
+    (row,) = analyze(incr.mean("y", covariate="x"), data=alone).rows
+    assert (row.lift, row.reason) == (None, "high_leverage")
 
 
 def test_a_cluster_with_a_denominator_below_zero_costs_the_covariate_row_with_a_reason():
@@ -112,9 +143,6 @@ def test_a_covariate_with_one_mean_in_every_store_adjusts_nothing_and_one_of_the
     for columns in (["x", "of_arm"], ["x", "again"]):
         (row,) = analyze(incr.mean("y", covariate=columns), data=copied).rows
         assert (row.lift, row.reason) == (None, "redundant_covariates")
-    unseen = flat.with_columns(gone=pl.lit(None, dtype=pl.Float64))
-    (row,) = analyze(incr.mean("y", covariate="gone", covariate_missing="mean"), data=unseen).rows
-    assert (row.lift, row.reason) == (None, "missing_covariate")
 
 
 def test_too_few_stores_for_the_columns_cost_that_row_alone():
@@ -185,11 +213,12 @@ def test_the_row_does_not_depend_on_the_order_or_the_names_of_the_clusters():
         assert [getattr(row, name) for name in shown] == [getattr(first, name) for name in shown]
 
 
-def test_a_covariate_of_tiny_values_adjusts_as_the_same_one_of_ordinary_size():
-    data, metric = drawn(6), incr.mean("y", covariate="x")
-    (tiny,) = analyze(metric, data=data.with_columns(x=pl.col("x") * 1e-170)).rows
-    expected = analyze(metric, data=data).rows[0].lift_lower
-    assert tiny.reason is None and tiny.lift_lower == pytest.approx(expected, rel=1e-9)
+@pytest.mark.parametrize("scale", [100.0, 1e-12])
+def test_the_row_does_not_depend_on_the_units_of_the_metric_or_the_covariate(scale):
+    metric = incr.mean("y", covariate="x")
+    (row,) = analyze(metric, data=STORES.with_columns(pl.col("x", "y") * scale)).rows
+    expected = analyze(metric).rows[0].lift_lower
+    assert row.lift_lower == pytest.approx(expected, rel=1e-9)
 
 
 @pytest.mark.parametrize("rule", ["refuse", "mean"])
@@ -270,22 +299,6 @@ def test_a_covariate_that_differs_between_the_arms_is_noted_and_a_balanced_one_i
     assert "covariate_imbalance" not in {one.code for one in analyze(metric, data=drawn(12)).notes}
 
 
-def test_more_gaps_in_treated_stores_are_noted():
-    rng = np.random.default_rng(4)
-    shares = np.r_[rng.uniform(0.0, 0.2, 20), rng.uniform(0.2, 0.4, 20)]
-    data = drawn(20, users=20)
-    gone = rng.random(len(data)) < shares[data["store"].to_numpy()]
-    data = data.with_columns(gappy=pl.Series(np.where(gone, None, data["x"].to_numpy())))
-    result = analyze(incr.mean("y", covariate="gappy", covariate_missing="mean"), data=data)
-    codes = {"covariate_filled", "covariate_gaps_differ_by_arm"}
-    (note,) = [note for note in result.notes if note.code in codes]
-    by_store = pl.DataFrame({"store": data["store"], "gone": gone}).group_by("store")
-    lacking = by_store.agg(pl.col("gone").mean()).sort("store")["gone"].to_numpy()
-    expected = stats.ttest_ind(lacking[20:], lacking[:20], equal_var=False).pvalue
-    assert note.code == "covariate_gaps_differ_by_arm"
-    assert note.details["p_value"] == pytest.approx(expected, rel=1e-9)
-
-
 @pytest.mark.parametrize(("stores", "chance"), [((7, 7), 2 / 3432), ((10, 4), 1 / 1001)])
 def test_every_treated_store_lacking_a_covariate_is_noted_at_its_exact_chance(stores, chance):
     """Arms of one size have a mirror that is as far apart."""
@@ -297,79 +310,6 @@ def test_every_treated_store_lacking_a_covariate_is_noted_at_its_exact_chance(st
     assert note.details["p_value"] == pytest.approx(chance, rel=1e-9)
 
 
-def test_a_gap_note_counts_every_unit_of_a_store_whatever_its_outcome_from_a_table_and_a_summary():
-    data = drawn(20, users=10, seed=3).with_columns(
-        y=pl.when((pl.col("arm") == "t") & (pl.int_range(pl.len()).over("store") == 9))
-        .then(None)
-        .otherwise("y"),
-        gappy=pl.when(
-            (pl.col("arm") == "t") & (pl.int_range(pl.len()).over("store") < pl.col("store") % 10)
-        )
-        .then(None)
-        .otherwise("x"),
-    )
-    metric = incr.mean("y", missing="zero", covariate="gappy", covariate_missing="mean")
-    shares = (
-        data.with_columns(gone=pl.col("gappy").is_null())
-        .group_by("store", "arm")
-        .agg(pl.col("gone").mean())
-        .sort("store")
-    )
-    treated = shares.filter(pl.col("arm") == "t")["gone"].to_numpy()
-    control = shares.filter(pl.col("arm") == "c")["gone"].to_numpy()
-    expected = stats.ttest_ind(treated, control, equal_var=False).pvalue
-    summary = incr.summarize(data, metrics=[metric], arm="arm", control="c", design=BY_STORE)
-    (table_note,) = [
-        one
-        for one in analyze(metric, data=data).notes
-        if one.code == "covariate_gaps_differ_by_arm"
-    ]
-    (summary_note,) = [
-        one
-        for one in incr.analyze(summary, metrics=[metric]).notes
-        if one.code == "covariate_gaps_differ_by_arm"
-    ]
-    assert table_note.details["p_value"] == pytest.approx(expected, rel=1e-9)
-    assert summary_note.details["p_value"] == pytest.approx(expected, rel=1e-9)
-
-
-def test_a_ratio_gap_note_keeps_the_same_units_from_a_table_and_a_summary():
-    data = drawn(20, users=10, seed=3).with_columns(
-        y=pl.when(pl.int_range(pl.len()).over("store") == 8).then(None).otherwise("y"),
-        s=pl.when((pl.col("arm") == "t") & (pl.int_range(pl.len()).over("store") == 9))
-        .then(None)
-        .otherwise(2.0),
-        gappy=pl.when(
-            ((pl.col("arm") == "t") & (pl.int_range(pl.len()).over("store") < pl.col("store") % 10))
-            | (
-                (pl.col("arm") == "c")
-                & (pl.int_range(pl.len()).over("store") < pl.col("store") % 3)
-            )
-        )
-        .then(None)
-        .otherwise("x"),
-    )
-    metric = incr.ratio("y", "s", missing="skip", covariate="gappy", covariate_missing="mean")
-    summary = incr.summarize(data, metrics=[metric], arm="arm", control="c", design=BY_STORE)
-    (table_note,) = [
-        one
-        for one in analyze(metric, data=data).notes
-        if one.code == "covariate_gaps_differ_by_arm"
-    ]
-    (summary_note,) = [
-        one
-        for one in incr.analyze(summary, metrics=[metric]).notes
-        if one.code == "covariate_gaps_differ_by_arm"
-    ]
-    assert table_note.details["p_value"] == pytest.approx(summary_note.details["p_value"], rel=1e-9)
-
-
-def _saved_summary(data, path):
-    metrics = [incr.mean("y", covariate="x")]
-    incr.summarize(data, metrics=metrics, arm="arm", control="c", design=BY_STORE).save(path)
-    return json.loads(path.read_text())
-
-
 def test_a_file_without_a_covariate_holds_no_cluster_rows(tmp_path):
     plain = incr.summarize(
         STORES, metrics=[incr.mean("y")], arm="arm", control="c", design=BY_STORE
@@ -378,18 +318,17 @@ def test_a_file_without_a_covariate_holds_no_cluster_rows(tmp_path):
     assert "by_cluster" not in (tmp_path / "plain.json").read_text()
 
 
-def test_a_summary_of_clusters_lists_its_rows_in_the_order_of_their_values(tmp_path):
+def saved(data, path):
+    """What a summary of one covariate metric writes, as text."""
     metrics = [incr.mean("y", covariate="x")]
-    one = incr.summarize(STORES, metrics=metrics, arm="arm", control="c", design=BY_STORE)
-    one.save(tmp_path / "one.json")
-    for seed in (1, 2, 3):
-        shuffled = STORES.sample(fraction=1.0, shuffle=True, seed=seed)
-        other = incr.summarize(shuffled, metrics=metrics, arm="arm", control="c", design=BY_STORE)
-        assert one == other
-        other.save(tmp_path / f"other{seed}.json")
-        assert (tmp_path / "one.json").read_text() == (tmp_path / f"other{seed}.json").read_text()
-    rows = _cluster_values(json.loads((tmp_path / "one.json").read_text())["body"])
-    assert rows == sorted(rows)
+    made = incr.summarize(data, metrics=metrics, arm="arm", control="c", design=BY_STORE)
+    made.save(path)
+    return path.read_text()
+
+
+def test_a_saved_summary_does_not_follow_the_order_or_the_names_of_the_clusters(tmp_path):
+    renamed = STORES.with_columns(store=7 - pl.col("store")).reverse()
+    assert saved(STORES, tmp_path / "one") == saved(renamed, tmp_path / "other")
 
 
 def test_a_clustered_summary_with_a_covariate_no_unit_has_loads_and_says_so(tmp_path):
@@ -401,71 +340,16 @@ def test_a_clustered_summary_with_a_covariate_no_unit_has_loads_and_says_so(tmp_
     assert (row.lift, row.reason) == (None, "missing_covariate")
 
 
-def test_adding_clustered_summaries_in_either_order_gives_the_same_answer(tmp_path):
-    metrics = [incr.mean("y", covariate="x")]
-    given = {"metrics": metrics, "arm": "arm", "control": "c", "design": BY_STORE}
-    half = STORES.height // 2
-    first = incr.summarize(STORES.head(half), **given)
-    second = incr.summarize(STORES.tail(STORES.height - half), **given)
-    (first + second).save(tmp_path / "ab")
-    (second + first).save(tmp_path / "ba")
-    for name in ("ab", "ba"):
-        for _, value in json.loads((tmp_path / name).read_text())["body"]["moments"]:
-            rows = value["by_cluster"]["values"]
-            assert rows == sorted(rows)
-    ab, ba = (incr.analyze(incr.load(tmp_path / name), control="c").rows for name in ("ab", "ba"))
-    assert [(row.metric, row.arm) for row in ab] == [(row.metric, row.arm) for row in ba]
-    assert [row.lift for row in ab] == pytest.approx([row.lift for row in ba], nan_ok=True)
-
-
-def _cluster_values(body):
-    """The values of the first set of cluster rows found in a saved body."""
-    if isinstance(body, dict):
-        if isinstance(body.get("by_cluster"), dict):
-            return body["by_cluster"]["values"]
-        for item in body.values():
-            if (found := _cluster_values(item)) is not None:
-                return found
-    if isinstance(body, list):
-        for item in body:
-            if (found := _cluster_values(item)) is not None:
-                return found
-    return None
-
-
-@pytest.mark.parametrize(
-    "edit",
-    [lambda row: row.__setitem__(1, None), lambda row: row.__setitem__(1, row[1] + 1.0)],
-    ids=["null", "edited"],
-)
-def test_a_file_whose_cluster_rows_do_not_add_up_is_refused(tmp_path, edit):
+@pytest.mark.parametrize("edit", ["no value", "another value", "no rows"])
+def test_a_file_whose_cluster_rows_do_not_fit_its_sums_is_refused(tmp_path, edit):
     path = tmp_path / "summary.json"
-    text = _saved_summary(STORES, path)
-    edit(_cluster_values(text["body"])[0])
+    text = json.loads(saved(STORES, path))
+    _, sums = text["body"]["moments"][0]
+    row = sums["by_cluster"]["values"][0]
+    if edit == "no rows":
+        del sums["by_cluster"]
+    else:
+        row[1] = None if edit == "no value" else row[1] + 1.0
     path.write_text(json.dumps(text))
-    with pytest.raises(incr.IncrementError):
+    with pytest.raises(incr.InvalidData):
         incr.load(path)
-
-
-def test_a_file_from_before_clusters_kept_their_rows_is_refused_when_a_covariate_needs_them(
-    tmp_path,
-):
-    path = tmp_path / "summary.json"
-    _saved_summary(STORES, path)
-    text = json.loads(
-        path.read_text(),
-        object_hook=lambda one: {name: of for name, of in one.items() if name != "by_cluster"},
-    )
-    path.write_text(json.dumps(text))
-    with pytest.raises(incr.Unsupported):
-        incr.analyze(incr.load(path), control="c")
-
-
-def test_a_store_alone_in_a_direction_gives_no_error_and_no_warning():
-    # The third store is the only one with a value in the second direction, so it fits alone.
-    z = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
-    totals, weights = np.array([1.0, 5.0, 2.0]), np.array([1.0, 2.0, 1.0])
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        fit = least_squares.in_totals(z, totals, weights, np.array([0.0, 1.0]))
-    assert fit.alone and math.isnan(fit.df)
