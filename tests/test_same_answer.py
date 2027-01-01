@@ -210,6 +210,7 @@ def test_a_bandit_reads_a_table_in_a_warehouse_as_it_reads_a_dataframe(con):
     wanted = incr.assignment.bandit_weights(SOUND, **said)  # no control: a bandit has none
     found = incr.assignment.bandit_weights(_stored(con, "bandit", SOUND), **said)
     assert found.arms == wanted.arms and found.units == wanted.units == N
+    assert found.unit == wanted.unit == "user"
     assert found.chance_right_pick == pytest.approx(wanted.chance_right_pick, abs=1e-4)
     assert found.chance_clears_bar == pytest.approx(wanted.chance_clears_bar, abs=1e-4)
     assert found.expected == pytest.approx(wanted.expected)

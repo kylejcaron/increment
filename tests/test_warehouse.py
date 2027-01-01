@@ -2233,6 +2233,7 @@ def test_a_bandit_finds_the_groups_of_a_breakout_of_an_experiment(tmp_path, con)
     named = {"arm": log.arm, "unit": log.unit}
     frame = log.units(keep="price").to_polars()
     frame = frame.with_columns(pl.col("price").cast(pl.String).cast(pl.Float64))
+    assert incr.assignment.bandit_weights(log, **said).unit == log.unit
     for column, segments in (
         ("plan", ["plan=free", "plan=pro"]),
         ("price", ["price<3.78", "price>=3.78"]),

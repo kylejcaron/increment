@@ -13,7 +13,6 @@ from hashlib import sha256
 from numbers import Number, Real
 from typing import NamedTuple, NoReturn, Unpack
 
-import narwhals as nw
 import numpy as np
 from scipy import special
 
@@ -251,7 +250,7 @@ def _weights_of(
         notes=notes,
         units=units,
         vary_by=() if vary_by is None else tuple(vary_by),
-        unit=None if vary_by is None else unit,
+        unit=unit,
         segments=tuple(segments),
     )
 
@@ -536,8 +535,7 @@ def _check_vary_by(names: object) -> None:
 
 def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
     """Refuse a `vary_by=` column that the call reads for something else or the table lacks, or
-    that holds a date, nothing a group can split on or, in memory, a decimal. A warehouse is
-    asked for its schema alone, and hands a decimal over as a float.
+    that holds a date or nothing a group can split on. A warehouse is asked for its schema alone.
     """
     source, frame, declared = source_of(data), None, {}
     if source:
@@ -559,20 +557,10 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
         if name not in columns:
             route = one_of("vary_by", columns)
             refuse("unknown_column", field="vary_by", value=name, allowed=columns, route=route)
-        if frame is None:
-            kind, decimal = kinds.get(name), False
-        else:
-            column = frame[name]
-            kind = holds(column)
-            decimal = column.dtype == nw.Decimal or (
-                column.dtype == nw.Object and any(isinstance(v, Decimal) for v in column.to_list())
-            )
-        if decimal:
-            route = f"arms=<the table with '{name}' as floats>"
-            reason = "a decimal is read to within its last digit, which can move a unit over a cut"
-        elif kind in ("category", "number", "boolean"):
+        kind = kinds.get(name) if frame is None else holds(frame[name])
+        if kind in ("category", "number", "boolean"):
             continue
-        elif kind == "time":
+        if kind == "time":
             route = "the days since a fixed day, as a number, or without vary_by="
             reason = "groups are not split on dates"
         else:
@@ -639,7 +627,7 @@ def _table(
         read[1] if len(read) > 1 else None,
         units,
         notes,
-        spec.unit if rows is None else rows.names["unit"],  # data may name its own
+        summary.columns.get("unit"),  # data may name its own
         rows,
         needs,
         used[0],

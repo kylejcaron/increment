@@ -100,6 +100,13 @@ def test_properties_that_are_no_mapping_are_refused(properties):
     assert caught.value.route
 
 
+def test_the_unit_is_the_ids_column_of_a_table_and_none_of_a_mapping():
+    sums = {"a": {"y": rate(4000, 600)}, "b": {"y": rate(4000, 1200)}}
+
+    assert bandit_weights(TABLE, **SAID).unit == "id"
+    assert bandit_weights(sums, maximize="y").unit is None
+
+
 def test_vary_by_beside_sums_or_a_summary_is_refused():
     sums = {"a": {"y": rate(4000, 600)}, "b": {"y": rate(4000, 1200)}}
     summary = incr.summarize(TABLE, arm="arm", unit="id", metrics=[incr.conversion("y")])
@@ -119,18 +126,29 @@ def test_vary_by_refuses_a_date():
     assert caught.value.route
 
 
-@pytest.mark.parametrize("kind", ["polars", "pyarrow", "pandas"])
-def test_vary_by_refuses_a_column_of_decimals(kind):
-    values = [Decimal("0.57")] * TABLE.height
-    if kind == "pandas":  # an object column of decimal.Decimal values
-        table = TABLE.to_pandas().assign(price=values)
-    else:
-        prices = TABLE.with_columns(price=pl.Series(values, dtype=pl.Decimal(10, 2)))
-        table = prices.to_arrow() if kind == "pyarrow" else prices
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(table, **SAID, vary_by=["price"])
-    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
-    assert "as floats" in caught.value.route
+def priced(low, high, scale):
+    """A table of two prices as decimals: arm a leads at the low one, arm b at the high one."""
+    rows = {"arm": [], "price": [], "y": []}
+    for price, arm, yes in ((low, "a", 100), (low, "b", 20), (high, "a", 20), (high, "b", 100)):
+        rows["arm"] += [arm] * 200
+        rows["price"] += [Decimal(price)] * 200
+        rows["y"] += cell(200, yes)
+    table = pl.DataFrame(rows, schema_overrides={"price": pl.Decimal(scale=scale)})
+    return table.with_row_index("id")
+
+
+@pytest.mark.parametrize(("low", "cut", "scale"), [("0.56", "0.57", 2), ("3.77", "3.78", 18)])
+def test_a_decimal_property_is_read_as_the_nearest_float(library, low, cut, scale):
+    table = priced(low, cut, scale)
+    floats = table.with_columns(price=pl.Series([float(one) for one in table["price"]]))
+    wanted = bandit_weights(floats, **SAID, vary_by=["price"])
+    found = bandit_weights(library(table), **SAID, vary_by=["price"])
+
+    assert [group.units for group in wanted.segments] == [400, 400]
+    assert found.to_dict() == wanted.to_dict()
+    for value in (Decimal(cut), float(cut)):
+        group = found.for_unit({"price": value})
+        assert group.segment == f"price>={cut}" and leader(group) == "b"
 
 
 def alternating(low, high, n):

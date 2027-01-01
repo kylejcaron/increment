@@ -8,8 +8,10 @@ docs/development/methods/plain.md.
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
+from decimal import Decimal
 from functools import partial
 
+import narwhals as nw
 import numpy as np
 from narwhals.dependencies import is_ibis_table
 from scipy import special
@@ -160,12 +162,34 @@ def unit_table(data: object, spec: Spec, needs: Mapping[str, Needs]) -> UnitTabl
     """The rows of a table with a row for each unit, checked as `summary_of` checks them; a
     warehouse hands them over first.
 
-    No control is needed. The asked columns are read with the metric values.
+    No control is needed. The asked columns are read with the metric values, and an asked
+    decimal column as the nearest floats.
     """
     if word := source_of(data):
         data, spec = _units.require(word, "units")(data, spec, needs, control=False)
     spec.names(control=False)
-    return check_table(data, spec, needs, (), control=None)
+    return check_table(_decimals_as_floats(data, spec, needs), spec, needs, (), control=None)
+
+
+def _decimals_as_floats(data: object, spec: Spec, needs: Mapping[str, Needs]) -> object:
+    """The table with each decimal column that `needs` alone name as the nearest floats, as a
+    warehouse hands it over. Through text: a direct cast can be a last digit off.
+    """
+    frame = open_table(data)
+    measured = {name for metric in spec.metrics or () for name in metric.columns}
+    asked = {name for need in needs.values() for name in need.columns} - measured
+    floats = [
+        nw.col(name).cast(nw.String).cast(nw.Float64)
+        for name in frame.columns
+        if name in asked and _is_decimal(frame[name])
+    ]
+    return frame.with_columns(floats).to_native() if floats else data
+
+
+def _is_decimal(column: nw.Series) -> bool:
+    if column.dtype != nw.Object:
+        return column.dtype == nw.Decimal
+    return holds(column) == "number" and any(isinstance(x, Decimal) for x in column.to_list())
 
 
 def _summed(table: UnitTable, needs: Mapping[str, Needs]) -> list[Metric]:
