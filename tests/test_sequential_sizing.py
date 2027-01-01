@@ -3,10 +3,8 @@ what is declared from a plan, and the refusals.
 """
 
 import math
-from datetime import date, timedelta
 
 import numpy as np
-import polars as pl
 import pytest
 from scipy import integrate, optimize, special, stats
 
@@ -42,18 +40,9 @@ def ends(level, looks, tuned=0.05):
     return [math.sqrt(float(square)) for square in squares]
 
 
-def traffic(counts):
-    """Read from a log of one row per unit, on the day it came: `counts[d]` units on day d + 1."""
-    days = [
-        date(2025, 3, 3) + timedelta(days=day) for day, n in enumerate(counts) for _ in range(n)
-    ]
-    log = pl.DataFrame({"user": range(len(days)), "on": days})
-    return incr.Traffic.from_data(log, unit="user", date="on")
-
-
 # 500 units are in by day 3 and 1,000 by day 13: the curve bends, so the mean of the days differs
 # from the days of the mean units.
-BENDING = traffic([300, 150, 100, 80, 70, 60, 50, 50, 50, 25, 25, 25, 25, 25, 25, 25])
+BENDING = incr.Traffic(new=(300, 150, 100, 80, 70, 60, 50, 50, 50, 25, 25, 25, 25, 25, 25, 25))
 
 
 # The chance to stop
@@ -230,8 +219,9 @@ def test_a_look_with_fewer_than_twenty_units_an_arm_gives_no_verdict():
 
 
 def test_when_only_the_last_look_can_stop_the_days_on_average_are_the_most():
-    few = incr.power(MEAN, spec(looks=4), lift=0.5, n_control=26, traffic=incr.Traffic.weekly(70))
-    assert (few.n_expected, few.days, few.days_expected) == (52, 6, 6)  # 10 a day: day 6
+    asked, ten = spec(incr.mean("y", days=7), looks=4), incr.Traffic.weekly(70)  # 10 a day
+    few = incr.power(MEAN, asked, lift=0.5, n_control=26, traffic=ten)
+    assert (few.n_expected, few.days, few.days_expected) == (52, 12, 12)  # day 6, and 6 more
     weeks = incr.power(MEAN, spec(looks=2), lift=0.1, traffic=BENDING, weeks=2)
     assert (weeks.n_total, weeks.days) == (1_035, 14)  # the 1,035 in by day 14 are in on day 14
 

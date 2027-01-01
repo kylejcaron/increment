@@ -474,8 +474,6 @@ How a result prints is presentation and was not compared.
 
 **The wait.** `waited(first, after)` is `first` when `after` is none, else `after − 1`, read from the end of the window: `band=(21, 28)` waits 27. The plan takes the largest over the primaries, the guardrails, the metric sized and the baseline's metric, each by its own window and, for a baseline read from a log, by the measures it names. It is 0, with the note `window_not_counted`, when no metric given has a window and the baseline was not read from a log.
 
-**A trigger.** A window starts at the trigger, and the days from assignment to it are not counted. A plan with days whose baseline was read with a trigger, from a log or its `Summary`, carries the note `trigger_delay_not_counted`: if the trigger can fire days after assignment, run the experiment longer by the longest delay expected.
-
 **The two rows** of a plan of `N` units:
 
 - read once: `days = 7⌈(E(N) + wait)/7⌉` and `entry_days = days − wait`;

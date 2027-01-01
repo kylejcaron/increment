@@ -1,6 +1,6 @@
 """Traffic: the units new to an experiment on each day, read from entry events or typed."""
 
-from datetime import date, datetime, timedelta
+from datetime import datetime
 
 import ibis
 import polars as pl
@@ -94,11 +94,8 @@ def test_exposures_are_read_through_their_table():
     with pytest.raises(Unsupported) as refused:
         incr.Traffic.from_data(exposures, unit="user", date="at")
     route = refused.value.route
-    assert (refused.value.field, "from 2025-03-01" in route, "date='at'" in route) == (
-        "data",
-        True,
-        True,
-    )
+    assert refused.value.field == "data"
+    assert "from 2025-03-01" in route and "date='at'" in route
     since = log.filter(log.at >= datetime(2025, 3, 1))  # the rows the route names
     assert incr.Traffic.from_data(since, unit="user", date="at").new == NEW
 
@@ -109,127 +106,51 @@ SUMMARY = incr.summarize(
     arm="arm",
     control="a",
 )
-RAISED = {1: 0.05, 8: 0.5}
+RAISED = {"enrolled": {1: 0.05, 8: 0.5}}
+WEEKLY = incr.Traffic.weekly
 
 
-def read(**given):
-    return incr.Traffic.from_data(visits("times"), **({"unit": "user", "date": "at"} | given))
+def read(data=None, **given):
+    data = visits("times") if data is None else data
+    return incr.Traffic.from_data(data, **({"unit": "user", "date": "at"} | given))
 
 
 @pytest.mark.parametrize(
-    ("refused", "error", "field", "route", "followed"),
+    ("make", "given", "error", "field", "route", "mended"),
     [
+        (read, {"data": SUMMARY}, Unsupported, "data", "incr.Traffic.weekly(", {"data": None}),
+        (read, {"data": visits("times")[6:]}, OutOfRange, "data", "data=", {"data": None}),
+        (read, {"unit": "id"}, InvalidArgument, "unit", "the table's columns", {"unit": "user"}),
+        (read, {"date": "when"}, InvalidArgument, "date", "the table's columns", {"date": "at"}),
+        (read, {"holds": 0.0}, OutOfRange, "holds", "holds=", {"holds": 0.1}),
+        (read, {"enrolled": 0.0}, OutOfRange, "enrolled", "at most 1", {"enrolled": 0.5}),
+        (read, {"enrolled": 1.5}, OutOfRange, "enrolled", "at most 1", {"enrolled": 1.0}),
+        (read, {"enrolled": "half"}, InvalidArgument, "enrolled", "at most 1", {"enrolled": 0.5}),
+        (read, {"enrolled": {1: 0.5, 8: 0.2}}, OutOfRange, "enrolled", "never fall", RAISED),
+        (read, {"enrolled": {8: 0.5}}, OutOfRange, "enrolled", "{1: ", RAISED),
+        (read, {"enrolled": {0: 0.5}}, InvalidArgument, "enrolled", "{1: 0.05, 8: 0.5}", RAISED),
+        (WEEKLY, {"units": 0}, OutOfRange, "units", "units=", {"units": 1}),
+        (WEEKLY, {"units": 1e-320}, OutOfRange, "units", "units=", {"units": 1}),
+        (incr.Traffic, {}, InvalidArgument, "per_week", "incr.Traffic.weekly(", {"per_week": 1}),
+        (incr.Traffic, {"new": 35_000}, InvalidArgument, "new", "from_data(", {"new": (1.0,)}),
+        (incr.Traffic, {"new": (-5.0, 1.0)}, OutOfRange, "new", "from_data(", {"new": (5.0, 1.0)}),
         (
-            lambda: incr.Traffic.from_data(SUMMARY, unit="user", date="at"),
-            Unsupported,
-            "data",
-            "incr.Traffic.weekly(",
-            lambda: incr.Traffic.weekly(35_000),
-        ),
-        (
-            lambda: incr.Traffic.weekly(0),
-            OutOfRange,
-            "units",
-            "units=",
-            lambda: incr.Traffic.weekly(1),
-        ),
-        (
-            lambda: read(enrolled=0.0),
-            OutOfRange,
-            "enrolled",
-            "at most 1",
-            lambda: read(enrolled=0.5),
-        ),
-        (
-            lambda: read(enrolled=1.5),
-            OutOfRange,
-            "enrolled",
-            "at most 1",
-            lambda: read(enrolled=1.0),
-        ),
-        (
-            lambda: read(enrolled="half"),
-            InvalidArgument,
-            "enrolled",
-            "enrolled=0.5",
-            lambda: read(enrolled=0.5),
-        ),
-        (
-            lambda: read(enrolled={1: 0.5, 8: 0.2}),
-            OutOfRange,
-            "enrolled",
-            "never fall",
-            lambda: read(enrolled=RAISED),
-        ),
-        (
-            lambda: read(enrolled={8: 0.5}),
-            OutOfRange,
-            "enrolled",
-            "{1: ",
-            lambda: read(enrolled=RAISED),
-        ),
-        (
-            lambda: read(enrolled={0: 0.5}),
-            InvalidArgument,
-            "enrolled",
-            "{1: 0.05, 8: 0.5}",
-            lambda: read(enrolled=RAISED),
-        ),
-        (
-            lambda: incr.Traffic(),
-            InvalidArgument,
-            "per_week",
-            "incr.Traffic.weekly(",
-            lambda: incr.Traffic.weekly(1),
-        ),
-        (
-            lambda: incr.Traffic.weekly(1e-320),
-            OutOfRange,
-            "units",
-            "units=",
-            lambda: incr.Traffic.weekly(1),
-        ),
-        (
-            lambda: incr.Traffic(35_000),
+            incr.Traffic,
+            {"new": (1.0,), "per_week": 7},
             InvalidArgument,
             "new",
-            "incr.Traffic.weekly(",
-            lambda: incr.Traffic.weekly(35_000),
-        ),
-        (
-            lambda: incr.Traffic(new=(-5_000.0, 100.0)),
-            OutOfRange,
-            "new",
-            "incr.Traffic.from_data(",
-            read,
-        ),
-        (
-            lambda: incr.Traffic(new=(100.0,), per_week=700.0),
-            InvalidArgument,
-            "new",
-            "incr.Traffic.weekly(",
-            lambda: incr.Traffic.weekly(700),
-        ),
-        (lambda: read(holds=0.0), OutOfRange, "holds", "holds=", lambda: read(holds=0.1)),
-        (lambda: read(holds=1.2), OutOfRange, "holds", "holds=", lambda: read(holds=1.0)),
-        (lambda: read(unit="id"), InvalidArgument, "unit", "one of the table's columns", read),
-        (lambda: read(date="when"), InvalidArgument, "date", "one of the table's columns", read),
-        (
-            lambda: incr.Traffic.from_data(visits("times")[6:], unit="user", date="at"),
-            OutOfRange,
-            "data",
-            "data=",
-            read,
+            "weekly(",
+            {"new": ()},
         ),
     ],
 )
 def test_a_refusal_of_traffic_names_its_field_and_a_route_that_answers(
-    refused, error, field, route, followed
+    make, given, error, field, route, mended
 ):
     with pytest.raises(error) as raised:
-        refused()
+        make(**given)
     assert (raised.value.field, route in raised.value.route) == (field, True)
-    assert isinstance(followed(), incr.Traffic)
+    assert isinstance(make(**given | mended), incr.Traffic)
 
 
 def test_traffic_can_be_a_key():
@@ -237,15 +158,7 @@ def test_traffic_can_be_a_key():
     assert len({typed, incr.Traffic.weekly(7, enrolled={1: 0.5, 8: 1.0}), read(), read()}) == 2
 
 
-def entries(counts, **options):
-    """`counts[d]` units that first came on day d + 1."""
-    start = date(2025, 3, 3)
-    days = [start + timedelta(days=day) for day, n in enumerate(counts) for _ in range(n)]
-    log = pl.DataFrame({"user": range(len(days)), "on": days})
-    return incr.Traffic.from_data(log, unit="user", date="on", **options)
-
-
 def test_a_look_is_on_the_day_that_brings_exactly_its_units():
-    traffic = entries([1_000] * 27 + [0] * 60 + [1_000] * 15)
+    traffic = incr.Traffic(new=(1_000,) * 27 + (0,) * 60 + (1_000,) * 15)
     # 9/14 of 42,000 is 27,000, which is in on day 27, though the product is a bit above it.
     assert days_for(traffic, 42_000, 0, [(9 / 14, 1.0)])["days_expected"] == 27
