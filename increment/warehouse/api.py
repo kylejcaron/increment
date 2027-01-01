@@ -1009,7 +1009,8 @@ def _rowless_route(metric: Metric, name: str, one: Measure) -> tuple[str, str]:
     if one.kind not in UNDEFINED:
         zero = "; with no_rows='zero' a user without a row counts as 0, also in a minimum"
         return f"incr.measure.{one.kind}(..., no_rows='zero') on the measure {name!r}{first}", zero
-    if metric.index is not None and len(metric.measured) > 1:
+    kept = {*metric.measured} - {*metric.before}  # a fit needs one of these
+    if metric.index is not None and (name in metric.before or len(kept) > 1):
         return written(metric, other=name) + first, ""
     if metric.kind == "mean" and metric.cap is None and metric.floor is None:
         route = f"incr.ratio of incr.measure.total and incr.measure.count of {one.column!r} "

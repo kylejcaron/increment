@@ -1030,8 +1030,11 @@ def test_a_look_at_users_without_a_row_names_routes_that_run(con):
     # where no ratio can stand in its place
     past = pl.DataFrame({"y": [1.0, 2.0, 4.0, 5.0], "ms": [1.0, 2.0, 3.0, 4.0]})
     index = incr.surrogate.fit(past, outcome="y", short_term=["ms"])
-    measures = {"ms": average, "n": parts["count"]}
-    for metric in (incr.ratio("ms", "n"), incr.mean("ms", cap=20.0), incr.long_term(index)):
+    measures = {"ms": average, "n": parts["count"], "old": measure.latest(events, "ms")}
+    older = past.with_columns(old=pl.Series([1.0, 0.0, 0.0, 1.0]))
+    adjusted = incr.surrogate.fit(older, outcome="y", short_term=["ms"], covariate=["old"])
+    only = (incr.long_term(index), incr.long_term(adjusted))  # no input left to fit without it
+    for metric in (incr.ratio("ms", "n"), incr.mean("ms", cap=20.0), *only):
         route = refused(logged(measures), metric).route
         assert route == "without this metric, or read it once without sequential="
     assert effect(logged(measures), incr.ratio("ms", "n"), sequential=None) is not None
