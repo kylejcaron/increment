@@ -53,7 +53,7 @@ A second sequence over the units that triggered, anchored and ordered at the fir
 
 ### 2.1 Which one
 
-`InferenceSpec(kind="always_valid")`: conversions and retentions, any number of arms, no covariate; the claim holds at any sample size. `kind="asymptotic_mean"`: means, ratios, conversions, retentions, any number of arms, each compared with control; an approximation that improves with units. A plan has one kind; only the uptake of an encouragement is exact inside an asymptotic plan. Each treatment arm is compared with control at its part of `alpha`.
+`InferenceSpec(kind="always_valid")`: conversions and retentions, any number of arms, no covariate; the claim holds at any sample size. `kind="asymptotic_mean"`: means, ratios, conversions, retentions, any number of arms, each compared with control; an approximation that improves with units. A plan has one kind; only the uptake of an encouragement is exact inside an asymptotic plan. Each treatment arm is compared with control: the primaries share `alpha` between the arms, and a guardrail keeps its own level in every arm.
 
 **Assumptions the documents state** (`g:97-128`, `r:386-430`): units assigned independently at fixed shares; every unit's vector revealed whole, in an order that does not depend on outcomes; final values. Exact: 0/1 outcomes with one rate per arm. Asymptotic: independent, identically distributed units; moments of some order above 2; positive limiting variances; a positive control mean; for ratios, denominators bounded away from 0; for covariates, a value fixed before assignment. The unit of independence is the assigned unit; clusters refuse.
 
