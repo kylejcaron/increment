@@ -26,7 +26,7 @@ from increment.moments import Moments, covariance, exact_mean, exact_sum, mean, 
 from increment.numerics import critical
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
-from increment.surrogate.record import IndexCheck, times_said
+from increment.surrogate.record import IndexCheck
 from increment.surrogate.slope import Slope, Three
 from increment.tables import Piece, Printed, as_frame, as_text
 from increment.words import way
@@ -212,11 +212,13 @@ class Index(Printed):
             pooled = self.check.pooled("lift")
             fit = learned if calibrated else None
             if fit is not None:
+                what = "lift" if fit.scale == "lift" else "difference"
                 message = (
-                    f"calibrated on {fit.experiments} past experiments, in which {times_said(fit)}; "
-                    "it holds only if this change is like theirs in size and kind, those "
-                    "experiments were not kept for their results, and these users are like the past "
-                    f"ones; {self.check.said()}"
+                    f"calibrated on {fit.experiments} past experiments, in which the outcome's "
+                    f"{what} was {fit.slope:.2f} times the index's ({fit.lower:.2f} to "
+                    f"{fit.upper:.2f}); it holds only if this change is like theirs in size and "
+                    "kind, those experiments were not kept for their results, and these users are "
+                    f"like the past ones; {self.check.said()}"
                 )
                 if fit.lower <= 0.0 <= fit.upper:
                     message += (
@@ -243,18 +245,16 @@ class Index(Printed):
             notes.append(Note("own_model_error_not_counted", message, metric))
         if settles and learned and abs(learned.slope) <= settles * learned.se:
             one_readout = not learned.lower <= 0.0 <= learned.upper
+            way_out = "only more past experiments can"
+            if one_readout:
+                way_out = "one readout at the end, without sequential=, can: the slope's own "
+                way_out += "interval leaves out 0"
             message = (
                 "no look of this plan can give a finding, however many users arrive, as past "
-                "experiments pin the slope down too poorly for a look's wider interval; "
+                f"experiments pin the slope down too poorly for a look's wider interval; {way_out}"
             )
-            message += (
-                "one readout at the end, without sequential=, can: the slope's own interval leaves "
-                "out 0"
-                if one_readout
-                else "only more past experiments can"
-            )
-            details = {"settles": settles, "ratio": abs(learned.slope) / learned.se}
-            details |= {"one_readout": one_readout}
+            ratio = abs(learned.slope) / learned.se
+            details = {"settles": settles, "ratio": ratio, "one_readout": one_readout}
             notes.append(Note("look_cannot_settle", message, metric, details=details))
         return notes
 

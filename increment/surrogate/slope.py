@@ -44,6 +44,12 @@ def at_lift(three: Three, x: float) -> float:
     return max(exact_sum([gap, 2.0 * cross * x, base * x * x]), 0.0)
 
 
+def carried(three: Three, p: float, q: float) -> Three:
+    """The three numbers of C and T as those of C and `p T + q C`."""
+    (gap, cross, base), r = three, p + q - 1.0
+    return p * p * gap - 2.0 * p * r * cross + r * r * base, p * cross - r * base, base
+
+
 class Applied(NamedTuple):
     """A comparison of an index, T and C, moved by the slope to `p T + q C` and C."""
 
@@ -55,11 +61,6 @@ class Applied(NamedTuple):
     history: float  # the error that the past experiments add, on the slope's scale
     history_df: float
     beyond: bool  # no checked arm moved the index as far in this direction
-
-    def carried(self, three: Three) -> Three:
-        """The three numbers of C and T as those of C and `p T + q C`."""
-        (gap, cross, base), p, r = three, self.p, self.p + self.q - 1.0
-        return p * p * gap - 2.0 * p * r * cross + r * r * base, p * cross - r * base, base
 
 
 class Slope(NamedTuple):
@@ -103,9 +104,9 @@ class Slope(NamedTuple):
             history_df = welch_df(size, self.experiments - 1, self.spread, self.spread_df)
             df = min(df, welch_df(abs(b) * own, df, history, history_df))
         beyond = not self.reach[0] <= e <= self.reach[1]
-        done = Applied(step, p, q, variance, df, history, history_df, beyond)
-        gap, *rest = done.carried(variance)
-        return done._replace(variance=(gap + (history * unit) ** 2, *rest))
+        gap, cross, base = carried(variance, p, q)
+        variance = gap + (history * unit) ** 2, cross, base
+        return Applied(step, p, q, variance, df, history, history_df, beyond)
 
 
 def _row(one: "ArmGap", scale: str) -> tuple | None:

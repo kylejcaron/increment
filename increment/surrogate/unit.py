@@ -30,7 +30,7 @@ from increment.moments import Moments, weighted
 from increment.numerics import welch_df
 from increment.spec import Spec
 from increment.surrogate.index import Index
-from increment.surrogate.slope import Slope, Three, at_lift
+from increment.surrogate.slope import Slope, Three, at_lift, carried
 
 
 def check(spec: Spec) -> None:
@@ -152,14 +152,14 @@ def _cell(
     found = estimates(key, control, treatment, weights, constant, covariate=covariate, index=index)
     if isinstance(found, Cell):
         return found
-    known, log, diff, notes, arms = found
+    known, log, diff, notes, _ = found
     plain = partial(compare.unit_row, known, log, diff)
     fit = index.learned()
     tested = fit and (log if fit.scale == "lift" else diff)
     if not (fit and tested and tested.se):
         return Cell(key, plain, notes=notes)
     pair = cast("tuple[Moments, Moments]", (control, treatment))
-    moved = _calibrated(fit, arms, index.weights_variance(pair, covariate), known, log, diff)
+    moved = _calibrated(fit, index.weights_variance(pair, covariate), found)
 
     def cut(test: Test) -> Row:
         row = compare.unit_row(*moved, test)
@@ -171,20 +171,15 @@ def _cell(
 
 
 def _calibrated(
-    fit: Slope,
-    arms: tuple[compare.ArmValue, compare.ArmValue],
-    weights: Three,
-    known: Row,
-    log: compare.Estimate | None,
-    diff: compare.Estimate,
+    fit: Slope, weights: Three, found: compare.Compared
 ) -> tuple[Row, compare.Estimate | None, compare.Estimate]:
     """What the row is tested by once it is moved by the slope (the method note, section 3)."""
-    (one, other), lifted = arms, fit.scale == "lift"
+    (known, log, diff, _, (one, other)), lifted = found, fit.scale == "lift"
     alone, tested = (USERS_LOG_LIFT_SE, log) if lifted else (USERS_DIFF_SE, diff)
     own = one.se**2 + other.se**2, one.se**2, one.se**2
     total = tuple(map(math.fsum, zip(own, weights, strict=True)))
     done = fit.applied(one.value, other.value, total, tested.df)
-    users, c = done.carried(own), float(one.value)
+    users, c = carried(own, done.p, done.q), float(one.value)
     moved, reason = c + done.step, known.reason
     extra = {USERS_DIFF_SE: math.sqrt(users[0]), USERS_LOG_LIFT_SE: None}
     if log and moved <= 0:
