@@ -68,6 +68,10 @@ class Traffic:
             below = share
         return entered
 
+    def units_by(self, day: int) -> int:
+        """The units in by the end of `day`, the first being 1."""
+        return math.floor(round(self._entered(day), 6))
+
     def _day_of(self, units: float) -> int | None:
         """The first day by whose end `units` are in; None past the days read."""
         if self.per_week is None:
@@ -162,12 +166,12 @@ def units_in(traffic: Traffic, weeks: int, wait: int, least: int) -> int:
     entry = WEEK * weeks - wait
     if traffic.days is not None and entry > traffic.days:
         _beyond(traffic, f"the {entry} days to enter go past them")
-    return math.floor(round(traffic._entered(entry), 6))
+    return traffic.units_by(entry)
 
 
 def _beyond(traffic: Traffic, needed: str) -> NoReturn:
     """Refuse a plan that the days read do not reach: nothing is projected."""
-    brought = math.floor(round(traffic._entered(traffic.days), 6))
+    brought = traffic.units_by(traffic.days)
     reason = f"the {traffic.days} days read bring {brought:,} units, and {needed}"
     route = f"incr.Traffic.from_data(<the entry events of more than {traffic.days} days>, ...)"
     refuse("out_of_range", field="traffic", value=traffic, route=route, reason=reason)

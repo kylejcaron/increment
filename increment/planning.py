@@ -41,7 +41,16 @@ from increment.errors import (
 )
 from increment.metrics import Kinded, Metric, has_kind, written
 from increment.numerics import UNIT
-from increment.pilot import Pilot, fields_of, refuse_other, small_pilot
+from increment.pilot import (
+    Entries,
+    Pilot,
+    fields_of,
+    held_weeks,
+    refuse_other,
+    small_pilot,
+    week_of,
+)
+from increment.pilot import week as read_week
 from increment.plan import planned_test
 from increment.spec import Spec
 from increment.tables import as_call
@@ -90,6 +99,8 @@ class Baseline:
     skewness: float | None = None
     # of what a unit adds to the average, after the covariates; None: not known
     pilot: Pilot | None = None  # the units it was read from; None: typed
+    # the weeks of a past table of days; None: it has none
+    entries: Entries | None = field(default=None, compare=False, hash=False)
 
     def __post_init__(self) -> None:
         """Refuse numbers that no metric has, in the order of the fields (§1.4)."""
@@ -190,10 +201,12 @@ class Baseline:
             texts.append(f"sd={math.sqrt(self.variance):.6g}")
             if self.pilot is not None:  # it was raised for how few they are
                 texts[-1] += f" ({math.sqrt(self.pilot.variance):.6g} measured)"
-        for one in fields(self)[3:-1]:
+        for one in fields(self)[3:-2]:
             if (value := getattr(self, one.name)) != one.default:
                 texts.append(f"{one.name}={value:.6g}")
         texts += [f"{name}={count}" for name, count in _rests_on(self.pilot).items()]
+        if self.entries is not None:
+            texts.append(f"weeks={self.entries.weeks}")
         return as_call("Baseline", texts)
 
     @property
@@ -353,6 +366,8 @@ class Plan:
     # of `days`, the first ones, on which units enter; it may stop sooner, once those planned are in
     entry_days: int | None = None
     days_expected: int | None = None  # with looks, the days on average when the experiment stops
+    # the week of the past table that a plan with traffic= rests on, and its baseline
+    _week: tuple[int, Baseline] | None = field(default=None, compare=False, repr=False)
     set_by: str | None = None
     # of a size: "error" when fewer units have the power but would give a lift too noisy to report;
     # "counts" when a conversion so rare is analysed only once all its counts are large; None: the
@@ -393,13 +408,26 @@ class Plan:
         if self.days is not None:
             waits = self.days - self.entry_days
             texts["days"] += " at most" if self.n_expected is not None else ""
-            if waits:
-                texts["days"] += f" ({self.entry_days} to enter, {waits} for the last window)"
+            parts = [f"{self.entry_days} to enter, {waits} for the last window"] if waits else []
+            if self._week is not None:
+                number, baseline = self._week
+                parts.append(f"baseline of week {number}: {_in_brief(baseline)}")
+            if parts:
+                texts["days"] += f" ({'; '.join(parts)})"
         if self.days_expected is not None:
             texts["days_expected"] += " on average"
         if self.notes:
             texts["notes"] = f"notes={[note.code for note in self.notes]}"
         return as_call("Plan", [*texts.values()])
+
+
+def _in_brief(baseline: Baseline) -> str:
+    """The numbers that describe a metric, to three figures."""
+    if baseline.kind == "conversion":
+        text = f"rate {baseline.average:.3g}"
+    else:
+        text = f"mean {baseline.average:.3g}, sd {math.sqrt(baseline.variance):.3g}"
+    return text + (f", rho {baseline.rho:.3g}" if baseline.rho else "")
 
 
 def _text(value: object) -> str:
@@ -505,7 +533,7 @@ def power(  # noqa: PLR0913
     sizes = sizes or _sizes(asked, allocation, **arms)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
     request = Request(question="power", **asked, **sizes, **effect)
-    return _dated(request, _answer(request), traffic)
+    return _planned(request, traffic, weeks)
 
 
 def _of_the_module(name: str) -> Callable[..., NoReturn]:
@@ -552,7 +580,7 @@ def mde(  # noqa: PLR0913
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
     request = Request(question="effect", power=power, **asked, **sizes)
-    return _dated(request, _answer(request), traffic)
+    return _planned(request, traffic, weeks)
 
 
 def _asked(
@@ -853,6 +881,71 @@ def _dated(request: Request, plan: Plan, traffic: Traffic | None) -> Plan:
         note = Note("window_not_counted", NO_WINDOW)
         plan = replace(plan, notes=(*plan.notes, note))
     return plan
+
+
+def _planned(request: Request, traffic: Traffic | None, weeks: int | None) -> Plan:
+    """The plan for sizes given, on the week of the past table that it runs, where there is one."""
+    plan = _answer(request)
+    entries = getattr(request.baseline, "entries", None)
+    if traffic is None or entries is None:
+        return _dated(request, plan, traffic)
+    request, plan, week, reason = _on_a_week(request, plan, traffic, weeks)
+    plan = _dated(request, plan, traffic)
+    return _rested(plan, entries, traffic, week, weeks or week_of(plan.days), reason)
+
+
+def _on_a_week(
+    request: Request, plan: Plan, traffic: Traffic, weeks: int | None
+) -> tuple[Request, Plan, int | None, str | None]:
+    """The question solved on the week asked, or the nearest that can be read: the request, its
+    plan, the week, and why it is not the week asked. No week read: those of the whole table.
+    """
+    baseline = request.baseline
+    entries, metric = baseline.entries, baseline.pilot.metric
+    wait = _wait(baseline, request.spec, request.metric) or 0
+    asked = weeks or week_of(days_for(traffic, plan.n_total, wait, None)["days"])
+    number, found, reason = asked, read_week(entries, metric, asked, wait), None
+    if isinstance(found, str):
+        reason = found
+        nearest = sorted(held_weeks(entries, wait), key=lambda one: (abs(one - asked), -one))
+        for number in nearest:
+            found = read_week(entries, metric, number, wait)
+            if not isinstance(found, str):
+                break
+        else:
+            return request, plan, None, reason
+    pilot = replace(found["pilot"], waits=baseline.pilot.waits)
+    rested = Baseline(**found | {"pilot": pilot})
+    request = replace(request, baseline=rested)
+    if request.typed and request.typed[0] == "diff":  # its lift is of the week's average
+        request = replace(request, **_effect(rested, None, request.typed[1], margin=False))
+    return request, replace(_answer(request), _week=(number, rested)), number, reason
+
+
+def _rested(
+    plan: Plan,
+    entries: Entries,
+    traffic: Traffic,
+    week: int | None,
+    asked: int,
+    reason: str | None,
+) -> Plan:
+    """The dated plan with a note when the week it rests on is not the one it runs."""
+    if reason is None and week == asked:
+        return plan
+    if reason is None:
+        message = (
+            f"the baseline covers {week} of the plan's {asked} weeks, so its power may differ: "
+            f"read a past table of {asked} weeks"
+        )
+    else:
+        used = "the whole past table" if week is None else f"week {week}"
+        message = (
+            f"week {asked} of the baseline could not be read: {reason}; {used} is used, so its "
+            "power may differ"
+        )
+    note = Note("baseline_span", message, details={"week": asked, "used": week})
+    return replace(plan, notes=(*plan.notes, note))
 
 
 def _unit(words: Sequence[str], function: str) -> object:

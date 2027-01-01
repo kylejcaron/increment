@@ -184,6 +184,8 @@ NOTES = {
     "few_windows": "an arm has few windows",
     "few_events": "the arm with fewer windows has few with an event, or few without one",
     "small_pilot": "a plan rests on the noise of few units, clusters or cycles",
+    "baseline_span": "a plan's numbers come from a week of the past table other than the weeks it "
+    "runs, so its power may differ",
     "window_not_counted": "a plan's days end when the last user enters, with no days added to measure anyone",
     "unobserved_response": "steps that count have no value",
     "skewness_unknown": "a plan of looks at unequal arms takes values to be symmetric",

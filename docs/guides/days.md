@@ -130,7 +130,7 @@ baseline = incr.Baseline.from_data(
 baseline
 ```
 ```text
-Baseline(mean=12.9376, sd=8.51657 (8.40167 measured), skewness=1.09815, pilot_units=1987)
+Baseline(mean=12.9376, sd=8.51657 (8.40167 measured), skewness=1.09815, pilot_units=1987, weeks=4)
 ```
 
 Its mean is control's `spent_in_week_1` above.

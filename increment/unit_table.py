@@ -14,7 +14,7 @@ import numpy as np
 
 from increment.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
 from increment.columns import as_labels, missing
-from increment.days import DayPanel, cut_off, entry_days, not_over, read_line
+from increment.days import DayPanel, _later, cut_off, entry_days, not_over, read_line, wait_of
 from increment.errors import InternalError, refuse
 from increment.metrics import Metric
 from increment.moments import Moments, bernoulli, centred, exact_sum
@@ -133,14 +133,17 @@ class UnitTable:
     asked: Mapping[str, np.ndarray] = field(default_factory=dict)
     # columns of no metric that a unit asked for, by name: as in `numbers`, or a category as text
 
-    def columns(self, metric: Metric) -> dict[str, np.ndarray]:
+    def columns(
+        self, metric: Metric, found: dict[str, np.ndarray] | None = None
+    ) -> dict[str, np.ndarray]:
         """A metric's columns with its rules for missing values applied (§1.3 step 6).
 
         A category is text, None where missing. `cap` and `floor` are not applied yet.
+        `found` gives the measured columns, by unit, in place of those of the whole table.
         """
-        if self.panel is not None:
+        if found is None and self.panel is not None:
             found = self.panel.whole(metric, self._by_row(metric))
-        else:
+        elif found is None:
             found = {name: self.numbers[name] for name in metric.measured}
         if metric.missing == "zero" and self.panel is None:
             found = {name: _filled(col, np.isnan(col), 0.0) for name, col in found.items()}
@@ -163,6 +166,29 @@ class UnitTable:
         if self.panel is None:
             return {}
         return self.count(~self.panel.over(metric, self._by_row(metric)))
+
+    def through(
+        self, metric: Metric, edges: Sequence[float]
+    ) -> tuple[np.ndarray, list[dict[str, np.ndarray]]]:
+        """Each unit's day of entry, 1 being the first, and `columns` with the values through each
+        edge, a day of the panel in rising order; NaN where the wait of the metric is not over
+        there. No edge, as for a window that ends: `columns` as they are.
+        """
+        exposed = self.panel.exposed
+        entry = (exposed - exposed.min()).astype(np.int64) + 1
+        if not len(edges):
+            return entry, [self.columns(metric)]
+        walk = self.panel.by_day(metric, self._by_row(metric), "cumulative")
+        ends = _later(exposed, wait_of(metric))
+        at, found = -1, []
+        held = {name: np.zeros(self.panel.units) for name in metric.measured}
+        for edge in edges:
+            place = np.searchsorted(self.panel.line, edge + 1) - 1  # the last day starting by it
+            while at < place:
+                at, _, held = next(walk)
+            values = {name: np.where(ends > edge, math.nan, held[name]) for name in held}
+            found.append(self.columns(metric, values))
+        return entry, found
 
     def left_out(self, metric: Metric) -> np.ndarray:
         """The units without a value of a metric, a ratio's when either column lacks one."""
