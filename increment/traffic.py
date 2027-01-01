@@ -1,0 +1,148 @@
+"""The units that would enter an experiment, day by day: typed as a number a week, or read from a
+table of entry events. A plan's days are worked out here (docs/development/methods/planning.md §14).
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from numbers import Integral, Real
+
+import numpy as np
+
+from increment.columns import absent, numbered, open_table
+from increment.days import entry_line
+from increment.errors import check_number, keep, refuse, to_float
+from increment.summary import Summary
+from increment.tables import as_call
+
+WEEK = 7  # days of the week that a typed number is of
+HOLDS = "holds=<the share of the traffic the table holds, above 0 and at most 1>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Traffic:
+    """The units new to an experiment over time, read from a table or typed as a number a week."""
+
+    new: tuple[float, ...] = ()  # of each day read, the first day first, divided by `holds`
+    per_week: float | None = None  # units new to the experiment in a week, when typed
+    # From each day on, the share of the traffic in the experiment.
+    enrolled: Mapping[int, float] = field(default_factory=lambda: {1: 1.0})
+    holds: float = 1.0  # the share of the traffic that the table read held
+
+    def __post_init__(self) -> None:
+        keep(self, enrolled=_shares(self.enrolled), holds=_share("holds", self.holds, HOLDS))
+
+    @property
+    def days(self) -> int | None:
+        """The days read from a table; None when typed."""
+        return len(self.new) if self.per_week is None else None
+
+    @classmethod
+    def weekly(cls, units: float, *, enrolled: float | Mapping[int, float] = 1.0) -> "Traffic":
+        """`units` is of units new to the experiment in a week, not of its visitors."""
+        return cls(per_week=check_number("units", units, above=0.0), enrolled=_shares(enrolled))
+
+    @classmethod
+    def from_data(
+        cls,
+        data: object,
+        *,
+        unit: str,
+        date: str,
+        enrolled: float | Mapping[int, float] = 1.0,
+        holds: float = 1.0,
+    ) -> "Traffic":
+        """`data` has a row each time a unit came to where the experiment will enter it, in memory
+        or in a warehouse; a unit counts on the first day it has a row, and a table that holds a
+        share of the traffic says so with `holds`.
+        """
+        if isinstance(data, Summary):
+            route = "incr.Traffic.weekly(<units new to the experiment a week>)"
+            reason = "a summary holds no days"
+            refuse("unsupported", field="data", value=data, route=route, reason=reason)
+        # Both before any row is read.
+        holds, shares = _share("holds", holds, HOLDS), _shares(enrolled)
+        days, new = _in_memory(data, unit, date)
+        return cls(new=_daily(days, new, holds), enrolled=shares, holds=holds)
+
+    def __repr__(self) -> str:
+        if self.per_week is None:
+            texts = [f"days={self.days}", f"units={round(sum(self.new))}"]
+            texts += [f"holds={self.holds:.15g}"] if self.holds != 1.0 else []
+            name = "Traffic"
+        else:
+            texts, name = [f"{self.per_week:.15g}"], "Traffic.weekly"
+        if self.enrolled != {1: 1.0}:
+            shares = self.enrolled[1] if len(self.enrolled) == 1 else self.enrolled
+            texts.append(f"enrolled={shares}")
+        return as_call(name, texts)
+
+
+def _share(field: str, value: object, route: str) -> float:
+    """The value as a float; anything but a number above 0 and at most 1 is refused."""
+    allowed = "a number above 0 and at most 1"
+    if isinstance(value, bool) or not isinstance(value, Real):
+        refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
+    found = to_float(value)
+    if not 0 < found <= 1:
+        refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
+    return found
+
+
+def _enrolled_share(value: object) -> float:
+    number = isinstance(value, Real) and not isinstance(value, bool)
+    route = "enrolled=<a share above 0 and at most 1>" if number else "enrolled=0.5"
+    return _share("enrolled", value, route)
+
+
+def _shares(value: object) -> dict[int, float]:
+    """`enrolled` as the share from each day on, sorted by day."""
+    if not isinstance(value, Mapping):
+        return {1: _enrolled_share(value)}
+    for day in value:
+        if isinstance(day, bool) or not isinstance(day, Integral) or day < 1:
+            route = "enrolled={1: 0.05, 8: 0.5}"
+            refuse("invalid_option", field="enrolled", value=day, route=route)
+    shares = {int(day): _enrolled_share(value[day]) for day in sorted(value)}
+    if 1 not in shares:
+        route = "enrolled={1: <the share from the first day>, ...}"
+        reason = "the experiment would take no unit on its first day"
+        refuse("out_of_range", field="enrolled", value=value, route=route, reason=reason)
+    held = list(shares.values())
+    if held != sorted(held):
+        route = "enrolled=<shares that never fall, such as {1: 0.05, 8: 0.5}>"
+        reason = "units that were in would leave"
+        refuse("out_of_range", field="enrolled", value=value, route=route, reason=reason)
+    return shares
+
+
+def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray]:
+    """Each unit's first day, then the last day of any row; each first day comes with 1 new unit and
+    the last day with 0.
+    """
+    frame = open_table(data)
+    for role, name in (("unit", unit), ("date", date)):
+        if not isinstance(name, str) or name not in frame.columns:
+            allowed, route = tuple(frame.columns), f"{role}=<one of the table's columns>"
+            refuse("unknown_column", field=role, value=name, allowed=allowed, route=route)
+    frame = frame.filter(~absent(frame[unit]) & ~absent(frame[date]))
+    if not len(frame):
+        _refuse_empty()
+    column = frame[date]
+    if getattr(column.dtype, "time_zone", None):  # on its day in UTC, as a warehouse counts it
+        column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
+    day = entry_line(column, "date").number.astype(np.int64)
+    unit_of = numbered(frame[unit])
+    first = np.full(unit_of.max() + 1, np.iinfo(np.int64).max)
+    np.minimum.at(first, unit_of, day)
+    return np.append(first, day.max()), np.append(np.ones(len(first)), 0.0)
+
+
+def _refuse_empty() -> None:
+    route = "data=<a table with a row each time a unit came>"
+    reason = "no row has both a unit and a day"
+    refuse("out_of_range", field="data", value=0, route=route, reason=reason)
+
+
+def _daily(days: np.ndarray, new: np.ndarray, holds: float) -> tuple[float, ...]:
+    """The new units of every day from the first to the last, scaled up to all the traffic."""
+    return tuple((np.bincount(days - days.min(), weights=new) / holds).tolist())
