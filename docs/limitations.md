@@ -30,12 +30,11 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
 | a ratio in a switchback of 8 stores of one cycle at 0.8 | 91.4% | yes, the note says intervals can be too narrow |
 | a coin at 0.2 with an event in 1 of 20 windows | 92% | yes, below 10 windows with an event |
-| a coin at 0.2 or 0.3 whose rarer arm's events rise from 2% to 5% of windows, 4 to 20 stores | 73.6 to 92.2% | yes, below 10 windows with an event: run the coin at 0.5 |
-| a skewed mean under a coin at 0.2, 4 to 20 stores | 90.6 to 94.8% | no: run the coin at 0.5 |
+| a coin at 0.2 whose rarer arm's events rise from 2% to 5% of windows, 8 stores of 12 windows | 73.4% | yes, below 10 windows with an event: run the coin at 0.5 |
+| a skewed mean under a coin at 0.2, 4 stores of 40 windows | 92.7% | no: run the coin at 0.5 |
 | a fixed count with the arm in 1 of 4 periods, 6 stores of 6 cycles, an event in 2% against 3% of windows | 94.2% | yes, below 10 windows with an event |
 | a fixed count shared by 6 stores, the arm in 2 of 3 periods, 12 blocks, 3% against 2% | 88.5% | yes, below 10 windows with an event |
-| spend that is mostly zero, pairs drawn at 0.8, 6 stores of 6 cycles | 94.2% | no |
-| the same with a long tail (log-sd 1.5), pairs at 0.5 / 0.8 | 82.8% / 80.1% | no |
+| spend that is mostly zero with a long tail (log-sd 1.5), pairs at 0.5 / 0.8, 6 stores of 6 cycles, 5% against 3% of windows | 82.8% / 80.1% | no |
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
 | few conversions where control almost never converts, 30 an arm | 93% | no |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
@@ -122,11 +121,10 @@ Outside switchbacks, conversions with few events are tested exactly, so the verd
 
 - What one period leaves behind for the next is assumed to be gone after `washout`. Nothing in the result can check that.
 - The number of independent stores, cycles or windows counts, not the number of orders. One store with a schedule of pairs has nothing to be compared with.
-- A switchback's lift is relative to control's level in these stores and cycles. Against all stores that could have been drawn, its 95% interval held 94 to 95% with 8 stores of 4 cycles.
-- Where the effect differs between stores, a switchback's difference is the average over these stores: its 95% interval held that average in 96 to 99% of runs, and the average over all stores that could have run in 94 to 99% (4 to 20 stores).
+- A switchback's difference and lift are about these stores and cycles. Where the effect differs between stores, its interval is for their average, and holds the average of other stores somewhat less often.
 - A switchback cycle with more than 64 periods for control and an arm is tested by Student's t, not over its schedules.
 - There are no segments, looks or secondaries. Only a coin can `pass`, as the arm sizes of the other schedules cannot be checked.
-- With few windows that have an event and uneven shares of the windows, a guardrail whose margin is the true effect can pass it: in 26.0% of runs with the arm in 1 of 4 periods (6 stores of 6 cycles, 2% against 3%), and in 12.3% with a shared fixed count of 2 of 3 periods (6 stores, 12 blocks), where 5% is promised. Spend that is mostly zero does so in 7.8 to 9.6% with pairs of 6 stores, and in 22 to 25% with a long tail (log-sd 1.5, 5% against 3% of windows). Pairs, which hold even shares, pass it too often as well, though their intervals hold: in 9.4% with 12 stores of 7 cycles at 0.5 (3% against 2%) and in 9.8% with 6 of 6 at 0.8 (5% against 3%). Student's t alone did the same before; the note `few_events` names the conversions with uneven shares; pairs get no note.
+- With few windows that have an event and uneven shares of the windows, a guardrail whose margin is the true effect can pass it: in 26.0% of runs with the arm in 1 of 4 periods (6 stores of 6 cycles, 2% against 3%), where 5% is promised. With spend that is mostly zero with a long tail, pairs pass it in up to 25%. Pairs with rare events pass it too often as well, though their intervals hold. Student's t alone did the same before; the note `few_events` names the conversions with uneven shares; pairs get no note.
 
 ### Encouragement
 

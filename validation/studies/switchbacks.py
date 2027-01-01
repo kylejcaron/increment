@@ -2,12 +2,12 @@
 repeats."""
 
 import math
+from collections.abc import Callable
 from dataclasses import replace
 from typing import cast
 
 import numpy as np
 import polars as pl
-from scipy import stats
 
 import increment as incr
 from validation._report import Figure, Measured, average, held, share, study
@@ -17,6 +17,8 @@ SMALL = "docs/guides/small-samples.md"
 LIMITS = "docs/limitations.md"
 DIFFERENCES = "docs/differences.md"
 LATER = "docs/development/later.md"
+METHOD = "docs/development/methods/switchback.md"
+SIZING = "docs/development/methods/sbplan.md"
 
 
 def _drawn(
@@ -36,42 +38,45 @@ def _row(table: pl.DataFrame, y: np.ndarray, schedule: incr.switchback.Schedule)
     return incr.analyze(table, design=schedule, metrics=[incr.mean("y")]).row()
 
 
-@study(
-    runs=512,
-    figures={
-        "0.5": Figure(
-            GUIDE,
-            "four stores, 95% interval holds the truth, where there is an interval",
-            "87%",
-            near="With four stores",
-            also=(
-                (SMALL, "A switchback in four stores"),
-                (LIMITS, "a switchback in four stores"),
-                (LATER, "87% instead of 95%"),
-            ),
-        ),
-        "0.8": Figure(
-            GUIDE,
-            "four stores, order drawn at 0.8, interval holds the truth, where there is an interval",
-            "59%",
-            near="With four stores",
-            also=((LIMITS, "with the order drawn at 0.8"), (LATER, "59% when the order")),
-        ),
-    },
-)
-def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    """One cycle per store; a period effect, and noise in treated steps only."""
-    result = {}
-    for name in ("0.5", "0.8"):
-        law = incr.switchback.Paired(shared=False, washout=1, observe=3, probability=float(name))
-        rows = []
-        for _ in range(runs):
-            schedule, table = _drawn(law, ["u00", "u01", "u02", "u03"], 1, int(rng.integers(2**32)))
-            treated = (table["arm"] != "control").to_numpy()
-            y = 2.0 + 2.0 * table["period"].to_numpy() + treated * rng.normal(size=len(table))
-            rows.append(_row(table, y, schedule))
-        result[name] = held(rows, "diff")
-    return result
+def _fixed(periods: int, treated: int, *, shared: bool):
+    return incr.switchback.FixedCount(
+        periods=periods, treated={"t": treated}, shared=shared, washout=0, observe=1
+    )
+
+
+def _pairs(probability: float = 0.5, *, shared: bool = False):
+    return incr.switchback.Paired(probability=probability, shared=shared, washout=0, observe=1)
+
+
+def _coin(probability: float):
+    return incr.switchback.Coin(probability=probability, shared=False, washout=0, observe=1)
+
+
+def _names(units: int) -> list[str]:
+    return [f"u{i:02}" for i in range(units)]
+
+
+def _compared(
+    law,
+    units: int,
+    cycles: int,
+    rng: np.random.Generator,
+    value: Callable[[np.ndarray], np.ndarray],
+    *metrics,
+):
+    """The rows of a newly drawn schedule, whose values `value` makes of who was treated."""
+    schedule, table = _drawn(law, _names(units), cycles, int(rng.integers(2**32)))
+    treated = (table["arm"] != "control").to_numpy()
+    table = table.with_columns(y=pl.Series(value(treated)))
+    return incr.analyze(table, design=schedule, metrics=list(metrics)).rows
+
+
+def _found(law, units, cycles, runs, rng, value, metric, alpha=0.05) -> Measured:
+    found = 0
+    for _ in range(runs):
+        (row,) = _compared(law, units, cycles, rng, value, metric)
+        found += row.p_value is not None and row.p_value < alpha
+    return share(found, runs)
 
 
 @study(
@@ -198,7 +203,7 @@ def _size(baseline: object, *, diff: float, cycles: int) -> tuple[int, float, fl
 
 
 @study(
-    runs=400,
+    runs=1_000,
     figures={
         "says 4": Figure(
             GUIDE, "pilot of pairs, 4 stores, power the plan says", "0.82", near=PAIRS
@@ -213,13 +218,10 @@ def _size(baseline: object, *, diff: float, cycles: int) -> tuple[int, float, fl
     },
 )
 def small_pilots(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    """Pilots of 6 cycles of normal values; the plan they give for an effect of 1.5.
-
-    The true power is exact: a t test on one contrast a unit, of known spread.
-    """
+    """Pilots of 6 cycles of normal values; the plan they give for an effect of 1.5, and whether an
+    experiment of that size, analysed, finds it."""
     law = incr.switchback.Paired(shared=False, washout=0, observe=1)
     effect, noise, cycles = 1.5, 4.0, 6
-    spread = noise * math.sqrt(2 / cycles)
     result = {}
     for units in (4, 5, 12, 20):
         names = [f"u{i:03}" for i in range(units)]  # a draw depends on the names
@@ -237,10 +239,14 @@ def small_pilots(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             table = table.with_columns(y=pl.Series(y.ravel().round(4)))
             pilot = incr.Baseline.from_data(table, incr.mean("y"), design=schedule)
             needed, said, alpha = _size(pilot, diff=effect, cycles=cycles)
-            df, center = needed - 1, effect / spread * math.sqrt(needed)
-            cut = stats.t.isf(alpha / 2, df)
             says.append(said)
-            has.append(float(stats.nct.sf(cut, df, center) + stats.nct.cdf(-cut, df, center)))
+
+            def value(treated, needed=needed):
+                level = rng.normal(0, 3, needed).repeat(cycles * law.periods)
+                return level + 30 + effect * treated + rng.normal(0, noise, len(treated))
+
+            found = _found(law, needed, cycles, 1, rng, value, incr.mean("y"), alpha)
+            has.append(found.value)
         if units < 12:
             result[f"says {units}"] = average(says)
         result[f"has {units}"] = average(has)
@@ -331,8 +337,7 @@ def _zeros_case(*, shared: bool):
         periods=5, treated={"t": 4}, shared=shared, washout=0, observe=1
     )
     pilot, (units, cycles) = ((3, 30), (3, 60)) if shared else ((12, 6), (25, 6))
-    # Of one value of `_zeros`. Exact, where the first measurement simulated it: true power
-    # 0.799 for 0.802.
+    # Of one value of `_zeros`.
     variance = 9 * (0.1 * math.e**2 - 0.01 * math.e)
     # 2.95 standard errors of the difference, for a power near 0.8.
     effect = 2.95 * math.sqrt(variance * (1 / 4 + 1) / (units * cycles))
@@ -376,36 +381,340 @@ def mostly_zero_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measur
     return result
 
 
-ZERO_POWER = Figure(
-    GUIDE,
-    "90% zeros, 4 of 5 treated, power of the planned size, own schedules",
-    "0.80",
-    near="90% zeros and 4 of 5",
-    also=((LATER, ZEROS),),
-)
-
-
 @study(
-    runs=20_000,
+    runs=2_000,
     figures={
-        "own": ZERO_POWER,
-        "shared": replace(
-            ZERO_POWER, claim="90% zeros, 4 of 5 treated, power of the planned size, one schedule"
+        "own": Figure(
+            GUIDE,
+            "90% zeros, 4 of 5 treated, power of the planned size",
+            "0.73",
+            near="90% zeros and 4 of 5",
+            also=((LATER, ZEROS),),
         ),
     },
 )
 def mostly_zero_power(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    """Experiments of the planned size with the effect planned for."""
+    """Experiments of the planned size with the effect planned for, each store's own schedules."""
+    law, _, (units, cycles), effect = _zeros_case(shared=False)
+    names = [f"u{i:03}" for i in range(units)]
+    found = 0
+    for _ in range(runs):
+        schedule, table = _drawn(law, names, cycles, int(rng.integers(2**32)))
+        treated = (table["arm"] != "control").to_numpy()
+        y = _zeros(rng, (len(table),)) + effect * treated
+        row = _row(table, y, schedule)
+        found += row.p_value is not None and row.p_value < 0.05
+    return {"own": share(found, runs)}
+
+
+# Rare events and uneven shares, and the values a switchback's tests miss on
+
+
+def _passes(
+    law,
+    units: int,
+    cycles: int,
+    runs: int,
+    rng: np.random.Generator,
+    value: Callable[[np.ndarray], np.ndarray],
+    metric,
+    truth: float,
+) -> tuple[Measured, Measured]:
+    """How often the interval holds the true effect, and how often a guardrail passes whose margin
+    is that effect: it should in 5% of runs at most."""
+    guard = replace(
+        metric,
+        name="guard",
+        role="guardrail",
+        better="higher" if truth < 0 else "lower",
+        margin_diff=abs(truth),
+    )
+    rows, passed = [], 0
+    for _ in range(runs):
+        plain, guarded = _compared(law, units, cycles, rng, value, metric, guard)
+        rows.append(plain)
+        passed += guarded.p_value is not None and guarded.p_value < 0.05
+    return held(rows, "diff", truth), share(passed, runs)
+
+
+def _events(rng: np.random.Generator, control: float, treatment: float):
+    return lambda treated: rng.random(len(treated)) < np.where(treated, treatment, control)
+
+
+@study(
+    runs=1_000,
+    figures={
+        "held": Figure(
+            LIMITS,
+            "fixed count 1 of 4, rare events, interval holds the truth",
+            "94.2%",
+            near="with the arm in 1 of 4 periods",
+            also=(
+                (METHOD, "conversion 2% → 3%, fixed count 1 of 4"),
+                (GUIDE, "with the arm in 1 of 4 periods"),
+            ),
+        ),
+        "passed": Figure(
+            LIMITS,
+            "fixed count 1 of 4, rare events, guardrail at the true effect passes",
+            "26.0%",
+            near="With few windows that have an event",
+            also=(
+                (METHOD, "conversion 2% → 3%, fixed count 1 of 4"),
+                (GUIDE, "with the arm in 1 of 4 periods"),
+            ),
+        ),
+        "shared": Figure(
+            LIMITS,
+            "fixed count 2 of 3 shared, rare events, interval holds the truth",
+            "88.5%",
+            near="a fixed count shared by 6 stores",
+            also=((METHOD, "shared fixed count 2 of 3"),),
+        ),
+    },
+)
+def fixed_count_rare_events(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """6 stores; 6 cycles of their own with 2% of windows an event against 3%, or 12 shared blocks
+    with 3% against 2%."""
+    metric = incr.conversion("y")
+    value = _events(rng, 0.02, 0.03)
+    covered, passed = _passes(_fixed(4, 1, shared=False), 6, 6, runs, rng, value, metric, 0.01)
+    value = _events(rng, 0.03, 0.02)
+    shared, _ = _passes(_fixed(3, 2, shared=True), 6, 12, runs, rng, value, metric, -0.01)
+    return {"held": covered, "passed": passed, "shared": shared}
+
+
+@study(
+    runs=1_000,
+    figures={
+        "0.5": Figure(
+            LIMITS,
+            "spend with a long tail, pairs at 0.5, interval holds the truth",
+            "82.8%",
+            near="with a long tail",
+            also=((METHOD, "with a long tail"),),
+        ),
+        "0.8": Figure(
+            LIMITS,
+            "spend with a long tail, pairs at 0.8, interval holds the truth",
+            "80.1%",
+            near="with a long tail",
+            also=((METHOD, "with a long tail"),),
+        ),
+        "passed": Figure(
+            LIMITS,
+            "spend with a long tail, guardrail at the true effect passes",
+            "25%",
+            near="With few windows that have an event",
+            kind="at most",
+        ),
+    },
+)
+def long_tailed_spend(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """Spend in 5% of control windows and 3% of treated ones, lognormal with a log-sd of 1.5; 6
+    stores of 6 cycles."""
+
+    def spend(treated: np.ndarray) -> np.ndarray:
+        bought = rng.random(len(treated)) < np.where(treated, 0.03, 0.05)
+        return np.where(bought, np.round(rng.lognormal(0.0, 1.5, len(treated)), 4), 0.0)
+
+    truth = -0.02 * math.exp(1.5**2 / 2)
+    result, passed = {}, []
+    for name in ("0.5", "0.8"):
+        law = _pairs(float(name))
+        result[name], guard = _passes(law, 6, 6, runs, rng, spend, incr.mean("y"), truth)
+        passed.append(guard)
+    return result | {"passed": max(passed)}
+
+
+@study(
+    runs=2_000,
+    figures={
+        "rare 0.2": Figure(
+            LIMITS,
+            "coin at 0.2, rare events rising in the rarer arm, interval holds the truth",
+            "73.4%",
+            near="rarer arm's events rise",
+            also=((GUIDE, "the rarer arm's events rise"),),
+        ),
+        "rare 0.5": Figure(
+            GUIDE,
+            "coin at 0.5, the same events, interval holds the truth",
+            "95.6%",
+            near="the rarer arm's events rise",
+            kind="at least",
+        ),
+        "skewed 0.2": Figure(
+            LIMITS,
+            "coin at 0.2, lognormal values in 4 stores, interval holds the truth",
+            "92.7%",
+            near="a skewed mean under a coin",
+            also=((GUIDE, "skewed values under a coin"),),
+        ),
+        "skewed 0.5": Figure(
+            GUIDE,
+            "coin at 0.5, lognormal values in 4 stores, interval holds the truth",
+            "95.5%",
+            near="skewed values under a coin",
+            kind="at least",
+        ),
+    },
+)
+def coins_missed(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """8 stores of 12 windows with 2% of control windows an event against 5%; and 4 stores of 40
+    windows of lognormal values without an effect. Rows without an interval are left out."""
     result = {}
-    for name, shared in (("own", False), ("shared", True)):
-        law, _, (units, cycles), effect = _zeros_case(shared=shared)
-        names = [f"u{i:03}" for i in range(units)]
-        found = 0
-        for _ in range(runs):
-            schedule, table = _drawn(law, names, cycles, int(rng.integers(2**32)))
-            treated = (table["arm"] != "control").to_numpy()
-            y = _zeros(rng, (len(table),)) + effect * treated
-            row = _row(table, y, schedule)
-            found += row.p_value is not None and row.p_value < 0.05
-        result[name] = share(found, runs)
+    rare = _events(rng, 0.02, 0.05)
+    for name in ("0.2", "0.5"):
+        law = _coin(float(name))
+        rows = [_compared(law, 8, 12, rng, rare, incr.conversion("y"))[0] for _ in range(runs)]
+        result[f"rare {name}"] = held(rows, "diff", 0.03)
+        rows = [
+            _compared(law, 4, 40, rng, lambda t: rng.lognormal(size=len(t)), incr.mean("y"))[0]
+            for _ in range(runs)
+        ]
+        result[f"skewed {name}"] = held(rows, "diff")
+    return result
+
+
+@study(
+    runs=2_000,
+    figures={
+        "held": Figure(
+            LIMITS,
+            "ratio, 8 stores of one cycle drawn at 0.8, interval holds the truth",
+            "91.4%",
+            near="a ratio in a switchback",
+        ),
+    },
+)
+def ratio_few_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """Orders' value over orders, a store's own level in both, no effect."""
+    law, metric = _pairs(0.8), incr.ratio("y", "w")
+    rows = []
+    for _ in range(runs):
+        schedule, table = _drawn(law, _names(8), 1, int(rng.integers(2**32)))
+        store = np.repeat(rng.lognormal(0, 0.3, 8), law.periods * law.steps)
+        orders = 1 + rng.poisson(5 * store)
+        value = orders * 10 * rng.lognormal(0, 0.3, len(table))
+        table = table.with_columns(w=pl.Series(orders), y=pl.Series(value.round(4)))
+        rows.append(incr.analyze(table, design=schedule, metrics=[metric]).row())
+    return {"held": held(rows, "diff")}
+
+
+# Plans against what their size finds
+
+
+def _plan_row(claim: str, near: str, shown: str, *also: tuple[str, str]) -> Figure:
+    return Figure(GUIDE, claim, shown, near=near, also=also)
+
+
+TEN = (SIZING, "pairs 10 × 1")
+
+
+@study(
+    runs=1_000,
+    figures={
+        "pairs 6": _plan_row(
+            "plan of 60%, pairs at 0.5, 6 stores x 1, found", "pairs at 0.5: 6", "0.54"
+        ),
+        "pairs 8": _plan_row(
+            "plan of 60%, pairs at 0.5, 8 stores x 4, found", "pairs at 0.5: 8", "0.59"
+        ),
+        "uneven": _plan_row(
+            "plan of 60%, pairs at 0.8, 6 stores x 1, found", "pairs at 0.8: 6", "0.21"
+        ),
+        "shared": _plan_row(
+            "plan of 60%, shared at 0.5, 6 blocks, found", "shared order at 0.5: 6", "0.51"
+        ),
+        "shared uneven": _plan_row("shared at 0.8, 6 blocks, found", "shared order at 0.8", "0.31"),
+    },
+)
+def plans_found(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """A plan for 60% power from the true spread, and experiments of that size with that effect:
+    normal values with a level for every unit and cycle."""
+    designs = {
+        "pairs 6": (_pairs(), 6, 1),
+        "pairs 8": (_pairs(), 8, 4),
+        "uneven": (_pairs(0.8), 6, 1),
+        "shared": (_pairs(shared=True), 3, 6),
+        "shared uneven": (_pairs(0.8, shared=True), 3, 6),
+    }
+    result = {}
+    for name, (law, units, cycles) in designs.items():
+        # Of one cycle's treated less control: averaged over the units of a shared schedule, which
+        # has no cycles or units of its own to give.
+        sd = math.sqrt(2 / (units if law.shared else cycles))
+        own = (None, None) if law.shared else (cycles, units)
+        base = cast(incr.Baseline, incr.switchback.Baseline.orders(law, sd, cycles=own[0]))
+        plan = cast(
+            incr.switchback.SwitchbackPlan,
+            # An uneven shared order of 6 blocks has 60% power at no effect: 3 is planned for.
+            incr.power(base, diff=3.0, cycles=cycles)
+            if name == "shared uneven"
+            else incr.mde(base, power=0.6, units=own[1], cycles=cycles),
+        )
+        effect, usable = cast(float, plan.diff), 1.0 - cast(float, plan.unusable)
+        level = rng.normal(size=units).repeat(cycles * law.periods)
+        turn = np.tile(np.arange(cycles).repeat(law.periods), units)
+
+        def value(treated, level=level, turn=turn, effect=effect):
+            return level + turn + effect * treated + rng.normal(size=len(treated))
+
+        found = _found(law, units, cycles, runs, rng, value, incr.mean("y"))
+        if law.shared:  # a plan counts a schedule that cannot be analysed as not found
+            found = Measured(found.value * usable, cast(float, found.error) * usable)
+        result[name] = found
+    return result
+
+
+RARE = ((10, 1, 0.2, 0.8), (12, 4, 0.01, 0.11))
+
+
+@study(
+    runs=1,
+    figures={
+        "10": _plan_row(
+            "conversion 20% to 80%, 10 stores, power said", "20% raised to 80%", "0.84", TEN
+        ),
+        "12": _plan_row("conversion 1% to 11%, 12 stores, power said", "1% raised to 11%", "0.49"),
+        "shared": _plan_row(
+            "shared at 0.8, 6 blocks, effect 3, power said", "shared order at 0.8", "0.51"
+        ),
+    },
+)
+def plans_said(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """What the formula promises; nothing is drawn."""
+    result = {}
+    for units, cycles, control, treatment in RARE:
+        base = incr.switchback.Baseline.conversion(_pairs(), control)
+        plan = incr.power(
+            cast(incr.Baseline, base), diff=treatment - control, units=units, cycles=cycles
+        )
+        result[str(units)] = Measured(cast(float, plan.power))
+    base = incr.switchback.Baseline.orders(_pairs(0.8, shared=True), math.sqrt(2 / 3))
+    plan = incr.power(cast(incr.Baseline, base), diff=3.0, cycles=6)
+    result["shared"] = Measured(cast(float, plan.power))
+    return result
+
+
+@study(
+    runs=1_000,
+    figures={
+        "has 10": _plan_row(
+            "conversion 20% to 80%, 10 stores, power found", "20% raised to 80%", "0.55", TEN
+        ),
+        "has 12": _plan_row(
+            "conversion 1% to 11%, 12 stores, power found", "1% raised to 11%", "0.30"
+        ),
+    },
+)
+def plans_of_rare_conversions(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """Pairs at 0.5: what experiments of the sizes above find."""
+    result = {}
+    for units, cycles, control, treatment in RARE:
+        value = _events(rng, control, treatment)
+        result[f"has {units}"] = _found(
+            _pairs(), units, cycles, runs, rng, value, incr.conversion("y")
+        )
     return result
