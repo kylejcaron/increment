@@ -211,6 +211,8 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
 
+With `traffic=` a plan also says how many days the experiment takes: [how many days](guides/planning.md#how-many-days). `incr.Traffic` is experimental: its keywords may change in a release, as with every name but `analyze`, the results, the three solvers and the errors.
+
 ## 7. What if the events are in a warehouse?
 
 Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent. For means, conversions and ratios only totals come back; percentiles, several covariates, a category as covariate and looks fetch a row per user ([how much that is](guides/warehouse.md)).

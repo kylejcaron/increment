@@ -46,6 +46,8 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 
 A user whose window is not over by the last day in the table is left out of that metric. With a window that ends, every user counted had the same number of days; `band=7` has no end, and who entered earlier had more days to come back. A note says so when more than one in ten is left out.
 
+A plan counts that wait when it is given the traffic: [how many days](planning.md#how-many-days).
+
 **Watch it develop, by calendar day**
 
 ```python

@@ -130,3 +130,95 @@ Without looks the same question took 37,142 users: monitoring costs three quarte
 `set_by='error'` in a plan means that the size is set by how well control's average must be known for a lift to be shown at all, not by the power. `set_by='counts'` means that the event is so rare that it can be analyzed only once every count is large.
 
 Percentiles are planned from data only. Two segments: [segments](segments.md). Stores that take turns: [switchbacks](switchbacks.md).
+
+## How many days
+
+How long will it take? Give the plan the traffic: how many users new to the experiment come in a week.
+
+```python
+typed = incr.Traffic.weekly(7_000)  # users new to the experiment each week, not visits
+incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=typed)
+```
+```text
+Plan(n_total=13192, n_control=6596, n_treatment=6596, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=14, notes=['window_not_counted'])
+```
+
+`days` is the length of the whole experiment. A test that is read once runs for whole weeks, as weekdays differ, so the 14 days here are two weeks, and users enter on all of them. The note `window_not_counted` says that no day was added to measure anyone, as nothing the plan was given has a window.
+
+**A metric measured over days.** Say so in the metric, and the last user to enter gets those days:
+
+```python
+windowed = incr.Spec(metrics=[incr.mean("revenue", days=7, role="primary", better="higher")])
+incr.sample_size(incr.Baseline.mean(20, 20), windowed, lift=0.05, traffic=typed)
+incr.mde(incr.Baseline.mean(20, 20), windowed, traffic=typed, weeks=3)  # what can three weeks find?
+```
+```text
+Plan(n_total=13192, n_control=6596, n_treatment=6596, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=21 (15 to enter, 6 for the last window))
+Plan(n_total=15000, n_control=7500, n_treatment=7500, lift=0.0468 (+4.682%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=21 (15 to enter, 6 for the last window))
+```
+
+Users enter on the first `entry_days` days, printed as "to enter", and the rest of `days` waits for the window of the last of them: `days=7` adds 6 days, `band=7` adds 7, and `band=(21, 28)` adds 27. Entry may stop sooner, once the planned users are in. `weeks=`, on `incr.power` and `incr.mde`, is the whole length in place of a size, and the users who enter in time are divided among the arms.
+
+**With looks**, here the monitored plan of above:
+
+```python
+incr.sample_size(
+    incr.Baseline.from_data(df, incr.mean("revenue")),
+    monitored,
+    metric="revenue",
+    lift=0.03,
+    traffic=typed,
+)
+```
+```text
+Plan(n_total=65350 at most, n_expected=43138 on average, n_control=32675, n_treatment=32675,
+     lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', days=66 at most,
+     days_expected=44 on average,
+     sequential=incr.Sequential(method='asymptotic', expected_units=65350, looks=14),
+     pilot_units=20000, notes=['window_not_counted'])
+```
+
+`days_expected` is how long the experiment takes on average, if the lift is the one you asked about. With looks neither number is rounded to weeks, as a look may stop on any day.
+
+**Read the traffic from past visits.** Use a table with a row each time a user came to where the experiment will enroll them: views of the page that changes, checkouts started, sign-ups. A user who comes back is not new to the experiment, so each user counts on the first day they came.
+
+```python
+from datetime import date, timedelta
+
+visits = pl.concat(
+    [  # every user comes on the day they enrolled, and again a week later
+        df.select("user_id", visited_on="enrolled_on"),
+        df.select("user_id", visited_on=pl.col("enrolled_on") + timedelta(days=7)),
+    ]
+)
+today = date(2025, 3, 27)
+visits = visits.filter(pl.col("visited_on") < today)  # up to yesterday: today is not over
+traffic = incr.Traffic.from_data(visits, unit="user_id", date="visited_on")
+traffic
+incr.sample_size(incr.Baseline.mean(20, 20), windowed, lift=0.05, traffic=traffic)
+```
+```text
+Traffic(days=26, units=20000)
+Plan(n_total=13192, n_control=6596, n_treatment=6596, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=21 (15 to enter, 6 for the last window))
+```
+
+From day 8 to day 20 of this table, 2,000 users visit each day and 1,000 of them are new. Typed, that is `incr.Traffic.weekly(7_000)`, not the 14,000 who visit in a week. Where users return, the new ones are fewer every week, so a number taken from the first week says too few days.
+
+The table may be in a [warehouse](warehouse.md): give `from_data` the table of events as it is there. A baseline read from an `incr.Exposures` brings the windows of its measures with it.
+
+| You know | Traffic |
+|---|---|
+| a part of the traffic is enrolled | `enrolled=0.2`; from an assignment, `enrollment_bps / 10_000` |
+| the part is raised | `enrolled={1: 0.05, 8: 0.5}`: 5% for a week, half from day 8 |
+| the table holds a part of the traffic | `holds=0.1`, such as the exposures of an earlier experiment that enrolled a tenth by a hash, the same tenth on every day read |
+
+- A plan that needs more days than the table holds is refused, as nothing is projected: read a longer table. Where none is kept that long, type a rate, `incr.Traffic.weekly(<the new users of the last whole week read>)`. Where users return, that rate is optimistic: new users keep falling, so the days it gives are too few.
+- End the table with yesterday, as the example does: a day that is not over counts too few users, and a plan that ends on it is refused or comes out short.
+- Times count on their day in UTC.
+- With `eligible=`, read the events where users are assigned, not where the trigger fires.
+- A plan waits for the windows of the metric it sizes and of the spec's primaries and guardrails, also a window that a measure has in the log its baseline was read from. A secondary's window is not waited for. When it is given neither a window nor such a log, its days end when the last user enters, with the note `window_not_counted`: if each user is measured for k days from entry, type the baseline and give a spec whose metric has `days=k`.
+- Whole stores, switchbacks and two segments sized together have no days. More days bring no more stores, and a switchback's schedule is its calendar.

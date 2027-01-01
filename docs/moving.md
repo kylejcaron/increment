@@ -61,7 +61,8 @@ result = incr.analyze(
 |---|---|
 | `Baseline(mean=, var=)`, `Baseline.from_proportion`, `SummaryStats` | `incr.Baseline.mean(mean, sd)`, `incr.Baseline.conversion(rate)`, `incr.Baseline.from_data` |
 | `required_sample_size`, `achieved_power`, `minimum_detectable_effect`; `PowerDesign`, `ArmPlanningProcedure`, `AnalysisAxes`, `FamilyPolicy`, `MetricCapabilities`, `PlanningFamilyExpansion`, `RelativeDecisionPolicy`, `FixedInference`, `Assignment`, `ParallelAssignment` | `incr.sample_size`, `incr.power`, `incr.mde`, with a `spec` and `metric=` for the test |
-| `power_curve`, `PowerCurve`, `PowerCurvePoint`; `PowerResult` | a loop over `incr.power`; `incr.Plan` |
+| `power_curve`, `PowerCurve`, `PowerCurvePoint`; `PowerResult` | a loop over `incr.power`, with `traffic=` and `weeks=` for one by week; `incr.Plan` |
+| `units_per_week`, `duration_days`, `expected_duration_days` | `traffic=incr.Traffic.weekly(<units new to the experiment a week>)`, or `incr.Traffic.from_data`; `Plan.days`, in whole weeks with the wait for the window, and `Plan.days_expected` |
 | `segment_pairwise_required_sample_size`, `segment_pairwise_achieved_power`, `segment_pairwise_minimum_detectable_effect`; `joint_q_power_fixed`, `joint_q_power_random` | the same three solvers on `incr.heterogeneity.Pair`; `incr.heterogeneity.test_power` |
 | `switchback_required_blocks_or_units`, `switchback_achieved_power`, `switchback_minimum_detectable_effect`, `switchback_profile_plan`; `SwitchbackBaseline`, `SwitchbackWindowBaseline`, `SwitchbackTrajectoryBaseline`, `SwitchbackConversionBaseline`; `SwitchbackPowerResult`, `SwitchbackWindowPowerResult`, `SwitchbackProfilePlan`, `ContrastDecisionProcedure`, `ProspectiveAssumptionProvenance` | the same three solvers on a baseline of `incr.switchback.Baseline` or `incr.Baseline.from_data(pilot, metric, design=schedule)`; `incr.switchback.SwitchbackPlan` |
 | `switchback_schedule_refusal_probability` | `incr.switchback.unusable_chance` |

@@ -44,7 +44,7 @@ user-9 held_out None
 'held_out'
 ```
 
-Serve the usual product unless `status` is `assigned`. Experiments of one layer never share a user; a holdout keeps its users out of all its targets. Raising only `enrollment_bps` keeps everyone who was already in.
+Serve the usual product unless `status` is `assigned`. Experiments of one layer never share a user; a holdout keeps its users out of all its targets. Raising only `enrollment_bps` keeps everyone who was already in. A plan takes the share as `enrolled=enrollment_bps / 10_000`, or a share for each day when it is raised ([how many days](planning.md#how-many-days)).
 
 **A bandit's weights.** Pass a table with a row for each unit so far; the weights are ready to be an experiment's `arms`.
 

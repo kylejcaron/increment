@@ -463,3 +463,37 @@ Constants of this package, not published: the guard 0.5, `412` and `145` (plain 
 | baseline: the fields of §1.1, `design_effect`, `effective_var` = | §1.5 |
 
 How a result prints is presentation and was not compared.
+
+## 14. Days from traffic (0.2)
+
+**The model.** The new units of a day are its visitors × the share enrolled × the share that the experiment has not seen. The first and the third are measured together from the events (`increment/traffic.py`); the share enrolled is declared.
+
+**The units in by a day.** `A(k)` is the new units of the first `k` days at all of the traffic: `k × per_week / 7` when typed, the sum of the days read when read, 0 for `k ≤ 0`. The shares are `s_1 ≤ s_2 ≤ …`, from days `d_1 = 1 < d_2 < …`, and `s_0 = 0`. A raise adds units as if the part added had started on its own day:
+
+`entered(e) = Σ_j (s_j − s_{j−1}) A(e − d_j + 1)`, and `E(n) = min{e : round(entered(e), 6) ≥ n}`.
+
+**The wait.** `waited(first, after)` is `first` when `after` is none, else `after − 1`, read from the end of the window: `band=(21, 28)` waits 27. The plan takes the largest over the primaries, the guardrails, the metric sized and the baseline's metric, each by its own window and, for a baseline read from a log, by the measures it names. It is 0, with the note `window_not_counted`, when no metric given has a window and the baseline was not read from a log.
+
+**The two rows** of a plan of `N` units:
+
+- read once: `days = 7⌈(E(N) + wait)/7⌉` and `entry_days = days − wait`;
+- with looks: `days = E(N) + wait`, `entry_days = E(N)` and `days_expected = round(Σ_k p_k (E(c_k N) + wait))`, with `c_k N` rounded to 6 places and `(c_k, p_k)` from §12 of the sequential note.
+
+**`weeks=w`.** `N = ⌊round(entered(7w − wait), 6)⌋`, divided as `n_total=` is. The fewest weeks are `⌈(E(least) + wait)/7⌉`, where `least` is two units an arm.
+
+**How a day is read.** The first day of each unit, in UTC; rows without a unit or a day are ignored; `holds` divides the counts. The days run from the first of any row to the last, without those of rows that lack a unit or a day.
+
+**Refusals.**
+
+| Code | When |
+|---|---|
+| `unsupported` | `data` is a `Summary` or an `Exposures`; `traffic=` or `weeks=` for whole clusters, a switchback or two segments sized together |
+| `unknown_column` | `unit=` or `date=` names no column |
+| `invalid_option` | a value of the wrong type; a warehouse's `date` that is no time; no `Traffic` as `traffic=` |
+| `missing_option` | `Traffic()` with neither days nor a rate; `weeks=` without `traffic=` |
+| `conflicting_option` | `weeks=` beside a size |
+| `out_of_range` | `enrolled=` or `holds=` not above 0 and at most 1; shares that fall or give none on day 1; no row with a unit and a day; a rate that brings not one unit in 100,000 days; a plan or `weeks=` past the days read; too few weeks; more units than a plan holds |
+
+**Does it hold.** On a made-up log, the sum over the raises stayed within 1.2% of the units enrolled on every day. A projection past the days read, which is refused, said 33 days where the curve says 57.
+
+A hashed tenth, on a made-up log of 30,000 known users (visit rates drawn from a gamma of shape 0.3, averaging 0.05 a day; 80 new users a day; 56 days): for 5,000, 10,000 and 15,000 units, a tenth chosen by a hash of the id gave 5, 14 and 29 days, where the whole log gave 5, 14 and 31.
