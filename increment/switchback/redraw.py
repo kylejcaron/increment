@@ -1,4 +1,4 @@
-"""The test of a switchback over the schedules its law could have drawn (§5).
+"""The test of a switchback over the schedules its law could have drawn (§2.6).
 
 Take an effect d out of the windows that were treated, redraw the schedule, put d back where the
 redraw treats, and estimate again: the effect d is ruled out when few redraws lie as far from it as
@@ -17,12 +17,14 @@ from increment.switchback.types import Law, Panel
 
 LISTED = 4096  # schedules listed one by one when there are at most this many
 DRAWN = 9999  # schedules drawn when there are more
+TRIED = 50 * DRAWN  # and no more than this, where the analysis reads few of them
 SEED = 20261231
 CELLS = 2**20  # periods of redrawn schedules held at once
 TIE = 1e-9  # two statistics this close, relative to their size, are as far out as each other
 # A design with more draws than this is tested by Student's t alone: redrawing it costs more than
-# the rest of the analysis (§5).
+# the rest of the analysis (§2.6).
 LARGE = 1000
+LIKELY = 50  # schedules that can keep a narrow stretch of effects by themselves
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -67,6 +69,10 @@ class Redraws:
         level *= 1 - TIE  # a p-value at the level is not below it
         away = math.copysign(self.se, start - self.centre)
         effects = [start, *(start + away * np.geomspace(0.01, 1e6, 150))]
+        if self.chance is not None:
+            likely = np.argsort(self.chance)[-LIKELY:]
+            ties = [one for i in likely for one in self._ties(i) if (one - start) * away > 0]
+            effects = sorted([*effects, *ties], key=lambda one: abs(one - start))
         kept = [i for i, one in enumerate(effects) if self.p_value(one, side) >= level]
         if not kept:
             return start
@@ -83,6 +89,14 @@ class Redraws:
             else:
                 inside = middle
         return float(outside)
+
+    def _ties(self, i: int) -> list[float]:
+        """The effects at which one schedule is as far out as the one that ran: a likely one can
+        keep a stretch of effects between them that is narrower than the steps of `end`."""
+        k = self.n * (self.n - 1) * self.se**2
+        p, q = self.p[i], self.q[i]
+        quartic = [self.qq[i], 2 * self.pq[i], self.pp[i] - k * q * q, -2 * k * p * q, -k * p * p]
+        return [self.centre + float(one.real) for one in np.roots(quartic) if not one.imag]
 
 
 def redraws(panel: Panel, outcome: Exact, arm: str, centre: float, se: float) -> Redraws:
@@ -151,7 +165,7 @@ def _schedules(law: Law, arm: str, pairs: np.ndarray):
             yield kinds[part][ok], chance[part].prod(1)[ok]
         return
     rng = np.random.default_rng([SEED, law.treatments.index(arm)])
-    while True:
+    for _ in range(0, TRIED, chunk):
         if law.paired:
             weights = kinds[(rng.random((chunk, draws)) >= p).astype(int)]
         else:

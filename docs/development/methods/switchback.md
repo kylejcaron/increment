@@ -115,9 +115,16 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 - `dof = V² / Σ_{s,a} [w_s⁴ (s²_as/n_as)² / (n_as − 1)]` (Welch–Satterthwaite), reference Student t
 - `V = 0`: point and `SE = 0.0` with reason `zero_standard_error` (§5).
 
-### 2.6 Redrawn schedules (`increment/switchback/redraw.py`)
+### 2.6 The test over the schedules (`increment/switchback/redraw.py`)
 
-For a paired order or a fixed count, with at most `LARGE = 1000` draws, the p-value is also the share of schedules the design could have drawn whose difference is at least as far from zero as the observed one. Each schedule is weighted by its chance and kept only if it is admitted (§2.2). The interval is the set of effects that this share does not reject at the level, found by bisection from the estimate. A one-sided row needs only its own end, and the other stays open. With no schedule reaching the level, the row reads `too_few_schedules`, and planning gives power 0 (`planning/closed.py`, `_never_reaches`): with `m` the mirror factor (2 when two-sided, for a fixed count only with equal control and treated periods; otherwise 1), `each` the chance of a typical schedule and `draws` the count, the design never reaches when `m · each**draws >= level`. Above `LARGE` the draws are not enumerated and the t approximation of §4 stands.
+It serves means and conversions without a covariate, under paired orders or a fixed count, with at most `LARGE = 1000` draws.
+
+- **The test of an effect `d`.** Take `d` out of the windows that were treated. Redraw the schedule, put `d` back where the redraw treats, and compute the statistic `t` of §2.1 for the effect `d` again. `p(d)` is the chance of a schedule whose `t` is at least as far out as that of the schedule that ran. Only schedules that the analysis accepts count (§2.2). With at most 4,096 schedules all are listed, each with its chance under the law; else 9,999 are drawn from a fixed seed, and `p = (1 + hits) / (1 + draws)`.
+- **Why it holds.** Under the effect `d` the values without it do not depend on the schedule, so the schedule that ran is one draw of the law among the others, whatever the noise. This assumes one effect, the same in every window.
+- **Beside Student's t.** The p-value is the larger of `p(null)` and that of §4.2. Each end is the effect farthest from the estimate, from Student's end (§4.1) outward, that the schedules do not rule out. `p(d)` need not fall steadily, so it is read on a grid of steps of 13%, and at the effects where one of the 50 likeliest schedules is exactly as far out as the one that ran. A finding needs the null outside the interval.
+- **Too few schedules.** Where no effect is ruled out on a side that the test looks at, the row has no interval and the reason `too_few_schedules`.
+- **The lift.** Under an effect `d`, control's level is `level + s (D - d)`, with `D` the estimate and `s` the arm's share of the windows compared. The ends of the lift are those of the difference over that level. A level at or below zero at an end leaves the lift without ends.
+- **Plans.** P-values come in steps of about `m q^draws`: `q` is `p^p (1-p)^(1-p)` for an order drawn at `p`, and one over the number of ways to place the treated periods for a fixed count; `m` is 2 for a two-sided test whose schedules have mirrors, else 1. A plan is made at the largest step below the level. Where there is none its power is 0. In 400 simulations each, six stores of one cycle were promised 0.68 and had 0.54; eight stores 0.92 and 0.92.
 
 ## 3. Metric kinds
 

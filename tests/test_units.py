@@ -257,11 +257,13 @@ def test_what_no_unit_does_yet_is_refused_as_the_user_wrote_it(word):
 
 
 def test_a_one_sided_end_is_a_bound_at_the_whole_level(cell, made_of, ends):
-    lower, upper = ends(cell.cut(Test(0.08)))
+    both = cell.cut(Test(0.08))
+    lower, upper = ends(both)
+    near = 0.05 if both.method.endswith("_schedule") else 1e-9  # their two tails are not equal
     if "greater" in made_of.sides:
-        assert ends(cell.cut(Test(0.04, "greater")))[0] == pytest.approx(lower, rel=1e-9)
+        assert ends(cell.cut(Test(0.04, "greater")))[0] == pytest.approx(lower, rel=near)
     if "less" in made_of.sides:
-        assert ends(cell.cut(Test(0.04, "less")))[1] == pytest.approx(upper, rel=1e-9)
+        assert ends(cell.cut(Test(0.04, "less")))[1] == pytest.approx(upper, rel=near)
 
 
 def test_a_selected_row_opens_the_end_it_was_not_tested_at(cell, made_of, ends):

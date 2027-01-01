@@ -246,9 +246,6 @@ def _notes(base: Baseline, point: Point) -> tuple[Note, ...]:
     """Cautions about a power that stands: what the formula or its baseline leaves out."""
     if point.power is None:
         return ()
-    if point.power == 0.0:
-        message = "no schedule the design could draw reaches this level: its power is 0, so it needs more cycles or units"
-        return (Note("too_few_schedules", message),)
     return _few_windows(point.windows) if base.law.coin else _small_pilot(base)
 
 

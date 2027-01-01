@@ -219,10 +219,9 @@ FIXED_HALF = Baseline.conversion(FixedCount(periods=4, treated={"t": 2}, **SHARE
     ],
 )
 def test_a_design_with_too_few_schedules_has_no_power(base, diff, alternative, cycles):
-    # The least p-value is the mirror's chance times the typical schedule's, to the draws (§5).
+    # The least p-value is the mirror's chance times the typical schedule's, to the draws (§2.6).
     plan = incr.power(base, diff=diff, cycles=cycles, alternative=alternative)
-    assert plan.power == 0
-    assert [note.code for note in plan.notes] == ["too_few_schedules"]
+    assert (plan.power, plan.reason) == (0, "too_few_schedules")
 
 
 @pytest.mark.parametrize(
@@ -237,7 +236,7 @@ def test_a_design_with_too_few_schedules_has_no_power(base, diff, alternative, c
 def test_a_design_with_enough_schedules_can_reject(base, diff, alternative, cycles):
     plan = incr.power(base, diff=diff, cycles=cycles, alternative=alternative)
     assert plan.power > 0
-    assert "too_few_schedules" not in [note.code for note in plan.notes]
+    assert plan.reason is None
 
 
 def test_a_design_that_cannot_reject_gets_a_size_that_can():

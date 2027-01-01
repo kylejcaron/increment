@@ -502,11 +502,12 @@ def test_cautions_come_with_the_result():
     rests = check(panel(schedule), design=schedule).arms["treatment"]
     assert rests["units"] == result.rows[0].units
     few = scheduled(Paired(shared=False, **ONE))
-    result = incr.analyze(panel(few), design=few, metrics=METRICS[:1])
+    assert not incr.analyze(panel(few), design=few, metrics=METRICS[:1]).notes
+    result = incr.analyze(panel(few), design=few, metrics=METRICS[2:3])  # a ratio: Student's t
     assert result.notes[0].details["repeats"] == 4 and "4 independent units" in repr(result)
     assert "too narrow" in repr(result)
     many = scheduled(Paired(shared=True, **ONE), cycles=30)
-    assert "too narrow" not in repr(incr.analyze(panel(many), design=many, metrics=METRICS[:1]))
+    assert "too narrow" not in repr(incr.analyze(panel(many), design=many, metrics=METRICS[2:3]))
 
 
 @pytest.mark.parametrize("cycles", [18, 24])
@@ -534,18 +535,6 @@ def test_few_events_in_the_rarer_arm_of_a_coin_are_a_caution(chance, rate, few):
         events = table.filter(arm="treatment")["event"].sum()
         wanted = min(events, len(table.filter(arm="treatment")) - events)
         assert cautions[0].details == {"arm": "treatment", "windows": wanted}
-
-
-def test_few_events_in_a_fixed_count_are_a_caution_too():
-    units = [f"u{i:02d}" for i in range(20)]
-    schedule = scheduled(
-        FixedCount(periods=4, treated={"treatment": 1}, shared=False, **ONE), cycles=1, units=units
-    )
-    table = panel(schedule)
-    draws = np.random.default_rng(8).random(len(table))
-    table = table.with_columns(event=pl.Series(draws < 0.05))
-    result = incr.analyze(table, design=schedule, metrics=[incr.conversion("event")])
-    assert [note.code for note in result.notes if note.code == "few_events"] == ["few_events"]
 
 
 @pytest.mark.parametrize("name", ["coin", "coin shared", "coin, two arms"])

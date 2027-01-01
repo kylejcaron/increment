@@ -16,7 +16,7 @@ from increment.spec import Spec
 from increment.switchback import row, schedule
 from increment.switchback.estimate import estimate
 from increment.switchback.panel import read_panel, with_forecasts
-from increment.switchback.redraw import LARGE, Redraws, redraws
+from increment.switchback.redraw import LARGE, redraws
 from increment.switchback.schedule import Schedule, admit, counts, windows
 from increment.switchback.types import Panel, PeriodValues, SwitchbackEstimate
 
@@ -131,12 +131,16 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     found = {
         (m.name, arm): estimate(panel, m, arm) for m in panel.measures for arm in law.treatments
     }
-    tested: dict[str, set[str]] = {}
+    tested: dict[str, set[str]] = {}  # by Student's t
+    measures = {measure.name: measure for measure in panel.measures}
     for metric in spec.metrics:
         test = first_test(metric, spec, len(law.treatments))
         for arm in law.treatments:
-            if row.untested(found[metric.name, arm], test) is None:
-                tested.setdefault(arm, set()).add(found[metric.name, arm].method)
+            one = found[metric.name, arm]
+            if _over_schedules(panel, measures[metric.name], one):
+                continue
+            if row.untested(one, test) is None:
+                tested.setdefault(arm, set()).add(one.method)
     remote = is_ibis_table(data)
     return Reading(
         metrics=spec.metrics,
@@ -185,7 +189,9 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
         notes = [row.gap_note(metric, name, measure.unobserved[name], panel) for name in lacks]
         if one.reason is None:
             notes += row.few_events(panel, measure, arm)
-        redrawn = _redrawn(panel, measure, arm, one)
+        redrawn = None
+        if _over_schedules(panel, measure, one):
+            redrawn = redraws(panel, measure.outcome, arm, float(one.centre), one.se)
         cut = partial(
             row.cut, Key(metric.name, arm), one, _level(one), counts(panel, arm), redraws=redrawn
         )
@@ -198,19 +204,13 @@ def _level(found: SwitchbackEstimate) -> float | None:
     return None if found.control is None or found.point is None else nearest(found.control.level)
 
 
-def _redrawn(
-    panel: Panel, measure: PeriodValues, arm: str, found: SwitchbackEstimate
-) -> Redraws | None:
-    """The schedules' own test of an arm: for a paired order or a fixed count, a mean or a
-    conversion without a covariate, with an error and a control level, and few enough draws."""
+def _over_schedules(panel: Panel, measure: PeriodValues, found: SwitchbackEstimate) -> bool:
+    """Whether an arm is tested over the schedules its law could have drawn (§2.6): a mean or a
+    conversion without a covariate, under paired orders or a fixed count of few enough draws."""
     plain = measure.kind in ("mean", "conversion") and measure.covariate is None
-    if panel.law.coin or not plain or measure.outcome is None:
-        return None
-    if found.reason is not None or found.control is None or not found.se:
-        return None
-    if len(schedule.draws(panel)) > LARGE:
-        return None
-    return redraws(panel, measure.outcome, arm, float(found.centre), found.se)
+    if panel.law.coin or not plain or len(schedule.draws(panel)) > LARGE:
+        return False
+    return found.reason is None and found.control is not None and bool(found.se)
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> object:

@@ -16,6 +16,10 @@ FEW_REPEATS = 20  # and so is a test on fewer units or blocks
 FEW_EVENTS = 10  # and so is a conversion, where one arm has under two thirds of the other's windows
 WITHOUT_POINT = "unsupported_construction"
 TOO_FEW = "too_few_schedules"
+OVER_SCHEDULES = {
+    "switchback_unit_t": "switchback_unit_schedule",
+    "switchback_block_t": "switchback_block_schedule",
+}
 
 
 def cut(
@@ -30,7 +34,7 @@ def cut(
     """The row of an estimate under a test: always of the difference, with the lift beside it.
 
     `level` is control's average, where the design gives one. With `redraws`, the test is the
-    schedules' own (§5) and the lift follows from it.
+    schedules' own beside Student's (§2.6), and the lift follows from it.
     """
     reason = untested(found, test)
     lift, unlifted = _lift(found, test, tested=reason is None and redraws is None)
@@ -52,39 +56,39 @@ def cut(
     except OverflowError:
         p = p_value(math.inf if off > 0 else -math.inf, found.df, test.side)
     if redraws is not None:
-        ends = _redrawn_ends(redraws, test, lower, upper)
-        if ends is None:
-            return Row(diff=Effect(found.point), **{**known, "reason": TOO_FEW})
-        lower, upper = ends
+        known["method"] = OVER_SCHEDULES[found.method]
         p = max(p, redraws.p_value(float(test.null), test.side))
+        ends = _redrawn_ends(redraws, test, lower, upper)
+        if ends is None:  # no finding, and no interval to show
+            diff = Effect(found.point, found.se, found.df)
+            return Row(diff=diff, p_value=p, rejected=False, **{**known, "reason": TOO_FEW})
+        lower, upper = ends
         lift, unlifted = _redrawn_lift(found, redraws, ends, test)
         known |= {"lift": lift, "extra": {**extra, "lift_reason": unlifted}}
-    diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
+    sure = test.confidence(lower, upper, spent)
+    diff = Effect(found.point, found.se, found.df, lower, upper, sure)
     rejected = p < test.level if redraws is None else _outside(test, lower, upper)
     direction = ("higher" if off > 0 else "lower") if rejected else None
     return Row(diff=diff, p_value=p, rejected=rejected, direction=direction, **known)
 
 
-def _outside(test: Test, lower: float | None, upper: float | None) -> bool:
-    """Whether the null lies outside the ends the test's side looks at (§5)."""
-    below = lower is not None and test.null < lower
-    above = upper is not None and test.null > upper
-    return {"two-sided": below or above, "greater": below, "less": above}[test.side]
-
-
 def _redrawn_ends(
     redraws: Redraws, test: Test, lower: float, upper: float
 ) -> tuple[float | None, float | None] | None:
-    """The ends where the schedules stop ruling effects out, searched outward from Student's ends;
-    None where they rule out none. A one-sided test needs its own end only, the other stays None
-    (§5)."""
+    """The ends where the schedules stop ruling effects out, searched outward from Student's;
+    None where they rule out none on a side that the test looks at (§2.6)."""
     two = test.side == "two-sided"
-    needs_low, needs_high = test.side != "less", test.side != "greater"
-    low = redraws.end(lower, "two-sided" if two else "greater", test.level) if needs_low else None
-    high = redraws.end(upper, "two-sided" if two else "less", test.level) if needs_high else None
-    if (needs_low and low is None) or (needs_high and high is None):
-        return None
-    return low, high
+    low = redraws.end(lower, "two-sided" if two else "greater", test.level)
+    high = redraws.end(upper, "two-sided" if two else "less", test.level)
+    needed = {"two-sided": (low, high), "greater": (low,), "less": (high,)}[test.side]
+    return None if None in needed else (low, high)
+
+
+def _outside(test: Test, lower: float | None, upper: float | None) -> bool:
+    """Whether the null lies beyond an end that the test looks at."""
+    below = lower is not None and test.null < lower
+    above = upper is not None and test.null > upper
+    return {"two-sided": below or above, "greater": below, "less": above}[test.side]
 
 
 def _redrawn_lift(
@@ -106,7 +110,8 @@ def _redrawn_lift(
         return Effect(point), "nonpositive_mean"
     low = None if low_end is None else low_end / (float(level) + share * (centre - low_end))
     shown = test.shown(low, None if high_end is None else high_end / base)
-    lift = Effect(point, None, found.control.df, *shown, 1.0 - test.spent())
+    sure = test.confidence(*shown, test.spent())
+    lift = Effect(point, None, found.control.df, *shown, sure)
     return lift, "one_sided" if test.opens else None
 
 
@@ -224,11 +229,11 @@ def _few_windows(panel: Panel, rests: Mapping) -> Iterable[Note]:
 
 
 def few_events(panel: Panel, measure: PeriodValues, arm: str) -> Iterable[Note]:
-    """Of a conversion under an uneven design: the rarer arm has few windows with an event, or few
+    """Of a conversion under an uneven coin: the rarer arm has few windows with an event, or few
     without one, and then the interval misses on one side."""
-    if measure.kind != "conversion":
+    if measure.kind != "conversion" or not panel.law.coin:
         return
-    rows = kept(panel, arm) if panel.law.coin else slice(None)
+    rows = kept(panel, arm)
     sizes = {one: int(panel.holds(one)[rows].sum()) for one in (panel.law.control, arm)}
     fewer, more = sorted(sizes, key=sizes.get)
     events = int(measure.outcome.values[rows][panel.holds(fewer)[rows]].sum())

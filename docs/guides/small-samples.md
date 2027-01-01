@@ -8,7 +8,7 @@ The intervals rest on averages being close to normal. That is safe with thousand
 | The same skew by segment, ten segments of 900 against 100 users | some segment is reported in 34 to 41% of experiments without an effect, not 10% | equal arms; a cap; see [segments](segments.md) |
 | A ratio whose denominator is zero for 30% of users, 400 per arm | 93 to 94% | read an interval that barely clears zero as inconclusive |
 | The same with half zeros and far more skewed values, 60 per arm | 76% | compare the numerator with `incr.mean` instead |
-| A switchback in four stores | 87% | more stores, or [a coin per window](switchbacks.md) |
+| A ratio in a switchback of four stores | 86% | more stores, or [a coin per window](switchbacks.md) |
 | Few conversions, tested both ways | at least 95% | nothing: small counts are tested exactly |
 | Few conversions, a guardrail or a primary tested one way | at least 90%, which is what its `confidence` reads | nothing: the row shows both ends, each of which fails in at most 5%; a row on the lift shows one end at 95% when nobody in control converts, and one end at the level it was selected at when it was selected among several |
 

@@ -1,16 +1,61 @@
-"""A switchback's test over the schedules its design could have drawn (§5), beside Student's t."""
+"""A switchback's test over the schedules its design could have drawn, beside Student's t."""
 
+import numpy as np
+import polars as pl
 import pytest
 from scipy import stats
 
 import increment as incr
-from increment.switchback import Paired
+from increment.switchback import Paired, draw
 
 from .test_switchback_analysis import LAWS, METRICS, levels, panel, scheduled
 
 HALF = Paired(
     treatment="b", probability=0.5, shared=False, washout=1, observe=3, carryover=1, burnout=1
 )
+
+
+def test_an_effect_is_ruled_out_where_every_order_and_students_t_rule_it_out():
+    """Against SciPy: exchanging a store's two periods changes the sign of its difference."""
+    less = np.array([2.1, 3.4, -0.6, 1.9, 4.2, 0.8, 6.3])
+    law = Paired(shared=False, washout=0, observe=1)
+    schedule = draw(law, units=list("abcdefg"), cycles=1, seed=3, control="control")
+    table = schedule.to_frame("polars").sort("unit", "arm").with_columns(step=0)  # control first
+    table = table.with_columns(y=pl.Series([at for one in less for at in (0.0, one)]))
+    row = incr.analyze(table, design=schedule, metrics=[incr.mean("y")]).row()
+
+    def p_value(effect: float) -> float:
+        over = stats.permutation_test(
+            (less - effect,),
+            lambda x, axis: np.abs(x.mean(axis)) / x.std(axis, ddof=1),
+            permutation_type="samples", n_resamples=np.inf, vectorized=True, alternative="greater",
+        ).pvalue  # fmt: skip
+        return max(over, stats.ttest_1samp(less, effect).pvalue)
+
+    assert row.p_value == pytest.approx(p_value(0.0), rel=1e-9)
+    assert p_value(0.0) > stats.ttest_1samp(less, 0.0).pvalue
+    for end, away in ((row.diff_lower, -1e-6), (row.diff_upper, 1e-6)):
+        assert p_value(end + away) < 0.05 <= p_value(end - away)
+
+
+def test_effects_that_one_likely_order_keeps_lie_in_the_interval():
+    """Every store in the likely order is 7% of all draws: that alone keeps effects down to -36.5,
+    beyond a stretch that is ruled out."""
+    law = Paired(shared=False, washout=0, observe=1, probability=0.8)
+    schedule = draw(law, units=["n", "s", "e", "w"], cycles=3, seed=189, control="control")
+    table = schedule.to_frame("polars").with_columns(step=0)
+    rng, n = np.random.default_rng(189), len(table)
+    values = np.where(rng.random(n) < 0.5, rng.lognormal(3, 1, n), 0.0).round(1)
+    table = table.with_columns(y=pl.Series(values))
+
+    def p_value(effect: float) -> float:
+        guard = incr.mean("y", role="guardrail", better="higher", margin_diff=-effect)
+        return incr.analyze(table, design=schedule, metrics=[guard]).row().p_value
+
+    assert p_value(-36.5) >= 0.05 > max(p_value(-12.1), p_value(-36.7))
+    metrics = [incr.mean("y")]
+    row = incr.analyze(table, design=schedule, metrics=metrics, alternative="greater").row()
+    assert -36.7 < row.diff_lower < -36.5
 
 
 def test_a_design_with_more_than_a_thousand_draws_is_tested_by_students_t():
@@ -30,21 +75,17 @@ def test_too_few_schedules_leave_the_points_and_no_interval():
     row = incr.analyze(panel(schedule), design=schedule, metrics=METRICS[:1], alpha=0.05).rows[0]
     assert row.reason == "too_few_schedules"
     assert row.diff is not None and row.diff_lower is None and row.diff_upper is None
-    assert row.p_value is None
+    assert (row.p_value >= 0.05, row.finding) == (True, "inconclusive")
 
 
-@pytest.mark.parametrize(
-    ("alternative", "open_end"), [("greater", "diff_upper"), ("less", "diff_lower")]
-)
-def test_a_one_sided_redrawn_test_needs_only_its_own_end(alternative, open_end):
+@pytest.mark.parametrize("alternative", ["greater", "less"])
+def test_a_one_sided_test_over_the_schedules_shows_both_ends(alternative):
     schedule = scheduled(HALF, cycles=9, units=("n", "s", "e"))
     row = incr.analyze(
         panel(schedule), design=schedule, metrics=METRICS[:1], alpha=0.1, alternative=alternative
     ).rows[0]
-    assert row.reason is None
-    assert getattr(row, open_end) is None
-    kept = "diff_lower" if open_end == "diff_upper" else "diff_upper"
-    assert getattr(row, kept) is not None
+    assert row.diff_lower < row.diff < row.diff_upper
+    assert row.confidence == pytest.approx(0.8)
 
 
 def test_a_redrawn_lift_end_is_the_effect_over_the_control_level_it_implies():

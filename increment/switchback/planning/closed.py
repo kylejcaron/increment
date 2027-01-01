@@ -5,7 +5,7 @@ Section numbers in this folder's formulas are those of docs/development/methods/
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import NamedTuple
 
@@ -93,31 +93,31 @@ class Orders:
         if not se:
             return Point(None, unusable, reason="flat_baseline")
         df = self._repeats(design) - 1
-        if self._never_reaches(design, test):
-            return Point(0.0, unusable, se, df)
+        test = self._reached(design, test)
+        if not test.level:
+            return Point(0.0, unusable, se, df, reason="too_few_schedules")
         return Point(usable * chance((diff - test.null) / se, test, df), unusable, se, df)
 
     def _repeats(self, design: Design) -> int:
         return design.cycles if self.shared else design.units
 
-    def _never_reaches(self, design: Design, test: Test) -> bool:
-        """Whether no schedule the design could draw rejects at the level (§5).
+    def _reached(self, design: Design, test: Test) -> Test:
+        """The test at the level that p-values over the schedules can reach (§2.6): they come in
+        steps of the chance of a typical schedule, with its mirror where that is as far out.
 
-        A typical schedule has chance `each`, and its mirror is as far out, so the least p-value
-        is `mirrored * each**draws`. Only schedules of at most LARGE draws are redrawn.
+        The level is 0 where the smallest p-value is not below the one asked for.
         """
-        draws = design.cycles if self.shared else design.units * design.cycles
-        if draws > LARGE:
-            return False
-        if self.chance is not None:
-            p = self.chance
-            each = p**p * (1 - p) ** (1 - p)
-            mirrored = test.side == "two-sided"
+        draws = design.cycles * (1 if self.shared else design.units)
+        if self.periods is None:
+            p, even = self.chance, True
+            each = p**p * (1.0 - p) ** (1.0 - p)
         else:
             controls, on, _ = self.periods
-            each = 1.0 / math.comb(controls + on, on)
-            mirrored = test.side == "two-sided" and controls == on
-        return (2 if mirrored else 1) * each**draws >= test.level
+            each, even = 1.0 / math.comb(controls + on, on), controls == on
+        step = (2.0 if even and test.side == "two-sided" else 1.0) * each**draws
+        if draws > LARGE or step < test.level / 1000.0:
+            return test
+        return replace(test, level=step * (math.ceil(test.level / step) - 1))
 
     def _se(self, design: Design, diff: float) -> float:
         """The standard error of an effect: other cycles than the pilot's change a unit's part."""
@@ -146,8 +146,6 @@ class Orders:
         """The effect nearest the null, on the favourable side, with the power (§2.1.3)."""
         if self._usable(design)[0] <= power:
             return None, "not_reached"
-        if self._never_reaches(design, test):
-            return None, "too_few_schedules"
         low, high = self.effects
         start, sign = min(max(test.null, low), high), -1 if down else 1
         room = start - low if down else high - start
@@ -175,7 +173,7 @@ class Orders:
         """The fewest units, or the fewest cycles (§2.1.4)."""
         sized, least, most = sizes
         found = self.at_design(sized(least), diff, test)
-        if found.reason is not None:
+        if found.power is None:
             return None, found.reason
         if not _favourable(diff, test):
             return None, "unfavourable_effect"
@@ -183,13 +181,14 @@ class Orders:
         def promised(n: int) -> bool:
             """Whether it has the power when every schedule is usable, or all but the simplest."""
             design = sized(n)
-            if self._never_reaches(design, test):
+            reached = self._reached(design, test)
+            if not reached.level:
                 return False
             both = 1.0
             if self.shared and self.chance is not None:
                 both -= self.chance**n + (1.0 - self.chance) ** n
             away = (diff - test.null) / self._se(design, diff)
-            return _reaches(both * chance(away, test, self._repeats(design) - 1), power)
+            return _reaches(both * chance(away, reached, self._repeats(design) - 1), power)
 
         def enough(n: int) -> bool:
             return _reaches(self.at_design(sized(n), diff, test).power, power)

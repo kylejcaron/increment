@@ -37,47 +37,63 @@ def _row(table: pl.DataFrame, y: np.ndarray, schedule: incr.switchback.Schedule)
 
 
 @study(
-    runs=512,
+    runs=1_000,
     figures={
-        "0.5": Figure(
+        "mean": Figure(
             GUIDE,
-            "four stores, 95% interval holds the truth, where there is an interval",
-            "87%",
-            tried="4 stores, the two orders equally likely: how often does the interval hold the "
-            "truth?",
+            "eight stores, mean, 95% interval holds the truth",
+            "96%",
+            tried="8 stores, a mean, the two orders equally likely: how often does the interval hold "
+            "the truth?",
+            right="95%",
+            verdict="right",
+            near="With eight stores",
+        ),
+        "ratio": Figure(
+            LIMITS,
+            "four stores, ratio, 95% interval holds the truth",
+            "86%",
+            tried="4 stores, a ratio, the two orders equally likely: how often does the interval "
+            "hold the truth?",
             right="95%",
             verdict="too low",
-            near="With four stores",
+            near="a ratio in a switchback of four",
             also=(
-                (SMALL, "A switchback in four stores"),
-                (LIMITS, "a switchback in four stores"),
-                (LATER, "87% instead of 95%"),
+                (SMALL, "A ratio in a switchback of four"),
+                (LATER, "86% instead of 95%"),
             ),
         ),
-        "0.8": Figure(
-            GUIDE,
-            "four stores, order drawn at 0.8, interval holds the truth, where there is an interval",
-            "59%",
-            tried="4 stores, one order drawn 8 times in 10: how often does the interval hold the "
-            "truth?",
+        "ratio at 0.8": Figure(
+            LIMITS,
+            "eight stores, ratio, order drawn at 0.8, interval holds the truth",
+            "80%",
+            tried="8 stores, a ratio, one order drawn 8 times in 10: how often does the interval "
+            "hold the truth?",
             right="95%",
             verdict="far too low",
-            near="With four stores",
-            also=((LIMITS, "with the order drawn at 0.8"), (LATER, "59% when the order")),
+            near="with the order drawn at 0.8",
+            also=((LATER, "80% with eight"),),
         ),
     },
 )
-def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+def few_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     """One cycle per store; a period effect, and noise in treated steps only."""
+    mean, ratio = incr.mean("y"), incr.ratio("y", "one")
     result = {}
-    for name in ("0.5", "0.8"):
-        law = incr.switchback.Paired(shared=False, washout=1, observe=3, probability=float(name))
+    for name, stores, chance, metric in (
+        ("mean", 8, 0.5, mean),
+        ("ratio", 4, 0.5, ratio),
+        ("ratio at 0.8", 8, 0.8, ratio),
+    ):
+        law = incr.switchback.Paired(shared=False, washout=1, observe=3, probability=chance)
         rows = []
         for _ in range(runs):
-            schedule, table = _drawn(law, ["u00", "u01", "u02", "u03"], 1, int(rng.integers(2**32)))
+            names = [f"u{i:02}" for i in range(stores)]
+            schedule, table = _drawn(law, names, 1, int(rng.integers(2**32)))
             treated = (table["arm"] != "control").to_numpy()
             y = 2.0 + 2.0 * table["period"].to_numpy() + treated * rng.normal(size=len(table))
-            rows.append(_row(table, y, schedule))
+            table = table.with_columns(y=pl.Series(y), one=pl.lit(1.0))
+            rows.append(incr.analyze(table, design=schedule, metrics=[metric]).row())
         result[name] = held(rows, "diff")
     return result
 
@@ -520,13 +536,15 @@ def mostly_zero_power(runs: int, rng: np.random.Generator) -> dict[str, Measured
 
 SECTIONS = (
     Section(
-        "Switchbacks: with only 4 stores, can the interval be trusted?",
+        "Switchbacks: with only a few stores, can the interval be trusted?",
         "In a switchback each store takes turns between treatment and control. We made up "
-        "{runs} switchbacks with 4 stores, each running both once, in random order. Nothing "
+        "{runs} switchbacks with 4 or 8 stores, each running both once, in random order. Nothing "
         "truly changed; results drifted over time and were noisy only under treatment.",
-        (four_stores,),
-        "Way out: more stores, or a coin toss for each store and period "
-        "(incr.switchback.Coin). Below 20 stores the result carries a note.",
+        (few_stores,),
+        "A mean is tested over the orders the stores could have had; with 4 stores those are too "
+        "few, and it shows no interval. A ratio is not tested so yet, and carries a note below 20 "
+        "stores. Way out: more stores, an order drawn at one half, or a coin toss for each store "
+        "and period (incr.switchback.Coin).",
     ),
     Section(
         "Switchbacks: with rare events or lopsided values, can the interval be trusted?",
