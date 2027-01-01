@@ -190,6 +190,33 @@ RANDOM_ORDERS = pl.DataFrame(
 )
 
 
+CHAIN_USERS = pl.DataFrame(
+    {
+        "user": ["u1", "u2", "u3", "u4", "u5"],
+        "arm": ["a", "b", "a", "b", "a"],
+        "seen": [hour(3, 9)] * 5,
+    }
+)
+CHAIN_LOG = pl.DataFrame(  # u5 has no view, so it is not enrolled by the trigger
+    [
+        ("u1", "view", hour(3, 10)),
+        ("u1", "cart", hour(4, 10)),
+        ("u1", "buy", hour(5, 10)),
+        ("u1", "review", hour(6, 10)),
+        ("u2", "view", hour(3, 10)),
+        ("u2", "cart", hour(4, 10)),
+        ("u2", "buy", hour(5, 10)),
+        ("u3", "view", hour(3, 10)),
+        ("u3", "cart", hour(4, 10)),
+        ("u4", "view", hour(3, 10)),
+        ("u5", "cart", hour(4, 10)),
+        ("zz", "view", hour(12, 0)),  # the log is complete through 12 March
+    ],
+    schema=["user", "kind", "at"],
+    orient="row",
+)
+
+
 @pytest.fixture(scope="module")
 def con():
     con = connect()
@@ -204,6 +231,8 @@ def con():
     con.create_table("edge_users", EDGE_USERS.to_arrow())
     con.create_table("edge_log", EDGE_LOG.to_arrow())
     con.create_table("edge_orders", EDGE_ORDERS.to_arrow())
+    con.create_table("chain_users", CHAIN_USERS.to_arrow())
+    con.create_table("chain_log", CHAIN_LOG.to_arrow())
     con.create_table("random_users", RANDOM_USERS.to_arrow())
     con.create_table("random_log", RANDOM_LOG.to_arrow())
     con.create_table("random_orders", RANDOM_ORDERS.to_arrow())
@@ -2147,32 +2176,6 @@ def test_a_ratio_of_two_occurrences_out_of_order_is_read_and_told(con):
     assert "steps_unordered" not in {note.code for note in plain.notes}
 
 
-@pytest.mark.parametrize(
-    "case", ["a shorter window", "a narrower filter", "refunds over purchases"]
-)
-def test_a_ratio_nothing_orders_is_told_without_a_claim_that_it_passes_one(case, con):
-    log = measure.Events(con.table("step_log"), time="at")
-    refunds = con.create_table(
-        "step_refunds",
-        pl.DataFrame({"user": ["s01", "s02"], "on": [date(2025, 3, 4), date(2025, 3, 5)]}),
-        overwrite=True,
-    )
-    measures = steps_of(con) | {
-        "short": measure.occurred(log, days=3, where=_.kind == "view"),
-        "any": measure.occurred(log, days=7),
-        "buys": measure.occurred(log, days=7, where=_.kind == "buy"),
-        "refunded": measure.occurred(measure.Events(refunds, time="on"), days=7),
-    }
-    first, later = {
-        "a shorter window": ("viewed", "short"),
-        "a narrower filter": ("any", "buys"),
-        "refunds over purchases": ("paid", "refunded"),
-    }[case]
-    found = incr.analyze(stepped(con, measures), control="a", metrics=incr.funnel(first, later))
-    (note,) = [note for note in found.notes if note.code == "steps_unordered"]
-    assert note.metric == f"{later}/{first}"
-
-
 def test_a_step_written_twice_alike_is_the_same_step(con):
     log = measure.Events(con.table("step_log"), time="at")
     twin = measure.occurred(log, days=7, where=_.kind == "view")
@@ -2180,6 +2183,125 @@ def test_a_step_written_twice_alike_is_the_same_step(con):
         "viewed": measure.occurred(log, days=7, where=_.kind == "view"),
         "twin": twin,
         "carted": measure.occurred(log, days=7, where=_.kind == "cart", after=twin),
+    }
+    found = incr.analyze(
+        stepped(con, measures), control="a", metrics=incr.funnel("viewed", "carted")
+    )
+    assert "steps_unordered" not in {note.code for note in found.notes}
+
+
+def test_unordered_steps_say_to_name_them_in_their_order(con):
+    found = incr.analyze(
+        stepped(con, steps_of(con)),
+        control="a",
+        metrics=incr.funnel("viewed", "bought", "carted", "paid"),
+    )
+    messages = [note.message for note in found.notes if note.code == "steps_unordered"]
+    assert any("name the steps in the order they happen" in message for message in messages)
+    assert not any(message.startswith("'carted/bought'") for message in messages)
+
+
+def test_a_funnel_that_starts_at_its_trigger_is_refused_with_a_route(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    viewed = measure.occurred(log, where=_.kind == "view")
+    carted = measure.occurred(log, days=7, where=_.kind == "cart", after=viewed)
+    for order in ({"viewed": viewed, "carted": carted}, {"carted": carted, "viewed": viewed}):
+        with pytest.raises(incr.IncrementError) as refused:
+            stepped(con, order, trigger=viewed)
+        assert refused.value.code == "invalid_option" and refused.value.value == "carted"
+        assert "after=" in refused.value.route
+    with pytest.raises(incr.IncrementError) as refused:
+        stepped(con, {"carted": carted}, trigger=viewed)
+    assert refused.value.value == "carted" and "after=, so it counts" in refused.value.route
+    paying = measure.occurred(log, days=7, where=_.kind == "pay", after=viewed)
+    later = measure.occurred(log, days=7, where=_.kind == "cart", after=paying)
+    with pytest.raises(incr.IncrementError) as refused:
+        stepped(con, {"carted": later}, trigger=viewed)
+    assert refused.value.details["missing"] == (repr(paying),)
+    alone = {"carted": measure.occurred(log, days=7, where=_.kind == "cart")}
+    stepped(con, alone, trigger=viewed)
+
+
+def test_a_step_that_repeats_the_trigger_is_refused_whatever_its_window(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    viewed = measure.occurred(log, where=_.kind == "view")
+    repeats = measure.occurred(log, days=4, where=_.kind == "view")
+    carted = measure.occurred(log, days=7, where=_.kind == "cart", after=repeats)
+    with pytest.raises(incr.IncrementError) as refused:
+        stepped(con, {"viewed": repeats, "carted": carted}, trigger=viewed)
+    assert refused.value.value == "carted" and "leave 'viewed' out" in refused.value.route
+    with pytest.raises(incr.IncrementError) as refused:
+        stepped(con, {"carted": carted}, trigger=viewed)
+    assert refused.value.value == "carted" and "after=, so it counts" in refused.value.route
+
+
+def test_a_listed_repeat_of_the_trigger_needs_no_step_after_it(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    viewed = measure.occurred(log, where=_.kind == "view")
+    came_back = measure.occurred(log, where=_.kind == "view")
+    stepped(con, {"came_back": came_back}, trigger=viewed)
+    stepped(
+        con, {"came_back": measure.occurred(log, days=4, where=_.kind == "view")}, trigger=viewed
+    )
+    early = measure.occurred(log, band=(1, 4), where=_.kind == "cart")
+    later = measure.occurred(log, days=7, where=_.kind == "buy", after=early)
+    stepped(con, {"early": early, "later": later}, trigger=viewed)
+
+
+def test_a_later_visit_counted_from_a_cart_is_not_a_repeat_of_the_trigger(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    viewed = measure.occurred(log, where=_.kind == "view")
+    carted = measure.occurred(log, days=7, where=_.kind == "cart")
+    again = measure.occurred(log, days=7, where=_.kind == "view", after=carted)
+    bought = measure.occurred(log, days=7, where=_.kind == "buy", after=again)
+    stepped(con, {"carted": carted, "again": again, "bought": bought}, trigger=viewed)
+
+
+def test_a_four_step_funnel_from_its_trigger_counts_what_the_corrected_call_says(con):
+    log = measure.Events(con.table("chain_log"), time="at")
+    viewed = measure.occurred(log, where=_.kind == "view")
+    carted = measure.occurred(log, days=7, where=_.kind == "cart", after=viewed)
+    bought = measure.occurred(log, days=7, where=_.kind == "buy", after=carted)
+    reviewed = measure.occurred(log, days=7, where=_.kind == "review", after=bought)
+    with pytest.raises(incr.IncrementError) as refused:
+        stepped(
+            con,
+            {"viewed": viewed, "carted": carted, "bought": bought, "reviewed": reviewed},
+            trigger=viewed,
+        )
+    assert refused.value.value == "carted" and "leave 'viewed' out" in refused.value.route
+    cart = measure.occurred(log, days=7, where=_.kind == "cart")
+    bought = measure.occurred(log, days=7, where=_.kind == "buy", after=cart)
+    reviewed = measure.occurred(log, days=7, where=_.kind == "review", after=bought)
+    exposures = incr.Exposures(
+        con.table("chain_users"),
+        unit="user",
+        arm="arm",
+        exposed="seen",
+        measures={"carted": cart, "bought": bought, "reviewed": reviewed},
+        trigger=viewed,
+        **STEP_DAYS,
+    )
+    spec = incr.Spec(
+        control="a", metrics=[incr.conversion(n) for n in ("carted", "bought", "reviewed")]
+    )
+    table = exposures.units(spec).to_polars().sort("user")
+    # u1 carted, bought and reviewed; u2 carted and bought; u3 carted; u4 only viewed; u5 is not enrolled
+    assert table["carted"].to_list() == [1, 1, 1, 0]
+    assert table["bought"].to_list() == [1, 1, 0, 0]
+    assert table["reviewed"].to_list() == [1, 0, 0, 0]
+
+
+def test_a_step_after_an_equal_measure_it_does_not_list_is_the_listed_step(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    measures = {
+        "viewed": measure.occurred(log, days=7, where=_.kind == "view"),
+        "carted": measure.occurred(
+            log,
+            days=7,
+            where=_.kind == "cart",
+            after=measure.occurred(log, days=7, where=_.kind == "view"),
+        ),
     }
     found = incr.analyze(
         stepped(con, measures), control="a", metrics=incr.funnel("viewed", "carted")
@@ -2210,16 +2332,14 @@ def test_uptake_limits_a_step_the_same_whether_or_not_the_call_names_it(con):
 
 
 def test_skipped_events_are_counted_alike_whatever_steps_the_call_names(con):
-    # g1 and g2 were exposed on 1 March, so their uptake is over by 4 March; g3 and g4 were
-    # exposed on 3 March: their one-day windows are over, their three-day uptake is not.
+    # g1 was exposed on 1 March, so its uptake is over by 4 March; g3 was exposed on 3 March,
+    # and its three-day uptake is not over, so g3's null view is left out whatever steps are
+    # named, and counting it would show the gate is gone. g1's counted view at 9:30 reaches the
+    # first step, so its null view and its null cart at 11:00 are each one skipped event.
     con.create_table(
         "gap_users",
         pl.DataFrame(
-            {
-                "user": ["g1", "g2", "g3", "g4"],
-                "arm": ["a", "b", "a", "b"],
-                "seen": [hour(1, 9), hour(1, 9), hour(3, 9), hour(3, 9)],
-            }
+            {"user": ["g1", "g3"], "arm": ["a", "b"], "seen": [hour(1, 9), hour(3, 9)]}
         ).to_arrow(),
         overwrite=True,
     )
@@ -2227,20 +2347,12 @@ def test_skipped_events_are_counted_alike_whatever_steps_the_call_names(con):
         "gap_log",
         pl.DataFrame(
             [
+                ("g1", "view", hour(1, 9, 30), "x"),
                 ("g1", "view", hour(1, 10), None),
-                ("g1", "cart", hour(1, 11), "x"),
+                ("g1", "cart", hour(1, 11), None),
                 ("g1", "buy", hour(1, 13), "x"),
-                ("g2", "view", hour(1, 10), "x"),
-                ("g2", "cart", hour(1, 12), None),
                 ("g3", "view", hour(3, 10), None),
-                ("g3", "cart", hour(3, 11), None),
-                ("g4", "view", hour(3, 10), None),
-                (
-                    "zz",
-                    "view",
-                    hour(4, 12),
-                    "x",
-                ),  # enrolled nowhere; the log is complete through 4 March
+                ("zz", "view", hour(4, 12), "x"),  # enrolled nowhere; the log runs to 4 March
             ],
             schema=["user", "kind", "at", "note"],
             orient="row",

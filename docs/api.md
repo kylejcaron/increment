@@ -451,7 +451,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `prior` | `incr.bayes.Normal(mean, sd)`, `incr.bayes.StudentT(df, scale)`, `incr.bayes.Mixture(weights, means, sds)` | |
 | `takes` | for `incr.custom`: `"arms"`, or `"units"` for a function that needs everyone at once | `"arms"` |
 
-`incr.funnel(*steps)` takes measures that follow each other and gives, for each step, its share of all users, then the rate from each step to the next. `role`, the margins, `method` and `prior` apply to the last share only; the other options apply to every row.
+`incr.funnel(*steps)` takes measures that follow each other and gives, for each step, its share of all users, then the rate from each step to the next. `role`, the margins, `method` and `prior` reach the last share only; `better`, `covariate`, `covariate_missing` and `missing` reach every row. It takes no `name`, `description`, `cap`, `floor`, `days` or `band`: the measures set their days; the rest is not taken.
 
 **`incr.Randomized(...)` and `incr.Sequential(...)`**
 
@@ -492,7 +492,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate or `trend=`, and a window (`days=`, `band=`) or retention only from a warehouse; an encouragement read once takes `band=` only on a warehouse measure; `trend=` takes no cap, and a covariate only from a warehouse.
 
-A step of `incr.funnel` is a conversion and the rate between two steps a ratio, so they combine as those columns say.
+A step of `incr.funnel` is a conversion and the rate between two steps a ratio, so they combine as those columns say. A rate that refuses refuses the call: with exact looks, or an encouragement with `exclusion=`, then name the shares alone, with `incr.conversion`.
 
 ## The words in a result
 

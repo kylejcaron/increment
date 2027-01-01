@@ -448,12 +448,18 @@ def funnel(
     method: str | None = None,
     prior: Kinded | None = None,
     missing: str = "refuse",
+    **others: Never,
 ) -> tuple[Metric, ...]:
     """The share of units that reached each step, and the rate from each step to the next.
 
     The steps are measures named in the order they happen, as `after=` makes them. `role=`,
     the margins, `method=` and `prior=` go to the last share only.
     """
+    if others:
+        option, value = next(iter(others.items()))
+        route = f"{option}= on each measure" if option == "days" else f"without {option}="
+        reason = "incr.funnel does not take it"
+        refuse("invalid_option", field=option, value=value, route=route, reason=reason)
     if len(steps) < 2:
         route = "incr.funnel('<first step>', '<second step>', ...)"
         reason = "a funnel has two steps or more"
