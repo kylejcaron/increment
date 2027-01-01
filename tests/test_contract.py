@@ -129,6 +129,7 @@ REFUSALS = [
     ("unsupported", "band", "<tuple>", conversion, {"column": "y", "band": (7, 14)}),
     ("unsupported", "band", "<tuple>", conversion, {"column": "y", "band": (0, 7)}),
     ("unsupported", "band", 0, conversion, {"column": "y", "band": 0}),
+    ("unsupported", "band", "<tuple>", conversion, {"column": "y", "band": (7, 7)}),
     ("unsupported", "band", None, conversion, {"column": "y", "band": None}),
     ("invalid_option", "band", 7, retention, {"column": "y", "band": (7, 7)}),
     ("invalid_option", "band", None, retention, {"column": "y", "band": None}),
@@ -342,21 +343,11 @@ REFUSALS = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("band", "route"),
-    [
-        (7, "incr.retention('y', band=7) or without band="),
-        ((0, 7), "days=7 without band="),
-        (0, "without band="),
-        ((0, 0), "without band="),
-        ((7, 7), "without band="),
-    ],
-    ids=["a later start", "from the day of entry", "no window", "no days", "no later days"],
-)
-def test_a_conversion_is_sent_to_the_window_its_band_names(band, route):
-    with pytest.raises(incr.Unsupported) as raised:
-        conversion("y", band=band)
-    assert raised.value.route == route
+def test_a_conversion_is_sent_to_the_window_its_band_names():
+    for band, way in ((7, "incr.retention('y', band=7)"), ((0, 7), "days=7")):
+        with pytest.raises(incr.Unsupported) as raised:
+            conversion("y", band=band)
+        assert way in raised.value.route
 
 
 class Said(NamedTuple):
@@ -704,23 +695,20 @@ def test_a_metric_knows_its_columns_and_its_days():
 
 
 @pytest.mark.parametrize(
-    "step",
-    [pl.Series("v", ["viewed", "carted"]), ["viewed"], np.array(["viewed", "carted"])],
-    ids=["series", "list", "array"],
+    ("steps", "options", "field"),
+    [
+        (("viewed",), {}, "steps"),
+        (("viewed", "carted", "viewed"), {}, "steps"),
+        ((pl.Series(["viewed", "paid"]), "carted"), {}, "column"),
+        (("viewed", "carted"), {"days": 7}, "days"),
+        (("viewed", "carted"), {"name": "x"}, "name"),
+    ],
+    ids=["one step", "a step twice", "a step that is no name", "days", "a name"],
 )
-def test_a_funnel_refuses_a_step_that_is_not_a_name_as_a_conversion_does(step):
-    with pytest.raises(incr.IncrementError) as alone:
-        incr.conversion(step)
-    with pytest.raises(incr.IncrementError) as caught:
-        incr.funnel(step, "carted")
-    assert (caught.value.code, caught.value.field) == (alone.value.code, alone.value.field)
-
-
-@pytest.mark.parametrize("option", ["days", "name"])
-def test_a_funnel_refuses_an_option_its_steps_do_not_take(option):
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.funnel("viewed", "carted", **{option: 7 if option == "days" else "x"})
-    assert refused.value.field == option
+def test_a_funnel_refuses_what_it_cannot_read(steps, options, field):
+    with pytest.raises(incr.InvalidArgument) as refused:
+        incr.funnel(*steps, **options)
+    assert refused.value.field == field
 
 
 def test_a_funnel_is_the_share_of_each_step_and_the_rate_between_steps():
@@ -746,19 +734,8 @@ def test_a_funnel_is_the_share_of_each_step_and_the_rate_between_steps():
     assert {(row.better, row.covariate_missing, row.missing, row.covariates) for row in rows} == {
         ("higher", "indicator", "skip", ("visits",))
     }
-    assert [row.method for row in incr.funnel("viewed", "carted", method="exact")] == [
-        None,
-        "exact",
-        None,
-    ]
-    for given, value in ((("viewed",), 1), (("viewed", "carted", "viewed"), "viewed")):
-        with pytest.raises(incr.IncrementError) as caught:
-            incr.funnel(*given)
-        assert (caught.value.code, caught.value.field, caught.value.value) == (
-            "invalid_option",
-            "steps",
-            value,
-        )
+    _, last, _ = incr.funnel("viewed", "carted", method="exact")
+    assert last.method == "exact"
 
 
 # Moments

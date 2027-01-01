@@ -105,12 +105,8 @@ for user, arm, at in shoppers.iter_rows():
         rows.append((user, "buy", at + timedelta(hours=rng.uniform(0, 100))))
     if rng.random() < 0.05:  # some carted before the experiment
         rows.append((user, "cart", at - timedelta(hours=5)))
-    for kind, chance in (
-        ("view", 0.5),
-        ("cart", 0.4 + 0.04 * (arm == "new")),
-        ("checkout", 0.6),
-        ("buy", 0.7),
-    ):
+    chances = {"view": 0.5, "cart": 0.44 if arm == "new" else 0.4, "checkout": 0.6, "buy": 0.7}
+    for kind, chance in chances.items():
         if rng.random() >= chance:
             break
         at = at + timedelta(hours=rng.uniform(0, 24))
@@ -168,9 +164,7 @@ Add a guardrail by passing `incr.conversion("carted", name="carted guard", role=
 - Every step that another follows is a measure of `measures=`; a missing one is refused, with the steps to add. A step the call does not name is read and checked, but has no row.
 - A rate of two occurrences, where the first need not come after the second, carries the note `steps_unordered`: a funnel's steps out of the order of their `after=`, or a step with no `after=`.
 - The event that exposes or triggers a user is not a step: start with the one after it. An exposure row that is the page view itself, at the same instant, reads 0 for the whole funnel.
-- With dates and no times the order within a day is lost: a row on the day the step before was reached counts as after it.
 - Only `after=` makes steps nest. Over 0/1 columns of a dataframe made by hand, `incr.funnel` checks nothing, and a rate can read above 1.
-- With few users at the earlier step, a rate may show no interval; the row says why.
 - A table held in memory (`ibis.memtable`) is refused, and so are tables of two connections: put every dataframe in one connection with `con.create_table`, as above.
 
 **Read once, look several times.** One query can serve the overall reading, segments and days:

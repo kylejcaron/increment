@@ -163,6 +163,7 @@ class _UnitStatement:
     piloted = False  # whether it is for the size of an experiment, which asks how clusters stand
     cubed = False  # whether products of three columns are summed too, and by arm what they came to
     cubes: Mapping[str, dict[tuple[int, int, int], float]] = MappingProxyType({})
+    steps: Sequence[str] = ()  # those no metric names, whose gaps and events are still summed
     kept = False  # whether the sums are for `incr.summarize`, which keeps nothing else
 
     def __init__(
@@ -211,10 +212,6 @@ class _UnitStatement:
             "odd_uptake": self.units.count(where=~empty & took.notin([0.0, 1.0])),
         }
 
-    def steps(self) -> tuple[str, ...]:
-        """The steps that no request names: their gaps and events still count in the sums."""
-        return ()
-
     def ask(self) -> None:
         """Add the last steps and send the statement."""
         units, clustered = self.units, self.cluster is not None
@@ -223,7 +220,7 @@ class _UnitStatement:
             self.asked,
             clustered=clustered,
             by_day=bool(self.trends),
-            steps=self.steps(),
+            steps=self.steps,
         )
         if self.piloted and clustered:
             (metric,) = self.metrics
@@ -633,6 +630,7 @@ class _Exposed(_UnitStatement):
             uptake=self.uptake and (self.uptake, getattr(spec.design, "uptake_days", None)),
             fetched=self.fetched,
         )
+        self.steps = [name for name in self.found.windows if name not in self.found.names]
         read = (*self.found.sources, *self.found.promises)
         self.tables = [said.table, *(one.table for one in read)]
         own = {*self.found.names} - {*said.measures, DAY}
@@ -719,10 +717,6 @@ class _Exposed(_UnitStatement):
         for at, rows in self.found.matched.items():
             found = found.cross_join(rows.aggregate(**{f"matched_{at}": rows.count()}))
         return self.found.with_promises(found.cross_join(self.found.loaded))
-
-    def steps(self) -> tuple[str, ...]:
-        """The steps the chain reads that no metric names, by their name."""
-        return tuple(name for name in self.found.windows if name not in self.found.names)
 
     def by_day(self, trend: str) -> object:
         return self.found.by_day(trend)
@@ -872,14 +866,11 @@ class _Exposed(_UnitStatement):
     def _unordered_steps(self) -> list[Note]:
         """Ratios whose numerator may come before its denominator, so they can pass 1."""
         found: list[Note] = []
-        for one in self.asked:
-            metric = one.metric
-            if metric is None or metric.kind != "ratio":
+        for metric in self.metrics:
+            pair = [self.data.measures.get(name) for name in metric.measured]
+            if metric.kind != "ratio" or any(one is None or one.kind != "occurred" for one in pair):
                 continue
-            numerator, denominator = metric.columns[:2]
-            top, under = self.data.measures.get(numerator), self.data.measures.get(denominator)
-            if top is None or under is None or top.kind != "occurred" or under.kind != "occurred":
-                continue
+            (top, under), (numerator, denominator) = pair, metric.measured
             if any(same(step, under) for step in earlier(top)):
                 continue
             if any(same(step, top) for step in earlier(under)):

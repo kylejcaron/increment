@@ -3,10 +3,10 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field, fields, replace
 from inspect import signature
-from numbers import Integral
 from typing import TYPE_CHECKING, Never, NoReturn, Protocol, cast
 
 from increment.errors import (
+    IncrementError,
     check_choice,
     check_count,
     check_fraction,
@@ -464,47 +464,29 @@ def funnel(
         route = "incr.funnel('<first step>', '<second step>', ...)"
         reason = "a funnel has two steps or more"
         refuse("invalid_option", field="steps", value=len(steps), route=route, reason=reason)
-    for name in steps:
-        check_text("column", name)
+    both = {
+        "covariate": covariate,
+        "better": better,
+        "missing": missing,
+        "covariate_missing": covariate_missing,
+    }
+    *before, last = steps
+    decides = conversion(
+        last,
+        role=role,
+        margin_lift=margin_lift,
+        margin_diff=margin_diff,
+        method=method,
+        prior=prior,
+        **both,
+    )
+    shares = [*(conversion(name, **both) for name in before), decides]
     repeated = [name for name in steps if steps.count(name) > 1]
     if repeated:
         route = "each step once, in the order of their after="
         refuse("invalid_option", field="steps", value=repeated[0], route=route)
-    *before, last = steps
-    shares = [
-        conversion(
-            name,
-            covariate=covariate,
-            better=better,
-            missing=missing,
-            covariate_missing=covariate_missing,
-        )
-        for name in before
-    ]
-    shares.append(
-        conversion(
-            last,
-            covariate=covariate,
-            better=better,
-            missing=missing,
-            covariate_missing=covariate_missing,
-            role=role,
-            margin_lift=margin_lift,
-            margin_diff=margin_diff,
-            method=method,
-            prior=prior,
-        )
-    )
     rates = [
-        ratio(
-            later,
-            earlier,
-            covariate=covariate,
-            better=better,
-            missing=missing,
-            covariate_missing=covariate_missing,
-        )
-        for earlier, later in zip(steps, steps[1:], strict=False)
+        ratio(later, earlier, **both) for earlier, later in zip(steps, steps[1:], strict=False)
     ]
     return (*shares, *rates)
 
@@ -759,12 +741,10 @@ def check_band(band: object) -> tuple[int, int | None]:
 
 def band_days(value: object) -> tuple[int, int | None] | None:
     """A band as its first day and its end, when it holds a day: `a`, or `a` and a later `b`."""
-    first, after = value if isinstance(value, list | tuple) and len(value) == 2 else (value, None)
-    if not isinstance(first, Integral) or first < 0:
+    try:
+        return check_band(value)
+    except IncrementError:
         return None
-    if after is not None and not (isinstance(after, Integral) and after > first):
-        return None
-    return first, after
 
 
 def _refuse_option(made_by: str, column: object, option: str, value: object) -> NoReturn:
