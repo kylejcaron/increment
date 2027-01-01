@@ -502,7 +502,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |
 | `lift` | treatment over control minus one, so 0.05 is 5% more |
 | `diff` | treatment minus control, in the metric's units |
-| `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end |
+| `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end. It is higher where the level is divided among several rows, and at a look where both ends share the level, as with the exact method. A two-sided row with one end, as a conversion that nobody in control has, shows 0.975 at `alpha=0.05`, and 0.95 at a look |
 | `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect. In a conversion tested exactly, 2e-09 or less means at most that |
 | `finding` | `higher`, `lower` are conclusions given when the metric does not say which way is good, and `better`, `worse` when it does (`worse` with a margin means beyond it); `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic and for a long-term row without a role |
 | `reason` | why a number on the row is missing |

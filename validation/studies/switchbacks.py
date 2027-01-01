@@ -10,7 +10,7 @@ import polars as pl
 from scipy import stats
 
 import increment as incr
-from validation._report import Figure, Measured, average, held, share, study
+from validation._report import Figure, Measured, Section, average, held, share, study
 
 GUIDE = "docs/guides/switchbacks.md"
 SMALL = "docs/guides/small-samples.md"
@@ -43,6 +43,10 @@ def _row(table: pl.DataFrame, y: np.ndarray, schedule: incr.switchback.Schedule)
             GUIDE,
             "four stores, 95% interval holds the truth, where there is an interval",
             "87%",
+            tried="4 stores, the two orders equally likely: how often does the interval hold the "
+            "truth?",
+            right="95%",
+            verdict="too low",
             near="With four stores",
             also=(
                 (SMALL, "A switchback in four stores"),
@@ -54,6 +58,10 @@ def _row(table: pl.DataFrame, y: np.ndarray, schedule: incr.switchback.Schedule)
             GUIDE,
             "four stores, order drawn at 0.8, interval holds the truth, where there is an interval",
             "59%",
+            tried="4 stores, one order drawn 8 times in 10: how often does the interval hold the "
+            "truth?",
+            right="95%",
+            verdict="far too low",
             near="With four stores",
             also=((LIMITS, "with the order drawn at 0.8"), (LATER, "59% when the order")),
         ),
@@ -82,11 +90,28 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "coin at 0.2, event in 1 of 20 windows, interval holds the truth, "
             "where there is an interval",
             "92% of the 95% intervals",
+            tried="An event in 1 of 20 windows: how often does the interval hold the truth?",
+            right="95%",
+            verdict="a little low",
             value=0.92,
             rounding=0.005,
         ),
-        "lower": Figure(GUIDE, "coin at 0.2, rare event, interval says lower", "7.9%"),
-        "higher": Figure(GUIDE, "coin at 0.2, rare event, interval says higher", "0.4%"),
+        "lower": Figure(
+            GUIDE,
+            "coin at 0.2, rare event, interval says lower",
+            "7.9%",
+            tried="An event in 1 of 20 windows: how often is 'lower' reported?",
+            right="2.5%",
+            verdict="too high",
+        ),
+        "higher": Figure(
+            GUIDE,
+            "coin at 0.2, rare event, interval says higher",
+            "0.4%",
+            tried="An event in 1 of 20 windows: how often is 'higher' reported?",
+            right="2.5%",
+            verdict="too low",
+        ),
         "limits": Figure(
             LIMITS,
             "coin at 0.2, rare event, interval holds the truth, where there is an interval",
@@ -100,6 +125,21 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "mostly zero (92%)",
             value=0.92,
             rounding=0.005,
+            tried="9 values in 10 zero: how often does the interval hold the truth?",
+            right="95%",
+            verdict="a little low",
+        ),
+        # The values of the two "side" figures are a reading of the words: nearly every miss on
+        # one side.
+        "zeros side": Figure(
+            GUIDE,
+            "coin at 0.2, 90% zeros, share of the misses that say lower",
+            "miss the same way",
+            kind="at least",
+            value=0.9,
+            tried="9 values in 10 zero: of the intervals that miss, how many say 'lower'?",
+            right="50%",
+            verdict="nearly one-sided",
         ),
         "skewed": Figure(
             GUIDE,
@@ -107,14 +147,9 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "strongly skewed (94%)",
             value=0.94,
             rounding=0.005,
-        ),
-        # The values of the next two are a reading of the words: nearly every miss on one side.
-        "zeros side": Figure(
-            GUIDE,
-            "coin at 0.2, 90% zeros, share of the misses that say lower",
-            "miss the same way",
-            kind="at least",
-            value=0.9,
+            tried="Skewed values: how often does the interval hold the truth?",
+            right="95%",
+            verdict="a little low",
         ),
         "skewed side": Figure(
             GUIDE,
@@ -122,6 +157,9 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "miss the same way",
             kind="at least",
             value=0.9,
+            tried="Skewed values: of the intervals that miss, how many say 'lower'?",
+            right="50%",
+            verdict="nearly one-sided",
         ),
         # The words deny both halves of the problem, so two readings: coverage at the promised
         # 95%, and misses split evenly between the sides.
@@ -131,6 +169,10 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "has no such problem",
             value=0.95,
             rounding=0.005,
+            tried="Coin at one half, an event in 1 of 20 windows: how often does the interval hold "
+            "the truth?",
+            right="95%",
+            verdict="right",
         ),
         "even side": Figure(
             GUIDE,
@@ -138,6 +180,10 @@ def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "has no such problem",
             value=0.5,
             rounding=0.05,
+            tried="Coin at one half, the same events: of the intervals that miss, how many say "
+            "'lower'?",
+            right="50%",
+            verdict="right",
         ),
     },
 )
@@ -201,15 +247,53 @@ def _size(baseline: object, *, diff: float, cycles: int) -> tuple[int, float, fl
     runs=400,
     figures={
         "says 4": Figure(
-            GUIDE, "pilot of pairs, 4 stores, power the plan says", "0.82", near=PAIRS
+            GUIDE,
+            "pilot of pairs, 4 stores, power the plan says",
+            "0.82",
+            near=PAIRS,
         ),
-        "has 4": Figure(GUIDE, "pilot of pairs, 4 stores, true power", "0.67", near=PAIRS),
-        "has 12": Figure(GUIDE, "pilot of pairs, 12 stores, true power", "0.75", near=PAIRS),
-        "has 20": Figure(GUIDE, "pilot of pairs, 20 stores, true power", "0.79", near=PAIRS),
+        "has 4": Figure(
+            GUIDE,
+            "pilot of pairs, 4 stores, true power",
+            "0.67",
+            near=PAIRS,
+            tried="Pilot of 4 stores: how often would the planned switchback find the effect?",
+            right="80% or more",
+            verdict="too low",
+        ),
         "says 5": Figure(
-            LATER, "pilot of pairs, 5 units, power the plan says", "0.82", near=FEW_PILOT
+            LATER,
+            "pilot of pairs, 5 units, power the plan says",
+            "0.82",
+            near=FEW_PILOT,
         ),
-        "has 5": Figure(LATER, "pilot of pairs, 5 units, true power", "0.69", near=FEW_PILOT),
+        "has 5": Figure(
+            LATER,
+            "pilot of pairs, 5 units, true power",
+            "0.69",
+            near=FEW_PILOT,
+            tried="Pilot of 5 stores: how often would the planned switchback find the effect?",
+            right="80% or more",
+            verdict="too low",
+        ),
+        "has 12": Figure(
+            GUIDE,
+            "pilot of pairs, 12 stores, true power",
+            "0.75",
+            near=PAIRS,
+            tried="Pilot of 12 stores: how often would the planned switchback find the effect?",
+            right="80% or more",
+            verdict="a little low",
+        ),
+        "has 20": Figure(
+            GUIDE,
+            "pilot of pairs, 20 stores, true power",
+            "0.79",
+            near=PAIRS,
+            tried="Pilot of 20 stores: how often would the planned switchback find the effect?",
+            right="80% or more",
+            verdict="about right",
+        ),
     },
 )
 def small_pilots(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -266,7 +350,12 @@ def _coin_plan(windows: int, effect: float) -> tuple[int, float, float]:
             near="for a coin when a store",
             also=((LATER, FEW), (DIFFERENCES, "by simulated studies")),
         ),
-        "80": Figure(LATER, "coin at 0.3, 80 windows, power the plan says", "0.824", near=FEW),
+        "80": Figure(
+            LATER,
+            "coin at 0.3, 80 windows, power the plan says",
+            "0.824",
+            near=FEW,
+        ),
     },
 )
 def coin_windows_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -286,9 +375,18 @@ def coin_windows_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measu
             "0.754",
             near="for a coin when a store",
             also=((LATER, FEW), (DIFFERENCES, "by simulated studies")),
+            tried="20 windows a store: how often does the planned switchback find the effect?",
+            right="80% or more",
+            verdict="a little low",
         ),
         "80": Figure(
-            LATER, "coin at 0.3, 80 windows, power of the planned size", "0.807", near=FEW
+            LATER,
+            "coin at 0.3, 80 windows, power of the planned size",
+            "0.807",
+            near=FEW,
+            tried="80 windows a store: how often does the planned switchback find the effect?",
+            right="80% or more",
+            verdict="right",
         ),
         # A reading of the words: the power found less the power the plan says.
         "200": Figure(
@@ -297,6 +395,9 @@ def coin_windows_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measu
             "right at 200",
             value=0.0,
             rounding=0.005,
+            tried="200 windows a store: how far is the plan's claimed chance from the true one?",
+            right="0%",
+            verdict="right",
         ),
     },
 )
@@ -353,7 +454,8 @@ ZERO_CLAIM = Figure(
     figures={
         "own": ZERO_CLAIM,
         "shared": replace(
-            ZERO_CLAIM, claim="90% zeros, 4 of 5 treated, power the plan says, one schedule"
+            ZERO_CLAIM,
+            claim="90% zeros, 4 of 5 treated, power the plan says, one schedule",
         ),
     },
 )
@@ -382,6 +484,9 @@ ZERO_POWER = Figure(
     "0.80",
     near="90% zeros and 4 of 5",
     also=((LATER, ZEROS),),
+    tried="25 stores, each on its own schedule, plan claims 86%: how often is the effect found?",
+    right="86%",
+    verdict="a little low",
 )
 
 
@@ -390,7 +495,9 @@ ZERO_POWER = Figure(
     figures={
         "own": ZERO_POWER,
         "shared": replace(
-            ZERO_POWER, claim="90% zeros, 4 of 5 treated, power of the planned size, one schedule"
+            ZERO_POWER,
+            claim="90% zeros, 4 of 5 treated, power of the planned size, one schedule",
+            tried="3 stores sharing one schedule, plan claims 86%: how often is the effect found?",
         ),
     },
 )
@@ -409,3 +516,51 @@ def mostly_zero_power(runs: int, rng: np.random.Generator) -> dict[str, Measured
             found += row.p_value is not None and row.p_value < 0.05
         result[name] = share(found, runs)
     return result
+
+
+SECTIONS = (
+    Section(
+        "Switchbacks: with only 4 stores, can the interval be trusted?",
+        "In a switchback each store takes turns between treatment and control. We made up "
+        "{runs} switchbacks with 4 stores, each running both once, in random order. Nothing "
+        "truly changed; results drifted over time and were noisy only under treatment.",
+        (four_stores,),
+        "Way out: more stores, or a coin toss for each store and period "
+        "(incr.switchback.Coin). Below 20 stores the result carries a note.",
+    ),
+    Section(
+        "Switchbacks: with rare events or lopsided values, can the interval be trusted?",
+        "We made up {runs} switchbacks of 20 stores with no real effect. A window is one "
+        "period of one store, and each store had 20. A coin picked each window's arm, "
+        "treating 1 in 5 unless a row says one half.",
+        (rare_events,),
+        "A note appears when too few windows have an event, or too few have none. No note "
+        "appears for mostly zero or skewed values. A coin at one half avoids the rare-event "
+        "problem.",
+    ),
+    Section(
+        "Switchbacks: can a plan from a small pilot be trusted?",
+        "Each store ran both arms 6 times, in random order. From each of {runs} made-up "
+        "pilots we asked how many stores would find the true effect 80% of the time; the "
+        "true chance of each answer is worked out exactly.",
+        (small_pilots,),
+        "The plans from 4 and 5 stores claimed a chance of {says 4} and {says 5}. Below 10 "
+        "stores the plan carries a note that says how far off the size can be.",
+    ),
+    Section(
+        "Switchbacks: with a coin per window, can a plan be trusted?",
+        "A coin treated 30% of windows. We asked for plans with an 80% chance to find the "
+        "effect, then made up {runs} experiments of each planned size, every store at its "
+        "own level.",
+        (coin_windows_claimed, coin_windows_found),
+        "With few windows a store the plan claims more than it delivers, and carries a note.",
+    ),
+    Section(
+        "Switchbacks: when most windows are zero, can a plan be trusted?",
+        "9 windows in 10 were zero and 4 of 5 periods were treated. From each of {runs} "
+        "made-up pilots we asked how often an experiment of a set size finds the effect, "
+        "then made up experiments of that size.",
+        (mostly_zero_claimed, mostly_zero_power),
+        "No note warns that the plan claims too much.",
+    ),
+)

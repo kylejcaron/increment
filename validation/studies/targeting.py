@@ -6,7 +6,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, held, share, study
+from validation._report import Figure, Measured, Section, held, share, study
 
 GUIDE = "docs/guides/targeting.md"
 LIMITS = "docs/limitations.md"
@@ -120,17 +120,26 @@ def few_shops(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "false alarms, lowest of the skewed cases",
             "4 to 7%",
             near="skewed values with 10% or 90% treated",
+            tried="No effect at all, best case: how often is a ranking confirmed?",
+            right="5% or less",
+            verdict="right",
         ),
         "false alarms, highest": Figure(
             DIFFERENCES,
             "false alarms, highest of the skewed cases",
             "4 to 7%",
             near="skewed values with 10% or 90% treated",
+            tried="No effect at all, worst case: how often is a ranking confirmed?",
+            right="5% or less",
+            verdict="a little high",
         ),
         "groups hold, lowest": Figure(
             GUIDE,
             "five groups hold together where arms are drawn and there is an interval, lowest",
             "50 to 80%",
+            tried="Five groups, worst case: how often do all their intervals hold the truth?",
+            right="95% or more",
+            verdict="far too low",
             near="hold together only",
             also=((LIMITS, "hold together only"),),
         ),
@@ -138,6 +147,9 @@ def few_shops(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             GUIDE,
             "five groups hold together where arms are drawn and there is an interval, highest",
             "50 to 80%",
+            tried="Five groups, best case: how often do all their intervals hold the truth?",
+            right="95% or more",
+            verdict="too low",
             near="hold together only",
             also=((LIMITS, "hold together only"),),
         ),
@@ -241,6 +253,9 @@ def _curse(rng: np.random.Generator, b: float, runs: int) -> Measured:
             "two or three times",
             value=3.0,
             rounding=0.5,
+            tried="Effect hardly differs between users: how many times the true gain is shown?",
+            right="1",
+            verdict="far too high",
             near="and a small p-value does not protect you",
             also=CURSE_ALSO,
         ),
@@ -250,6 +265,9 @@ def _curse(rng: np.random.Generator, b: float, runs: int) -> Measured:
             "two or three times",
             value=2.0,
             rounding=0.5,
+            tried="Effect differs twice as much: how many times the true gain is shown?",
+            right="1",
+            verdict="too high",
             near="and a small p-value does not protect you",
             also=CURSE_ALSO,
         ),
@@ -261,3 +279,35 @@ def curse(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         "three times, b=0.05": _curse(rng, 0.05, runs),
         "two times, b=0.1": _curse(rng, 0.1, runs),
     }
+
+
+SECTIONS = (
+    Section(
+        "Targeting: when whole shops are assigned, is a real difference confirmed?",
+        "incr.targeting.validate checks whether users can be ranked by how much they gain. "
+        "The effect truly ran from about -1.2 to +1.2 with one trait of the user, beside "
+        "noise of 2. We made up {runs} experiments of each size, assigning whole shops, half "
+        "of them treated.",
+        (few_shops,),
+        "The check confirmed {20 shops} experiments with 20 shops and 1,000 users, {40 shops} "
+        "with 40 shops and 1,000 users, and {80 shops} with 80 shops and 2,000 users. With few "
+        "shops a real difference is often missed.",
+    ),
+    Section(
+        "Targeting: with skewed values and unequal arms, is a ranking confirmed that isn't there?",
+        "No effect at all, and 1 in 10 or 9 in 10 users treated. We made up {runs} "
+        "experiments each of skewed spending (2,000 users), mostly zeros (2,000) and rare "
+        "conversions (10,000). Best and worst of these six cases are shown. The check also "
+        "gives the effect in five groups of users.",
+        (skewed_nulls,),
+        "A note says when the intervals of the five groups can't be relied on.",
+    ),
+    Section(
+        "Targeting: does a confirmed rule gain as much as it shows?",
+        "We made up {runs} experiments of 2,000 users, half treated. On half of the users we "
+        "fit a rule that treats 40%, and we kept the rules that the other half confirmed. "
+        "The gain is how much more the treated users gain than the average user.",
+        (curse,),
+        "A small p-value does not protect you. Only a new experiment on the treated settles it.",
+    ),
+)
