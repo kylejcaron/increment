@@ -736,8 +736,6 @@ def _check_margin_average(request: Request) -> None:
 
 def _answer(request: Request) -> Plan:
     """The plan, from the unit that serves the request or from this module."""
-    if request.question == "effect":
-        _check_margin_average(request)
     words = [request.baseline.kind, request.spec.design.kind]
     if request.metric is not None:
         words += [request.metric.kind]
@@ -765,6 +763,7 @@ def answer(request: Request, model: PlannedTest) -> Plan:
         shift = _shift(model, request)
         found = exact_power.power(arms, shift) if model.counted else arms.power(shift)
         return plan_for(request, arms, request.lift, found)
+    _check_margin_average(request)
     try:
         lift, found = (
             exact_power.smallest_effect(arms) if model.counted else Effects(arms).smallest()

@@ -271,7 +271,7 @@ A size or power row keeps its answer; only `mde_relative` is null. `minimum_dete
 | Reason | When |
 |---|---|
 | `at_or_below_null_power` | the target is at or below the power at the null (§2.3 step 2) |
-| `at_or_below_margin_power` | the same, where the null is a margin on the difference |
+| `at_or_below_margin_power` | the same, where the null is a margin (on the lift or the difference) |
 | `unattainable` | `noncentrality_peak`, `relative_lift_floor`, `bounded_rate_ceiling`, `empty_admissible_direction` |
 | `unrepresentable` | an answer exists, no float lift expresses it |
 | `numerical_resolution` | §2.3 step 6 |
