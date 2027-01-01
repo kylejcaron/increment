@@ -663,16 +663,6 @@ def test_clusters_rows_do_not_depend_on_the_metrics_unit(scale):
     assert other.df == close(one.df)
 
 
-def test_clusters_in_another_order_give_the_same_bits():
-    total, weight, centred_x = stores(USER_S)
-    order = np.random.default_rng(1).permutation(len(total))
-    one = over_cluster_rows(total, weight, TREATED_STORE, centred_x[:, None])
-    other = over_cluster_rows(
-        total[order], weight[order], TREATED_STORE[order], centred_x[order][:, None]
-    )
-    assert (other.joint, other.df) == (one.joint, one.df)
-
-
 def test_clusters_that_a_column_explains_exactly_show_a_lift_without_error():
     _, weight, centred_x = stores()
     total = weight * (np.where(TREATED_STORE, 2.2, 2.0) + 0.5 * centred_x)

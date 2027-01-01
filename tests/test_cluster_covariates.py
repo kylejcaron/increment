@@ -3,6 +3,7 @@ costs a row, and the notes. The numbers are R's, as in tests/test_compare.py."""
 
 import json
 import math
+import warnings
 
 import numpy as np
 import polars as pl
@@ -10,6 +11,7 @@ import pytest
 from scipy import stats
 
 import increment as incr
+from increment import least_squares
 
 from .test_compare import STORE, USER_S, USER_X, USER_Y
 
@@ -441,3 +443,13 @@ def test_a_file_whose_cluster_rows_do_not_add_up_is_refused(tmp_path, edit):
     path.write_text(json.dumps(text))
     with pytest.raises(incr.IncrementError):
         incr.load(path)
+
+
+def test_a_store_alone_in_a_direction_gives_no_error_and_no_warning():
+    # The third store is the only one with a value in the second direction, so it fits alone.
+    z = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    totals, weights = np.array([1.0, 5.0, 2.0]), np.array([1.0, 2.0, 1.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fit = least_squares.in_totals(z, totals, weights, np.array([0.0, 1.0]))
+    assert fit.alone and math.isnan(fit.df)

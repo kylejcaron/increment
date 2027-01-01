@@ -4,6 +4,8 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- **A sample size planned from a saved or in-memory summary of whole clusters is refused.** It touches you if you called `incr.Baseline.from_data` on such a summary without `design=`, with or without a covariate: the stores' totals were read as users, so a plan for 8,778 users was given where a table needs 18,250. It is refused now, as a table of clusters is; a covariate over clusters is refused with its route. Nothing else changes.
+
 - `covariate=` now works where whole clusters were assigned, with numbers, from a table and a warehouse; a summary keeps each cluster's row for such a metric. Nothing that answered before gives another number.
 - **A covariate of one value with gaps is constant, as from a warehouse.** It touches you if you analyzed a dataframe with `covariate_missing="mean"` or `"zero"` whose covariate had one value once its gaps were filled, and whole clusters were assigned: beside another covariate, a row that gave `zero_variance` now gives its effect, with the note `constant_covariate`. No other number changes.
 

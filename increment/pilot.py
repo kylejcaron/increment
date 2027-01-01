@@ -132,6 +132,9 @@ def refuse_clustered_covariate(metric: Metric, spec: Spec) -> None:
 
 
 def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
+    column = data.columns.get("cluster") if isinstance(data, Summary) else None
+    if column and spec.design.kind == "randomized" and spec.design.cluster is None:
+        spec = spec.replace(design=replace(spec.design, cluster=column))  # as analysis._declared
     refuse_clustered_covariate(metric, spec)
     clustered = getattr(spec.design, "cluster", None) is not None
     uptake = getattr(spec.design, "uptake", None)

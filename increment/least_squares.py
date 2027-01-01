@@ -96,11 +96,14 @@ def in_totals(
     left = np.maximum(1.0 - pull, 1.0 - EXACT)
     scores = z * (error / np.sqrt(left))[:, None]
     v = bread @ (scores.T @ scores) @ bread
+    alone = bool((pull >= EXACT).any())
+    if alone:  # no error is counted where a cluster fits a direction on its own
+        return Totals(b, v, math.nan, True)
     rows = z * np.sqrt(weights)[:, None]
     a = (rows @ (bread @ contrast)) ** 2 / left
     turned = bread @ ((rows * a[:, None]).T @ rows)
     df = float((a @ (1.0 - pull)) ** 2 / (a * a @ (1.0 - 2.0 * pull) + np.trace(turned @ turned)))
-    return Totals(b, v, df, bool((pull >= EXACT).any()))
+    return Totals(b, v, df, False)
 
 
 def _sums(cluster: np.ndarray, columns: np.ndarray, count: int) -> np.ndarray:
