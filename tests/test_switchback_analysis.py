@@ -385,6 +385,8 @@ def test_a_null_ruled_out_inside_the_interval_settles_no_direction():
     assert row.diff_lower <= 0.0 <= row.diff_upper
     notes = [note.details for note in result.notes if note.code == "direction_not_settled"]
     assert notes == [{"metrics": "y", "null": 0.0}]
+    (said,) = [note.message for note in result.notes if note.code == "direction_not_settled"]
+    assert "an effect of exactly 0" in said
 
 
 def test_a_sparse_conversion_is_not_pushed_out_by_rounding_in_flat_redraws():
@@ -514,7 +516,7 @@ def test_five_units_of_one_cycle_have_no_interval_and_six_may(units, reason):
 
 @pytest.mark.parametrize(
     ("probability", "firsts", "control", "treated", "p_value"),
-    [  # expected p-values are to be checked against the enumerator; the tests run in Main:
+    [  # expected p-values: the enumerator above, over the 2**6 orders
         (0.5, [[0, 1, 1], [1, 0, 0]], [[4, 5, 8], [6, 5, 4]], [[9, 13, 10], [13, 11, 4]], 0.125),
         (0.8, [[1, 0, 1], [1, 0, 1]], [[5, 3, 0], [5, 2, 8]], [[4, 3, 1], [4, 9, 2]], 0.84),
     ],
@@ -573,6 +575,27 @@ def test_a_level_no_arrangement_reaches_is_refused_before_any_data_is_read():
     assert "0.00021" in caught.value.route
 
 
+def test_the_refusal_names_the_alpha_that_every_metric_needs():
+    """A guardrail listed first keeps all of alpha, the two primaries behind it half each: the
+    route must clear the smallest of the levels, 0.00021, and sizing says the same."""
+    design, _ = one_cycle(Paired(shared=False, **ONE), [1, 0], np.arange(4.0))
+    metrics = [
+        incr.mean("y", name="guard", role="guardrail", better="higher", margin_diff=0.5),
+        incr.mean("y", role="primary"),
+        incr.mean("y", name="again", role="primary"),
+    ]
+    spec = incr.Spec(metrics=metrics, alpha=1e-4)
+    base = incr.switchback.Baseline.orders(Paired(shared=False, **ONE), 4.0, cycles=6)
+    asks = [
+        lambda: incr.analyze(pl.DataFrame(), design=design, metrics=metrics, alpha=1e-4),
+        lambda: incr.power(base, spec, metric="guard", diff=1.0, units=9, cycles=6),
+    ]
+    for ask in asks:
+        with pytest.raises(incr.OutOfRange) as caught:
+            ask()
+        assert "0.00021" in caught.value.route
+
+
 def test_the_alpha_the_refusal_names_runs():
     design, table = four_by_two([3.0, 4, 0, 4, 2, 2, 3, 1, 8, 4, 1, 6, 5, 4, 3, 1])
     guard = incr.mean("y", name="guard", role="guardrail", better="higher", margin_diff=0.5)
@@ -586,9 +609,53 @@ def test_a_plan_note_says_what_to_run_next_time():
     design, table = one_cycle(Paired(shared=False, **ONE), [1] * 5, values)
     result = incr.analyze(table, design=design, metrics=[incr.mean("y")])
     (note,) = [one for one in result.notes if one.code == "too_few_schedules"]
-    assert note.message.startswith(
-        "b: to get an interval for y, run 2 cycles for each unit next time"
-    )
+    assert note.message.startswith("to get an interval for y, run 2 cycles for each unit next time")
+
+
+@pytest.mark.parametrize(
+    ("law", "units", "cycles", "starts", "says"),
+    [
+        (Paired(shared=True, **ONE), 1, 5, "to get an interval for y", "run 6 shared blocks"),
+        (
+            FixedCount(periods=3, treated={"b": 1}, shared=True, **ONE),
+            1,
+            3,
+            "to get an interval for y",
+            "run at least 4 shared blocks",
+        ),
+        (Paired(shared=False, **ONE), 2, 1, "two units", "3 units and 2 cycles for each unit"),
+    ],
+)
+def test_advice_names_what_is_drawn_and_admits_what_it_cannot_promise(
+    law, units, cycles, starts, says
+):
+    """Blocks of a shared schedule are blocks, not cycles for each unit; the fewest blocks of a
+    fixed count need not be enough; and two units are said to be too few."""
+    design = draw(law, units=["n", "s"][:units], cycles=cycles, seed=1, control="a")
+    frame = design.to_frame("polars").with_columns(step=0).drop("arm")
+    y = pl.Series(np.random.default_rng(1).normal(size=len(frame)))
+    result = incr.analyze(frame.with_columns(y=y), design=design, metrics=[incr.mean("y")])
+    (note,) = [one for one in result.notes if one.code == "too_few_schedules"]
+    assert note.message.startswith(starts) and says in note.message
+
+
+def test_a_redraw_without_any_difference_is_none_though_its_own_size_is_as_small():
+    """Found against the enumerator: flat redraws whose mean and size are both rounding. The exact
+    p-value of arm b is 19/37."""
+    law = FixedCount(periods=3, treated={"b": 1, "c": 1}, shared=False, **ONE)
+    arms = "cab abc cab cba bca abc acb bac".split()
+    values = "001 010 000 100 000 001 000 000".split()
+    rows = [
+        (f"u{i // 2}", i % 2, p, arm, int(value))
+        for i, (order, cell) in enumerate(zip(arms, values, strict=True))
+        for p, (arm, value) in enumerate(zip(order, cell, strict=True))
+    ]
+    frame = pl.DataFrame(rows, schema=["unit", "cycle", "period", "arm", "y"], orient="row")
+    log = frame.select("unit", "cycle", "period", "arm")
+    design = Schedule(law, log, units=[f"u{i}" for i in range(4)], cycles=2, control="a")
+    result = incr.analyze(frame.with_columns(step=0), design=design, metrics=[incr.conversion("y")])
+    (row,) = [one for one in result.rows if one.arm == "b"]
+    assert row.p_value == pytest.approx(19 / 37, abs=1e-12)
 
 
 def test_a_margin_of_1e300_gives_the_limit_without_an_overflow_warning():

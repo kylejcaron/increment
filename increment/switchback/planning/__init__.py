@@ -11,9 +11,10 @@ from datetime import timedelta
 from increment.cells import NOTES, REASONS, Note, Test
 from increment.errors import check_number, refuse
 from increment.pilot import raised, refuse_other
+from increment.plan import first_test
 from increment.planning import Request
 from increment.switchback import redraw
-from increment.switchback.api import check_judged, check_level, next_run
+from increment.switchback.api import check_judged, check_levels, next_run
 from increment.switchback.planning.closed import DRAWS, Design, Orders, Point, Sizes
 from increment.switchback.planning.plan import SwitchbackPlan
 from increment.switchback.planning.spread import Baseline, baseline
@@ -57,7 +58,10 @@ def _check_request(request: Request) -> None:
         reason, route = "the baseline is a switchback's", "spec.replace(design=<the schedule>)"
         value = spec.design.kind
         refuse("conflicting_option", field="design", value=value, route=route, reason=reason)
-    check_level(spec, base.law, metric, request.test.level)
+    # The analysis of the whole spec must run too, not only the metric that is sized.
+    arms = len(base.treatments)
+    tests = [(one, first_test(one, spec, arms).level) for one in spec.metrics or ()]
+    check_levels(spec, base.law, tests or [(metric, request.test.level)])
 
 
 def _check_metric(request: Request) -> None:
@@ -275,7 +279,8 @@ def _few_schedules(
     # Past the draws at which every law that is not extreme reaches its level, more add nothing.
     cycles = min(design.cycles, DRAWS)
     plan = redraw.advice(law, arm, design.units, cycles, test.side, test.level, 0.0)
-    what = next_run((plan["probability"], plan["units"], plan["cycles"]), shared=law.shared)
+    parts = plan["probability"], plan["units"], plan["cycles"]
+    what = next_run(parts, shared=law.shared, paired=law.paired)
     two_units = "with two units the effects not ruled out often have no end"
     why = REASONS["too_few_schedules"] if unreachable else two_units
     return (Note("too_few_schedules", f"{why}: run {what}", arm=arm, details=plan),)

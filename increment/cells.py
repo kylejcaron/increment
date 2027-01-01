@@ -75,7 +75,7 @@ REASONS = {
     "missing_position_support": "at a position of the cycle this arm or control always or never runs",
     "too_few_windows": "no unit has two windows of this arm and two of control",
     "too_few_repeats": "too few independent units, blocks or windows for an error",
-    "too_few_schedules": "too few schedules can be drawn at this size for a test to reach this level",
+    "too_few_schedules": "this size leaves too few other schedules for a test to reach this level",
     "common_schedule": "the schedule drawn is so likely under its law that the effects not ruled out "
     "have no end",
     "high_leverage": "one unit, block or window carries too much of the fit for its error to be "

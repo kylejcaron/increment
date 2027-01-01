@@ -510,7 +510,7 @@ def p_value(pieces: Pieces, se: float, off: Fraction, side: str) -> float:
     for i in np.flatnonzero(spread / (n - 1) <= EPS * np.maximum(own, 1.0)):
         if pieces.recheck(i, tau):
             # The rounding in the mean scales with the pieces it is summed from, not with itself.
-            size = math.sqrt(max(mean_square[i], own[i]))
+            size = math.sqrt(max(mean_square[i], own[i], 1.0))
             t[i] = 0.0 if abs(mean[i]) <= TOL * size else math.copysign(math.inf, mean[i])
     observed = float(off / Fraction(se))
     # Ties within TOL of t, and within TOL of 0 however small t is: rounding leaves a t of 1e-16.

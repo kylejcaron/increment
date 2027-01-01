@@ -1,7 +1,7 @@
 """What the core calls of a switchback: its rules on a spec, reader, cells, sizing and loader."""
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import cache, partial
@@ -51,15 +51,24 @@ def _check_levels(spec: Spec) -> None:
     p-value FLOOR, so its level must lie above it (§5). A ratio, a covariate, a coin and a wide
     fixed count keep Student's t, which has no such floor."""
     law = named(spec.design.law, spec.design.control)
-    for metric in spec.metrics or ():
-        check_level(spec, law, metric, first_test(metric, spec, len(law.treatments)).level)
+    metrics = spec.metrics or ()
+    check_levels(spec, law, ((m, first_test(m, spec, len(law.treatments)).level) for m in metrics))
 
 
-def check_level(spec: Spec, law: Law, metric: Metric | None, level: float) -> None:
-    """Refuse the level of one metric's test where it is read by redrawing and lies at the floor."""
-    if level > redraw.FLOOR or law.coin or all(redraw.wide(law, arm) for arm in law.treatments):
+def check_levels(spec: Spec, law: Law, tests: Iterable[tuple[Metric | None, float]]) -> None:
+    """Refuse where a metric read by redrawing has its level at the floor. The route's alpha is
+    large enough for the lowest of those levels, so that it is not refused again."""
+    if law.coin or all(redraw.wide(law, arm) for arm in law.treatments):
         return
-    if metric is not None and (metric.kind == "ratio" or metric.adjusted):
+    level = min(
+        (
+            level
+            for metric, level in tests
+            if metric is None or not (metric.kind == "ratio" or metric.adjusted)
+        ),
+        default=math.inf,
+    )
+    if level > redraw.FLOOR:
         return
     reason = "no schedule gives a p-value this small, so a test at this level cannot reject"
     alpha = _smallest_alpha(round(spec.alpha / level))
@@ -267,43 +276,51 @@ NOT_ENDED = ("too_few_schedules", "common_schedule")
 
 def _plans(rows: Sequence[Row]) -> list[Note]:
     """For each arm and reason, the metrics that lack an interval end, with their shared advice."""
-    groups: dict[tuple[str | None, str, bool, tuple[object, ...]], list[str]] = {}
+    groups: dict[tuple[str | None, str, bool, bool, tuple[object, ...]], list[str]] = {}
     for one in rows:
         if one.reason not in NOT_ENDED:
             continue
         keys = ("next_probability", "next_units", "next_cycles")
         plan = tuple(one.extra.get(name) for name in keys)
-        shared = one.method in (METHODS["blocks"], METHODS["blocks_t"])
-        names = groups.setdefault((one.key.arm, str(one.reason), shared, plan), [])
+        # Only a shared schedule counts blocks, and only paired orders which arm came first.
+        shared, paired = (one.extra.get(name) is not None for name in ("blocks", "control_first"))
+        names = groups.setdefault((one.key.arm, str(one.reason), shared, paired, plan), [])
         if one.key.metric not in names:
             names.append(one.key.metric)
     notes = []
-    for (arm, reason, shared, plan), names in groups.items():
+    for (arm, reason, shared, paired, plan), names in groups.items():
         details = {
             "metrics": ", ".join(names),
             "probability": plan[0],
             "units": plan[1],
             "cycles": plan[2],
         }
-        message = _plan_message(arm, " or ".join(names), plan, shared=shared)
+        message = _plan_message(" or ".join(names), plan, shared=shared, paired=paired)
         notes.append(Note(reason, message, None, arm, details=details))
     return notes
 
 
-def _plan_message(arm: str | None, listed: str, plan: tuple[object, ...], *, shared: bool) -> str:
+def _plan_message(listed: str, plan: tuple[object, ...], *, shared: bool, paired: bool) -> str:
     """The note's advice for the next experiment, leading with what to run, of the parts set."""
-    return f"{arm}: to get an interval for {listed}, run {next_run(plan, shared=shared)} next time"
+    what = f"{next_run(plan, shared=shared, paired=paired)} next time"
+    if plan[1] == 3:  # what two units are told (`redraw.advice`)
+        return f"two units are too few for an interval for {listed} here: run {what}"
+    message = f"to get an interval for {listed}, run {what}"
+    if paired:
+        return message
+    return f"{message}; the fewest is not always enough, as that depends on the schedule drawn"
 
 
-def next_run(plan: tuple[object, ...], *, shared: bool) -> str:
-    """The parts of an advice that are set, as what to run: probability, units, cycles."""
-    parts = []
+def next_run(plan: tuple[object, ...], *, shared: bool, paired: bool) -> str:
+    """The parts of an advice that are set, as what to run: probability, units, cycles. A fixed
+    count's sizes are the least that can do."""
+    parts, least = [], "" if paired else "at least "
     if plan[0] is not None:
         parts.append(f"control first with probability {plan[0]}")
     if plan[1] is not None:
-        parts.append(f"{plan[1]} shared blocks" if shared else f"{plan[1]} units")
+        parts.append(f"{least}{plan[1]} units")
     if plan[2] is not None:
-        parts.append(f"{plan[2]} cycles for each unit")
+        parts.append(f"{least}{plan[2]} {'shared blocks' if shared else 'cycles for each unit'}")
     return " and ".join(parts)
 
 
@@ -318,8 +335,8 @@ def _unsettled(
     if one.method not in SCHEDULED or not one.rejected or one.direction is not None:
         return []
     message = (
-        f"for {metric}, the test rules out the effect it tests against, but not every effect above "
-        "and below it, so the data do not settle which way the effect goes"
+        f"for {metric}, the test rules out an effect of exactly {test.null:g}, but not every effect "
+        "above and below it, so the data do not settle which way the effect goes"
     )
     details = {"metrics": metric, "null": test.null}
     return [Note("direction_not_settled", message, metric, arm, details=details)]
