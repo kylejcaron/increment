@@ -383,6 +383,9 @@ def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -
                 far = weigh(*rest, within.cells.bins, compared, kept[1])
                 if near is not None and far is not None:
                     break
+                if compared.size == 2:  # no two arms can both be weighed: the test stops here
+                    compared = compared[:0]
+                    break
                 leaving = int(np.argmin(np.minimum(ns, nr)[compared]))
             else:
                 thinner = min(under, key=lambda table: table.sum())
