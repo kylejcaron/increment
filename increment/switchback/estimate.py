@@ -229,7 +229,7 @@ def _jackknife(
     deleted, pulls = [], []
     for x, y in zip(forecast, outcome, strict=True):
         without = (n - 1) * (sxx - x * x) - (sx - x) ** 2
-        if not without:
+        if without <= Fraction(redraw.EPS) * (n - 1) * (sxx - x * x):
             return _without(known, "high_leverage", point)
         deleted.append(Fraction((sxx - x * x) * (sy - y) - (sx - x) * (sxy - x * y), without))
         pulls.append(Fraction(sxx - sx * x, without))  # by how much a unit's own error moves it
