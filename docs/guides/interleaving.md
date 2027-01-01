@@ -151,7 +151,7 @@ In simulated experiments of 2,000 users, a fifth of the clicked items were bough
 | 7 days | 5% | 53% | 87% | 80% |
 | 1 day | 5% | 7% | 33% | 100% |
 
-A fair answer is 5% in the first column, 2.5% in the second and 0% in the last. Where new drew more clicks and nothing else, and no order came anyway, it won in 2% of experiments at every limit.
+A fair answer is 5% in the first column, 2.5% in the second and 0% in the last. Where new drew more clicks and nothing else, and no order came anyway, it won in 2% of experiments at every limit. Another draw of simulated users moves these figures by up to about 5 points.
 
 Many orders long after their click are a sign of orders that come anyway, not a proof, as slow purchases look the same. Choose a limit before you look at the result by ranker, and only if you know that both rankers' items are bought about as fast.
 

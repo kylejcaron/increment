@@ -845,6 +845,7 @@ def _kind(frame: Any, column: str) -> str:
         return "text"
     # A pandas column of whole numbers with a gap is one of decimals, which pandas joins as well.
     whole = dtype.is_integer() or (dtype.is_numeric() and frame.implementation.is_pandas())
+    whole = whole and dtype != nw.UInt64  # which no other whole number is joined with
     return "a whole number" if whole else str(dtype)
 
 

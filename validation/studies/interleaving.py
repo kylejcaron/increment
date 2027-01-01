@@ -11,6 +11,8 @@ from validation._report import Figure, Measured, Section, Study, share
 
 PAGE = "docs/guides/interleaving.md"
 POOL, CHUNK = 100_000, 10_000  # users credited once per case; chunks bound memory
+# All experiments of a case come from its one pool, so another seed moves a figure by more than the
+# error printed beside it: by up to five points.
 EXPERIMENT, RUNS = 2_000, 2_000  # users per experiment; experiments per case
 VISITS, DAYS = 6, 28
 ITEMS, CANDIDATES, SHOWN = 200, 14, 10

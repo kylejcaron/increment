@@ -83,6 +83,8 @@ def test_whole_number_ids_of_two_sizes_are_the_same_ids():
     small = clicks.with_columns(pl.col("user", "request", "item").cast(pl.Int32))
     found = credit(shown.to_arrow(), small.to_arrow())
     assert found.counts == credit().counts
+    with pytest.raises(incr.InvalidArgument):  # no library joins these two
+        credit(shown.to_arrow(), clicks.with_columns(pl.col("item").cast(pl.UInt64)).to_arrow())
 
 
 def test_a_list_logged_twice_counts_once_and_one_that_contradicts_itself_is_left_out():
