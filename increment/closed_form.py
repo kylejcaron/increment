@@ -2,8 +2,8 @@
 that is likely enough.
 
 A plan compares two arms' means by their logarithms or, for a margin on the difference, by their
-difference. By the logarithms the estimate is Normal around the true log ratio, or Student over
-clusters; on the difference the test is Welch's. An increase multiplies the spread of a mean too, and
+difference. The analysis tests a log ratio with Welch's t over units and Student's t over clusters,
+and a difference with Welch's t. An increase multiplies the spread of a mean too, and
 a decrease leaves it, whichever needs more units; a rate has the variance of its own value. Section
 numbers are those of docs/development/methods/planning.md.
 """
@@ -79,6 +79,7 @@ class PlannedTest:
     moves: bool = (
         False  # whether an arm's error follows its observed mean, as a mean's and ratio's do
     )
+    welch: bool = False  # the analysis is Welch's t over units, which its power counts
 
     @property
     def null_lift(self) -> float:
@@ -207,24 +208,31 @@ class SizedPlan:
         """The chance that the test rejects."""
         if self.model.chance is not None:
             return self.model.chance(self, shift)
-        if self.model.test.scale == "diff":
-            return self._welch(shift)
-        away = self.away(shift)
+        away, test = self.away(shift), self.model.test
+        if test.scale == "diff":
+            return self._welch(shift, away if test.side == "greater" else -away)
         if self.model.moves:
             away = self._at_the_edge(shift, away)
-        return chance(away, self.model.test, self.df) if away else self.model.test.level
+        if not (self.model.welch and away) or math.isinf(away):
+            return chance(away, test, self.df) if away else test.level
+        sides = {"two-sided": (away, -away), "greater": (away,), "less": (-away,)}[test.side]
+        return min(1.0, sum(self._welch(shift, one) for one in sides))
 
-    def _welch(self, shift: Shift) -> float:
-        """The chance of Welch's test of the difference."""
+    def _terms(self, shift: Shift) -> tuple[tuple[float, float], tuple[float, float]]:
+        """Treatment's and control's parts of the estimate's variance over the larger one, so that
+        they stay in float range, with their units. Degrees of freedom and chances depend only on
+        their ratio."""
         logs = self.log_variances(shift.log_ratio)
-        # A common unit, other than 1 only where a float could not hold the larger term.
-        most, held = max(logs), LOG_LARGEST / 2.0
-        unit = (most - min(max(most, -held), held)) / 2.0
-        control, treatment = (math.exp(one - 2.0 * unit) for one in logs)
-        distance = shift.distance if self.model.test.side == "greater" else -shift.distance
-        gap = distance * math.exp(min(-unit, LOG_LARGEST))
+        top = max(logs)
+        control, treatment = (math.exp(one - top) for one in logs)
         units_c, units_t = self.units
-        return welch_chance(gap, (treatment, control), (units_t, units_c), self.model.test.tail)
+        return (treatment, control), (units_t, units_c)
+
+    def _welch(self, shift: Shift, away: float) -> float:
+        """The chance of Welch's test with the truth `away` standard errors beyond the null, on the
+        test's side."""
+        terms = self._terms(shift)
+        return welch_chance(away * math.sqrt(sum(terms[0])), *terms, self.model.test.tail)
 
     def _at_the_edge(self, shift: Shift, away: float) -> float:
         """`away` where it is less by the error that the analysis has when it just rejects.
@@ -232,24 +240,30 @@ class SizedPlan:
         That error comes from the means observed, and at the edge of rejecting the effect is seen
         smaller than it is: a small treatment arm that falls short has a larger error than planned.
         """
-        beyond = critical(self.model.test.tail, self.df)
+        (treatment, control), units = self._terms(shift)
+        df = planned_df((treatment, control), units) if self.model.welch else self.df
+        beyond = critical(self.model.test.tail, df)
         if not beyond < abs(away) < math.inf:
             return away
-        control, treatment = (math.exp(one) for one in self.log_variances(shift.log_ratio))
-        variance, full = control + treatment, abs(shift.distance)
-        way = 2.0 * math.copysign(1.0, shift.distance) / variance
+        log_control, log_treatment = self.log_variances(shift.log_ratio)
+        log_variance = self.log_variance(shift.log_ratio)
+        share_c = math.exp(log_control - log_variance)
+        share_t = math.exp(log_treatment - log_variance)
+        full, sign = abs(shift.distance), math.copysign(1.0, shift.distance)
 
         def error(short: float) -> float:  # when the effect is seen this much smaller than it is
-            moved = treatment * way * short, -control * way * short
-            if max(moved) > LOG_LARGEST:
-                return math.inf
-            return math.sqrt(treatment * math.exp(moved[0]) + control * math.exp(moved[1]))
+            log_sum = np.logaddexp(
+                log_treatment + 2.0 * sign * short * share_t,
+                log_control - 2.0 * sign * short * share_c,
+            )
+            half = float(log_sum) / 2.0
+            return math.exp(half) if half < LOG_LARGEST else math.inf
 
         low, high = 0.0, full  # the shortfall at which the effect seen is `beyond` errors
         for _ in range(50):
             middle = (low + high) / 2.0
             low, high = (low, middle) if full - middle < beyond * error(middle) else (middle, high)
-        return math.copysign(min(abs(away), beyond + low / math.sqrt(variance)), away)
+        return math.copysign(min(abs(away), beyond + abs(away) * low / full), away)
 
     def log_variance(self, log_ratio: float) -> float:
         """The logarithm of the variance of the estimate over control's mean (§2.1 step 3)."""
@@ -308,6 +322,13 @@ def chance(away: float, test: Test, df: float | None) -> float:
     return min(1.0, sum(_student_tail(beyond, df, one) for one in sides))
 
 
+def planned_df(terms: tuple[float, float], units: tuple[float, float]) -> float:
+    """Welch's degrees of freedom of the planned terms: treatment's and control's parts of the
+    variance, and their units."""
+    (a, b), (u_t, u_c) = terms, units
+    return welch_df(math.sqrt(a), u_t - 1, math.sqrt(b), u_c - 1)
+
+
 def welch_chance(
     gap: float, terms: tuple[float, float], units: tuple[float, float], tail: float
 ) -> float:
@@ -321,7 +342,7 @@ def welch_chance(
     (a, b), (u_t, u_c) = terms, units
     error = math.sqrt(a + b)
     if min(units) >= SMALL_ARM:
-        df = welch_df(math.sqrt(a), u_t - 1, math.sqrt(b), u_c - 1)
+        df = planned_df(terms, units)
         return chance(gap / error, Test(tail, "greater"), df)
     critical(tail, min(units) - 1)  # refuses a level that no quantile serves
     x, w_x = _variances(u_t)
@@ -518,9 +539,28 @@ class Effects:
             # past the peak a larger decrease is harder to find
             at_peak = math.expm1(math.log1p(model.null_lift) - peak) / model.uptake
             best = max(best, at_peak)
+            if self.power(best) < model.target:
+                # with Welch's t in tiny arms the power peaks elsewhere
+                best = max(best, self._highest(), key=self.power)
         if (most := self.power(best)) < self.model.target:
             self.refuse("unattainable", reached=most)
         return best
+
+    def _highest(self) -> float:
+        """The decrease found most often, the smallest one among those found as often as asked.
+
+        A coarse grid from the null to the farthest lift, refined around its best point.
+        """
+        low, high = self.nearest, self.farthest()
+        for _ in range(4):
+            tried = np.linspace(low, high, 17).tolist()
+            powers = [self.power(lift) for lift in tried]
+            passing = (at for at, power in enumerate(powers) if power >= self.model.target)
+            at = next(passing, int(np.argmax(powers)))
+            if powers[at] >= self.model.target:
+                break
+            low, high = tried[max(at - 1, 0)], tried[min(at + 1, 16)]
+        return tried[at]
 
     def refuse(self, reason: str, **details: object) -> NoReturn:
         """Say that no effect is the answer."""
