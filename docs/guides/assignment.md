@@ -163,7 +163,7 @@ shape: (3, 4)
 └───────────┴───────┴──────┴──────┘
 ```
 
-`w.arms` holds everybody's weights. Those are the weights of the call without `vary_by=`, unless the table shows that arms were handed out by a property: then each arm's results are compared within that property's values, and a note (`compared_within_property`) names it. Without that, an arm given mostly to one kind of user would be credited with that kind's behaviour. `w.to_frame()` gives a row for everybody, with an empty `segment`, and a row for each group: its `units`, and each arm's weight. The bandit found `plan=free` and `plan=pro`, and no split on `visits`, because each visit count buys alike within a plan.
+`w.arms` holds everybody's weights. Those are the weights of the call without `vary_by=`, unless the table shows that arms were handed out by a property: then each arm's results are compared within that property's values; the note (`compared_within_property`) names the property, and the arms whose results stay as they come, such as one seen at few of its values, like one that entered last week. Without that, an arm given mostly to one kind of user would be credited with that kind's behaviour. `w.to_frame()` gives a row for everybody, with an empty `segment`, and a row for each group: its `units`, and each arm's weight. The bandit found `plan=free` and `plan=pro`, and no split on `visits`, because each visit count buys alike within a plan.
 
 **Each unit's weights.** `w.to_frame(units)` gives one row for each row of `units`: every column of `units` in its order, then `segment`, then each arm's weight, the share of traffic that arm gets for that unit. `values="expected"` gives the rule's belief of each arm's average in the unit's group: a belief for steering, not a measured effect.
 
@@ -236,4 +236,4 @@ w.for_unit({"plan": "gold", "visits": 2}).arms
 
 **Which call.** `incr.targeting.rule` is for a finished two-arm experiment: it fits one regression of the effect on the columns and checks it on users the fit never saw. `vary_by=` on a bandit is for one still running: it finds the groups of units whose results point to other weights, and gives each its own. One fits a model; the other finds groups. [Targeting](targeting.md) has the same choice.
 
-**Limit.** The limits of a bandit's weights are in [limitations](../limitations.md#assignment-and-bandits).
+**Limit.** [Limitations](../limitations.md#assignment-and-bandits) says what a group's chances are worth, when a group is found by chance, and what a call costs.

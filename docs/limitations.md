@@ -174,6 +174,27 @@ What a check cannot show:
 
 - Weights steer traffic; they do not measure how much better an arm is. Data collected while they change is not an ordinary experiment.
 - With 12 results the chance of having picked the right arm read 0.65 and was right half of the time.
+- Groups gain where the best arm differs by a lot, and little or late where it differs weakly or smoothly. Regret by groups, as a ratio of the regret with one set of weights, after 10 updates:
+
+| case | 2,000 units | 20,000 units | 200,000 units |
+|---|---|---|---|
+| plan_strong | 0.960 | 0.512 | 0.385 |
+| plan_weak | 0.999 | 0.932 | 0.426 |
+| from_6 | 0.952 | 0.475 | 0.369 |
+| smooth | 0.993 | 0.930 | 0.592 |
+| pro_5 | 1.000 | 0.989 | 0.564 |
+
+  At 2,000 units the ratio is near 1: little to gain. Where the difference is strong it is about half at 20,000 units (0.512 and 0.475). Where no unit's best arm differs, the worst ratio is 1.016 (visits_mult, 20,000 units, 50 updates).
+- Where no unit's best arm differs, a group can appear by chance. The largest share of updates at which a group appears after none is 0.0133 at 2,000 and 20,000 units (visits_mult, 20,000, 10 updates), and 10.7% of bandits have a group at some time in that row. With visits_mult at 200,000 units, groups appear at 1.56% of updates, in 12.0% of bandits.
+- The share of groups reading 0.9 or more that are right is 0.968 to 1.000 where best arms differ, at 20,000 units (pro_5 lowest, plan_strong highest). Where no unit's best arm differs it is 0.35 to 0.83 at 2,000 and 20,000 units (one_arm 0.556 and 0.579), so a confident reading there is often wrong.
+- Later traffic on the right arm, for the hard_clean case where the cheap arm fails the bar on hard work, one set against groups: 0.358 to 0.541 at 408 units, 0.327 to 0.942 at 2,000, 0.320 to 0.950 at 20,000. Where the bar is passed (kind_flat, not_clean_cost, hard_cost) the difference is from -0.001 to 0.000.
+- A column of 50 values added to the properties raises plan_strong's regret ratio at 20,000 units to 0.564 (0.512 without it in the Regret table). Where no unit's best arm differs, the regret ratio stays within 0.999 to 1.007, and the share of updates with a group falls (visits_mult at 20,000 units: 0.012 to 0.006).
+- A third arm joining after the fifth update: groups appear at 13.0% of updates and in every bandit with plan_strong, and the regret ratio after it joins is 0.415. With visits_mult groups appear at 1.6% of updates and in 14.0% of bandits, and the ratio after it joins is 1.025.
+- A call on 1,000,000 units with five properties and three arms takes 1.03 s (least of three timed calls, on Apple M3 Pro, 12 cores, 36 GB, Python 3.12.11, polars 2.2.0). Measured apart, on the same machine while other work ran, with 21,000 combinations of the five properties' values: about 1.3 s with one flagged property, 1.8 s with two, 3.3 s with three, and over a minute with all five. The time grows with the combinations of the flagged properties' values.
+- Groups serve units only in the process that called `bandit_weights`; a configuration cannot carry them yet.
+- A property that arms were handed out by must stay in `vary_by=`; without it the handing out goes unseen.
+- An arm seen at few values of such a property is judged on its raw results, as a call without `vary_by=` would judge it, and is credited with its values' level where its outcome moves.
+- Results are compared within the values the package cuts a property into, so a number's effect within one of its ten bands is not removed.
 
 ### Warehouses
 
