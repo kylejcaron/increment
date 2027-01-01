@@ -652,6 +652,13 @@ def test_a_window_on_a_misspelled_name_is_the_unknown_column_refusal(metric, log
     assert caught.value.code == "unknown_column"
 
 
+def test_a_window_on_the_day_of_exposure_is_refused_as_a_log_column(logs):
+    """The day of exposure is a column the log has, so a window on it is refused, not dropped."""
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(exposures(logs, {}), control="a", metrics=[incr.mean("exposed_day", days=7)])
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", "days")
+
+
 def test_a_band_the_metric_asks_that_the_measure_does_not_have_is_refused(logs):
     """The refusal names both bands."""
     measures = {"r": measure.occurred(logs[1], band=(7, 14))}
