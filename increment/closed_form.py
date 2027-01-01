@@ -494,8 +494,6 @@ class Effects:
         e^(rd) (rd - 2) = 2 B / A (§2.3.1), by Lambert's W. Above control's own mean the variance of
         a mean is constant, so the peak is not there.
         """
-        if self.model.rising:
-            return math.inf
         control, treatment = map(math.log, self.arms.analysed)
         log_null = math.log1p(self.model.null_lift)
         if not self.model.rate:
@@ -514,9 +512,9 @@ class Effects:
         """The lift found most often, refused when that is not often enough (§2.3 step 3)."""
         best = self.farthest()
         model = self.model
-        if self.sign < 0 and (peak := self.peak()) < math.inf:
+        if self.sign < 0 and not model.rising:
             # past the peak a larger decrease is harder to find
-            at_peak = math.expm1(math.log1p(model.null_lift) - peak) / model.uptake
+            at_peak = math.expm1(math.log1p(model.null_lift) - self.peak()) / model.uptake
             best = max(best, at_peak)
         if (most := self.power(best)) < self.model.target:
             self.refuse("unattainable", reached=most)
