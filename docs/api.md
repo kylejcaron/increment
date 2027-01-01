@@ -478,12 +478,17 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `trend=` | yes | yes | yes | yes | no | yes | no |
 | `Randomized(cluster=)` | yes | yes | yes | yes | no | no | no |
 | `Randomized(cluster=)` with looks | no | no | no | no | no | no | no |
+| `prior=` with looks | no | no | no | no | no | no | no |
+| `covariate=` of several columns with looks | no | no | no | no | no | no | no |
+| `margin_diff=` with `Sequential(method="exact")` | no | no | no | no | no | no | no |
 | `Sequential(method="exact")` | no | no | yes | yes | no | no | no |
 | `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
 | `Encouragement(...)` | yes | no | yes | no | no | no | no |
 | `Observational(...)` | yes | no | yes | yes | no | no | no |
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
+
+Looks take no `prior=` and no more than one covariate: drop the prior, or analyze once at the end. At looks with `Sequential(method="exact")` a guardrail takes `margin_lift=`, not `margin_diff=`. `incr.heterogeneity` takes no result with looks: run `incr.analyze(..., by=...)` without `sequential=`, then compare the segments of that result.
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=`, `trend=` or looks, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse. Whole clusters are read once, at an end fixed beforehand: `sequential=` is left out.
 

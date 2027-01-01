@@ -4,6 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- The "What combines" table lists what looks do not take: a prior, several covariates, `margin_diff=` with `Sequential(method="exact")`, and `incr.heterogeneity` on a result with looks, each with the way around it. The code already refused them; only the page was silent. No number changes.
 - `incr.dashboard.show` and `html` with `trend=[]` leave the day views out, and the page says why; before, `trend=[]` drew all three, as the default does. The default is unchanged.
 - `incr.analyze` over an `incr.Exposures` takes a metric's `days=` or `band=` when it is the window of its measure, so a spec planned with that window reads as it is. Another window is refused with both windows named. No number changes.
 - A metric's `days=` or `band=` on a column of the log, which has no window, is refused with the way that works, where it was dropped without a word. No number changes.
