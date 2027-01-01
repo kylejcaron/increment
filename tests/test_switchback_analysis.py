@@ -601,6 +601,31 @@ def test_a_margin_of_1e300_gives_the_limit_without_an_overflow_warning():
     assert row.p_value == 1 / 256
 
 
+def _ratio_rows(units, cycles, alpha):
+    law = Paired(shared=False, **ONE)
+    names = [f"u{i}" for i in range(units)]
+    design = draw(law, units=names, cycles=cycles, seed=1, control="control")
+    frame = design.to_frame("polars").with_columns(step=0).drop("arm")
+    rng = np.random.default_rng(1)
+    # A steady denominator, so that even a very low level does not call it weak.
+    y, w = rng.normal(5.0, 1.0, len(frame)), rng.normal(5.0, 0.01, len(frame))
+    table = frame.with_columns(y=pl.Series(y), w=pl.Series(w))
+    return incr.analyze(table, design=design, metrics=[incr.ratio("y", "w")], alpha=alpha)
+
+
+def test_a_t_row_at_a_level_below_any_redraw_is_judged_by_its_schedules_own_smallest_p():
+    """A ratio keeps Student's t, which no number of redraws bounds. 8 units of 14 cycles have
+    schedules of chance 2**-111, far below alpha 5e-5: its p-value is that of any other alpha. 4
+    units of 2 cycles have 2 / 2**8, and 4 cycles are the fewest with 2 / 2**16 below 5e-5."""
+    (low,), (usual,) = (_ratio_rows(8, 14, alpha).rows for alpha in (5e-5, 0.05))
+    assert (low.reason, low.p_value) == (usual.reason, usual.p_value)
+    assert low.diff_lower < usual.diff_lower < usual.diff_upper < low.diff_upper
+    short = _ratio_rows(4, 2, 5e-5)
+    assert short.rows[0].reason == "too_few_schedules"
+    (note,) = [one for one in short.notes if one.code == "too_few_schedules"]
+    assert (note.details["units"], note.details["cycles"]) == (None, 4)
+
+
 def test_a_ratio_where_the_law_cannot_reach_the_level_has_no_interval():
     design, table = one_cycle(
         Paired(shared=False, **ONE), [1, 0, 1, 0], 6.0 * np.tile([0, 1], 4) + NOISE[:8] + 10

@@ -24,7 +24,7 @@ CHUNK = 2000  # schedules whose summaries are read at once
 CELLS = 2**21  # random keys drawn at once for the subsets of a fixed count
 EPS = 2.0**-40  # a spread below this share of the mean square is none (§5)
 TOL = 1e-9  # the tolerance of which side of an observed statistic a schedule falls
-FLOOR = 1e-4  # the least p-value a smallest-p table gives
+FLOOR = 1e-4  # the least level that drawn schedules are read at
 FAR = 1e100  # past it a null's p-value is its limit to float precision, and squares would overflow
 SIDES = ("two-sided", "greater", "less")
 
@@ -78,22 +78,24 @@ def wide(law: Law, arm: str) -> bool:
 
 
 def least(panel: Panel, arm: str) -> Mapping[str, float]:
-    """The smallest p-value by side, without drawing: for rows that keep Student's t."""
+    """The smallest p-value by side, without drawing: for rows that keep Student's t, which no
+    number of drawn schedules bounds."""
     law, rows = panel.law, schedule.draws(panel)
     listed = None
     if len(law.treatments) > 1 and not law.paired:
         listed = _enumerated(law, arm, rows, _pairs(law, arm, rows))
-    return _least(panel, arm, None if listed is None else len(listed[0]))
+    return _least(panel, arm, None if listed is None else len(listed[0]), floor=0.0)
 
 
-def _least(panel: Panel, arm: str, listed: int | None) -> Mapping[str, float]:
+def _least(panel: Panel, arm: str, listed: int | None, floor: float = FLOOR) -> Mapping[str, float]:
     """A pair of several arms under a fixed count counts its own schedules where they are listed,
     as its positions move from draw to draw; every other law has its closed form."""
     law = panel.law
     if listed is not None and len(law.treatments) > 1 and not law.paired:
         m0, ma = law.controls, law.treated_periods[arm]
-        return {side: max(FLOOR, float(Fraction(_tied(m0, ma, side), listed))) for side in SIDES}
-    return {side: smallest_p(law, arm, len(panel.units), panel.cycles, side) for side in SIDES}
+        return {side: max(floor, float(Fraction(_tied(m0, ma, side), listed))) for side in SIDES}
+    size = len(panel.units), panel.cycles
+    return {side: smallest_p(law, arm, *size, side, floor) for side in SIDES}
 
 
 def _pairs(law: Law, arm: str, rows: np.ndarray) -> np.ndarray:
@@ -197,16 +199,18 @@ def _tied(m0: int, ma: int, side: str) -> int:
     return 2 if side == "two-sided" and m0 == ma else 1
 
 
-def smallest_p(law: Law, arm: str, units: int | None, cycles: int, side: str) -> float:
+def smallest_p(
+    law: Law, arm: str, units: int | None, cycles: int, side: str, floor: float = FLOOR
+) -> float:
     """The smallest p-value any data could give on one side, over the admitted schedules (§5).
 
     It is the chance of the rarest group of schedules whose statistics tie, over the chance of the
-    admitted ones, and never below FLOOR. `units` is None for a shared schedule.
+    admitted ones, and never below `floor`. `units` is None for a shared schedule.
     """
     draws = _draws(law, units, cycles)
     if law.paired:
-        return _paired_least(law.probability_ct, draws, side, shared=law.shared)
-    return _fixed_least(law.controls, law.treated_periods[arm], draws, side)
+        return max(floor, _paired_least(law.probability_ct, draws, side, shared=law.shared))
+    return max(floor, _fixed_least(law.controls, law.treated_periods[arm], draws, side))
 
 
 def _draws(law: Law, units: int | None, cycles: int) -> int:
@@ -223,33 +227,42 @@ def _fewest(reaches: Callable[[int], bool], cycles: int) -> int:
 
 
 def advice(
-    law: Law, arm: str, units: int | None, cycles: int, side: str, level: float
+    law: Law,
+    arm: str,
+    units: int | None,
+    cycles: int,
+    side: str,
+    level: float,
+    floor: float = FLOOR,
 ) -> dict[str, float | int | None]:
     """What the next experiment needs for an interval with an end (§5), by the first rule that applies.
 
     Own orders with fewer than three units get three. An uneven paired order gets probability 0.5,
     and the cycles that let the even law reach the level when it cannot at this size. A law that
     cannot reach the level gets the cycles that let it. Otherwise the draws were too few: one more
-    cycle, or one more unit for an own order. Unset parts are None.
+    cycle, or one more unit for an own order. Unset parts are None. `floor` is that of
+    `smallest_p`: 0 for a row of Student's t, whose level may lie below any a redraw is read at.
     """
     plan: dict[str, float | int | None] = {"probability": None, "units": None, "cycles": None}
     if not law.shared and units is not None and units < 3:
-        reached = smallest_p(law, arm, 3, cycles, side) < level
+        reached = smallest_p(law, arm, 3, cycles, side, floor) < level
         fewest = (
-            None if reached else _fewest(lambda c: smallest_p(law, arm, 3, c, side) < level, cycles)
+            None
+            if reached
+            else _fewest(lambda c: smallest_p(law, arm, 3, c, side, floor) < level, cycles)
         )
         return plan | {"units": 3, "cycles": fewest}
     if law.paired and law.probability_ct != 0.5:
-        even = _paired_least(0.5, _draws(law, units, cycles), side, shared=law.shared)
-        if even < level:
+
+        def even(c: int) -> float:
+            return max(floor, _paired_least(0.5, _draws(law, units, c), side, shared=law.shared))
+
+        if even(cycles) < level:
             return plan | {"probability": 0.5}
-        fewest = _fewest(
-            lambda c: _paired_least(0.5, _draws(law, units, c), side, shared=law.shared) < level,
-            cycles,
-        )
+        fewest = _fewest(lambda c: even(c) < level, cycles)
         return plan | {"probability": 0.5, "cycles": fewest}
-    if smallest_p(law, arm, units, cycles, side) >= level:
-        fewest = _fewest(lambda c: smallest_p(law, arm, units, c, side) < level, cycles)
+    if smallest_p(law, arm, units, cycles, side, floor) >= level:
+        fewest = _fewest(lambda c: smallest_p(law, arm, units, c, side, floor) < level, cycles)
         return plan | {"cycles": fewest}
     if law.shared or units is None:  # a shared schedule has no units
         return plan | {"cycles": cycles + 1}
@@ -279,7 +292,7 @@ def _paired_least(p: float, draws: int, side: str, *, shared: bool) -> float:
         if ends:
             candidates.append(_logsumexp(ends))
         rarest = min(candidates)
-    return max(FLOOR, math.exp(rarest - admitted))
+    return math.exp(rarest - admitted)
 
 
 def _logsumexp(values: list[float]) -> float:
@@ -307,7 +320,7 @@ def _fixed_least(controls: int, held: int, draws: int, side: str) -> float:
                 * ways
                 * math.comb(size - never - always, held - always) ** draws
             )
-    return max(FLOOR, float(Fraction(_tied(controls, held, side), number)))
+    return float(Fraction(_tied(controls, held, side), number))
 
 
 def pieces(

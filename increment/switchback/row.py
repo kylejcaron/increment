@@ -121,7 +121,8 @@ def _columns(
     plan: dict[str, float | int | None] = {"probability": None, "units": None, "cycles": None}
     short = row.reason in ("too_few_schedules", "common_schedule")
     if short and not law.coin and key.arm is not None:
-        plan = redraw.advice(law, key.arm, size[0], size[1], test.side, test.level)
+        floor = 0.0 if found.pieces is None else redraw.FLOOR
+        plan = redraw.advice(law, key.arm, size[0], size[1], test.side, test.level, floor)
     return {
         "p_se": p_se,
         "next_probability": plan["probability"],
