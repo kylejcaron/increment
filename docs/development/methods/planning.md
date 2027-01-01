@@ -65,7 +65,7 @@ A frame, a panel and a moments file carry no trigger: they plan the assigned uni
 
 #### Weeks of a past table
 
-A table with a row per unit and day with each unit's exposure, and an `Exposures`, also give a baseline for each whole week `w = 1..W` of the past, `W <= 12` (`pilot.week_edges`). Days count from the first day of entry, which is day 1. A metric with `missing="skip"` or `covariate_missing="mean"` has none, as both rules read every unit; nor have clusters, uptake, a quantile, several covariates or a category.
+A table with a row per unit and day with each unit's exposure, and an `Exposures`, also give a baseline for each whole week `w = 1..W` of the past, `W <= 12` (`pilot.week_edges`). Days count from the first day of entry, which is day 1. A metric with `missing="skip"` or `covariate_missing="mean"` has none, as both rules read every unit; nor have clusters, uptake, a quantile, several covariates or a category. A table of days that begins after some units entered has none either, as its early weeks hold mostly units whose first days are lacking; and a baseline changed with `dataclasses.replace` loses them, as a week's numbers would take the place of the changed ones.
 
 - **Edges.** Week `w` is observed through day `7w`. For a metric with a window, `7W` is at most the last day on which every column of the metric has a value (`DayPanel.recorded`), and in a log at most the last day its tables are complete: a week past it would count what is to come as nothing.
 - **Units.** With the plan's wait `a`, week `w` holds the units that entered by day `7w − a`. It is read if that day is no later than the last day of entry. A window that ends gives a unit one value for every week; otherwise a value is the sum, or "ever", through day `7w`.
