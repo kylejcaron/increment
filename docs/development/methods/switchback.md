@@ -79,7 +79,7 @@ For every law the estimate is a mean over **independent replicates**; the varian
 
 ### 2.1 Point, variance, degrees of freedom (paired and fixed-count laws)
 
-Point `x̄`, `M2 = Σ(x_i − x̄)²`, `SE = sqrt(M2) / sqrt(n−1) / sqrt(n)` (three separate square roots), `dof = n − 1` (`con:1242-1399`, `con:1286`). The statistic `t = (point − null)/SE` is judged against the schedules the law could have drawn (§4.2.1), not against Student t; only a cycle of more than 64 periods for control and the arm keeps the t. The arithmetic differs by law and changes the last bits:
+Point `x̄`, `M2 = Σ(x_i − x̄)²`, `SE = sqrt(M2) / sqrt(n−1) / sqrt(n)` (three separate square roots), `dof = n − 1` (`con:1242-1399`, `con:1286`). The statistic `t = (point − null)/SE` is judged against the schedules the law could have drawn (§4.2.1), not against Student t; only a cycle of more than 64 periods for control and the arm, which no 64-bit mask holds, keeps the t. The arithmetic differs by law and changes the last bits:
 
 - **Paired laws.** Each `x_i` is formed exactly and rounded once to a float (`sb:1689-1694`, `sb:1839-1840`). With replicates in text order of their key (unit text; block number as text) and `x_1` the first: `res_i = x_i − x_1`, `mean = fsum(res)/n`, `M2 = fsum((res_i − mean)²)`, point `= fsum(x_1, mean)` (`con:726-740`, `con:810-831`, `con:1277`).
 - **Fixed count.** Exact throughout: `x̄ = Σx_i / n` and `M2` as rationals, each rounded once (`uc:69-90`, `sb:2474-2476`). The exact `x̄` is kept as the test centre (§4.2).
@@ -126,8 +126,6 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 | any kind under a window law | as above | §2.5, §3.3, §3.4 | `switchback_window_welch_t` | `cres:100-106` |
 
 A ratio or a conversion with a forecast does not exist: it is refused (`adm:77-83`).
-
-A cycle with more than 64 periods for control and the arm keeps the t: a fixed-count mean in that case draws no schedule, since no 64-bit mask holds its positions, and is labelled `switchback_unit_t` (units) or `switchback_block_t` (shared blocks).
 
 **Arm levels.** Ratios and forecast adjustment use the exact per-replicate arm level of a column `V` (`fmet:239-275`); a paired or fixed-count lift divides by the window level of §4.5 instead: paired laws `L_a,i = (1/C) Σ_c ω_c V_a[i,c]` (unit) or `(1/U) Σ_u ω_b V_a[u,b]` (block); fixed count `L_T,i = S_T/(m·N)`, `L_C,i = S_C/((K−m)·N)`, `N = C` (unit) or `U` (block). `x_i = L_T,i − L_C,i`.
 
@@ -195,15 +193,13 @@ A one-sided row whose own level is `0.5` or more is refused (`decision.arm_decis
 
 The paired p-value is not a row field: it is computed when the result frame is built, and the frame has a `p_value` column only if some row is fixed-count, per-window, ratio or forecast-adjusted (`cres:1364-1376`). Significance is `p < α` where a residual p-value exists, else "the interval excludes the null" (`res:2885-2909`).
 
-A redrawn p-value is the share of schedules at least as far out as the estimate at the null. Past `1e100` scale units from the estimate (`redraw.FAR`), the p-value is the limit as the null goes far away (`redraw.limit_p`), so the null's square is never formed: a margin near `1e300` overflowed to `0.0` before. A schedule that leaves every replicate's contrast equal, decided in whole numbers, has `t = 0` when `|mean| <= 1e-9 · sqrt(max(1, mean², own))`, `own = p² + (pp + δ²qq)/n` being the replicates' own mean square, and `±∞` otherwise: the terms are divided by the largest of them, so rounding in a mean is of the size of `1`, however small the mean and the replicates themselves.
-
 #### 4.2.1 The test over the schedules (paired orders and fixed counts)
 
 **Schedules.** One set for each arm's pair against control, shared by its metrics. A paired law redraws each draw's order; a fixed count redraws which of the pair's positions carry the arm. A schedule is kept if the law admits it (§2.2, §2.3), so the chances of the rest are renormalised. Up to 4,096 schedules are all listed, each with its exact chance; above that 9,999 admitted ones are drawn from a fixed start, in at most 50 batches.
 
-**Pieces.** With the hypothesised effect `τ`, every treated kept window less `τ` is that window under control; under schedule `s` its treated windows get `τ` back. Each replicate contrast is then linear in `τ`, and with `δ = τ − x̄` it is `P_si + δ·Q_si`. Values are subtracted exactly, divided by their largest term, and only then made floats. With `p`, `q` the means over replicates and `pp`, `pq`, `qq` their centred sums, schedule `s` has `t_s(δ) = (p + δq) / sqrt((pp + 2δ pq + δ² qq)/(n(n−1)))`. A schedule without spread, decided in whole numbers, has `t = 0` when its mean is 0 and `±∞` otherwise.
+**Pieces.** With the hypothesised effect `τ`, every treated kept window less `τ` is that window under control; under schedule `s` its treated windows get `τ` back. Each replicate contrast is then linear in `τ`, and with `δ = τ − x̄` it is `P_si + δ·Q_si`. Values are subtracted exactly, divided by their largest term, and only then made floats. With `p`, `q` the means over replicates and `pp`, `pq`, `qq` their centred sums, schedule `s` has `t_s(δ) = (p + δq) / sqrt((pp + 2δ pq + δ² qq)/(n(n−1)))`. A schedule without spread, decided in whole numbers, has `t = 0` when `|mean| <= 1e-9 · sqrt(max(1, mean², own))`, `own = p² + (pp + δ²qq)/n` being the replicates' own mean square, and `±∞` otherwise: terms are at most 1, so rounding in a mean is of the size of `1`, however small the mean.
 
-**p-value.** At `τ = null` the observed `t = (x̄ − null)/SE` is compared with every `t_s`, within a relative `1e-9`, two-sided by `|t_s| ≥ |t|` and one-sided by sign. Listed schedules give the sum of the chances of those that hit; drawn ones `(1 + count)/(M + 1)`, with standard error `p_se = sqrt(p(1 − p)/M)`. The note `draws_near_level` says when `|p − α| < 2 p_se`.
+**p-value.** At `τ = null` the observed `t = (x̄ − null)/SE` is compared with every `t_s`, within a relative `1e-9`, two-sided by `|t_s| ≥ |t|` and one-sided by sign. Listed schedules give the sum of the chances of those that hit; drawn ones `(1 + count)/(M + 1)`, with standard error `p_se = sqrt(p(1 − p)/M)`. Past `1e100` scale units from the estimate (`redraw.FAR`) the p-value is its limit as the null goes far away, so that the null's square is never formed. The note `draws_near_level` says when `|p − α| < 2 p_se`.
 
 **Ends.** The interval holds the effects whose p-value is at least `α`: each end is the farthest such effect on its side. A p-value need not fall steadily from the estimate, so the ends are found from the points where a schedule's membership changes, the roots of `n(n−1) SE² (p + δq)² = δ² (pp + 2δ pq + δ² qq)`, and not by halving. A side whose p-value at the far limit (`τ → ∓∞`) is at least `α` has no end; there the schedules that hit are those with `qq = 0`, `q ≠ 0` and `|q| SE sqrt(n) ≥ sqrt(pp/(n−1))`.
 
@@ -229,7 +225,7 @@ A guardrail needs an explicit non-neutral direction and a margin. A metric of a 
 
 A primary is tested at `alpha / (primaries × treatment arms)`: the largest float not above the exact quotient of `F(alpha)`. Guardrails and unplanned metrics keep `alpha`. The arm count is 1 for two-arm designs. Unavailable rows carry the same level.
 
-A redrawn switchback's mean or unadjusted conversion needs a level above `redraw.FLOOR = 1e-4`, the least p-value a schedule gives. At or below it the call is refused with `out_of_range` on `alpha`, before data is read, and the route names the least alpha that clears the lowest of those levels, over every metric listed (`_smallest_alpha`). A coin, a ratio, an adjusted mean and a wide fixed count keep Student's t and are not checked. Their rows are judged by the law's own smallest p-value, without that floor, which belongs to the drawn schedules: `too_few_schedules`, and the advice for it, compare the level with the unfloored value.
+A redrawn switchback's mean or unadjusted conversion needs a level above `redraw.FLOOR = 1e-4`, the least p-value a schedule gives. At or below it the call is refused with `out_of_range` on `alpha`, before data is read, and the route names the least alpha that clears the lowest of those levels, over every metric listed (`_smallest_alpha`). A coin, a ratio, an adjusted mean and a wide fixed count keep Student's t and are not checked.
 
 An interval end that is missing gives advice for the next run (`redraw.advice`): an uneven paired order gets control-first probability `0.5`, and cycles or units that let the law reach the level at the size it has; a law that cannot reach the level gets the cycles that let it; otherwise one more cycle or one more unit. Under a fixed count these sizes are the fewest that can do, not a promise: whether an end exists also depends on the schedule drawn and on the data, and the note says "at least".
 

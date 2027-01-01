@@ -69,16 +69,14 @@ def estimate(
         refuse("not_representable", field="metrics", value=measure.name, route=route, reason=reason)
     if draws is None or found.reason is not None:
         return found
-    if (
-        measure.kind == "ratio" or measure.covariate or wide
-    ):  # still Student's t: no schedules drawn
+    if adjusts or wide:  # still Student's t: no schedules drawn
         return replace(found, least=redraw.least(panel, arm))
     schedules = draws()
     pieces = redraw.pieces(panel, measure, arm, schedules, found.centre)
     return replace(found, least=schedules.least, pieces=pieces)
 
 
-def method_of(panel: Panel, measure: PeriodValues, *, wide: bool = False) -> str:
+def method_of(panel: Panel, measure: PeriodValues, *, wide: bool) -> str:
     """The word for how a metric is estimated under the law."""
     if panel.law.coin:
         return METHODS["windows"]
@@ -127,15 +125,11 @@ def _difference(
 ) -> SwitchbackEstimate:
     """The mean contrast of the replicates and its Student-t error (§2.1)."""
     contrasts, n = top - bottom, len(top)
-    total = int(contrasts.sum())
-    spread = n * int((contrasts * contrasts).sum()) - total * total
-    centre = unit * Fraction(total, n)
+    centre = unit * Fraction(int(contrasts.sum()), n)
     point = float(centre)
     if n < 2:
         return _without(known, "too_few_repeats", point)
-    variance = unit * unit * Fraction(spread, n * n * (n - 1))
-    if levels.spreadless(top, bottom, unit, held):
-        variance = ZERO
+    variance = levels.variance(top, bottom, unit, held)
     se = root(variance) if variance else 0.0
     if se is None:
         raise OverflowError

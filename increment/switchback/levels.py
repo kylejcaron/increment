@@ -69,11 +69,12 @@ def square(values: np.ndarray) -> Fraction:
     return Fraction(int((values * values).sum()), values.size)
 
 
-def spreadless(top: np.ndarray, bottom: np.ndarray, unit: Fraction, held: Exact) -> bool:
-    """Whether the replicates' contrasts differ by less than rounding leaves: a row without spread
-    is tested all the same, and its interval is the estimate."""
+def variance(top: np.ndarray, bottom: np.ndarray, unit: Fraction, held: Exact) -> Fraction:
+    """The variance of the replicates' mean contrast; none where they differ by less than rounding
+    leaves."""
     contrasts, n = top - bottom, len(top)
-    total = int(contrasts.sum())
-    spread = n * int((contrasts * contrasts).sum()) - total * total
-    variance = unit * unit * Fraction(spread, n * n * (n - 1))
-    return variance <= held.least(unit**2 * (square(top) + square(bottom))) / n
+    spread = n * int((contrasts * contrasts).sum()) - int(contrasts.sum()) ** 2
+    found = unit * unit * Fraction(spread, n * n * (n - 1))
+    return (
+        found if found > held.least(unit**2 * (square(top) + square(bottom))) / n else Fraction(0)
+    )

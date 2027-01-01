@@ -16,7 +16,6 @@ from increment.switchback.types import (
     Law,
     Panel,
     PeriodValues,
-    Pieces,
     SwitchbackEstimate,
 )
 
@@ -24,6 +23,7 @@ FEW_WINDOWS = 40  # an arm with fewer windows than this is warned about
 FEW_REPEATS = 20  # and so is a test on fewer units or blocks
 FEW_EVENTS = 10  # and so is a conversion, where one arm has under two thirds of the other's windows
 WITHOUT_POINT = "unsupported_construction"
+NOT_ENDED = ("too_few_schedules", "common_schedule")  # what the next experiment can mend
 
 
 def cut(
@@ -74,14 +74,11 @@ def _cut(
             p = p_value(math.inf if off > 0 else -math.inf, found.df, test.side)
         decisive = (lower, upper)
     else:
-        try:
-            p = redraw.p_value(found.pieces, found.se, off, test.side)
-        except OverflowError:  # the null lies past every float: the p-value at its limit
-            p = redraw.limit_p(found.pieces, found.se, test.side, -1 if off > 0 else 1)
+        p = redraw.p_value(found.pieces, found.se, off, test.side)
         lower, upper = redraw.ends(found.pieces, found.se, test.side, test.level)
         decisive = {"two-sided": (lower, upper), "greater": (lower,), "less": (upper,)}[test.side]
     if None in decisive:  # the interval is open where the test needs it
-        reason = _without_end(found.pieces, found.least, test)
+        reason = _without_end(law, found, test)
         diff = Effect(found.point, found.se, found.df)
     else:
         diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
@@ -118,17 +115,10 @@ def _columns(
     p_se = None
     if found.pieces is not None and found.pieces.classes is None and row.p_value is not None:
         p_se = math.sqrt(row.p_value * (1 - row.p_value) / len(found.pieces.p))
-    plan: dict[str, float | int | None] = {"probability": None, "units": None, "cycles": None}
-    short = row.reason in ("too_few_schedules", "common_schedule")
-    if short and not law.coin and key.arm is not None:
-        floor = 0.0 if found.pieces is None else redraw.FLOOR
-        plan = redraw.advice(law, key.arm, size[0], size[1], test.side, test.level, floor)
-    return {
-        "p_se": p_se,
-        "next_probability": plan["probability"],
-        "next_units": plan["units"],
-        "next_cycles": plan["cycles"],
-    }
+    plan = dict.fromkeys(("probability", "units", "cycles"))
+    if row.reason in NOT_ENDED:
+        plan = redraw.advice(law, key.arm, *size, test.side, test.level)
+    return {"p_se": p_se, **{f"next_{name}": value for name, value in plan.items()}}
 
 
 def _holds(lower: float | None, upper: float | None, test: Test) -> bool:
@@ -138,12 +128,11 @@ def _holds(lower: float | None, upper: float | None, test: Test) -> bool:
     return low and high
 
 
-def _without_end(pieces: Pieces | None, least: Mapping[str, float] | None, test: Test) -> str:
+def _without_end(law: Law, found: SwitchbackEstimate, test: Test) -> str:
     """Why an end the test needs is missing: too few schedules can stop the effects, or the law's
     schedules tie at every size the row has (§5)."""
-    if pieces is None or least is None:
-        raise ValueError("a schedule's end is missing without its pieces")
-    if pieces.few_units or least[test.side] >= test.level or not pieces.uneven:
+    few_units = not law.shared and found.pieces.n < 3
+    if few_units or found.least[test.side] >= test.level or not law.uneven:
         return "too_few_schedules"
     return "common_schedule"
 

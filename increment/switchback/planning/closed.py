@@ -95,26 +95,16 @@ class Orders:
         """That a cycle runs control first; None: a fixed count."""
         return self.law.probability_ct
 
-    @property
-    def periods(self) -> tuple[int, int, int] | None:
-        """A fixed count's periods of control, the arm and the others; None: paired orders."""
-        law = self.law
-        if law.paired:
-            return None
-        count = law.treated_periods[self.arm]
-        return law.controls, count, law.periods - law.controls - count
-
     def level_run(self, design: Design, test: Test) -> float:
         """The level the analysis' test has at this size: 0 where it cannot reject.
 
         Where every schedule is as likely as any other, p-values are multiples of the smallest, so a
-        test rejects at the largest one below its level. Without the floor of the redraws: a level
-        at or below it is refused where schedules are drawn, and a row of Student's t has none.
+        test rejects at the largest one below its level.
         """
         law = self.law
 
         def smallest(units: int | None, cycles: int) -> float:
-            return redraw.smallest_p(law, self.arm, units, cycles, test.side, 0.0)
+            return redraw.smallest_p(law, self.arm, units, cycles, test.side)
 
         # The smallest p-value only falls with size, and its exact count grows with the draws.
         cycles = min(design.cycles, DRAWS)
@@ -124,8 +114,7 @@ class Orders:
             step = smallest(design.units, design.cycles)
         if step >= test.level:
             return 0.0
-        uneven = law.paired and law.probability_ct != 0.5
-        if uneven or redraw.wide(law, self.arm) or step < FINE * test.level:
+        if law.uneven or redraw.wide(law, self.arm) or step < FINE * test.level:
             return test.level
         return (math.ceil(test.level / step * (1.0 - ROUNDING)) - 1) * step
 
@@ -162,9 +151,10 @@ class Orders:
         Independent units have the second beside a power that leaves it out.
         """
         draws = design.cycles * (1 if self.shared else design.units)
-        if self.periods is not None:
-            control, arm, others = self.periods
-            unusable = positions_lost(control, (arm,), others, draws)
+        law = self.law
+        if not law.paired:
+            control, arm = law.controls, law.treated_periods[self.arm]
+            unusable = positions_lost(control, (arm,), law.periods - control - arm, draws)
             usable = 1.0 - unusable
         else:
             usable, unusable = split_chances(draws, self.chance, shared=self.shared)

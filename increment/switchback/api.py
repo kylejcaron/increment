@@ -1,7 +1,7 @@
 """What the core calls of a switchback: its rules on a spec, reader, cells, sizing and loader."""
 
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import cache, partial
@@ -17,12 +17,10 @@ from increment.plan import first_test
 from increment.spec import Spec
 from increment.switchback import levels, redraw, row, schedule
 from increment.switchback.declare import named
-from increment.switchback.estimate import METHODS, estimate
+from increment.switchback.estimate import estimate
 from increment.switchback.panel import read_panel, with_forecasts
 from increment.switchback.schedule import Schedule, admit, counts, windows
 from increment.switchback.types import Law, Panel, SwitchbackEstimate
-
-SCHEDULED = {METHODS["units"], METHODS["blocks"]}  # tested over the schedules their law could draw
 
 # Columns of a default frame that no switchback ever fills (docs/api.md journey 6).
 unfilled = ("treatment",)
@@ -180,14 +178,13 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
         for m in panel.measures
         for arm in law.treatments
     }
-    # Only the t-tests are named as approximations; a schedule's test is exact.
-    t_methods = {METHODS[kind] for kind in ("windows", "ratio", "forecast", "units_t", "blocks_t")}
     tested: dict[str, dict[str, set[str]]] = {}
     for metric in spec.metrics:
         test = first_test(metric, spec, len(law.treatments))
         for arm in law.treatments:
             one = found[metric.name, arm]
-            if one.method in t_methods and row.untested(one, test, law) is None:
+            # Only the t-tests are named as approximations; a schedule's test is exact.
+            if one.pieces is None and row.untested(one, test, law) is None:
                 tested.setdefault(arm, {}).setdefault(metric.name, set()).add(one.method)
     remote = is_ibis_table(data)
     return Reading(
@@ -241,44 +238,39 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
         key = Key(metric.name, arm)
         cut = partial(row.cut, key, one, _level(one), counts(panel, arm), panel.law, size)
         test = first_test(metric, spec, len(panel.law.treatments))
-        notes += _near_level(cut, one, test, metric.name, arm)
-        notes += _unsettled(cut, one, test, metric.name, arm)
+        if one.pieces is not None:
+            notes += _borderline(cut(test), len(one.pieces.p), test)
         found.append(Cell(key, cut, notes=tuple(notes)))
     return found
 
 
-def _near_level(
-    cut: Callable[[Test], Row], found: SwitchbackEstimate, test: Test, metric: str, arm: str
-) -> list[Note]:
-    """A p-value within twice its standard error of the level is borderline: it is known only to
-    that error, which the note names (§5)."""
-    if found.pieces is None:
-        return []
-    one = cut(test)
-    se = one.extra.get("p_se")
-    if one.p_value is None or se is None or abs(one.p_value - test.level) >= 2 * float(se):
-        return []
-    message = (
-        f"the p-value, {one.p_value:.4f}, comes from {len(found.pieces.p):,} drawn schedules, and "
-        f"the level lies within twice its standard error, {float(se):.4f}, of it: borderline"
-    )
-    details = {"p_value": one.p_value, "p_se": float(se)}
-    return [Note("draws_near_level", message, metric, arm, details=details)]
+def _borderline(one: Row, schedules: int, test: Test) -> list[Note]:
+    """What a schedule test leaves open (§5): a p-value within twice its standard error of the
+    level, and a null ruled out while the interval holds it, so that no direction is settled."""
+    (metric, arm), notes, se = one.key[:2], [], one.extra["p_se"]
+    if se is not None and abs(one.p_value - test.level) < 2 * se:
+        message = (
+            f"the p-value, {one.p_value:.4f}, comes from {schedules:,} drawn schedules, and "
+            f"the level lies within twice its standard error, {se:.4f}, of it: borderline"
+        )
+        details = {"p_value": one.p_value, "p_se": se}
+        notes.append(Note("draws_near_level", message, metric, arm, details=details))
+    if one.rejected and one.direction is None:
+        message = (
+            f"for {metric}, the test rules out an effect of exactly {test.null:g}, but not every "
+            "effect above and below it, so the data do not settle which way the effect goes"
+        )
+        details = {"metrics": metric, "null": test.null}
+        notes.append(Note("direction_not_settled", message, metric, arm, details=details))
+    return notes
 
 
 def remarks(rows: Sequence[Row]) -> list[Note]:
-    """Notes on the finished rows: the next experiment that a row without an interval end needs."""
-    return _plans(rows)
-
-
-NOT_ENDED = ("too_few_schedules", "common_schedule")
-
-
-def _plans(rows: Sequence[Row]) -> list[Note]:
-    """For each arm and reason, the metrics that lack an interval end, with their shared advice."""
+    """Notes on the finished rows: the next experiment that a row without an interval end needs, for
+    each arm and reason, with the metrics that share the advice."""
     groups: dict[tuple[str | None, str, bool, bool, tuple[object, ...]], list[str]] = {}
     for one in rows:
-        if one.reason not in NOT_ENDED:
+        if one.reason not in row.NOT_ENDED:
             continue
         keys = ("next_probability", "next_units", "next_cycles")
         plan = tuple(one.extra.get(name) for name in keys)
@@ -289,12 +281,8 @@ def _plans(rows: Sequence[Row]) -> list[Note]:
             names.append(one.key.metric)
     notes = []
     for (arm, reason, shared, paired, plan), names in groups.items():
-        details = {
-            "metrics": ", ".join(names),
-            "probability": plan[0],
-            "units": plan[1],
-            "cycles": plan[2],
-        }
+        parts = zip(("probability", "units", "cycles"), plan, strict=True)
+        details = {"metrics": ", ".join(names), **dict(parts)}
         message = _plan_message(" or ".join(names), plan, shared=shared, paired=paired)
         notes.append(Note(reason, message, None, arm, details=details))
     return notes
@@ -322,24 +310,6 @@ def next_run(plan: tuple[object, ...], *, shared: bool, paired: bool) -> str:
     if plan[2] is not None:
         parts.append(f"{least}{plan[2]} {'shared blocks' if shared else 'cycles for each unit'}")
     return " and ".join(parts)
-
-
-def _unsettled(
-    cut: Callable[[Test], Row], found: SwitchbackEstimate, test: Test, metric: str, arm: str
-) -> list[Note]:
-    """Where the test rules out its null but the interval holds it, the direction is not settled:
-    the note names the null ruled out (§5)."""
-    if found.pieces is None:
-        return []
-    one = cut(test)
-    if one.method not in SCHEDULED or not one.rejected or one.direction is not None:
-        return []
-    message = (
-        f"for {metric}, the test rules out an effect of exactly {test.null:g}, but not every effect "
-        "above and below it, so the data do not settle which way the effect goes"
-    )
-    details = {"metrics": metric, "null": test.null}
-    return [Note("direction_not_settled", message, metric, arm, details=details)]
 
 
 def _level(found: SwitchbackEstimate) -> float | None:

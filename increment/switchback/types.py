@@ -33,6 +33,11 @@ class Law:
         return self.probability_ct is not None
 
     @property
+    def uneven(self) -> bool:
+        """Whether one order of a cycle is likelier than the other."""
+        return self.paired and self.probability_ct != 0.5
+
+    @property
     def chance(self) -> Fraction:
         """The order chance as the user typed it: 0.2 is 1/5, not the float nearest to it."""
         return Fraction(str(self.probability_ct))
@@ -133,8 +138,6 @@ class Pieces(NamedTuple):
         [int, Fraction], bool
     ]  # whether schedule i has no spread at effect tau, exactly
     ends: dict  # the ends already found, by side, level and standard error
-    uneven: bool  # a paired order whose control-first probability is not one half
-    few_units: bool  # own orders with fewer than three units
 
 
 @dataclass(frozen=True, slots=True)

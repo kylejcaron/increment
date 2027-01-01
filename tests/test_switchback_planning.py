@@ -22,6 +22,7 @@ BLOCKS = Baseline.orders(Paired(probability=0.8, **SHARED), 4.0)
 BLOCK_LAW = Paired(probability=0.5, **SHARED)
 SKEW = Baseline.orders(Paired(probability=0.3, **OWN), 4.0, cycles=6)
 RATE = Baseline.conversion(FixedCount(periods=4, treated={"t": 2}, **OWN), 0.2)
+ARMS = Baseline.conversion(FixedCount(periods=4, treated={"a": 1, "b": 2}, **OWN), 0.2)
 
 
 # Power, by hand
@@ -162,18 +163,6 @@ def test_two_units_plan_by_the_law_alone_and_advise_a_third():
     assert incr.sample_size(base, diff=50.0, units=2).cycles >= 3  # 2 x 2 is 2/16; 2 x 3 is 2/64
 
 
-def test_a_plan_of_several_arms_reads_the_one_arm_count_and_says_so():
-    """Arm a holds 1 of the 4 periods beside 1 of control: 62 schedules of 6 draws by the one-arm
-    form (2/62); arm b holds 2 of 3: 540 (1/540). Its own schedules may be fewer, so the note."""
-    law = LAWS[2]  # FixedCount(periods=4, treated={"a": 1, "b": 2}), own orders
-    schedule, frame = _pilot(law, 40, 6)
-    base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
-    for units, cycles in ((3, 2), (30, 6)):
-        plan = incr.power(base, diff=1e6, units=units, cycles=cycles)
-        assert all(one.power > 0 for one in plan.arms.values())
-        assert "power_off_test" in [n.code for n in plan.notes]
-
-
 @pytest.mark.parametrize(
     ("base", "size", "probability"),
     [
@@ -184,11 +173,14 @@ def test_a_plan_of_several_arms_reads_the_one_arm_count_and_says_so():
         (Baseline.orders(BLOCK_LAW, 4.0), {"cycles": 12}, None),  # shared at 0.5: below 20 blocks
         (Baseline.orders(BLOCK_LAW, 4.0), {"cycles": 20}, "none"),
         (UNITS, {"units": 9, "cycles": 6}, "none"),  # own orders at 0.5: never
+        (ARMS, {"units": 3, "cycles": 2}, None),  # several arms: every size
+        (ARMS, {"units": 30, "cycles": 6}, None),
     ],
 )
 def test_a_plan_says_where_its_power_was_measured_away_from_the_tests(base, size, probability):
-    diff = 0.1 if base is RATE else 1.0
-    notes = [n for n in incr.power(base, diff=diff, **size).notes if n.code == "power_off_test"]
+    plan = incr.power(base, diff=0.1 if base in (RATE, ARMS) else 1.0, **size)
+    assert plan.power > 0  # at 3 x 2, arm a has 62 schedules by the one-arm form: 2/62
+    notes = [n for n in plan.notes if n.code == "power_off_test"]
     assert [n.details for n in notes] == (
         [] if probability == "none" else [{"probability": probability}]
     )

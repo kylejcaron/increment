@@ -279,9 +279,8 @@ def _few_schedules(
         return ()
     # Past the draws at which every law that is not extreme reaches its level, more add nothing.
     cycles = min(design.cycles, DRAWS)
-    plan = redraw.advice(law, arm, design.units, cycles, test.side, test.level, 0.0)
-    parts = plan["probability"], plan["units"], plan["cycles"]
-    what = next_run(parts, shared=law.shared, paired=law.paired)
+    plan = redraw.advice(law, arm, design.units, cycles, test.side, test.level)
+    what = next_run(tuple(plan.values()), shared=law.shared, paired=law.paired)
     two_units = "with two units the effects not ruled out often have no end"
     why = REASONS["too_few_schedules"] if unreachable else two_units
     return (Note("too_few_schedules", f"{why}: run {what}", arm=arm, details=plan),)
@@ -292,17 +291,16 @@ def _off_test(spread: Orders, design: Design) -> tuple[Note, ...]:
     law = spread.law
     if redraw.wide(law, spread.arm):
         return ()
-    uneven = law.paired and law.probability_ct != 0.5
     draws = design.cycles * (1 if law.shared else design.units)
     if law.shared:
-        off = uneven or design.cycles < 20
+        off = law.uneven or design.cycles < 20
     elif law.paired:
-        off = uneven or draws <= FEW_DRAWS
+        off = law.uneven or draws <= FEW_DRAWS
     else:  # of several arms the smallest p-value is that of one arm beside control alone
         off = len(law.treatments) > 1 or design.units < 20
     if not off:
         return ()
-    details = {"probability": 0.5 if uneven else None}
+    details = {"probability": 0.5 if law.uneven else None}
     few = "at so few draws the test can find far less than this plan says: see the guide's table"
     message = few if law.paired and draws <= FEW_DRAWS else NOTES["power_off_test"]
     return (Note("power_off_test", message, details=details),)

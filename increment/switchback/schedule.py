@@ -318,13 +318,13 @@ def draws(panel: Panel) -> np.ndarray:
     return arms.reshape(-1, panel.law.periods)
 
 
-def split_fits(law: Law, first: np.ndarray, draws: int) -> np.ndarray:
+def split_fits(law: Law, first: int | np.ndarray, draws: int) -> bool | np.ndarray:
     """Where the control-first count lies among the counts the split check accepts (§2.2)."""
     least, greatest = accepted_counts(draws, law.probability_ct)
     return (first >= least) & (first <= greatest)
 
 
-def both_orders(first: np.ndarray, draws: int) -> np.ndarray:
+def both_orders(first: int | np.ndarray, draws: int) -> bool | np.ndarray:
     """Where a shared schedule runs both orders in some cycle (§2.2)."""
     return (first > 0) & (first < draws)
 
@@ -334,20 +334,6 @@ def unsupported(treated: np.ndarray, control: np.ndarray, draws: int) -> np.ndar
     counts of draws per position, shape (..., periods) (§2.2)."""
     single = (treated == 0) | (treated == draws) | (control == 0) | (control == draws)
     return (treated + control > 0) & single
-
-
-def admitted(
-    law: Law,
-    first: np.ndarray | None,
-    treated: np.ndarray | None,
-    control: np.ndarray | None,
-    draws: int,
-) -> np.ndarray:
-    """Whether each candidate schedule passes the checks its law applies, from its summaries."""
-    if law.paired:
-        fits = split_fits(law, first, draws)
-        return fits & both_orders(first, draws) if law.shared else fits
-    return ~unsupported(treated, control, draws).any(-1)
 
 
 def unsupported_positions(panel: Panel, arm: str) -> list[int]:
@@ -425,10 +411,10 @@ def _fault(panel: Panel) -> tuple[str, object, str, str] | None:
     if law.paired:
         first = int((rows[:, 0] == 0).sum())
         shown = f"{first} of {n} control first"
-        if not split_fits(law, np.array([first]), n)[0]:
+        if not split_fits(law, first, n):
             reason = f"orders drawn with probability={law.probability_ct} do not split like this"
             return "implausible_split", shown, reason, "the probability the schedule was drawn with"
-        if law.shared and not both_orders(np.array([first]), n)[0]:
+        if law.shared and not both_orders(first, n):
             reason = "every cycle runs the same order, so nothing tells the arms from the periods"
             route = "more cycles, or a probability nearer 0.5"
             return "unsupported_schedule", shown, reason, route

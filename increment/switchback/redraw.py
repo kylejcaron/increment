@@ -5,7 +5,8 @@ docs/development/methods/switchback.md.
 
 import itertools
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
+from dataclasses import replace
 from fractions import Fraction
 from functools import lru_cache
 from typing import NamedTuple
@@ -13,7 +14,7 @@ from typing import NamedTuple
 import numpy as np
 
 from increment.switchback import schedule
-from increment.switchback.levels import code, levels, spreadless
+from increment.switchback.levels import code, levels, variance
 from increment.switchback.numeric import Exact, accepted_counts
 from increment.switchback.types import Law, Panel, PeriodValues, Pieces
 
@@ -25,7 +26,7 @@ CHUNK = 2000  # schedules whose summaries are read at once
 CELLS = 2**21  # random keys drawn at once for the subsets of a fixed count
 EPS = 2.0**-40  # a spread below this share of the mean square is none (§5)
 TOL = 1e-9  # the tolerance of which side of an observed statistic a schedule falls
-FLOOR = 1e-4  # the least level that drawn schedules are read at
+FLOOR = 1e-4  # the least p-value of drawn schedules: a level at or below it is refused
 FAR = 1e100  # past it a null's p-value is its limit to float precision, and squares would overflow
 SIDES = ("two-sided", "greater", "less")
 
@@ -40,7 +41,6 @@ class Redraws(NamedTuple):
 
     rows: np.ndarray  # (draws, periods): the observed codes of each draw
     pairs: np.ndarray  # (draws, positions): the pair's positions in each draw
-    keys: tuple[int, ...]  # a draw's picks, where there are at most ENUMERATED; else none
     picks: np.ndarray  # (schedules, draws): the order (paired) or the arm's mask (a fixed count)
     classes: np.ndarray | None  # per schedule: its class of equal chance; None when drawn
     chances: tuple[Fraction, ...]  # the exact chance of one schedule of each class
@@ -53,23 +53,20 @@ def draw(panel: Panel, arm: str) -> Redraws:
     """The schedules an arm's law could have drawn, enumerated when there are few, else drawn."""
     law, rows = panel.law, schedule.draws(panel)
     pairs, keys = _pairs(law, arm, rows), _keys(law, arm)
-    listed = _enumerated(law, arm, rows, pairs)
+    listed = _enumerated(law, arm, rows, pairs, keys)
     if listed is not None:
         picks, classes, chances = listed
     else:
         rng = np.random.default_rng([START, law.treatments.index(arm) + 1])
-        kept, count = [], 0
+        kept = []
         for _ in range(BATCHES):
             candidates = _candidates(law, arm, rng, len(rows), pairs.shape[1], keys)
-            ok = _admit(law, arm, rows, pairs, candidates)
-            kept.append(candidates[ok])
-            count += int(ok.sum())
-            if count >= DRAWN:
+            kept.append(candidates[_admit(law, rows, pairs, candidates)])
+            if sum(map(len, kept)) >= DRAWN:
                 break
         picks, classes, chances = np.concatenate(kept)[:DRAWN], None, ()
-    least = _least(panel, arm, None if classes is None else len(picks))
-    rise, q = _q(panel, arm, rows, pairs, keys, picks)
-    return Redraws(rows, pairs, keys, picks, classes, chances, least, rise, q)
+    rise, q = _q(panel, arm, pairs, picks)
+    return Redraws(rows, pairs, picks, classes, chances, least(panel, arm, listed), rise, q)
 
 
 def wide(law: Law, arm: str) -> bool:
@@ -78,25 +75,18 @@ def wide(law: Law, arm: str) -> bool:
     return not law.paired and not law.coin and law.controls + law.treated_periods[arm] > 64
 
 
-def least(panel: Panel, arm: str) -> Mapping[str, float]:
-    """The smallest p-value by side, without drawing: for rows that keep Student's t, which no
-    number of drawn schedules bounds."""
-    law, rows = panel.law, schedule.draws(panel)
-    listed = None
-    if len(law.treatments) > 1 and not law.paired:
-        listed = _enumerated(law, arm, rows, _pairs(law, arm, rows))
-    return _least(panel, arm, None if listed is None else len(listed[0]), floor=0.0)
-
-
-def _least(panel: Panel, arm: str, listed: int | None, floor: float = FLOOR) -> Mapping[str, float]:
-    """A pair of several arms under a fixed count counts its own schedules where they are listed,
-    as its positions move from draw to draw; every other law has its closed form."""
+def least(panel: Panel, arm: str, listed: tuple | None = None) -> Mapping[str, float]:
+    """The smallest p-value by side. A pair of several arms under a fixed count counts its own
+    schedules where they are few enough to list, as its positions move from draw to draw; every
+    other law has its closed form. `listed` is that list where it is made already."""
     law = panel.law
-    if listed is not None and len(law.treatments) > 1 and not law.paired:
-        m0, ma = law.controls, law.treated_periods[arm]
-        return {side: max(floor, float(Fraction(_tied(m0, ma, side), listed))) for side in SIDES}
-    size = len(panel.units), panel.cycles
-    return {side: smallest_p(law, arm, *size, side, floor) for side in SIDES}
+    if len(law.treatments) > 1:
+        rows = schedule.draws(panel)
+        listed = listed or _enumerated(law, arm, rows, _pairs(law, arm, rows), _keys(law, arm))
+        if listed is not None:
+            m0, ma = law.controls, law.treated_periods[arm]
+            return {side: float(Fraction(_tied(m0, ma, side), len(listed[0]))) for side in SIDES}
+    return {side: smallest_p(law, arm, len(panel.units), panel.cycles, side) for side in SIDES}
 
 
 def _pairs(law: Law, arm: str, rows: np.ndarray) -> np.ndarray:
@@ -116,20 +106,20 @@ def _keys(law: Law, arm: str) -> tuple[int, ...]:
     return tuple(sum(1 << j for j in one) for one in itertools.combinations(range(size), held))
 
 
-def _kind(law: Law, positions: int) -> np.dtype:
+def _kind(positions: int) -> np.dtype:
     """The smallest type that holds a draw's pick."""
-    return np.min_scalar_type(1 if law.paired else 2**positions - 1)
+    return np.min_scalar_type(2**positions - 1)
 
 
-def _enumerated(law: Law, arm: str, rows: np.ndarray, pairs: np.ndarray):
+def _enumerated(law: Law, arm: str, rows: np.ndarray, pairs: np.ndarray, keys: tuple):
     """Every admitted schedule with its class and the chance of one of each class, or None when
     there are more than ENUMERATED. Chances are exact: a p-value at the level must read as it."""
     draws, size = len(rows), pairs.shape[1]
     count = 2 if law.paired else math.comb(size, law.treated_periods[arm])
     if count**draws > ENUMERATED:
         return None
-    picks = np.array(list(itertools.product(_keys(law, arm), repeat=draws)), _kind(law, size))
-    picks = picks[_admit(law, arm, rows, pairs, picks)]
+    picks = np.array(list(itertools.product(keys, repeat=draws)), _kind(size))
+    picks = picks[_admit(law, rows, pairs, picks)]
     if not law.paired:  # every arrangement is equally likely
         return picks, np.zeros(len(picks), int), (Fraction(1, len(picks)),)
     first = (picks == 0).sum(axis=1)  # a schedule's chance depends on its control-first count
@@ -147,7 +137,7 @@ def _candidates(
     list, drawn directly."""
     if law.paired:
         return (rng.random((DRAWN, draws), dtype=np.float32) >= law.probability_ct).astype(np.uint8)
-    kind = _kind(law, positions)
+    kind = _kind(positions)
     if keys:
         index = np.min_scalar_type(len(keys) - 1)
         return np.array(keys, kind)[rng.integers(0, len(keys), size=(DRAWN, draws), dtype=index)]
@@ -166,18 +156,17 @@ def _subsets(rng, draws: int, positions: int, held: int, kind) -> np.ndarray:
     return out
 
 
-def _admit(law: Law, arm: str, rows: np.ndarray, pairs: np.ndarray, picks: np.ndarray):
+def _admit(law: Law, rows: np.ndarray, pairs: np.ndarray, picks: np.ndarray) -> np.ndarray:
     """Whether each schedule passes the checks its law applies, from its summaries (§2.2)."""
     draws = len(rows)
+    if law.paired:  # pick 0 runs control first
+        first = (picks == 0).sum(axis=1)
+        fits = schedule.split_fits(law, first, draws)
+        return fits & schedule.both_orders(first, draws) if law.shared else fits
     keep = np.empty(len(picks), bool)
     for start in range(0, len(picks), CHUNK):
-        part = picks[start : start + CHUNK]
-        if law.paired:  # pick 0 runs control first
-            ok = schedule.admitted(law, (part == 0).sum(axis=1), None, None, draws)
-        else:
-            treated, control = _position_counts(pairs, rows.shape[1], part)
-            ok = schedule.admitted(law, None, treated, control, draws)
-        keep[start : start + len(part)] = ok
+        treated, control = _position_counts(pairs, rows.shape[1], picks[start : start + CHUNK])
+        keep[start : start + CHUNK] = ~schedule.unsupported(treated, control, draws).any(-1)
     return keep
 
 
@@ -200,74 +189,43 @@ def _tied(m0: int, ma: int, side: str) -> int:
     return 2 if side == "two-sided" and m0 == ma else 1
 
 
-def smallest_p(
-    law: Law, arm: str, units: int | None, cycles: int, side: str, floor: float = FLOOR
-) -> float:
+def smallest_p(law: Law, arm: str, units: int | None, cycles: int, side: str) -> float:
     """The smallest p-value any data could give on one side, over the admitted schedules (§5).
 
     It is the chance of the rarest group of schedules whose statistics tie, over the chance of the
-    admitted ones, and never below `floor`. `units` is None for a shared schedule.
+    admitted ones. `units` is not read of a shared schedule, which draws once a cycle.
     """
-    draws = _draws(law, units, cycles)
+    draws = cycles if law.shared else units * cycles
     if law.paired:
-        return max(floor, _paired_least(law.probability_ct, draws, side, shared=law.shared))
-    return max(floor, _fixed_least(law.controls, law.treated_periods[arm], draws, side))
-
-
-def _draws(law: Law, units: int | None, cycles: int) -> int:
-    """The schedules' draws: one per cycle for a shared schedule, one per unit cycle otherwise."""
-    return cycles if law.shared else units * cycles
-
-
-def _fewest(reaches: Callable[[int], bool], cycles: int) -> int:
-    """The fewest cycles above `cycles` at which `reaches` holds; the smallest p-value falls as they grow."""
-    more = cycles + 1
-    while not reaches(more):
-        more += 1
-    return more
+        return _paired_least(law.probability_ct, draws, side, shared=law.shared)
+    return _fixed_least(law.controls, law.treated_periods[arm], draws, side)
 
 
 def advice(
-    law: Law,
-    arm: str,
-    units: int | None,
-    cycles: int,
-    side: str,
-    level: float,
-    floor: float = FLOOR,
+    law: Law, arm: str, units: int | None, cycles: int, side: str, level: float
 ) -> dict[str, float | int | None]:
     """What the next experiment needs for an interval with an end (§5), by the first rule that applies.
 
-    Own orders with fewer than three units get three. An uneven paired order gets probability 0.5,
-    and the cycles that let the even law reach the level when it cannot at this size. A law that
-    cannot reach the level gets the cycles that let it. Otherwise the draws were too few: one more
-    cycle, or one more unit for an own order. Unset parts are None. `floor` is that of
-    `smallest_p`: 0 for a row of Student's t, whose level may lie below any a redraw is read at.
+    Own orders with fewer than three units get three, and an uneven paired order probability 0.5;
+    then the cycles that let the law reach the level, where it cannot at this size. If nothing of
+    that is needed the draws were too few: one more cycle, or one more unit for an own order.
     """
     plan: dict[str, float | int | None] = {"probability": None, "units": None, "cycles": None}
-    if not law.shared and units is not None and units < 3:
-        reached = smallest_p(law, arm, 3, cycles, side, floor) < level
-        fewest = (
-            None
-            if reached
-            else _fewest(lambda c: smallest_p(law, arm, 3, c, side, floor) < level, cycles)
-        )
-        return plan | {"units": 3, "cycles": fewest}
-    if law.paired and law.probability_ct != 0.5:
-
-        def even(c: int) -> float:
-            return max(floor, _paired_least(0.5, _draws(law, units, c), side, shared=law.shared))
-
-        if even(cycles) < level:
-            return plan | {"probability": 0.5}
-        fewest = _fewest(lambda c: even(c) < level, cycles)
-        return plan | {"probability": 0.5, "cycles": fewest}
-    if smallest_p(law, arm, units, cycles, side, floor) >= level:
-        fewest = _fewest(lambda c: smallest_p(law, arm, units, c, side, floor) < level, cycles)
-        return plan | {"cycles": fewest}
-    if law.shared or units is None:  # a shared schedule has no units
-        return plan | {"cycles": cycles + 1}
-    return plan | {"units": units + 1}
+    enough = False
+    if not law.shared and units < 3:
+        enough, units = True, 3
+        plan["units"] = units
+    elif law.uneven:
+        enough, law = True, replace(law, probability_ct=0.5)
+        plan["probability"] = 0.5
+    more = cycles
+    while smallest_p(law, arm, units, more, side) >= level:  # it falls as the cycles grow
+        more += 1
+    if more > cycles:
+        return plan | {"cycles": more}
+    if enough:
+        return plan
+    return plan | ({"cycles": cycles + 1} if law.shared else {"units": units + 1})
 
 
 def _paired_least(p: float, draws: int, side: str, *, shared: bool) -> float:
@@ -306,25 +264,16 @@ def _fixed_least(controls: int, held: int, draws: int, side: str) -> float:
     """A fixed count: every admitted schedule is equally likely. Their number N counts the draws
     with no position always control and none always treated, by inclusion and exclusion."""
     size = controls + held
-    number = 0
-    for never in range(size + 1):
-        for always in range(size - never + 1):
-            if held - always < 0:
-                continue
-            ways = math.factorial(size)
-            ways //= (
-                math.factorial(never)
-                * math.factorial(always)
-                * math.factorial(size - never - always)
-            )
-            number += (
-                (-1) ** (never + always)
-                * ways
-                * math.comb(size - never - always, held - always) ** draws
-            )
-    if not number:  # no draw of this size passes the checks
-        return 1.0
-    return float(Fraction(_tied(controls, held, side), number))
+    number = sum(
+        (-1) ** (never + always)
+        * math.comb(size, never)
+        * math.comb(size - never, always)
+        * math.comb(size - never - always, held - always) ** draws
+        for never in range(size + 1)
+        for always in range(min(size - never, held) + 1)
+    )
+    # No draw of a size too small passes the checks.
+    return float(Fraction(_tied(controls, held, side), number)) if number else 1.0
 
 
 def pieces(
@@ -342,14 +291,14 @@ def pieces(
     step = centre / outcome.unit
     shifted = raw * step.denominator - step.numerator * exact_held
     shifted = shifted - shifted[:, :, :1]
-    terms, constant = _terms(law, arm, draws, _per_draw(law, shifted))
+    terms, constant = _terms(law, arm, draws.pairs, _per_draw(law, shifted))
     largest = max(1, max(abs(int(v)) for v in (*terms.flat, *constant.flat)))
     scale = outcome.unit / step.denominator * _unit(panel, arm) * largest
-    contrast = _summed(law, _floats(terms, largest), _floats(constant, largest), draws)
-    stat_p = contrast + float(centre / scale) * draws.rise
+    replicates = draws.q.shape[1]
+    parts = _floats(terms, largest), _floats(constant, largest)
+    stat_p = _summed(law, arm, *parts, draws.picks, replicates) + float(centre / scale) * draws.rise
     p, q = stat_p.mean(axis=1), draws.q.mean(axis=1)
     dp, dq = stat_p - p[:, None], draws.q - q[:, None]
-    replicates = stat_p.shape[1]
 
     def recheck(i: int, tau: Fraction) -> bool:
         """Whether schedule i leaves its replicates' contrasts at the effect tau no more apart than
@@ -358,7 +307,7 @@ def pieces(
         step = tau / outcome.unit
         whole = raw * step.denominator - step.numerator * (exact_held - (one == code(law, arm)))
         top, bottom, unit = levels(law, one, arm, Exact(whole, outcome.unit / step.denominator))
-        return spreadless(top, bottom, unit, outcome)
+        return not variance(top, bottom, unit, outcome)
 
     return Pieces(
         p=p,
@@ -372,8 +321,6 @@ def pieces(
         n=replicates,
         recheck=recheck,
         ends={},
-        uneven=law.paired and law.probability_ct != 0.5,
-        few_units=not law.shared and len(panel.units) < 3,
         centre=centre,
     )
 
@@ -389,7 +336,7 @@ def _per_draw(law: Law, values: np.ndarray) -> np.ndarray:
     return values.sum(axis=0) if law.shared else values.reshape(-1, values.shape[-1])
 
 
-def _terms(law: Law, arm: str, draws: Redraws, values: np.ndarray):
+def _terms(law: Law, arm: str, pairs: np.ndarray, values: np.ndarray):
     """What `levels` adds up, per draw, into the contrast of a replicate, in its whole-number
     weights. Paired orders: the contrast under each order, (draws, 2), and no constant. A fixed
     count: controls + treated times each pair position's value, (draws, positions), which counts
@@ -403,7 +350,7 @@ def _terms(law: Law, arm: str, draws: Redraws, values: np.ndarray):
         contrast = [(values * np.where(one == at, 1, -1)).sum(axis=1) for one in orders]
         return np.stack(contrast, axis=1) * weight, np.zeros(len(values), object)
     held = law.treated_periods[arm]
-    pair = np.take_along_axis(values, draws.pairs, axis=1)
+    pair = np.take_along_axis(values, pairs, axis=1)
     return pair * (law.controls + held), -held * pair.sum(axis=1)
 
 
@@ -412,42 +359,31 @@ def _unit(panel: Panel, arm: str) -> Fraction:
     return levels(panel.law, panel.arms, arm, Exact(np.ones(panel.arms.shape, object)))[2]
 
 
-def _summed(law: Law, terms: np.ndarray, constant: np.ndarray, draws: Redraws) -> np.ndarray:
+def _summed(
+    law: Law, arm: str, terms: np.ndarray, constant: np.ndarray, picks: np.ndarray, replicates: int
+) -> np.ndarray:
     """Each schedule's replicate sums of its per-draw terms, (schedules, replicates), a chunk at a
     time: the draws of a replicate are consecutive (a unit's cycles, or one shared cycle).
 
-    Each draw's value under its first key is summed once, and each other key adds its difference
-    where it is picked: one pass for paired orders, or for a fixed count with few keys. A fixed
-    count with more keys than positions adds each position where its bit is set.
+    Of a draw with few keys, its value under the first is summed once, and each other key adds its
+    difference where it is picked. With more keys than positions, each position adds its term where
+    its bit is set.
     """
-    picks, keys, replicates = draws.picks, draws.keys, draws.rise.shape[1]
-    per = len(terms) // replicates
-    if law.paired:
-        values = terms
-    elif keys and len(keys) - 1 <= terms.shape[1]:
-        bits = np.array([[(key >> j) & 1 for j in range(terms.shape[1])] for key in keys])
-        values = constant[:, None] + terms @ bits.T
-    else:
-        values = None
-    if values is not None:
-        base = values[:, 0].reshape(replicates, per).sum(axis=1)
-        moves = [
-            (values[:, k] - values[:, 0]).reshape(replicates, per) for k in range(1, len(keys))
-        ]
-    else:
-        base = constant.reshape(replicates, per).sum(axis=1)
-    out = np.empty((len(picks), replicates))
+    size, per = terms.shape[1], len(terms) // replicates
+    few = law.paired or math.comb(size, law.treated_periods[arm]) <= size + 1
+    keys = _keys(law, arm) if few else ()
+    if few:
+        bits = np.array([[(key >> j) & 1 for j in range(size)] for key in keys])
+        values = terms if law.paired else constant[:, None] + terms @ bits.T
+        constant, terms = values[:, 0], values[:, 1:] - values[:, :1]
+    base = constant.reshape(replicates, per).sum(axis=1)
+    out = np.broadcast_to(base, (len(picks), replicates)).copy()
     for start in range(0, len(picks), CHUNK):
         part = picks[start : start + CHUNK].reshape(-1, replicates, per)
-        total = np.broadcast_to(base, (len(part), replicates)).copy()
-        if values is not None:
-            for key, move in zip(keys[1:], moves, strict=True):
-                total += np.where(part == key, move, 0.0).sum(axis=-1)
-        else:
-            for j in range(terms.shape[1]):
-                bit = ((part >> j) & 1).astype(bool)
-                total += np.where(bit, terms[:, j].reshape(replicates, per), 0.0).sum(axis=-1)
-        out[start : start + len(part)] = total
+        for j in range(terms.shape[1]):
+            picked = part == keys[j + 1] if few else ((part >> j) & 1).astype(bool)
+            move = terms[:, j].reshape(replicates, per)
+            out[start : start + CHUNK] += np.where(picked, move, 0.0).sum(axis=-1)
     return out
 
 
@@ -463,25 +399,23 @@ def _schedule(law: Law, arm: str, draws: Redraws, i: int) -> np.ndarray:
     return rows
 
 
-def _q(panel: Panel, arm: str, rows: np.ndarray, pairs: np.ndarray, keys: tuple, picks):
+def _q(panel: Panel, arm: str, pairs: np.ndarray, picks: np.ndarray):
     """Of every metric alike, (schedules, replicates): the treated level of ones less 1, and Q, that
     less the contrast of the observed treated periods (§5)."""
     law, unit = panel.law, float(_unit(panel, arm))
     replicates = panel.cycles if law.shared else len(panel.units)
-    shape = (len(pairs), replicates)
-    stub = Redraws(rows, pairs, keys, picks, None, (), {}, np.empty(shape), np.empty(shape))
-    ones = _per_draw(law, np.ones(panel.arms.shape, object))
     held = _per_draw(law, panel.holds(arm).astype(object))
     if law.paired:  # each order weighs a draw's treated period by its own weight
+        ones = _per_draw(law, np.ones(panel.arms.shape, object))
         chance = law.chance
         weight = np.array([chance.denominator - chance.numerator, chance.numerator], object)
         top = ones[:, :1] * weight  # one period of each draw is treated, under either order
-        rise = unit * _summed(law, top.astype(float), np.zeros(len(top)), stub) - 1
+        rise = unit * _summed(law, arm, top.astype(float), np.empty(0), picks, replicates) - 1
     else:  # the treated level of ones is 1 under every arrangement
         rise = np.zeros((len(picks), replicates))
-    terms, constant = _terms(law, arm, stub, held)
-    observed = unit * _summed(law, terms.astype(float), constant.astype(float), stub)
-    return rise, rise - observed
+    terms, constant = _terms(law, arm, pairs, held)
+    parts = terms.astype(float), constant.astype(float)
+    return rise, rise - unit * _summed(law, arm, *parts, picks, replicates)
 
 
 def _mass(pieces: Pieces, hit: np.ndarray) -> float:
@@ -496,9 +430,9 @@ def _mass(pieces: Pieces, hit: np.ndarray) -> float:
 
 def p_value(pieces: Pieces, se: float, off: Fraction, side: str) -> float:
     """The p-value on one side of an estimate's null, `off` being the estimate less the null (§5)."""
+    if abs(off / pieces.scale) > FAR:
+        return limit_p(pieces, se, side, -1 if off > 0 else 1)
     delta = -float(off / pieces.scale)
-    if abs(delta) > FAR:
-        return limit_p(pieces, se, side, 1 if delta > 0 else -1)
     mean = pieces.p + delta * pieces.q
     spread = np.maximum(pieces.pp + 2 * delta * pieces.pq + delta * delta * pieces.qq, 0.0)
     n = pieces.n
@@ -591,13 +525,15 @@ def _end(pieces: Pieces, se: float, side: str, level: float, toward: int) -> flo
         owners, at = np.concatenate([owners, moving]), np.concatenate([at, -p[moving] / q[moving]])
     outward = at * toward > 0
     owners, at = owners[outward], at[outward]
+    if not len(at):
+        return float(pieces.centre)
     if pieces.classes is None:
         weight = np.full(len(p), 1 / (len(p) + 1))
         total = 1 / (len(p) + 1)  # the observed schedule, which is not among those drawn
     else:
         weight = np.array([float(one) for one in pieces.chances])[pieces.classes]
         total = 0.0
-    far = toward * 2 * max(float(np.abs(at).max()) if len(at) else 0.0, 1.0)
+    far = toward * 2 * max(float(np.abs(at).max()), 1.0)
     total += weight[member(np.arange(len(p)), np.full(len(p), far))].sum()
     order = np.argsort(-np.abs(at), kind="stable")
     owners, at = owners[order], at[order]
@@ -606,14 +542,8 @@ def _end(pieces: Pieces, se: float, side: str, level: float, toward: int) -> flo
     there = member(owners, at)
     # Roots within a relative 1e-12 of each other are one point: a schedule and its mirror tie.
     starts = np.flatnonzero(np.r_[True, np.abs(np.diff(at)) > 1e-12 * np.abs(at[1:])])
-    gained = (
-        np.add.reduceat(weight[owners] * (there & ~outside), starts) if len(at) else np.empty(0)
-    )
-    changed = (
-        np.add.reduceat(weight[owners] * (inside.astype(float) - outside), starts)
-        if len(at)
-        else np.empty(0)
-    )
+    gained = np.add.reduceat(weight[owners] * (there & ~outside), starts)
+    changed = np.add.reduceat(weight[owners] * (inside.astype(float) - outside), starts)
     after = total + np.cumsum(changed)
     before = np.r_[total, after[:-1]]
     # The end is the outermost point at which, or just inside which, the p-value reaches the level.

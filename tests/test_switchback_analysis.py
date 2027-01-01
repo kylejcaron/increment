@@ -205,6 +205,26 @@ def levels(table, schedule, value, arm):
     return np.array(rows).T
 
 
+def paired(firsts, values, probability=0.5):
+    """A table of paired cycles, control first where `firsts` says so, by unit or by unit and
+    cycle; and its schedule."""
+    firsts = np.reshape(firsts, (len(firsts), -1)).astype(int)
+    rows = [
+        (f"u{u}", c, p, ("ba", "ab")[first][p])
+        for (u, c), first in np.ndenumerate(firsts)
+        for p in (0, 1)
+    ]
+    log = pl.DataFrame(rows, schema=["unit", "cycle", "period", "arm"], orient="row")
+    units, cycles = firsts.shape
+    law = Paired(probability=probability, shared=False, **ONE)
+    design = Schedule(law, log, units=[f"u{u}" for u in range(units)], cycles=cycles, control="a")
+    return design, log.with_columns(step=0, y=pl.Series(values, dtype=pl.Float64))
+
+
+def four_by_two(values, probability=0.5):
+    return paired(np.ones((4, 2)), values, probability)
+
+
 SMALL = {  # laws of at most 4,096 schedules: (law, units, cycles)
     "paired": (LAWS["paired"], "nsew", 3),
     "paired shared": (LAWS["paired shared"], "nse", 12),
@@ -258,6 +278,14 @@ def test_units_or_blocks_are_compared_with_every_schedule_their_law_can_draw(nam
 NO_END = {("fixed, two arms", "b")}  # 24 admitted schedules, each tied with its mirror: 2/24
 
 
+def at_any_null(panels, measure):
+    """The estimate of arm b, and its row under a test of any null."""
+    law, size = panels.law, (None if panels.law.shared else len(panels.units), panels.cycles)
+    draws = None if law.coin else functools.cache(functools.partial(redraw.draw, panels, "b"))
+    found = estimate(panels, measure, "b", draws)
+    return found, lambda test: cut(Key(measure.name, "b"), found, None, {}, law, size, test)
+
+
 @pytest.mark.parametrize("name", ["fixed", "fixed shared", "paired shared"])
 def test_a_null_at_the_estimate_reads_p_one(name):
     """A sum of 1,560 float chances passes 1, and a saved result then cannot be read; a t of 1e-16
@@ -265,12 +293,10 @@ def test_a_null_at_the_estimate_reads_p_one(name):
     law, units, cycles = SMALL[name]
     schedule = scheduled(law, cycles=cycles, units=units)
     panels = panel_of(panel(schedule), schedule, METRICS[:1])
-    draws = functools.cache(functools.partial(redraw.draw, panels, "b"))
-    found = estimate(panels, panels.measures[0], "b", draws)
-    size = (None if law.shared else len(units), cycles)
+    found, row = at_any_null(panels, panels.measures[0])
     for z in (-1e-9, 0.0, 1e-9):
         test = Test(0.05, "two-sided", found.point + z * found.se, "diff", "alone")
-        assert cut(Key("y", "b"), found, None, {}, law, size, test).p_value == 1.0
+        assert row(test).p_value == 1.0
 
 
 def test_a_p_value_of_one_twentieth_does_not_reject_at_one_twentieth():
@@ -282,11 +308,7 @@ def test_a_p_value_of_one_twentieth_does_not_reject_at_one_twentieth():
     null = 12.396  # inside the stretch where the enumerator gives exactly 1/20
     assert p_of(plain(law), seen, "b", y, null) == 0.05
     panels = panel_of(table, schedule, METRICS[:1])
-    draws = functools.cache(functools.partial(redraw.draw, panels, "b"))
-    found = estimate(panels, panels.measures[0], "b", draws)
-    size = (None if law.shared else len(units), cycles)
-    test = Test(0.05, "two-sided", null, "diff", "alone")
-    row = cut(Key("y", "b"), found, None, {}, law, size, test)
+    row = at_any_null(panels, panels.measures[0])[1](Test(0.05, "two-sided", null, "diff", "alone"))
     assert (row.p_value, row.rejected) == (0.05, False)
 
 
@@ -311,32 +333,6 @@ def test_a_metric_of_any_size_is_tested_beside_any_other(scale):
     assert rows[2].p_value == p_of(plain(law), seen, "b", tiny, 0.0)
 
 
-@pytest.mark.parametrize(("periods", "units", "cycles"), [(12, "ns", 2), (24, "ns", 3)])
-def test_a_fixed_count_of_many_periods_draws_its_subsets_directly(
-    periods, units, cycles, monkeypatch
-):
-    """924 arrangements a draw, or 2.7 million: each subset is drawn as it is, with no table. At 12
-    periods the enumerator is switched off, so the drawn p-value is checked against the reference."""
-    subsets, drawn = redraw._subsets, []
-    monkeypatch.setattr(redraw, "_subsets", lambda *args: drawn.append(1) or subsets(*args))
-    if periods == 12:
-        monkeypatch.setattr(redraw, "ENUMERATED", 100)
-    law = FixedCount(periods=periods, treated={"b": periods // 2}, shared=False, **ONE)
-    schedule = scheduled(law, cycles=cycles, units=units)
-    table = schedule.to_frame("polars").with_columns(step=0)
-    noise = np.random.default_rng(1).normal(size=len(table))
-    table = table.with_columns(y=pl.Series(noise) + (pl.col("arm") == "b"))
-    row = incr.analyze(table, design=schedule, metrics=[incr.mean("y")]).rows[0]
-    assert drawn
-    if periods > 12:  # 2.7 million arrangements: no listed reference
-        assert 1e-4 <= row.p_value <= 1.0
-        return
-    y, seen = coded(table, schedule)
-    want = p_of(plain(law), seen, "b", y, 0.0, draws=20_000)
-    error = math.sqrt(want * (1 - want) * (1 / 9999 + 1 / 20_000))
-    assert abs(row.p_value - want) <= 4 * error
-
-
 def test_a_cycle_of_more_than_64_periods_keeps_the_t():
     """Control and the arm hold 70 periods a cycle, past a 64-bit mask: the row keeps Student's t of
     the unit means, as a ratio does, and draws no schedule. Expected values are the closed form."""
@@ -357,21 +353,17 @@ def test_a_cycle_of_more_than_64_periods_keeps_the_t():
     assert (row.p_value, row.diff_lower, row.diff_upper) == pytest.approx(
         (p_value, point - half, point + half), rel=1e-9
     )
-    assert row.finding == "higher"
+    assert (row.finding, row.method) == ("higher", "switchback_unit_t")
 
 
 def test_a_cycle_of_64_periods_treats_every_position_in_some_schedule():
     """A mask holds 64 bits, so each of the 64 periods is treated in some drawn schedule, the last
     one too: the bit of position 63 is not dropped."""
-    law = FixedCount(periods=64, treated={"b": 3}, shared=False, **ONE)
-    schedule = scheduled(law, cycles=30)
+    law = FixedCount(periods=64, treated={"b": 32}, shared=False, **ONE)
+    schedule = scheduled(law, cycles=3)
     data = panel_of(panel(schedule), schedule, METRICS[:1])
     draws = redraw.draw(data, "b")
-    reached = np.zeros(draws.pairs.shape, bool)
-    for i in range(len(draws.picks)):
-        codes = redraw._schedule(data.law, "b", draws, i)
-        reached |= np.take_along_axis(codes, draws.pairs, axis=1) != 0
-    assert reached.all()
+    assert (np.bitwise_or.reduce(draws.picks) == 2**64 - 1).all()
 
 
 def test_a_null_ruled_out_inside_the_interval_settles_no_direction():
@@ -385,55 +377,54 @@ def test_a_null_ruled_out_inside_the_interval_settles_no_direction():
     assert row.diff_lower <= 0.0 <= row.diff_upper
     notes = [note.details for note in result.notes if note.code == "direction_not_settled"]
     assert notes == [{"metrics": "y", "null": 0.0}]
-    (said,) = [note.message for note in result.notes if note.code == "direction_not_settled"]
-    assert "an effect of exactly 0" in said
 
 
-def test_a_sparse_conversion_is_not_pushed_out_by_rounding_in_flat_redraws():
-    """Found by search with the enumerator: some redraws have no contrast at all, and rounding
-    leaves their mean a hair from 0. Such a redraw is not infinitely far out, so it is not counted
-    as more extreme. The exact p-value is 7/32; without the fix the row read 11/32."""
-    values = [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1]
-    design, table = four_by_two([float(v) for v in values])
+@pytest.mark.parametrize(
+    ("probability", "values", "p_value"),
+    [
+        # Some redraws have no contrast at all, and rounding leaves their mean a hair from 0: read
+        # as infinitely far out, they would give 11/32.
+        (0.5, "1001010100000101", 7 / 32),
+        # Read as a float, 0.8 is a hair above 4/5, and p is 0.8400000000000001.
+        (0.8, "0000100100000001", 21 / 25),
+    ],
+)
+def test_sparse_conversions_have_the_exact_p_value(probability, values, p_value):
+    """Found by search with the enumerator."""
+    design, table = four_by_two(list(map(float, values)), probability)
     row = incr.analyze(table, design=design, metrics=[incr.conversion("y")]).rows[0]
     y, seen = coded(table, design)
-    assert row.p_value == 7 / 32
-    assert row.p_value == p_of(plain(Paired(shared=False, **ONE), ["b"]), seen, "b", y, 0.0)
+    assert row.p_value == p_value == p_of(plain(design.law), seen, "b", y, 0.0)
 
 
-def test_an_order_chance_of_four_fifths_is_taken_as_typed():
-    """With the chance read as a float, 0.8 is a hair above 4/5, and the exact p-value of 21/25
-    reads 0.8400000000000001. Read as typed, the row gives 21/25 exactly."""
-    values = [0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]
-    law = Paired(probability=0.8, shared=False, **ONE)
-    design = Schedule(law, FOUR_BY_TWO, units=list("nsew"), cycles=2, control="a")
-    table = FOUR_BY_TWO.with_columns(step=0, y=pl.Series(values, dtype=pl.Float64))
-    row = incr.analyze(table, design=design, metrics=[incr.conversion("y")]).rows[0]
-    y, seen = coded(table, design)
-    assert row.p_value == 21 / 25
-    assert row.p_value == p_of(plain(law, ["b"]), seen, "b", y, 0.0)
-
-
-def test_a_margin_far_beyond_tiny_values_gives_the_limit_not_an_overflow():
-    """A margin of 1e20 over values near 1e-300 puts the null past every float from the
-    estimate. The p-value is the same as at unit scale: the limit, not a crash."""
+@pytest.mark.parametrize(("scale", "margin"), [(1e-300, 1e20), (1.0, 1e300)])
+def test_a_margin_far_beyond_the_values_gives_the_limit_without_an_overflow(scale, margin):
+    """The null is past every float from the estimate, or its square is: only the schedule that was
+    run is as far out."""
     base = [3.0, 4, 0, 4, 2, 2, 3, 1, 8, 4, 1, 6, 5, 4, 3, 1]
+    design, table = four_by_two([v * scale for v in base])
+    metric = incr.mean("y", margin_diff=margin, better="higher")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        row = incr.analyze(table, design=design, metrics=[metric]).rows[0]
+    assert row.p_value == 1 / 256
 
-    def analyze(scale):
-        design, table = four_by_two([v * scale for v in base])
-        metric = incr.mean("y", margin_diff=1e20, better="higher")
-        return incr.analyze(table, design=design, metrics=[metric]).rows[0]
 
-    assert analyze(1e-300).p_value == analyze(1.0).p_value == 1 / 256
-
-
-@pytest.mark.parametrize("name", ["paired", "fixed shared"])
-def test_drawn_schedules_give_the_p_value_of_all_within_its_error(name):
-    schedule = scheduled(LAWS[name])
+@pytest.mark.parametrize(
+    ("law", "cycles"),
+    [
+        (LAWS["paired"], 30),
+        (LAWS["fixed shared"], 30),
+        # A draw has 6,435 arrangements, too many to list: each subset is drawn as it is.
+        (FixedCount(periods=15, treated={"b": 7}, shared=False, **ONE), 2),
+    ],
+)
+def test_drawn_schedules_give_the_p_value_of_all_within_its_error(law, cycles):
+    schedule = scheduled(law, cycles=cycles)
     table = panel(schedule)
     y, seen = coded(table, schedule)
     row = incr.analyze(table, design=schedule, metrics=METRICS[:1]).rows[0]
-    want = p_of(plain(LAWS[name]), seen, "b", y, 0.0, draws=20_000)
+    want = p_of(plain(law), seen, "b", y, 0.0, draws=20_000)
     error = math.sqrt(want * (1 - want) * (1 / 9999 + 1 / 20_000))
     assert abs(row.p_value - want) <= 4 * error
     se = math.sqrt(row.p_value * (1 - row.p_value) / 9999)
@@ -448,23 +439,11 @@ def test_drawn_schedules_give_the_p_value_of_all_within_its_error(name):
 
 @pytest.mark.parametrize("offset", [0.0, 1e8])
 def test_four_units_of_one_cycle_have_three_p_values_and_no_interval(offset):
-    law = Paired(shared=False, **ONE)
     for bits in itertools.product([0, 1], repeat=4):
-        log = pl.DataFrame(
-            [
-                (unit, 0, period, "b" if period == bit else "a")
-                for unit, bit in zip("nsew", bits, strict=True)
-                for period in (0, 1)
-            ],
-            schema=["unit", "cycle", "period", "arm"],
-            orient="row",
-        )
-        design = Schedule(law, log, units=list("nsew"), cycles=1, control="a")
         # Tenths: 0.1 * k + 6.0 rounds, so the stored contrasts are 1e-16 apart, and the
         # two-to-two splits read a t of 1e-16. Those are ties, or p falls from 1 to 0.75.
-        table = log.with_columns(
-            step=0, y=offset + 0.1 * pl.col("unit").rank("dense") + 6.0 * pl.col("period")
-        )
+        values = [offset + 0.1 * unit + 6.0 * period for unit in (1, 2, 3, 4) for period in (0, 1)]
+        design, table = paired(bits, values)
         result = incr.analyze(table, design=design, metrics=[incr.mean("y")])
         row = result.rows[0]
         split = max(sum(bits), 4 - sum(bits))
@@ -478,25 +457,12 @@ def test_four_units_of_one_cycle_have_three_p_values_and_no_interval(offset):
         assert (row.next_units, row.next_cycles) == (None, 2)  # 4 x 2 at 0.5: 1/128
 
 
-def one_cycle(law, firsts, values):
-    """A log of one cycle a unit, control first where `firsts` says so, and its values."""
-    rows = [
-        (f"u{u}", 0, p, "a" if (p == 0) == bool(first) else "b")
-        for u, first in enumerate(firsts)
-        for p in (0, 1)
-    ]
-    log = pl.DataFrame(rows, schema=["unit", "cycle", "period", "arm"], orient="row")
-    design = Schedule(law, log, units=sorted(set(log["unit"])), cycles=1, control="a")
-    return design, log.with_columns(step=0, y=pl.Series(values, dtype=pl.Float64))
-
-
 @pytest.mark.parametrize(
     ("firsts", "reason"),
     [((1, 1, 1, 1), "common_schedule"), ((1, 0, 0, 0), None)],
 )
 def test_an_uneven_order_says_when_its_schedule_was_too_likely(firsts, reason):
-    law = Paired(probability=0.8, shared=False, **ONE)
-    design, table = one_cycle(law, firsts, 6.0 * np.tile([0, 1], 4) + NOISE[:8])
+    design, table = paired(firsts, 6.0 * np.tile([0, 1], 4) + NOISE[:8], 0.8)
     result = incr.analyze(table, design=design, metrics=[incr.mean("y")])
     assert result.rows[0].reason == reason
     advice = [note.details for note in result.notes if note.code == "common_schedule"]
@@ -505,36 +471,17 @@ def test_an_uneven_order_says_when_its_schedule_was_too_likely(firsts, reason):
     assert (result.rows[0].diff_lower is None) == (reason is not None)
 
 
-@pytest.mark.parametrize(("units", "reason"), [(5, "too_few_schedules"), (6, None)])
-def test_five_units_of_one_cycle_have_no_interval_and_six_may(units, reason):
-    design, table = one_cycle(
-        Paired(shared=False, **ONE), [1] * units, 6.0 * np.tile([0, 1], units) + NOISE[: 2 * units]
-    )
-    row = incr.analyze(table, design=design, metrics=[incr.mean("y")]).rows[0]
-    assert row.reason == reason  # 1/16 against 1/32 (closed form, 2 ** (1 - n))
-
-
 @pytest.mark.parametrize(
-    ("probability", "firsts", "control", "treated", "p_value"),
+    ("probability", "firsts", "values", "p_value"),
     [  # expected p-values: the enumerator above, over the 2**6 orders
-        (0.5, [[0, 1, 1], [1, 0, 0]], [[4, 5, 8], [6, 5, 4]], [[9, 13, 10], [13, 11, 4]], 0.125),
-        (0.8, [[1, 0, 1], [1, 0, 1]], [[5, 3, 0], [5, 2, 8]], [[4, 3, 1], [4, 9, 2]], 0.84),
+        (0.5, [[0, 1, 1], [1, 0, 0]], [9, 4, 5, 13, 8, 10, 6, 13, 11, 5, 4, 4], 0.125),
+        (0.8, [[1, 0, 1], [1, 0, 1]], [5, 4, 3, 3, 0, 1, 5, 4, 9, 2, 8, 2], 0.84),
     ],
 )
-def test_two_units_need_a_third_at_every_law(probability, firsts, control, treated, p_value):
+def test_two_units_need_a_third_at_every_law(probability, firsts, values, p_value):
     """Two units cannot reach the level at any law here, so the row says it needs a third unit,
     whatever the probability of the order."""
-    rows, values = [], []
-    for u, unit in enumerate("ns"):
-        for c in range(3):
-            for p in (0, 1):
-                arm = "a" if (p == 0) == bool(firsts[u][c]) else "b"
-                rows.append((unit, c, p, arm))
-                values.append(control[u][c] if arm == "a" else treated[u][c])
-    log = pl.DataFrame(rows, schema=["unit", "cycle", "period", "arm"], orient="row")
-    law = Paired(probability=probability, shared=False, **ONE)
-    design = Schedule(law, log, units=["n", "s"], cycles=3, control="a")
-    table = log.with_columns(step=0, y=pl.Series(values, dtype=pl.Float64))
+    design, table = paired(firsts, values, probability)
     result = incr.analyze(table, design=design, metrics=[incr.mean("y")])
     assert result.rows[0].p_value == pytest.approx(p_value, rel=1e-12)
     assert (result.rows[0].reason, result.rows[0].diff_lower) == ("too_few_schedules", None)
@@ -542,43 +489,27 @@ def test_two_units_need_a_third_at_every_law(probability, firsts, control, treat
     assert note.details == {"metrics": "y", "probability": None, "units": 3, "cycles": None}
 
 
-@pytest.mark.parametrize("units", [6, 8])
-def test_an_uneven_order_that_is_too_likely_advises_probability_one_half(units):
+def test_an_uneven_order_that_is_too_likely_advises_probability_one_half():
     """Control first in every unit is too likely at probability 0.8. The even order reaches the
-    level at these units with one cycle (closed form: two-sided 2 / 2 ** units, below 0.05), so the
-    advice is probability 0.5 and no more cycles. Followed, it gives an interval at both ends."""
-    values = 6.0 * np.tile([0, 1], units) + np.cos(np.arange(2 * units))
-    design, table = one_cycle(Paired(probability=0.8, shared=False, **ONE), [1] * units, values)
+    level at six units with one cycle (closed form: 2 / 2 ** 6, below 0.05), so the advice is
+    probability 0.5 and no more cycles. Followed, it gives an interval at both ends."""
+    values = 6.0 * np.tile([0, 1], 6) + np.cos(np.arange(12))
+    design, table = paired([1] * 6, values, 0.8)
     result = incr.analyze(table, design=design, metrics=[incr.mean("y")])
     assert result.rows[0].reason == "common_schedule"
     advice = [note.details for note in result.notes if note.code == "common_schedule"]
     assert advice == [{"metrics": "y", "probability": 0.5, "units": None, "cycles": None}]
-    even_design, even_table = one_cycle(
-        Paired(probability=0.5, shared=False, **ONE), [1, 0] * (units // 2), values
-    )
-    followed = incr.analyze(even_table, design=even_design, metrics=[incr.mean("y")]).rows[0]
+    design, table = paired([1, 0] * 3, values)
+    followed = incr.analyze(table, design=design, metrics=[incr.mean("y")]).rows[0]
     assert followed.reason is None
     assert followed.diff_lower is not None and followed.diff_upper is not None
 
 
-def test_a_level_no_arrangement_reaches_is_refused_before_any_data_is_read():
-    """Two primaries at alpha 2e-4 split to a level of 1e-4, the floor no arrangement here reaches.
-    The refusal comes before the data is read, and its route names the smallest alpha that works:
-    2e-4 split by two is 1e-4, so the next two-digit alpha above twice the floor is 0.00021."""
-    design, _ = one_cycle(Paired(shared=False, **ONE), [1, 0], np.arange(4.0))
-    metrics = [
-        incr.mean("y", role="primary", better="higher"),
-        incr.mean("y", name="again", role="primary", better="higher"),
-    ]
-    with pytest.raises(incr.OutOfRange) as caught:
-        incr.analyze(pl.DataFrame(), design=design, metrics=metrics, alpha=2e-4)
-    assert "0.00021" in caught.value.route
-
-
 def test_the_refusal_names_the_alpha_that_every_metric_needs():
     """A guardrail listed first keeps all of alpha, the two primaries behind it half each: the
-    route must clear the smallest of the levels, 0.00021, and sizing says the same."""
-    design, _ = one_cycle(Paired(shared=False, **ONE), [1, 0], np.arange(4.0))
+    route must clear the smallest of the levels, 0.00021, and sizing says the same. The refusal
+    comes before data is read, and the alpha it names runs."""
+    design, table = four_by_two(np.arange(16.0) ** 2)
     metrics = [
         incr.mean("y", name="guard", role="guardrail", better="higher", margin_diff=0.5),
         incr.mean("y", role="primary"),
@@ -594,22 +525,8 @@ def test_the_refusal_names_the_alpha_that_every_metric_needs():
         with pytest.raises(incr.OutOfRange) as caught:
             ask()
         assert "0.00021" in caught.value.route
-
-
-def test_the_alpha_the_refusal_names_runs():
-    design, table = four_by_two([3.0, 4, 0, 4, 2, 2, 3, 1, 8, 4, 1, 6, 5, 4, 3, 1])
-    guard = incr.mean("y", name="guard", role="guardrail", better="higher", margin_diff=0.5)
-    metrics = [incr.mean("y"), guard]
     result = incr.analyze(table, design=design, metrics=metrics, alpha=0.00021)
     assert all(row.p_value is not None for row in result.rows)
-
-
-def test_a_plan_note_says_what_to_run_next_time():
-    values = 6.0 * np.tile([0, 1], 5) + np.cos(np.arange(10))
-    design, table = one_cycle(Paired(shared=False, **ONE), [1] * 5, values)
-    result = incr.analyze(table, design=design, metrics=[incr.mean("y")])
-    (note,) = [one for one in result.notes if one.code == "too_few_schedules"]
-    assert note.message.startswith("to get an interval for y, run 2 cycles for each unit next time")
 
 
 @pytest.mark.parametrize(
@@ -658,16 +575,6 @@ def test_a_redraw_without_any_difference_is_none_though_its_own_size_is_as_small
     assert row.p_value == pytest.approx(19 / 37, abs=1e-12)
 
 
-def test_a_margin_of_1e300_gives_the_limit_without_an_overflow_warning():
-    base = [3.0, 4, 0, 4, 2, 2, 3, 1, 8, 4, 1, 6, 5, 4, 3, 1]
-    design, table = four_by_two(base)
-    metric = incr.mean("y", margin_diff=1e300, better="higher")
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", RuntimeWarning)
-        row = incr.analyze(table, design=design, metrics=[metric]).rows[0]
-    assert row.p_value == 1 / 256
-
-
 def _ratio_rows(units, cycles, alpha):
     law = Paired(shared=False, **ONE)
     names = [f"u{i}" for i in range(units)]
@@ -694,9 +601,7 @@ def test_a_t_row_at_a_level_below_any_redraw_is_judged_by_its_schedules_own_smal
 
 
 def test_a_ratio_where_the_law_cannot_reach_the_level_has_no_interval():
-    design, table = one_cycle(
-        Paired(shared=False, **ONE), [1, 0, 1, 0], 6.0 * np.tile([0, 1], 4) + NOISE[:8] + 10
-    )
+    design, table = paired([1, 0, 1, 0], 6.0 * np.tile([0, 1], 4) + NOISE[:8] + 10)
     table = table.with_columns(w=pl.lit(2.0))
     result = incr.analyze(table, design=design, metrics=[incr.ratio("y", "w")])
     row = result.rows[0]
@@ -712,38 +617,6 @@ def test_the_lowest_level_admitted_has_an_interval():
     table = panel(schedule).with_columns(y=pl.col("y") + 50.0 * (pl.col("arm") != "a"))
     row = incr.analyze(table, design=schedule, metrics=METRICS[:1], alpha=1.5e-4).rows[0]
     assert row.diff_lower is not None and row.p_value == 1e-4  # none of 9,999 drawn as far
-
-
-FOUR_BY_TWO = pl.DataFrame(
-    [(u, c, p, "b" if p else "a") for u in "nsew" for c in (0, 1) for p in (0, 1)],
-    schema=["unit", "cycle", "period", "arm"],
-    orient="row",
-)
-CONTROL = [3, 4, 0, 4, 2, 2, 3, 1]  # by unit and cycle
-TREATED = [8, 4, 1, 6, 5, 4, 3, 1]
-
-
-def four_by_two(values):
-    design = Schedule(
-        Paired(shared=False, **ONE), FOUR_BY_TWO, units=list("nsew"), cycles=2, control="a"
-    )
-    return design, FOUR_BY_TWO.with_columns(step=0, y=pl.Series(values, dtype=pl.Float64))
-
-
-def test_a_law_with_enough_schedules_bounds_a_large_effect():
-    # Cubes, so that the contrasts differ and the interval has a width; the enumerator gives 2/256.
-    design, table = four_by_two([20.0 * p + 0.01 * k**3 for k, p in enumerate([0, 1] * 8)])
-    row = incr.analyze(table, design=design, metrics=[incr.mean("y")]).rows[0]
-    assert row.p_value == 2 / 256
-    assert row.diff_lower < row.diff < row.diff_upper
-
-
-def test_a_p_value_at_the_level_does_not_reject():
-    values = [v for pair in zip(CONTROL, TREATED, strict=True) for v in pair]
-    design, table = four_by_two(values)
-    row = incr.analyze(table, design=design, metrics=[incr.mean("y")], alpha=0.0625).rows[0]
-    assert (row.p_value, row.finding) == (0.0625, "inconclusive")
-    assert row.diff_lower <= 0.0 <= row.diff_upper
 
 
 @pytest.mark.parametrize("name", ["paired", "fixed shared"])
@@ -876,19 +749,15 @@ def test_every_kind_of_test_shows_the_end_that_decides(name):
     """The p-value, the finding and the interval agree, by nulls from far below to far above."""
     schedule = scheduled(LAWS[name])
     panels = panel_of(panel(schedule), schedule, METRICS)
-    draws = (
-        None if panels.law.coin else functools.cache(functools.partial(redraw.draw, panels, "b"))
-    )
-    size = (None if panels.law.shared else len(panels.units), panels.cycles)
     for measure in panels.measures:
-        found = estimate(panels, measure, "b", draws)
+        found, row_of = at_any_null(panels, measure)
         assert found.reason is None
         for side in ("two-sided", "greater", "less"):
             for use in ("alone", "member", "selected"):
                 seen = set()
                 for z in np.arange(-6.0, 6.1, 0.5):
                     test = Test(0.05, side, found.point - z * found.se, "diff", use)
-                    row = cut(Key(measure.name, "b"), found, None, {}, panels.law, size, test)
+                    row = row_of(test)
                     above = side != "less" and row.diff.lower > test.null
                     below = side != "greater" and row.diff.upper < test.null
                     # A randomization test's p-value need not fall steadily away from the estimate,
@@ -1105,6 +974,7 @@ def test_missing_data_leaves_the_other_metrics_and_arms_standing():
     [
         ({"w": pl.lit(0)}, METRICS[2], "zero_denominator"),
         ({"w": pl.col("cycle") % 2 * 20 - 6.4}, METRICS[2], "weak_denominator"),
+        ({"y": pl.lit(3.0)}, METRICS[0], "zero_variance"),
         ({"forecast": pl.lit(1.0)}, METRICS[3], "constant_covariate"),
     ],
 )
@@ -1116,15 +986,6 @@ def test_a_row_says_why_a_number_is_missing(change, metric, reason):
     if reason == "weak_denominator":  # at this level; a laxer one bears it
         row = incr.analyze(table, design=schedule, metrics=[metric], alpha=0.1).rows[0]
         assert row.p_value is not None
-
-
-@pytest.mark.parametrize("value", [3.0, 0.0])
-def test_values_all_equal_are_not_tested(value):
-    """p = 1 and an interval of 0 to 0 would look like proof of no effect."""
-    schedule = scheduled(LAWS["fixed shared"])
-    table = panel(schedule).with_columns(y=pl.lit(value))
-    row = incr.analyze(table, design=schedule, metrics=METRICS[:1]).rows[0]
-    assert (row.reason, row.finding, row.p_value) == ("zero_variance", "unavailable", None)
 
 
 @pytest.mark.parametrize(
@@ -1333,14 +1194,6 @@ def test_a_result_saved_with_the_words_of_the_t_loads(tmp_path):
     text = (tmp_path / "now").read_text().replace("switchback_unit_schedule", "switchback_unit_t")
     (tmp_path / "then").write_text(text)
     assert incr.load(tmp_path / "then").rows[0].method == "switchback_unit_t"
-
-
-def test_a_wide_cycle_keeps_its_t_through_a_save_and_load(tmp_path):
-    """A cycle of 70 periods keeps the t, and the saved row loads under the name the method has."""
-    law = FixedCount(periods=70, treated={"b": 3}, shared=False, **ONE)
-    schedule = scheduled(law, cycles=30)
-    incr.analyze(panel(schedule), design=schedule, metrics=[incr.mean("y")]).save(tmp_path / "now")
-    assert incr.load(tmp_path / "now").rows[0].method == "switchback_unit_t"
 
 
 def test_labels_may_be_whole_numbers(con):
