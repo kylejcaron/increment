@@ -147,9 +147,7 @@ def _(MEAN, pl, record, true_lift):
 
 
 @app.cell(hide_code=True)
-def _(launches, line, mo, np, pl, record, true_lift):
-    _lifts = np.array(list(true_lift.values()))
-    _inside = np.mean((_lifts >= line.next_lower) & (_lifts <= line.next_upper))
+def _(launches, mo, pl, record):
     _shipped = record.shipped
     _truth = (launches["units"] * launches["true_diff"]).sum()
     totals = pl.DataFrame(
@@ -172,12 +170,7 @@ def _(launches, line, mo, np, pl, record, true_lift):
 
     ## 3. What priors should we set for the next experiment?
 
-    The record forecasts a true lift between {line.next_lower:+.1%} and {line.next_upper:+.1%},
-    with a chance of 95%, and above zero with a chance of {line.chance_above_zero:.0%}. Of the
-    true lifts of the year, which run from {_lifts.min():+.1%} to {_lifts.max():+.1%},
-    {_inside:.0%} lie in that range.
-
-    The same past is a **prior** for the next analysis. `incr.heterogeneity.test` gives the
+    The past year is a **prior** for the next analysis. `incr.heterogeneity.test` gives the
     pooled lift and the `spread` of the true effects between experiments, and
     `incr.bayes.Normal` takes the two.
     """),
