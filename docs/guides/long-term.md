@@ -178,7 +178,7 @@ To a manager: "If the change works through what we measured in two weeks, we pre
 
 ## Save it and add to the check
 
-Put the check on the index, and every row's note says what it found. Where the check learned a slope, the row is also calibrated by it: the estimate is the slope times the index's, and the interval holds the slope's error and the spread of past experiments about that line.
+Put the check on the index, and every row's note says what it found. Where the check learned a slope, every row is also calibrated by it: the estimate is the slope times the index's, and the interval also holds the slope's error and the spread of past experiments about that line.
 
 ```python
 index = index.with_check(check)
@@ -280,7 +280,7 @@ arm sizes: consistent with each unit drawn on its own at these shares
 
 `allocation` gives the planned shares; without it nothing can pass. A guardrail needs a margin: `margin_lift=0.05` passes only when the metric is shown to lose less than 5%. Too few users to tell is no pass. A second row from the same index, such as a predicted guardrail, needs `name=`. `bought_14d` only shows the form: guard something the index does not read, such as refunds.
 
-The sentence under the verdict is part of the answer: pass it on with the verdict. On a row calibrated by a slope, as here, a second sentence says what the row would be without the past experiments, and a third, where the change moved the index further than any of them, that the slope is not shown to hold for it. On a row without a slope the first sentence says instead whether the past experiments secure the finding; where they do not, treat it as a lead, or wait. A prediction can be right about the columns and wrong about the outcome. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%.
+The sentence under the verdict is part of the answer: pass it on with the verdict. On a row without a slope it says whether the past experiments secure the finding; where they do not, treat it as a lead, or wait. A prediction can be right about the columns and wrong about the outcome. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%.
 
 If you have no past experiments to check it on, let a short-term metric be the primary and put `incr.long_term(index)`, with no role, beside it.
 
@@ -325,7 +325,7 @@ Each look takes the table of every user complete so far, those of earlier looks 
 
 You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction. Read the reason beside a `block`. `primary_inconclusive` or `guardrail_inconclusive` means not yet shown: go on. `primary_worse` or `guardrail_worse` means a loss is shown, for the long-term row a predicted one. `allocation_mismatch` means the arm sizes are off: find out why first.
 
-**With a slope, every look is calibrated.** Where the check on the index learned a slope before the first look, each look is the slope times today's, and its interval also holds the slope's error and the spread of past experiments about that line, as one readout's does. The plan keeps the slope of the first look. More users narrow the users' part of the error and not the past experiments', so a slope known poorly can leave every look without a finding, however many users arrive. Each look then carries the note `look_cannot_settle`. Where the slope's own interval leaves out 0, one readout at the end, without `sequential=`, can still settle it; otherwise only more past experiments can.
+**With a slope, every look is calibrated**, by the slope that the check had learned before the first look. More users narrow the users' part of the error and not the past experiments', so a slope known poorly can leave every look without a finding. Each look then carries the note `look_cannot_settle`, which says whether one readout at the end, without `sequential=`, can still settle it or only more past experiments can.
 
 **A look shows the lift.** If this experiment's users spend a fixed amount more or less than the past ones for reasons the columns do not see, the lift is off even where the difference is right. Nothing in this experiment can show that. The `level` of a [check](#check-the-index-on-past-experiments) shows whether it happened in past experiments. If it did, make one readout without `sequential=` at the end and read `diff` in full detail.
 
