@@ -111,14 +111,22 @@ def test_too_few_schedules_leave_the_points_and_no_interval():
     assert (row.p_value >= 0.05, row.finding) == (True, "inconclusive")
 
 
-@pytest.mark.parametrize("alternative", ["greater", "less"])
-def test_a_one_sided_test_over_the_schedules_shows_both_ends(alternative):
+@pytest.mark.parametrize(("alternative", "better"), [("greater", "higher"), ("less", "lower")])
+def test_a_one_sided_end_over_the_schedules_is_the_margin_just_passed(alternative, better):
     schedule = scheduled(HALF, cycles=9, units=("n", "s", "e"))
-    row = incr.analyze(
-        panel(schedule), design=schedule, metrics=METRICS[:1], alpha=0.1, alternative=alternative
-    ).rows[0]
+    table, asked = panel(schedule), {"design": schedule, "alpha": 0.1}
+    row = incr.analyze(table, metrics=METRICS[:1], alternative=alternative, **asked).rows[0]
     assert row.diff_lower < row.diff < row.diff_upper
     assert row.confidence == pytest.approx(0.8)
+    end, out = (row.diff_lower, -1) if alternative == "greater" else (row.diff_upper, 1)
+
+    def passes(effect: float) -> bool:
+        # Moved by 8 in both steps that count, to the side where a guardrail has its margin.
+        moved = table.with_columns(y=pl.col("y") + out * 8 * pl.col("arm").ne("a"))
+        guard = incr.mean("y", role="guardrail", better=better, margin_diff=abs(effect + out * 16))
+        return incr.analyze(moved, metrics=[guard], **asked).rows[0].finding == "no_worse"
+
+    assert passes(end + out * 1e-3) and not passes(end - out * 1e-3)
 
 
 def test_a_redrawn_lift_end_is_the_effect_over_the_control_level_it_implies():

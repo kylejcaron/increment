@@ -48,7 +48,7 @@ REASONS = {
     "too_few_units": "an arm has too few units or clusters with a value, or a part of it has",
     "too_few_schedules": (
         "the schedules the design could have drawn are too few, or one of them too likely, to rule "
-        "out an effect at this level: run more cycles or units, or draw with probability=0.5"
+        "out an effect at this level: run more cycles or units, or draw pairs with probability=0.5"
     ),
     "unknown_spread": "an arm's standard deviation is not given, so there is no error",
     "weak_denominator": "a ratio's denominator is too close to zero for its noise",

@@ -179,7 +179,7 @@ def test_one_more_cycle_can_lose_the_power():
     assert incr.power(base, diff=1e6, cycles=41).power < incr.power(base, diff=1e6, cycles=40).power
 
 
-def test_the_smallest_effect_with_the_power_is_found():
+def test_an_effect_is_found_though_a_larger_one_has_less_power():
     # The later period is 3 higher, which an uneven law turns into noise that moves with the effect.
     law = Paired(probability=0.3, **SHARED)
     schedule = draw(law, units=["a"], cycles=40, seed=3, control="control")
@@ -187,9 +187,9 @@ def test_the_smallest_effect_with_the_power_is_found():
     frame = schedule.to_frame("polars").with_columns(step=0, y=3.0 * pl.col("period") + noise)
     base = incr.Baseline.from_data(frame.drop("arm"), incr.mean("y"), design=schedule)
     spec = incr.Spec(metrics=[incr.mean("y", better="lower")])
-    found = incr.mde(base, spec, cycles=8, power=0.825)
-    assert found.power == pytest.approx(0.825)
-    assert incr.power(base, diff=found.diff / 2, cycles=8).power < 0.825
+    found = incr.mde(base, spec, cycles=7, power=0.916)
+    assert found.power == pytest.approx(0.916)
+    assert incr.power(base, diff=1000 * found.diff, cycles=7).power < 0.916
 
 
 def test_a_shared_fixed_count_runs_long_enough_to_be_usable():
