@@ -176,7 +176,7 @@ A windowed outcome on a panel's whole window refuses (`fr:1938-1950`).
 
 ### 2.9 The last week against the first (0.2)
 
-A ratio of week 4 to week 1 is the delta method of plain §4; it has no reference of its own. Its simulated rates of a change read where none is, and the calendar case, are in `validation/studies/days.py`; the guide prints them.
+A ratio of week 4 to week 1 is the delta method of plain §4; it has no reference of its own.
 
 ## 3. The gate of a day
 

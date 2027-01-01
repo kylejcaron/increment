@@ -46,7 +46,7 @@ effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 ```
 
-`days=7` and `band=(0, 7)` are one window, which a mean saves and prints as `days=7`. On a mean, a ratio and `incr.custom`, `band=0` is no window at all. `days=` counts each user's first days, `band=` from one day up to another, on a mean, a ratio and `incr.custom` as on retention. In `band=(a, b)` the second number is the first day left out: `band=(7, 14)` is days 7 to 13.
+`days=7` and `band=(0, 7)` are one window, which a mean saves and prints as `days=7`. In `band=(a, b)` the second number is the first day left out, so `band=(7, 14)` is days 7 to 13. `band=21` has no end: it counts every day from day 21 on.
 
 A user whose window is not over by the last day in the table is left out of that metric. With a window that ends, every user counted had the same number of days; `band=7` has no end, and who entered earlier had more days to come back. A note says so when more than one in ten is left out.
 
@@ -149,8 +149,8 @@ arm sizes: consistent with each unit drawn on its own at these shares
 
 The effect is the change in the lift: (1 + the week 4 lift) / (1 + the week 1 lift) − 1. Here the interval is above zero, so the lift grew rather than faded. A fade is an interval below zero. Choose the two weeks before you look.
 
-- **Wrong alarms.** With nothing changed and 60 users an arm, the ratio reads a change in 6% of experiments, where 5% is promised. With amounts from 60 users, most experiments show no interval, and the row says so: wait for more users.
-- **Users who entered together.** With 10,000 users entering within three days, a calendar effect and none with age, the ratio read `higher` in 100% of experiments. Entry over several weeks weakens this and does not remove it: compare users who entered in different weeks.
+- **Few users.** With amounts from a few dozen users an arm, most such ratios show no interval, and the row says so: wait for more users.
+- **Users who entered together.** When everybody entered within a few days, week 4 since entering is one week of the calendar, so a sale in that week reads as a change with age: compare users who entered in different weeks.
 
 **What the table must hold**
 
