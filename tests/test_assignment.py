@@ -710,11 +710,15 @@ def test_what_a_bandit_cannot_use_is_refused_before_a_table_is_read(call, code, 
     assert caught.value.route
 
 
-def test_a_bandit_sends_whole_clusters_to_an_ordinary_test():
+def test_the_route_a_bandit_names_for_whole_clusters_reads_them():
+    stores = TASKS.with_columns(store=pl.col("task_id") // 2)
     with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(Unread(), **said(design=incr.Randomized(cluster="team")))
-    assert "without cluster=" not in caught.value.route
-    assert "incr.analyze" in caught.value.route
+        bandit_weights(
+            stores, **SAID, **GOAL, control="haiku", design=incr.Randomized(cluster="store")
+        )
+    assert (caught.value.code, caught.value.field) == ("unsupported", "cluster")
+    frame = incr.analyze(stores, **SAID, control="haiku", design=incr.Randomized(cluster="store"))
+    assert "opus" in frame.to_frame()["arm"].to_list()
 
 
 def lacking():
@@ -757,7 +761,6 @@ def test_a_summary_is_refused_what_it_does_not_hold():
     with pytest.raises(incr.IncrementError) as caught:  # its sums count stores, not tasks
         bandit_weights(clustered, **GOAL)
     assert (caught.value.code, caught.value.field) == ("unsupported", "cluster")
-    assert "without cluster=" not in caught.value.route
     design = incr.Encouragement(uptake="clean", exclusion="none")
     encouraged = incr.summarize(
         TASKS, arm="model", control="haiku", metrics=[incr.mean("cost")], design=design
