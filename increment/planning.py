@@ -772,8 +772,10 @@ def _check_most(given: Mapping[str, int]) -> None:
 
 def _refuse_weeks(weeks: object) -> NoReturn:
     """A size is what says how long, so `sample_size` takes no length."""
-    route = f"incr.mde(..., weeks={weeks!r}) for the smallest effect, or "
-    route += f"incr.power(..., weeks={weeks!r})"
+    whole = isinstance(weeks, Integral) and weeks >= 1
+    length = weeks if whole else "<a whole number>"  # the named call would refuse any other
+    route = f"incr.mde(..., weeks={length}) for the smallest effect, or "
+    route += f"incr.power(..., weeks={length})"
     reason = "a size is what says how long an experiment takes"
     refuse("unsupported", field="weeks", value=weeks, route=route, reason=reason)
 

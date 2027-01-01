@@ -385,6 +385,9 @@ def test_a_plan_with_looks_waits_for_everything_a_look_needs(design, looks, days
 )
 def test_a_size_takes_no_weeks_and_says_what_does(baseline, field, route):
     with pytest.raises(IncrementError) as refused:
+        incr.sample_size(baseline, lift=0.05, traffic=WEEK, weeks=2.5)
+    assert "2.5" not in refused.value.route  # which the named call would refuse in turn
+    with pytest.raises(IncrementError) as refused:
         incr.sample_size(baseline, lift=0.05, traffic=WEEK, weeks=3)
     assert (refused.value.field, route in refused.value.route) == (field, True)
     assert incr.mde(SPEND, traffic=WEEK, weeks=3).n_total
