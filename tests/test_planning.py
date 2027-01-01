@@ -1604,6 +1604,26 @@ def test_a_difference_refusal_names_the_difference_and_a_route_that_works():
     ).lift == pytest.approx(0.2)
 
 
+def test_a_margin_mde_is_the_smallest_lift_the_power_reaches():
+    baseline = Baseline.mean(20, 20)
+    spec = incr.Spec(
+        control="control",
+        arm="variant",
+        metrics=[incr.mean("cost", role="guardrail", better="lower", margin_diff=5.0)],
+    )
+    for n_total in (40, 400, 4000):
+        smallest = incr.mde(baseline, spec, n_total=n_total)
+        at = incr.power(
+            baseline,
+            spec,
+            metric="cost",
+            lift=smallest.lift,
+            n_control=smallest.n_control,
+            n_treatment=smallest.n_treatment,
+        )
+        assert at.power == pytest.approx(0.8, abs=1e-3)
+
+
 def test_a_rate_may_reach_one_and_a_plan_prints_what_it_is_for():
     assert size(RATE, lift=0.25).power >= 0.8
     text = repr(incr.power(SPEND, lift=0.02, n_control=25_000))

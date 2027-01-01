@@ -775,7 +775,7 @@ def model_for(request: Request) -> PlannedTest:
         _check_difference(baseline, metric)
     if method == "exact" and (prior is not None or not by_counts):
         route = f"{written(metric)} without method="
-        reason = "the exact test takes no prior, no absorbed factor and no margin on the difference"
+        reason = "a margin on the difference is planned by Welch's test, not by the exact test"
         refuse("unsupported", field="method", value=method, route=route, reason=reason)
     by_design = spec.design.kind == "randomized" and baseline.uptake == 1.0
     model = PlannedTest(
