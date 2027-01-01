@@ -83,7 +83,7 @@ def find_groups(
         name: _numbers(column) if column.dtype.kind == "f" else _text(column)
         for name, column in properties.items()
     }
-    arms = int(arm.max()) + 1
+    arms = int(arm.max()) + 1 if arm.size else 0
     root = _Node({}, np.ones(arm.shape, dtype=bool))
     while len(_leaves(root)) < MOST_GROUPS:
         best, tested = _cheapest(_leaves(root), props, arm, arms, values, rates, enough)
