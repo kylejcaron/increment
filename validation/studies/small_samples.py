@@ -123,7 +123,7 @@ def noisy_ratio(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 )
 def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     rows = [_ratio(rng, 60, 0.5, 2.0) for _ in range(runs)]
-    withheld = sum(getattr(row, "lift_lower", None) is None for row in rows)
+    withheld = sum(row.reason == "weak_denominator" for row in rows)
     return {"half zeros": share(withheld, runs)}
 
 
