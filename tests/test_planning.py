@@ -210,6 +210,8 @@ THREE = incr.Randomized(allocation={"control": 1, "a": 1, "b": 1})
         # 500 a day, and 4,500 more from day 8: 500 e + 4,500 (e - 7) reaches 30,000 on day 13
         (incr.Traffic.weekly(70_000, enrolled={1: 0.05, 8: 0.5}), [], None, 30_000, 14, 14),
         (incr.Traffic.weekly(70_000, enrolled={1: 0.05, 8: 0.5}), [], None, 3_000, 7, 7),  # day 6
+        # next to nobody until day 8, then 5,000 a day: 35,000 in on day 14
+        (incr.Traffic.weekly(35_000, enrolled={1: 1e-320, 8: 1.0}), [], None, 35_000, 14, 14),
         (BENT, [], None, 31_501, 14, 14),  # 31,500 by day 7: day 8
         (BENT, [], None, 32_400, 14, 14),  # day 10, the last read; its week runs past the table
     ],
@@ -220,7 +222,7 @@ def test_a_plan_says_how_many_days_it_takes(traffic, metrics, design, n_total, d
     baseline = Baseline.conversion(0.3) if sized and sized.kind == "conversion" else SPEND
     asked = {"metric": sized and sized.name, "lift": 0.05, "n_total": n_total, "traffic": traffic}
     plan = incr.power(baseline, spec, **asked)
-    assert (plan.n_total, plan.days, plan.days_to_enter, plan.days_expected) == (
+    assert (plan.n_total, plan.days, plan.entry_days, plan.days_expected) == (
         n_total,
         days,
         to_enter,
@@ -228,6 +230,28 @@ def test_a_plan_says_how_many_days_it_takes(traffic, metrics, design, n_total, d
     )
     # A typed baseline and no metric in view with a window: the plan says it counted no wait.
     assert ("window_not_counted" in [note.code for note in plan.notes]) == (days == to_enter)
+
+
+@pytest.mark.parametrize(
+    ("metrics", "noted"),
+    [
+        ([], True),
+        ([incr.mean("spent")], True),
+        ([incr.mean("spent", days=1)], False),  # a window that waits 0 days is a window
+        ([incr.retention("active", (0, 1))], False),
+        ([incr.mean("spent"), incr.mean("later", days=7, role="secondary")], False),
+    ],
+    ids=["no spec", "no window", "days=1", "band=(0, 1)", "a secondary's window"],
+)
+def test_a_plan_notes_an_uncounted_wait_only_where_no_metric_has_a_window(metrics, noted):
+    spec = incr.Spec(metrics=metrics) if metrics else None
+    sized = metrics[0] if metrics else None
+    baseline = Baseline.conversion(0.3) if sized and sized.kind == "conversion" else SPEND
+    plan = incr.power(
+        baseline, spec, metric=sized and sized.name, lift=0.05, n_total=40_000, traffic=WEEK
+    )
+    assert ("window_not_counted" in [note.code for note in plan.notes]) == noted
+    assert plan.days == plan.entry_days == 14  # no wait either way
 
 
 def test_traffic_changes_no_size():
@@ -252,7 +276,7 @@ def test_weeks_are_the_whole_length_of_the_experiment():
     windowed = incr.Spec(metrics=[incr.mean("y", days=7)])
     found = incr.power(SPEND, windowed, lift=0.05, traffic=WEEK, weeks=2)
     same = incr.power(SPEND, windowed, lift=0.05, n_total=40_000)  # 14 - 6 = 8 days of 5,000
-    assert (found.n_total, found.days, found.days_to_enter, found.power) == (
+    assert (found.n_total, found.days, found.entry_days, found.power) == (
         40_000,
         14,
         8,
@@ -339,7 +363,7 @@ def test_a_baseline_read_with_a_window_counts_its_wait_without_a_spec():
     baseline = Baseline.from_data(summed, spent, arm="variant", control="control")
     traffic = incr.Traffic.from_data(table, unit="user_id", date="day")
     plan = incr.sample_size(baseline, lift=0.3, traffic=traffic)
-    assert plan.days - plan.days_to_enter == 6
+    assert plan.days - plan.entry_days == 6
     assert "window_not_counted" not in [note.code for note in plan.notes]
 
 

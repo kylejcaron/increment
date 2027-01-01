@@ -184,7 +184,7 @@ NOTES = {
     "few_windows": "an arm has few windows",
     "few_events": "the arm with fewer windows has few with an event, or few without one",
     "small_pilot": "a plan rests on the noise of few units, clusters or cycles",
-    "window_not_counted": "a plan's days count no wait for a window, as nothing it was given has one",
+    "window_not_counted": "a plan's days end when the last user enters, with no days added to measure anyone",
     "unobserved_response": "steps that count have no value",
     "skewness_unknown": "a plan of looks at unequal arms takes values to be symmetric",
     "unplanned_segments": "units in segments the plan of looks does not name",

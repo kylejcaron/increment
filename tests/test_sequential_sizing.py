@@ -138,7 +138,7 @@ def test_two_looks_are_an_integral_over_the_first(side):
     stopped = z.sf(first) + z.cdf(-first)
     assert found.n_expected == round(n * stopped + 2 * n * (1 - stopped))
     # Each look's chance to stop at that look's day: 500 units by day 3, all 1,000 by day 13.
-    assert (found.days, found.days_to_enter) == (13, 13)  # at most, and not rounded to a week
+    assert (found.days, found.entry_days) == (13, 13)  # at most, and not rounded to a week
     assert found.days_expected == round(stopped * 3 + (1 - stopped) * 13)
 
 

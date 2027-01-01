@@ -11,7 +11,7 @@ from typing import NoReturn
 import numpy as np
 
 from increment.columns import absent, numbered, open_table
-from increment.days import entry_line
+from increment.days import MOST_DAYS, entry_line
 from increment.errors import check_number, keep, refuse, to_float
 from increment.summary import Summary
 from increment.tables import as_call
@@ -32,6 +32,12 @@ class Traffic:
 
     def __post_init__(self) -> None:
         keep(self, enrolled=_shares(self.enrolled), holds=_share("holds", self.holds, HOLDS))
+        if self.per_week is not None:
+            keep(self, per_week=_rate(self.per_week, max(self.enrolled.values())))
+        elif not self.new:
+            route = "incr.Traffic.weekly(<units new to the experiment a week>) or "
+            route += "incr.Traffic.from_data(<the entry events>, unit=<a column>, date=<a column>)"
+            refuse("missing_option", field="per_week", value=None, route=route)
 
     @property
     def days(self) -> int | None:
@@ -64,7 +70,9 @@ class Traffic:
         if self.per_week is None:
             reached = np.flatnonzero(np.round(self._line(), 6) >= units)
             return int(reached[0]) + 1 if len(reached) else None
-        low, high = 1, math.ceil(WEEK * units / (self.per_week * self.enrolled[1])) + 1
+        # The largest share alone brings them this long after its first day.
+        start, share = max(self.enrolled.items())
+        low, high = 1, start + math.ceil(WEEK * units / (self.per_week * share))
         while low < high:  # shares never fall, so the units in never do
             middle = (low + high) // 2
             reached = round(self._entered(middle), 6) >= units
@@ -127,9 +135,11 @@ def days_for(
         to_enter = days - wait
     else:
         days, to_enter = entered + wait, entered
-        on_average = (chance * (traffic._day_of(share * units) + wait) for share, chance in stops)
+        on_average = (
+            chance * (traffic._day_of(round(share * units, 6)) + wait) for share, chance in stops
+        )
         expected = round(sum(on_average))
-    return {"days": days, "days_to_enter": to_enter, "days_expected": expected}
+    return {"days": days, "entry_days": to_enter, "days_expected": expected}
 
 
 def units_in(traffic: Traffic, weeks: int, wait: int, least: int) -> int:
@@ -153,7 +163,7 @@ def units_in(traffic: Traffic, weeks: int, wait: int, least: int) -> int:
 
 def _beyond(traffic: Traffic, needed: str) -> NoReturn:
     """Refuse a plan that the days read do not reach: nothing is projected."""
-    brought = round(traffic._entered(traffic.days))
+    brought = math.floor(round(traffic._entered(traffic.days), 6))
     reason = f"the {traffic.days} days read bring {brought:,} units, and {needed}"
     route = f"incr.Traffic.from_data(<the entry events of more than {traffic.days} days>, ...)"
     refuse("out_of_range", field="traffic", value=traffic, route=route, reason=reason)
@@ -168,6 +178,16 @@ def _share(field: str, value: object, route: str) -> float:
     if not 0 < found <= 1:
         refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
     return found
+
+
+def _rate(per_week: object, share: float) -> float:
+    """Units a week as a float; refused when `share` of them is not one unit in `MOST_DAYS` days."""
+    rate = check_number("units", per_week, above=0.0)
+    if rate * share * MOST_DAYS < WEEK:
+        route = "units=<more units a week> or enrolled=<a larger share>"
+        reason = f"at this rate not one unit enters in {MOST_DAYS:,} days"
+        refuse("out_of_range", field="units", value=rate, route=route, reason=reason)
+    return rate
 
 
 def _enrolled_share(value: object) -> float:

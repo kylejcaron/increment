@@ -27,7 +27,7 @@ from increment.closed_form import (
     lift_of,
     smallest_size,
 )
-from increment.days import wait_of
+from increment.days import wait_of, windowed
 from increment.design import Randomized, Sequential
 from increment.errors import (
     check_count,
@@ -51,9 +51,8 @@ from increment.traffic import Traffic, days_for, units_in
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
 NO_WINDOW = (
-    "the days count no wait for a window, as no metric given has days= or band=; if the metric or "
-    "its warehouse measure has one, give the spec with it, or read the baseline from the log with "
-    "its measures"
+    "the days end when the last user enters; if each user is measured for k days from entry, add "
+    "k - 1 days, or type the baseline and give a spec whose metric has days=k"
 )
 
 
@@ -340,7 +339,8 @@ class Plan:
     n_expected: int | None = None
     # with looks, the units enrolled on average when the experiment stops
     days: int | None = None  # with traffic=: from the first day of entry to the day it is read
-    days_to_enter: int | None = None  # of `days`, those on which units enter; then the last window
+    # of `days`, the first ones, on which units enter; it may stop sooner, once those planned are in
+    entry_days: int | None = None
     days_expected: int | None = None  # with looks, the days on average when the experiment stops
     set_by: str | None = None
     # of a size: "error" when fewer units have the power but would give a lift too noisy to report;
@@ -380,10 +380,10 @@ class Plan:
             texts["n_total"] += " at most"
             texts["n_expected"] += " on average"
         if self.days is not None:
-            waits = self.days - self.days_to_enter
+            waits = self.days - self.entry_days
             texts["days"] += " at most" if self.n_expected is not None else ""
             if waits:
-                texts["days"] += f" ({self.days_to_enter} to enter, {waits} for the last window)"
+                texts["days"] += f" ({self.entry_days} to enter, {waits} for the last window)"
         if self.days_expected is not None:
             texts["days_expected"] += " on average"
         if self.notes:
@@ -769,10 +769,9 @@ def _check_traffic(
     if traffic is None and weeks is None:
         return
     # First of all, as giving what is missing would not get such a plan its days.
-    if undated := _undated(asked):
+    if reason := _undated(asked):
         given = [name for name, one in (("traffic", traffic), ("weeks", weeks)) if one is not None]
-        route, reason = undated
-        route = route.replace("traffic=", "= and ".join(given) + "=")
+        route = f"without {'= and '.join(given)}="
         value = weeks if traffic is None else traffic
         refuse("unsupported", field=given[0], value=value, route=route, reason=reason)
     route = "traffic=incr.Traffic.weekly(<units new to the experiment a week>)"
@@ -788,13 +787,12 @@ def _check_traffic(
         refuse("invalid_option", field="traffic", value=traffic, route=route)
 
 
-def _undated(asked: Mapping[str, object]) -> tuple[str, str] | None:
-    """For a plan that has no days, the route that plans it and why."""
+def _undated(asked: Mapping[str, object]) -> str | None:
+    """Why a plan has no days; None for one that has."""
     baseline, spec, metric = asked["baseline"], asked["spec"], asked["metric"]
     clusters = getattr(baseline, "cluster_size", None), getattr(spec.design, "cluster", None)
     if clusters != (None, None):
-        reason = "more days bring more units to each cluster, not more clusters"
-        return "without traffic=", reason
+        return "more days bring more units to each cluster, not more clusters"
     for word in (baseline.kind, spec.design.kind, metric and metric.kind):
         if word in _units.UNDATED:
             return _units.UNDATED[word]
@@ -814,14 +812,16 @@ def _entered_in(asked: Mapping[str, object], traffic: Traffic, weeks: int) -> in
 
 
 def _wait(baseline: object, spec: Spec, metric: Metric | None) -> int | None:
-    """The longest wait for a window of the metrics that the experiment is read for; None when
-    nothing given can show one, as a warehouse's measure may have a window of its own.
+    """The longest wait for a window of the metrics that the experiment is read for; None when no
+    metric given has a window, as the users may still be measured over days.
     """
     pilot = getattr(baseline, "pilot", None)
+    read_as = [metric, pilot and pilot.metric]
+    given = [one for one in [*(spec.metrics or ()), *read_as] if one is not None]
+    if getattr(pilot, "wait", None) is None and not any(map(windowed, given)):
+        return None
     decides = [one for one in spec.metrics or () if one.role in ("primary", "guardrail")]
-    decides += [metric, pilot and pilot.metric]
-    longest = max((wait_of(one) for one in decides if one is not None), default=0)
-    return None if not longest and getattr(pilot, "wait", None) is None else longest
+    return max((wait_of(one) for one in [*decides, *read_as] if one is not None), default=0)
 
 
 def _dated(request: Request, plan: Plan, traffic: Traffic | None) -> Plan:

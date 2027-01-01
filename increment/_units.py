@@ -44,13 +44,10 @@ WRITTEN = {
     "switchback": "a switchback schedule as design=",
 }
 
-# The words whose plans have no days, each with the route that plans them and why.
+# The words whose plans have no days, each with why.
 UNDATED = {
-    "segment_pair": ("without traffic=", "two segments are sized together in units"),
-    "switchback": (
-        "cycles=<cycles> without traffic=",
-        "a switchback is sized in cycles, and its schedule's step_length is its calendar",
-    ),
+    "segment_pair": "two segments are sized together in units",
+    "switchback": "a switchback is sized in cycles, and its schedule's step_length is its calendar",
 }
 
 # The names reached as `incr.<name>` -> their module, loaded at first use.

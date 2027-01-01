@@ -1,10 +1,13 @@
 """Traffic: the units new to an experiment on each day, read from entry events or typed."""
 
+from datetime import date, timedelta
+
 import polars as pl
 import pytest
 
 import increment as incr
 from increment.errors import InvalidArgument, OutOfRange, Unsupported
+from increment.traffic import days_for
 
 # Unit 1 comes a second before midnight and again two days later; unit 2 at the next midnight;
 # unit 3's earlier row comes later in the table; a row without a unit or a time counts for
@@ -115,6 +118,20 @@ def read(**given):
             "{1: 0.05, 8: 0.5}",
             lambda: read(enrolled=RAISED),
         ),
+        (
+            lambda: incr.Traffic(),
+            InvalidArgument,
+            "per_week",
+            "incr.Traffic.weekly(",
+            lambda: incr.Traffic.weekly(1),
+        ),
+        (
+            lambda: incr.Traffic.weekly(1e-320),
+            OutOfRange,
+            "units",
+            "units=",
+            lambda: incr.Traffic.weekly(1),
+        ),
         (lambda: read(holds=0.0), OutOfRange, "holds", "holds=", lambda: read(holds=0.1)),
         (lambda: read(holds=1.2), OutOfRange, "holds", "holds=", lambda: read(holds=1.0)),
         (lambda: read(unit="id"), InvalidArgument, "unit", "one of the table's columns", read),
@@ -135,3 +152,24 @@ def test_a_refusal_of_traffic_names_its_field_and_a_route_that_answers(
         refused()
     assert (raised.value.field, route in raised.value.route) == (field, True)
     assert isinstance(followed(), incr.Traffic)
+
+
+def entries(counts, **options):
+    """`counts[d]` units that first came on day d + 1."""
+    start = date(2025, 3, 3)
+    days = [start + timedelta(days=day) for day, n in enumerate(counts) for _ in range(n)]
+    log = pl.DataFrame({"user": range(len(days)), "on": days})
+    return incr.Traffic.from_data(log, unit="user", date="on", **options)
+
+
+def test_a_look_is_on_the_day_that_brings_exactly_its_units():
+    traffic = entries([1_000] * 27 + [0] * 60 + [1_000] * 15)
+    # 9/14 of 42,000 is 27,000, which is in on day 27, though the product is a bit above it.
+    assert days_for(traffic, 42_000, 0, [(9 / 14, 1.0)])["days_expected"] == 27
+
+
+def test_units_that_are_not_in_yet_are_not_rounded_up_in_a_refusal():
+    traffic = entries([2_000], holds=0.3)  # 6,666.67 units by its one day
+    with pytest.raises(OutOfRange) as refused:
+        incr.power(incr.Baseline.mean(20.0, 20.0), lift=0.05, n_total=6_667, traffic=traffic)
+    assert "bring 6,666 units" in refused.value.reason
