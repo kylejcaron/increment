@@ -5,6 +5,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 ## Unreleased
 
 - `incr.Baseline.from_data` now refuses a `Summary` of whole clusters given without `design=`, where it read each cluster's total as a user and could plan less than half the users needed; give it the table with one row per user and `design=incr.Randomized(cluster=...)`.
+- A `Summary` of whole clusters analyzed without `design=` is known to be one. `incr.heterogeneity` and a metric with `prior=` refused it only when `design=` was repeated; without it they took segments that share clusters as independent, and a rough error as known. The rows of the analysis are as they were.
 - A bandit given whole clusters is now told to read them with an ordinary test (`incr.analyze(..., design=incr.Randomized(cluster=...))`), not to leave out `cluster=`, which would count every row as a unit of its own.
 - At a look (`sequential=`), one `window_not_over` note, with no metric, now counts the units left out because their window of any metric, or of taking up, is not over, where each metric counted only its own and could name too few or none; no estimate changes.
 - `incr.Baseline.from_data(<an incr.Exposures>, incr.quantile(...))` on a log without events now refuses with the code `out_of_range`, as a mean does, where it was Python's `ZeroDivisionError`.

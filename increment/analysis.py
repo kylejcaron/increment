@@ -15,7 +15,7 @@ from increment.result import Result, result_row
 from increment.sample_ratio import check_all, notes_on
 from increment.segments import many_segments, skewed_segments, small_groups
 from increment.spec import Spec, Unsplit, check_names, now
-from increment.summary import Summary
+from increment.summary import Summary, with_clusters
 
 PLAIN = ("randomized", "mean", "ratio", "conversion")  # the words the core itself serves
 
@@ -172,9 +172,11 @@ def _declared(data: object, spec: Spec | None, **given: object) -> Spec:
         route = "spec=incr.Spec(...) or each option by its keyword"
         refuse("invalid_option", field="spec", value=spec, route=route)
     spec = (spec or Spec()).adding(**given)
-    if isinstance(data, Summary) and spec.metrics is None:
-        return spec.adding(metrics=data.metrics)
-    return spec
+    if not isinstance(data, Summary):
+        return spec
+    if spec.metrics is None:
+        spec = spec.adding(metrics=data.metrics)
+    return with_clusters(spec, data)
 
 
 def _planned(previous: Result, spec: Spec | None, **given: object) -> Spec:

@@ -243,3 +243,20 @@ def test_a_summary_of_any_kind_loads_and_answers_the_same(kind, store, before, t
         said, differences = answers(incr.load(tmp_path / "before"))
         assert said == answers(made)[0]
         assert differences == pytest.approx(answers(made)[1], rel=1e-9, nan_ok=True)
+
+
+def test_a_summary_of_whole_clusters_is_read_as_one_without_design():
+    """Two segments that share their stores are not independent, and a prior needs a known error."""
+    rows = [{"store": s, "arm": "ct"[s % 2], "half": "xz"[u % 2], "y": float(s % 7 + u)}
+            for s in range(40) for u in range(6)]  # fmt: skip
+    asked = {"arm": "arm", "control": "c", "design": incr.Randomized(cluster="store")}
+    metric = incr.mean("y", better="higher")
+    summary = incr.summarize(pl.DataFrame(rows), metrics=[metric], by="half", **asked)
+    found = incr.analyze(summary, metrics=[metric], by="half")
+    assert found.spec.design.cluster == "store"
+    with pytest.raises(incr.Unsupported, match="share no cluster"):
+        incr.heterogeneity.test(found)
+    believed = incr.mean("y", better="higher", prior=incr.bayes.Normal(0, 0.05))
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.analyze(summary, metrics=[believed])
+    assert raised.value.field == "prior"
