@@ -529,6 +529,22 @@ def test_a_row_that_cannot_be_adjusted_says_why_and_the_others_stand(metric, dat
     assert "u7" not in repr(result)  # nor does a note print what a column holds
 
 
+def test_a_constant_covariate_with_gaps_is_dropped_and_the_others_still_adjust():
+    n = 45
+    data = pl.DataFrame(
+        {
+            "arm": ["c" if i % 2 == 0 else "t" for i in range(n)],
+            "y": [((i * 53) % 17) / 3 for i in range(n)],
+            "x": [((i * 37) % 11) / 10 for i in range(n)],
+            "price": [None] * 4 + [0.1] * 41,
+        }
+    )
+    result = analyze(incr.mean("y", covariate=["x", "price"], covariate_missing="mean"), data=data)
+    (row,) = result.rows
+    assert row.reason is None and row.effect is not None
+    assert "constant_covariate" in [note.code for note in result.notes]
+
+
 THIN = TABLE.filter((pl.col("arm") != "b") | (pl.int_range(pl.len()) >= N - 8))
 HALF = TABLE.with_columns(half=pl.when((pl.col("arm") != "b") | (pl.col("z") < 1)).then("plan"))
 VAGUE = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(pl.col("z") + 0.5).otherwise("w"))

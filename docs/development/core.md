@@ -18,7 +18,7 @@ data + spec
 
 | Type | Holds |
 |---|---|
-| `Moments` | the names of its columns (outcome, denominator, covariates, uptake); `n`, `ref`, exact central sums and cross sums, the third of the denominator; whole-number `successes`; `units` when `n` counts clusters |
+| `Moments` | the names of its columns (outcome, denominator, covariates, uptake); `n`, `ref`, exact central sums and cross sums, the third of the denominator; whole-number `successes`; `units` when `n` counts clusters; and, where a metric asks, each cluster's row (`ClusterRows`): units, totals of each column, gaps filled |
 | `Units` | one row per unit, in arrival order: id, arm, cluster, segment, first exposed. Every column of `values` aligns to it |
 | `Arms` | per arm the units, clusters, unassigned and mixed units, the planned shares, the scheme, and `entered`: the units of each arm by day of entry, empty when no day can be read, None without a column of days or for clusters. `sample_ratio.py` reads this alone, and checks the sizes at the end of every day |
 | `Reading` | metrics; control; `Arms`; `moments` by metric, segment, date, arm and set of units (enrolled, or kept for the metric); `values(metric, date)`; `Units`; notes; and `payload`, which only the unit that filled it opens. One `Reading` per segment column and trend, so two segment columns never share a key |
@@ -54,10 +54,10 @@ data + spec
 | `table_checks.py`, `columns.py` | the checks of a table in memory, each refused with the way to mend it; one column, whichever library holds it |
 | `unit_table.py` | one row per unit: clusters, unassigned units, missing values, `cap` and `floor`, and the sums of each group |
 | `summary.py` | `incr.Summary`: sums per arm without the rows, from a table or typed by the user |
-| `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the notes on covariate balance, few clusters and a skewed denominator |
+| `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the notes on covariate balance, few clusters and a skewed denominator; the fit of two arms over their clusters' totals |
 | `exact.py` | the finite-sample conversion test |
 | `pool.py` | estimates with known errors read together: their spread, their pooled mean and each shrunk toward it |
-| `least_squares.py` | least squares with HC2 or CR2 errors, and the columns the others do not already say |
+| `least_squares.py` | least squares with HC2 or CR2 errors, and the columns the others do not already say; and the same over clusters' totals, with its degrees of freedom |
 | `plan.py` | roles, the split of the level over metrics and arms, families with and without segments, margins, selection, the verdict |
 | `sample_ratio.py` | the arm-size check, which every result and every verdict uses |
 | `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `unit_table.py`; `planning.py` holds the solvers' search |
@@ -77,7 +77,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `date`, `exposed`, `trend`, `days=`, `incr.retention` | `days.py` |
 | `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
 | `incr.mean`, `incr.ratio`, `incr.conversion` | `compare.py`; `exact.py` for `method="exact"` and small counts |
-| `covariate` | one number: `compare.py`; several, or a category: the CUPED unit |
+| `covariate` | one number: `compare.py`; several, or a category, and with whole clusters every covariate: the CUPED unit |
 | `incr.long_term` | `surrogate/` |
 | `incr.quantile` (`quantiles.py`), `incr.custom` (`statistics.py`), `prior` (`bayes.py`), `Encouragement` (`encouragement.py`), `Interleaved` (`interleaving.py`), `Observational` with `incr.observational.sensitivity` | their units, through the table below; the five in brackets are one file each |
 | `Sequential` and all its keywords, `previous` | the sequential unit: `look`, and `solve` for `looks` and sizing |
@@ -122,7 +122,7 @@ A unit that reads sums and compares no arm calls `reading.summary_of` for a tabl
 | `cate-targeting` | `observational`: covariate encoding, models, cross-fitting | one unit, `increment/observational/`, with `incr.targeting` as a namespace |
 | `warehouse_defs`, `warehouse_reader` | each other | one unit, `increment/warehouse/`, producing a `Reading`; its files read definitions, events and exposures |
 | CUPED, sequential and switchbacks in the warehouse | the warehouse | it collects what `needs` names; the estimator is the one a dataframe reaches |
-| `encouragement`, `sequential` | the CUPED slope for a pair of arms | one covariate is in `compare.py`; several and categorical ones stay in the CUPED unit |
+| `encouragement`, `sequential` | the CUPED slope for a pair of arms | one covariate is in `compare.py`; several and categorical ones, and with whole clusters every covariate, stay in the CUPED unit |
 | `encouragement`, `observational`, `heterogeneity`, sizing of conversions | the exact conversion test | a core file, `exact.py` |
 | `winsor` | nothing | a clip and two counts in `unit_table.py` and in the warehouse's SQL; no unit of its own |
 | `sitewide` | site totals; the sample-ratio test | takes an `Exposures`; the test is `sample_ratio.py` |

@@ -92,7 +92,7 @@ From the slots:
 - `var = max(c2 - (c1/√n)·(c1/√n), 0) / (n-1)` (`arm:549-560`, `arm:297-311`).
 - `cov = (cyden - (cy1/√n)·(cden1/√n)) / (n-1)` (`arm:562-566`).
 
-**Clusters** (`fm:917-971`): first `Y_k = fsum(y)` and `W_k = fsum(w)` per cluster, with `W_k` the number of the cluster's units when the metric has no denominator; then the slots above over clusters, with `n` the number of clusters, `y = Y_k`, `w = W_k`, and one more variable, the cluster size, of which only the reference and first residual sum are used (§4.2). Every metric kind takes the ratio form.
+**Clusters** (`fm:917-971`): first `Y_k = fsum(y)` and `W_k = fsum(w)` per cluster, with `W_k` the number of the cluster's units when the metric has no denominator; then the slots above over clusters, with `n` the number of clusters, `y = Y_k`, `w = W_k`, and one more variable, the cluster size, of which only the reference and first residual sum are used (§4.2). Every metric kind takes the ratio form. Each cluster's row (its units, its totals, and the gaps a rule filled) is kept in the moments, from a table and from a warehouse.
 
 **Raw sums** (`ArmStats.from_raw_sums`, `arm:1191-1300`). From `n, Σy, Σy²` and optionally `Σw, Σw², Σyw`: `ref = Σ/n`; `c1 = rnd(F(Σ) - n·F(ref))`; `c2 = P(rnd(F(Σ²) - F(Σ)²/n)) + (c1/√n)²`; the cross term likewise without `P`. With `m = |Σ²| + |rnd(F(Σ)²/n)|`, `P(v)` refuses `v < -(4+√n)·eps·m`, turns another negative `v` into 0 with a warning, and warns when `0 < v < 4·eps·m`, returning 0 for the outcome and `v` for the denominator (`arm:209-245`). The first three sums of a denominator must all be given, else it is absent.
 
@@ -174,7 +174,7 @@ Before the counts are used they are compared with the stored moments (`arm:1680-
 
 ### 4.2 Clustered
 
-`K` clusters per arm; at least 2 in each, else the whole run refuses (`eng:2348-2408`). With the per-arm additive ratio form of §3.2: `R_c, R_t` exact, `se_c, se_t` floats.
+`K` clusters per arm; at least 2 in each, else the whole run refuses (`eng:2348-2408`). With the per-arm additive ratio form of §3.2: `R_c, R_t` exact, `se_c, se_t` floats. A clustered row with a covariate is the CUPED unit's, through `compare.over_cluster_rows`.
 
 1. Working reference (`eng:1906-1921`): `a = R_t - R_c`, `c = R_c`, `Va = F(se_t)² + F(se_c)²`, `Vc = F(se_c)²`, `Cov = -Vc`, `df = min(K_c, K_t) - 1`.
 2. If `Va·Vc = Cov²`, `c != 0` and `Va·c² + Vc·a² = 2·Cov·a·c`, the relative effect has no variance: `relative_unavailable_reason = zero_relative_variance`, the lift is `rnd(a/c)`, no set (`res:3599-3609`).

@@ -43,4 +43,41 @@ A text column is a category; a number or true/false is a number. Cast a store nu
 
 In a warehouse one number as covariate needs only totals. Several, a category or `"indicator"` [fetch a row per user](warehouse.md).
 
-Whole clusters, `trend=`, percentiles, and `method="exact"` take no covariate.
+`trend=`, percentiles and `method="exact"` take no covariate.
+
+With whole clusters, each cluster's mean per user of a covariate adjusts the estimate, and the error counts how much each cluster pulls the fit. Each arm needs 3 clusters, and the two arms together need the covariate's columns plus 4. A covariate is a number. `"mean"` suits gaps that fall about equally often in every arm; the note `covariate_gaps_differ_by_arm` says when they do not. `"zero"` only when no value means zero in every arm. From a warehouse it reads one row per cluster, not per user; a summary keeps those rows and gives the same numbers. At a million households a call took 5.9 s and a saved summary 86 MB. With clusters the adjustment is experimental: no coverage table is published for it yet.
+
+```python
+import polars as pl
+
+import increment as incr
+
+shops = pl.DataFrame(
+    {
+        "variant": ["control"] * 12 + ["new"] * 12,
+        "store": [0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 7],
+        "spend": [12.0, 11.6, 8.1, 8.9, 10.2, 9.5, 8.6, 14.0, 11.2, 9.5, 10.0, 10.8]
+        + [10.3, 7.9, 10.4, 13.8, 14.8, 9.5, 10.2, 9.7, 13.6, 11.6, 11.7, 9.3],
+        "spend_before": [5.4, 4.6, 4.0, 4.4, 5.0, 4.9, 5.5, 7.2, 4.7, 3.3, 4.2, 5.2]
+        + [3.8, 2.1, 4.8, 6.1, 5.5, 3.3, 4.4, 4.2, 7.1, 5.3, 4.1, 3.6],
+    }
+)
+result = incr.analyze(
+    shops,
+    metrics=[incr.mean("spend", covariate="spend_before")],
+    arm="variant",
+    control="control",
+    design=incr.Randomized(cluster="store"),
+)
+print(result)
+```
+
+```text
+metric  arm  control  treatment  effect  effect_lower  effect_upper  p_value  finding
+spend   new  10.3667  11.0667    0.1124  -0.0156       0.2587        0.0731   inconclusive
+effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
+note: spend new: with 8 clusters in both arms, intervals can be too narrow
+```
+
+The lift runs from -1.6% to 25.9% on 4.1 degrees of freedom, as R's `clubSandwich` gives for these stores.
