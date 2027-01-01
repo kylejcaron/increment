@@ -24,11 +24,11 @@ from increment.least_squares import ROUNDING, independent, least_squares
 from increment.metrics import conflict
 from increment.moments import Moments, covariance, exact_mean, exact_sum, mean, weighted
 from increment.numerics import critical
-from increment.result import ResultRow, as_plain, from_plain
+from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck, times_said
 from increment.surrogate.slope import Slope, at_lift
-from increment.tables import Piece, Printed, as_frame, as_text, cell_text
+from increment.tables import Piece, Printed, as_frame, as_text
 from increment.words import way
 
 HOLDS = "index"  # what a saved file says it holds
@@ -272,28 +272,9 @@ class Index(Printed):
             notes.append(Note("own_model_error_not_counted", message, metric))
         return notes
 
-    def apart(self, row: "ResultRow") -> list[str]:
-        """What a calibrated row says of the past experiments under a verdict."""
-        extra = row.extra
-        if extra.get("slope") is None:
-            return []
-        keys = ("uncalibrated", "uncalibrated_lower", "uncalibrated_upper")
-        point, low, high = (cell_text("effect", extra[key]) for key in keys)
-        said = [f"{row.metric} without the past experiments: {point} ({low} to {high})."]
-        if extra["beyond_checked"]:
-            said.append(
-                f"{row.metric}: this change moved the index further than any past experiment did in "
-                "that direction, so the slope is not shown to hold for it."
-            )
-        return said
-
-    def past(self, scale: str, gap: float, *, calibrated: bool) -> str:
+    def past(self, scale: str, gap: float) -> str:
         """What the past experiments say of the gap on its scale, and whether that reaches past the
         tipping gap `gap` on the side of the flip; or why they say nothing."""
-        if calibrated:
-            return (
-                "the interval already allows for how far past experiments were from the prediction"
-            )
         check = self.check
         lift = scale == "lift"
         count = 0 if check is None else check.pooled(scale).experiments

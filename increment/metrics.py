@@ -22,7 +22,6 @@ if TYPE_CHECKING:  # only named here, so that `import increment` needs no NumPy
 
     from increment.cells import Note
     from increment.moments import Moments
-    from increment.result import ResultRow
 
 ROLES = ("primary", "guardrail", "secondary")
 BETTER = ("higher", "lower")
@@ -77,9 +76,7 @@ class Indexed(Kinded, Protocol):
 
     def unsettled(self, metric: str, settles: float) -> "Note | None": ...
 
-    def past(self, scale: str, gap: float, *, calibrated: bool) -> str: ...
-
-    def apart(self, row: "ResultRow") -> list[str]: ...
+    def past(self, scale: str, gap: float) -> str: ...
 
 
 @renamed

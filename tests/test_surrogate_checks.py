@@ -473,9 +473,7 @@ def test_the_sentence_says_what_past_experiments_can_and_cannot_rule_out(index, 
 def test_the_range_in_the_sentence_is_that_of_the_row_s_scale():
     index = _checked_worlds(4, spoiled=1)  # four gaps of the lifts, five of the differences
     for scale, what, count, unit in (("lift", "ratio", 4, "%"), ("diff", "difference", 5, "")):
-        said = index.past(
-            scale, -0.001, calibrated=False
-        )  # as under a row that no slope calibrates
+        said = index.past(scale, -0.001)
         ends = (
             rf"what {count} past .* {what} lies between (\S+?){unit} (\w+) and (\S+?){unit} (\w+)"
         )
