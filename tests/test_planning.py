@@ -286,6 +286,18 @@ def test_a_smallest_lift_has_the_power_and_a_smaller_one_has_not(baseline, side)
     assert (plan.lift < 0) == (side == "less")
 
 
+def test_a_decrease_in_tiny_arms_is_found_where_its_power_peaks_not_at_the_farthest():
+    """Welch's t peaks near a lift of -0.578 here, at power 0.8038: not where the decrease is farthest."""
+    baseline = Baseline.mean(1, 0.1, rho=0.6)
+    given = {"n_control": 3, "n_treatment": 3, "alternative": "less", "alpha": 0.01}
+    plan = incr.mde(baseline, power=0.8, **given)
+    assert plan.power >= 0.8 and -0.6 < plan.lift < 0
+    assert incr.power(baseline, lift=plan.lift, **given).power >= 0.8
+    with pytest.raises(OutOfRange) as refused:
+        incr.mde(baseline, power=0.804, **given)  # above the peak: no decrease is found this often
+    assert refused.value.field == "power"
+
+
 @pytest.mark.parametrize(
     ("clusters", "alpha", "lift"), [(2, 0.05, 0.4), (2, 1e-6, 8.0), (3, 0.001, 0.9)]
 )

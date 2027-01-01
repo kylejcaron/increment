@@ -539,9 +539,28 @@ class Effects:
             # past the peak a larger decrease is harder to find
             at_peak = math.expm1(math.log1p(model.null_lift) - peak) / model.uptake
             best = max(best, at_peak)
+            if self.power(best) < model.target:
+                # with Welch's t in tiny arms the power peaks elsewhere
+                best = self._highest()
         if (most := self.power(best)) < self.model.target:
             self.refuse("unattainable", reached=most)
         return best
+
+    def _highest(self) -> float:
+        """The decrease found most often, the smallest one among those found as often as asked.
+
+        A coarse grid from the null to the farthest lift, refined around its best point.
+        """
+        low, high = self.nearest, self.farthest()
+        for _ in range(4):
+            tried = np.linspace(low, high, 17).tolist()
+            powers = [self.power(lift) for lift in tried]
+            passing = (at for at, power in enumerate(powers) if power >= self.model.target)
+            at = next(passing, int(np.argmax(powers)))
+            if powers[at] >= self.model.target:
+                break
+            low, high = tried[max(at - 1, 0)], tried[min(at + 1, 16)]
+        return tried[at]
 
     def refuse(self, reason: str, **details: object) -> NoReturn:
         """Say that no effect is the answer."""
