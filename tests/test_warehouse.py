@@ -2044,9 +2044,11 @@ def test_a_funnel_that_starts_at_its_trigger_is_refused_with_a_route(con):
     log = measure.Events(con.table("step_log"), time="at")
     viewed = measure.occurred(log, where=_.kind == "view")
     carted = measure.occurred(log, days=7, where=_.kind == "cart", after=viewed)
-    with pytest.raises(incr.IncrementError) as refused:
-        stepped(con, {"viewed": viewed, "carted": carted}, trigger=viewed)
-    assert refused.value.code == "invalid_option" and "after=" in refused.value.route
+    for order in ({"viewed": viewed, "carted": carted}, {"carted": carted, "viewed": viewed}):
+        with pytest.raises(incr.IncrementError) as refused:
+            stepped(con, order, trigger=viewed)
+        assert refused.value.code == "invalid_option" and refused.value.value == "viewed"
+        assert "after=" in refused.value.route
     alone = {"carted": measure.occurred(log, days=7, where=_.kind == "cart")}
     stepped(con, alone, trigger=viewed)
 

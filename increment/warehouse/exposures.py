@@ -168,20 +168,15 @@ class Exposures:
             if not plain:
                 route = "trigger=incr.measure.occurred(<events>) without days=, band= and after="
                 refuse("invalid_option", field="trigger", value=one, route=route)
+            own = next((name for name, step in given.items() if same(step, one)), None)
+            if own is not None:
+                route = "leave that step out of measures=, and a step after it has no after="
+                reason = f"{own!r} is the trigger's own event: it counts repeats, not a step"
+                refuse("invalid_option", field="measures", value=own, route=route, reason=reason)
             for name, step in given.items():
-                if any(same(part, one) for part in (step, *earlier(step))):
-                    if same(step, one):
-                        route = (
-                            "leave that step out of measures=, and a step after it has no after="
-                        )
-                        reason = (
-                            f"{name!r} is the trigger's own event: it counts repeats, not a step"
-                        )
-                    else:
-                        route = f"drop {name!r}'s after=, so it counts from exposure"
-                        reason = (
-                            f"{name!r} starts at the trigger's own event, where the trigger counts"
-                        )
+                if step.follows is not None and same(step.follows, one):
+                    route = f"drop {name!r}'s after=, so it counts from exposure"
+                    reason = f"{name!r} starts at the trigger's own event, where the trigger counts"
                     refuse(
                         "invalid_option", field="measures", value=name, route=route, reason=reason
                     )
