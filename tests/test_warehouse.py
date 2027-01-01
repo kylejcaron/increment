@@ -26,7 +26,7 @@ from increment.result import ResultRow
 from increment.warehouse.api import armed
 from increment.warehouse.api import pilot as sum_pilot
 from increment.warehouse.api import units as fetch_units
-from increment.warehouse.statement import Statement
+from increment.warehouse.statement import CAREFUL, Statement
 
 from .warehouse_support import POSTGRES, connect
 
@@ -262,6 +262,16 @@ def test_clusters_with_covariates_give_one_answer_on_every_way_in(con, tmp_path)
         incr.analyze(parts[0] + parts[1], control="a"),
     ):
         assert_same(found, expected)
+
+
+def test_a_warehouse_that_loses_digits_leaves_out_a_covariate_that_is_the_same(con, monkeypatch):
+    monkeypatch.delitem(CAREFUL, "duckdb")  # a plain SUM, as most warehouses have
+    given = {"arm": "arm", "control": "a", "design": incr.Randomized(cluster="shop")}
+    users = con.create_table(
+        "priced", USERS.with_columns(price=pl.lit(0.1)).to_arrow(), overwrite=True
+    )
+    found = incr.analyze(users, metrics=[incr.mean("y", covariate="price")], **given)
+    assert "constant_covariate" in {note.code for note in found.notes}
 
 
 def test_a_category_with_whole_clusters_is_refused_before_rows_are_read(con):

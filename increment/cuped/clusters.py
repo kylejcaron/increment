@@ -1,6 +1,7 @@
 """Covariates where whole clusters were assigned: each cluster's mean of a covariate is a column of
 the fit of the clusters' totals."""
 
+import math
 from dataclasses import replace
 from functools import partial
 
@@ -33,7 +34,7 @@ def _cell(key: Key, metric: Metric, control: Moments | None, treatment: Moments 
     treated = np.repeat([False, True], [control.n, treatment.n])
     numerators, weights = (rows.of(name) for name in control.names[:2])
     means = {name: rows.of(name) / rows.of(SIZE) for name in metric.covariates}
-    constant = [name for name, column in means.items() if (column == column[0]).all()]
+    constant = [name for name, column in means.items() if _constant(column[weights > 0])]
     dropped = ()
     if constant:
         listed = ", ".join(map(repr, constant))
@@ -55,7 +56,11 @@ def _cell(key: Key, metric: Metric, control: Moments | None, treatment: Moments 
     least, both = min(control.n, treatment.n), control.n + treatment.n
     if least < LEAST or both < len(used) + 2 + SPARE:
         return compare.unavailable(key, "too_many_covariates", notes)
-    columns = columns - weights @ columns / weights.sum()
+    # By a power of two, which rounds nothing, so that no square of a small value vanishes; then
+    # centred by exact sums, which no order of the rows changes.
+    columns = np.ldexp(columns, -np.frexp(np.abs(columns).max(axis=0))[1])
+    centres = [math.fsum((weights * column).tolist()) for column in columns.T]
+    columns = columns - np.array(centres) / math.fsum(weights.tolist())
     design = np.column_stack([~treated, treated, columns]) * np.sqrt(weights)[:, None]
     if not independent(design.T @ design).all():
         return compare.unavailable(key, "redundant_covariates", notes)
@@ -65,3 +70,8 @@ def _cell(key: Key, metric: Metric, control: Moments | None, treatment: Moments 
     if fit.df < 1.0:
         return compare.unavailable(key, "too_many_covariates", notes)
     return compare.cluster_cell(key, metric.kind, control, treatment, fit, notes)
+
+
+def _constant(column: np.ndarray) -> bool:
+    """Whether clusters' means are one value: each is a total over units, which rounds its own way."""
+    return column.size > 0 and np.ptp(column) <= 4 * np.spacing(np.abs(column).max())

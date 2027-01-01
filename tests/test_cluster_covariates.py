@@ -120,3 +120,81 @@ def test_too_few_stores_for_the_columns_cost_that_row_alone():
     noise = {name: lambda store, rng: rng.normal(size=len(store)) for name in ("z", "w")}
     three = analyze(incr.mean("y", covariate=["x", "z", "w"]), data=drawn(3, **noise)).rows
     assert three[0].reason == "too_many_covariates"  # 6 stores, 3 columns: 7 are needed
+
+
+def uneven(seed=0, stores=20):
+    """Stores of very different sizes: how many of a store's equal values are added is what decides
+    the last bit of its mean."""
+    rng = np.random.default_rng(seed)
+    store = np.repeat(np.arange(stores), rng.integers(1, 90, stores))
+    arm = np.where(store % 2, "t", "c")
+    y = rng.normal(10.0, 3.0, stores)[store] + rng.normal(0.0, 2.0, len(store))
+    region = np.where(store < stores // 2, "north", "south")
+    return pl.DataFrame({"arm": arm, "store": store, "y": y, "region": region, "d": 1.0})
+
+
+@pytest.mark.parametrize(
+    ("column", "rule", "by"),
+    [
+        (pl.lit(0.1), "refuse", None),
+        (pl.when(pl.col("region") == "north").then(19.99).otherwise(5.49), "refuse", "region"),
+        (pl.when(pl.int_range(pl.len()) % 7 == 0).then(None).otherwise(0.1), "mean", None),
+    ],
+    ids=["one value", "one price a region", "gaps among equal values"],
+)
+def test_a_covariate_that_is_the_same_in_every_cluster_is_left_out(column, rule, by):
+    data = uneven().with_columns(price=column)
+    metric = incr.mean("y", covariate="price", covariate_missing=rule)
+    given = {"data": data, "by": by, "segment_correction": "none" if by else None}
+    adjusted, plain = analyze(metric, **given), analyze(incr.mean("y"), **given)
+    shown = ("lift", "lift_lower", "lift_upper", "p_value", "reason")
+    for row, other in zip(adjusted.rows, plain.rows, strict=True):
+        assert [getattr(row, name) for name in shown] == [getattr(other, name) for name in shown]
+    assert "constant_covariate" in {note.code for note in adjusted.notes}
+
+
+def test_a_covariate_that_differs_only_where_the_denominator_is_zero_is_left_out():
+    empty = pl.col("store") == 2
+    data = uneven().with_columns(
+        d=pl.when(empty).then(0.0).otherwise("d"), price=pl.when(empty).then(7.0).otherwise(0.1)
+    )
+    adjusted = analyze(incr.ratio("y", "d", covariate="price"), data=data)
+    plain = analyze(incr.ratio("y", "d"), data=data)
+    assert adjusted.rows[0].lift_lower == plain.rows[0].lift_lower
+    assert "constant_covariate" in {note.code for note in adjusted.notes}
+
+
+def test_the_row_does_not_depend_on_the_order_or_the_names_of_the_clusters():
+    data = uneven(4, stores=40)
+    noise = np.random.default_rng(4).normal(0.0, 1.0, len(data))
+    data = data.with_columns(x=pl.col("y") * 0.7 + pl.Series(noise))
+    metric, shown = incr.mean("y", covariate="x"), ("lift", "lift_lower", "lift_upper", "df")
+    first = analyze(metric, data=data).rows[0]
+    for seed in range(5):
+        renamed = np.random.default_rng(seed).permutation(40)[data["store"].to_numpy()]
+        other = data.with_columns(store=pl.Series(renamed)).sample(
+            fraction=1.0, shuffle=True, seed=seed
+        )
+        (row,) = analyze(metric, data=other).rows
+        assert [getattr(row, name) for name in shown] == [getattr(first, name) for name in shown]
+
+
+def test_a_covariate_of_tiny_values_adjusts_as_the_same_one_of_ordinary_size():
+    data, metric = drawn(6), incr.mean("y", covariate="x")
+    (tiny,) = analyze(metric, data=data.with_columns(x=pl.col("x") * 1e-170)).rows
+    expected = analyze(metric, data=data).rows[0].lift_lower
+    assert tiny.reason is None and tiny.lift_lower == pytest.approx(expected, rel=1e-9)
+
+
+@pytest.mark.parametrize("rule", ["refuse", "mean"])
+def test_sizing_with_whole_clusters_refuses_a_covariate(rule):
+    metric = incr.mean("y", covariate="x", covariate_missing=rule)
+    plain = incr.Baseline.from_data(STORES, incr.mean("y"), design=BY_STORE)
+    spec = incr.Spec(metrics=[metric], design=BY_STORE)
+    for call in (
+        lambda: incr.Baseline.from_data(STORES, metric, design=BY_STORE),
+        lambda: incr.sample_size(plain, spec, lift=0.05),
+    ):
+        with pytest.raises(incr.Unsupported) as refused:
+            call()
+        assert (refused.value.field, "covariate=" in refused.value.route) == ("covariate", True)

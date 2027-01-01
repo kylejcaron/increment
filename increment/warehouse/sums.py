@@ -214,8 +214,12 @@ class Sums:
                 continue
             has = used[f"has{m}"]
             columns |= {f"on{m}": used[f"on{m}"].any(), f"has{m}": has.any()}
-            for j in range(len(one.names)):
+            for j, name in enumerate(one.names):
                 columns[f"x{m}_{j}"] = self.query.total(used[f"x{m}_{j}"], has)
+                if kept and name in one.metric.covariates and not self.query.careful:
+                    columns[f"x{m}_{j}"] = self._exact_if_one(
+                        used[f"x{m}_{j}"], columns[f"x{m}_{j}"]
+                    )
             columns[f"units{m}"] = used.count(where=has)
             columns |= {
                 f"{word}{m}": used.count(where=used[f"{word}{m}"])
@@ -228,6 +232,13 @@ class Sums:
                 if f"gap{m}_{j}" in used.columns
             }
         return used.group_by(*keys, "cluster").aggregate(**columns)
+
+    def _exact_if_one(self, values: object, total: object) -> object:
+        """The total of a cluster whose units share one value as the product, which a plain SUM
+        misses by more than the unit that reads it for constant allows.
+        """
+        high = values.max()
+        return ibis.ifelse(values.min() == high, high * values.count(), total)
 
     def _sums(self, table: object) -> dict[str, object]:
         """Counts, and the sums of residuals and of their products (§3.1)."""

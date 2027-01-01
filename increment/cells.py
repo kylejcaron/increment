@@ -77,8 +77,8 @@ REASONS = {
     "missing_position_support": "at a position of the cycle this arm or control always or never runs",
     "too_few_windows": "no unit has two windows of this arm and two of control",
     "too_few_repeats": "too few independent units, blocks or windows for an error",
-    "high_leverage": "one unit, block or window carries too much of the fit for its error to be "
-    "trusted",
+    "high_leverage": "one unit, cluster, block or window carries too much of the fit for its error "
+    "to be trusted",
 }
 # A cell with one of these, known from the number of units alone, was never a hypothesis: it is in
 # no family and is not counted when a level is split. "too_few_units" is so only by segment: in rows
