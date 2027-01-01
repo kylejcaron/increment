@@ -633,10 +633,11 @@ def test_a_spec_with_its_measures_window_is_read_on_every_way_in(plain, windowed
         ]
         incr.dashboard.html(data, spec)
         baseline = incr.Baseline.from_data(data, metric, control="a")
-        return [row for one in found for row in one.rows], replace(baseline, pilot=None)
+        return found, replace(baseline, pilot=None)
 
-    (rows, baseline), (expected, said) = read(windowed), read(plain)
-    assert all(near(*pair) for pair in zip(rows, expected, strict=True))
+    (results, baseline), (expected, said) = read(windowed), read(plain)
+    for one, other in zip(results, expected, strict=True):
+        assert_same(one, other)
     assert baseline == said
 
 
@@ -654,7 +655,7 @@ def test_a_window_on_a_column_of_the_log_is_refused_not_dropped(metric, field, c
     assert (caught.value.code, caught.value.field) == ("conflicting_option", field)
     assert "spent" in caught.value.route
     if field == "band":  # a retention takes no call without band=
-        assert "incr.mean('spent')" in caught.value.route
+        assert "incr.mean('spent', ...)" in caught.value.route
         incr.analyze(exposures((log, logs[1]), {}), control="a", metrics=[incr.mean("spent")])
 
 
