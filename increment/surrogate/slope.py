@@ -26,8 +26,9 @@ REASONS = {
 class Slope(NamedTuple):
     """The slope learned on a scale, with its interval and the spread of the outcome about it.
 
-    `held` counts, of the arms read from a slope learned without their experiment, those whose
-    outcome lay inside the interval; None where no such slope was learned.
+    `one_way` is "higher" or "lower" where every arm used made that call on the index; `held`
+    counts, of the arms read from a slope learned without their experiment, those whose outcome
+    lay inside the interval; None where no such slope was learned.
     """
 
     scale: str
@@ -40,7 +41,7 @@ class Slope(NamedTuple):
     spread: float | None
     noise: float | None
     reason: str | None = None
-    one_way: bool = False
+    one_way: str | None = None
     held: tuple[int, int] | None = None
 
     def least_effect(self, alpha: float) -> float | None:
@@ -52,7 +53,7 @@ class Slope(NamedTuple):
         return t * self.spread / math.sqrt(beyond) if beyond > 0 else None
 
 
-def numbers(one: "ArmGap", scale: str) -> tuple | None:
+def _row(one: "ArmGap", scale: str) -> tuple | None:
     """An arm's index and outcome, each with its error, and the error of their gap, on a scale;
     None where the arm lacks one of them."""
     if scale == "lift":
@@ -77,9 +78,11 @@ def spread_mean(residuals2, variances, arms, df: int) -> float:
     return integrate.quad(cdf, -120.0, 120.0, epsabs=0.0, epsrel=1e-10, limit=200)[0]
 
 
-def _estimate(x, y, sx, sy, c):
-    """The slope with its weights: a first slope, the spread between arms moment-estimated at it,
-    then the slope again with the weights that spread gives."""
+def _estimate(t):
+    """The slope of the arms `t` (rows x, sx, y, sy, c) with its weights: a first slope, the
+    spread between arms moment-estimated at it, then the slope again with the weights that spread
+    gives."""
+    x, sx, y, sy, c = t
     sx2, n = sx * sx, len(x)
     w = 1 / (sy * sy)
     b0 = np.sum(w * (x * y - c)) / np.sum(w * (x * x - sx2))
@@ -92,62 +95,60 @@ def _estimate(x, y, sx, sy, c):
     return np.sum(w * (x * y - c)) / np.sum(w * (x * x - sx2)), w
 
 
-def _fit(names, x, sx, y, sy, c, scale: str, alpha: float) -> Slope:
+def _fit(names, t, scale: str, alpha: float) -> Slope:
     """The slope from these arms, without the held-out count."""
     groups, idx, counts = np.unique(names, return_inverse=True, return_counts=True)
-    K, sx2 = len(groups), sx * sx
+    K = len(groups)
+    x, sx, y, sy, c = t
+    sx2 = sx * sx
     if K < FEWEST:
         return Slope(scale, K, len(x), *(None,) * 6, "too_few_experiments")
-    b, w = _estimate(x, y, sx, sy, c)
+    b, w = _estimate(t)
     d = np.sum(w * (x * x - sx2))
     per = np.bincount(
         idx, weights=w * np.sqrt(2 * sx2 * sx2 + 4 * np.maximum(x * x - sx2, 0) * sx2)
     )
     if d <= stats.norm.isf(alpha / 2) * math.sqrt(np.sum(per * per)):
         return Slope(scale, K, len(x), *(None,) * 6, "index_barely_moved")
-    left = np.array(
-        [
-            _estimate(x[idx != k], y[idx != k], sx[idx != k], sy[idx != k], c[idx != k])[0]
-            for k in range(K)
-        ]
-    )
+    left = np.array([_estimate(t[:, idx != k])[0] for k in range(K)])
     se = math.sqrt((K - 1) / K * np.sum((left - left.mean()) ** 2))
-    t = stats.t.isf(alpha / 2, K - 1)
+    q = stats.t.isf(alpha / 2, K - 1)
     v = sy * sy - 2 * b * c + b * b * sx2
     r = y - b * x
     noise = float(np.sum(w * v) / np.sum(w))
     spread = math.sqrt(spread_mean(r * r, v, counts[idx], K - 1))
-    return Slope(scale, K, len(x), b, se, b - t * se, b + t * se, spread, noise)
+    return Slope(scale, K, len(x), b, se, b - q * se, b + q * se, spread, noise)
 
 
-def _held(names, x, sx, y, sy, c, scale: str, alpha: float) -> tuple[int, int] | None:
+def _held(names, t, scale: str, alpha: float) -> tuple[int, int] | None:
     """Each experiment left out and read from the others' slope: how many of its arms had the
     outcome inside the interval the slope gives them."""
     inside = read = 0
     for k in np.unique(names):
         rest, mine = names != k, names == k
-        fit = _fit(names[rest], x[rest], sx[rest], y[rest], sy[rest], c[rest], scale, alpha)
+        fit = _fit(names[rest], t[:, rest], scale, alpha)
         if fit.reason is not None:
             continue
-        t = stats.t.isf(alpha / 2, fit.experiments - 1)
-        v = sy[mine] ** 2 - 2 * fit.slope * c[mine] + fit.slope**2 * sx[mine] ** 2
-        half = t * np.sqrt(v + (x[mine] ** 2 + sx[mine] ** 2) * fit.se**2 + fit.spread**2)
-        inside += int(np.sum(np.abs(y[mine] - fit.slope * x[mine]) <= half))
+        x, sx, y, sy, c = t[:, mine]
+        q = stats.t.isf(alpha / 2, fit.experiments - 1)
+        v = sy * sy - 2 * fit.slope * c + fit.slope**2 * sx * sx
+        half = q * np.sqrt(v + (x * x + sx * sx) * fit.se**2 + fit.spread**2)
+        inside += int(np.sum(np.abs(y - fit.slope * x) <= half))
         read += int(np.sum(mine))
     return (inside, read) if read else None
 
 
 def learn(arms: "Sequence[ArmGap]", alpha: float) -> Slope:
-    """The slope on the log of the lift where any arm has one, else on the difference."""
+    """The slope on the log of the lift where any arm has one, else on the difference; an arm
+    without a number on that scale is left out. `one_way` is the call every arm used made on the
+    index, where they all made the same one."""
     scale = "lift" if any(one.gap_log_se is not None for one in arms) else "diff"
-    rows = [(one, numbers(one, scale)) for one in arms]
-    rows = [(one, row) for one, row in rows if row is not None]
-    table = np.array([row for _, row in rows], dtype=float).reshape(-1, 5).T
-    sx, sy, gap = table[1], table[3], table[4]
-    x, y = table[0], table[2]
-    c = (sx * sx + sy * sy - gap * gap) / 2
+    rows = [(one, row) for one in arms if (row := _row(one, scale)) is not None]
+    x, sx, y, sy, gap = np.array([row for _, row in rows], dtype=float).reshape(-1, 5).T
+    t = np.array([x, sx, y, sy, (sx * sx + sy * sy - gap * gap) / 2])
     names = np.array([one.experiment for one, _ in rows])
     calls = {one.index_call for one, _ in rows}
-    fit = _fit(names, x, sx, y, sy, c, scale, alpha)
-    held = _held(names, x, sx, y, sy, c, scale, alpha) if fit.slope is not None else None
-    return fit._replace(one_way=len(calls) == 1 and calls != {"inconclusive"}, held=held)
+    call = calls.pop() if len(calls) == 1 else None
+    fit = _fit(names, t, scale, alpha)
+    held = _held(names, t, scale, alpha) if fit.slope is not None else None
+    return fit._replace(one_way=call if call in ("higher", "lower") else None, held=held)

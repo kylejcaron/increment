@@ -14,7 +14,7 @@ from increment.metrics import conflict
 from increment.numerics import critical
 from increment.result import as_plain
 from increment.surrogate.slope import REASONS as SLOPE_REASONS
-from increment.surrogate.slope import Slope, learn, numbers, spread_mean
+from increment.surrogate.slope import Slope, learn, spread_mean
 from increment.tables import Piece, Printed, as_frame
 
 CALLS = ("higher", "lower", "inconclusive")
@@ -281,19 +281,20 @@ class IndexCheck(Printed):
             return ""
         what = "lift" if fit.scale == "lift" else "difference"
         spread = _size(fit.spread, fit.scale)
-        clause = "it holds only if the experiments were not kept for their results"
-        if fit.one_way:
-            calls = {one.index_call for one in self.arms if numbers(one, fit.scale) is not None}
-            way = {"higher": "up", "lower": "down"}[calls.pop()]
+        held_for = "it holds for changes like the checked ones, in size and kind"
+        if fit.one_way is None:
+            clause = f"{held_for}, and only if the experiments were not kept for their results"
+        else:
+            way = {"higher": "up", "lower": "down"}[fit.one_way]
             clause = (
-                f"every one of them moved the index {way} beyond its noise, and if they were kept "
-                "because it did, the slope leans toward 1"
+                f"{held_for}; every one of them moved the index {way} beyond its noise, and if "
+                "they were kept because it did, the slope leans toward 1"
             )
         return (
             f"across {fit.experiments} past experiments the outcome's {what} was {fit.slope:.2f} "
             f"times the index's ({fit.lower:.2f} to {fit.upper:.2f}); allowing for what so few "
             f"experiments cannot rule out, one experiment may lie about {spread} from that line; "
-            f"{clause}, for changes like the checked ones, in size and kind"
+            f"{clause}"
         )
 
     def _slope_said(self) -> str:
@@ -319,10 +320,9 @@ class IndexCheck(Printed):
                 f"{inside} of {read} past arms had the outcome's {what} inside the interval"
             )
         if (least := fit.least_effect(self.alpha)) is not None:
-            shown = f"{math.expm1(least):.1%}" if fit.scale == "lift" else f"{least:.3g}"
             lines.append(
-                f"an index {what} under {shown} cannot be told from no long-term effect at any "
-                "number of users"
+                f"an index {what} under {_size(least, fit.scale)} cannot be told from no "
+                "long-term effect at any number of users"
             )
         return lines
 

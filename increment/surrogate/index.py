@@ -27,7 +27,7 @@ from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck
 from increment.tables import Piece, Printed, as_frame, as_text
-from increment.words import _way
+from increment.words import way
 
 HOLDS = "index"  # what a saved file says it holds
 MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
@@ -198,14 +198,15 @@ class Index(Printed):
         """What the past experiments say of the gap on its scale, and whether that reaches past the
         tipping gap `gap` on the side of the flip; or why they say nothing."""
         check = self.check
-        if check is None:
-            return "no past experiment shows how large the gap has been"
         lift = scale == "lift"
-        count = check.pooled(scale).experiments
+        count = 0 if check is None else check.pooled(scale).experiments
         if not count:
-            if check.pooled("diff" if lift else "lift").experiments:  # on the other scale
-                return f"no past experiment has a gap of the {'lift' if lift else 'difference'}"
-            return "no past experiment shows how large the gap has been"
+            on_other = check is not None and check.pooled("diff" if lift else "lift").experiments
+            return (
+                f"no past experiment has a gap of the {'lift' if lift else 'difference'}"
+                if on_other
+                else "no past experiment shows how large the gap has been"
+            )
         if (ends := check.new_gap(scale)) is None:
             few = "one past experiment is" if count == 1 else f"{count} past experiments are"
             return f"{few} too few to show how large the gap has been"
@@ -225,7 +226,7 @@ class Index(Printed):
             )
         else:
             said = "that would not flip it"
-        low, high = (_way(end, scale) for end in ends)
+        low, high = (way(end, scale) for end in ends)
         return (
             f"for a change like those checked, allowing for what {count} past experiments cannot "
             f"rule out, a new experiment's {'ratio' if lift else 'difference'} lies between "

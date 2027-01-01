@@ -161,6 +161,7 @@ What a check cannot show:
 - An index fitted on users of an experiment it is then checked on: the gap comes out too small, and nothing catches it.
 - A clean check of few or small experiments shows little; read the interval of the gap.
 - A slope from the past experiments (`check.slope()`) is learned from four or more of them, and only where the index moved beyond its own error; its interval is wide where few experiments moved it. The row does not use it, so its interval and verdict are unchanged.
+- A slope is a line through zero, learned from the experiments given; kept because the short-term result won, they teach one nearer to 1 than the truth; it says nothing about changes much larger than the checked ones or of another kind.
 - A failed condition apart from a small history, since the fitted weights' own error is a gap too.
 - Gaps with heavy tails, which the average's interval takes as Normal.
 - Where exactly a new experiment's gap will fall. The allowance beside a verdict held it in about 98 of 100 simulated runs or more with four past experiments, and in 92 of 100 with thirty that differ by half their own error.

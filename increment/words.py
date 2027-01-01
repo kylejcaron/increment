@@ -323,7 +323,7 @@ ADVICE = {
 }
 
 
-def _way(share: float, scale: str) -> str:
+def way(share: float, scale: str) -> str:
     """A gap as a reader says it, two digits in fixed notation and its direction: '1.4% lower'."""
     size = Decimal(f"{abs(100 * share if scale == 'lift' else share):.2g}").normalize()
     return f"{size:f}{'%' if scale == 'lift' else ''} {'lower' if share < 0 else 'higher'}"
@@ -351,7 +351,7 @@ def on_prediction(result: "Result") -> list[str]:
         what = "treatment-to-control ratio" if row.scale == "lift" else "difference"
         found.append(
             f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's {what} "
-            f"is more than {_way(gap, row.scale)} than the predicted one; "
+            f"is more than {way(gap, row.scale)} than the predicted one; "
             f"{predicted[row.metric].past(row.scale, gap)}."
         )
     return found

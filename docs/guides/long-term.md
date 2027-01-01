@@ -103,7 +103,7 @@ The row's interval holds the true long-term effect if all four hold.
 
 ## Check the index on past experiments
 
-Only experiments that ran until the 180 days were over can check an index. Choose ones like those you mean to read (same product, same kind of change, recent), not picked by their results, and none the index was fitted on.
+Only experiments that ran until the 180 days were over can check an index. Give every one of them that ran, launched or not, and none the index was fitted on. An experiment kept because it won teaches a slope nearer to 1 than the truth.
 
 No 180-day outcome yet? Try the method on a nearer one: `incr.surrogate.fit` with `outcome="revenue_28d"` and `short_term=["revenue_7d", "bought_7d"]`, then `incr.surrogate.check` on experiments that ran 28 days. It shows how the method does at day 28, not 180.
 
@@ -132,7 +132,7 @@ in 4 past experiments the outcome's treatment-to-control ratio was on average 0.
 ...
 in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would
 the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; by chance about 5% of arms would
-across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18); allowing for what so few experiments cannot rule out, one experiment may lie about 0.8% from that line; it holds only if the experiments were not kept for their results, for changes like the checked ones, in size and kind
+across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18); allowing for what so few experiments cannot rule out, one experiment may lie about 0.8% from that line; it holds for changes like the checked ones, in size and kind, and only if the experiments were not kept for their results
 an index lift under 2.5% cannot be told from no long-term effect at any number of users
 
 outcome's call \ index's  higher  lower  inconclusive
@@ -148,7 +148,7 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **The level**: control's mean outcome over its mean index, less one.
 - **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
 - **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, and compared where each arm has 50 users or more, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
-- **The slope**: the outcome's lift against the index's, over the past experiments, as `check.slope()` gives it: the ratio of the two effects, with its 0.95 interval and how far one experiment may lie from that line. It holds only where the experiments were not kept for their results, and for changes like the checked ones. Where every arm moved the index the same way, it leans toward 1. The row does not use it; `print(check)` says why none is learned with fewer than four experiments. The last line gives the smallest index lift that its own error can tell from no long-term effect.
+- **The slope**: the outcome's lift against the index's, over the past experiments, as `check.slope()` gives it: the ratio of the two effects, with its 0.95 interval and how far one experiment may lie from that line. It holds for changes like the checked ones, in size and kind, and only where the experiments were not kept for their results. Where every arm moved the index the same way, and they were kept because it did, it leans toward 1. The row does not use it; `print(check)` says why none is learned with fewer than four experiments. The last line gives the smallest index lift that its own error can tell from no long-term effect.
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
 
 To judge a check, look at four things:
@@ -187,7 +187,7 @@ result
 ```
 ```text
 ...
-note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments' gaps differ by no more than chance can explain; in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would; across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18); allowing for what so few experiments cannot rule out, one experiment may lie about 0.8% from that line; it holds only if the experiments were not kept for their results, for changes like the checked ones, in size and kind; this row does not use it; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval does not allow for these gaps
+note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments' gaps differ by no more than chance can explain; in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would; across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18); allowing for what so few experiments cannot rule out, one experiment may lie about 0.8% from that line; it holds for changes like the checked ones, in size and kind, and only if the experiments were not kept for their results; this row does not use it; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval does not allow for these gaps
 ```
 
 `index.save(path)` writes the index, `incr.load` reads it back, and a saved result keeps it. When another experiment has its 180 days, add it; `with_check` alone would replace the earlier check, which a loaded index holds in `index.check`.
