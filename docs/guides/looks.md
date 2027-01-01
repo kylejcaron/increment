@@ -110,7 +110,7 @@ InvalidData: data='a changed table': of units 1 to 1000 of the look before, by a
 2. There is no such look, because the change reaches back to the first morning: `incr.analyze(corrected, look.spec)`, the same plan without `previous=`. Every look reads the whole table, so this is the interval you would have had with the right values from the start, at the same 5%. That holds if the correction has nothing to do with the results and follows one rule for both arms. You lose the check that nothing else changed, and what was frozen: write down what you changed, and why.
 3. You cannot say that of the correction: keep the uncorrected values until the end, and report the correction beside the result.
 
-With `trigger=`, a user who was exposed before a look and first fires the trigger after it comes in among the users that look read, so a later look that is given it is refused as `changed_look`. Call again with the same plan and no `previous=`: it reads the whole log, and you lose the check against earlier looks and what was frozen.
+With `trigger=`, a user who was exposed before a look and first fires the trigger after it comes in among the users that look read, so a later look that is given it is refused as `changed_look`. Expect it where users can fire the trigger days after exposure. Call again with the same plan and no `previous=`: it reads the whole log, and you lose the check against earlier looks and what was frozen. That holds only if when a user fires does not depend on the arm; if the treatment can move it, read once, at the end.
 
 Starting again because of what a look showed is another matter: it voids the 5%, and nothing can notice that for you.
 

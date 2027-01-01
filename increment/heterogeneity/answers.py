@@ -246,7 +246,8 @@ def _opened(result: object) -> _Declared:
 
 
 def _apart(result: Result) -> bool:
-    """Whether every cluster lies in one segment: then those of the segments add up to all there are.
+    """Whether every cluster lies in one segment: then those of the segments add up to all there are,
+    or to all a trigger picked.
 
     One metric that leaves no unit out shows it for all. A segment without an estimate has no count.
     """

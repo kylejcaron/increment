@@ -740,3 +740,5 @@ def test_whole_clusters_with_a_band_are_told_to_add_up_the_days_of_the_window(me
         incr.analyze(days, design=design, metrics=[metric], **KEYS)
     assert "without date= and band=" in refused.value.route
     assert "in the window added up" in refused.value.route
+    # A retention has no band to drop: it is read as a conversion over those days.
+    assert ("incr.conversion" in refused.value.route) == (metric.kind == "conversion")
