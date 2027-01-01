@@ -425,20 +425,26 @@ def test_a_side_is_led_by_the_arm_that_leads_among_the_arms_with_results_there()
 
 
 def test_an_arm_with_too_few_results_on_a_side_does_not_lead_it():
-    """c has nine results on free, below OWN, so b leads both sides and the plan makes no group."""
+    """c has nine results on free, below OWN, so it does not lead free; b leads both sides.
+    The plans hold 809 and 6000 of the 6809 units, 0.119 and 0.881. Weighted over them:
+    c = 0.119·1.00 + 0.881·0.05 = 0.163; b = 0.119·0.20 + 0.881·0.40 = 0.376;
+    a = 0.119·0.10 + 0.881·0.20 = 0.188. So b leads the whole, and the plans join.
+    """
     cells = [
-        ("free", "a", 2000, 200),
-        ("free", "b", 2000, 400),
+        ("free", "a", 400, 40),
+        ("free", "b", 400, 80),
         ("free", "c", 9, 9),
         ("pro", "a", 2000, 400),
         ("pro", "b", 2000, 800),
-        ("pro", "c", 2000, 300),
+        ("pro", "c", 2000, 100),
     ]
-    free = {"a": {"y": rate(2000, 200)}, "b": {"y": rate(2000, 400)}, "c": {"y": rate(9, 9)}}
+    free = {"a": {"y": rate(400, 40)}, "b": {"y": rate(400, 80)}, "c": {"y": rate(9, 9)}}
     chance = bandit_weights(free, maximize="y").chance_right_pick
     assert max(chance, key=chance.get) == "c"  # among all three, c would lead free
 
-    assert bandit_weights(frame(cells), **SAID, vary_by=["plan"]).segments == ()
+    w = bandit_weights(frame(cells), **SAID, vary_by=["plan"])
+    assert w.segments == ()
+    assert leader(w) == "b"
 
 
 def test_an_arm_with_few_results_at_a_value_can_lead_everybody():
