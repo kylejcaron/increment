@@ -47,11 +47,9 @@ A look tests the gap between treatment and `r0` times control. At the last look 
 
 from 0, with `v_t = v · max(1, r)²` for a mean or a ratio, and `v_t = v · p_t (1 - p_t) / (p (1 - p))` for a rate `p = m`, `p_t = p r`. `m (r - r0)` is computed as `m r0 · expm1(d)`, `d = ln r - ln r0`, so that a lift beside the null keeps its digits.
 
-For a margin `δ` on the difference (planning note §3.3.1) the look tests treatment less control less `δ`, and control's variance has weight 1 where it had `r0²`:
+For a margin `δ` on the difference (planning note §3.3.1) the look tests treatment less control less `δ`, and control's variance has weight 1 where it had `r0²`; the rest is as above:
 
 `z = (m (r - 1) - δ) / √(v_t / n_t + v / n_c)`
-
-`v_t`, the boundary (§2.1) and the cut of skewed values (§2.4) are as above.
 
 **Not as in 0.1, ruled.** 0.1 plans on the log ratio (`pc:1426-1480`, `pc:2081-2087`), as one test at the end is analysed:
 

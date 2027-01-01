@@ -9,6 +9,7 @@ size is one from which the sizes right after it have the power too.
 
 import contextlib
 import math
+from dataclasses import replace
 from functools import cache
 from typing import NamedTuple, NoReturn
 
@@ -16,6 +17,7 @@ import numpy as np
 from scipy import special
 
 from increment import exact
+from increment.cells import Test
 from increment.closed_form import MOST_UNITS as MOST_ASSIGNED
 from increment.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan
 from increment.compare import DENSE
@@ -60,21 +62,13 @@ class _OneSide:
     """
 
     def __init__(
-        self,
-        n: int,
-        m: int,
-        scale: str,
-        null: float,
-        tail: float,
-        large: int | None,
-        *,
-        from_control: bool,
+        self, n: int, m: int, test: Test, large: int | None, *, from_control: bool
     ) -> None:
-        self.n, self.m, self.null, self.tail, self.large = n, m, null, tail, large
-        self.scale = scale
+        self.n, self.m, self.large = n, m, large
+        self.scale, self.null, self.tail = test.scale, test.null, test.tail
         self.from_control = from_control  # the first arm is control
         self.arms = Counts(0, n, 0, m)
-        self.critical = exact.score(tail)
+        self.critical = exact.score(self.tail)
         self._found: dict[int, float] = {}  # for a count of the first arm, `_by_exact`
 
     def chance(self, first: float, second: float) -> float:
@@ -180,7 +174,7 @@ class _Edge:
         self.j = exact.likely(m, exact.treated(self.rates, side.scale, side.null))
         # On the difference with few units, one table is much of the power and its chance can turn
         # at an end of its allowed rates: the grid holds those ends, as the analysis tries them.
-        # Elsewhere nearest-rate rounding can pass an end: later.md row 32.
+        # Elsewhere nearest-rate rounding can pass an end (later.md, rates on the grid).
         self.with_ends = side.scale == "diff" and n * m <= exact.WHOLE
         if self.with_ends:
             of_j = (side.of_first(end) for end in exact.allowed(self.j.astype(int), m))
@@ -327,9 +321,9 @@ class _CountedPlan:
         if self.model.counted == "auto":
             self.large = max(DENSE[0], math.ceil(DENSE[1] * critical(test.tail, None) ** 4))
         self.answers = exact.resolves(Counts(0, n_c, 0, n_t), test.tail)
-        tail, scale, back = test.tail, test.scale, exact.turned(test.null, test.scale)
-        self.greater = _OneSide(n_c, n_t, scale, test.null, tail, self.large, from_control=True)
-        self.less = _OneSide(n_t, n_c, scale, back, tail, self.large, from_control=False)
+        back = replace(test, null=exact.turned(test.null, test.scale))
+        self.greater = _OneSide(n_c, n_t, test, self.large, from_control=True)
+        self.less = _OneSide(n_t, n_c, back, self.large, from_control=False)
 
     def treated(self, shift: Shift) -> float:
         """Treatment's true rate."""

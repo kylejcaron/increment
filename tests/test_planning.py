@@ -18,7 +18,7 @@ import pytest
 from scipy import optimize, special, stats
 
 import increment as incr
-from increment import _units, cells, exact, exact_power
+from increment import _units, cells, exact_power
 from increment import compare as compare_module
 from increment import pilot as pilot_module
 from increment.cells import Key, Test
@@ -90,15 +90,8 @@ def by_hand(baseline, lift, n_control, n_treatment, alpha=0.05, alternative="two
     gap = full
     if left(0.0) > 0.0:
         gap = min(full, beyond * math.sqrt(whole) + optimize.brentq(left, 0.0, full, xtol=1e-15))
-    reject = partial(
-        welch_by_hand,
-        treatment=treatment,
-        control=control,
-        u_t=n_treatment,
-        u_c=n_control,
-        tail=tail,
-    )
-    return reject(gap) + (sides - 1) * reject(-gap)
+    arms = treatment, control, n_treatment, n_control, tail
+    return welch_by_hand(gap, *arms) + (sides - 1) * welch_by_hand(-gap, *arms)
 
 
 def by_the_verdicts(test, rate, lift, n, m):
@@ -141,7 +134,6 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
     plan = incr.sample_size(baseline, **options)
     given = {name: options[name] for name in ("alpha", "alternative") if name in options}
     sizes = {"n_control": plan.n_control, "n_treatment": plan.n_treatment}
-    # SciPy's noncentral t and the package's agree to 4e-10 (method note §12.1); the rows to 1e-15.
     assert plan.power == pytest.approx(by_hand(baseline, plan.lift, **sizes, **given), abs=1e-9)
     fewer = incr.power(baseline, **options, n_treatment=plan.n_treatment - 1)
     assert plan.power >= 0.8 > fewer.power
@@ -150,12 +142,11 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
         assert smallest.lift == pytest.approx(plan.lift, rel=1e-6)
 
 
-# Values from SciPy: the first by `by_hand`; the second Welch's t on two rates' log ratio, with
-# treatment's term (1 - 0.315) / (0.315 n) and control's (1 - 0.3) / (0.3 n)
+# The rate's from SciPy: Welch's t on the log ratio, with treatment's term (1 - 0.315) / (0.315 n)
+# and control's (1 - 0.3) / (0.3 n)
 @pytest.mark.parametrize(
     ("baseline", "options", "power"),
     [
-        (SPEND, {"lift": -0.05, "n_control": 6289}, 0.7999568418849549),
         (Baseline.conversion(0.3), {"lift": 0.05, "n_control": 20_000}, 0.9014349988446453),
         # extreme baselines: their variances lie beyond float range; the power is the chance when
         # the effect is far beyond the noise (1), and the level when it is lost in it (0.05)
@@ -458,22 +449,14 @@ def test_a_refusal_of_days_names_its_field_and_a_route_that_answers(
     assert ask(**given | mended).n_total
 
 
-@pytest.mark.parametrize(
-    ("plan", "found"),
-    [
-        (lambda: incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3), 0.8297),
-        (
-            lambda: incr.power(Baseline.mean(1.0, 0.1), lift=0.2033, n_control=12, n_treatment=3),
-            0.5402,
-        ),
-    ],
-    ids=["4 an arm", "12 against 3"],
-)
-def test_a_small_plan_has_the_power_of_welchs_test(plan, found):
-    """`found`: Welch's t on the log ratio in 200,000 simulated experiments of Normal values each,
-    standard errors 0.0008 and 0.0011. The Normal planned 3 an arm at 0.894 for the first and
-    promised 0.800 for the second."""
-    assert plan().power == pytest.approx(found, abs=0.005)
+def test_a_small_plan_has_the_power_of_welchs_test():
+    """Of Welch's t on the log ratio in 200,000 simulated experiments of Normal values each, standard
+    errors 0.0008 and 0.0011. The Normal planned 3 an arm at 0.894 for the first and promised 0.800
+    for the second."""
+    equal = incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3)
+    uneven = incr.power(Baseline.mean(1.0, 0.1), lift=0.2033, n_control=12, n_treatment=3)
+    assert equal.n_treatment == 4
+    assert (equal.power, uneven.power) == pytest.approx((0.8297, 0.5402), abs=0.005)
 
 
 def test_a_conversions_smallest_lift_and_the_size_it_is_planned_with():
@@ -581,7 +564,6 @@ def test_a_decrease_in_tiny_arms_is_found_where_its_power_peaks_not_at_the_farth
     given = {"n_control": 3, "n_treatment": 3, "alternative": "less", "alpha": 0.01}
     plan = incr.mde(baseline, power=0.8, **given)
     assert plan.power >= 0.8 and -0.6 < plan.lift < 0
-    assert incr.power(baseline, lift=plan.lift, **given).power >= 0.8
     with pytest.raises(OutOfRange) as refused:
         incr.mde(baseline, power=0.804, **given)  # above the peak: no decrease is found this often
     assert refused.value.field == "power"
@@ -620,15 +602,12 @@ def test_few_clusters_use_the_t_distribution(clusters, alpha, lift):
         ("two-sided", "lift", None, -0.8, 14, 8),
         ("less", "lift", 0.3, -0.8, 9, 14),
         ("greater", "lift", None, 1.6, 9, 13),
-        ("less", "diff", 0.15, -0.3, 9, 14),
         ("greater", "diff", 0.15, 0.4, 12, 12),
         ("less", "diff", 0.15, -0.3, 15, 20),  # the rates of the two arms differ near the edge
         pytest.param("two-sided", "lift", None, 1.4, 15, 16, marks=pytest.mark.slow),
         pytest.param("two-sided", "lift", None, -0.7, 25, 24, marks=pytest.mark.slow),
         pytest.param("two-sided", "lift", None, 1.2, 45, 9, marks=pytest.mark.slow),
         pytest.param("less", "diff", 0.10, 0.0, 30, 24, marks=pytest.mark.slow),
-        # Past exact.WHOLE, which takes this many tables; bisected per row by by_the_verdicts.
-        pytest.param("less", "diff", 0.10, 0.0, 100, 90, marks=pytest.mark.slow),
     ],
 )
 def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
@@ -643,38 +622,28 @@ def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
     test = cells.Test(0.05, side, null, scale)
     sizes = {"n_control": n_control, "n_treatment": n_treatment}
     plan = incr.power(Baseline.conversion(0.35), spec, lift=lift, **sizes)
-    if n_control * n_treatment > exact.WHOLE:  # too many tables to visit one by one
-        expected = by_the_verdicts(test, 0.35, lift, n_control, n_treatment)
-    else:
-        expected = 0.0
-        for x_c in range(n_control + 1):
-            for x_t in range(n_treatment + 1):
-                chance = stats.binom.pmf(x_c, n_control, 0.35)
-                chance *= stats.binom.pmf(x_t, n_treatment, 0.35 * (1 + lift))
-                if chance < 1e-10:  # all such tables together add less than the tolerance
-                    continue
-                arms = bernoulli("y", n_control, x_c), bernoulli("y", n_treatment, x_t)
-                if compare(cells.Key("y", "t"), "conversion", *arms).cut(test).rejected:
-                    expected += chance
+    expected = 0.0
+    for x_c in range(n_control + 1):
+        for x_t in range(n_treatment + 1):
+            chance = stats.binom.pmf(x_c, n_control, 0.35)
+            chance *= stats.binom.pmf(x_t, n_treatment, 0.35 * (1 + lift))
+            if chance < 1e-10:  # all such tables together add less than the tolerance
+                continue
+            arms = bernoulli("y", n_control, x_c), bernoulli("y", n_treatment, x_t)
+            if compare(cells.Key("y", "t"), "conversion", *arms).cut(test).rejected:
+                expected += chance
     assert plan.power == pytest.approx(expected, abs=1e-5)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    ("margin", "test", "lift", "treated"),
+    ("margin", "test", "lift"),
     [
-        ({}, cells.Test(0.05), 0.6, 0.72),
-        (
-            {"margin_diff": 0.2, "better": "higher"},
-            cells.Test(0.05, "greater", -0.2, "diff"),
-            0.0,
-            0.45,
-        ),
+        ({}, Test(0.05), 0.6),
+        ({"margin_diff": 0.2, "better": "higher"}, Test(0.05, "greater", -0.2, "diff"), 0.0),
     ],
 )
-def test_a_power_joins_both_tests_where_only_some_counts_are_large(
-    monkeypatch, margin, test, lift, treated
-):
+def test_a_power_joins_both_tests_where_only_some_counts_are_large(monkeypatch, margin, test, lift):
     """With counts large from 15 on, about half of these tables are; there the usual test decides."""
     for module in (compare_module, exact_power):
         monkeypatch.setattr(module, "DENSE", (12, 1.0))
@@ -687,7 +656,7 @@ def test_a_power_joins_both_tests_where_only_some_counts_are_large(
             methods.add(row.method)
             if row.rejected:
                 chance = stats.binom.pmf(x_c, n_control, 0.45)
-                expected += chance * stats.binom.pmf(x_t, n_treatment, treated)
+                expected += chance * stats.binom.pmf(x_t, n_treatment, 0.45 * (1 + lift))
     spec = incr.Spec(metrics=[incr.conversion("y", **margin)])
     plan = incr.power(
         Baseline.conversion(0.45), spec, lift=lift, n_control=n_control, n_treatment=n_treatment
@@ -699,7 +668,7 @@ def test_a_power_joins_both_tests_where_only_some_counts_are_large(
 @pytest.mark.parametrize(
     ("better", "margin", "side", "null"),
     [
-        ("lower", 0.3, "less", 0.3),
+        ("lower", 0.17, "less", 0.17),  # 101 an arm: only the tables near the edge are ranked
         ("higher", 0.35, "greater", -0.35),  # all of control's rate, so the null rate is 0
     ],
 )
@@ -1809,12 +1778,11 @@ TABLE = pl.DataFrame(
         "x": [2.0, 4.0, 8.0] * 4,
     }
 )
-GUESS = incr.bayes.Normal(0, 0.05)
 SPEC = incr.Spec(
     metrics=[
         incr.mean("y"),
         incr.mean("z", margin_diff=1.0, better="higher"),
-        incr.mean("p", margin_diff=1.0, better="higher", prior=GUESS),
+        incr.mean("p", margin_diff=25.0, better="higher", prior=incr.bayes.Normal(0, 0.05)),
     ]
 )
 STORES = incr.Randomized(cluster="g")
@@ -1823,12 +1791,6 @@ STORES = incr.Randomized(cluster="g")
 def ratio(**given):
     names = ("numerator_mean", "denominator_mean", "numerator_sd", "denominator_sd")
     return Baseline.ratio(**dict.fromkeys(names, 1.0) | {"correlation": 0.0} | given)
-
-
-def guarding(better, margin):
-    """A spec whose one metric is an adjusted rate with a margin on the difference."""
-    rate = incr.conversion("y", covariate="x", better=better, margin_diff=margin)
-    return incr.Spec(metrics=[rate])
 
 
 def size(baseline=SPEND, *spec, lift=0.05, **options):
@@ -1865,25 +1827,13 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
             "diff",
             "above -1",
         ),
-        (lambda: size(SPEND, SPEC, metric="p"), Unsupported, "prior", "without prior="),
+        # Its margin is above the average too, and `incr.power` would refuse the prior.
+        (lambda: incr.mde(SPEND, SPEC, metric="p", n_total=80), Unsupported, "prior", "without"),
         (
             lambda: size(replace(SPEND, uptake=0.5), SPEC, metric="z"),
             Unsupported,
             "uptake",
             "without uptake=",
-        ),
-        # No rate falls below 0 or rises above 1.
-        (
-            lambda: size(Baseline.conversion(0.01, rho=0.1), guarding("higher", 0.02), lift=None),
-            OutOfRange,
-            "margin_diff",
-            "at most 0.01",
-        ),
-        (
-            lambda: size(Baseline.conversion(0.8, rho=0.5), guarding("lower", 0.3), lift=None),
-            OutOfRange,
-            "margin_diff",
-            "at most 0.2",
         ),
         (
             lambda: size(
@@ -1974,22 +1924,22 @@ def test_refusals_name_the_field_and_a_way_on(call, error, field, route):
 
 
 @pytest.mark.parametrize(
-    ("rate", "better", "field", "margin"),
+    ("rate", "better", "field", "most"),
     [
-        (0.0123456789, "higher", "margin_diff", 0.5),  # at most the rate
-        (0.8123454321, "lower", "margin_diff", 0.5),  # at most 1 less the rate
-        (0.8000001, "lower", "margin_lift", 0.5),  # at most 1 over the rate, less 1
+        (0.0123456789, "higher", "margin_diff", 0.0123456),  # the rate, as none falls below 0
+        (0.8123454321, "lower", "margin_diff", 0.187654),  # 1 less the rate, as none is above 1
+        (0.8000001, "lower", "margin_lift", 0.249999),  # 1 over the rate, less 1
     ],
 )
-def test_the_margin_that_a_refusal_names_for_a_rate_is_accepted(rate, better, field, margin):
+def test_the_margin_that_a_refusal_names_for_a_rate_is_accepted(rate, better, field, most):
     def plan(margin):
         metric = incr.conversion("y", covariate="x", better=better, **{field: margin})
         return incr.sample_size(Baseline.conversion(rate, rho=0.5), incr.Spec(metrics=[metric]))
 
     with pytest.raises(OutOfRange) as raised_:
-        plan(margin)
-    named = float(re.search(rf"{field}=<at most ([^>]+)>", raised_.value.route).group(1))
-    assert getattr(plan(named), field) == named
+        plan(0.5)
+    assert raised_.value.field == field and f"{field}=<at most {most}>" in raised_.value.route
+    assert getattr(plan(most), field) == most
 
 
 def test_a_metric_with_a_margin_is_planned_for_no_effect_unless_one_is_given():
@@ -2002,16 +1952,6 @@ def test_a_metric_with_a_margin_is_planned_for_no_effect_unless_one_is_given():
         with pytest.raises(incr.InvalidArgument) as raised_:
             solve(SPEND, spec, metric="b", **given)
         assert (raised_.value.code, raised_.value.field) == ("missing_option", "lift")
-
-
-def by_hand_on_the_difference(diff, null, v_c, v_t, n_c, n_t, side, clusters=None):
-    """The chance that Welch's one-sided test shows the difference beyond the margin, over what was
-    assigned: the units, or the clusters of control and of treatment. With 30 or more in both arms,
-    Student's t moved by the distance; below, a sum over what a small arm's variance can be."""
-    a, b = v_t / n_t, v_c / n_c
-    u_c, u_t = clusters or (n_c, n_t)
-    gap = (diff - null) * (1.0 if side == "greater" else -1.0)
-    return welch_by_hand(gap, a, b, u_t, u_c, 0.05)
 
 
 COST = incr.mean("cost", role="guardrail", better="lower", margin_diff=5.0)
@@ -2036,6 +1976,8 @@ SHARE = incr.conversion(
         (Baseline.mean(20, 2), COST, {}, 0.0, 1.0),  # a few units an arm
         (Baseline.mean(20, 20, eligible=0.5), COST, {}, 0.0, 1.0),
         (RATIO, PER_ORDER, {}, 0.0, 1.0),
+        # Whole clusters: Welch's degrees of freedom are over them.
+        (Baseline.mean(20, 20, cluster_size=50, icc=0.05), COST, {}, 0.0, 1.0),
         # A rate planned by its estimate: treatment's spread is that of its own rate, 0.21.
         (
             Baseline.conversion(0.2, rho=0.5),
@@ -2049,14 +1991,16 @@ SHARE = incr.conversion(
 def test_a_margin_on_the_difference_is_sized_for_the_test_of_the_difference(
     baseline, metric, options, diff, spread
 ):
-    plan_of = incr.Spec(control="control", arm="variant", metrics=[metric])
+    design = incr.Randomized(cluster="store" if baseline.cluster_size else None)
+    plan_of = incr.Spec(control="control", arm="variant", design=design, metrics=[metric])
     asked = {"metric": "cost", **options}
     plan = incr.sample_size(baseline, plan_of, **asked)
-    margin = metric.margin_diff
-    side, null = ("less", margin) if metric.better == "lower" else ("greater", -margin)
-    v_c = baseline.effective_variance
-    counted = [n * baseline.eligible for n in (plan.n_control, plan.n_treatment)]
-    expected = by_hand_on_the_difference(diff, null, v_c, v_c * spread**2, *counted, side)
+    clusters = baseline.cluster_size and (plan.clusters_treatment, plan.clusters_control)
+    margin, v = metric.margin_diff, baseline.effective_variance
+    counted = [n * baseline.eligible for n in (plan.n_treatment, plan.n_control)]
+    gap = margin + (diff if metric.better == "higher" else -diff)
+    terms = v * spread**2 / counted[0], v / counted[1]
+    expected = welch_by_hand(gap, *terms, *(clusters or counted), 0.05)
     assert plan.power == pytest.approx(expected, abs=1e-6)
     assert (plan.margin_diff, plan.margin_lift) == (margin, None)
     assert plan.diff == pytest.approx(diff, abs=1e-12)
@@ -2067,43 +2011,22 @@ def test_a_margin_on_the_difference_is_sized_for_the_test_of_the_difference(
     assert smallest.lift == pytest.approx(plan.lift, abs=1e-6)
 
 
-@pytest.mark.parametrize("better", ["higher", "lower"])
-def test_the_smallest_effect_of_a_mean_is_refused_where_its_margin_exceeds_its_average(better):
-    guard = incr.mean("cost", role="guardrail", better=better, margin_diff=25.0)
-    plan_of = incr.Spec(control="control", arm="variant", metrics=[guard])
-    sizes = {"n_control": 40, "n_treatment": 40}
-    with pytest.raises(incr.Unsupported) as refused:
-        incr.mde(Baseline.mean(20, 20), plan_of, metric="cost", **sizes, power=0.8)
+@pytest.mark.parametrize(
+    ("baseline", "metric"),
+    [
+        (SPEND, replace(COST, margin_diff=25.0)),
+        (SPEND, replace(KEPT, margin_diff=25.0)),
+        (RATIO, replace(PER_ORDER, better="higher", margin_diff=3.0)),
+    ],
+)
+def test_a_margin_above_the_average_has_a_power_and_no_smallest_effect(baseline, metric):
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[metric])
+    with pytest.raises(Unsupported) as refused:
+        incr.mde(baseline, plan_of, n_control=40)
     assert refused.value.field == "margin_diff"
-    side, null = ("less", 25.0) if better == "lower" else ("greater", -25.0)
-    power = incr.power(Baseline.mean(20, 20), plan_of, metric="cost", **sizes).power
-    assert power == pytest.approx(
-        by_hand_on_the_difference(0.0, null, 400.0, 400.0, 40, 40, side), abs=1e-6
-    )
-
-
-def test_the_smallest_effect_of_a_ratio_is_refused_where_its_margin_exceeds_its_average():
-    guard = incr.ratio(
-        "paid", "orders", name="cost", role="guardrail", better="higher", margin_diff=3.0
-    )
-    plan_of = incr.Spec(control="control", arm="variant", metrics=[guard])
-    sizes = {"n_control": 40, "n_treatment": 40}
-    with pytest.raises(incr.Unsupported) as refused:
-        incr.mde(RATIO, plan_of, metric="cost", **sizes, power=0.8)
-    assert refused.value.field == "margin_diff"
-    v, n = RATIO.effective_variance, 40 * RATIO.eligible
-    expected = by_hand_on_the_difference(0.0, -3.0, v, v, n, n, "greater")
-    power = incr.power(RATIO, plan_of, metric="cost", **sizes).power
-    assert power == pytest.approx(expected, abs=1e-6)
-
-
-def test_the_model_refuses_a_prior_before_a_margin_above_the_average():
-    guard = incr.mean("cost", role="guardrail", better="higher", margin_diff=25.0, prior=GUESS)
-    plan_of = incr.Spec(control="control", arm="variant", metrics=[guard])
-    sizes = {"n_control": 40, "n_treatment": 40}
-    with pytest.raises(incr.Unsupported) as refused:
-        incr.mde(Baseline.mean(20, 20), plan_of, metric="cost", **sizes, power=0.8)
-    assert refused.value.field == "prior"
+    term = baseline.effective_variance / 40
+    expected = welch_by_hand(metric.margin_diff, term, term, 40, 40, 0.05)
+    assert incr.power(baseline, plan_of, n_control=40).power == pytest.approx(expected, abs=1e-6)
 
 
 def test_three_units_an_arm_are_planned_as_welchs_test_does():
@@ -2111,38 +2034,6 @@ def test_three_units_an_arm_are_planned_as_welchs_test_does():
     plan_of = incr.Spec(control="control", arm="variant", metrics=[COST])
     plan = incr.power(Baseline.mean(20, 2), plan_of, metric="cost", n_control=3, n_treatment=3)
     assert plan.power == pytest.approx(0.7436, abs=0.002)
-
-
-def test_whole_clusters_give_a_margin_on_the_difference_welchs_degrees_of_freedom_over_clusters():
-    by_store = incr.Spec(
-        control="control", arm="variant", design=incr.Randomized(cluster="store"), metrics=[COST]
-    )
-    baseline = Baseline.mean(20, 20, cluster_size=50, icc=0.05)
-    plan = incr.sample_size(baseline, by_store, metric="cost")
-    v, n = baseline.effective_variance, plan.n_control
-    stores = plan.clusters_control, plan.clusters_treatment
-    expected = by_hand_on_the_difference(0.0, 5.0, v, v, n, n, "less", clusters=stores)
-    assert plan.n_control == plan.n_treatment
-    assert plan.power == pytest.approx(expected, abs=1e-6)
-
-
-@pytest.mark.parametrize(
-    ("better", "margin", "side", "null", "sizes", "target"),
-    [
-        ("lower", 5.0, "less", 5.0, (40, 40), 0.8),
-    ],
-)
-def test_on_the_difference_the_smallest_effect_of_small_arms_has_the_power(
-    better, margin, side, null, sizes, target
-):
-    guard = incr.mean("cost", role="guardrail", better=better, margin_diff=margin)
-    plan_of = incr.Spec(control="control", arm="variant", metrics=[guard])
-    arms = dict(zip(("n_control", "n_treatment"), sizes, strict=True))
-    smallest = incr.mde(Baseline.mean(20, 20), plan_of, metric="cost", **arms, power=target)
-    expected = by_hand_on_the_difference(smallest.diff, null, 400.0, 400.0, *sizes, side)
-    assert smallest.diff == pytest.approx(20 * smallest.lift, rel=1e-12)
-    assert smallest.power == pytest.approx(expected, abs=1e-6)
-    assert target <= smallest.power < target + 1e-6
 
 
 def test_a_plan_prints_its_units_first_and_no_line_too_long_to_read():

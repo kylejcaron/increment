@@ -209,30 +209,23 @@ class SizedPlan:
         if self.model.chance is not None:
             return self.model.chance(self, shift)
         away, test = self.away(shift), self.model.test
-        if test.scale == "diff":
-            return self._welch(shift, away if test.side == "greater" else -away)
         if self.model.moves:
             away = self._at_the_edge(shift, away)
-        if not (self.model.welch and away) or math.isinf(away):
+        if test.scale == "lift" and (not (self.model.welch and away) or math.isinf(away)):
             return chance(away, test, self.df) if away else test.level
+        terms, units = self._terms(shift)
+        error = math.sqrt(sum(terms))
         sides = {"two-sided": (away, -away), "greater": (away,), "less": (-away,)}[test.side]
-        return min(1.0, sum(self._welch(shift, one) for one in sides))
+        return min(1.0, sum(welch_chance(one * error, terms, units, test.tail) for one in sides))
 
     def _terms(self, shift: Shift) -> tuple[tuple[float, float], tuple[float, float]]:
-        """Treatment's and control's parts of the estimate's variance over the larger one, so that
-        they stay in float range, with their units. Degrees of freedom and chances depend only on
-        their ratio."""
+        """Treatment's and control's parts of the estimate's variance, over the larger one to stay
+        in float range, and their units."""
         logs = self.log_variances(shift.log_ratio)
         top = max(logs)
         control, treatment = (math.exp(one - top) for one in logs)
         units_c, units_t = self.units
         return (treatment, control), (units_t, units_c)
-
-    def _welch(self, shift: Shift, away: float) -> float:
-        """The chance of Welch's test with the truth `away` standard errors beyond the null, on the
-        test's side."""
-        terms = self._terms(shift)
-        return welch_chance(away * math.sqrt(sum(terms[0])), *terms, self.model.test.tail)
 
     def _at_the_edge(self, shift: Shift, away: float) -> float:
         """`away` where it is less by the error that the analysis has when it just rejects.
@@ -240,15 +233,13 @@ class SizedPlan:
         That error comes from the means observed, and at the edge of rejecting the effect is seen
         smaller than it is: a small treatment arm that falls short has a larger error than planned.
         """
-        (treatment, control), units = self._terms(shift)
-        df = planned_df((treatment, control), units) if self.model.welch else self.df
+        df = planned_df(*self._terms(shift)) if self.model.welch else self.df
         beyond = critical(self.model.test.tail, df)
         if not beyond < abs(away) < math.inf:
             return away
         log_control, log_treatment = self.log_variances(shift.log_ratio)
         log_variance = self.log_variance(shift.log_ratio)
-        share_c = math.exp(log_control - log_variance)
-        share_t = math.exp(log_treatment - log_variance)
+        share_c, share_t = (math.exp(one - log_variance) for one in (log_control, log_treatment))
         full, sign = abs(shift.distance), math.copysign(1.0, shift.distance)
 
         def error(short: float) -> float:  # when the effect is seen this much smaller than it is
@@ -515,8 +506,6 @@ class Effects:
         e^(rd) (rd - 2) = 2 B / A (§2.3.1), by Lambert's W. Above control's own mean the variance of
         a mean is constant, so the peak is not there.
         """
-        if self.model.rising:
-            return math.inf
         control, treatment = map(math.log, self.arms.analysed)
         log_null = math.log1p(self.model.null_lift)
         if not self.model.rate:
@@ -535,9 +524,9 @@ class Effects:
         """The lift found most often, refused when that is not often enough (§2.3 step 3)."""
         best = self.farthest()
         model = self.model
-        if self.sign < 0 and (peak := self.peak()) < math.inf:
+        if self.sign < 0 and not model.rising:
             # past the peak a larger decrease is harder to find
-            at_peak = math.expm1(math.log1p(model.null_lift) - peak) / model.uptake
+            at_peak = math.expm1(math.log1p(model.null_lift) - self.peak()) / model.uptake
             best = max(best, at_peak)
             if self.power(best) < model.target:
                 # with Welch's t in tiny arms the power peaks elsewhere
@@ -555,8 +544,7 @@ class Effects:
         for _ in range(4):
             tried = np.linspace(low, high, 17).tolist()
             powers = [self.power(lift) for lift in tried]
-            passing = (at for at, power in enumerate(powers) if power >= self.model.target)
-            at = next(passing, int(np.argmax(powers)))
+            at = int(np.argmax(np.minimum(powers, self.model.target)))  # the first of equals
             if powers[at] >= self.model.target:
                 break
             low, high = tried[max(at - 1, 0)], tried[min(at + 1, 16)]
