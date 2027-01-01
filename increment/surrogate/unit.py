@@ -30,17 +30,8 @@ from increment.metrics import Metric, written
 from increment.moments import Moments, exact_sum, weighted
 from increment.numerics import welch_df
 from increment.spec import Spec
-from increment.surrogate.index import Index, adjusted_means
+from increment.surrogate.index import CALIBRATION, Index, adjusted_means
 from increment.surrogate.slope import Slope, at_lift, carried
-
-# What a calibrated row says beside the core's columns; None on every other long-term row.
-CALIBRATION = (
-    "slope",
-    "uncalibrated",
-    "uncalibrated_lower",
-    "uncalibrated_upper",
-    "beyond_checked",
-)
 
 
 def check(spec: Spec) -> None:
@@ -132,16 +123,16 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     """The long-term metric's cells, in the order of `Reading.pairs`."""
     index = cast(Index, metric.index)
     covariate = next(iter(metric.covariates), None)
-    found = []
+    found, calibrated = [], []  # the second gets an entry for each calibrated row
     for key, control, treatment in reading.pairs(metric.name):
         held = treatment if control is None else control
         # The inputs are found by name in the sums of the pair.
         weights = () if held is None else index.places(held.names)
         pair = key, control, treatment, weights, index.constant
-        build = partial(_cell, *pair, covariate=covariate, index=index)
+        build = partial(_cell, *pair, covariate=covariate, index=index, calibrated=calibrated)
         found.append(_named(compare.apart(key, build), index, control))
     if found:
-        notes = index.notes(metric.name, calibrate=True)
+        notes = index.notes(metric.name, calibrated=bool(calibrated))
         found[0] = replace(found[0], notes=(*notes, *found[0].notes))
     return found
 
@@ -155,6 +146,7 @@ def _cell(
     *,
     covariate: str | None,
     index: Index,
+    calibrated: list[bool],
 ) -> Cell:
     """The row of the index, calibrated where its check learned a slope that it can be moved by."""
     pair = control, treatment
@@ -163,14 +155,13 @@ def _cell(
         return found
     known, log, diff, notes = found
     plain = partial(compare.unit_row, known, log, diff)
-    fit = None if index.check is None else index.check.slope()
-    if fit is None or fit.slope is None:
-        return Cell(key, plain, notes=notes)
-    tested = log if fit.scale == "lift" else diff
+    fit = index.learned()
+    tested = None if fit is None else log if fit.scale == "lift" else diff
     if tested is None or not tested.se:
         return Cell(key, plain, notes=notes)
     pair = cast("tuple[Moments, Moments]", pair)
-    moved, added = _calibrated(fit, index, pair, covariate, known, log, tested)
+    moved, added = _calibrated(cast(Slope, fit), index, pair, covariate, known, log, tested)
+    calibrated.append(True)
 
     def cut(test: Test) -> Row:
         row = compare.unit_row(*moved, test)
@@ -227,8 +218,7 @@ def _calibrated(
     shown = cast(float, known.control)
     moved = shown * math.exp(b * e) if lifted else shown + step
     known = replace(known, method="calibrated_index", treatment=moved, reason=reason, extra=extra)
-    low, high = cast(tuple, fit.reach)
-    return (known, log, diff), {"slope": b, "beyond_checked": not low <= e <= high}
+    return (known, log, diff), {"slope": b, "beyond_checked": fit.beyond(e)}
 
 
 def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
@@ -238,7 +228,8 @@ def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
 
     def cut(test: Test) -> Row:
         row = cell.cut(test)
-        return replace(row, extra={**dict.fromkeys(CALIBRATION), **row.extra, **added})
+        kept = {name: row.extra.get(name) for name in CALIBRATION}
+        return replace(row, extra={**row.extra, **added, **kept})
 
     return replace(cell, cut=cut)
 

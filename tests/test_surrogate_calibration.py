@@ -9,9 +9,19 @@ import pytest
 from scipy import stats
 
 import increment as incr
+from increment import words
 from increment.surrogate.record import ArmGap
 from increment.surrogate.slope import held, learn
-from tests.surrogate_support import ARMS, FIT, checked_world, duckdb, experiment, world
+from tests.surrogate_support import (
+    ARMS,
+    FIT,
+    PLAN,
+    arrivals,
+    checked_world,
+    duckdb,
+    experiment,
+    world,
+)
 
 X = [0.031, -0.024, 0.047, 0.012, -0.038, 0.026, 0.041, -0.015, 0.055, 0.008, -0.029, 0.036]
 Y = [0.027, -0.018, 0.035, 0.016, -0.033, 0.014, 0.039, -0.019, 0.041, 0.011, -0.016, 0.030]
@@ -258,8 +268,11 @@ def test_a_slope_on_the_difference_calibrates_the_difference(bare, made):
 
 def test_a_row_without_a_lift_is_not_calibrated_by_a_slope_of_lifts(bare, made):
     low = replace(bare, constant=-1e6)
-    rows = _rows(_given(low, replace(made, constant=-1e6)))
+    index = _given(low, replace(made, constant=-1e6))
+    rows = _rows(index)
     assert rows == _rows(low) and rows[0].slope is None
+    result = incr.analyze(experiment(), metrics=[incr.long_term(index)], **ARMS)
+    assert "slope" not in next(note for note in result.notes if note.code == "checked").details
 
 
 def test_a_check_reads_an_index_without_its_own_slope(bare, made):
@@ -307,3 +320,111 @@ def test_calibrated_segments_share_their_history_when_pooled_and_shrunk(bare, ma
         for answer in (found, normal)
     ]
     assert np.all(np.array(widths[0]) > widths[1])
+
+
+def _look(index, table=None, previous=None, **metric):
+    if previous is not None:
+        return incr.analyze(table, previous=previous)
+    table = arrivals(2000) if table is None else table
+    return incr.analyze(table, metrics=[incr.long_term(index, **metric)], **PLAN)
+
+
+def test_a_look_by_a_slope_of_one_without_error_or_spread_is_todays_look(bare, made):
+    index = _given(bare, made, X, X, sx=1e-6, sy=1e-6, c=1e-12)
+    row, today = _look(index).rows[0], _look(bare).rows[0]
+    assert row.slope == pytest.approx(1.0) and row.method == "asymptotic"
+    ends = (today.lift, today.lift_lower, today.lift_upper)
+    assert (row.lift, row.lift_lower, row.lift_upper) == pytest.approx(ends, rel=1e-3)
+
+
+@pytest.mark.parametrize("lift", [True, False], ids=["on the lift", "on the difference"])
+def test_the_variance_of_a_calibrated_look_by_hand(bare, made, lift):
+    x = X if lift else [10 * one for one in X]
+    index = _given(bare, made, x, x if lift else [0.6 * one for one in x], lift=lift)
+    fit = index.check.slope()
+    b, se, spread = fit.slope, fit.se, fit.spread
+    # Control 10 and treatment 11, with variances 0.03 and 0.04 and no covariance.
+    three = (0.07, 0.03, 0.03)
+    treatment, found, _ = index.calibrated(10, 11, three, 0.05)
+
+    e = math.log(1.1) if lift else 1.0
+    own = (0.07 + 2 * 0.03 * 0.1 + 0.03 * 0.01) / 121 if lift else 0.07
+    moved = 10 * math.exp(b * e) if lift else 10 + b
+    p, q = (b * moved / 11, (1 - b) * moved / 10) if lift else (b, 1 - b)
+    size = math.sqrt(e * e + own) * se
+    history = size**2 + spread**2
+    history_df = _welch(size, fit.experiments - 1, spread, fit.spread_df)
+    df = history_df * (1 + b * b * own / history) ** 2
+    rho2 = (stats.t.isf(0.025, df) / stats.norm.isf(0.025)) ** 2
+    cov = q * 0.03
+    gap = p * p * 0.04 + q * q * 0.03 - 2 * cov + 0.03 + history * (moved**2 if lift else 1)
+    assert float(treatment) == pytest.approx(moved, rel=1e-9)
+    want = [rho2 * gap, rho2 * (0.03 - cov), rho2 * 0.03]
+    assert [float(one) for one in found] == pytest.approx(want, rel=1e-9)
+
+
+@pytest.mark.parametrize("segments", [1, 10], ids=["alone", "ten segments"])
+def test_a_calibrated_look_holds_the_one_readout(bare, made, segments):
+    index = _given(bare, made, X[:4], OFF[:4])
+    part = (pl.int_range(pl.len()) // 2 % segments).cast(pl.String)
+    table = arrivals(8000).with_columns(part=part)
+    names = [str(at) for at in range(segments)]
+    plan = incr.Sequential(method="asymptotic", expected_units=400, segments={"part": names})
+    given = PLAN if segments == 1 else PLAN | {"sequential": plan, "by": "part"}
+    metrics = [incr.long_term(index)]
+    rows = incr.analyze(table, metrics=metrics, **given).rows
+    for row in rows:
+        here = table if segments == 1 else table.filter(part=row.segment)
+        one = incr.analyze(here, metrics=metrics, alpha=0.05 / segments, **ARMS).rows[0]
+        assert row.lift_lower < one.lift_lower < one.lift_upper < row.lift_upper
+
+
+def test_a_look_continued_keeps_the_slope(bare, made):
+    table, index = arrivals(2000), _given(bare, made)
+    metric = {"role": "primary", "better": "higher"}
+    first, plain = _look(index, table[:1000], **metric), _look(bare, table[:1000], **metric)
+    look, today = _look(None, table, first), _look(None, table, plain)
+    row, was = look.rows[0], today.rows[0]
+    assert row.slope == first.rows[0].slope == index.check.slope().slope
+    assert (row.uncalibrated, row.uncalibrated_lower, row.uncalibrated_upper) == (
+        was.lift,
+        was.lift_lower,
+        was.lift_upper,
+    )
+    assert f"{row.uncalibrated:.4f}" in " ".join(words.on_prediction(look))
+
+
+def test_a_guardrail_in_units_reads_the_calibrated_arm(bare, made):
+    index = _given(bare, made)
+    metric = {"role": "guardrail", "better": "higher", "margin_diff": 0.1}
+    row, today = _look(index, **metric).rows[0], _look(bare, **metric).rows[0]
+    control = today.diff / today.lift
+    want = control * math.expm1(index.check.slope().slope * math.log1p(today.lift))
+    assert (row.scale, row.diff) == ("diff", pytest.approx(want, rel=1e-9))
+    assert row.uncalibrated == today.diff
+
+
+def test_a_secondary_of_five_is_selected_where_its_calibrated_interval_leaves_out_zero(bare, made):
+    metrics = [incr.long_term(_given(bare, made), role="secondary")]
+    metrics += [incr.mean(name, role="secondary") for name in ("y", "s1", "s2", "x")]
+    selected = []
+    for n in (1000, 20_000):
+        row = incr.analyze(arrivals(n), metrics=metrics, **PLAN).rows[0]
+        assert row.selected == (row.lift_lower > 0 or row.lift_upper < 0)
+        selected.append(row.selected)
+    assert selected == [False, True]
+
+
+@pytest.mark.parametrize(
+    ("noise", "one_readout"),
+    [(1, None), (2, True), (3, False)],
+    ids=["well known", "one readout can", "only more experiments can"],
+)
+def test_a_slope_too_poorly_known_for_looks_says_what_can_settle_it(bare, made, noise, one_readout):
+    # 6.4, 2.8 and 1.6 standard errors from 0; a look of this plan takes 3.0.
+    y = [0.6 * x + noise * (0.008 if k % 3 else -0.012) for k, x in enumerate(X)]
+    result = _look(_given(bare, made, X, y))
+    notes = {note.code: note for note in result.notes}
+    found = notes.get("look_cannot_settle")
+    assert (found and found.details["one_readout"]) is one_readout
+    assert ("holds 0" in notes["checked"].message) is (one_readout is False)

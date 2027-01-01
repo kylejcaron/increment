@@ -89,7 +89,7 @@ def as_text(rows: Sequence[object], names: Sequence[str]) -> Table:
     """Attributes of rows as text for people, the names first; no column of reasons without one."""
     if all(getattr(row, "reason", None) is None for row in rows):
         names = [name for name in names if name != "reason"]
-    return [list(names), *([_text(name, getattr(row, name)) for name in names] for row in rows)]
+    return [list(names), *([cell_text(name, getattr(row, name)) for name in names] for row in rows)]
 
 
 def as_told(rows: Sequence[object], names: Sequence[str]) -> list[Piece]:
@@ -165,7 +165,7 @@ def aligned(cells: Sequence[Sequence[str]]) -> list[str]:
     return ["  ".join(map(str.ljust, line, widths)).rstrip() for line in cells]
 
 
-def _text(name: str, value: object) -> str:
+def cell_text(name: str, value: object) -> str:
     """A cell for people: four decimals, fewer for a large number, or three digits where decimals
     would hide a small one or a huge one would fill the line.
     """

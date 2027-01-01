@@ -83,6 +83,11 @@ class Slope(NamedTuple):
     spread_df: float | None = None  # the spread's own degrees of freedom
     reach: tuple[float, float] | None = None  # the checked arms' index effects, with 0
 
+    def beyond(self, effect: float) -> bool:
+        """Whether no checked arm moved the index as far in the effect's direction."""
+        low, high = self.reach
+        return not low <= effect <= high
+
     def applied(self, control, treatment, variance: Three, df: float) -> Applied:
         """The effect of `treatment` on `control`, means of the index, moved by the slope, with the
         slope's error and the spread of past experiments about the line added."""

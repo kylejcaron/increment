@@ -170,6 +170,9 @@ class _PlannedCell:
     estimate: JointArms | SeenCounts | None = None  # None: there is not even a value for each arm
     reason: str | None = None  # why, a word of REASONS
     row: Row | None = None
+    level: float = 1.0  # at which a calibrated variance is widened
+    today: JointArms | None = None  # the comparison before it was calibrated, where it was
+    calibration: Mapping[str, float | bool] | None = None  # the columns that say so
 
 
 def _tests(spec: Spec, arms: int) -> tuple[dict[str, Test], float | None]:
@@ -232,9 +235,8 @@ def look(
     metrics = {metric.name: metric for metric in reading.metrics}
     encouraged = spec.design.kind == "encouragement"
     cells, notes = [], []
-    for metric in reading.metrics:
-        if metric.index is not None:
-            notes += metric.index.notes(metric.name)
+    # A family's evidence and the intervals cut afterwards widen a calibrated variance alike.
+    smallest = min((test.level for test in tests.values() if test.use == "member"), default=None)
     for name, held in sums.items():
         estimand = ("uptake" if name is None else "itt") if encouraged else None
         test = Test(spec.alpha) if name is None else tests[name]
@@ -243,7 +245,8 @@ def look(
             control = here.pop(reading.control)
             for arm, treatment in here.items():
                 key = Key(name, arm, segment, None, estimand)
-                cell = _cell(spec, key, metrics.get(name), test, (control, treatment))
+                level = smallest if test.use == "member" else test.level
+                cell = _cell(spec, key, metrics.get(name), test, (control, treatment), level)
                 if isinstance(cell.estimate, JointArms) and cell.estimate.variance is not None:
                     labels, read = (reading.control, arm), group[: frozen.get(name)]
                     pair = [read == at * len(arms) + arms.index(one) for one in labels]
@@ -251,7 +254,11 @@ def look(
                     notes += said
                 cells.append(cell)
     _select(spec, cells, rate)
-    notes = [*notes, *(note for cell in cells if (note := _imbalance(cell)))]
+    notes = [
+        *_index_notes(spec, reading.metrics, tests, smallest, cells),
+        *notes,
+        *(note for cell in cells if (note := _imbalance(cell))),
+    ]
     if unplanned := [label for label in reading.segments if label not in segments]:
         message = "no row has the units of segments the plan does not name: "
         message += listed(unplanned, "segments")
@@ -324,15 +331,41 @@ def _sums(
     return found
 
 
+def _index_notes(
+    spec: Spec,
+    metrics: Sequence[Metric],
+    tests: Mapping[str, Test],
+    smallest: float | None,
+    cells: Sequence[_PlannedCell],
+) -> list[Note]:
+    """What the long-term metrics' rows rest on, and whether any look can settle them."""
+    notes, expected = [], spec.sequential.expected_units
+    for metric in metrics:
+        if (index := metric.index) is None:
+            continue
+        used = any(cell.today for cell in cells if cell.key.metric == metric.name)
+        notes += index.notes(metric.name, calibrated=used)
+        test = tests[metric.name]
+        if test.null:
+            continue
+        level = smallest if test.use == "member" else test.level
+        spent = test.spent() if test.use == "alone" else level  # as `JointArms.spent`
+        settles = math.sqrt(Boundary.tuned(level, expected, expected).square(spent))
+        if note := index.unsettled(metric.name, settles):
+            notes.append(note)
+    return notes
+
+
 def _cell(
     spec: Spec,
     key: Key,
     metric: Metric | None,
     test: Test,
     pair: tuple[Moments | None, Moments | None],
+    level: float,
 ) -> _PlannedCell:
     """A comparison with its first row."""
-    cell, plan = _PlannedCell(key, metric, test, pair), spec.sequential
+    cell, plan = _PlannedCell(key, metric, test, pair, level=level), spec.sequential
     if None in pair:
         cell.reason = "too_few_units"
     elif metric is None or "exact" in (plan.method, metric.method):
@@ -351,6 +384,12 @@ def _cell(
             cell.reason = found
         else:
             cell.estimate = found
+            if index is not None and found.variance is not None:
+                three = found.variance
+                if moved := index.calibrated(found.control, found.treatment, three, level):
+                    treatment, variance, cell.calibration = moved
+                    cell.today = found
+                    cell.estimate = replace(found, treatment=treatment, variance=variance)
     cell.row = _row(cell, test)
     return cell
 
@@ -379,8 +418,21 @@ def _select(spec: Spec, cells: Sequence[_PlannedCell], rate: float | None) -> No
 
 
 def _row(cell: _PlannedCell, test: Test) -> Row:
-    """The comparison under a test."""
-    estimate, (control, treatment) = cell.estimate, cell.arms
+    """The comparison under a test, with a long-term metric's columns."""
+    row = _compared(cell, cell.estimate, test)
+    if cell.metric is None or cell.metric.index is None:
+        return row
+    extra = {**row.extra, **cell.metric.index.extras(cell.arms[0])}
+    if cell.today is not None:
+        today = getattr(_compared(cell, cell.today, test), row.scale)
+        extra |= cell.calibration | {"uncalibrated": today.point}
+        extra |= {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}
+    return replace(row, extra=extra)
+
+
+def _compared(cell: _PlannedCell, estimate: JointArms | SeenCounts | None, test: Test) -> Row:
+    """The row of an estimate of the cell's arms."""
+    control, treatment = cell.arms
     found = estimate.cut(test) if estimate else LiftBounds(reason=cell.reason)
     lift = estimate.lift if estimate else None
     point = None if lift is None else nearest(lift)
@@ -403,8 +455,6 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     if len(found.pieces) > 1:
         (_, below), (above, _) = found.pieces
         extra["lift_pieces"] = f"up to {below!r}, and from {above!r}"
-    if cell.metric is not None and cell.metric.index is not None:
-        extra |= cell.metric.index.extras(control)
     counted = cell.metric is None or cell.metric.kind == "conversion"
     return Row(
         key=cell.key,
@@ -481,7 +531,7 @@ def _level_arms(
         pair = [one & kept for one in pair]
         held = {name: columns[name][: len(kept)][kept] for name in cell.metric.columns}
         arms = group_moments(cell.metric, held, group_rows(pair[1][kept].astype(np.intp), 2))
-        cell = _cell(spec, cell.key, cell.metric, cell.test, tuple(arms))
+        cell = _cell(spec, cell.key, cell.metric, cell.test, tuple(arms), cell.level)
         needed = math.ceil(sum(sizes) * (gap_skewness(skewness, small, large) / ADMITTED) ** 2)
         within = needed <= spec.sequential.expected_units
         cut = _held_note(cell, skewness, sizes, needed, labels, within=within)
@@ -512,7 +562,9 @@ def _lend_spread(
     if not died and metric.kind != "conversion":
         alone = _skewness(metric, columns, estimate, pair, arms=[1 - flat])
         if lone_skewness(alone, cell.arms[1 - flat].n, cell.arms[flat].n) > ADMITTED:
-            cell.estimate = replace(estimate, variance=None, flat=None)
+            # Waiting, it is not calibrated either.
+            cell.estimate = replace(cell.today or estimate, variance=None, flat=None)
+            cell.today = None
             cell.row = _row(cell, cell.test)
             return cell, None
     why = "all have the same value"

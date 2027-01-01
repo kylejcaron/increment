@@ -23,13 +23,23 @@ from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.metrics import conflict
 from increment.moments import Moments, covariance, exact_mean, exact_sum, mean, weighted
+from increment.numerics import critical
 from increment.result import ResultRow, as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck, times_said
-from increment.tables import Piece, Printed, _text, as_frame, as_text
+from increment.surrogate.slope import Slope, at_lift
+from increment.tables import Piece, Printed, as_frame, as_text, cell_text
 from increment.words import way
 
 HOLDS = "index"  # what a saved file says it holds
+# What a calibrated row says beside the core's columns; None on every other long-term row.
+CALIBRATION = (
+    "slope",
+    "uncalibrated",
+    "uncalibrated_lower",
+    "uncalibrated_upper",
+    "beyond_checked",
+)
 MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
 TENTHS = 10
 RANK_SCALE = 10**9  # the index's rank key, in billionths of its largest size
@@ -135,9 +145,59 @@ class Index(Printed):
         gap, cross, base = _form(d, v, d), _form(d, v, a), _form(a, v, a)
         return max(gap, 0.0), -cross, max(base, 0.0)
 
+    def learned(self) -> Slope | None:
+        """The slope the check learned, by which rows are calibrated; None where there is none."""
+        fit = None if self.check is None else self.check.slope()
+        return None if fit is None or fit.slope is None else fit
+
+    def calibrated(
+        self,
+        control: Fraction,
+        treatment: Fraction,
+        variance: tuple[Fraction, Fraction, Fraction],
+        level: float,
+    ) -> tuple[Fraction, tuple[Fraction, ...], dict[str, float | bool]] | None:
+        """A look's treatment value and its three numbers of variance, calibrated, and the columns
+        that say so; None where no slope was learned or there is no effect on its scale.
+        """
+        fit = self.learned()
+        if fit is None or (fit.scale == "lift" and min(control, treatment) <= 0):
+            return None
+        three = cast("tuple[float, float, float]", tuple(map(float, variance)))
+        x = compare.as_float(treatment / control - 1) if fit.scale == "lift" else 0.0
+        if at_lift(three, x) <= 0:
+            return None
+        done = fit.applied(control, treatment, three, math.inf)
+        # A look reads on the Normal scale: widened for the history's degrees of freedom.
+        rho = critical(level / 2.0, done.df) / critical(level / 2.0, None)
+        widened = tuple(Fraction(rho * rho * one) for one in done.variance)
+        columns = {"slope": fit.slope, "beyond_checked": fit.beyond(done.effect)}
+        return Fraction(done.treatment), widened, columns
+
+    def unsettled(self, metric: str, settles: float) -> Note | None:
+        """A note where the slope is too poorly known for any look to give a finding: no more
+        than `settles` of its standard errors from 0.
+        """
+        fit = self.learned()
+        if fit is None or not fit.se or abs(fit.slope) / fit.se > settles:
+            return None
+        one_readout = not fit.lower <= 0.0 <= fit.upper
+        way_out = (
+            "one readout at the end, without sequential=, can: the slope's own interval leaves out 0"
+            if one_readout
+            else "only more past experiments can"
+        )
+        message = (
+            "no look of this plan can give a finding, however many users arrive, as past "
+            f"experiments pin the slope down too poorly for a look's wider interval; {way_out}"
+        )
+        details = {"settles": settles, "ratio": abs(fit.slope) / fit.se, "one_readout": one_readout}
+        return Note("look_cannot_settle", message, metric, details=details)
+
     def extras(self, control: Moments | None) -> dict[str, float | str | None]:
         """The words on the inputs of a row: the column whose mean in control lies furthest from the
-        past users', how far in their standard deviations, and the joint shift.
+        past users', how far in their standard deviations, and the joint shift. The columns of
+        calibration are empty here, for a calibrated row to fill.
         """
         name, shift = None, None
         if self.means and control is not None and control.n:
@@ -148,6 +208,7 @@ class Index(Printed):
             )
             shift, name = max(shifts, key=lambda one: one[0])
         return {
+            **dict.fromkeys(CALIBRATION),
             "furthest_input": name,
             "furthest_input_shift": shift,
             "inputs_shift": self.inputs_shift(control),
@@ -166,8 +227,8 @@ class Index(Printed):
         chance = np.trace(solved[:, 1:]) / control.n + len(at) / self.units
         return math.sqrt(max(delta @ solved[:, 0] - chance, 0.0))
 
-    def notes(self, metric: str, *, calibrate: bool = False) -> list[Note]:
-        """What a row of this index rests on; `calibrate`, whether its rows use the check's slope."""
+    def notes(self, metric: str, *, calibrated: bool) -> list[Note]:
+        """What a row of this index rests on; `calibrated`, whether any of them uses the slope."""
         conditions = (
             f"the interval holds only if the change reaches {self.outcome!r} through these columns "
             "alone, the weights are what moving a column does, the outcome is a straight line in "
@@ -178,16 +239,20 @@ class Index(Printed):
             notes = [Note("not_checked", message, metric)]
         else:
             pooled = self.check.pooled("lift")
-            fit = self.check.slope() if calibrate else None
-            if fit is not None and fit.slope is not None:
+            fit = self.learned() if calibrated else None
+            if fit is not None:
                 message = (
                     f"calibrated on {fit.experiments} past experiments, in which {times_said(fit)}; "
                     "it holds only if this change is like theirs in size and kind, those "
                     "experiments were not kept for their results, and these users are like the past "
                     f"ones; {self.check.said()}"
                 )
+                if fit.lower <= 0.0 <= fit.upper:
+                    message += (
+                        "; the slope's interval holds 0, so more users would not show an effect "
+                        "through this index, and more past experiments might"
+                    )
             else:
-                fit = None
                 message = f"{conditions}; {self.check.said()}"
                 if self.check.outliers():
                     message += "; this row's interval does not allow for these gaps"
@@ -209,11 +274,11 @@ class Index(Printed):
 
     def apart(self, row: "ResultRow") -> list[str]:
         """What a calibrated row says of the past experiments under a verdict."""
-        if row.method != "calibrated_index":
-            return []
         extra = row.extra
+        if extra.get("slope") is None:
+            return []
         keys = ("uncalibrated", "uncalibrated_lower", "uncalibrated_upper")
-        point, low, high = (_text("effect", extra[key]) for key in keys)
+        point, low, high = (cell_text("effect", extra[key]) for key in keys)
         said = [f"{row.metric} without the past experiments: {point} ({low} to {high})."]
         if extra["beyond_checked"]:
             said.append(
@@ -222,10 +287,10 @@ class Index(Printed):
             )
         return said
 
-    def past(self, scale: str, gap: float, method: str) -> str:
+    def past(self, scale: str, gap: float, *, calibrated: bool) -> str:
         """What the past experiments say of the gap on its scale, and whether that reaches past the
         tipping gap `gap` on the side of the flip; or why they say nothing."""
-        if method == "calibrated_index":
+        if calibrated:
             return (
                 "the interval already allows for how far past experiments were from the prediction"
             )

@@ -362,7 +362,7 @@ def on_prediction(result: "Result") -> list[str]:
             found.append(
                 f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's "
                 f"{what} is more than {way(gap, row.scale)} than the predicted one; "
-                f"{index.past(row.scale, gap, row.method)}."
+                f"{index.past(row.scale, gap, calibrated=row.extra.get('slope') is not None)}."
             )
         found += [f"{arm}{said}" for said in index.apart(row)]
     return found

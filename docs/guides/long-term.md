@@ -178,7 +178,7 @@ To a manager: "If the change works through what we measured in two weeks, we pre
 
 ## Save it and add to the check
 
-Put the check on the index, and every row's note says what it found. Where the check learned a slope, the row read once is also calibrated by it: the estimate is the slope times the index's, and the interval holds the slope's error and the spread of past experiments about that line.
+Put the check on the index, and every row's note says what it found. Where the check learned a slope, the row is also calibrated by it: the estimate is the slope times the index's, and the interval holds the slope's error and the spread of past experiments about that line.
 
 ```python
 index = index.with_check(check)
@@ -309,7 +309,7 @@ look
 ```
 ```text
 metric                    arm        effect  effect_lower  effect_upper  finding
-revenue_180d (predicted)  treatment  0.0467  -0.0197       0.1176        reported
+revenue_180d (predicted)  treatment  0.0487  -0.0230       0.1253        reported
 effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 arm sizes: consistent with each unit drawn on its own at these shares
@@ -321,9 +321,11 @@ arm sizes: consistent with each unit drawn on its own at these shares
 - **A table with one row per user is read as given.** Half a total counts as a whole one, so filter to complete users first. A table by day with `days=` (for an index without a covariate) or an `incr.Exposures` leaves the others out itself.
 - **The interval is wider.** At `alpha=0.05` it is about 1.55 times as wide as one readout at the planned number of users, and more at any other number. It is the one to quote if you stop early.
 
-Each look takes the table of every user complete so far, those of earlier looks unchanged, with `previous=`. It takes no `metrics=` and no spec. Put the check on the index before the first look: the plan keeps that index, and a check you add later does not show in the looks. A look is not calibrated by the slope. To use a refitted index, make one readout at the end. `missing="skip"` is not allowed at a look; `"zero"` is. Read from a warehouse log, a later look can be refused though no user changed: see the [limits](../limitations.md#looks-while-it-runs).
+Each look takes the table of every user complete so far, those of earlier looks unchanged, with `previous=`. It takes no `metrics=` and no spec. Put the check on the index before the first look: the plan keeps that index, and a check you add later does not show in the looks. To use a refitted index, make one readout at the end. `missing="skip"` is not allowed at a look; `"zero"` is. Read from a warehouse log, a later look can be refused though no user changed: see the [limits](../limitations.md#looks-while-it-runs).
 
 You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction. Read the reason beside a `block`. `primary_inconclusive` or `guardrail_inconclusive` means not yet shown: go on. `primary_worse` or `guardrail_worse` means a loss is shown, for the long-term row a predicted one. `allocation_mismatch` means the arm sizes are off: find out why first.
+
+**With a slope, every look is calibrated.** Where the check on the index learned a slope before the first look, each look is the slope times today's, and its interval also holds the slope's error and the spread of past experiments about that line, as one readout's does. The plan keeps the slope of the first look. More users narrow the users' part of the error and not the past experiments', so a slope known poorly can leave every look without a finding, however many users arrive. Each look then carries the note `look_cannot_settle`. Where the slope's own interval leaves out 0, one readout at the end, without `sequential=`, can still settle it; otherwise only more past experiments can.
 
 **A look shows the lift.** If this experiment's users spend a fixed amount more or less than the past ones for reasons the columns do not see, the lift is off even where the difference is right. Nothing in this experiment can show that. The `level` of a [check](#check-the-index-on-past-experiments) shows whether it happened in past experiments. If it did, make one readout without `sequential=` at the end and read `diff` in full detail.
 

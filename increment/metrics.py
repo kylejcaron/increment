@@ -16,6 +16,8 @@ from increment.errors import (
 )
 
 if TYPE_CHECKING:  # only named here, so that `import increment` needs no NumPy
+    from fractions import Fraction
+
     import numpy as np
 
     from increment.cells import Note
@@ -63,9 +65,19 @@ class Indexed(Kinded, Protocol):
 
     def extras(self, control: "Moments | None") -> dict[str, float | str | None]: ...
 
-    def notes(self, metric: str) -> "list[Note]": ...
+    def notes(self, metric: str, *, calibrated: bool) -> "list[Note]": ...
 
-    def past(self, scale: str, gap: float, method: str) -> str: ...
+    def calibrated(
+        self,
+        control: "Fraction",
+        treatment: "Fraction",
+        variance: "tuple[Fraction, Fraction, Fraction]",
+        level: float,
+    ) -> "tuple[Fraction, tuple[Fraction, ...], dict[str, float | bool]] | None": ...
+
+    def unsettled(self, metric: str, settles: float) -> "Note | None": ...
+
+    def past(self, scale: str, gap: float, *, calibrated: bool) -> str: ...
 
     def apart(self, row: "ResultRow") -> list[str]: ...
 
