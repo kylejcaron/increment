@@ -129,7 +129,8 @@ def test_vary_by_refuses_a_date():
     assert caught.value.route
 
 
-def test_vary_by_refuses_a_column_that_mixes_numbers_and_text():
+@pytest.mark.parametrize("cells", [[7, "b"], [True, 7, False, 3]])
+def test_vary_by_refuses_a_column_that_mixes_kinds_of_value(cells):
     table = frame(
         [
             ("free", "a", 200, 40),
@@ -138,7 +139,7 @@ def test_vary_by_refuses_a_column_that_mixes_numbers_and_text():
             ("pro", "b", 200, 40),
         ]
     ).to_pandas()
-    table["mix"] = pd.Series([7 if k % 2 else "b" for k in range(table.shape[0])], dtype=object)
+    table["mix"] = pd.Series([cells[k % len(cells)] for k in range(table.shape[0])], dtype=object)
 
     with pytest.raises(incr.IncrementError) as caught:
         bandit_weights(table, **SAID, vary_by=["mix"])

@@ -19,7 +19,7 @@ import numpy as np
 from scipy import special
 
 from increment.assignment import FULL, _is_text
-from increment.assignment.conditions import key_of, meets
+from increment.assignment.conditions import key_of, kind_of, meets
 from increment.assignment.groups import find_groups, rounding_tolerance
 from increment.cells import Arms, Needs, Note, Slice
 from increment.columns import as_values, holds, open_table, spelling_route
@@ -671,11 +671,10 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
 
 
 def _mixes(column: nw.Series) -> bool:
-    """Whether a column of objects holds text beside something else, a missing cell aside."""
+    """Whether a column of objects holds values of more than one kind, a missing cell aside."""
     if column.dtype != nw.Object:
         return False
-    texts = {isinstance(cell, str) for cell in as_values(column) if cell is not None}
-    return texts == {True, False}
+    return len({kind_of(cell) for cell in as_values(column) if cell is not None}) > 1
 
 
 def _table(
