@@ -87,6 +87,8 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 
 This is not starting again because of what a look showed: the arm that goes on reads the row it would have read in the plan of three arms, so its 5% holds whatever made you turn the other one off. It takes no `previous=` at its first look; later looks continue from it as usual. The check against earlier looks begins again, a metric that was frozen is not, and guardrails and secondaries are tested at the smaller `alpha` too, secondaries among the arms that go on, so either can lose its finding.
 
+**On a table of days a look leaves out a user who misses any metric,** until every window is over. So a plan with looks waits for [every metric's window](planning.md#how-many-days), secondaries too; read once, it does not wait for a secondary's.
+
 **Each look passes everyone so far, complete days only,** with outcomes that no longer change. If an earlier user is gone or has another value, or someone came between them, the look is refused:
 
 ```python

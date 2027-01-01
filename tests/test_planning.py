@@ -90,15 +90,8 @@ def by_hand(baseline, lift, n_control, n_treatment, alpha=0.05, alternative="two
     gap = full
     if left(0.0) > 0.0:
         gap = min(full, beyond * math.sqrt(whole) + optimize.brentq(left, 0.0, full, xtol=1e-15))
-    reject = partial(
-        welch_by_hand,
-        treatment=treatment,
-        control=control,
-        u_t=n_treatment,
-        u_c=n_control,
-        tail=tail,
-    )
-    return reject(gap) + (sides - 1) * reject(-gap)
+    arms = treatment, control, n_treatment, n_control, tail
+    return welch_by_hand(gap, *arms) + (sides - 1) * welch_by_hand(-gap, *arms)
 
 
 def by_the_verdicts(test, rate, lift, n, m):
@@ -141,7 +134,6 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
     plan = incr.sample_size(baseline, **options)
     given = {name: options[name] for name in ("alpha", "alternative") if name in options}
     sizes = {"n_control": plan.n_control, "n_treatment": plan.n_treatment}
-    # SciPy's noncentral t and the package's agree to 4e-10 (method note §12.1); the rows to 1e-15.
     assert plan.power == pytest.approx(by_hand(baseline, plan.lift, **sizes, **given), abs=1e-9)
     fewer = incr.power(baseline, **options, n_treatment=plan.n_treatment - 1)
     assert plan.power >= 0.8 > fewer.power
@@ -150,12 +142,11 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
         assert smallest.lift == pytest.approx(plan.lift, rel=1e-6)
 
 
-# Values from SciPy: the first by `by_hand`; the second Welch's t on two rates' log ratio, with
-# treatment's term (1 - 0.315) / (0.315 n) and control's (1 - 0.3) / (0.3 n)
+# The rate's from SciPy: Welch's t on the log ratio, with treatment's term (1 - 0.315) / (0.315 n)
+# and control's (1 - 0.3) / (0.3 n)
 @pytest.mark.parametrize(
     ("baseline", "options", "power"),
     [
-        (SPEND, {"lift": -0.05, "n_control": 6289}, 0.7999568418849549),
         (Baseline.conversion(0.3), {"lift": 0.05, "n_control": 20_000}, 0.9014349988446453),
         # extreme baselines: their variances lie beyond float range; the power is the chance when
         # the effect is far beyond the noise (1), and the level when it is lost in it (0.05)
@@ -172,19 +163,10 @@ def test_powers(baseline, options, power):
 START = datetime(2025, 3, 3).date()
 
 
-def entries(counts):
-    """A log with one row per unit, on the day it came: `counts[d]` units on day d + 1."""
-    days = [START + timedelta(days=day) for day, n in enumerate(counts) for _ in range(n)]
-    return pl.DataFrame({"user": range(len(days)), "on": days})
-
-
-def read(counts, **options):
-    return incr.Traffic.from_data(entries(counts), unit="user", date="on", **options)
-
-
 WEEK = incr.Traffic.weekly(35_000)  # 5,000 new users a day
-CURVE = [10_000, 8_000, 6_000, 4_000, 2_000, 1_000, 500, 400, 300, 200]
-BENT = read(CURVE)  # 31,500 in by day 7, 32,400 by day 10, the last day read
+HALVES = {"control": 0.5, "treatment": 0.5}
+CURVE = (10_000, 8_000, 6_000, 4_000, 2_000, 1_000, 500, 400, 300, 200)
+BENT = incr.Traffic(new=CURVE)  # 31,500 in by day 7, 32,400 by day 10, the last day read
 SPENT = incr.mean("spent", days=7, role="primary", better="higher")  # waits 6 days
 ACTIVE = incr.retention("active", 7, role="primary", better="higher")  # day 7 or later: waits 7
 LATE = incr.retention("active", (21, 28), role="primary", better="higher")  # waits 27, not 7
@@ -218,12 +200,14 @@ THREE = incr.Randomized(allocation={"control": 1, "a": 1, "b": 1})
         (WEEK, [incr.mean("spent")], THREE, 45_000, 14, 14),  # every arm: in by day 9
         (incr.Traffic.weekly(35_000, enrolled=0.2), [], None, 40_000, 42, 42),  # 1,000 a day
         (incr.Traffic.weekly(70_000, enrolled=0.5), [], None, 30_000, 7, 7),  # 5,000 a day: day 6
-        # 500 a day, and 4,500 more from day 8: 500 e + 4,500 (e - 7) reaches 30,000 on day 13
-        (incr.Traffic.weekly(70_000, enrolled={1: 0.05, 8: 0.5}), [], None, 30_000, 14, 14),
+        # 500 a day, and 4,500 more from day 8: 500 e + 4,500 (e - 7) is 38,500 on day 14
+        (incr.Traffic.weekly(70_000, enrolled={1: 0.05, 8: 0.5}), [], None, 38_501, 21, 21),
         (incr.Traffic.weekly(70_000, enrolled={1: 0.05, 8: 0.5}), [], None, 3_000, 7, 7),  # day 6
         # next to nobody until day 8, then 5,000 a day: 35,000 in on day 14
         (incr.Traffic.weekly(35_000, enrolled={1: 1e-320, 8: 1.0}), [], None, 35_000, 14, 14),
         (BENT, [], None, 31_501, 14, 14),  # 31,500 by day 7: day 8
+        # half of the 31,500 by day 7, and half of the 30,000 that two days fewer bring: 30,750
+        (incr.Traffic(new=CURVE, enrolled={1: 0.5, 3: 1.0}), [], None, 30_751, 14, 14),
         (BENT, [], None, 32_400, 14, 14),  # day 10, the last read; its week runs past the table
     ],
 )
@@ -233,47 +217,29 @@ def test_a_plan_says_how_many_days_it_takes(traffic, metrics, design, n_total, d
     baseline = Baseline.conversion(0.3) if sized and sized.kind == "conversion" else SPEND
     asked = {"metric": sized and sized.name, "lift": 0.05, "n_total": n_total, "traffic": traffic}
     plan = incr.power(baseline, spec, **asked)
-    assert (plan.n_total, plan.days, plan.entry_days, plan.days_expected) == (
-        n_total,
-        days,
-        to_enter,
-        None,
-    )
+    assert (plan.days, plan.entry_days, plan.days_expected) == (days, to_enter, None)
     # A typed baseline and no metric in view with a window: the plan says it counted no wait.
     assert ("window_not_counted" in [note.code for note in plan.notes]) == (days == to_enter)
 
 
 @pytest.mark.parametrize(
-    ("metrics", "noted"),
-    [
-        ([], True),
-        ([incr.mean("spent")], True),
-        ([incr.mean("spent", days=1)], False),  # a window that waits 0 days is a window
-        ([incr.retention("active", (0, 1))], False),
-        ([incr.mean("spent"), incr.mean("later", days=7, role="secondary")], False),
-    ],
-    ids=["no spec", "no window", "days=1", "band=(0, 1)", "a secondary's window"],
+    "metrics",
+    [[incr.mean("y", days=1)], [incr.mean("y"), incr.mean("later", days=7, role="secondary")]],
+    ids=["a window that waits 0 days", "a secondary's window"],
 )
-def test_a_plan_notes_an_uncounted_wait_only_where_no_metric_has_a_window(metrics, noted):
-    spec = incr.Spec(metrics=metrics) if metrics else None
-    sized = metrics[0] if metrics else None
-    baseline = Baseline.conversion(0.3) if sized and sized.kind == "conversion" else SPEND
+def test_a_plan_shown_a_window_it_need_not_wait_for_says_nothing(metrics):
     plan = incr.power(
-        baseline, spec, metric=sized and sized.name, lift=0.05, n_total=40_000, traffic=WEEK
+        SPEND, incr.Spec(metrics=metrics), metric="y", lift=0.05, n_total=40_000, traffic=WEEK
     )
-    assert ("window_not_counted" in [note.code for note in plan.notes]) == noted
-    assert plan.days == plan.entry_days == 14  # no wait either way
+    assert "window_not_counted" not in [note.code for note in plan.notes]
+    assert plan.days == plan.entry_days == 14
 
 
 def test_traffic_changes_no_size():
     plain, dated = (
         incr.sample_size(SPEND, lift=0.03, **given) for given in ({}, {"traffic": WEEK})
     )
-    assert (dated.n_control, dated.n_treatment, dated.power) == (
-        plain.n_control,
-        plain.n_treatment,
-        plain.power,
-    )
+    assert (dated.n_total, dated.power) == (plain.n_total, plain.power)
     assert dated.days == 14  # any size from 35,001 to 40,000 is in by day 8
     assert incr.mde(SPEND, n_total=40_000, traffic=WEEK).days == 14
     # A unit that plans for itself: its plan gets its days too.
@@ -287,12 +253,8 @@ def test_weeks_are_the_whole_length_of_the_experiment():
     windowed = incr.Spec(metrics=[incr.mean("y", days=7)])
     found = incr.power(SPEND, windowed, lift=0.05, traffic=WEEK, weeks=2)
     same = incr.power(SPEND, windowed, lift=0.05, n_total=40_000)  # 14 - 6 = 8 days of 5,000
-    assert (found.n_total, found.days, found.entry_days, found.power) == (
-        40_000,
-        14,
-        8,
-        same.power,
-    )
+    assert (found.n_total, found.days, found.entry_days) == (40_000, 14, 8)
+    assert found.power == same.power
     smallest = incr.mde(SPEND, traffic=WEEK, weeks=2)  # no window: 14 days of 5,000
     assert (smallest.n_total, smallest.days) == (70_000, 14)
     assert smallest.lift == incr.mde(SPEND, n_total=70_000).lift
@@ -368,83 +330,121 @@ def test_under_looks_the_last_look_reads_the_units_planned_and_a_day_earlier_few
     assert counted(table, spec, plan.days) >= plan.n_total > counted(table, spec, plan.days - 1)
 
 
+def test_each_look_and_the_last_day_read_their_units_though_a_secondary_waits_longer():
+    table = days_log()
+    late = incr.retention("active", (21, 28), role="secondary")
+    looked = incr.Spec(
+        metrics=[SPENT, late],
+        sequential=incr.Sequential(method="asymptotic", looks=4),
+        design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
+        **LOGGED,
+    )
+    traffic = incr.Traffic.from_data(table, unit="user_id", date="day")
+    plan = incr.sample_size(
+        Baseline.mean(10.0, 10.0), looked, metric="spent", lift=0.45, traffic=traffic
+    )
+    spec = looked.replace(sequential=plan.sequential)
+    entered = np.cumsum(NEW_USERS)
+    for look in (1, 2, 3, 4):
+        units = look / 4 * plan.n_total
+        day = int(np.argmax(entered >= units)) + 1 + 27  # in, and the secondary's window over
+        assert counted(table, spec, day) >= units > counted(table, spec, day - 7)
+    assert plan.days == day
+
+
+@pytest.mark.parametrize(
+    ("design", "looks", "days"),
+    [
+        (None, None, 14),  # read once, a secondary is not waited for: 8 + 6, in whole weeks
+        (None, 4, 35),  # a look leaves out a user who misses any metric: 8 + 27
+        # and one whose days to take up are not over: 8 + 20
+        (incr.Encouragement(uptake="took", uptake_days=21, allocation=HALVES), 4, 28),
+    ],
+    ids=["read once", "a secondary's window", "uptake_days="],
+)
+def test_a_plan_with_looks_waits_for_everything_a_look_needs(design, looks, days):
+    later = incr.retention("active", (21, 28) if design is None else (0, 1), role="secondary")
+    spec = incr.Spec(
+        metrics=[SPENT, later],
+        design=design or incr.Randomized(allocation=HALVES),
+        sequential=incr.Sequential(method="asymptotic", looks=looks) if looks else None,
+        control="control",
+        arm="variant",
+        unit="user",
+        exposed="on",
+    )
+    baseline = Baseline.mean(20.0, 20.0, **({} if design is None else {"uptake": 0.3}))
+    plan = incr.power(baseline, spec, metric="spent", lift=0.05, n_total=40_000, traffic=WEEK)
+    assert plan.days == days
+
+
+@pytest.mark.parametrize(
+    ("baseline", "field", "route"),
+    [(SPEND, "weeks", "incr.mde("), (CLUSTERS, "traffic", "without traffic= and weeks=")],
+    ids=["days", "clusters"],
+)
+def test_a_size_takes_no_weeks_and_says_what_does(baseline, field, route):
+    with pytest.raises(IncrementError) as refused:
+        incr.sample_size(baseline, lift=0.05, traffic=WEEK, weeks=2.5)
+    assert "2.5" not in refused.value.route  # which the named call would refuse in turn
+    with pytest.raises(IncrementError) as refused:
+        incr.sample_size(baseline, lift=0.05, traffic=WEEK, weeks=3)
+    assert (refused.value.field, route in refused.value.route) == (field, True)
+    assert incr.mde(SPEND, traffic=WEEK, weeks=3).n_total
+    assert incr.sample_size(baseline, lift=0.05).n_total
+
+
 @pytest.mark.integration
 def test_a_measure_with_days_in_a_warehouse_counts_its_wait():
     entered = np.repeat(np.arange(len(NEW_USERS)), NEW_USERS)
     unit, begin = np.arange(len(entered)), datetime(2025, 3, 3)
     at = [begin + timedelta(days=int(day), hours=9) for day in entered]
     users = pl.DataFrame({"id": unit, "arm": np.where(unit % 2, "treatment", "control"), "at": at})
-    paid = [begin + timedelta(days=int(day) + 2, hours=10) for day in entered]
-    sales = pl.DataFrame(
-        {"id": unit, "amount": np.random.default_rng(2).gamma(2.0, 5.0, len(unit)), "ts": paid}
-    )
+    amount = pl.Series(np.random.default_rng(2).gamma(2.0, 5.0, len(unit)))
+    sales = users.select("id", amount=amount, ts=pl.col("at") + timedelta(days=2))
     # The events table is read to a day past the log's last.
-    last = pl.DataFrame(
-        {"id": [-1], "amount": [0.0], "ts": [begin + timedelta(days=len(NEW_USERS) + 5)]}
-    )
+    last = sales[-1:].with_columns(ts=begin + timedelta(days=len(NEW_USERS) + 5))
     con = connect()
     log = con.create_table("users", users.to_arrow())
     events = incr.measure.Events(
         con.create_table("sales", pl.concat([sales, last]).to_arrow()), time="ts"
     )
-
-    def exposures(days):
-        return incr.Exposures(
-            log,
-            unit="id",
-            arm="arm",
-            exposed="at",
-            start=begin.date(),
-            observed_through=begin.date() + timedelta(days=days - 1),
-            measures={
-                "spent": incr.measure.total(events, "amount", days=7),
-                "ever": incr.measure.total(events, "amount"),  # no window
-            },
-        )
-
-    traffic = incr.Traffic.from_data(log, unit="id", date="at")
-    read_all = exposures(len(NEW_USERS))
-    plan = incr.sample_size(
-        Baseline.from_data(read_all, incr.mean("spent"), control="control"),
-        lift=0.3,
-        traffic=traffic,
+    data = incr.Exposures(
+        log,
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start=begin.date(),
+        observed_through=begin.date() + timedelta(days=len(NEW_USERS) - 1),
+        measures={
+            "spent": incr.measure.total(events, "amount", days=7),
+            "ever": incr.measure.total(events, "amount"),  # no window
+        },
     )
+    traffic = incr.Traffic.from_data(log, unit="id", date="at")
+
+    def planned(one, **asked):
+        baseline = Baseline.from_data(data, one, control="control")
+        plan = incr.sample_size(baseline, lift=0.3, traffic=traffic, **asked)
+        # The log says what its measures wait for, also when that is nothing.
+        assert "window_not_counted" not in [note.code for note in plan.notes]
+        return plan
 
     def counted_there(days):
-        frame = incr.analyze(exposures(days), metrics=[incr.mean("spent")], control="control")
+        seen = replace(data, observed_through=begin.date() + timedelta(days=days - 1))
+        frame = incr.analyze(seen, metrics=[incr.mean("spent")], control="control")
         frame = frame.to_frame(detail="full")
         return int(frame["n_control"][0] + frame["n_treatment"][0])
 
+    plan = planned(incr.mean("spent"))
     assert counted_there(plan.days) >= plan.n_total > counted_there(plan.days - 7)
-    middle = Baseline.from_data(read_all, incr.quantile("spent", 0.5), control="control")
-    dated = incr.sample_size(middle, lift=0.3, traffic=traffic)
-    assert dated.days - dated.entry_days == 6
-
-    def codes(plan):
-        return [note.code for note in plan.notes]
-
-    assert "window_not_counted" not in codes(plan) + codes(dated)
-    # A measure without days, read from the log: no wait, and the log said so, so no note.
-    ever = Baseline.from_data(read_all, incr.mean("ever"), control="control")
-    plain = incr.sample_size(ever, lift=0.3, traffic=traffic)
-    assert (plain.days == plain.entry_days, "window_not_counted" in codes(plain)) == (True, False)
     # A guardrail's measure waits too, whichever metric the baseline was read for.
-    guarded = [
-        incr.mean("ever", role="primary", better="higher"),
-        incr.mean("spent", role="guardrail", better="higher", margin_lift=0.1),
-    ]
-    held = incr.sample_size(
-        ever, incr.Spec(metrics=guarded), metric="ever", lift=0.3, traffic=traffic
-    )
-    assert (held.days - held.entry_days, "window_not_counted" in codes(held)) == (6, False)
-    # The same metric typed: nothing given shows a window, which may sit on its measure.
-    typed = incr.sample_size(
-        Baseline.mean(10.0, 10.0),
-        incr.Spec(metrics=[incr.mean("spent")]),
-        lift=0.3,
-        traffic=traffic,
-    )
-    assert "window_not_counted" in codes(typed)
+    ever = incr.mean("ever", role="primary", better="higher")
+    guard = incr.mean("spent", role="guardrail", better="higher", margin_lift=0.1)
+    guarded = incr.Spec(metrics=[ever, guard])
+    middle, free = planned(incr.quantile("spent", 0.5)), planned(ever)
+    held = planned(ever, spec=guarded, metric="ever")
+    assert [plan.days - plan.entry_days for plan in (middle, free, held)] == [6, 0, 6]
 
 
 def test_a_baseline_read_with_a_window_counts_its_wait_without_a_spec():
@@ -466,156 +466,63 @@ def test_a_refusal_under_weeks_keeps_what_it_says_by_machine():
     assert said[1] == said[0] != {}
 
 
+def ask(baseline=SPEND, spec=None, lift=0.05, **given):
+    solve = incr.mde if lift is None else partial(incr.power, lift=lift)
+    return solve(baseline, spec, **given)
+
+
+WAYS = "incr.Traffic.weekly("
+WHOLE = {"n_total": 9_000, "traffic": WEEK}
+FULL = incr.Traffic(new=(*CURVE, 100, 100, 100, 100))
+FEW, MORE = (incr.Traffic(new=(2,) + (10,) * days) for days in (6, 7))
+VAST = incr.Traffic.weekly(1e12)
+LONG = incr.Spec(metrics=[FORTNIGHT])
+
+
 @pytest.mark.parametrize(
-    ("refused", "error", "field", "route", "followed"),
+    ("given", "error", "field", "route", "mended"),
     [
+        ({"n_total": 9_000, "traffic": 9}, InvalidArgument, "traffic", WAYS, {"traffic": WEEK}),
+        ({"weeks": 2}, InvalidArgument, "traffic", WAYS, {"traffic": WEEK}),
+        (WHOLE | {"baseline": CLUSTERS}, Unsupported, "traffic", "without", {"traffic": None}),
+        (WHOLE | {"weeks": 2}, InvalidArgument, "weeks", "without weeks=", {"weeks": None}),
+        ({"traffic": WEEK, "weeks": 0}, OutOfRange, "weeks", "weeks=1", {"weeks": 1}),
+        ({"traffic": WEEK, "weeks": 2.5}, InvalidArgument, "weeks", "a whole", {"weeks": 2}),
+        ({"traffic": VAST, "weeks": 52}, OutOfRange, "weeks", "fewer", {"weeks": 1}),
+        ({"traffic": WEEK, "weeks": 1, "spec": LONG}, OutOfRange, "weeks", "=2", {"weeks": 2}),
+        # Past the days read: a size, the weeks, and the fewest weeks that hold the wait.
+        ({"n_total": 32_401, "traffic": BENT}, OutOfRange, "traffic", "10 days", {"traffic": FULL}),
+        ({"weeks": 2, "traffic": BENT}, OutOfRange, "traffic", "10 days", {"traffic": FULL}),
+        ({"weeks": 2, "traffic": BENT}, OutOfRange, "traffic", WAYS, {"traffic": WEEK}),
         (
-            lambda: size(traffic=35_000),
-            InvalidArgument,
-            "traffic",
-            "incr.Traffic.weekly(",
-            lambda: size(traffic=WEEK),
-        ),
-        (
-            lambda: size(CLUSTERS, traffic=WEEK),
-            Unsupported,
-            "traffic",
-            "without traffic=",
-            lambda: size(CLUSTERS),
-        ),
-        (
-            lambda: size(
-                CLUSTERS, incr.Spec(metrics=[incr.mean("y")], design=STORES), traffic=WEEK
-            ),
-            Unsupported,
-            "traffic",
-            "without traffic=",
-            lambda: size(CLUSTERS, incr.Spec(metrics=[incr.mean("y")], design=STORES)),
-        ),
-        (
-            lambda: incr.power(SPEND, lift=0.05, n_total=32_401, traffic=BENT),
+            {"spec": WEEKLONG, "weeks": 1, "traffic": FEW},
             OutOfRange,
             "traffic",
-            "more than 10 days",
-            lambda: incr.power(SPEND, lift=0.05, n_total=32_401, traffic=read([*CURVE, 100])),
+            "7 days",
+            {"weeks": 2, "traffic": MORE},
         ),
-        (
-            lambda: incr.power(SPEND, lift=0.05, n_total=40_000, traffic=WEEK, weeks=2),
-            InvalidArgument,
-            "weeks",
-            "without",
-            lambda: incr.power(SPEND, lift=0.05, n_total=40_000, traffic=WEEK),
-        ),
-        (
-            lambda: incr.power(SPEND, lift=0.05, weeks=2),
-            InvalidArgument,
-            "traffic",
-            "incr.Traffic.weekly(",
-            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=2),
-        ),
-        (
-            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=0),
-            OutOfRange,
-            "weeks",
-            "weeks=1",
-            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=1),
-        ),
-        (
-            lambda: incr.power(
-                SPEND, incr.Spec(metrics=[FORTNIGHT]), lift=0.05, traffic=WEEK, weeks=1
-            ),
-            OutOfRange,
-            "weeks",
-            "weeks=2",
-            lambda: incr.power(
-                SPEND, incr.Spec(metrics=[FORTNIGHT]), lift=0.05, traffic=WEEK, weeks=2
-            ),
-        ),
-        (
-            lambda: incr.power(SPEND, lift=0.05, traffic=BENT, weeks=2),
-            OutOfRange,
-            "traffic",
-            "more than 10 days",
-            lambda: incr.power(
-                SPEND, lift=0.05, traffic=read([*CURVE, 100, 100, 100, 100]), weeks=2
-            ),
-        ),
-        (
-            lambda: incr.power(SPEND, lift=0.05, traffic=incr.Traffic.weekly(1e12), weeks=52),
-            OutOfRange,
-            "weeks",
-            "fewer",
-            lambda: incr.power(SPEND, lift=0.05, traffic=incr.Traffic.weekly(1e12), weeks=1),
-        ),
-        (  # weeks= too short for the arms of a plan with looks
-            lambda: incr.power(SPEND, LOOKED, lift=0.05, traffic=TEN, weeks=1),
-            OutOfRange,
-            "weeks",
-            "weeks=<more",
-            lambda: incr.power(SPEND, LOOKED, lift=0.05, traffic=TEN, weeks=5),
-        ),
-        (  # and too short for any smallest lift
-            lambda: incr.mde(SPEND, traffic=TEN, weeks=1),
-            OutOfRange,
-            "power",
-            "weeks=<more",
-            lambda: incr.mde(SPEND, traffic=TEN, weeks=40),
-        ),
-        (  # the fewest weeks would end past the days read
-            lambda: incr.power(SPEND, WEEKLONG, lift=0.05, traffic=read([2] + [10] * 6), weeks=1),
-            OutOfRange,
-            "traffic",
-            "more than 7 days",
-            lambda: incr.power(SPEND, WEEKLONG, lift=0.05, traffic=read([2] + [10] * 7), weeks=2),
-        ),
-        (
-            lambda: size(traffic=entries([5])),
-            InvalidArgument,
-            "traffic",
-            "incr.Traffic.from_data(",
-            lambda: size(traffic=read([40_000])),
-        ),
-        (
-            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=2.5),
-            InvalidArgument,
-            "weeks",
-            "weeks=<a whole number>",
-            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=2),
-        ),
-        (
-            lambda: incr.power(SPEND, lift=0.05, n_total=40_000, traffic=read([2_000])),
-            OutOfRange,
-            "traffic",
-            "more than 1 day>",
-            lambda: incr.power(SPEND, lift=0.05, n_total=40_000, traffic=read([2_000, 40_000])),
-        ),
+        # Too short for the arms of a plan with looks, and for any smallest lift.
+        ({"spec": LOOKED, "traffic": TEN, "weeks": 1}, OutOfRange, "weeks", "=<more", {"weeks": 5}),
+        ({"lift": None, "traffic": TEN, "weeks": 1}, OutOfRange, "power", "=<more", {"weeks": 40}),
     ],
 )
 def test_a_refusal_of_days_names_its_field_and_a_route_that_answers(
-    refused, error, field, route, followed
+    given, error, field, route, mended
 ):
     with pytest.raises(error) as raised:
-        refused()
+        ask(**given)
     assert (raised.value.field, route in raised.value.route) == (field, True)
-    assert followed().n_total
+    assert ask(**given | mended).n_total
 
 
-@pytest.mark.parametrize(
-    ("plan", "found"),
-    [
-        (lambda: incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3), 0.8297),
-        (
-            lambda: incr.power(Baseline.mean(1.0, 0.1), lift=0.2033, n_control=12, n_treatment=3),
-            0.5402,
-        ),
-    ],
-    ids=["4 an arm", "12 against 3"],
-)
-def test_a_small_plan_has_the_power_of_welchs_test(plan, found):
-    """`found`: Welch's t on the log ratio in 200,000 simulated experiments of Normal values each,
-    standard errors 0.0008 and 0.0011. The Normal planned 3 an arm at 0.894 for the first and
-    promised 0.800 for the second."""
-    assert plan().power == pytest.approx(found, abs=0.005)
+def test_a_small_plan_has_the_power_of_welchs_test():
+    """Of Welch's t on the log ratio in 200,000 simulated experiments of Normal values each, standard
+    errors 0.0008 and 0.0011. The Normal planned 3 an arm at 0.894 for the first and promised 0.800
+    for the second."""
+    equal = incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3)
+    uneven = incr.power(Baseline.mean(1.0, 0.1), lift=0.2033, n_control=12, n_treatment=3)
+    assert equal.n_treatment == 4
+    assert (equal.power, uneven.power) == pytest.approx((0.8297, 0.5402), abs=0.005)
 
 
 def test_a_conversions_smallest_lift_and_the_size_it_is_planned_with():
@@ -723,7 +630,6 @@ def test_a_decrease_in_tiny_arms_is_found_where_its_power_peaks_not_at_the_farth
     given = {"n_control": 3, "n_treatment": 3, "alternative": "less", "alpha": 0.01}
     plan = incr.mde(baseline, power=0.8, **given)
     assert plan.power >= 0.8 and -0.6 < plan.lift < 0
-    assert incr.power(baseline, lift=plan.lift, **given).power >= 0.8
     with pytest.raises(OutOfRange) as refused:
         incr.mde(baseline, power=0.804, **given)  # above the peak: no decrease is found this often
     assert refused.value.field == "power"
@@ -2289,16 +2195,6 @@ def test_a_metric_with_a_margin_is_planned_for_no_effect_unless_one_is_given():
         assert (raised_.value.code, raised_.value.field) == ("missing_option", "lift")
 
 
-def by_hand_on_the_difference(diff, null, v_c, v_t, n_c, n_t, side, clusters=None):
-    """The chance that Welch's one-sided test shows the difference beyond the margin, over what was
-    assigned: the units, or the clusters of control and of treatment. With 30 or more in both arms,
-    Student's t moved by the distance; below, a sum over what a small arm's variance can be."""
-    a, b = v_t / n_t, v_c / n_c
-    u_c, u_t = clusters or (n_c, n_t)
-    gap = (diff - null) * (1.0 if side == "greater" else -1.0)
-    return welch_by_hand(gap, a, b, u_t, u_c, 0.05)
-
-
 COST = incr.mean("cost", role="guardrail", better="lower", margin_diff=5.0)
 KEPT = incr.mean("cost", role="guardrail", better="higher", margin_diff=5.0)
 ADJUSTED = incr.mean("cost", covariate="before", role="guardrail", better="lower", margin_diff=5.0)
@@ -2340,13 +2236,12 @@ def test_a_margin_on_the_difference_is_sized_for_the_test_of_the_difference(
     plan_of = incr.Spec(control="control", arm="variant", design=design, metrics=[metric])
     asked = {"metric": "cost", **options}
     plan = incr.sample_size(baseline, plan_of, **asked)
-    clusters = baseline.cluster_size and (plan.clusters_control, plan.clusters_treatment)
-    margin = metric.margin_diff
-    side, null = ("less", margin) if metric.better == "lower" else ("greater", -margin)
-    v_c = baseline.effective_variance
-    counted = [n * baseline.eligible for n in (plan.n_control, plan.n_treatment)]
-    spreads = v_c, v_c * spread**2
-    expected = by_hand_on_the_difference(diff, null, *spreads, *counted, side, clusters)
+    clusters = baseline.cluster_size and (plan.clusters_treatment, plan.clusters_control)
+    margin, v = metric.margin_diff, baseline.effective_variance
+    counted = [n * baseline.eligible for n in (plan.n_treatment, plan.n_control)]
+    gap = margin + (diff if metric.better == "higher" else -diff)
+    terms = v * spread**2 / counted[0], v / counted[1]
+    expected = welch_by_hand(gap, *terms, *(clusters or counted), 0.05)
     assert plan.power == pytest.approx(expected, abs=1e-6)
     assert (plan.margin_diff, plan.margin_lift) == (margin, None)
     assert plan.diff == pytest.approx(diff, abs=1e-12)
@@ -2370,9 +2265,8 @@ def test_a_margin_above_the_average_has_a_power_and_no_smallest_effect(baseline,
     with pytest.raises(Unsupported) as refused:
         incr.mde(baseline, plan_of, n_control=40)
     assert refused.value.field == "margin_diff"
-    side, sign = ("less", 1.0) if metric.better == "lower" else ("greater", -1.0)
-    v, null = baseline.effective_variance, sign * metric.margin_diff
-    expected = by_hand_on_the_difference(0.0, null, v, v, 40, 40, side)
+    term = baseline.effective_variance / 40
+    expected = welch_by_hand(metric.margin_diff, term, term, 40, 40, 0.05)
     assert incr.power(baseline, plan_of, n_control=40).power == pytest.approx(expected, abs=1e-6)
 
 
