@@ -291,7 +291,8 @@ def test_a_day_of_a_series_is_an_analysis_that_ends_there(seed, con):
 
 @pytest.mark.parametrize("seed", seeds(*range(4), cloud=(1,)))
 def test_who_took_up_in_time_is_what_plain_python_reads(seed, con):
-    """From the instant of exposure, in days of 24 hours; only units whose time to do so is over."""
+    """From the instant of exposure, in days of 24 hours, or in whole dates where either log has
+    dates; only units whose time to do so is over: dates are over with the last of them."""
     world, days = World(200 + seed), [None, 2][seed % 2]
     data = world.exposures(
         con, lambda buys, views: {"took": measure.occurred(views), "n": measure.count(buys)}
@@ -299,16 +300,18 @@ def test_who_took_up_in_time_is_what_plain_python_reads(seed, con):
     design = incr.Encouragement(uptake="took", uptake_days=days)
     rows = data.units(incr.Spec(control="a", design=design)).to_polars()
     edge, want = world.edge("views"), {}
+    dated = world.dated["views"] or world.dated["log"]
+    last = (days or dated) - dated
     for unit, (at, _start, _whole) in world.enrolled().items():
         exposed = world.day("log", at)
-        if exposed + DAY * (days or 0) > edge:
+        if exposed + DAY * last > edge:
             continue
         times = [ts for who, ts, *_rest in world.events["views"] if who == unit and ts is not None]
         times = [ts for ts in times if not world.before("views", ts, at)]
         shown = [world.day("views", ts) for ts in times]
         if days is None:
             within = [day <= edge for day in shown]
-        elif world.dated["views"] or world.dated["log"]:
+        elif dated:
             within = [(day - exposed).days < days for day in shown]
         else:
             within = [ts < at + DAY * days for ts in times]
