@@ -111,6 +111,7 @@ class Run:
     regret_late: float  # after the third arm joins; nan when it does not
     later_right: float  # bar: later traffic on the right arm; nan for yes or no
     new_groups: int  # updates at which groups appear after none
+    changed: int  # updates with a group that the update before did not have, by its name
     any_group: bool
     readings: list[tuple[float, bool | None]]  # groups reading 0.9 or more, and whether right
     refusals: Counter[str]
@@ -302,6 +303,7 @@ def run_policy(config: Config, world: World, vary: tuple[str, ...]) -> Run:
     before: set[str] = set()
     refusals: Counter[str] = Counter()
     new_groups = 0
+    changed = 0
     any_group = False
     found: list[tuple[float, bool | None]] = []
     for k in range(updates):
@@ -328,6 +330,7 @@ def run_policy(config: Config, world: World, vary: tuple[str, ...]) -> Run:
             continue
         names = {group.segment for group in current.segments if group.segment}
         new_groups += int(bool(names) and not before)
+        changed += int(bool(names - before))
         any_group = any_group or bool(names)
         before = names
         if vary:
@@ -339,6 +342,7 @@ def run_policy(config: Config, world: World, vary: tuple[str, ...]) -> Run:
         regret_late=float(regret[bounds[5] :].mean()) if config.entry else float("nan"),
         later_right=float(right[late:].mean()) if isinstance(world, BarWorld) else float("nan"),
         new_groups=new_groups,
+        changed=changed,
         any_group=any_group,
         readings=found,
         refusals=refusals,
@@ -513,9 +517,13 @@ def ratio_half(results: Results, config: Config, policy: str) -> float:
     return float(1.96 * (other - single).std(ddof=1) / np.sqrt(len(single)) / single.mean())
 
 
-def new_rate(results: Results, config: Config, policy: str = "tree") -> float:
-    """The share of updates at which groups appear after none."""
-    return float(values(results, config, policy, "new_groups").mean() / (config.updates - 1))
+def new_rate(
+    results: Results, config: Config, policy: str = "tree", count: str = "new_groups"
+) -> float:
+    """The share of updates at which groups appear after none; with `count="changed"`, of
+    updates with a group that the update before did not have.
+    """
+    return float(values(results, config, policy, count).mean() / (config.updates - 1))
 
 
 def right_share(results: Results, config: Config) -> tuple[int, float]:
@@ -561,6 +569,7 @@ def table_sections(results: Results, configs: list[Config], tables: Sequence[str
     if "groups" in tables:
         rows = [
             [c.family, c.case, f"{c.units:,}", str(c.updates), fmt(new_rate(results, c), 4),
+             fmt(new_rate(results, c, count="changed"), 4),
              fmt(values(results, c, "tree", "any_group").mean())]
             for c in configs
             if c.case in NO_BEST_YES + NO_BEST_BAR and not (c.entry or c.country)
@@ -568,7 +577,7 @@ def table_sections(results: Results, configs: list[Config], tables: Sequence[str
         out.append(markdown(
             "Where no unit's best arm differs: updates at which groups appear after none",
             ["family", "case", "units", "updates", "updates at which groups appear after none",
-             "bandits with a group"],
+             "updates with a group the update before lacked", "bandits with a group"],
             rows,
         ))  # fmt: skip
     if "chances" in tables:
@@ -670,9 +679,12 @@ def bar1(results: Results) -> tuple[str, bool]:
     rows += [Config("bar", c, n, u) for c in NO_BEST_BAR for n, u in ((2_000, 10), (20_000, 10))]
     rates = [new_rate(results, c) for c in rows]
     worst = max(rates)
-    return f"worst {worst:.4f} updates at which groups appear after none, over {len(rows)} rows", all(
-        rate <= 0.015 for rate in rates
-    )  # fmt: skip
+    other = max(new_rate(results, c, count="changed") for c in rows)
+    said = (
+        f"worst {worst:.4f} updates at which groups appear after none, over {len(rows)} rows; "
+        f"counting every update with a group the update before lacked, worst {other:.4f}"
+    )
+    return said, all(rate <= 0.015 for rate in rates)
 
 
 def bar2(results: Results) -> tuple[str, bool]:
@@ -774,6 +786,7 @@ def decode_run(one: dict[str, Any]) -> Run:
         regret_late=float(one["regret_late"]),
         later_right=float(one["later_right"]),
         new_groups=int(one["new_groups"]),
+        changed=int(one["changed"]),
         any_group=bool(one["any_group"]),
         readings=readings,
         refusals=Counter(one["refusals"]),
