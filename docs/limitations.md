@@ -51,9 +51,9 @@ Outside switchbacks, conversions with few events are tested exactly, so the verd
 - They rest on averages being close to normal. A few huge values break that, most of all in arms of unequal size. A [cap](guides/caps.md) from earlier data helps, and then the answer is about capped values.
 - A lift needs a control average above zero. At or below zero the row shows the difference.
 - Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At a stricter level 50 came close: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 5.2% of experiments without an effect, about two of the simulation's errors above the 5% allowed, and no note says so.
-- A ratio shows no interval when an average denominator is within the critical value of zero. The stricter the level, the more often: with three primaries over four treatment arms, many revenue-per-order rows and funnel steps with few users an arm show none, and in segments more do.
+- A ratio shows no interval when an average denominator is within the critical value of zero. The stricter the level, the more often: with three primaries over four treatment arms, a few revenue-per-order rows and funnel steps with few users an arm show none, though the interval would have held. Split into five segments, most such funnel rows show none.
 - With a covariate fitted by regression (several covariates, a category, or `covariate_missing="indicator"`), a ratio is withheld when a denominator's relative error is above 0.15, as `unreliable_lift`. So such a ratio can be withheld where one numeric covariate shows it, and the other way round.
-- A plan for a ratio does not count readings that will show no interval: in a ratio whose denominator is zero for half the users and very spread out, many readings show none, and a plan for 80% finds its change less often than promised.
+- A plan for a ratio does not count readings that will show no interval: in a ratio whose denominator is zero for half the users and very spread out, some readings of 150 users an arm show none, and a plan for 80% finds its change a little less often than promised.
 
 ### Conversions
 
