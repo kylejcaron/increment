@@ -297,7 +297,7 @@ def _off_test(spread: Orders, design: Design) -> tuple[Note, ...]:
         off = law.uneven or design.cycles < 20
     elif law.paired:
         off = law.uneven or draws <= FEW_DRAWS or design.units < FEW_UNITS
-    else:  # of several arms the smallest p-value is that of one arm beside control alone
+    else:  # of several arms each schedule has its own smallest p-value, and the plan a summary
         off = len(law.treatments) > 1 or design.units < 20
     if not off:
         return ()

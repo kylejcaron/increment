@@ -216,6 +216,7 @@ def test_a_size_is_not_one_that_only_the_unstepped_level_would_give():
     assert incr.sample_size(base, diff=6.0, cycles=1).units == 7
 
 
+@pytest.mark.slow
 def test_several_arms_of_a_fixed_count_are_planned_at_what_their_schedules_reach():
     """With the other arm's places held, arm b's schedules of 6 draws are a few dozen: at 2 periods
     of 2 arrangements, about 24 admitted and 2 / 24 above 0.05, though counting every place of the
@@ -240,6 +241,26 @@ def test_several_arms_of_a_fixed_count_are_planned_at_what_their_schedules_reach
             (row,) = [one for one in rows if one.arm == "b"]
             without += row.reason == "too_few_schedules"
         assert (without > 10) is most, (units, without)
+
+
+@pytest.mark.slow
+def test_the_power_of_several_arms_leaves_out_the_schedules_that_cannot_reject():
+    """At a level of 0.016 over 4 units of 2 cycles some schedules of arm b have no p-value that
+    low: however large the effect, the power is the share that does, as the analysis finds."""
+    law = FixedCount(periods=4, treated={"b": 1, "c": 2}, **OWN)
+    schedule, frame = _pilot(law, 40, 2)
+    base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
+    plan = incr.power(base, diff=1e3, units=4, cycles=2, alpha=0.016).arms["b"]
+    rejected = 0
+    for seed in range(100):
+        run = draw(law, units=["s", "t", "u", "v"], cycles=2, seed=seed, control="control")
+        table = run.to_frame("polars").with_columns(step=0)
+        noise = np.random.default_rng(seed).normal(size=len(table)) * 0.01
+        table = table.with_columns(y=noise + 50 * (pl.col("arm") == "b"))
+        metrics = [incr.mean("y")]
+        rows = incr.analyze(table.drop("arm"), design=run, metrics=metrics, alpha=0.032).rows
+        rejected += next(row.p_value for row in rows if row.arm == "b") < 0.016
+    assert plan.power == pytest.approx(rejected / 100, abs=0.15) and plan.power < 0.8
 
 
 # The searches

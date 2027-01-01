@@ -234,26 +234,42 @@ TRIED = 400  # candidates, of which the first TYPICAL that can be analysed are r
 
 
 def planned_p(law: Law, arm: str, units: int | None, cycles: int, side: str) -> float:
-    """The smallest p-value to expect of a size before its schedule is drawn.
+    """The smallest p-value to expect of a size before its schedule is drawn: `smallest_p`, or
+    for several arms of a fixed count the median over `_drawn_p`, so that most schedules reach a
+    level above it."""
+    drawn = _drawn_p(law, arm, units, cycles, side)
+    return smallest_p(law, arm, units, cycles, side) if drawn is None else float(np.median(drawn))
 
-    `smallest_p`, but for several arms of a fixed count: the analysis holds the other arms' places
-    and counts the schedules left, which depend on the schedule that ran. Where they are listed,
-    this is the median over a few schedules drawn from the law: most reach a level above it.
-    """
+
+def reaching(law: Law, arm: str, units: int | None, cycles: int, side: str, level: float) -> float:
+    """The share of the schedules of a size whose test can reject at this level, where a size has
+    been found reachable: 1 where every schedule has the same smallest p-value."""
+    drawn = _drawn_p(law, arm, units, cycles, side)
+    return 1.0 if drawn is None else float(np.mean(np.asarray(drawn) < level))
+
+
+def _drawn_p(
+    law: Law, arm: str, units: int | None, cycles: int, side: str
+) -> tuple[float, ...] | None:
+    """Of several arms of a fixed count the analysis holds the other arms' places and counts the
+    schedules left, which depend on the schedule that ran: where they are listed, the analysis' own
+    smallest p-value of a few schedules drawn from the law. None where one number holds for all."""
     draws = cycles if law.shared else units * cycles
     several = len(law.treatments) > 1 and not law.paired
     if not several or (
         math.comb(law.controls + law.treated_periods[arm], law.controls) ** draws > ENUMERATED
     ):
-        return smallest_p(law, arm, units, cycles, side)
+        return None
     counts = tuple(law.treated_periods[one] for one in law.treatments)
     return _typical(law.controls, counts, law.treatments.index(arm), draws)[side]
 
 
 @lru_cache(maxsize=256)  # a search asks the same sizes again and again
-def _typical(controls: int, counts: tuple[int, ...], at: int, draws: int) -> Mapping[str, float]:
-    """The median of the analysis' own smallest p over drawn schedules, by side. It depends on the
-    draws alone, whether they are units' or shared cycles."""
+def _typical(
+    controls: int, counts: tuple[int, ...], at: int, draws: int
+) -> Mapping[str, tuple[float, ...]]:
+    """The smallest p of drawn schedules, by side. It depends on the draws alone, whether they are
+    units' or shared cycles."""
     arms = tuple(str(i) for i in range(len(counts)))
     law = Law(
         scheme="fixed_count",
@@ -273,7 +289,7 @@ def _typical(controls: int, counts: tuple[int, ...], at: int, draws: int) -> Map
     units = tuple(str(i) for i in range(draws))
     found = [least(Panel(law, units, 1, one[:, None, :]), arms[at]) for one in tried[ran][:TYPICAL]]
     # Where no schedule can be analysed, no test can reject.
-    return {side: float(np.median([p[side] for p in found])) if found else 1.0 for side in SIDES}
+    return {side: tuple(p[side] for p in found) or (1.0,) for side in SIDES}
 
 
 def advice(

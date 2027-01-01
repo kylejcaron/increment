@@ -131,7 +131,10 @@ class Orders:
         if not level:
             return Point(0.0, unusable, se, df)
         found = chance((diff - test.null) / se, replace(test, level=level), df)
-        return Point(usable * found, unusable, se, df)
+        reach = redraw.reaching(
+            self.law, self.arm, design.units, design.cycles, test.side, test.level
+        )
+        return Point(usable * reach * found, unusable, se, df)
 
     def _repeats(self, design: Design) -> int:
         return design.cycles if self.shared else design.units
