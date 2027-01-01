@@ -474,6 +474,8 @@ How a result prints is presentation and was not compared.
 
 **The wait.** `waited(first, after)` is `first` when `after` is none, else `after − 1`, read from the end of the window: `band=(21, 28)` waits 27. The plan takes the largest over the primaries, the guardrails, the metric sized and the baseline's metric, each by its own window and, for a baseline read from a log, by the measures it names. It is 0, with the note `window_not_counted`, when no metric given has a window and the baseline was not read from a log.
 
+**A trigger.** A window starts at the trigger, and the days from assignment to it are not counted. A plan with days whose baseline was read with a trigger, from a log or its `Summary`, carries the note `trigger_delay_not_counted`: if the trigger can fire days after assignment, run the experiment longer by the longest delay expected.
+
 **The two rows** of a plan of `N` units:
 
 - read once: `days = 7⌈(E(N) + wait)/7⌉` and `entry_days = days − wait`;
@@ -489,10 +491,10 @@ How a result prints is presentation and was not compared.
 |---|---|
 | `unsupported` | `data` is a `Summary` or an `Exposures`; `traffic=` or `weeks=` for whole clusters, a switchback or two segments sized together |
 | `unknown_column` | `unit=` or `date=` names no column |
-| `invalid_option` | a value of the wrong type; a warehouse's `date` that is no time; no `Traffic` as `traffic=` |
+| `invalid_option` | a value of the wrong type; `Traffic(new=)` that is no tuple of numbers; a warehouse's `date` that is no time, or a time in it that is infinite or before the year 1000 or from 9999 on; no `Traffic` as `traffic=` |
 | `missing_option` | `Traffic()` with neither days nor a rate; `weeks=` without `traffic=` |
-| `conflicting_option` | `weeks=` beside a size |
-| `out_of_range` | `enrolled=` or `holds=` not above 0 and at most 1; shares that fall or give none on day 1; no row with a unit and a day; a rate that brings not one unit in 100,000 days; a plan or `weeks=` past the days read; too few weeks; more units than a plan holds |
+| `conflicting_option` | `weeks=` beside a size; `Traffic(new=, per_week=)`, both |
+| `out_of_range` | a number of `Traffic(new=)` that is negative or not finite; `enrolled=` or `holds=` not above 0 and at most 1; shares that fall or give none on day 1; no row with a unit and a day; a rate that brings not one unit in 100,000 days; a plan or `weeks=` past the days read; too few weeks; more units than a plan holds |
 
 **Does it hold.** On a made-up log, the sum over the raises stayed within 1.2% of the units enrolled on every day. A projection past the days read, which is refused, said 33 days where the curve says 57.
 

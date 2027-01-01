@@ -54,7 +54,8 @@ SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
 ARM_SIZES = ("n_control", "n_treatment")
 TRIGGER_DELAY = (
-    "the days between assignment and the trigger are not counted; add the longest you expect"
+    "if the trigger can fire days after assignment, those days are not counted: run the experiment "
+    "longer by the longest delay you expect"
 )
 NO_WINDOW = (
     "the days end when the last user enters; if each user is measured for k days from entry, type "
