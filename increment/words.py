@@ -183,8 +183,7 @@ _CYCLES = "Run more cycles, or more units."
 
 # What to do, for the codes where something can be done.
 ADVICE = {
-    "draws_near_level": "Read the p-value as borderline: draw more schedules or run longer before "
-    "calling the effect settled.",
+    "draws_near_level": "Read the p-value as borderline: run longer before calling the effect settled.",
     # Reasons
     "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
     "chance.",

@@ -75,8 +75,7 @@ REASONS = {
     "missing_position_support": "at a position of the cycle this arm or control always or never runs",
     "too_few_windows": "no unit has two windows of this arm and two of control",
     "too_few_repeats": "too few independent units, blocks or windows for an error",
-    "too_few_schedules": "too few schedules can be drawn at this size for the effects not ruled out "
-    "to have an end",
+    "too_few_schedules": "too few schedules can be drawn at this size for a test to reach this level",
     "common_schedule": "the schedule drawn is so likely under its law that the effects not ruled out "
     "have no end",
     "high_leverage": "one unit, block or window carries too much of the fit for its error to be "
@@ -112,10 +111,8 @@ METHODS = {
     "iptw": "units weighted by their chance of the arm they chose",
     "aipw": "such weights, and a model of the outcome",
     "dml": "models of the choice and of the outcome, both taken out",
-    "switchback_unit_t": "a switchback whose units each drew their order, by Student's t, as an "
-    "earlier release tested it",
-    "switchback_block_t": "a switchback whose units share one order, by Student's t, as an earlier "
-    "release tested it",
+    "switchback_unit_t": "a switchback whose units each drew their order, by Student's t",
+    "switchback_block_t": "a switchback whose units share one order, by Student's t",
     "switchback_unit_schedule": "a switchback whose units each drew their order, tested over the "
     "schedules its law could draw",
     "switchback_block_schedule": "a switchback whose units share one order, tested over the "

@@ -1,7 +1,9 @@
 """What the core calls of a switchback: its rules on a spec, reader, cells, sizing and loader."""
 
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from fractions import Fraction
 from functools import cache, partial
 
 from narwhals.dependencies import is_ibis_table
@@ -14,6 +16,7 @@ from increment.numerics import nearest
 from increment.plan import first_test
 from increment.spec import Spec
 from increment.switchback import levels, redraw, row, schedule
+from increment.switchback.declare import named
 from increment.switchback.estimate import METHODS, estimate
 from increment.switchback.panel import read_panel, with_forecasts
 from increment.switchback.schedule import Schedule, admit, counts, windows
@@ -40,14 +43,36 @@ def check(spec: Spec) -> None:
             refuse("unsupported", field=name, value=shown, route=f"without {name}=", reason=reason)
     for metric in spec.metrics or ():
         _check_metric(metric, spec.design)
+    _check_levels(spec)
 
 
-def check_level(level: float) -> None:
-    """Refuse a level that no drawn schedule can reach: the least p-value is the floor (§5)."""
-    if level <= redraw.FLOOR:
-        reason = "no schedule gives a p-value this small, so a test at this level cannot reject"
-        route = "alpha= above 1e-4, for the primary metrics and for each arm"
-        refuse("out_of_range", field="alpha", value=level, route=route, reason=reason)
+def _check_levels(spec: Spec) -> None:
+    """Refuse an alpha that no drawn schedule can reach: a metric read by redrawing has the least
+    p-value FLOOR, so its level must lie above it (§5). A ratio, a covariate, a coin and a wide
+    fixed count keep Student's t, which has no such floor."""
+    law = named(spec.design.law, spec.design.control)
+    if law.coin or all(redraw.wide(law, arm) for arm in law.treatments):
+        return
+    for metric in spec.metrics or ():
+        if metric.kind in ("mean", "conversion") and not metric.adjusted:
+            test = first_test(metric, spec, len(law.treatments))
+            if test.level <= redraw.FLOOR:
+                _refuse_level(spec, test.level)
+
+
+def _refuse_level(spec: Spec, level: float) -> None:
+    reason = "no schedule gives a p-value this small, so a test at this level cannot reject"
+    alpha = _smallest_alpha(round(spec.alpha / level))
+    route = f"alpha={alpha:g} or more, for the primary metrics and for each arm"
+    refuse("out_of_range", field="alpha", value=spec.alpha, route=route, reason=reason)
+
+
+def _smallest_alpha(count: int) -> float:
+    """The least two-digit alpha whose level, split `count` ways, lies above the floor."""
+    floor = Fraction(str(redraw.FLOOR)) * count
+    top = math.floor(math.log10(float(floor)))
+    sizes = (digits * Fraction(10) ** (k - 1) for k in (top, top + 1) for digits in range(10, 100))
+    return float(next(size for size in sizes if size > floor))
 
 
 def _check_metric(metric: Metric, design: Schedule) -> None:
@@ -137,8 +162,6 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     spec.names()  # refuses a column declared twice, or a call without a metric
     panel = panel_of(data, spec.design, spec.metrics)
     law = panel.law
-    for metric in spec.metrics:
-        check_level(first_test(metric, spec, len(law.treatments)).level)
     # Each arm's schedules are drawn once, at the first metric whose estimate needs them.
     draws = {
         arm: None if law.coin else cache(partial(redraw.draw, panel, arm)) for arm in law.treatments
@@ -210,6 +233,7 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
         cut = partial(row.cut, key, one, _level(one), counts(panel, arm), panel.law, size)
         test = first_test(metric, spec, len(panel.law.treatments))
         notes += _near_level(cut, one, test, metric.name, arm)
+        notes += _unsettled(cut, one, test, metric.name, arm)
         found.append(Cell(key, cut, notes=tuple(notes)))
     return found
 
@@ -234,9 +258,8 @@ def _near_level(
 
 
 def remarks(rows: Sequence[Row]) -> list[Note]:
-    """Notes on the finished rows: the direction that is not settled (§5), and the next
-    experiment that a row without an interval end needs."""
-    return [*_unsettled(rows), *_plans(rows)]
+    """Notes on the finished rows: the next experiment that a row without an interval end needs."""
+    return _plans(rows)
 
 
 NOT_ENDED = ("too_few_schedules", "common_schedule")
@@ -244,66 +267,57 @@ NOT_ENDED = ("too_few_schedules", "common_schedule")
 
 def _plans(rows: Sequence[Row]) -> list[Note]:
     """For each arm and reason, the metrics that lack an interval end, with their shared advice."""
-    groups: dict[tuple[str | None, str, tuple[object, ...]], list[str]] = {}
+    groups: dict[tuple[str | None, str, bool, tuple[object, ...]], list[str]] = {}
     for one in rows:
         if one.reason not in NOT_ENDED:
             continue
         keys = ("next_probability", "next_units", "next_cycles")
         plan = tuple(one.extra.get(name) for name in keys)
-        names = groups.setdefault((one.key.arm, str(one.reason), plan), [])
+        shared = one.method in (METHODS["blocks"], METHODS["blocks_t"])
+        names = groups.setdefault((one.key.arm, str(one.reason), shared, plan), [])
         if one.key.metric not in names:
             names.append(one.key.metric)
     notes = []
-    for (arm, reason, plan), names in groups.items():
+    for (arm, reason, shared, plan), names in groups.items():
         details = {
             "metrics": ", ".join(names),
             "probability": plan[0],
             "units": plan[1],
             "cycles": plan[2],
         }
-        message = _plan_message(reason, " or ".join(names), plan)
+        message = _plan_message(arm, " or ".join(names), plan, shared=shared)
         notes.append(Note(reason, message, None, arm, details=details))
     return notes
 
 
-def _plan_message(reason: str, listed: str, plan: tuple[object, ...]) -> str:
-    """The sentence of a note on the next experiment, with the parts of its advice that are set."""
+def _plan_message(arm: str | None, listed: str, plan: tuple[object, ...], *, shared: bool) -> str:
+    """The note's advice for the next experiment, leading with what to run, of the parts set."""
     parts = []
     if plan[0] is not None:
         parts.append(f"control first with probability {plan[0]}")
     if plan[1] is not None:
-        parts.append(f"{plan[1]} units")
+        parts.append(f"{plan[1]} shared blocks" if shared else f"{plan[1]} units")
     if plan[2] is not None:
-        parts.append(f"{plan[2]} cycles for each unit or block")
-    next_time = " and ".join(parts) + " next time"
-    if reason == "common_schedule":
-        head = "the schedule this order draws is too likely to bound an effect of"
-    else:
-        head = "no schedule this law can draw at this size bounds an effect of"
-    return f"{head} {listed} at this level: {next_time}"
+        parts.append(f"{plan[2]} cycles for each unit")
+    return f"{arm}: to get an interval for {listed}, run {' and '.join(parts)} next time"
 
 
-def _unsettled(rows: Sequence[Row]) -> list[Note]:
-    """For each arm, the metrics whose test rules out the null but whose interval holds it, so
-    that they claim no direction (§5)."""
-    unsettled: dict[str | None, list[str]] = {}
-    for one in rows:
-        if one.method in SCHEDULED and one.rejected and one.direction is None:
-            unsettled.setdefault(one.key.arm, []).append(one.key.metric)
+def _unsettled(
+    cut: Callable[[Test], Row], found: SwitchbackEstimate, test: Test, metric: str, arm: str
+) -> list[Note]:
+    """Where the test rules out its null but the interval holds it, the direction is not settled:
+    the note names the null ruled out (§5)."""
+    if found.pieces is None:
+        return []
+    one = cut(test)
+    if one.method not in SCHEDULED or not one.rejected or one.direction is not None:
+        return []
     message = (
-        "for {}, the test rules out the effect it tests against, but not every effect above and "
-        "below it, so the data do not settle which way the effect goes"
+        f"for {metric}, the test rules out the effect it tests against, but not every effect above "
+        "and below it, so the data do not settle which way the effect goes"
     )
-    return [
-        Note(
-            "direction_not_settled",
-            message.format(", ".join(names)),
-            None,
-            arm,
-            details={"metrics": ", ".join(names)},
-        )
-        for arm, names in unsettled.items()
-    ]
+    details = {"metrics": metric, "null": test.null}
+    return [Note("direction_not_settled", message, metric, arm, details=details)]
 
 
 def _level(found: SwitchbackEstimate) -> float | None:

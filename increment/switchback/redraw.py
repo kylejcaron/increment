@@ -25,6 +25,7 @@ CELLS = 2**21  # random keys drawn at once for the subsets of a fixed count
 EPS = 2.0**-40  # a spread below this share of the mean square is none (§5)
 TOL = 1e-9  # the tolerance of which side of an observed statistic a schedule falls
 FLOOR = 1e-4  # the least p-value a smallest-p table gives
+FAR = 1e100  # past it a null's p-value is its limit to float precision, and squares would overflow
 SIDES = ("two-sided", "greater", "less")
 
 
@@ -226,10 +227,10 @@ def advice(
 ) -> dict[str, float | int | None]:
     """What the next experiment needs for an interval with an end (§5), by the first rule that applies.
 
-    Own orders with fewer than three units get three. An uneven paired order whose even law cannot
-    reach the level gets probability 0.5 and the cycles that let it. A law that cannot reach the
-    level gets the cycles that let it. Otherwise the draws were too few: one more cycle, or one
-    more unit for an own order. Unset parts are None.
+    Own orders with fewer than three units get three. An uneven paired order gets probability 0.5,
+    and the cycles that let the even law reach the level when it cannot at this size. A law that
+    cannot reach the level gets the cycles that let it. Otherwise the draws were too few: one more
+    cycle, or one more unit for an own order. Unset parts are None.
     """
     plan: dict[str, float | int | None] = {"probability": None, "units": None, "cycles": None}
     if not law.shared and units is not None and units < 3:
@@ -240,14 +241,13 @@ def advice(
         return plan | {"units": 3, "cycles": fewest}
     if law.paired and law.probability_ct != 0.5:
         even = _paired_least(0.5, _draws(law, units, cycles), side, shared=law.shared)
-        if even >= level:
-            fewest = _fewest(
-                lambda c: (
-                    _paired_least(0.5, _draws(law, units, c), side, shared=law.shared) < level
-                ),
-                cycles,
-            )
-            return plan | {"probability": 0.5, "cycles": fewest}
+        if even < level:
+            return plan | {"probability": 0.5}
+        fewest = _fewest(
+            lambda c: _paired_least(0.5, _draws(law, units, c), side, shared=law.shared) < level,
+            cycles,
+        )
+        return plan | {"probability": 0.5, "cycles": fewest}
     if smallest_p(law, arm, units, cycles, side) >= level:
         fewest = _fewest(lambda c: smallest_p(law, arm, units, c, side) < level, cycles)
         return plan | {"cycles": fewest}
@@ -480,6 +480,8 @@ def _mass(pieces: Pieces, hit: np.ndarray) -> float:
 def p_value(pieces: Pieces, se: float, off: Fraction, side: str) -> float:
     """The p-value on one side of an estimate's null, `off` being the estimate less the null (§5)."""
     delta = -float(off / pieces.scale)
+    if abs(delta) > FAR:
+        return limit_p(pieces, se, side, 1 if delta > 0 else -1)
     mean = pieces.p + delta * pieces.q
     spread = np.maximum(pieces.pp + 2 * delta * pieces.pq + delta * delta * pieces.qq, 0.0)
     n = pieces.n
@@ -490,7 +492,7 @@ def p_value(pieces: Pieces, se: float, off: Fraction, side: str) -> float:
     # Rounding leaves spread in proportion to the replicates' own size, not to the mean the null
     # adds: a constant Q, however far the null, adds none.
     own = pieces.p * pieces.p + (pieces.pp + delta * delta * pieces.qq) / n
-    for i in np.flatnonzero(spread / (n - 1) <= EPS * own):
+    for i in np.flatnonzero(spread / (n - 1) <= EPS * np.maximum(own, 1.0)):
         if pieces.recheck(i, tau):
             # The rounding in the mean scales with the pieces it is summed from, not with itself.
             size = math.sqrt(max(mean_square[i], own[i]))

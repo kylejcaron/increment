@@ -26,7 +26,7 @@ METHODS = {
     "windows": "switchback_window_welch_t",
     "ratio": "switchback_ratio_t",
     "forecast": "switchback_forecast_t",
-    "units_t": "switchback_unit_t_approximation",
+    "units_t": "switchback_unit_t",
     "blocks_t": "switchback_block_t",
 }
 

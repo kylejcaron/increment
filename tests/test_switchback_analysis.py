@@ -9,6 +9,7 @@ import math
 import pickle
 import subprocess
 import sys
+import warnings
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
@@ -383,7 +384,7 @@ def test_a_null_ruled_out_inside_the_interval_settles_no_direction():
     assert (row.p_value, row.finding) == (10 / 256, "inconclusive")
     assert row.diff_lower <= 0.0 <= row.diff_upper
     notes = [note.details for note in result.notes if note.code == "direction_not_settled"]
-    assert notes == [{"metrics": "y"}]
+    assert notes == [{"metrics": "y", "null": 0.0}]
 
 
 def test_a_sparse_conversion_is_not_pushed_out_by_rounding_in_flat_redraws():
@@ -537,6 +538,67 @@ def test_two_units_need_a_third_at_every_law(probability, firsts, control, treat
     assert (result.rows[0].reason, result.rows[0].diff_lower) == ("too_few_schedules", None)
     (note,) = result.notes
     assert note.details == {"metrics": "y", "probability": None, "units": 3, "cycles": None}
+
+
+@pytest.mark.parametrize("units", [6, 8])
+def test_an_uneven_order_that_is_too_likely_advises_probability_one_half(units):
+    """Control first in every unit is too likely at probability 0.8. The even order reaches the
+    level at these units with one cycle (closed form: two-sided 2 / 2 ** units, below 0.05), so the
+    advice is probability 0.5 and no more cycles. Followed, it gives an interval at both ends."""
+    values = 6.0 * np.tile([0, 1], units) + np.cos(np.arange(2 * units))
+    design, table = one_cycle(Paired(probability=0.8, shared=False, **ONE), [1] * units, values)
+    result = incr.analyze(table, design=design, metrics=[incr.mean("y")])
+    assert result.rows[0].reason == "common_schedule"
+    advice = [note.details for note in result.notes if note.code == "common_schedule"]
+    assert advice == [{"metrics": "y", "probability": 0.5, "units": None, "cycles": None}]
+    even_design, even_table = one_cycle(
+        Paired(probability=0.5, shared=False, **ONE), [1, 0] * (units // 2), values
+    )
+    followed = incr.analyze(even_table, design=even_design, metrics=[incr.mean("y")]).rows[0]
+    assert followed.reason is None
+    assert followed.diff_lower is not None and followed.diff_upper is not None
+
+
+def test_a_level_no_arrangement_reaches_is_refused_before_any_data_is_read():
+    """Two primaries at alpha 2e-4 split to a level of 1e-4, the floor no arrangement here reaches.
+    The refusal comes before the data is read, and its route names the smallest alpha that works:
+    2e-4 split by two is 1e-4, so the next two-digit alpha above twice the floor is 0.00021."""
+    design, _ = one_cycle(Paired(shared=False, **ONE), [1, 0], np.arange(4.0))
+    metrics = [
+        incr.mean("y", role="primary", better="higher"),
+        incr.mean("y", name="again", role="primary", better="higher"),
+    ]
+    with pytest.raises(incr.OutOfRange) as caught:
+        incr.analyze(pl.DataFrame(), design=design, metrics=metrics, alpha=2e-4)
+    assert "0.00021" in caught.value.route
+
+
+def test_the_alpha_the_refusal_names_runs():
+    design, table = four_by_two([3.0, 4, 0, 4, 2, 2, 3, 1, 8, 4, 1, 6, 5, 4, 3, 1])
+    guard = incr.mean("y", name="guard", role="guardrail", better="higher", margin_diff=0.5)
+    metrics = [incr.mean("y"), guard]
+    result = incr.analyze(table, design=design, metrics=metrics, alpha=0.00021)
+    assert all(row.p_value is not None for row in result.rows)
+
+
+def test_a_plan_note_says_what_to_run_next_time():
+    values = 6.0 * np.tile([0, 1], 5) + np.cos(np.arange(10))
+    design, table = one_cycle(Paired(shared=False, **ONE), [1] * 5, values)
+    result = incr.analyze(table, design=design, metrics=[incr.mean("y")])
+    (note,) = [one for one in result.notes if one.code == "too_few_schedules"]
+    assert note.message.startswith(
+        "b: to get an interval for y, run 2 cycles for each unit next time"
+    )
+
+
+def test_a_margin_of_1e300_gives_the_limit_without_an_overflow_warning():
+    base = [3.0, 4, 0, 4, 2, 2, 3, 1, 8, 4, 1, 6, 5, 4, 3, 1]
+    design, table = four_by_two(base)
+    metric = incr.mean("y", margin_diff=1e300, better="higher")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        row = incr.analyze(table, design=design, metrics=[metric]).rows[0]
+    assert row.p_value == 1 / 256
 
 
 def test_a_ratio_where_the_law_cannot_reach_the_level_has_no_interval():
@@ -1179,6 +1241,14 @@ def test_a_result_saved_with_the_words_of_the_t_loads(tmp_path):
     text = (tmp_path / "now").read_text().replace("switchback_unit_schedule", "switchback_unit_t")
     (tmp_path / "then").write_text(text)
     assert incr.load(tmp_path / "then").rows[0].method == "switchback_unit_t"
+
+
+def test_a_wide_cycle_keeps_its_t_through_a_save_and_load(tmp_path):
+    """A cycle of 70 periods keeps the t, and the saved row loads under the name the method has."""
+    law = FixedCount(periods=70, treated={"b": 3}, shared=False, **ONE)
+    schedule = scheduled(law, cycles=30)
+    incr.analyze(panel(schedule), design=schedule, metrics=[incr.mean("y")]).save(tmp_path / "now")
+    assert incr.load(tmp_path / "now").rows[0].method == "switchback_unit_t"
 
 
 def test_labels_may_be_whole_numbers(con):

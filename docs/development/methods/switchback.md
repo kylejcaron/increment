@@ -119,7 +119,7 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 
 | Kind | Period value | Estimator | Method label | Cite |
 |---|---|---|---|---|
-| mean | retained total | §2 | `switchback_unit_t_approximation` / `switchback_block_t` | `con:1363-1364` |
+| mean | retained total | §2 | `switchback_unit_t` / `switchback_block_t` | `con:1363-1364` |
 | conversion | any-event indicator | §2 on the 0/1 values (a difference of proportions of periods) | same | `sb:1718` |
 | ratio | numerator and denominator totals | §3.1, or §3.3 under a window law | `switchback_ratio_delta_t` | `cres:107-112` |
 | forecast-adjusted mean | retained total, plus one forecast per period | §3.2, or §3.4 under a window law | `switchback_cuped_jackknife_t` | `cres:113-118` |
@@ -127,7 +127,7 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 
 A ratio or a conversion with a forecast does not exist: it is refused (`adm:77-83`).
 
-A cycle with more than 64 periods for control and the arm keeps the t: a fixed-count mean in that case draws no schedule, since no 64-bit mask holds its positions, and is labelled `switchback_unit_t_approximation` (units) or `switchback_block_t` (shared blocks).
+A cycle with more than 64 periods for control and the arm keeps the t: a fixed-count mean in that case draws no schedule, since no 64-bit mask holds its positions, and is labelled `switchback_unit_t` (units) or `switchback_block_t` (shared blocks).
 
 **Arm levels.** Ratios and forecast adjustment use the exact per-replicate arm level of a column `V` (`fmet:239-275`); a paired or fixed-count lift divides by the window level of §4.5 instead: paired laws `L_a,i = (1/C) Σ_c ω_c V_a[i,c]` (unit) or `(1/U) Σ_u ω_b V_a[u,b]` (block); fixed count `L_T,i = S_T/(m·N)`, `L_C,i = S_C/((K−m)·N)`, `N = C` (unit) or `U` (block). `x_i = L_T,i − L_C,i`.
 
@@ -195,6 +195,8 @@ A one-sided row whose own level is `0.5` or more is refused (`decision.arm_decis
 
 The paired p-value is not a row field: it is computed when the result frame is built, and the frame has a `p_value` column only if some row is fixed-count, per-window, ratio or forecast-adjusted (`cres:1364-1376`). Significance is `p < α` where a residual p-value exists, else "the interval excludes the null" (`res:2885-2909`).
 
+A redrawn p-value is the share of schedules at least as far out as the estimate at the null. Past `1e100` scale units from the estimate (`redraw.FAR`), the p-value is the limit as the null goes far away (`redraw.limit_p`), so the null's square is never formed: a margin near `1e300` overflowed to `0.0` before.
+
 ### 4.3 Null, sides and guardrail margins (`dec:800-1017`, `mod:1286-1319`, `mod:1754-1820`)
 
 | Role | Null `null_abs` | Alternative | Level |
@@ -208,6 +210,10 @@ A guardrail needs an explicit non-neutral direction and a margin. A metric of a 
 ### 4.4 Alpha (`dec:790-797`, `comp:300-348`)
 
 A primary is tested at `alpha / (primaries × treatment arms)`: the largest float not above the exact quotient of `F(alpha)`. Guardrails and unplanned metrics keep `alpha`. The arm count is 1 for two-arm designs. Unavailable rows carry the same level.
+
+A redrawn switchback's mean or unadjusted conversion needs a level above `redraw.FLOOR = 1e-4`, the least p-value a schedule gives. At or below it the call is refused with `out_of_range` on `alpha`, before data is read, and the route names the least alpha that works (`_smallest_alpha`). A coin, a ratio, an adjusted mean and a wide fixed count keep Student's t and are not checked.
+
+An interval end that is missing gives advice for the next run (`redraw.advice`): an uneven paired order gets control-first probability `0.5`, and cycles or units that let the law reach the level at the size it has; a law that cannot reach the level gets the cycles that let it; otherwise one more cycle or one more unit.
 
 ### 4.5 Lift as a percent of the control level (`con:1480-1539`)
 

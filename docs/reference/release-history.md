@@ -4,6 +4,9 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- **A switchback's p-value for a null far from its estimate is the limit, not an overflow.** It touches you if you test a margin or null more than `1e100` scale units from the estimate of a redrawn switchback. Such a null now gets the limit of its p-value as it goes far away; a margin near `1e300` gave `0.0` with a RuntimeWarning before. Nulls nearer the estimate are unchanged.
+- **A switchback whose level no schedule can reach is refused before any data is read.** It touches you if you test a mean or a conversion, unadjusted, on a switchback whose schedules are redrawn (not a coin, not a wide fixed count), with an `alpha` whose level, after the split over primaries and arms, is at most `1e-4`: the least p-value a schedule gives, so such a test could never reject. It is refused with `out_of_range` on `alpha`, and the route names the least alpha that works. Ratios, adjusted means, coins and wide fixed counts keep their tests.
+- **Switchback notes say what to change for the next experiment, in one sentence.** The advice reads, for example, "to get an interval for y, run 2 cycles for each unit next time"; an uneven paired order advises control first with probability 0.5; a level no schedule can reach at this size reads "too few schedules can be drawn at this size for a test to reach this level". A metric whose null is ruled out but whose interval still holds effects on both sides gets its own `direction_not_settled` note for each arm. Estimates and intervals are unchanged.
 - **A paired-order or fixed-count switchback's lift is the difference over control's level in all its windows.** It touches you if you read a switchback of paired orders or a fixed count: the lift point, its bounds and `mean_control` move. A lift now agrees with its difference at both ends, and is missing at an end where control's level is at most zero. Coins, ratios and forecasts keep their lift as before.
 - `incr.assignment.bandit_weights` now also reads a table with a row for each unit, a table in a warehouse or a saved `Summary`, with the keywords of `incr.summarize` and no control; it says how many units it learned from (`units`) and passes on the reader's cautions (`notes`). A mapping of sums gives the weights and chances it gave, with empty `notes` and no `units`; a keyword it does not know, beside a mapping, is now refused with the code `invalid_option`, where it was Python's `TypeError`.
 - `BanditWeights` says which part of its weights is the evenly split tenth (`even_bps`, `steered`) and what the rule believes of each arm (`expected`). Its record, `to_dict()`, gains these fields and `notes`; the values it had are unchanged.
@@ -564,7 +567,7 @@ reading data:
   `readout_table`. Before, it read "does not reject; inconclusive" beside
   `stat_sig=True`. Bounds that exclude the null keep their "excludes zero" and
   "rejects the null" wording. Estimates, intervals, p-values and `stat_sig()`
-  are unchanged. t-reference contrasts (`switchback_unit_t_approximation`,
+  are unchanged. t-reference contrasts (`switchback_unit_t`,
   `switchback_block_t`) never carry the field, and their saved form is
   byte-for-byte unchanged; a t result that carries it refuses with
   `estimation.contrast.reference_metadata`, as does an envelope result whose
