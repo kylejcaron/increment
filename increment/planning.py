@@ -30,6 +30,7 @@ from increment.closed_form import (
 from increment.days import wait_of, windowed
 from increment.design import Randomized, Sequential
 from increment.errors import (
+    IncrementError,
     check_count,
     check_fraction,
     check_number,
@@ -50,6 +51,7 @@ from increment.traffic import Traffic, days_for, units_in
 # The words this module serves; any other names a unit with a `solve` and a `baseline`.
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
+ARM_SIZES = ("n_control", "n_treatment")
 NO_WINDOW = (
     "the days end when the last user enters; if each user is measured for k days from entry, type "
     "the baseline and give a spec whose metric has days=k"
@@ -483,7 +485,8 @@ def power(  # noqa: PLR0913
     `units`, `cycles` and a `diff` by treatment arm are for a switchback.
     With `traffic`, the plan also says how many days the experiment takes.
     `weeks` is the whole length of the experiment, with the wait for the last window; the units that
-    enter in it are divided as `n_total` is.
+    enter in it are divided as `n_total` is. `Plan.days` can be fewer than those weeks when nobody
+    new comes in the last of them.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     arms = {"n_control": n_control, "n_treatment": n_treatment, "n_total": n_total}
@@ -494,7 +497,7 @@ def power(  # noqa: PLR0913
     sizes = sizes or _sizes(asked, allocation, **arms)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
     request = Request(question="power", **asked, **sizes, **effect)
-    return _dated(request, _answer(request), traffic)
+    return _dated(request, _answer_for(request, weeks), traffic)
 
 
 def _of_the_module(name: str) -> Callable[..., NoReturn]:
@@ -530,7 +533,8 @@ def mde(  # noqa: PLR0913
     it is the true effect from which on it is shown no worse. `units` and `cycles` are for a
     switchback. With `traffic`, the plan also says how many days the experiment takes.
     `weeks` is the whole length of the experiment, with the wait for the last window; the units that
-    enter in it are divided as `n_total` is.
+    enter in it are divided as `n_total` is. `Plan.days` can be fewer than those weeks when nobody
+    new comes in the last of them.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     power = check_fraction("power", power, 0.8)
@@ -541,7 +545,7 @@ def mde(  # noqa: PLR0913
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
     request = Request(question="effect", power=power, **asked, **sizes)
-    return _dated(request, _answer(request), traffic)
+    return _dated(request, _answer_for(request, weeks), traffic)
 
 
 def _asked(
@@ -774,7 +778,8 @@ def _check_traffic(
         route = f"without {'= and '.join(given)}="
         value = weeks if traffic is None else traffic
         refuse("unsupported", field=given[0], value=value, route=route, reason=reason)
-    route = "traffic=incr.Traffic.weekly(<units new to the experiment a week>)"
+    route = "traffic=incr.Traffic.weekly(<units new to the experiment a week>) or "
+    route += "traffic=incr.Traffic.from_data(<the entry events>, unit=<a column>, date=<a column>)"
     if weeks is not None:
         if traffic is None:
             refuse("missing_option", field="traffic", value=None, route=route)
@@ -874,6 +879,28 @@ def _answer(request: Request) -> Plan:
     words += [request.spec.sequential.kind] if request.spec.sequential is not None else []
     solve = _unit(words, "solve")
     return solve(request) if solve else answer(request, model_for(request))
+
+
+def _answer_for(request: Request, weeks: int | None) -> Plan:
+    """The plan, where a refusal of the arms' sizes names what gave them: with weeks=, no size can
+    be typed.
+    """
+    try:
+        return _answer(request)
+    except IncrementError as error:
+        if weeks is None or not any(f"{name}=" in (error.route or "") for name in ARM_SIZES):
+            raise
+        refused = error
+    # What else the route offers, such as a lower power, stays.
+    _, mark, other = refused.route.partition(" or power=")
+    route = "weeks=<more weeks> or traffic=<more units a week>" + mark + other
+    field, value = refused.field, refused.value
+    if field in ARM_SIZES:
+        field, value = "weeks", weeks
+    reason = (
+        refused.reason or "the units that enter in those weeks give arms too small for the test"
+    )
+    refuse(refused.code, field=field, value=value, route=route, reason=reason)
 
 
 # What this module serves: means, ratios and conversions

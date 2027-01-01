@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timedelta
 
+import ibis
 import polars as pl
 import pytest
 
@@ -59,6 +60,29 @@ def test_a_warehouse_table_gives_the_traffic_of_the_same_rows_in_memory(kind):
     assert (stored.days, stored.new) == (5, NEW)
     halved = incr.Traffic.from_data(table, unit="user", date="at", holds=0.5)
     assert halved.new == tuple(2 * n for n in NEW)
+
+
+@pytest.mark.integration
+def test_a_warehouse_counts_no_unit_for_a_row_whose_id_is_nan():
+    at = [datetime(2025, 3, day) for day in (1, 2, 3)]
+    rows = pl.DataFrame({"user": [1.0, float("nan"), 2.0], "at": at})
+    table = connect().create_table("visits", rows.to_arrow())
+    for data in (rows, table):
+        assert incr.Traffic.from_data(data, unit="user", date="at").new == (1, 0, 1)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("beyond", ["infinity", "-infinity"])
+def test_a_warehouse_refuses_a_time_that_is_on_no_day(beyond):
+    con = connect()
+    rows = con.create_table("visits", visits("times")[:2].to_arrow())
+    endless = ibis.literal(beyond).cast("timestamp")
+    table = rows.mutate(at=ibis.ifelse(rows.user == 1, endless, rows.at))
+    with pytest.raises(InvalidArgument) as refused:
+        incr.Traffic.from_data(table, unit="user", date="at")
+    assert (refused.value.field, "'at'" in refused.value.route) == ("date", True)
+    finite = table.filter(table.user != 1)
+    assert incr.Traffic.from_data(finite, unit="user", date="at").new == (1,)
 
 
 @pytest.mark.integration

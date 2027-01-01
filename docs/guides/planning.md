@@ -217,7 +217,7 @@ The table may be in a [warehouse](warehouse.md): give `from_data` the table of e
 | the table holds a part of the traffic | `holds=0.1`, such as the exposures of an earlier experiment that enrolled a tenth by a hash, the same tenth on every day read |
 
 - A plan that needs more days than the table holds is refused, as nothing is projected: read a longer table. Where none is kept that long, type a rate, `incr.Traffic.weekly(<the new users of the last whole week read>)`. Where users return, that rate is optimistic: new users keep falling, so the days it gives are too few.
-- End the table with yesterday, as the example does: a day that is not over counts too few users, and a plan that ends on it is refused or comes out short.
+- End the table with yesterday, as the example does: a last day that is cut short counts as a whole day with too few users, and a plan that ends on it is refused or comes out short.
 - Times count on their day in UTC.
 - With `eligible=`, read the events where users are assigned, not where the trigger fires.
 - A plan waits for the windows of the metric it sizes and of the spec's primaries and guardrails, also a window that a measure has in the log its baseline was read from. A secondary's window is not waited for. When it is given neither a window nor such a log, its days end when the last user enters, with the note `window_not_counted`: if each user is measured for k days from entry, type the baseline and give a spec whose metric has `days=k`.

@@ -99,7 +99,8 @@ class Traffic:
     ) -> "Traffic":
         """`data` has a row each time a unit came to where the experiment will enter it, in memory
         or in a warehouse; a unit counts on the first day it has a row, and a table that holds a
-        share of the traffic says so with `holds`.
+        share of the traffic says so with `holds`. A last day that is not over counts as a whole one,
+        so end the table with yesterday.
         """
         if isinstance(data, Summary):
             route = "incr.Traffic.weekly(<units new to the experiment a week>)"
@@ -155,6 +156,9 @@ def units_in(traffic: Traffic, weeks: int, wait: int, least: int) -> int:
         _beyond(traffic, f"the arms need {least}")
     fewest = math.ceil((reached + wait) / WEEK)
     if weeks < fewest:
+        shortest = WEEK * fewest - wait
+        if traffic.days is not None and shortest > traffic.days:  # nor would they answer
+            _beyond(traffic, f"the {shortest} days to enter of {fewest} weeks go past them")
         reason = f"{WEEK * weeks} days, less {wait} for the last window, are too few for {least} "
         reason += "units to enter"
         route = f"weeks={fewest}"

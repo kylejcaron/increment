@@ -192,6 +192,17 @@ GUARD = incr.retention(
     "active", (7, 14), role="guardrail", better="higher", margin_diff=0.02
 )  # waits 13
 FORTNIGHT = incr.mean("spent", days=14)  # waits 13 days
+TEN = incr.Traffic.weekly(10)
+LOOKED = incr.Spec(
+    metrics=[incr.mean("y")],
+    sequential=incr.Sequential(method="asymptotic", looks=4),
+    control="control",
+    design=incr.Randomized(allocation={"control": 1, "treatment": 1}),
+    arm="variant",
+    unit="user",
+    exposed="on",
+)
+WEEKLONG = incr.Spec(metrics=[incr.mean("y", days=7)])
 THREE = incr.Randomized(allocation={"control": 1, "a": 1, "b": 1})
 
 
@@ -526,6 +537,34 @@ def test_a_baseline_read_with_a_window_counts_its_wait_without_a_spec():
             "weeks",
             "fewer",
             lambda: incr.power(SPEND, lift=0.05, traffic=incr.Traffic.weekly(1e12), weeks=1),
+        ),
+        (  # weeks= too short for the arms of a plan with looks
+            lambda: incr.power(SPEND, LOOKED, lift=0.05, traffic=TEN, weeks=1),
+            OutOfRange,
+            "weeks",
+            "weeks=<more",
+            lambda: incr.power(SPEND, LOOKED, lift=0.05, traffic=TEN, weeks=5),
+        ),
+        (  # and too short for any smallest lift
+            lambda: incr.mde(SPEND, traffic=TEN, weeks=1),
+            OutOfRange,
+            "power",
+            "weeks=<more",
+            lambda: incr.mde(SPEND, traffic=TEN, weeks=40),
+        ),
+        (  # the fewest weeks would end past the days read
+            lambda: incr.power(SPEND, WEEKLONG, lift=0.05, traffic=read([2] + [10] * 6), weeks=1),
+            OutOfRange,
+            "traffic",
+            "more than 7 days",
+            lambda: incr.power(SPEND, WEEKLONG, lift=0.05, traffic=read([2] + [10] * 7), weeks=2),
+        ),
+        (
+            lambda: size(traffic=entries([5])),
+            InvalidArgument,
+            "traffic",
+            "incr.Traffic.from_data(",
+            lambda: size(traffic=read([40_000])),
         ),
     ],
 )
