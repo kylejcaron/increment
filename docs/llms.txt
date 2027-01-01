@@ -40,7 +40,7 @@ Increment does not host feature flags, collect events or keep an event store.
 - [Logged policies](https://getincrement.io/docs/guides/logged-policies/): would another policy have earned more?
 - [Targeting](https://getincrement.io/docs/guides/targeting/): whom to treat, checked on users the rule never saw.
 - [Sitewide](https://getincrement.io/docs/guides/sitewide/): what a lift is worth for the whole site.
-- [Assignment](https://getincrement.io/docs/guides/assignment/): which user gets which version, layers, holdouts, a bandit's weights.
+- [Assignment](https://getincrement.io/docs/guides/assignment/): which user gets which version, layers, holdouts, a bandit's weights and its groups of units.
 - [Assignment in JavaScript](https://getincrement.io/docs/guides/assign-experiments/): the same choice in Node, at the edge or in a browser.
 
 ## Trust

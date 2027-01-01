@@ -4,6 +4,8 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- `incr.assignment.bandit_weights(..., vary_by=[...])` finds groups of units whose weights differ; `.for_unit({...})` gives one unit's weights, and `.to_frame(...)` shows each group and each unit. New; a call without `vary_by=` gives what it gave. See [assignment](../guides/assignment.md).
+
 - `incr.summarize` no longer asks for `control=`. Totals saved without one hold none, and `incr.analyze` asks for it then. Every call that worked gives what it gave; no number changes.
 - `incr.assignment.bandit_weights` now also reads a table with a row for each unit, a table in a warehouse or a saved `Summary`, with the keywords of `incr.summarize` and no control; it says how many units it learned from (`units`) and passes on the reader's cautions (`notes`). A mapping of sums gives the weights and chances it gave, with empty `notes` and no `units`; a keyword it does not know, beside a mapping, is now refused with the code `invalid_option`, where it was Python's `TypeError`.
 - `BanditWeights` says which part of its weights is the evenly split tenth (`even_bps`, `steered`) and what the rule believes of each arm (`expected`). Its record, `to_dict()`, gains these fields and `notes`; the values it had are unchanged.

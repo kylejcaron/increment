@@ -118,3 +118,110 @@ weights.chance_right_pick
 A tenth of the traffic is always split evenly: an arm that fails the bar keeps its part of that tenth, and whatever chance it still has of being the right pick. The weights steer traffic; they do not measure how much better an arm is, and data collected while they change are not an ordinary experiment. `expected` is what the rule believes each arm's average to be: a belief for steering, and no effect. `notes` holds the reader's cautions about a table, such as costs missing more often in one arm than another, and is worth printing; it is empty when the reader has nothing to say. With few or mostly-zero results `chance_right_pick` is too sure: with 12 results in simulations it said 0.65 and was right half of the time. New weights also move some returning users to another arm.
 
 If you draw the arms yourself, draw the even tenth first: with chance `even_bps` / 10000 pick one arm at random, each arm equally likely; otherwise pick from `steered`. `steered` is a list of `{'key', 'weight_bps'}` like `arms`, and `even_bps` is 1000, a tenth. Save which of the two you did for each unit, so that the evenly split traffic can be read apart from the steered traffic later. `steered` gives every arm at least 1 basis point, taken from the largest arm. Over both draws together, each arm's share is its `arms` weight to within two basis points; the largest arms can be lower by about 0.9 more for each arm lifted this way.
+
+**Weights by kind of unit.** Pass `vary_by=` the columns you knew before each unit was assigned, and a bandit finds the groups of units whose weights differ. In this table, free users buy more often on `a` (120 of 200) than on `b` (60 of 200), and pro users the other way round. Visits, 2 or 9, are spread evenly within each cell and change nothing.
+
+```python
+import increment as incr
+import polars as pl
+
+rows = []
+for plan, arm, bought in [
+    ("free", "a", 120),
+    ("free", "b", 60),
+    ("pro", "a", 60),
+    ("pro", "b", 120),
+]:
+    rows += [
+        {"plan": plan, "arm": arm, "visits": 2 + 7 * (i % 2), "bought": int(i < bought)}
+        for i in range(200)
+    ]
+users = pl.DataFrame(rows).with_row_index("id")
+
+w = incr.assignment.bandit_weights(
+    users,
+    arm="arm",
+    unit="id",
+    metrics=[incr.conversion("bought")],
+    maximize="bought",
+    vary_by=["plan", "visits"],
+)
+w.arms
+w.to_frame()
+```
+```text
+[{'key': 'a', 'weight_bps': 5000}, {'key': 'b', 'weight_bps': 5000}]
+shape: (3, 4)
+┌───────────┬───────┬──────┬──────┐
+│ segment   ┆ units ┆ a    ┆ b    │
+│ ---       ┆ ---   ┆ ---  ┆ ---  │
+│ str       ┆ i64   ┆ f64  ┆ f64  │
+╞═══════════╪═══════╪══════╪══════╡
+│           ┆ 800   ┆ 0.5  ┆ 0.5  │
+│ plan=free ┆ 400   ┆ 0.95 ┆ 0.05 │
+│ plan=pro  ┆ 400   ┆ 0.05 ┆ 0.95 │
+└───────────┴───────┴──────┴──────┘
+```
+
+`w.arms` holds everybody's weights, as before. `w.to_frame()` puts them beside each group: its `segment`, its `units`, and each arm's weight. The row with an empty `segment` is everybody. The bandit found `plan=free` and `plan=pro`, and no split on `visits`, because each visit count buys alike within a plan.
+
+**Each user's weights.** `w.to_frame(users)` gives one row per unit: its columns, its `segment`, and each arm's weight. The example passes the first three users. `values="expected"` gives each group's expected value instead, which as above is a belief for steering, not an effect. `backend=` picks the library; by default it is the first installed of polars, pandas and pyarrow.
+
+```python
+import increment as incr
+
+w.to_frame(users.head(3))
+w.to_frame(users.head(3), values="expected")
+w.to_frame(users.head(3), backend="pandas")
+```
+```text
+shape: (3, 6)
+┌─────┬──────┬────────┬───────────┬──────┬──────┐
+│ id  ┆ plan ┆ visits ┆ segment   ┆ a    ┆ b    │
+│ --- ┆ ---  ┆ ---    ┆ ---       ┆ ---  ┆ ---  │
+│ u32 ┆ str  ┆ i64    ┆ str       ┆ f64  ┆ f64  │
+╞═════╪══════╪════════╪═══════════╪══════╪══════╡
+│ 0   ┆ free ┆ 2      ┆ plan=free ┆ 0.95 ┆ 0.05 │
+│ 1   ┆ free ┆ 9      ┆ plan=free ┆ 0.95 ┆ 0.05 │
+│ 2   ┆ free ┆ 2      ┆ plan=free ┆ 0.95 ┆ 0.05 │
+└─────┴──────┴────────┴───────────┴──────┴──────┘
+shape: (3, 6)
+┌─────┬──────┬────────┬───────────┬──────────┬──────────┐
+│ id  ┆ plan ┆ visits ┆ segment   ┆ a        ┆ b        │
+│ --- ┆ ---  ┆ ---    ┆ ---       ┆ ---      ┆ ---      │
+│ u32 ┆ str  ┆ i64    ┆ str       ┆ f64      ┆ f64      │
+╞═════╪══════╪════════╪═══════════╪══════════╪══════════╡
+│ 0   ┆ free ┆ 2      ┆ plan=free ┆ 0.599502 ┆ 0.300995 │
+│ 1   ┆ free ┆ 9      ┆ plan=free ┆ 0.599502 ┆ 0.300995 │
+│ 2   ┆ free ┆ 2      ┆ plan=free ┆ 0.599502 ┆ 0.300995 │
+└─────┴──────┴────────┴───────────┴──────────┴──────────┘
+   id  plan  visits    segment     a     b
+0   0  free       2  plan=free  0.95  0.05
+1   1  free       9  plan=free  0.95  0.05
+2   2  free       2  plan=free  0.95  0.05
+```
+
+**One unit's weights.** `w.for_unit({...})` returns the first group whose conditions the unit meets, and everybody's weights when none does. Groups work only in the process that called `bandit_weights`. A compiled assignment and the JavaScript SDK read `arms`, everybody's weights, so save each draw's arm, its chance and the unit's properties, so that the draw can be checked later.
+
+```python
+import increment as incr
+
+w.for_unit({"plan": "pro", "visits": 9}).segment
+w.for_unit({"plan": "gold", "visits": 2}).arms
+```
+```text
+'plan=pro'
+[{'key': 'a', 'weight_bps': 5000}, {'key': 'b', 'weight_bps': 5000}]
+```
+
+A plan of `gold` is in no group, so that unit gets everybody's weights.
+
+**What a property can be.** Text splits on its values: with two, the first and the other; with more, each value splits off and the rest are grouped. A number splits at each of its values, the smallest aside, when there are ten or fewer; otherwise at nine deciles of all units. A truth value splits the units in two, and a decimal is read as the nearest float. A date is refused: use the days since a fixed day, as a number. A unit with no value of a property belongs to no group by it, and `notes` counts those units.
+
+**Which units to learn from.** Take them from your decision log: each unit with the arm it got, its outcome, and its properties as they were when it was assigned. Use units whose outcome has had its time to arrive.
+
+**From a definitions file.** If the properties are `breakouts:` of a warehouse experiment, pass its exposures: `log = incr.warehouse.load("definitions", con).exposures("checkout")`, then `incr.assignment.bandit_weights(log, ..., vary_by=["plan"])`, as [the warehouse guide](warehouse.md) loads definitions.
+
+**Which call.** `incr.targeting.rule` is for a finished two-arm experiment: it fits one regression of the effect on the columns and checks it on users the fit never saw. `vary_by=` on a bandit is for one still running: it cuts the units by the values of each column and gives each cut its own weights. One fits a model; the other cuts values. [Targeting](targeting.md) has the same choice.
+
+**Limit.** What a group's chances are worth is in [limitations](../limitations.md#assignment-and-bandits).

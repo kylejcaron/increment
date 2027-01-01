@@ -58,6 +58,8 @@ On average the treatment does nothing here. For the users the rule treats it is 
 
 `rule.predict(users, unconfirmed=True)` applies the cut whatever was found.
 
+For a running bandit, which has no finished experiment to rank, `incr.assignment.bandit_weights(..., vary_by=[...])` is the call: it cuts the units by the values of each column and gives each cut its own weights, as in [assignment](assignment.md). The rule fits one regression of the effect; the bandit cuts values.
+
 | Question | Call |
 |---|---|
 | How does the effect vary? | `incr.targeting.fit(members, spec, vary_by=["visits"])`, then `.effect({"visits": 8})` for one kind of user |
