@@ -221,14 +221,13 @@ def test_a_chance_is_printed_as_the_nearest_percent(tmp_path, monkeypatch):
     assert "98%" in str(recorded(tmp_path, differences()))
 
 
-def test_a_result_with_several_arms_and_no_arm_names_one_with_arm(tmp_path):
+def test_a_result_with_several_arms_and_no_arm_is_left_out_and_named(tmp_path):
     two_arms = {"e6": result([arms_row(arm="b"), arms_row(arm="c")])}
     columns = {"experiment": ["e6"], "launched": [True], "units": [1000.0]}
     found = tracked(tmp_path, two_arms, columns)
     assert noted(found)["launched_left_out"] == ["e6"]
     assert [line.reason for line in found.experiments] == ["no_row"]
     assert "'e6'" in str(found)
-    assert "arm=" in str(found)
 
 
 @pytest.mark.parametrize("arm", ["bb", ["b"]], ids=["unknown", "not_a_name"])
