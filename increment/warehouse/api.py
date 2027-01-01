@@ -883,10 +883,9 @@ class _Exposed(_UnitStatement):
                 continue
             if any(same(step, top) for step in earlier(under)):
                 message = (
-                    f"{denominator!r} comes after {numerator!r}: name the steps in that order, "
+                    f"{denominator!r} comes after {numerator!r}: name the steps in the order they "
+                    "happen, or check that the ratio cannot pass 1"
                 )
-                message += f"with incr.ratio({denominator!r}, {numerator!r}); the role went to the "
-                message += "last step named"
             else:
                 message = f"nothing in these measures says that {numerator!r} comes after "
                 message += f"{denominator!r}: if it is a later step, give it after=; else check "

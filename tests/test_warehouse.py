@@ -2036,10 +2036,7 @@ def test_unordered_steps_say_to_name_them_in_their_order(con):
         metrics=incr.funnel("viewed", "bought", "carted", "paid"),
     )
     messages = [note.message for note in found.notes if note.code == "steps_unordered"]
-    assert any(
-        "incr.ratio('bought', 'carted')" in message and "after=" not in message
-        for message in messages
-    )
+    assert any("name the steps in the order they happen" in message for message in messages)
     assert not any(message.startswith("'carted/bought'") for message in messages)
 
 
@@ -2095,9 +2092,9 @@ def test_uptake_limits_a_step_the_same_whether_or_not_the_call_names_it(con):
 
 def test_skipped_events_are_counted_alike_whatever_steps_the_call_names(con):
     # g1 was exposed on 1 March, so its uptake is over by 4 March; g3 was exposed on 3 March,
-    # and its three-day uptake is not over. g1's counted view at 9:30 reaches the first step, so
-    # its null view and its null cart at 11:00 are each one skipped event. A null step reaches
-    # nothing, so a cart after it would count for nothing.
+    # and its three-day uptake is not over, so g3's null view is left out whatever steps are
+    # named, and counting it would show the gate is gone. g1's counted view at 9:30 reaches the
+    # first step, so its null view and its null cart at 11:00 are each one skipped event.
     con.create_table(
         "gap_users",
         pl.DataFrame(
@@ -2113,7 +2110,7 @@ def test_skipped_events_are_counted_alike_whatever_steps_the_call_names(con):
                 ("g1", "view", hour(1, 10), None),
                 ("g1", "cart", hour(1, 11), None),
                 ("g1", "buy", hour(1, 13), "x"),
-                ("g3", "view", hour(3, 10), "x"),
+                ("g3", "view", hour(3, 10), None),
                 ("zz", "view", hour(4, 12), "x"),  # enrolled nowhere; the log runs to 4 March
             ],
             schema=["user", "kind", "at", "note"],

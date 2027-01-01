@@ -146,7 +146,9 @@ incr.analyze(
     design=incr.Randomized(allocation={"old": 0.5, "new": 0.5}),
     metrics=[
         *incr.funnel("viewed", "carted", "paying", "bought", role="primary", better="higher"),
-        incr.conversion("carted", name="carted guard", role="guardrail", better="higher", margin_diff=0.02),
+        incr.conversion(
+            "carted", name="carted guard", role="guardrail", better="higher", margin_diff=0.02
+        ),
     ],
 )
 ```

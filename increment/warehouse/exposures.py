@@ -170,8 +170,18 @@ class Exposures:
                 refuse("invalid_option", field="trigger", value=one, route=route)
             for name, step in given.items():
                 if any(same(part, one) for part in (step, *earlier(step))):
-                    route = "leave that step out of measures=, and the next step has no after="
-                    reason = f"{name!r} starts at the trigger, so it counts no rows after it"
+                    if same(step, one):
+                        route = (
+                            "leave that step out of measures=, and a step after it has no after="
+                        )
+                        reason = (
+                            f"{name!r} is the trigger's own event: it counts repeats, not a step"
+                        )
+                    else:
+                        route = f"drop {name!r}'s after=, so it counts from exposure"
+                        reason = (
+                            f"{name!r} starts at the trigger's own event, where the trigger counts"
+                        )
                     refuse(
                         "invalid_option", field="measures", value=name, route=route, reason=reason
                     )
