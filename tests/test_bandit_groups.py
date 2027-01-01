@@ -1220,6 +1220,29 @@ def test_two_arms_that_share_only_some_weeks_are_both_weighed_over_those_weeks()
     assert shares(w)["A"] > shares(w)["D"]
 
 
+def test_a_third_arm_in_seven_weeks_is_kept_while_those_weeks_hold_most_of_the_units():
+    """Ten weeks; A and B have 100 units a week in every week. C has 40 units a week in weeks 0
+    to 6 only, 12 yes in each week. A has 20 yes a week in weeks 0 to 6 and 60 yes a week in weeks
+    7 to 9, so A's rate is 0.20 in the kept weeks; B has 50 yes a week. The weeks with all three
+    arms hold 7 * 240 = 1,680 of the set's 2,280 units, 0.74, which is over half, so no arm leaves.
+    The three weeks without C drop out for every arm, and A is weighed over weeks 0 to 6, where
+    each week holds the same 240 units and A's 100 units carry equal weight: A reads 0.20.
+    If the threshold were 0.9, C would leave, and A would be weighed over all ten weeks against
+    the set's week totals, 240 in weeks 0 to 6 and 200 in weeks 7 to 9:
+    (7 * 240 * 0.20 + 3 * 200 * 0.60) / (7 * 240 + 3 * 200) = 696 / 2,280 = 0.305, not 0.20.
+    """
+    table = frame(
+        [(f"w{k}", "A", 100, 20 if k < 7 else 60) for k in range(10)]
+        + [(f"w{k}", "B", 100, 50) for k in range(10)]
+        + [(f"w{k}", "C", 40, 12) for k in range(7)],
+        "week",
+    )
+    w = bandit_weights(table, **SAID, vary_by=["week"])
+
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["week"], "raw": []})]
+    assert abs(w.expected["A"] - 0.20) <= 0.01
+
+
 def test_a_text_property_that_hands_out_the_arms_is_weighed_out():
     """Yes rates by plan: A 0.10 free, 0.50 pro, 0.90 team; B 0.20, 0.60, 0.95. B is better in each.
 
