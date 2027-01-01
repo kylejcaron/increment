@@ -132,8 +132,7 @@ in 4 past experiments the outcome's treatment-to-control ratio was on average 0.
 ...
 in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would
 the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; by chance about 5% of arms would
-across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18); allowing for what so few experiments cannot rule out, one experiment may lie about 0.8% from that line; it holds for changes like the checked ones, in size and kind, and only if the experiments were not kept for their results
-an index lift under 2.5% cannot be told from no long-term effect at any number of users
+across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18), and one experiment's true effect may lie up to about 2.6% either side of that line; it holds for changes like the checked ones, in size and kind, and only if the experiments were not kept for their results
 
 outcome's call \ index's  higher  lower  inconclusive
 higher                    3       0      0
@@ -148,15 +147,16 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **The level**: control's mean outcome over its mean index, less one.
 - **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
 - **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, and compared where each arm has 50 users or more, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
-- **The slope**: the outcome's lift against the index's, over the past experiments, as `check.slope()` gives it: the ratio of the two effects, with its 0.95 interval and how far one experiment may lie from that line. It holds for changes like the checked ones, in size and kind, and only where the experiments were not kept for their results. Where every arm moved the index the same way, and they were kept because it did, it leans toward 1. The row does not use it; `print(check)` says why none is learned with fewer than four experiments. The last line gives the smallest index lift that its own error can tell from no long-term effect.
+- **The slope**: the outcome's lift against the index's over the past experiments, as `check.slope()` gives it, with its 0.95 interval and how far one experiment may lie from that line. It is learned from four experiments on, and not when one experiment alone carries it. Kept because the index rose, the experiments teach a slope that is off; for an index of `fit`, toward 1. `print(check)` shows it, and the row does not use it.
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
 
-To judge a check, look at four things:
+To judge a check, look at five things:
 
 1. Whether a new experiment may be off by enough to flip the finding, as the sentence under a [verdict](#what-should-decide) says. If so, the past experiments do not secure it.
 2. The spread. Where experiments differ beyond chance, a new one can be off that much either way.
 3. The share of arms beyond their error. Far above 5% of many arms, the index is wrong for some changes.
 4. Whether the gap depends on the index. If tenths differ in clearly more experiments than chance gives, the average and the allowance hold only for users spread over the index as they were there. See which users in `check.to_frame(of="tenths")`; add a column that tells them apart and fit again, or do not read such a change through the index.
+5. Whether the slope's interval leaves out 1. Then the gap grows with the size of the effect, and the allowance holds only for effects about as large as the checked ones.
 
 Without a role, compare the two yourself:
 
@@ -187,7 +187,7 @@ result
 ```
 ```text
 ...
-note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments' gaps differ by no more than chance can explain; in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would; across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18); allowing for what so few experiments cannot rule out, one experiment may lie about 0.8% from that line; it holds for changes like the checked ones, in size and kind, and only if the experiments were not kept for their results; this row does not use it; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval does not allow for these gaps
+note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments' gaps differ by no more than chance can explain; in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval does not allow for these gaps
 ```
 
 `index.save(path)` writes the index, `incr.load` reads it back, and a saved result keeps it. When another experiment has its 180 days, add it; `with_check` alone would replace the earlier check, which a loaded index holds in `index.check`.

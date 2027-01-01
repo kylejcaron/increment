@@ -14,7 +14,7 @@ from increment.metrics import conflict
 from increment.numerics import critical
 from increment.result import as_plain
 from increment.surrogate.slope import REASONS as SLOPE_REASONS
-from increment.surrogate.slope import Slope, learn, spread_mean
+from increment.surrogate.slope import Slope, held, learn, spread_mean
 from increment.tables import Piece, Printed, as_frame
 
 CALLS = ("higher", "lower", "inconclusive")
@@ -195,7 +195,7 @@ class IndexCheck(Printed):
 
     def slope(self) -> Slope:
         """The outcome's effects against the index's, learned from the arms of past experiments
-        on the lift where any has one; its interval and spread. This row does not use it."""
+        on the lift where any has one; its interval and spread."""
         return learn(self.arms, self.alpha)
 
     def uneven(self) -> tuple[int, int]:
@@ -246,7 +246,7 @@ class IndexCheck(Printed):
         carry = "carries" if doubted == 1 else "carry"
         more = f"{doubted} of {len(self.experiments)} checked {carry} a note of the reading: print(index.check)"
         tenths = self._tenths_said() if self.uneven()[1] >= pool.FEWEST else ""
-        parts = (self.finding(), tenths, doubted and more, self._slope_said(), self.outliers())
+        parts = (self.finding(), tenths, doubted and more, self.outliers())
         return "; ".join(filter(None, parts))
 
     def _tenths_said(self) -> str:
@@ -275,12 +275,12 @@ class IndexCheck(Printed):
         return "lift" if self._beyond("lift")[1] else "diff"
 
     def _slope_sentence(self, fit: Slope) -> str:
-        """What the slope says of the outcome against the index, with its interval, the spread of
-        the experiments about it, and what it holds on; "" when no slope is learned."""
+        """What the slope says of the outcome against the index, with its interval, the experiments'
+        allowance about that line, and what it holds on; "" when no slope is learned."""
         if fit.slope is None:
             return ""
         what = "lift" if fit.scale == "lift" else "difference"
-        spread = _size(fit.spread, fit.scale)
+        allowance = critical(self.alpha / 2, fit.experiments - 1) * fit.spread
         held_for = "it holds for changes like the checked ones, in size and kind"
         if fit.one_way is None:
             clause = f"{held_for}, and only if the experiments were not kept for their results"
@@ -288,22 +288,17 @@ class IndexCheck(Printed):
             way = {"higher": "up", "lower": "down"}[fit.one_way]
             clause = (
                 f"{held_for}; every one of them moved the index {way} beyond its noise, and if "
-                "they were kept because it did, the slope leans toward 1"
+                "they were kept because it did, the slope is off"
             )
         return (
             f"across {fit.experiments} past experiments the outcome's {what} was {fit.slope:.2f} "
-            f"times the index's ({fit.lower:.2f} to {fit.upper:.2f}); allowing for what so few "
-            f"experiments cannot rule out, one experiment may lie about {spread} from that line; "
+            f"times the index's ({fit.lower:.2f} to {fit.upper:.2f}), and one experiment's true "
+            f"effect may lie up to about {_size(allowance, fit.scale)} either side of that line; "
             f"{clause}"
         )
 
-    def _slope_said(self) -> str:
-        """The slope's sentence as the note quotes it, which says the row does not use it."""
-        sentence = self._slope_sentence(self.slope())
-        return f"{sentence}; this row does not use it" if sentence else ""
-
     def _slope_lines(self) -> list[str]:
-        """The slope with what it holds on, and the smallest index effect it can show; or why none
+        """The slope with what it holds on, and how the leave-one-out reads came out; or why none
         is learned."""
         fit = self.slope()
         if fit.slope is None:
@@ -313,17 +308,15 @@ class IndexCheck(Printed):
             ]
         lines = [self._slope_sentence(fit)]
         what = "lift" if fit.scale == "lift" else "difference"
-        if fit.held is not None:
-            inside, read = fit.held
-            lines.append(
+        if got := held(self.arms, self.alpha):
+            inside, read, arms = got
+            line = (
                 "left out one experiment at a time and read from the others, "
-                f"{inside} of {read} past arms had the outcome's {what} inside the interval"
+                f"{inside} of {read} arms had the outcome's {what} inside the interval"
             )
-        if (least := fit.least_effect(self.alpha)) is not None:
-            lines.append(
-                f"an index {what} under {_size(least, fit.scale)} cannot be told from no "
-                "long-term effect at any number of users"
-            )
+            if read < arms:
+                line += f"; {arms - read} arm{'' if arms - read == 1 else 's'} could not be read so"
+            lines.append(line)
         return lines
 
     def to_frame(self, of: str = "experiments", backend: str | None = None) -> Any:

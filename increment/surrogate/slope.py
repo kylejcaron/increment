@@ -18,17 +18,18 @@ if TYPE_CHECKING:
 FEWEST = 4  # past experiments needed before a slope is learned
 
 REASONS = {
-    "too_few_experiments": "there are fewer than four past experiments",
+    "too_few_experiments": "fewer than four past experiments can be compared on it",
     "index_barely_moved": "the index moved too little in the past experiments to tell a slope",
+    "one_experiment_carries_it": "one experiment alone moved the index enough to tell a slope",
 }
 
 
 class Slope(NamedTuple):
     """The slope learned on a scale, with its interval and the spread of the outcome about it.
 
-    `one_way` is "higher" or "lower" where every arm used made that call on the index; `held`
-    counts, of the arms read from a slope learned without their experiment, those whose outcome
-    lay inside the interval; None where no such slope was learned.
+    `spread` is one standard deviation of the outcome's effects about the line, on the scale the
+    slope is learned on. `one_way` is "higher" or "lower" where every arm used made that call on
+    the index; None otherwise.
     """
 
     scale: str
@@ -39,18 +40,8 @@ class Slope(NamedTuple):
     lower: float | None
     upper: float | None
     spread: float | None
-    noise: float | None
     reason: str | None = None
     one_way: str | None = None
-    held: tuple[int, int] | None = None
-
-    def least_effect(self, alpha: float) -> float | None:
-        """The index effect, on the slope's scale, below which the outcome cannot be told from zero."""
-        if self.slope is None:
-            return None
-        t = stats.t.isf(alpha / 2, self.experiments - 1)
-        beyond = self.slope**2 - (t * self.se) ** 2
-        return t * self.spread / math.sqrt(beyond) if beyond > 0 else None
 
 
 def _row(one: "ArmGap", scale: str) -> tuple | None:
@@ -78,10 +69,14 @@ def spread_mean(residuals2, variances, arms, df: int) -> float:
     return integrate.quad(cdf, -120.0, 120.0, epsabs=0.0, epsrel=1e-10, limit=200)[0]
 
 
-def _estimate(t):
-    """The slope of the arms `t` (rows x, sx, y, sy, c) with its weights: a first slope, the
-    spread between arms moment-estimated at it, then the slope again with the weights that spread
-    gives."""
+def _estimate(t, idx):
+    """The slope of the arms `t` (rows x, sx, y, sy, c), whose experiments are `idx`, and the
+    ratio D / σ that says whether they moved the index beyond its noise.
+
+    D = Σ w (x² − sx²) and σ is the root of the sum over experiments of their arms' terms squared.
+    The weights are a first slope's, then the slope again with the weights that spread between
+    arms gives.
+    """
     x, sx, y, sy, c = t
     sx2, n = sx * sx, len(x)
     w = 1 / (sy * sy)
@@ -92,37 +87,66 @@ def _estimate(t):
     spare = wv.sum() - (wv * wv).sum() / wv.sum()
     tau0 = max(0.0, (np.sum(wv * r * r) - (n - 1)) / spare)
     w = 1 / (v + tau0)
-    return np.sum(w * (x * y - c)) / np.sum(w * (x * x - sx2)), w
+    d = np.sum(w * (x * x - sx2))
+    per = np.bincount(
+        idx, weights=w * np.sqrt(2 * sx2 * sx2 + 4 * np.maximum(x * x - sx2, 0) * sx2)
+    )
+    return np.sum(w * (x * y - c)) / d, d / math.sqrt(np.sum(per * per))
 
 
 def _fit(names, t, scale: str, alpha: float) -> Slope:
-    """The slope from these arms, without the held-out count."""
+    """The slope from these arms, with its reason where none is learned."""
     groups, idx, counts = np.unique(names, return_inverse=True, return_counts=True)
     K = len(groups)
     x, sx, y, sy, c = t
     sx2 = sx * sx
     if K < FEWEST:
-        return Slope(scale, K, len(x), *(None,) * 6, "too_few_experiments")
-    b, w = _estimate(t)
-    d = np.sum(w * (x * x - sx2))
-    per = np.bincount(
-        idx, weights=w * np.sqrt(2 * sx2 * sx2 + 4 * np.maximum(x * x - sx2, 0) * sx2)
-    )
-    if d <= stats.norm.isf(alpha / 2) * math.sqrt(np.sum(per * per)):
-        return Slope(scale, K, len(x), *(None,) * 6, "index_barely_moved")
-    left = np.array([_estimate(t[:, idx != k])[0] for k in range(K)])
+        return Slope(scale, K, len(x), *(None,) * 5, "too_few_experiments")
+    b, ratio = _estimate(t, idx)
+    if ratio <= stats.norm.isf(alpha / 2):
+        return Slope(scale, K, len(x), *(None,) * 5, "index_barely_moved")
+    left_out = [_estimate(t[:, idx != k], idx[idx != k]) for k in range(K)]
+    if min(ratio for _, ratio in left_out) <= 1:
+        return Slope(scale, K, len(x), *(None,) * 5, "one_experiment_carries_it")
+    left = np.array([one for one, _ in left_out])
     se = math.sqrt((K - 1) / K * np.sum((left - left.mean()) ** 2))
     q = stats.t.isf(alpha / 2, K - 1)
     v = sy * sy - 2 * b * c + b * b * sx2
     r = y - b * x
-    noise = float(np.sum(w * v) / np.sum(w))
     spread = math.sqrt(spread_mean(r * r, v, counts[idx], K - 1))
-    return Slope(scale, K, len(x), b, se, b - q * se, b + q * se, spread, noise)
+    return Slope(
+        scale, K, len(x), float(b), float(se), float(b - q * se), float(b + q * se), float(spread)
+    )
 
 
-def _held(names, t, scale: str, alpha: float) -> tuple[int, int] | None:
+def _table(arms: "Sequence[ArmGap]"):
+    """The arms' numbers on one scale, the lift where any arm has one else the difference: their
+    experiments, the rows (x, sx, y, sy, c), and the index calls the arms made."""
+    scale = "lift" if any(one.gap_log_se is not None for one in arms) else "diff"
+    rows = [(one, row) for one in arms if (row := _row(one, scale)) is not None]
+    x, sx, y, sy, gap = np.array([row for _, row in rows], dtype=float).reshape(-1, 5).T
+    t = np.array([x, sx, y, sy, (sx * sx + sy * sy - gap * gap) / 2])
+    names = np.array([one.experiment for one, _ in rows])
+    return scale, names, t, {one.index_call for one, _ in rows}
+
+
+def learn(arms: "Sequence[ArmGap]", alpha: float) -> Slope:
+    """The slope on the log of the lift where any arm has one, else on the difference; an arm
+    without a number on that scale is left out. `one_way` is the call every arm used made on the
+    index, where they all made the same one."""
+    scale, names, t, calls = _table(arms)
+    call = calls.pop() if len(calls) == 1 else None
+    fit = _fit(names, t, scale, alpha)
+    return fit._replace(one_way=call if call in ("higher", "lower") else None)
+
+
+def held(arms: "Sequence[ArmGap]", alpha: float) -> tuple[int, int, int] | None:
     """Each experiment left out and read from the others' slope: how many of its arms had the
-    outcome inside the interval the slope gives them."""
+    outcome inside the interval that slope gives them, out of the arms read and of all arms with a
+    number. None where no slope is learned or no arm can be read."""
+    scale, names, t, _ = _table(arms)
+    if _fit(names, t, scale, alpha).slope is None:
+        return None
     inside = read = 0
     for k in np.unique(names):
         rest, mine = names != k, names == k
@@ -135,20 +159,4 @@ def _held(names, t, scale: str, alpha: float) -> tuple[int, int] | None:
         half = q * np.sqrt(v + (x * x + sx * sx) * fit.se**2 + fit.spread**2)
         inside += int(np.sum(np.abs(y - fit.slope * x) <= half))
         read += int(np.sum(mine))
-    return (inside, read) if read else None
-
-
-def learn(arms: "Sequence[ArmGap]", alpha: float) -> Slope:
-    """The slope on the log of the lift where any arm has one, else on the difference; an arm
-    without a number on that scale is left out. `one_way` is the call every arm used made on the
-    index, where they all made the same one."""
-    scale = "lift" if any(one.gap_log_se is not None for one in arms) else "diff"
-    rows = [(one, row) for one in arms if (row := _row(one, scale)) is not None]
-    x, sx, y, sy, gap = np.array([row for _, row in rows], dtype=float).reshape(-1, 5).T
-    t = np.array([x, sx, y, sy, (sx * sx + sy * sy - gap * gap) / 2])
-    names = np.array([one.experiment for one, _ in rows])
-    calls = {one.index_call for one, _ in rows}
-    call = calls.pop() if len(calls) == 1 else None
-    fit = _fit(names, t, scale, alpha)
-    held = _held(names, t, scale, alpha) if fit.slope is not None else None
-    return fit._replace(one_way=call if call in ("higher", "lower") else None, held=held)
+    return (inside, read, len(names)) if read else None

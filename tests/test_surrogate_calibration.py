@@ -8,7 +8,7 @@ from scipy import stats
 
 import increment as incr
 from increment.surrogate.record import ArmGap
-from increment.surrogate.slope import Slope, learn
+from increment.surrogate.slope import held, learn
 from tests.surrogate_support import ARMS, FIT, checked_world, experiment, world
 
 X = [0.031, -0.024, 0.047, 0.012, -0.038, 0.026, 0.041, -0.015, 0.055, 0.008, -0.029, 0.036]
@@ -49,7 +49,7 @@ def test_the_slope_is_the_debiased_one_and_arms_of_one_experiment_are_one():
     assert (together.se, together.lower, together.upper) == pytest.approx((se, *ends), rel=1e-9)
 
 
-def test_the_slope_its_error_the_spread_and_the_least_effect_by_hand():
+def test_the_slope_its_error_and_the_spread_by_hand():
     # Less the noise: x y gives 3.5, 7.5, 3.5 and 23.5, x^2 gives 3, 15, 3 and 35.
     b = 38 / 56
     left = np.array([34.5 / 53, 30.5 / 41, 34.5 / 53, 14.5 / 21])
@@ -58,12 +58,8 @@ def test_the_slope_its_error_the_spread_and_the_least_effect_by_hand():
     ss = sum((y - b * x) ** 2 for x, y in ((2, 2), (4, 2), (-2, -2), (6, 4)))
     spread = math.sqrt(ss * stats.chi2.cdf(ss / v, 1) - v * stats.chi2.cdf(ss / v, 3))
     found = learn(_hand(), 0.05)
-    assert (found.scale, found.held) == ("diff", None)  # three experiments teach no slope
-    assert found[3:5] + found[7:9] == pytest.approx((b, se, spread, v), rel=1e-9)
-    t = stats.t.isf(0.025, 3)
-    least = t * spread / math.sqrt(b * b - (t * se) ** 2)
-    assert found.least_effect(0.05) == pytest.approx(least, rel=1e-9)
-    assert Slope("lift", 6, 6, 0.1, 0.1, 0.0, 0.3, 0.2, 0.01).least_effect(0.05) is None
+    assert (found.scale, held(_hand(), 0.05)) == ("diff", None)  # each leaves three: too few
+    assert (found.slope, found.se, found.spread) == pytest.approx((b, se, spread), rel=1e-9)
 
 
 def test_each_arm_of_an_experiment_counts_as_a_share_of_it_in_the_spread():
@@ -85,6 +81,17 @@ def test_an_arm_with_a_larger_error_weighs_less():
         (_arms(X[:3], Y[:3], 0.010, 0.012), "too_few_experiments"),
         # Each effect is just past its error, so their sum is positive and no more than noise gives.
         (_arms([0.105] * 5, [0.05] * 5, 0.1, 0.001), "index_barely_moved"),
+        # One experiment's arms carry the whole index move, so it is not read as a slope.
+        (
+            _arms(
+                [0.10, 0.0095, 0.0102, 0.011],
+                [0.07, 0.004, -0.012, 0.015],
+                0.010,
+                0.012,
+                c=0.6 * 0.010 * 0.012,
+            ),
+            "one_experiment_carries_it",
+        ),
     ],
 )
 def test_a_history_that_teaches_no_slope_says_why(arms, reason):
@@ -104,7 +111,7 @@ def test_each_experiment_is_read_from_the_others():
     # Five lie on y = x / 2 and the sixth far off. Read from the five, it is 27.5 from the line with
     # a half-width of 2.4; each of the five is well inside the spread that the sixth makes.
     x, y = [4.0, -4.0, 6.0, -6.0, 8.0, 5.0], [2.0, -2.0, 3.0, -3.0, 4.0, 30.0]
-    assert learn(_arms(x, y, 1.0, 1.0, c=0.5, lift=False), 0.05).held == (5, 6)
+    assert held(_arms(x, y, 1.0, 1.0, c=0.5, lift=False), 0.05) == (5, 6, 6)
 
 
 def test_a_check_prints_its_slope_and_changes_no_number_of_a_row():
@@ -113,7 +120,7 @@ def test_a_check_prints_its_slope_and_changes_no_number_of_a_row():
     found = check.slope()
     assert found.experiments == 12
     shown = f"was {found.slope:.2f} times the index's ({found.lower:.2f} to {found.upper:.2f})"
-    assert shown in str(check) and shown in str(bare.with_check(check))
+    assert shown in str(check)
     rows = [
         incr.analyze(experiment(), metrics=[incr.long_term(index)], **ARMS).rows
         for index in (bare, bare.with_check(check))
