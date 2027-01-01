@@ -195,6 +195,8 @@ What a check cannot show:
 - SQL in a definitions file is refused if it would change anything. It can still read whatever your connection may read, so a file from someone you do not trust needs a connection that may read little.
 - Some metrics [bring a row for each user](guides/warehouse.md#what-is-fetched) to your machine.
 - Tested are DuckDB, PostgreSQL, Snowflake and BigQuery. The last two are tested with tables of a few thousand rows, which says nothing about time or cost on large ones. Other warehouses that Ibis reaches are not tested.
+- A step of a funnel on a table of dates loses the order within a day.
+- The rate between two steps compares the users the treatment brought to the first; decide on the share of all users.
 
 ### Saved files
 

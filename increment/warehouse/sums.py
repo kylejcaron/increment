@@ -321,10 +321,16 @@ def number(units: object, name: str) -> object:
 
 
 def account(
-    units: object, asked: Sequence[SumRequest], *, clustered: bool, by_day: bool
+    units: object,
+    asked: Sequence[SumRequest],
+    *,
+    clustered: bool,
+    by_day: bool,
+    steps: Sequence[str] = (),
 ) -> dict[str, object]:
     """Of a group of units: how many were assigned and count, how many values of each column cannot
     be used, and how many units each request leaves out because their window is not over (§4).
+    A step that no request names counts its gaps and events too.
     """
     counted = units.counted
     found = {"assigned": units.count(), "used": units.count(where=counted)}
@@ -335,13 +341,14 @@ def account(
             "no_cluster": units.cluster.isnull().sum(),
         }
     columns = dict.fromkeys(name for one in asked if one.metric for name in one.metric.columns)
-    for name in columns:
-        if units[f"value_{name}"].type().is_string():
-            continue
+    numbers = [name for name in columns if not units[f"value_{name}"].type().is_string()]
+    for name in numbers:
         value, here = number(units, name), counted & units[f"in_{name}"]
         found[f"past_{name}"] = units.count(where=here & (value.isinf() | value.isnan()))
         found[f"none_{name}"] = units.count(where=here & value.isnull())
         found[f"odd_{name}"] = units.count(where=here & value.notin([0.0, 1.0]))
+    for name in [*numbers, *steps]:
+        here = counted & units[f"in_{name}"]
         if f"gaps_{name}" in units.columns:
             found[f"gaps_{name}"] = units[f"gaps_{name}"].sum()
         if f"events_{name}" in units.columns:

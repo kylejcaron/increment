@@ -39,7 +39,7 @@ from increment.table_checks import (
     value_routes,
 )
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import UNDEFINED
+from increment.warehouse.measure import UNDEFINED, earlier, same
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
 from increment.warehouse.sums import Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
@@ -211,10 +211,20 @@ class _UnitStatement:
             "odd_uptake": self.units.count(where=~empty & took.notin([0.0, 1.0])),
         }
 
+    def steps(self) -> tuple[str, ...]:
+        """The steps that no request names: their gaps and events still count in the sums."""
+        return ()
+
     def ask(self) -> None:
         """Add the last steps and send the statement."""
         units, clustered = self.units, self.cluster is not None
-        found = account(units, self.asked, clustered=clustered, by_day=bool(self.trends))
+        found = account(
+            units,
+            self.asked,
+            clustered=clustered,
+            by_day=bool(self.trends),
+            steps=self.steps(),
+        )
         if self.piloted and clustered:
             (metric,) = self.metrics
             over = reduce(and_, [units[f"in_{name}"] for name in metric.measured], units.counted)
@@ -709,6 +719,10 @@ class _Exposed(_UnitStatement):
             found = found.cross_join(rows.aggregate(**{f"matched_{at}": rows.count()}))
         return self.found.with_promises(found.cross_join(self.found.loaded))
 
+    def steps(self) -> tuple[str, ...]:
+        """The steps the chain reads that no metric names, by their name."""
+        return tuple(name for name in self.found.windows if name not in self.found.names)
+
     def by_day(self, trend: str) -> object:
         return self.found.by_day(trend)
 
@@ -769,9 +783,7 @@ class _Exposed(_UnitStatement):
     def edge(self, metric: Metric) -> date | None:
         """The last day a metric's windows are judged on."""
         own = [self.data.measures.get(name) for name in metric.columns]
-        edges = [
-            self.fact[f"edge_{self.found.source(one)}"] for one in own if one and is_outcome(one)
-        ]
+        edges = [self.found.edge(one, self.fact) for one in own if one and is_outcome(one)]
         return min(filter(None, edges), default=None)
 
     def trigger(self) -> Trigger | None:
@@ -853,7 +865,34 @@ class _Exposed(_UnitStatement):
                 message = f"{events:,} events without {measure.column!r} are left out of {name!r}"
                 details = {"measure": name, "column": measure.column, "events": events}
                 found.append(Note("events_skipped", message, details=details))
+        found.extend(self._unordered_steps())
         return (*found, *self._ending())
+
+    def _unordered_steps(self) -> list[Note]:
+        """Ratios whose numerator may come before its denominator, so they can pass 1."""
+        found: list[Note] = []
+        for one in self.asked:
+            metric = one.metric
+            if metric is None or metric.kind != "ratio":
+                continue
+            numerator, denominator = metric.columns[:2]
+            top, under = self.data.measures.get(numerator), self.data.measures.get(denominator)
+            if top is None or under is None or top.kind != "occurred" or under.kind != "occurred":
+                continue
+            if any(same(step, under) for step in earlier(top)):
+                continue
+            if any(same(step, top) for step in earlier(under)):
+                message = (
+                    f"{denominator!r} comes after {numerator!r}: name the steps in the order they "
+                    "happen"
+                )
+            else:
+                message = f"nothing in these measures says that {numerator!r} comes after "
+                message += f"{denominator!r}: if it is a later step, give it after=; else check "
+                message += "that the ratio cannot pass 1"
+            details = {"numerator": numerator, "denominator": denominator}
+            found.append(Note("steps_unordered", message, metric.name, details=details))
+        return found
 
     def _ending(self) -> list[Note]:
         """What each table's days do to the units: where it stops, and dates without a time."""
@@ -863,7 +902,7 @@ class _Exposed(_UnitStatement):
             outcomes = [
                 one
                 for one in self.found.measures.values()
-                if self.found.source(one) == at and is_outcome(one)
+                if at in self.found.tables(one) and is_outcome(one)
             ]
             last, edge = fact[f"last_{at}"], fact[f"edge_{at}"]
             if later := int(fact[f"future_{at}"] or 0):

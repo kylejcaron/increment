@@ -437,6 +437,78 @@ def long_term(
     )
 
 
+def funnel(
+    *steps: str,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
+    covariate: str | Sequence[str] | None = None,
+    covariate_missing: str = "refuse",
+    method: str | None = None,
+    prior: Kinded | None = None,
+    missing: str = "refuse",
+    **others: Never,
+) -> tuple[Metric, ...]:
+    """The share of units that reached each step, and the rate from each step to the next.
+
+    The steps are measures named in the order they happen, as `after=` makes them. `role=`,
+    the margins, `method=` and `prior=` go to the last share only.
+    """
+    if others:
+        option, value = next(iter(others.items()))
+        route = f"{option}= on each measure" if option == "days" else f"without {option}="
+        reason = "incr.funnel does not take it"
+        refuse("invalid_option", field=option, value=value, route=route, reason=reason)
+    if len(steps) < 2:
+        route = "incr.funnel('<first step>', '<second step>', ...)"
+        reason = "a funnel has two steps or more"
+        refuse("invalid_option", field="steps", value=len(steps), route=route, reason=reason)
+    for name in steps:
+        check_text("column", name)
+    repeated = [name for name in steps if steps.count(name) > 1]
+    if repeated:
+        route = "each step once, in the order of their after="
+        refuse("invalid_option", field="steps", value=repeated[0], route=route)
+    *before, last = steps
+    shares = [
+        conversion(
+            name,
+            covariate=covariate,
+            better=better,
+            missing=missing,
+            covariate_missing=covariate_missing,
+        )
+        for name in before
+    ]
+    shares.append(
+        conversion(
+            last,
+            covariate=covariate,
+            better=better,
+            missing=missing,
+            covariate_missing=covariate_missing,
+            role=role,
+            margin_lift=margin_lift,
+            margin_diff=margin_diff,
+            method=method,
+            prior=prior,
+        )
+    )
+    rates = [
+        ratio(
+            later,
+            earlier,
+            covariate=covariate,
+            better=better,
+            missing=missing,
+            covariate_missing=covariate_missing,
+        )
+        for earlier, later in zip(steps, steps[1:], strict=False)
+    ]
+    return (*shares, *rates)
+
+
 def _predicted(index: Indexed) -> str:
     """What the long-term metric is called unless it is given a name."""
     return f"{index.outcome} (predicted)"

@@ -705,6 +705,64 @@ def test_a_metric_knows_its_columns_and_its_days():
     assert (retention("y", 7).band, retention("y", (7, 14)).band) == ((7, None), (7, 14))
 
 
+@pytest.mark.parametrize(
+    "step",
+    [pl.Series("v", ["viewed", "carted"]), ["viewed"], np.array(["viewed", "carted"])],
+    ids=["series", "list", "array"],
+)
+def test_a_funnel_refuses_a_step_that_is_not_a_name_as_a_conversion_does(step):
+    with pytest.raises(incr.IncrementError) as alone:
+        incr.conversion(step)
+    with pytest.raises(incr.IncrementError) as caught:
+        incr.funnel(step, "carted")
+    assert (caught.value.code, caught.value.field) == (alone.value.code, alone.value.field)
+
+
+@pytest.mark.parametrize("option", ["days", "name"])
+def test_a_funnel_refuses_an_option_its_steps_do_not_take(option):
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.funnel("viewed", "carted", **{option: 7 if option == "days" else "x"})
+    assert refused.value.field == option
+
+
+def test_a_funnel_is_the_share_of_each_step_and_the_rate_between_steps():
+    rows = incr.funnel(
+        "viewed",
+        "carted",
+        "bought",
+        role="primary",
+        better="higher",
+        covariate="visits",
+        covariate_missing="indicator",
+        missing="skip",
+    )
+    assert [row.name for row in rows] == [
+        "viewed",
+        "carted",
+        "bought",
+        "carted/viewed",
+        "bought/carted",
+    ]
+    assert [row.kind for row in rows] == ["conversion"] * 3 + ["ratio"] * 2
+    assert [row.role for row in rows] == [None, None, "primary", None, None]
+    assert {(row.better, row.covariate_missing, row.missing, row.covariates) for row in rows} == {
+        ("higher", "indicator", "skip", ("visits",))
+    }
+    assert [row.method for row in incr.funnel("viewed", "carted", method="exact")] == [
+        None,
+        "exact",
+        None,
+    ]
+    for given, value in ((("viewed",), 1), (("viewed", "carted", "viewed"), "viewed")):
+        with pytest.raises(incr.IncrementError) as caught:
+            incr.funnel(*given)
+        assert (caught.value.code, caught.value.field, caught.value.value) == (
+            "invalid_option",
+            "steps",
+            value,
+        )
+
+
 # Moments
 
 
