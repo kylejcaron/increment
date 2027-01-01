@@ -130,9 +130,11 @@ def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
 
 
 def held(data: Exposures, metric: Metric) -> date | None:
-    """The last day a log's tables of a metric are complete; None where no day is."""
+    """The last day every table of a metric and of the trigger is complete; None where none is."""
     found = UnitSteps(data, metric.measured)
-    return found.query.look(found.loaded.select("horizon"))["horizon"]
+    edges = [f"edge_{at}" for at in range(len(found.sources))] or ["horizon"]
+    last = found.query.look(found.loaded.select(*edges)).values()
+    return None if None in last else min(last)
 
 
 def armed(data: object, spec: Spec) -> tuple[object, int | None]:

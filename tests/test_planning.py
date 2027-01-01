@@ -855,14 +855,18 @@ PAST = days_table(
 )
 
 
-def past_log():
+def past_log(views=None):
     con = connect()
     users = PAST.group_by("user_id").agg(at=pl.col("entered").first(), arm=pl.lit("c"))
     sales = con.create_table("past_sales", PAST.select("user_id", "spent", ts="day").to_arrow())
     spent = incr.measure.total(incr.measure.Events(sales, time="ts"), "spent")
+    trigger = None
+    if views is not None:
+        seen = con.create_table("past_views", views.select("user_id", ts="day").to_arrow())
+        trigger = incr.measure.occurred(incr.measure.Events(seen, time="ts"))
     return incr.Exposures(
         con.create_table("past_users", users.to_arrow()), unit="user_id", arm="arm",
-        exposed="at", start=DAY, observed_through="latest_event", measures={"spent": spent},
+        exposed="at", start=DAY, observed_through="latest_event", measures={"spent": spent}, trigger=trigger,
     )  # fmt: skip
 
 
@@ -878,6 +882,15 @@ def test_a_past_read_as_a_run_of_some_weeks_is_the_table_or_the_log_cut_there():
     ):
         assert (found.average, found.variance) == pytest.approx((cut.average, cut.variance))
         assert found.pilot.units == cut.pilot.units == 71
+
+
+@pytest.mark.integration
+def test_a_run_is_no_longer_than_the_shortest_table_of_the_log():
+    """Sales are complete through day 28, the page views that trigger a user only through day 9."""
+    data = past_log(views=PAST.filter(pl.col("day") <= DAY + timedelta(days=10)))
+    with pytest.raises(IncrementError) as refused:
+        Baseline.from_data(data, incr.mean("spent"), control="c", weeks=2)
+    assert (refused.value.field, refused.value.route) == ("weeks", "weeks=1")
 
 
 def test_a_plan_for_a_longer_run_takes_another_size():

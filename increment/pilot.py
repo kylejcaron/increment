@@ -151,7 +151,7 @@ def after_weeks(data: object, spec: Spec, weeks: int) -> object:
     later = np.flatnonzero(entered & ~np.isin(unit, unit[seen]))
     stand = later[np.unique(unit[later], return_index=True)[1]]
     moved, seen[stand] = day.number.copy(), True
-    moved[stand] = entry.number[stand] - 1
+    moved[stand] = np.floor(entry.number[stand]) - 1
     columns = {spec.date: moved, spec.exposed: entry.number}
     new = (nw.new_series(k, v, backend=frame.implementation) for k, v in columns.items())
     return frame.with_columns(*new)[np.flatnonzero(seen)].to_native()
