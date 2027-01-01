@@ -203,7 +203,7 @@ shape: (1, 2)
 | `no_error_on_scale` | The result has no error on this scale, so there is no estimate here. | Nothing to fix if the other scale has one, which it then counts on; otherwise leave it out. |
 | any other | The result's own reason is shown. | Read it there. |
 
-A clustered experiment or a switchback has no lift, so it counts on its difference alone. A percentile has a lift and no difference, so it counts on lifts alone and never in the total.
+A clustered experiment shows a lift, but with no error on the log scale the record cannot average it; a switchback has no lift it can average. Each counts on its difference alone. A percentile has a lift and no difference, so it counts on lifts alone and never in the total.
 
 A line or the total can have one of three reasons of its own. They are in `record.lines` and `record.shipped`, not in `to_frame()`:
 
@@ -297,7 +297,7 @@ With two runs the test gives a pooled point and no range, since a range needs th
 
 Long-term metrics, interleaved and encouragement designs, and results that are not of a randomized experiment are not read. Where the model of the effects cannot be integrated to the precision it needs, the scale has no forecast, and its reason is `model_not_integrated`.
 
-Simulated over 200 programmes for each setting, how often each range held its true value:
+Simulated over 200 programmes for each setting (a total counts only the programmes in which something launched), how often each range held its true value:
 
 - Ordinary experiments (10 of them, even arms of 5,000 each): the average difference's range held 95.0% of the time, the next difference's 99.5% and the total's 98.4%.
 - Precise experiments (control's spread a tenth as large): the next difference's range held 99.5% and the total's 96.0%.

@@ -297,7 +297,10 @@ def uneven_arms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "average difference, experiments with looks",
             "95.0%",
             near="Experiments with looks",
-            also=((LIMITS, "averages with looks held 95.0%"), (METHOD, "the averages held 95.0%")),
+            also=(
+                (LIMITS, "the average difference held 95.0%"),
+                (METHOD, "the average difference held 95.0%"),
+            ),
         ),
     },
 )

@@ -88,7 +88,7 @@ The hyperparameters are integrated on a grid over `(mu, s, b - s, p)`. Axes `s` 
 
 Given the hyperparameters, each true effect is a two-part Normal mixture with a closed-form mean and variance. Each node's posterior share weights those. `mu` is summarised by its mean and variance at each node of the other three axes. The next effect's ends are the quantiles of the mixture over all nodes. The total's point is the weighted sum of the effects, and given the hyperparameters the total is taken as Normal with the variance of that sum; its ends are the quantiles of that Normal mixed over the grid.
 
-Measured against the dense grid's three reference programmes (`tests/program_effects.json`): next ends within 0.07% of the width, chance above zero within 0.13 points, total's point within 0.01% of the width, total's ends within 13%. `fit` raises `ArithmeticError` when the density is not a number anywhere on the grid or an end of the next effect cannot be bracketed; the record then gives `model_not_integrated`. If only the total's numbers are not finite, the total is left out and the forecast stays. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`. One fit of the model alone takes a median 0.08 s on programmes of 2 to 25 experiments, and 3.3 s at 400 experiments.
+Measured against the dense grid's three reference programmes (`tests/program_effects.json`; none is a precise programme): next ends within 0.07% of the width, chance above zero within 0.13 points, total's point within 0.01% of the width, total's ends within 13%. On programmes whose effects lie 10 to 30 errors apart, the next effect's ends were up to 1.7% of the width from a finer grid at 10 experiments, and up to 4.4% at 30 (six programmes a setting). `fit` raises `ArithmeticError` when the density is not a number anywhere on the grid or an end of the next effect cannot be bracketed; the record then gives `model_not_integrated`. Beyond about a million errors between estimates the grid no longer resolves the narrow group, and the numbers it gives are not reliable. If only the total's numbers are not finite, the total is left out and the forecast stays. The reference, `tests/program_effects.json`, holds three programmes integrated on a dense grid by other code, checked within the tolerances of `tests/test_program_effects.py`. One fit of the model alone takes a median 0.08 s on programmes of 2 to 25 experiments, and 3.3 s at 400 experiments.
 
 ## 5. Experiments with looks
 
@@ -149,7 +149,7 @@ Each experiment has 10,000 units. Control's revenue has mean 10 and standard dev
 | uneven arms | 100 | alike | 9,000 : 1,000 | next difference, average lift |
 | with looks | 30 | alike; 30% of experiments read at five looks, stopping at the first with a finding | 5,000 : 5,000 | average difference |
 
-A range held when it contained its truth: for the average difference, the mean true difference of the experiments that have one; for the next difference, the true difference of one more experiment; for the average lift, `expm1(mean(log1p(lift)))` of the true lifts; for the total, units times true difference summed over the launched experiments. A range that could not be formed is left out of its share. With 200 programmes, a share near 95% is known to about 1.5 points either way.
+A range held when it contained its truth: for the average difference, the mean true difference of the experiments that have one; for the next difference, the true difference of one more experiment; for the average lift, `expm1(mean(log1p(lift)))` of the true lifts; for the total, units times true difference summed over the launched experiments. A range that could not be formed is left out of its share. With 200 programmes, a share near 95% is known to about 1.5 points either way. A total's share counts only the programmes in which something launched, so it rests on fewer.
 
 ## 11. Not carried
 
@@ -157,7 +157,7 @@ A range held when it contained its truth: for the average difference, the mean t
 - Traffic scaling of units. The caller says how many units each experiment had.
 - Counts by team.
 - An avoided loss for experiments that were not launched.
-- A correction for an experiment stopped at a look. Its estimate enters as measured; with looks, the averages held 95.0% in the track record's setting of 30 experiments.
+- A correction for an experiment stopped at a look. Its estimate enters as measured; in the track record's one setting of 30 experiments, 30% looked at five times, the average difference held 95.0%.
 - A widening of an average lift's error for skew, and a note for skewed arms.
 - A check that results measured a metric the same way before they are pooled.
 - An exact distribution for the total's sum. Given the hyperparameters, its ends are Normal, as in section 4.
