@@ -1,5 +1,6 @@
 """A condition on a unit's properties, and whether a unit meets it."""
 
+import datetime
 import hashlib
 import json
 import sys
@@ -127,6 +128,17 @@ def test_vary_by_refuses_a_date():
         bandit_weights(dates, **SAID, vary_by=["day"])
     assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
     assert caught.value.route
+
+
+def test_vary_by_refuses_dates_held_as_objects():
+    """Read as text they would name groups that no date passed to `for_unit` is in."""
+    table = TABLE.to_pandas()
+    days = [datetime.date(2026, 1, 1 + k % 2) for k in range(table.shape[0])]
+    table["day"] = pd.Series(days, dtype=object)
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(table, **SAID, vary_by=["day"])
+    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+    assert "days" in caught.value.route
 
 
 @pytest.mark.parametrize("cells", [[7, "b"], [True, 7, False, 3]])
@@ -1066,7 +1078,7 @@ def test_converting_pandas_units_to_polars_needs_no_pyarrow(monkeypatch):
     units = pd.DataFrame(
         {
             "id": pd.array([7, None], dtype="Int64"),
-            "plan": pd.array(["pro", None], dtype="string"),
+            "plan": pd.Series(["pro", None], dtype=object),  # pandas' own text needs pyarrow
         }
     )
 

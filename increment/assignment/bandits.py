@@ -8,6 +8,7 @@ import json
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from decimal import Decimal
 from hashlib import sha256
 from itertools import repeat
@@ -653,10 +654,14 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
             route = one_of("vary_by", columns)
             refuse("unknown_column", field="vary_by", value=name, allowed=columns, route=route)
         kind = kinds.get(name) if frame is None else holds(frame[name])
-        if kind == "category" and frame is not None and _mixes(frame[name]):
+        held = _kinds_held(frame[name]) if frame is not None and kind == "category" else set()
+        if len(held) > 1:
             route = f"arms=<the table with {name!r} as text>"
             reason = "its cells hold more than one kind of value, and a group splits on one kind"
             refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
+        if frame is not None and None in held:  # objects no unit's value could meet as text
+            dates = any(isinstance(cell, date) for cell in as_values(frame[name]))
+            kind = "time" if dates else None
         if kind in ("category", "number", "boolean"):
             continue
         if kind == "time":
@@ -668,11 +673,13 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
         refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
 
 
-def _mixes(column: nw.Series) -> bool:
-    """Whether a column of objects holds values of more than one kind, a missing cell aside."""
+def _kinds_held(column: nw.Series) -> set[str | None]:
+    """The kinds of value in a column of objects, a missing cell aside: `None` is a kind no
+    group splits on, such as a date. Empty for a column of another type.
+    """
     if column.dtype != nw.Object:
-        return False
-    return len({kind_of(cell) for cell in as_values(column) if cell is not None}) > 1
+        return set()
+    return {kind_of(cell) for cell in as_values(column) if cell is not None}
 
 
 def _table(
