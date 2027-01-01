@@ -1138,7 +1138,7 @@ def test_a_number_property_that_hands_out_the_arms_is_weighed_out():
     assert abs(w.expected["A"] - 0.30) <= 0.02
     assert abs(w.expected["B"] - 0.34) <= 0.02
     assert w.segments == ()
-    assert weighed_notes(w) == [("compared_within_property", {"properties": ["visits"]})]
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["visits"], "raw": []})]
 
 
 def test_a_third_arm_with_few_units_does_not_switch_off_a_property_that_hands_out_the_arms():
@@ -1160,7 +1160,9 @@ def test_a_third_arm_with_few_units_does_not_switch_off_a_property_that_hands_ou
     )
     w = bandit_weights(table, **SAID, vary_by=["visits"])
 
-    assert weighed_notes(w) == [("compared_within_property", {"properties": ["visits"]})]
+    assert weighed_notes(w) == [
+        ("compared_within_property", {"properties": ["visits"], "raw": ["C"]})
+    ]
     assert shares(w)["B"] > shares(w)["A"]
 
 
@@ -1184,7 +1186,9 @@ def test_an_arm_that_enters_late_does_not_cut_the_others_down_to_its_week():
     plain = bandit_weights(table, **SAID)
     w = bandit_weights(table, **SAID, vary_by=["week"])
 
-    assert weighed_notes(w) == [("compared_within_property", {"properties": ["week"]})]
+    assert weighed_notes(w) == [
+        ("compared_within_property", {"properties": ["week"], "raw": ["D"]})
+    ]
     assert w.segments == ()
     weighed = {arm["key"]: arm["weight_bps"] for arm in w.arms}
     raw = {arm["key"]: arm["weight_bps"] for arm in plain.arms}
@@ -1219,7 +1223,7 @@ def test_a_text_property_that_hands_out_the_arms_is_weighed_out():
     assert abs(w.expected["A"] - 0.500) <= 0.02
     assert abs(w.expected["B"] - 0.5825) <= 0.02
     assert w.segments == ()
-    assert weighed_notes(w) == [("compared_within_property", {"properties": ["plan"]})]
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["plan"], "raw": []})]
 
 
 def number_table(level):
@@ -1370,6 +1374,9 @@ def test_an_arm_seen_in_few_weeks_does_not_limit_the_others_to_those_weeks():
         assert w.expected[arm] == pytest.approx(centre(*weighed_rate(cells, arm)), abs=1e-9)
     for arm in ("D", "E"):
         assert w.expected[arm] == pytest.approx(plain.expected[arm], abs=1e-9)
+    assert weighed_notes(w) == [
+        ("compared_within_property", {"properties": ["week"], "raw": ["D", "E"]})
+    ]
 
 
 # Per-unit closed forms: a unit weighs the units of all arms in its bin over its arm's units there,
@@ -1479,7 +1486,9 @@ def test_arms_handed_out_by_two_properties_are_weighed_to_both():
         assert w.expected[arm] == pytest.approx(centre(mean, count), abs=1e-9)
     assert w.segments == ()
     assert shares(w)["B"] > shares(w)["A"]
-    assert weighed_notes(w) == [("compared_within_property", {"properties": ["plan", "device"]})]
+    assert weighed_notes(w) == [
+        ("compared_within_property", {"properties": ["plan", "device"], "raw": []})
+    ]
 
 
 # Units with no plan are a bin of their own: 600 units in each of free, none and pro.
@@ -1506,7 +1515,7 @@ def test_units_without_a_value_form_a_bin_of_their_own():
         assert mean == pytest.approx(hand, abs=1e-9)
         assert w.expected[arm] == pytest.approx(centre(mean, count), abs=1e-9)
     assert w.segments == ()
-    assert weighed_notes(w) == [("compared_within_property", {"properties": ["plan"]})]
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["plan"], "raw": []})]
 
 
 # Number goal on plan: A is 1.0 on pro (300 units) and 0.5 on free (100); B 0.5 on pro (100) and
