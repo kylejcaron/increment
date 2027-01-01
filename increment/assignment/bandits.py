@@ -12,7 +12,7 @@ from decimal import Decimal
 from hashlib import sha256
 from itertools import repeat
 from numbers import Number, Real
-from typing import NamedTuple, NoReturn, Unpack
+from typing import Any, NamedTuple, NoReturn, Unpack
 
 import narwhals as nw
 import numpy as np
@@ -121,7 +121,7 @@ class BanditWeights:
         *,
         values: str = "weights",
         backend: str | None = None,
-    ) -> object:
+    ) -> Any:
         """Each arm's weight, or expected value, for everybody and each group, or for each unit."""
         check_choice("values", values, ("weights", "expected"))
         arms = [arm["key"] for arm in self.arms]
