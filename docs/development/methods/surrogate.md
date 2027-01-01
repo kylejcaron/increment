@@ -119,13 +119,13 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 m ± sqrt(h² + t² · S̄)
 ```
 
-on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: [simulated](#the-checks-of-an-index), it held a further experiment's gap 0.98 or more of the time with four past experiments, and 0.95 with thirty. Where the gaps are equal to rounding, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
+on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: [simulated](#the-checks-of-an-index), it held a further experiment's gap 0.92 to 0.99 of the time. Where the gaps are equal to rounding, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
 
 **The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ r²/(v+t)`, `r` the residuals of the average and `F` the chi-square cdf (`slope.spread_mean`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
 
 **The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. Wherever the interval leaves out the null, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown.
 
-**On the row.** The note of a checked index and `print(index)` give the lifts' average and spread, the tenths count below from three experiments with two tenths to compare, the trend where its interval leaves out zero, and the arms beyond their own error. Under a verdict of a row that is `better`, `worse`, `no_worse`, `higher` or `lower`, the allowance is set beside the tipping gap `g`: it is enough to flip the finding where its lower end lies below `g < 0`, or its upper end above `g > 0`. The allowance is of average gaps, which can cancel across tenths. So where `u` of `m` experiments are uneven and `P(X ≥ u) < α` for `X` binomial `(m, α)`, a range that would not flip the finding says that the gap depends on the index. The tail already allows for how few experiments there are, so it has no minimum of its own: 2 uneven of 2 counts, though the row's note gives counts from three.
+**On the row.** The note of a checked index and `print(index)` give the lifts' average and spread, the tenths count below from three experiments with two tenths to compare, the trend where its interval leaves out zero, and the arms beyond their own error. Under a verdict of a row that is `better`, `worse`, `no_worse`, `higher` or `lower`, the allowance is set beside the tipping gap `g`: it is enough to flip the finding where its lower end lies below `g < 0`, or its upper end above `g > 0`. The allowance is of average gaps, which can cancel across tenths. So where `u` of `m` experiments are uneven and `P(X ≥ u) < α` for `X` binomial `(m, α)`, a range that would not flip the finding says that the gap depends on the index. Short of that, with fewer than three experiments to compare by tenths, it says that too few can show whether the gap depends on it. The tail already allows for how few experiments there are, so it has no minimum of its own: 2 uneven of 2 counts, though the row's note gives counts from three.
 
 **Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
 
@@ -141,7 +141,7 @@ Each experiment is read a second time, with each user's tenth of the index as a 
 
 What is ranked is `round(i / max|i| · 10⁹)`, with `i` the user's index. A table in memory and a warehouse add the same terms in another order and can differ in the last digits. The key gives such totals, and any within a billionth of the largest, one rank, so both ways in form the same tenths.
 
-`tenth` runs from 0, the lowest index, to 9. In tenth `k`, `control_gap` is `c_k`, control's mean outcome less its mean index, and `gap` is `g_k`, the effect on `y − I` with the treatment arms added up, with the error of its users alone. `index` is the mean index of all the tenth's users. Both sums below take a tenth only with an error and 50 users or more in each arm: a variance estimated on fewer is too poor to weigh by. Under a valid index the share of uneven experiments was up to 0.072 from 20 users on and up to 0.056 from 50 ([simulation](#the-checks-of-an-index)). A tenth left out keeps its own gap, error and reason.
+`tenth` runs from 0, the lowest index, to 9. In tenth `k`, `control_gap` is `c_k`, control's mean outcome less its mean index, and `gap` is `g_k`, the effect on `y − I` with the treatment arms added up, with the error of its users alone. `index` is the mean index of all the tenth's users. Both sums below take a tenth only with an error and 50 users or more in each arm: a variance estimated on fewer is too poor to weigh by. Under a valid index the share of uneven experiments was up to 0.072 with 20 users in each arm and up to 0.058 with 50 ([simulation](#the-checks-of-an-index)). A tenth left out keeps its own gap, error and reason.
 
 - **Where they add up.** Wherever every tenth with users has both arms, the experiment's gap is `Σ_k (n_tk / n_t)(g_k + c_k) − Σ_k (n_ck / n_c) c_k`. It is not an average of the `g_k` alone, since a change can move users between tenths.
 - **Uneven** (`uneven`). Cochran's test of one gap across the tenths, per experiment (`pool.spread_of`), counted over the experiments with two tenths or more.
@@ -301,9 +301,9 @@ The worlds: the index is **valid**; its weights are **confounded** and past effe
 
 ### The checks of an index
 
-Seed 0, run at commit `94bad4600`, with [simulate_index_checks.py](https://github.com/kylejcaron/increment/blob/94bad460025d020b0d4d164be9094ced2f02c51b/scripts/simulate_index_checks.py). Where nothing is wrong, the share of intervals that leave out zero should be 0.05.
+Seed 0, run at commit `94bad4600`, with [simulate_index_checks.py](https://github.com/kylejcaron/increment/blob/94bad460025d020b0d4d164be9094ced2f02c51b/scripts/simulate_index_checks.py). Where nothing is wrong, the share of intervals that leave out zero should be 0.05. `python -m validation surrogate_checks` measures the figures of the guide again.
 
-**Tenths.** Twelve past experiments a check, 200,000 past users unless said. "Uneven" is the share of experiments whose tenths differ; "trend" the share of checks whose trend leaves out zero. 5,000 checks in the first seven rows, 1,000 in the others.
+**Tenths.** Twelve past experiments a check, 50,000 past users unless said. "Uneven" is the share of experiments whose tenths differ; "trend" the share of checks whose trend leaves out zero. 5,000 checks in the first seven rows, 1,000 in the others.
 
 | Index valid, unless the row says | Users per experiment | Uneven | Trend |
 |---|---|---|---|
@@ -317,9 +317,9 @@ Seed 0, run at commit `94bad4600`, with [simulate_index_checks.py](https://githu
 | Normal columns, 5,000 past users | 20,000 | 0.052 ±0.002 | 0.047 ±0.007 |
 | The same gap of 0.1 in every tenth | 20,000 | 0.045 ±0.002 | 0.045 ±0.007 |
 | A bend in the outcome, both arms alike | 20,000 | 0.054 ±0.002 | 0.059 ±0.007 |
-| A gap that grows with the index | 20,000 | 1.000 ±0.000 | 1.000 ±0.000 |
+| A gap that falls with the index and cancels on average, a scored column | 20,000 | 1.000 ±0.000 | 1.000 ±0.000 |
 
-Small, unequal experiments stay a little above 0.05. With tenths taken from 20 users in each arm their uneven share reached 0.072, which is why a tenth needs 50. A gap that is the same in every tenth is for the average to show, and a bend that both arms share cancels.
+Small, unequal experiments stay a little above 0.05. In a separate run of 8,400 experiments a case, with tenths taken from 20 users in each arm, their uneven share reached 0.072, and from 50 at most 0.058, which is why a tenth needs 50. A gap that is the same in every tenth is for the average to show, and a bend that both arms share cancels.
 
 **Other users.** An index fitted on 2,500 users and checked on 2,500 alike, 5,000 times: the level's interval left out zero in 0.045 ±0.003 with Normal columns, and the weights' intervals in 0.044 to 0.054 with Normal columns, the guide's shop or lognormal spend, but for the weight of lognormal spend, 0.066 ±0.004. The numbers of one check move together: two or more of its four weights, the constant included, left out zero in 0.068 ±0.006 of checks for shop users, as `python -m validation surrogate_checks` measures.
 

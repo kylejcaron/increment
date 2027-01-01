@@ -146,7 +146,7 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **The gap**: how much larger the outcome's lift was than the index's; `diff gap` the same for differences. Several treatment arms get a row each; the experiment's row, average, spread and allowance add them up, so two arms' opposite gaps cancel: read each arm's row and the share beyond its error.
 - **The level**: control's mean outcome over its mean index, less one.
 - **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
-- **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
+- **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, and compared where each arm has 50 users or more, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
 
 To judge a check, look at four things:
@@ -168,7 +168,7 @@ None if gap is None else round(gap, 4), [round(end, 4) for end in allowed]
 (-0.0033, [-0.0133, 0.0235])
 ```
 
-The interval stays above zero unless the outcome's ratio is over 0.33% below the index's, and four experiments cannot rule out 1.3% below. `tipping_gap` is empty where the interval already holds zero. “No more than chance can explain” is a test; the allowance is wider, as few experiments cannot rule a spread out. It is not a 95% interval: in a simulation it held a new experiment's gap 98 of 100 or more with four past experiments, and 95 of 100 with thirty.
+The interval stays above zero unless the outcome's ratio is over 0.33% below the index's, and four experiments cannot rule out 1.3% below. `tipping_gap` is empty where the interval already holds zero. “No more than chance can explain” is a test; the allowance is wider, as few experiments cannot rule a spread out. It is not a 95% interval: in a simulation it held a new experiment's gap in about 98 of 100 runs or more with four past experiments, and in 92 of 100 with thirty that differ by half their own error.
 
 One in four beyond chance proves little. If the check fails for one kind of change, do not read that kind through this index. Averages and spread start at three experiments, the allowance at four.
 
@@ -231,7 +231,9 @@ users in tenths of the index: mean outcome beside mean index
 ...
 ```
 
-The weights' numbers move together, so two of four beyond chance is no proof of a change: with nothing changed, two or more of the four, the constant included, were in 7 of 100 simulated checks, and the weight of lognormal spend in 7 of 100. `older_index` is checked here, a stand-in for yours.
+The weights' numbers move together, so two of four beyond chance is no proof of a change: with nothing changed, two or more of the four, the constant included, were in 7 of 100 simulated checks. `older_index` is checked here, a stand-in for yours.
+
+The weight of a column with a long tail is flagged a little more often than chance says: lognormal spend was in 7 of 100.
 
 ## Which users a row counts
 
@@ -241,7 +243,7 @@ A row needs every column of the index, over the same window as the past users ha
 - **A warehouse.** Give an `incr.Exposures` with a measure for each column, named as in the index. Users whose window is not over are left out. To fit, fetch rows first: `exposures.units().to_pyarrow()`.
 - **A table by user and day.** Pass `days=`, the window of the columns: `incr.long_term(index, days=14)`. Each column is added up over the user's first `days`, so a yes/no column must be 1 on one day at most. A transformed column is added up wrongly, and an index with a covariate cannot be read this way.
 
-In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. `inputs_shift` is the shift of a [check](#check-the-index-on-past-experiments), for this experiment; users like the past ones read near 0, and with 14 Normal columns and 1,000 of them in control, below about 0.1 in 95 of 100 simulated runs.
+In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. `inputs_shift` is the shift of a [check](#check-the-index-on-past-experiments), for this experiment; users like the past ones read near 0, and with 14 columns and 1,000 users in control, 95 of 100 simulated runs read below 0.1.
 
 ## What should decide
 
@@ -378,7 +380,7 @@ With Normal inputs the interval was about three quarters as wide as waiting's. S
 
 In six worlds with a wrong index, with 16,000 users in each past experiment, twelve experiments showed the fault, in the average gap or the spread, in 79% of checks or more; three in 37% to 74%. For scale, one of the faults added 0.10 on average to an outcome with a mean of 8. Smaller faults, noisier outcomes or smaller experiments are seen less often.
 
-A valid index can fail a check, its fitted weights being off. With 50,000 past users and experiments of 20,000, tenths differed beyond chance in 5 of 100 experiments, as chance would have it.
+A valid index can fail a check, its fitted weights being off. It checked clean from 5,000 past users with experiments of 20,000, and from 50,000 with experiments of 200,000. With 50,000 past users and experiments of 20,000, tenths differed beyond chance in 5 of 100 experiments, as chance would have it.
 
 ## Limits and cost
 

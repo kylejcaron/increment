@@ -343,8 +343,8 @@ def _past(metric: str, notes: "Sequence[cells.Note]", scale: str, gap: float) ->
         )
     elif not details["tenths_shown"]:  # silence of the tenths is no reassurance
         verdict = (
-            "that would not flip it, but too few of them had enough users to show whether the "
-            "gap depends on the index"
+            "that would not flip it, but too few of them can show whether the gap depends on "
+            "the index"
         )
     else:
         verdict = "that would not flip it"

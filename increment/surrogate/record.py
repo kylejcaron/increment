@@ -388,7 +388,8 @@ class IndexCheck(Printed):
         elif self.tenths:
             lines.append(
                 f"no past experiment has two tenths of users by the index with {_TENTH_FEWEST} "
-                "users or more in each arm, so whether the gap depends on the index is not shown"
+                "users or more in each arm and a spread, so whether the gap depends on the index "
+                "is not shown"
             )
         if trend := self._trend_said():
             lines.append(trend)

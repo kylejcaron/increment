@@ -12,23 +12,18 @@ from validation._report import Figure, Measured, share, study
 
 GUIDE, LIMITS = "docs/guides/long-term.md", "docs/limitations.md"
 HELD, NEAR = "held a new experiment's gap", "The weights' numbers move together"
+BESIDE = ((LIMITS, "Where exactly"),)
 Z = NormalDist().inv_cdf(0.975)
 PAST, PART = 50_000, 2_500  # past users of an index; users in each part of a check
-CELLS = [(s, u) for s in (0.0, 0.5, 1.0, 3.0) for u in (False, True)]
 
 
-def _covered(rng: np.random.Generator, past: int, spread: float, *, unequal: bool) -> bool:
-    """Whether a further experiment's gap falls inside the allowance of `past` experiments."""
-    if unequal:
-        sizes = np.exp(rng.uniform(np.log(800.0), np.log(80_000.0), past)).round().astype(int)
-    else:
-        sizes = np.full(past, 16_000)
-    se = np.sqrt(16_000 / sizes)
-    diff = spread * rng.normal(size=past) + se * rng.normal(size=past)
+def _covered(rng: np.random.Generator, past: int, spread: float) -> bool:
+    """Whether a further gap falls inside the allowance of `past` experiments, each of error 1."""
+    diff = rng.normal(0.0, np.hypot(spread, 1.0), past)
     # the log and level fields are not used here
     gaps = tuple(
-        ExperimentGap(f"e{k}", 1, n // 2, n - n // 2, float(d), float(e), None, None, None, None)
-        for k, (n, d, e) in enumerate(zip(sizes.tolist(), diff, se, strict=True))
+        ExperimentGap(f"e{k}", 1, 8_000, 8_000, float(d), 1.0, None, None, None, None)
+        for k, d in enumerate(diff)
     )
     ends = IndexCheck("y", ("s1",), 0.0, (1.0,), 0.05, None, (), gaps).new_gap("diff")
     assert ends is not None  # four past experiments or more
@@ -37,21 +32,19 @@ def _covered(rng: np.random.Generator, past: int, spread: float, *, unequal: boo
 
 
 @study(
-    runs=2000,
+    runs=10_000,
     figures={
-        "four": Figure(GUIDE, "four past", "98 of 100", kind="at least", near=HELD),
-        "thirty": Figure(GUIDE, "thirty past", "95 of 100", near=HELD),
-        "least": Figure(LIMITS, "least, a hundred past", "92 of 100", near="Where exactly"),
+        "four": Figure(GUIDE, "four past", "98 of 100", kind="at least", near=HELD, also=BESIDE),
+        "thirty": Figure(GUIDE, "thirty past", "92 of 100", near=HELD, also=BESIDE),
     },
 )
 def allowance(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    four = [_covered(rng, 4, s, unequal=u) for _ in range(runs) for s, u in CELLS]
-    thirty = [_covered(rng, 30, s, unequal=u) for _ in range(runs) for s, u in CELLS]
-    least = [_covered(rng, 100, 0.5, unequal=False) for _ in range(runs)]
+    # The spread at which each number of experiments held it least, in the method note's table.
+    four = [_covered(rng, 4, 1.0) for _ in range(runs)]
+    thirty = [_covered(rng, 30, 0.5) for _ in range(runs)]
     return {
         "four": share(sum(four), len(four)),
         "thirty": share(sum(thirty), len(thirty)),
-        "least": share(sum(least), len(least)),
     }
 
 
@@ -116,7 +109,7 @@ def shop_checks(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return {"shop": share(hits, runs)}
 
 
-@study(runs=2000, figures={"spend": Figure(GUIDE, "lognormal spend", "7 of 100", near=NEAR)})
+@study(runs=2000, figures={"spend": Figure(GUIDE, "lognormal spend", "7 of 100", near="long tail")})
 def lognormal_checks(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     hits = sum(
         _flags(rng, _lognormal, "y", ["s1", "s2"], ["x"]).get("s1", False) for _ in range(runs)
