@@ -1,6 +1,6 @@
 """Traffic: the units new to an experiment on each day, read from entry events or typed."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import polars as pl
 import pytest
@@ -8,6 +8,8 @@ import pytest
 import increment as incr
 from increment.errors import InvalidArgument, OutOfRange, Unsupported
 from increment.traffic import days_for
+
+from .warehouse_support import ZONE, connect
 
 # Unit 1 comes a second before midnight and again two days later; unit 2 at the next midnight;
 # unit 3's earlier row comes later in the table; a row without a unit or a time counts for
@@ -44,6 +46,37 @@ def test_each_unit_counts_on_the_first_day_it_came(kind, library):
     assert (traffic.days, traffic.new) == (5, NEW)
     halved = incr.Traffic.from_data(visits(kind), unit="user", date="at", holds=0.5)
     assert halved.new == tuple(2 * n for n in NEW)  # a table of half the traffic counts twice
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", ["times", "dates", "zoned"])
+def test_a_warehouse_table_gives_the_traffic_of_the_same_rows_in_memory(kind):
+    frame = visits(kind)
+    if kind == "zoned":  # the zone a warehouse can hold; the instants are those of the times
+        frame = frame.with_columns(pl.col("at").dt.convert_time_zone(ZONE))
+    table = connect().create_table("visits", frame.to_arrow())
+    stored = incr.Traffic.from_data(table, unit="user", date="at")
+    assert (stored.days, stored.new) == (5, NEW)
+    halved = incr.Traffic.from_data(table, unit="user", date="at", holds=0.5)
+    assert halved.new == tuple(2 * n for n in NEW)
+
+
+@pytest.mark.integration
+def test_exposures_are_read_through_their_table():
+    log = connect().create_table("log", visits("times").with_columns(arm=pl.lit("a")).to_arrow())
+    exposures = incr.Exposures(
+        log, unit="user", arm="arm", exposed="at", start="2025-03-01", observed_through="2025-03-06"
+    )
+    with pytest.raises(Unsupported) as refused:
+        incr.Traffic.from_data(exposures, unit="user", date="at")
+    route = refused.value.route
+    assert (refused.value.field, "from 2025-03-01" in route, "date='at'" in route) == (
+        "data",
+        True,
+        True,
+    )
+    since = log.filter(log.at >= datetime(2025, 3, 1))  # the rows the route names
+    assert incr.Traffic.from_data(since, unit="user", date="at").new == NEW
 
 
 SUMMARY = incr.summarize(

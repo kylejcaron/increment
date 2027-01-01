@@ -357,6 +357,76 @@ def test_under_looks_the_last_look_reads_the_units_planned_and_a_day_earlier_few
     assert counted(table, spec, plan.days) >= plan.n_total > counted(table, spec, plan.days - 1)
 
 
+@pytest.mark.integration
+def test_a_measure_with_days_in_a_warehouse_counts_its_wait():
+    entered = np.repeat(np.arange(len(NEW_USERS)), NEW_USERS)
+    unit, begin = np.arange(len(entered)), datetime(2025, 3, 3)
+    at = [begin + timedelta(days=int(day), hours=9) for day in entered]
+    users = pl.DataFrame({"id": unit, "arm": np.where(unit % 2, "treatment", "control"), "at": at})
+    paid = [begin + timedelta(days=int(day) + 2, hours=10) for day in entered]
+    sales = pl.DataFrame(
+        {"id": unit, "amount": np.random.default_rng(2).gamma(2.0, 5.0, len(unit)), "ts": paid}
+    )
+    # The events table is read to a day past the log's last.
+    last = pl.DataFrame(
+        {"id": [-1], "amount": [0.0], "ts": [begin + timedelta(days=len(NEW_USERS) + 5)]}
+    )
+    con = connect()
+    log = con.create_table("users", users.to_arrow())
+    events = incr.measure.Events(
+        con.create_table("sales", pl.concat([sales, last]).to_arrow()), time="ts"
+    )
+
+    def exposures(days):
+        return incr.Exposures(
+            log,
+            unit="id",
+            arm="arm",
+            exposed="at",
+            start=begin.date(),
+            observed_through=begin.date() + timedelta(days=days - 1),
+            measures={
+                "spent": incr.measure.total(events, "amount", days=7),
+                "ever": incr.measure.total(events, "amount"),  # no window
+            },
+        )
+
+    traffic = incr.Traffic.from_data(log, unit="id", date="at")
+    read_all = exposures(len(NEW_USERS))
+    plan = incr.sample_size(
+        Baseline.from_data(read_all, incr.mean("spent"), control="control"),
+        lift=0.3,
+        traffic=traffic,
+    )
+
+    def counted_there(days):
+        frame = incr.analyze(exposures(days), metrics=[incr.mean("spent")], control="control")
+        frame = frame.to_frame(detail="full")
+        return int(frame["n_control"][0] + frame["n_treatment"][0])
+
+    assert counted_there(plan.days) >= plan.n_total > counted_there(plan.days - 7)
+    middle = Baseline.from_data(read_all, incr.quantile("spent", 0.5), control="control")
+    dated = incr.sample_size(middle, lift=0.3, traffic=traffic)
+    assert dated.days - dated.entry_days == 6
+
+    def codes(plan):
+        return [note.code for note in plan.notes]
+
+    assert "window_not_counted" not in codes(plan) + codes(dated)
+    # A measure without days, read from the log: no wait, and the log said so, so no note.
+    ever = Baseline.from_data(read_all, incr.mean("ever"), control="control")
+    plain = incr.sample_size(ever, lift=0.3, traffic=traffic)
+    assert (plain.days == plain.entry_days, "window_not_counted" in codes(plain)) == (True, False)
+    # The same metric typed: nothing given shows a window, which may sit on its measure.
+    typed = incr.sample_size(
+        Baseline.mean(10.0, 10.0),
+        incr.Spec(metrics=[incr.mean("spent")]),
+        lift=0.3,
+        traffic=traffic,
+    )
+    assert "window_not_counted" in codes(typed)
+
+
 def test_a_baseline_read_with_a_window_counts_its_wait_without_a_spec():
     table, spent = days_log(), incr.mean("spent", days=7)
     summed = incr.summarize(table, incr.Spec(metrics=[spent], **DAYS))

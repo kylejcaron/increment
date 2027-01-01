@@ -9,6 +9,7 @@ name in the events table as in the exposures.
 
 from dataclasses import KW_ONLY, dataclass
 
+from increment.days import waited
 from increment.errors import check_choice, check_count, refuse
 from increment.stored import check_table, name_of
 from increment.warehouse.statement import check_column
@@ -72,7 +73,7 @@ class Measure:
     @property
     def last(self) -> int:
         """The last day after exposure that the value depends on."""
-        return self.first if self.after is None else self.after - 1
+        return waited(self.first, self.after)
 
     def __repr__(self) -> str:
         """The call that makes it, with the table's name in place of its columns."""

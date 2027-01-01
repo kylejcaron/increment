@@ -100,6 +100,28 @@ def pilot(
     return summary, source.cubes, waiting
 
 
+def traffic(data: object, unit: str, date: str) -> pa.Table:
+    """The units first seen on each day of a table of entry events, and its last day, with 0."""
+    if isinstance(data, Exposures):
+        end = data.end or "its last day"
+        rows = f"<the rows of its table from {data.start} to {end}>"
+        route = f"incr.Traffic.from_data({rows}, unit={data.unit!r}, date={data.exposed!r})"
+        reason = "its start, end and trigger choose units, and traffic is every unit that came"
+        refuse("unsupported", field="data", value=repr(data), route=route, reason=reason)
+    check_column("unit", unit, data)
+    check_column("date", date, data, "time")
+    query = Statement(connection([data]))
+    # In UTC, as `_LazyTable.entry_day` takes it: a session has a clock of its own.
+    day = local_day(query.instant(data[date]), timedelta(0))
+    rows = data.select(unit=data[unit], day=day)
+    rows = query.step("entries", rows.filter(rows.unit.notnull(), rows.day.notnull()))
+    firsts = query.step("first_days", rows.group_by("unit").aggregate(day=rows.day.min()))
+    counts = firsts.group_by("day").aggregate(new=firsts.count())
+    last = rows.aggregate(day=rows.day.max(), new=ibis.literal(0, "int64"))
+    query.step("traffic", counts.union(last.filter(last.day.notnull())))
+    return query.run()
+
+
 def _summed(
     data: object, spec: Spec, by: object, needs: Mapping[str, Needs]
 ) -> "_LazyTable | _Exposed":

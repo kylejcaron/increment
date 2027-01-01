@@ -3,7 +3,9 @@
 A unit's value (a schedule, a prior) carries `kind`, the word it is served by, and `to_dict()`, plain
 data its unit's `load` reads back; the kinds of design.py are the core's own to load. A design or a
 data source that already says which columns are which carries `declares`, such as
-{"arm": "variant", "control": "control"}.
+{"arm": "variant", "control": "control"}. A data source that measures its units after exposure, such
+as an `Exposures`, carries `measures`: name -> a value whose `last` is the last day after exposure it
+waits for.
 """
 
 from collections.abc import Callable, Iterable
@@ -115,6 +117,9 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     # the metrics read from now on, only on the units that `previous` held.
     "look": ("reading", "spec", "previous", "freeze", "sizes"),
     "solve": ("request",),  # a planning.Request -> planning.Plan, or the unit's own result
+    # of a warehouse's table of entry events -> pyarrow: day, new units first seen then; the last
+    # day of any row too, with 0
+    "traffic": ("data", "unit", "date"),
     # of a plan of looks -> (share of its units come, chance to stop there) at each; they add to 1
     "stops": ("request", "plan"),
     "baseline": ("data", "metric", "spec"),  # -> a value with a kind, which `solve` is found by

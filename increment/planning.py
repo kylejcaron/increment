@@ -818,10 +818,12 @@ def _wait(baseline: object, spec: Spec, metric: Metric | None) -> int | None:
     pilot = getattr(baseline, "pilot", None)
     read_as = [metric, pilot and pilot.metric]
     given = [one for one in [*(spec.metrics or ()), *read_as] if one is not None]
-    if getattr(pilot, "wait", None) is None and not any(map(windowed, given)):
+    if (pilot is None or pilot.wait is None) and not any(map(windowed, given)):
         return None
     decides = [one for one in spec.metrics or () if one.role in ("primary", "guardrail")]
-    return max((wait_of(one) for one in [*decides, *read_as] if one is not None), default=0)
+    waits = [wait_of(one) for one in [*decides, *read_as] if one is not None]
+    waits += [pilot.wait] if pilot and pilot.wait else []  # of its measures in a warehouse
+    return max(waits, default=0)
 
 
 def _dated(request: Request, plan: Plan, traffic: Traffic | None) -> Plan:

@@ -8,11 +8,14 @@ from dataclasses import dataclass, field
 from numbers import Integral, Real
 from typing import NoReturn
 
+import narwhals as nw
 import numpy as np
 
+from increment import _units
 from increment.columns import absent, numbered, open_table
 from increment.days import MOST_DAYS, entry_line
 from increment.errors import check_number, keep, refuse, to_float
+from increment.reading import source_of
 from increment.summary import Summary
 from increment.tables import as_call
 
@@ -102,9 +105,10 @@ class Traffic:
             route = "incr.Traffic.weekly(<units new to the experiment a week>)"
             reason = "a summary holds no days"
             refuse("unsupported", field="data", value=data, route=route, reason=reason)
-        # Both before any row is read.
+        # Both before any row is read, or any query sent.
         holds, shares = _share("holds", holds, HOLDS), _shares(enrolled)
-        days, new = _in_memory(data, unit, date)
+        read = _stored if source_of(data) else _in_memory
+        days, new = read(data, unit, date)
         return cls(new=_daily(days, new, holds), enrolled=shares, holds=holds)
 
     def __repr__(self) -> str:
@@ -237,6 +241,15 @@ def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarr
     first = np.full(unit_of.max() + 1, np.iinfo(np.int64).max)
     np.minimum.at(first, unit_of, day)
     return np.append(first, day.max()), np.append(np.ones(len(first)), 0.0)
+
+
+def _stored(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray]:
+    """The same from a warehouse, whose unit counts the new units of each day."""
+    found = _units.require(source_of(data), "traffic")(data, unit, date)
+    if not len(found):
+        _refuse_empty()
+    column = nw.from_native(found["day"], series_only=True)
+    return entry_line(column, "date").number.astype(np.int64), found["new"].to_numpy()
 
 
 def _refuse_empty() -> None:
