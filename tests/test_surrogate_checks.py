@@ -67,8 +67,8 @@ def test_the_shift_and_the_tipping_gap_are_the_same_from_every_way_in():
     # The same users at a look: the table carries the arrival order that the look reads.
     arrived = table.with_columns(user=pl.int_range(len(table)), exposed=pl.int_range(len(table)))
     look = incr.analyze(arrived, metrics=[metric], **PLAN).rows[0]
-    # its own interval is wider than the one of a single readout, and so is its gap's end
     assert look.extra["tipping_gap"] == pytest.approx(1 / (1 + look.lift_lower) - 1, rel=1e-12)
+    assert want[1] < look.extra["tipping_gap"] < 0  # a look's interval is wider: nearer to a flip
     shift = incr.surrogate.check(index, {"a": table}, **ARMS).experiments[0].shift
     assert [look.extra["inputs_shift"], shift] == pytest.approx([want[0]] * 2, rel=1e-9)
 
