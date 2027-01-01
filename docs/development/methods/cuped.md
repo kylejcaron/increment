@@ -410,19 +410,11 @@ With whole clusters a covariate is fitted to the clusters' totals, not to the us
 
 The fit solves Σ z_k (N_k − D_k z_k′b) = 0, one row per cluster (`least_squares.in_totals`), with an HC2 error (the CR2 error of the users' regression) and Bell and McCaffrey's degrees of freedom. The clusters are fitted in an order of their values, so a segment's row is the same as when it is analysed alone.
 
-Refusals come in the order the code checks them: a negative denominator (`nonpositive_denominator`); fewer than 3 clusters in an arm, or the two arms together below the covariate's columns plus 4 (`too_many_covariates`); redundant columns (`redundant_covariates`); a cluster that leaves the fit alone (`high_leverage`).
+Refusals come in the order the code checks them: the cluster checks; a gap the covariate may not have (`missing_covariate`); a negative denominator (`nonpositive_denominator`); fewer than 3 clusters in an arm, or the two arms together below the covariate's columns plus 4 (`too_many_covariates`); redundant columns (`redundant_covariates`); a cluster that leaves the fit alone (`high_leverage`); degrees of freedom below 1 (`too_many_covariates`).
 
 Over whole arms a note says when a covariate's gaps differ by arm (`covariate_gaps_differ_by_arm`); its test covers every pair of arms.
 
 The row is labelled experimental. The label lifts when a simulation publishes a coverage table, and none does yet.
-
-### Measured before building
-
-| Finding | What the build does |
-|---|---|
-| The note `covariate_imbalance` keeps one shape: `difference` and `se` None, as several covariates give | Its test is the regression's Hotelling test, in `regression.hotelling` |
-| A summary saved before this change loads and answers as before; a covariate over its clusters is refused as other summed data is | `refuse_summed` |
-| A summary's clusters reach the spec only for a metric with a covariate | Other metrics answer as before, with a posterior under `prior=` |
 
 ## 12. Published procedures
 

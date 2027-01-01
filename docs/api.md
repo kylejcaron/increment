@@ -213,7 +213,7 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0
 
 ## 7. What if the events are in a warehouse?
 
-Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent. For means, conversions and ratios only totals come back; percentiles, several covariates, a category as covariate and looks fetch a row per user ([how much that is](guides/warehouse.md)).
+Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent. For means, conversions and ratios only totals come back, except a covariate with whole clusters, which fetches a row per cluster; percentiles, several covariates, a category as covariate and looks fetch a row per user ([how much that is](guides/warehouse.md)).
 
 <details>
 <summary>The same users as two warehouse tables, in DuckDB</summary>

@@ -45,7 +45,7 @@ In a warehouse one number as covariate needs only totals. Several, a category or
 
 `trend=`, percentiles and `method="exact"` take no covariate.
 
-With whole clusters, each cluster's mean per user of a covariate adjusts the estimate, and the error counts how much each cluster pulls the fit. Each arm needs 3 clusters, and the two arms together need the covariate's columns plus 4. A covariate is a number. `"mean"` suits gaps that fall about equally often in every arm; the note `covariate_gaps_differ_by_arm` says when they do not. `"zero"` only when no value means zero in every arm. From a warehouse it reads one row per cluster, not per user; a summary keeps those rows and gives the same numbers. At a million households a call took 5.9 s and a saved summary 86 MB. With clusters the adjustment is experimental: no coverage table is published for it yet.
+With whole clusters, each cluster's mean per user of a covariate adjusts the estimate, and the error counts how much each cluster pulls the fit. Each arm needs 3 clusters, and the two arms together need the covariate's columns plus 4. A covariate is a number. `"mean"` suits gaps that fall about equally often in every arm; the note `covariate_gaps_differ_by_arm` says when they do not. `"zero"` only when no value means zero in every arm. A store's own number goes on each of its customers' rows, and a store without a value gets the average of all users. The note cannot fire for an arm of fewer than 7 stores, even when every treated store lacks the covariate (at 6 the exact chance is 0.0022, above 0.001); with `"zero"` and 3 stores, nothing warns of a false +136%. From a warehouse it reads one row per cluster, not per user; a summary keeps those rows and gives the same numbers. At a million households a call took 2.66 s and a saved summary 86 MB. With clusters the adjustment is experimental: no coverage table is published for it yet.
 
 ```python
 import polars as pl
@@ -80,4 +80,4 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 note: spend new: with 8 clusters in both arms, intervals can be too narrow
 ```
 
-The lift runs from -1.6% to 25.9% on 4.1 degrees of freedom, as R's `clubSandwich` gives for these stores.
+The lift runs from -1.6% to 25.9% on 4.1 degrees of freedom, as R's `clubSandwich` gives for these stores. The table's control and treatment are plain averages: 10.37 to 11.07 is +6.8%, beside an adjusted effect of +11.2%.
