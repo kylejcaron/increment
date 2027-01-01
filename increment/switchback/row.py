@@ -313,10 +313,10 @@ def _few_windows(panel: Panel, rests: Mapping) -> Iterable[Note]:
 def few_events(panel: Panel, measure: PeriodValues, arm: str) -> Iterable[Note]:
     """Of a conversion whose arms hold uneven shares of the windows, an uneven coin or a fixed
     count: the rarer arm has few windows with an event, or few without one, and then the interval
-    misses on one side. Paired orders hold even shares, so never."""
+    misses on one side. Only a coin leaves units out (§2.5); paired orders hold even shares."""
     if measure.kind != "conversion":
         return
-    rows = kept(panel, arm)
+    rows = kept(panel, arm) if panel.law.coin else slice(None)
     sizes = {one: int(panel.holds(one)[rows].sum()) for one in (panel.law.control, arm)}
     fewer, more = sorted(sizes, key=sizes.get)
     events = int(measure.outcome.values[rows][panel.holds(fewer)[rows]].sum())

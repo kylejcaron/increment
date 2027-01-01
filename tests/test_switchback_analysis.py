@@ -447,6 +447,32 @@ def test_a_cycle_of_64_periods_treats_every_position_in_some_schedule():
     assert (np.array(last) != 0).any(axis=0).all()
 
 
+def test_a_schedule_counts_once_where_two_of_its_points_of_change_meet():
+    """One event in 4 units of 2 cycles, 2 of 4 periods treated. The schedules rule out every effect
+    above 0.222 (the enumerator), so the upper end is Student's t's, 0.0625 (1 + t), and not 0.5."""
+    law = FixedCount(periods=4, treated={"b": 2}, shared=False, **ONE)
+    schedule = scheduled(law, cycles=2)
+    table = schedule.to_frame("polars").with_columns(step=0)
+    table = table.with_columns(y=pl.Series([float(i == 3) for i in range(len(table))]))
+    values, seen = coded(table, schedule)
+    assert all(p_of(plain(law), seen, "b", values, tau) < 0.05 for tau in (0.23, 0.4, 0.4999))
+    row = incr.analyze(table, design=schedule, metrics=[incr.mean("y")]).rows[0]
+    assert row.diff_upper == pytest.approx(0.0625 * (1 + stats.t.isf(0.025, 3)), rel=1e-9)
+
+
+def test_rare_events_of_one_window_an_arm_a_store_are_a_caution():
+    """One cycle of 1 treated period in 4: no store has two treated windows, and the rare events of
+    all of them count."""
+    law = FixedCount(periods=4, treated={"b": 1}, shared=False, **ONE)
+    schedule = scheduled(law, cycles=1, units=[f"u{i:02d}" for i in range(20)])
+    table = schedule.to_frame("polars").with_columns(step=0)
+    table = table.with_columns(event=pl.Series([i % 13 == 0 for i in range(len(table))]))
+    result = incr.analyze(table, design=schedule, metrics=[incr.conversion("event")])
+    (note,) = [one for one in result.notes if one.code == "few_events"]
+    events = table.filter(arm="b")["event"].sum()
+    assert note.details == {"arm": "b", "windows": min(events, 20 - events)}
+
+
 def test_a_null_ruled_out_inside_the_interval_settles_no_direction():
     """Found by search with the enumerator: p = 10/256 at 0, yet at -1 it is at least 1/20, so the
     interval holds 0. The row keeps its p-value, finds no direction, and says why."""

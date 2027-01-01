@@ -612,11 +612,15 @@ def _end(pieces: Pieces, se: float, side: str, level: float, toward: int) -> flo
     total += weight[member(np.arange(len(p)), np.full(len(p), far))].sum()
     order = np.argsort(-np.abs(at), kind="stable")
     owners, at = owners[order], at[order]
+    # Roots within a relative 1e-12 of each other are one point: a schedule and its mirror tie.
+    # A schedule with two of its roots on one point counts there once.
+    point = np.cumsum(np.r_[True, np.abs(np.diff(at)) > 1e-12 * np.abs(at[1:])])
+    once = np.sort(np.unique(point * len(p) + owners, return_index=True)[1])
+    owners, at, point = owners[once], at[once], point[once]
+    starts = np.flatnonzero(np.r_[True, np.diff(point) > 0])
     outside = member(owners, at * (1 + 1e-7))
     inside = member(owners, at * (1 - 1e-7))
     there = member(owners, at)
-    # Roots within a relative 1e-12 of each other are one point: a schedule and its mirror tie.
-    starts = np.flatnonzero(np.r_[True, np.abs(np.diff(at)) > 1e-12 * np.abs(at[1:])])
     gained = np.add.reduceat(weight[owners] * (there & ~outside), starts)
     changed = np.add.reduceat(weight[owners] * (inside.astype(float) - outside), starts)
     after = total + np.cumsum(changed)
