@@ -1579,7 +1579,7 @@ def test_a_summary_of_whole_stores_is_refused_as_a_pilot_not_read_as_users(
         Baseline.from_data(summary, metric, control="c")
     assert (caught.value.code, caught.value.field) == ("unsupported", field)
     if field == "data":  # the table alone would be planned as if its users were assigned
-        assert "design=incr.Randomized(cluster='store')" in caught.value.route
         stores = incr.Randomized(cluster="store")
+        assert f"design={stores!r}" in caught.value.route
         by_store = Baseline.from_data(pilot, metric, arm="arm", control="c", design=stores)
         assert "icc=" in repr(by_store)
