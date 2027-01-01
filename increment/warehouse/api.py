@@ -693,7 +693,10 @@ class _Exposed(_UnitStatement):
                 )
             open_band = one.first > 0 and one.after is None
             if self.spec.trend and open_band and self.spec.trend != "cumulative":
-                route = "trend='cumulative' or a band with an end"
+                route = "trend='cumulative'"
+                if self.spec.trend == "completed":
+                    end = f"incr.measure.{one.kind}(..., band=({one.first}, <the first day left out>))"
+                    route = f"{end} or {route}"
                 refuse(
                     "unsupported",
                     field="band",
