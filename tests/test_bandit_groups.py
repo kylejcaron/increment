@@ -7,6 +7,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
+import pandas as pd
 import polars as pl
 import pytest
 from scipy.stats import chi2
@@ -857,3 +858,120 @@ def test_groups_that_differ_have_different_revisions():
 
     assert first.arms == second.arms
     assert first.revision != second.revision
+
+
+def shares(one):
+    """Each arm's share of the traffic, from its basis points."""
+    return {arm["key"]: arm["weight_bps"] / 10_000 for arm in one.arms}
+
+
+def shares_from(a_yes, b_yes, n):
+    """The shares that two arms with `a_yes` and `b_yes` of `n` results each give."""
+    results = {"a": {"y": rate(n, a_yes)}, "b": {"y": rate(n, b_yes)}}
+    return shares(bandit_weights(results, maximize="y"))
+
+
+def test_without_units_the_table_has_everybody_then_each_group():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+
+    table = w.to_frame()
+
+    assert table.columns == ["segment", "units", "a", "b"]
+    assert table["segment"].to_list() == ["", "plan=free", "plan=pro"]
+    assert table["units"].to_list() == [800, 400, 400]
+    assert [{key: row[key] for key in ("a", "b")} for row in table.to_dicts()] == [
+        shares_from(160, 160, 400),
+        shares_from(40, 120, 200),
+        shares_from(120, 40, 200),
+    ]
+
+
+def test_with_units_each_unit_has_the_weights_of_its_group():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    units = pl.DataFrame({"id": [7, 8, 9], "plan": ["pro", "free", None]})
+
+    table = w.to_frame(units)
+
+    assert table.columns == ["id", "plan", "segment", "a", "b"]
+    assert table["id"].to_list() == [7, 8, 9]
+    assert table["plan"].to_list() == ["pro", "free", None]
+    assert table["segment"].to_list() == ["plan=pro", "plan=free", ""]
+    assert [{key: row[key] for key in ("a", "b")} for row in table.to_dicts()] == [
+        shares_from(120, 40, 200),
+        shares_from(40, 120, 200),
+        shares_from(160, 160, 400),
+    ]
+
+
+def test_expected_values_are_the_centre_of_each_arm_in_its_group():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+
+    rows = w.to_frame(values="expected").to_dicts()
+
+    assert rows[0]["a"] == pytest.approx(160.5 / 401)  # everybody: a 160 of 400
+    assert rows[1]["a"] == pytest.approx(40.5 / 201)  # plan=free: a 40 of 200
+    assert rows[2]["b"] == pytest.approx(40.5 / 201)  # plan=pro: b 40 of 200
+
+
+def test_a_result_from_a_mapping_has_one_row_for_everybody():
+    w = bandit_weights({"a": {"y": rate(200, 40)}, "b": {"y": rate(200, 120)}}, maximize="y")
+
+    assert w.to_frame().to_dicts() == [{"segment": "", "units": None, **shares(w)}]
+    visitors = pl.DataFrame({"visitor": [1, 2]})
+    assert w.to_frame(visitors).to_dicts() == [{"segment": "", **shares(w)}] * 2
+
+
+def test_a_unit_at_a_cut_is_in_the_group_that_for_unit_gives_it():
+    w = bandit_weights(by_visits(range(1, 11), flips_at(6)), **SAID, vary_by=["visits"])
+    units = pl.DataFrame({"id": [1, 2, 3], "visits": [5.0, 6.0, None]})
+
+    segments = w.to_frame(units)["segment"].to_list()
+
+    assert len(w.segments) == 2
+    assert segments == [
+        w.for_unit({"visits": 5.0}).segment or "",
+        w.for_unit({"visits": 6.0}).segment,
+        "",
+    ]
+    assert segments[0] != segments[1]
+
+
+def test_to_frame_refuses_a_values_it_does_not_give():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+
+    with pytest.raises(incr.IncrementError) as caught:
+        w.to_frame(values="share")
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "values")
+    assert tuple(caught.value.allowed) == ("weights", "expected")
+    assert caught.value.route
+
+
+def test_to_frame_refuses_units_without_a_column_of_vary_by():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+
+    with pytest.raises(incr.IncrementError) as caught:
+        w.to_frame(pl.DataFrame({"id": [7]}))
+    assert (caught.value.code, caught.value.field) == ("unknown_column", "units")
+    assert caught.value.route
+
+
+def test_an_arm_named_like_a_column_of_the_table_is_refused():
+    named = frame(
+        [("free", "segment", 200, 40), ("free", "b", 200, 120)]
+        + [("pro", "segment", 200, 120), ("pro", "b", 200, 40)]
+    )
+    w = bandit_weights(named, **SAID, vary_by=["plan"])
+
+    with pytest.raises(incr.IncrementError) as caught:
+        w.to_frame()
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", "arms")
+    assert caught.value.route
+
+
+def test_the_table_is_in_the_library_of_units_unless_backend_names_another():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    units = pl.DataFrame({"id": [7], "plan": ["pro"]})
+
+    assert isinstance(w.to_frame(units.to_pandas()), pd.DataFrame)
+    assert isinstance(w.to_frame(units.to_pandas(), backend="polars"), pl.DataFrame)
+    assert isinstance(w.to_frame(), pl.DataFrame)

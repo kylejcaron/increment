@@ -10,9 +10,11 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from hashlib import sha256
+from itertools import repeat
 from numbers import Number, Real
 from typing import NamedTuple, NoReturn, Unpack
 
+import narwhals as nw
 import numpy as np
 from scipy import special
 
@@ -20,8 +22,8 @@ from increment.assignment import FULL, _is_text
 from increment.assignment.conditions import key_of, meets
 from increment.assignment.groups import find_groups, rounding_tolerance
 from increment.cells import Arms, Needs, Note, Slice
-from increment.columns import holds, open_table
-from increment.errors import IncrementError, InternalError, one_of, refuse
+from increment.columns import as_values, holds, open_table, spelling_route
+from increment.errors import IncrementError, InternalError, check_choice, one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
 from increment.moments import mean as mean_of
@@ -36,6 +38,7 @@ from increment.reading import (
 )
 from increment.spec import Spec, Unsplit, check_names
 from increment.summary import Summary
+from increment.tables import library
 from increment.unit_table import Groups, UnitTable, group_moments, group_rows
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
@@ -111,6 +114,88 @@ class BanditWeights:
             if group.when is not None and meets(group.when, properties):
                 return group
         return self
+
+    def to_frame(
+        self,
+        units: object = None,
+        *,
+        values: str = "weights",
+        backend: str | None = None,
+    ) -> object:
+        """Each arm's weight, or expected value, for everybody and each group, or for each unit."""
+        check_choice("values", values, ("weights", "expected"))
+        arms = [arm["key"] for arm in self.arms]
+        groups = (self, *self.segments)
+        cells = {id(one): _values_of(one, values) for one in groups}
+        if units is None:
+            _check_arms(arms, ("segment", "units"))
+            sizes = [one.units for one in groups]
+            columns = {
+                "segment": [one.segment or "" for one in groups],
+                "units": sizes,
+                **{arm: [cells[id(one)][arm] for one in groups] for arm in arms},
+            }
+            dtypes = {
+                "segment": nw.String,
+                "units": nw.Float64 if None in sizes else nw.Int64,
+                **dict.fromkeys(arms, nw.Float64),
+            }
+            return _as_table(columns, dtypes, library(backend))
+
+        frame = open_table(units, "units")
+        for name in self.vary_by:
+            if name not in frame.columns:
+                route = f"units=<a table with the column {name!r}>"
+                route += spelling_route(name, frame.columns)
+                refuse(
+                    "unknown_column",
+                    field="units",
+                    value=name,
+                    allowed=tuple(frame.columns),
+                    route=route,
+                )
+        kept = [name for name in (self.unit, *self.vary_by) if name in frame.columns]
+        if "segment" in kept:
+            route = "units=<a table whose column 'segment' is renamed>"
+            refuse("conflicting_option", field="units", value="segment", route=route)
+        _check_arms(arms, [*kept, "segment"])
+
+        given = [as_values(frame[name]) for name in self.vary_by]
+        found: dict[tuple, BanditWeights] = {}
+        picked = []
+        for key in zip(*given, strict=True) if given else repeat((), len(frame)):
+            memo = tuple((type(value), value) for value in key)
+            if memo not in found:
+                found[memo] = self.for_unit(dict(zip(self.vary_by, key, strict=True)))
+            picked.append(found[memo])
+        columns = {name: frame[name].to_list() for name in kept}
+        columns["segment"] = [one.segment or "" for one in picked]
+        columns.update({arm: [cells[id(one)][arm] for one in picked] for arm in arms})
+        dtypes = {name: frame.schema[name] for name in kept}
+        dtypes.update({"segment": nw.String, **dict.fromkeys(arms, nw.Float64)})
+        lib = str(frame.implementation) if backend is None else library(backend)
+        return _as_table(columns, dtypes, lib)
+
+
+def _values_of(group: BanditWeights, values: str) -> dict[str, float | None]:
+    """Each arm's weight in a group, or its expected value."""
+    if values == "expected":
+        return dict(group.expected)
+    return {arm["key"]: arm["weight_bps"] / FULL for arm in group.arms}
+
+
+def _check_arms(arms: Sequence[str], taken: Sequence[str]) -> None:
+    """Refuse an arm whose label is the name of another column of the table."""
+    for arm in arms:
+        if arm in taken:
+            new = f"{arm}_arm"
+            route = f"the arm's label renamed in the table, such as {new!r}"
+            refuse("conflicting_option", field="arms", value=arm, route=route)
+
+
+def _as_table(columns: dict, dtypes: dict, backend: str) -> object:
+    """A table of `backend` with these columns of these types."""
+    return nw.from_dict(columns, schema=dtypes, backend=backend).to_native()
 
 
 class _Rate(NamedTuple):
