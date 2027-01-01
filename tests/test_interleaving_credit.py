@@ -64,9 +64,12 @@ def as_categories(table):
     return table.with_columns(pl.col("item", *({"ranker"} & {*table.columns})).cast(pl.Categorical))
 
 
-@pytest.mark.parametrize(
+every_library = pytest.mark.parametrize(
     "library", [pl.DataFrame, pl.DataFrame.to_pandas, pl.DataFrame.to_arrow, as_categories]
 )
+
+
+@every_library
 def test_an_event_goes_to_the_ranker_that_placed_its_item_in_that_list(library):
     found = credit(library(SHOWN), library(CLICKS))
     # u1: a is current's, b is new's, d is nobody's. u2: a is new's, e is current's, r9 is no list.
@@ -153,8 +156,9 @@ def test_logs_that_cannot_be_credited_are_refused_with_what_to_write(logs, code)
     assert raised.value.code == code and raised.value.route
 
 
-def test_an_order_goes_to_the_ranker_of_the_last_click_on_its_item_before_it():
-    found = credit(orders=ORDERS)
+@every_library
+def test_an_order_goes_to_the_ranker_of_the_last_click_on_its_item_before_it(library):
+    found = credit(library(SHOWN), library(CLICKS), orders=library(ORDERS))
     # u1's order on a at 5 follows a's click at 1, which was current's; the one at 6 follows no new click.
     assert [orders for *_, orders in rows(found)] == [1, 0, 1, 0]
     assert told(found, "orders") == (2, 1, 0, 3, 0)
