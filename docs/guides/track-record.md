@@ -228,15 +228,17 @@ Most notes need nothing from you:
 
 ## As of a day
 
-`before=` takes a day, in UTC. The record reads each experiment's last run saved before that day starts, so a run saved that day is not seen. A backlog loaded today has no history before today: as of an earlier day, it reads as nothing. Today, then tomorrow:
+`before=` takes a day, in UTC. The record reads each experiment's last run saved before that day starts, so a run saved that day is not seen. A backlog loaded today has no history before today: as of an earlier day, it reads as nothing. The first run's day, then the day after the last:
 
 ```python
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
-today = datetime.now(UTC).date()
-print(incr.program.record(store, table, "revenue", before=today).lines[0].included)
+runs = store.runs()
+first = runs["saved"].min().date()
+last = runs["saved"].max().date()
+print(incr.program.record(store, table, "revenue", before=first).lines[0].included)
 print(
-    incr.program.record(store, table, "revenue", before=today + timedelta(days=1)).lines[0].included
+    incr.program.record(store, table, "revenue", before=last + timedelta(days=1)).lines[0].included
 )
 ```
 
