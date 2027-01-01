@@ -147,7 +147,7 @@ Plan(n_total=13192, n_control=6596, n_treatment=6596, lift=0.05 (+5%), power=0.8
      alternative='two-sided', days=14, notes=['window_not_counted'])
 ```
 
-`days` is the length of the whole experiment. A test that is read once runs for whole weeks, as weekdays differ, so the 14 days here are two weeks, and users enter on all of them. The note `window_not_counted` says that no day was added to measure anyone, as nothing the plan was given has a window: if each user is measured for k days from entry, give a spec whose metric has `days=k`, as below.
+`days` is the length of the whole experiment. A test that is read once runs for whole weeks, as weekdays differ, so the 14 days here are two weeks, and users enter on all of them. The note `window_not_counted` says that the days count no window of a metric, as nothing the plan was given has one: if each user is measured for k days from entry, give a spec whose metric has `days=k`, as below.
 
 A typed week is spread evenly over its days. With 5,000 new users on each weekday and 3,000 on each day of the weekend, type `incr.Traffic.weekly(5 * 5_000 + 2 * 3_000)`.
 
@@ -227,4 +227,4 @@ The table may be in a [warehouse](warehouse.md): give `from_data` the table of e
 - End the table with yesterday, as the example does: a last day that is cut short counts as a whole day with too few users, and a plan that ends on it is refused or comes out short. Start it where the steady log starts, and look at `days=`: one stray row from months before stretches the log, and the plan's days with it.
 - Times count on their day in UTC.
 - With `eligible=`, read the events where users are assigned, not where the trigger fires. The days from there to the trigger [are not counted](../limitations.md).
-- A plan waits for the windows of the metric it sizes and of the spec's primaries and guardrails, also a window that a measure has in the log its baseline was read from. Read once, a secondary's window is not waited for. With looks, every metric of the spec is waited for, secondaries too, as a look leaves out a user who still misses one.
+- A plan waits for the windows of the metric it sizes and of the spec's primaries and guardrails, also a window that a measure has in the log its baseline was read from. Read once, a secondary's window is not waited for. With looks, every metric of the spec is waited for, secondaries too, as a look leaves out a user who still misses one. An encouragement's `uptake_days=` is waited for as well: in a warehouse log also when read once, in a table of days with looks, and for a typed baseline in both cases, as it may be for a log.

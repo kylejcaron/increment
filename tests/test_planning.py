@@ -352,18 +352,25 @@ def test_each_look_and_the_last_day_read_their_units_though_a_secondary_waits_lo
     assert plan.days == day
 
 
+TAKES = incr.Encouragement(uptake="took", uptake_days=21, allocation=HALVES)
+
+
 @pytest.mark.parametrize(
-    ("design", "looks", "days"),
+    ("design", "looks", "date", "days"),
     [
-        (None, None, 14),  # read once, a secondary is not waited for: 8 + 6, in whole weeks
-        (None, 4, 35),  # a look leaves out a user who misses any metric: 8 + 27
-        # and one whose days to take up are not over: 8 + 20
-        (incr.Encouragement(uptake="took", uptake_days=21, allocation=HALVES), 4, 28),
+        (None, None, None, 14),  # read once, a secondary is not waited for: 8 + 6, in whole weeks
+        (None, 4, None, 35),  # a look leaves out a user who misses any metric: 8 + 27
+        # A typed baseline may be for a log, which leaves a user out for 21 whole days: 8 + 21,
+        (TAKES, 4, None, 29),
+        (TAKES, None, None, 35),  # read once too
+        (TAKES, 4, "day", 28),  # a table of days knows it a day sooner,
+        (TAKES, None, "day", 14),  # and read once it waits for none
     ],
-    ids=["read once", "a secondary's window", "uptake_days="],
 )
-def test_a_plan_with_looks_waits_for_everything_a_look_needs(design, looks, days):
-    later = incr.retention("active", (21, 28) if design is None else (0, 1), role="secondary")
+def test_a_plan_waits_for_everything_its_reading_needs(design, looks, date, days):
+    later = incr.retention("active", (21, 28), role="secondary")
+    if design is not None:  # an encouragement reads no retention
+        later = incr.mean("active", days=1, role="secondary")
     spec = incr.Spec(
         metrics=[SPENT, later],
         design=design or incr.Randomized(allocation=HALVES),
@@ -372,6 +379,7 @@ def test_a_plan_with_looks_waits_for_everything_a_look_needs(design, looks, days
         arm="variant",
         unit="user",
         exposed="on",
+        date=date,
     )
     baseline = Baseline.mean(20.0, 20.0, **({} if design is None else {"uptake": 0.3}))
     plan = incr.power(baseline, spec, metric="spent", lift=0.05, n_total=40_000, traffic=WEEK)
@@ -392,6 +400,70 @@ def test_a_size_takes_no_weeks_and_says_what_does(baseline, field, route):
     assert (refused.value.field, route in refused.value.route) == (field, True)
     assert incr.mde(SPEND, traffic=WEEK, weeks=3).n_total
     assert incr.sample_size(baseline, lift=0.05).n_total
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("looks", [None, 4], ids=["read once", "looks"])
+def test_a_log_has_the_planned_units_once_their_days_to_take_up_are_over(looks):
+    entered = np.repeat(np.arange(len(NEW_USERS)), NEW_USERS)
+    unit, begin = np.arange(len(entered)), datetime(2025, 3, 3)
+    at = [begin + timedelta(days=int(day), hours=9) for day in entered]
+    users = pl.DataFrame({"id": unit, "arm": np.where(unit % 2, "treatment", "control"), "at": at})
+    amount = pl.Series(np.random.default_rng(2).gamma(2.0, 5.0, len(unit)))
+    sales = users.select("id", amount=amount, ts=pl.col("at") + timedelta(hours=2))
+    # The events are complete well past the last day that a plan asks for.
+    last = sales[-1:].with_columns(ts=begin + timedelta(days=len(NEW_USERS) + 30))
+    taps = users.filter(
+        (pl.col("id") % 10 < 1) | ((pl.col("id") % 2 == 1) & (pl.col("id") % 10 < 7))
+    )
+    taps = pl.concat(
+        [taps.select("id", ts=pl.col("at") + timedelta(hours=1)), last.select("id", "ts")]
+    )
+    con = connect()
+    log = con.create_table("users", users.to_arrow())
+    events = incr.measure.Events(
+        con.create_table("sales", pl.concat([sales, last]).to_arrow()), time="ts"
+    )
+    tapped = incr.measure.Events(con.create_table("taps", taps.to_arrow()), time="ts")
+    data = incr.Exposures(
+        log,
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start=begin.date(),
+        observed_through=begin.date() + timedelta(days=len(NEW_USERS) - 1),
+        measures={
+            "spent": incr.measure.total(events, "amount", days=7),
+            "took": incr.measure.occurred(tapped),
+        },
+    )
+    design = incr.Encouragement(uptake="took", uptake_days=14, allocation=HALVES)
+    spec = incr.Spec(
+        metrics=[incr.mean("spent")],
+        control="control",
+        design=design,
+        sequential=incr.Sequential(method="asymptotic", looks=looks) if looks else None,
+    )
+    traffic = incr.Traffic.from_data(log, unit="id", date="at")
+    read = Baseline.from_data(data, incr.mean("spent"), control="control", design=design)
+    entered_by = np.cumsum(NEW_USERS)
+    for baseline, noted in ((read, False), (Baseline.mean(10.0, 7.0, uptake=0.6), True)):
+        plan = incr.sample_size(baseline, spec, lift=0.6, traffic=traffic)
+        assert ("window_not_counted" in [note.code for note in plan.notes]) == noted
+        planned = spec.replace(sequential=plan.sequential)
+
+        def counted_there(days, planned=planned):
+            seen = replace(data, observed_through=begin.date() + timedelta(days=days - 1))
+            frame = incr.analyze(seen, planned).to_frame(detail="full")
+            frame = frame.filter(pl.col("estimand") == "itt")
+            return int(frame["n_control"][0] + frame["n_treatment"][0])
+
+        assert counted_there(plan.days) >= plan.n_total
+        for look in range(1, (looks or 0) + 1):
+            units = look / looks * plan.n_total
+            day = int(np.argmax(entered_by >= units)) + 1 + 14  # in, and 14 whole days over
+            assert counted_there(day) >= units > counted_there(day - 1)
+        assert plan.days - plan.entry_days >= 14
 
 
 @pytest.mark.integration

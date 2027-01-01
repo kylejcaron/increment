@@ -64,7 +64,7 @@ TRIGGER_DELAY = (
     "longer by the longest delay you expect"
 )
 NO_WINDOW = (
-    "the days end when the last user enters; if each user is measured for k days from entry, type "
+    "the days count no window of a metric; if each user is measured for k days from entry, type "
     "the baseline and give a spec whose metric has days=k"
 )
 
@@ -847,7 +847,7 @@ def _undated(asked: Mapping[str, object]) -> str | None:
 
 def _entered_in(asked: Mapping[str, object], traffic: Traffic, weeks: int) -> int:
     """The units of a whole experiment `weeks` long."""
-    wait = _wait(asked["baseline"], asked["spec"], asked["metric"]) or 0
+    wait, _ = _wait(asked["baseline"], asked["spec"], asked["metric"])
     units = units_in(traffic, weeks, wait, _fewest_total(asked))
     if units > MOST_UNITS:
         entered = "1 week are" if weeks == 1 else f"{weeks} weeks are"
@@ -856,47 +856,55 @@ def _entered_in(asked: Mapping[str, object], traffic: Traffic, weeks: int) -> in
     return units
 
 
-def _wait(baseline: object, spec: Spec, metric: Metric | None) -> int | None:
-    """The longest wait for a window of the metrics that the experiment is read for; None when no
-    window is given, as the users may still be measured over days. Read once, a secondary is not
-    waited for. A look leaves out a user who misses any metric or uptake, so it waits for all.
+def _wait(baseline: object, spec: Spec, metric: Metric | None) -> tuple[int, bool]:
+    """The longest wait for a window of the metrics that the experiment is read for, and whether any
+    window was given: without one the users may still be measured over days. Read once, a secondary
+    is not waited for. A look leaves out a user who misses any metric or uptake, so it waits for all.
     """
     pilot = getattr(baseline, "pilot", None)
     read_as = [metric, pilot and pilot.metric]
     given = [one for one in [*(spec.metrics or ()), *read_as] if one is not None]
     logged = None if pilot is None else pilot.waits
     looked = spec.sequential is not None
-    uptake = spec.design if looked and spec.design.kind == "encouragement" else None
-    to_take_up = uptake and uptake.uptake_days
-    if logged is None and to_take_up is None and not any(map(windowed, given)):
-        return None
     roles = ("primary", "guardrail")
     decides = [one for one in spec.metrics or () if looked or one.role in roles]
     decides = [one for one in [*decides, *read_as] if one is not None]
     waits = [wait_of(one) for one in decides]
     measures = dict(logged or ())  # whose windows are the log's, not the metric's
-    names = [name for one in decides for name in one.measured]
-    names += [uptake.uptake] if uptake else []
-    waits += [measures.get(name, 0) for name in names]
-    waits += [to_take_up - 1] if to_take_up else []
-    return max(waits, default=0)
+    waits += [measures.get(name, 0) for one in decides for name in one.measured]
+    if spec.design.kind == "encouragement":
+        waits.append(_uptake_wait(spec, logged=logged is not None, looked=looked))
+    return max(waits, default=0), logged is not None or any(map(windowed, given))
+
+
+def _uptake_wait(spec: Spec, *, logged: bool, looked: bool) -> int:
+    """The wait for a user's days to take up. A log counts them from the moment of assignment and
+    leaves the user out until all are over; a table of days knows a day sooner, and waits in looks
+    alone. A baseline that is neither may be for a log.
+    """
+    days = spec.design.uptake_days
+    if days is None:
+        return 0
+    if not logged and spec.date is not None:
+        return days - 1 if looked else 0
+    return days
 
 
 def _dated(request: Request, plan: Plan, traffic: Traffic | None) -> Plan:
     """The plan with the days it takes, which change none of its sizes."""
     if traffic is None:
         return plan
-    wait = _wait(request.baseline, request.spec, request.metric)
+    wait, counted = _wait(request.baseline, request.spec, request.metric)
     stops = None
     if plan.sequential is not None:
         stops = _units.require("sequential", "stops")(request, plan)
     notes = plan.notes
-    if wait is None:
+    if not counted:
         notes += (Note("window_not_counted", NO_WINDOW),)
     pilot = getattr(request.baseline, "pilot", None)
     if pilot is not None and pilot.triggered:
         notes += (Note("trigger_delay_not_counted", TRIGGER_DELAY),)
-    return replace(plan, **days_for(traffic, plan.n_total, wait or 0, stops), notes=notes)
+    return replace(plan, **days_for(traffic, plan.n_total, wait, stops), notes=notes)
 
 
 def _unit(words: Sequence[str], function: str) -> object:
