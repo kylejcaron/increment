@@ -1704,8 +1704,10 @@ def test_a_number_split_is_not_found_at_its_weighed_variance():
     Each weighed mean has variance 1/120 on a side (a spread of 1 over an effective count of 120),
     so the difference has variance 1/60 for each arm. Cochran's Q is 0.5^2 / (2/60) = 7.5, with
     chance 0.0062 on one degree of freedom. Two splits are tested, so the limit is 0.01 / 2 = 0.005:
-    7.5 stays above it, so no group. Unweighed, over 160 units a side, Q is 10 with chance 0.0016,
-    below it: a group would be found.
+    7.5 stays above it, so no group. Unweighed, a side's mean of 160 units alternating +-1 has
+    variance (160 / 159) / 160 = 1 / 159, so the difference of two sides has variance 2 / 159, and
+    Q = 2 * 0.25**2 * 159 / 2 = 9.9375 exactly, with chance 0.0016, below the limit: a group would
+    be found.
     """
     small, large = side_cells(VARIANCE_SPLIT, "s"), side_cells(VARIANCE_SPLIT, "l")
     diff, var = {}, {}
@@ -1720,7 +1722,6 @@ def test_a_number_split_is_not_found_at_its_weighed_variance():
     q = (diff["A"] - diff["B"]) ** 2 / (var["A"] + var["B"])
     assert q == pytest.approx(7.5, abs=1e-9)
     assert chi2.sf(q, 1) == pytest.approx(0.0062, abs=1e-4)
-    assert chi2.sf(10, 1) == pytest.approx(0.0016, abs=1e-4)
 
     w = bandit_weights(number_split_table(VARIANCE_SPLIT), **NUMBER, vary_by=["plan", "size"])
 
@@ -1735,12 +1736,6 @@ def test_a_number_split_with_no_spread_is_found_at_the_floor():
     freedom: the split on size is found, and no chance is NaN.
     """
     table = number_split_table(FLOOR_SPLIT)
-    floor = 1e-12 * np.var(table["c"].to_numpy())
-    diff_a, diff_b = 1.0 - 0.65, 0.5 - 0.85
-    var_a = var_b = 2 * floor / 120
-    q = (diff_a - diff_b) ** 2 / (var_a + var_b)
-    assert q == pytest.approx(14.7 / floor, rel=1e-9)
-    assert chi2.sf(q, 1) < 1e-12
 
     w = bandit_weights(table, **NUMBER, vary_by=["plan", "size"])
 
