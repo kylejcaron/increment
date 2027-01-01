@@ -21,7 +21,6 @@ from increment import _units
 from increment.cells import REASONS, Needs, Note, Slice
 from increment.columns import open_table
 from increment.compare import slope
-from increment.days import windowed
 from increment.errors import refuse
 from increment.metrics import Metric, conversion, written
 from increment.moments import Moments, mean, spread
@@ -70,13 +69,12 @@ def refuse_other(
     if read == asked:
         return
     right = _measure(metric, covariates=True)
-    window = ", unit='<column>', date='<column>', exposed='<column>'" if windowed(metric) else ""
     design = ", design=<the same design>" if designed else ""
     refuse(
         "conflicting_option",
         field="baseline",
         value=measured.name,
-        route=f"baseline=incr.Baseline.from_data(<the same past users>, {right!r}{window}{design})",
+        route=f"baseline=incr.Baseline.from_data(<the same past users, read the same way>, {right!r}{design})",
         reason=f"it was read from {_measure(measured, covariates=gains)!r}, not from {right!r}",
     )
 
