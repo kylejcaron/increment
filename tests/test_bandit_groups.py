@@ -1328,17 +1328,12 @@ def test_the_arm_that_leaves_is_the_one_that_alone_keeps_the_fewest_units():
     keep all 6,000 units, while D keeps the last week's 2,000, so D leaves and A and B are weighed
     over the ten weeks. Their rates are the same in every week (A 0.20, B 0.30).
     """
-    table = frame(
+    cells = (
         [(week, "A", 100, 20) for week in range(10)]
         + [(week, "B", 300, 90) for week in range(10)]
-        + [(9, "D", 2000, 1000)],
-        "week",
+        + [(9, "D", 2000, 1000)]
     )
-
-    cells = [(week, "A", 100, 20) for week in range(10)] + [
-        (week, "B", 300, 90) for week in range(10)
-    ]
-    cells += [(9, "D", 2000, 1000)]
+    table = frame(cells, "week")
 
     plain = bandit_weights(table, **SAID)
     w = bandit_weights(table, **SAID, vary_by=["week"])
@@ -1711,8 +1706,8 @@ def raked_rate(cells, arm):
 
 def test_with_no_cell_shared_by_two_arms_the_arm_with_fewer_results_leaves():
     """A has 387 units, B 46, and no cell holds both. The arm with fewer results, B, leaves; A is
-    raked to the plan and size shares of all units, B's included. Had A left instead, it would
-    keep its raw rate of 0.2874 and B would be weighed alone.
+    raked to the plan and size shares of all units, B's included. Had A left instead, B would be
+    weighed alone and A's rate would stay 111 of 387: 0.2868 raw, 0.2874 expected.
     """
     w = bandit_weights(frame(NO_SHARED_CELL, "plan", "size"), **SAID, vary_by=["plan", "size"])
 
