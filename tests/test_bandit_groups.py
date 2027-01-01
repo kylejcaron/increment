@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-from scipy.stats import chi2
+from scipy.stats import chi2, norm
 
 import increment as incr
 from increment.assignment import bandit_weights
@@ -1316,6 +1316,202 @@ def test_a_yes_or_no_bar_is_read_from_its_own_metric():
     assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
     assert leader(w.for_unit({"plan": "free"})) == "a"
     assert leader(w.for_unit({"plan": "pro"})) == "b"
+
+
+# Per-unit closed forms: a unit weighs the units of all arms in its bin over its arm's units there,
+# and the expected value is the weighed mean of the results.
+
+
+def by_device(cells):
+    """A table from (plan, device, arm, n, yes) cells."""
+    results = [(plan, device, arm, cell(n, yes)) for plan, device, arm, n, yes in cells]
+    return dealt(results, "plan", "device", goal="y")
+
+
+def weighed_rate(cells, arm, target=None):
+    """`arm`'s weighed yes rate and its effective count, from (bin, arm, n, yes) cells. Each unit
+    weighs the units of all arms in its bin over the arm's units there; with `target`, the share
+    each bin should hold."""
+    totals = {}
+    for key, _, n, _ in cells:
+        totals[key] = totals.get(key, 0) + n
+    num = den = sq = 0.0
+    for key, one_arm, n, yes in cells:
+        if one_arm != arm:
+            continue
+        w = (totals[key] if target is None else target[key]) / n
+        for one in cell(n, yes):
+            num += w * one
+            den += w
+            sq += w * w
+    return num / den, den * den / sq
+
+
+def centre(mean, count):
+    """The expected value of a weighed rate: one imaginary result, worth half a success, in its
+    effective count."""
+    return (mean * count + 0.5) / (count + 1)
+
+
+# On device m, B is better by 0.10 in both plans; on device w, A is. Pooled over the plans every
+# arm has 0.45 on m and on w, so only the weighed test finds the devices.
+SPLIT_BY_DEVICE = [
+    ("pro", "m", "A", 500, 300),
+    ("pro", "m", "B", 300, 210),
+    ("free", "m", "A", 300, 60),
+    ("free", "m", "B", 500, 150),
+    ("pro", "w", "A", 150, 105),
+    ("pro", "w", "B", 250, 150),
+    ("free", "w", "A", 250, 75),
+    ("free", "w", "B", 150, 30),
+]
+
+
+def test_a_split_only_the_weighed_test_finds_is_kept_and_its_groups_are_weighed():
+    """Pooled, A and B each have 540 yes of 1200: 0.45. Within device m, plan pro has 800 units
+    and free 800; A's plan rates are 0.6 and 0.2, so A weighs 0.5 * 0.6 + 0.5 * 0.2 = 0.40 on m and
+    B 0.5 * 0.7 + 0.5 * 0.3 = 0.50. On w, plan pro and free hold 400 units each; A has 0.5 * 0.7 +
+    0.5 * 0.3 = 0.50 and B 0.5 * 0.6 + 0.5 * 0.2 = 0.40. So B leads on m and A on w.
+    """
+    table = by_device(SPLIT_BY_DEVICE)
+    plain = bandit_weights(table, **SAID)
+    w = bandit_weights(table, **SAID, vary_by=["plan", "device"])
+
+    assert plain.segments == ()
+    assert plain.expected["A"] == pytest.approx((540 + 0.5) / 1201, abs=1e-9)
+    assert plain.expected["B"] == pytest.approx((540 + 0.5) / 1201, abs=1e-9)
+    segs = {one.segment: one for one in w.segments}
+    assert set(segs) == {"device=m", "device=w"}
+    on_m = [(plan, arm, n, yes) for plan, device, arm, n, yes in SPLIT_BY_DEVICE if device == "m"]
+    on_w = [(plan, arm, n, yes) for plan, device, arm, n, yes in SPLIT_BY_DEVICE if device == "w"]
+    for arm in ("A", "B"):
+        mean, count = weighed_rate(on_m, arm)
+        assert segs["device=m"].expected[arm] == pytest.approx(centre(mean, count), abs=1e-9)
+        mean, count = weighed_rate(on_w, arm)
+        assert segs["device=w"].expected[arm] == pytest.approx(centre(mean, count), abs=1e-9)
+    assert weighed_rate(on_m, "A")[0] == pytest.approx(0.40, abs=1e-9)
+    assert weighed_rate(on_w, "A")[0] == pytest.approx(0.50, abs=1e-9)
+    assert leader(segs["device=m"]) == "B"
+    assert leader(segs["device=w"]) == "A"
+
+
+# Both properties hand out the arms. Each plan-device cell holds a quarter of the set's units, so
+# each arm weighs its four cells evenly: A 0.40, B 0.44. Pooled, A is ahead: 0.525 to 0.315.
+BOTH_HAND_OUT = [
+    ("pro", "m", "A", 300, 120),
+    ("pro", "w", "A", 600, 420),
+    ("free", "m", "A", 100, 10),
+    ("free", "w", "A", 200, 80),
+    ("pro", "m", "B", 200, 88),
+    ("pro", "w", "B", 100, 74),
+    ("free", "m", "B", 600, 84),
+    ("free", "w", "B", 300, 132),
+]
+
+
+def test_arms_handed_out_by_two_properties_are_weighed_to_both():
+    table = by_device(BOTH_HAND_OUT)
+    plain = bandit_weights(table, **SAID)
+    w = bandit_weights(table, **SAID, vary_by=["plan", "device"])
+
+    cells = [((plan, device), arm, n, yes) for plan, device, arm, n, yes in BOTH_HAND_OUT]
+    target = {(plan, device): 0.25 for plan in ("pro", "free") for device in ("m", "w")}
+    assert plain.expected["A"] == pytest.approx((630 + 0.5) / 1201, abs=1e-9)
+    assert plain.expected["B"] == pytest.approx((378 + 0.5) / 1201, abs=1e-9)
+    for arm, hand in (("A", 0.40), ("B", 0.44)):
+        mean, count = weighed_rate(cells, arm, target)
+        assert mean == pytest.approx(hand, abs=1e-9)
+        assert w.expected[arm] == pytest.approx(centre(mean, count), abs=1e-9)
+    assert w.segments == ()
+    assert shares(w)["B"] > shares(w)["A"]
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["plan", "device"]})]
+
+
+# Units with no plan are a bin of their own: 600 units in each of free, none and pro.
+NO_PLAN = [
+    ("free", "A", 100, 10),
+    (None, "A", 500, 250),
+    ("pro", "A", 200, 60),
+    ("free", "B", 500, 70),
+    (None, "B", 100, 54),
+    ("pro", "B", 400, 136),
+]
+
+
+def test_units_without_a_value_form_a_bin_of_their_own():
+    """A: 0.10 free, 0.50 without a plan, 0.30 pro; B: 0.14, 0.54, 0.34. Each bin holds 600 units,
+    so the three bins weigh evenly: A 0.30 and B 0.34. Sharing a bin with a plan would give that
+    bin 1,200 units, and the weights would move.
+    """
+    table = dealt([(plan, arm, cell(n, yes)) for plan, arm, n, yes in NO_PLAN], "plan", goal="y")
+    w = bandit_weights(table, **SAID, vary_by=["plan"])
+
+    for arm, hand in (("A", 0.30), ("B", 0.34)):
+        mean, count = weighed_rate(NO_PLAN, arm)
+        assert mean == pytest.approx(hand, abs=1e-9)
+        assert w.expected[arm] == pytest.approx(centre(mean, count), abs=1e-9)
+    assert w.segments == ()
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["plan"]})]
+
+
+# Number goal on plan: A is 1.0 on pro (300 units) and 0.5 on free (100); B 0.5 on pro (100) and
+# 1.5 on free (300). Each plan's values are its shift one up and one down in turn.
+NUMBER_CELLS = [
+    ("pro", "A", 300, 1.0),
+    ("pro", "B", 100, 0.5),
+    ("free", "A", 100, 0.5),
+    ("free", "B", 300, 1.5),
+]
+
+
+def number_moments(cells, arm):
+    """(mean, variance of the mean) of `arm`'s weighed values from (bin, arm, n, shift) cells: a
+    value is its shift one up and one down in turn, and each unit weighs its bin's total over the
+    arm's units there. The variance of the mean is the weighed variance over the effective count."""
+    totals = {}
+    for key, _, n, _ in cells:
+        totals[key] = totals.get(key, 0) + n
+    xs, ws = [], []
+    for key, one_arm, n, shift in cells:
+        if one_arm != arm:
+            continue
+        for k in range(n):
+            xs.append(shift + (1.0 if k % 2 == 0 else -1.0))
+            ws.append(totals[key] / n)
+    total = sum(ws)
+    mean = sum(w * x for w, x in zip(ws, xs, strict=True)) / total
+    var = sum(w * (x - mean) ** 2 for w, x in zip(ws, xs, strict=True)) / total
+    effective = total * total / sum(w * w for w in ws)
+    return mean, var / effective
+
+
+def test_a_number_goal_handed_out_by_a_property_has_the_weighed_mean_and_its_chance():
+    """A's weighed mean is 0.5 * 1.0 + 0.5 * 0.5 = 0.75 and B's 0.5 * 0.5 + 0.5 * 1.5 = 1.0, so B
+    leads. Within pro A leads, 1.0 to 0.5, and within free B leads, 1.5 to 0.5: one bin each, so
+    those are the raw means. B's chance of the best is the normal chance of its mean over A's:
+    the difference over the root of the two variances of the means.
+    """
+    numbers = [
+        (plan, arm, [shift + (1.0 if k % 2 == 0 else -1.0) for k in range(n)])
+        for plan, arm, n, shift in NUMBER_CELLS
+    ]
+    table = dealt(numbers, "plan", goal="c")
+    w = bandit_weights(table, **NUMBER, vary_by=["plan"])
+
+    mean_a, var_a = number_moments(NUMBER_CELLS, "A")
+    mean_b, var_b = number_moments(NUMBER_CELLS, "B")
+    assert mean_a == pytest.approx(0.75, abs=1e-9)
+    assert mean_b == pytest.approx(1.0, abs=1e-9)
+    assert w.expected["A"] == pytest.approx(mean_a, abs=1e-9)
+    assert w.expected["B"] == pytest.approx(mean_b, abs=1e-9)
+    chance_b = norm.cdf((mean_b - mean_a) / (var_a + var_b) ** 0.5)
+    assert w.chance_right_pick["B"] == pytest.approx(chance_b, abs=1e-3)
+    segs = {one.segment: one for one in w.segments}
+    assert set(segs) == {"plan=free", "plan=pro"}
+    assert segs["plan=pro"].expected["A"] == pytest.approx(1.0, abs=1e-9)
+    assert segs["plan=pro"].expected["B"] == pytest.approx(0.5, abs=1e-9)
+    assert leader(segs["plan=free"]) == "B"
+    assert leader(segs["plan=pro"]) == "A"
 
 
 def test_arms_spread_alike_over_a_property_have_no_weighed_note():
