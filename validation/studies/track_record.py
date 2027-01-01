@@ -4,6 +4,7 @@ import math
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import polars as pl
@@ -171,6 +172,19 @@ def _held(results: Sequence[Mapping[str, Range]], key: str) -> Measured:
     return share(held, len(shown))
 
 
+def _missed(
+    results: Sequence[Mapping[str, Range]], key: str, side: Literal["above", "below"]
+) -> Measured:
+    """The share of the ranges under `key` whose truth lay above them, or below, withheld ones
+    left out: the misses on each side, which with `_held` make up every range."""
+    shown = [value for one in results if (value := one[key]) is not None]
+    if side == "above":
+        missed = sum(truth > high for _, high, truth in shown)
+    else:
+        missed = sum(truth < low for low, _, truth in shown)
+    return share(missed, len(shown))
+
+
 def _shares(
     runs: int, rng: np.random.Generator, keys: Sequence[str], **setting
 ) -> dict[str, Measured]:
@@ -227,10 +241,29 @@ def precise(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             near="A few very large effects",
             also=((LIMITS, "held 86.5%"), (LATER, "held 86.5%")),
         ),
+        "total above": Figure(
+            PAGE,
+            "total's truth above its range, a few very large effects",
+            "13.5%",
+            near="A few very large effects",
+            also=((LIMITS, "above the range in"), (LATER, "above the range in")),
+        ),
+        "total below": Figure(
+            PAGE,
+            "total's truth below its range, a few very large effects",
+            "0%",
+            near="A few very large effects",
+            also=((LIMITS, "below it in"), (LATER, "below it in")),
+        ),
     },
 )
 def large_winners(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return _shares(runs, rng, ("total",), experiments=100, wide=True, treated=0.1)
+    results = [_programme(rng, experiments=100, wide=True, treated=0.1) for _ in range(runs)]
+    return {
+        "total": _held(results, "total"),
+        "total above": _missed(results, "total", "above"),
+        "total below": _missed(results, "total", "below"),
+    }
 
 
 @study(
