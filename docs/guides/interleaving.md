@@ -134,15 +134,28 @@ orders: 2 credited; 1 on an item of no ranker; 1 with no click of their own behi
     after their click: 1 within an hour, 1 within a week
 ```
 
-An order goes to the user's last click on that item before it, and a click has one order at most. If that click was in no shown list, or there was none, nobody gets the order: `cat` never clicked `b`. `within=` is the longest time from the click to its order.
+An order goes to the user's last click on that item before it, and a click has one order at most. (A table of views with `request` counts like one of clicks: leave it out if a view should not earn an order.) If that click was in no shown list, or there was none, nobody gets the order: `cat` never clicked `b`. `within=` is the longest time from the click to its order.
 
 ### Before you trust a win on orders
 
-**Orders that would have come anyway, such as the weekly reorder, go to the ranker that draws more clicks.** A limit with `within=` lowers that and does not end it. Many orders long after their click are a sign of it, not a proof, as slow purchases look the same. Choose the limit before you look at the result by ranker. **Do not launch on a win on orders alone: confirm it in an A/B test.**
+**Do not launch on a win on orders alone: confirm it in an A/B test.** Two things can name the wrong winner:
 
-<!-- orders study -->
+- **Orders that would have come anyway,** such as the weekly reorder, go to the ranker that draws more clicks. A limit with `within=` lowers that and does not end it.
+- **A limit works against the ranker whose items take longer to buy.** It can make the better one lose.
 
-If your team gives orders by another rule, build [the table](#the-table) yourself and give it to `incr.analyze`.
+In simulated experiments of 2,000 users, a fifth of the clicked items were bought anyway. "Better" is 30% more orders from the same clicks:
+
+| Limit | Equal rankers: either wins | New only draws 30% more clicks: new wins | New is better, all orders take a week: new wins | New is better, only its orders take a week: new loses |
+|---|---|---|---|---|
+| none | 6% | 97% | 93% | 0% |
+| 7 days | 5% | 53% | 87% | 80% |
+| 1 day | 5% | 7% | 33% | 100% |
+
+A fair answer is 5% in the first column, 2.5% in the second and 0% in the last. Where new drew more clicks and nothing else, and no order came anyway, it won in 2% of experiments at every limit.
+
+Many orders long after their click are a sign of orders that come anyway, not a proof, as slow purchases look the same. Choose a limit before you look at the result by ranker, and only if you know that both rankers' items are bought about as fast.
+
+If your team credits orders by another rule, build [the table](#the-table) yourself and give it to `incr.analyze`.
 
 ## The table
 

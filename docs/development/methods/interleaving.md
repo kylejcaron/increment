@@ -36,7 +36,7 @@ With `n < 2` the row reads `too_few_units`.
 
 **Never by item alone.** Without a click, nothing ties an order to one list: the item may have been in many lists, by either ranker, or bought without looking at any.
 
-**No default limit.** Published limits run from an hour to 90 days, so none suits every product. Without `within=` every order with a click behind it is credited, and `delays` shows how long the clicks were before.
+**No default limit.** Published limits run from an hour to 90 days, so none suits every product. Each errs in its own way: without one, orders that come anyway follow the ranker with more clicks; with one, the ranker whose items take longer to buy loses orders it earned. `validation/studies/interleaving.py` measures both for the guide. Without `within=` every order with a click behind it is credited, and `delays` shows how long the clicks were before.
 
 **Another rule** goes in `_by_list` and `_by_click`, the two functions that match an event to a list. Nothing after them knows how an event was matched.
 
