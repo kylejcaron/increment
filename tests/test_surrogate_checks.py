@@ -538,11 +538,7 @@ def test_the_note_says_of_tenths_only_what_enough_experiments_show(experiments):
     named = {f"e{seed}": _offset(20_000, seed, buyers=1.0) for seed in range(1, experiments + 1)}
     check = incr.surrogate.check(SCORED, named, **ARMS)
 
-    (note,) = [
-        one
-        for one in SCORED.with_check(check).notes("y", calibrated=False)
-        if one.code == "checked"
-    ]
+    (note,) = [one for one in SCORED.with_check(check).notes("y") if one.code == "checked"]
 
     assert ("between tenths" in note.message) == (experiments == 3)
     assert "between tenths" in str(check)

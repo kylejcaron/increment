@@ -194,7 +194,9 @@ class Index(Printed):
         chance = np.trace(solved[:, 1:]) / control.n + len(at) / self.units
         return math.sqrt(max(delta @ solved[:, 0] - chance, 0.0))
 
-    def notes(self, metric: str, *, calibrated: bool, settles: float | None = None) -> list[Note]:
+    def notes(
+        self, metric: str, *, calibrated: bool = False, settles: float | None = None
+    ) -> list[Note]:
         """What a row of this index rests on; `calibrated`, whether any of them uses the slope.
 
         With `settles`, no look gives a finding by a slope within so many standard errors of 0.
