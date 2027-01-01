@@ -522,12 +522,9 @@ def _conversion_window(pair: tuple) -> str:
     window = band_days(pair)
     if window is None:
         return WINDOW_WORDS
-    first, after = window
-    if first > 0:
-        return (
-            f"a conversion from a later day on is type: retention with threshold_days: {list(pair)}"
-        )
-    return f"a conversion's window from the day of entry is window_days: {after}"
+    if window[0] == 0:
+        return f"a conversion's window from the day of entry is window_days: {window[1]}"
+    return f"a conversion from a later day on is type: retention with threshold_days: {list(pair)}"
 
 
 def in_order(low: object, high: object) -> bool:

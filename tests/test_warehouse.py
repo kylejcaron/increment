@@ -2071,11 +2071,13 @@ def test_days_are_read_on_the_clock_given(con):
     assert [one["ordered"][14] for one in found] == [0, 1]  # s15
 
 
-def test_a_later_window_has_no_row_of_a_single_day_in_a_warehouse_either(logs):
-    data = exposures(logs, {"x": measure.total(logs[1], band=(1, 4), **AMOUNT)})
+@pytest.mark.parametrize("band", [(1, 4), 7])
+def test_a_later_window_has_no_row_of_a_single_day_in_a_warehouse_either(band, logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=band, **AMOUNT)})
     with pytest.raises(IncrementError) as caught:
         incr.analyze(data, control="a", metrics=[incr.mean("x")], trend="daily")
     assert (caught.value.code, caught.value.field) == ("unsupported", "trend")
+    assert "band with an end" not in caught.value.route
 
 
 def test_a_look_of_a_window_that_starts_later_names_the_band_that_ends_it(logs):
@@ -2085,13 +2087,6 @@ def test_a_look_of_a_window_that_starts_later_names_the_band_that_ends_it(logs):
     with pytest.raises(IncrementError) as caught:
         incr.analyze(data, control="a", metrics=[incr.mean("x")], sequential=looks, design=design)
     assert "band=(7, <the first day left out>)" in caught.value.route
-
-
-def test_a_trend_by_day_offers_no_band_with_an_end_for_an_open_window(logs):
-    data = exposures(logs, {"x": measure.total(logs[1], band=7, **AMOUNT)})
-    with pytest.raises(IncrementError) as caught:
-        incr.analyze(data, control="a", metrics=[incr.mean("x")], trend="daily")
-    assert "band with an end" not in caught.value.route
 
 
 def test_different_words_have_no_zero(logs):
