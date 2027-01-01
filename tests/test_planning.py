@@ -1955,6 +1955,33 @@ def test_the_weeks_of_a_warehouse_log_are_those_of_the_same_rows_in_memory(
 
 
 @pytest.mark.integration
+def test_a_steps_weeks_end_with_the_table_of_the_step_before_it():
+    """The step before is recorded for 31 days: 4 whole weeks, though the step's own table has 42."""
+    con, table = connect(), spent_log()
+    users = table.group_by("user_id").agg(pl.col("exposed_on").first())
+    rows = first_days(table, 42).filter("active").select("user_id", ts=NOON)
+    early = rows.filter(pl.col("ts") < datetime(2025, 3, 3) + timedelta(days=31))
+    came, back = (
+        incr.measure.Events(con.create_table(name, one.to_arrow()), time="ts")
+        for name, one in (("came", early), ("back", rows))
+    )
+    first = incr.measure.occurred(came, days=7)
+    log = incr.Exposures(
+        con.create_table("users", users.with_columns(arm=pl.lit("all")).to_arrow()),
+        unit="user_id",
+        arm="arm",
+        exposed="exposed_on",
+        start=START,
+        observed_through="latest_event",
+        measures={"came": first, "back": incr.measure.occurred(back, days=7, after=first)},
+    )
+    baseline = Baseline.from_data(log, incr.conversion("back"), control="all")
+    four, six = (incr.power(baseline, lift=0.01, traffic=WEEK, weeks=weeks) for weeks in (4, 6))
+    assert (spans(four), len(spans(six))) == ([], 1)
+    assert six.pilot_units == four.pilot_units
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("measures", "covariate"),
     [

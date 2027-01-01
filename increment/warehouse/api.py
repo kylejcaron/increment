@@ -154,7 +154,7 @@ def entries(data: object, spec: Spec, control: str) -> Entries | None:
     rows = source.query.run().to_pylist()
     found = {name: [row for row in rows if row["part"] == name] for name in ("weeks", "counts")}
     (facts,) = (row for row in rows if row["part"] == "facts")
-    edges = [facts[f"edge_{source.found.source(one)}"] for one in limits]
+    edges = [source.found.edge(one, facts) for one in limits]  # of every table of its chain
     if None in edges:
         return None
     day_one, held = facts["first"], {}
@@ -187,7 +187,7 @@ def _stacked(
     week it stands for and the last, `until`.
     """
     units, last = source.units.cross_join(first), len(offsets)
-    since = [units[f"edge_{source.found.source(one)}"] for one in limits]
+    since = [source.found.edge(one, units) for one in limits]
     units = units.mutate(
         value_entered=units.exposed_day.delta(units.first, unit="day") + 1,
         begun=units.start_day.delta(units.first, unit="day"),
