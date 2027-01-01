@@ -8,7 +8,7 @@ import polars as pl
 
 import increment as incr
 from increment.surrogate.record import ExperimentGap, IndexCheck
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, Section, share, study
 
 GUIDE, LIMITS = "docs/guides/long-term.md", "docs/limitations.md"
 HELD, NEAR = "held a new experiment's gap", "The weights' numbers move together"
@@ -58,7 +58,18 @@ def _table(rng: np.random.Generator, treated: np.ndarray) -> pl.DataFrame:
 
 
 @study(
-    runs=200, figures={"uneven": Figure(GUIDE, "tenths, valid index", "5 of 100", near="as chance")}
+    runs=200,
+    figures={
+        "uneven": Figure(
+            GUIDE,
+            "tenths, valid index",
+            "5 of 100",
+            near="as chance",
+            tried="A sound index: how often do its groups of users seem to differ?",
+            right="5%",
+            verdict="right",
+        )
+    },
 )
 def tenths(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     uneven = several = 0
@@ -109,7 +120,20 @@ def shop_checks(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return {"shop": share(hits, runs)}
 
 
-@study(runs=2000, figures={"spend": Figure(GUIDE, "lognormal spend", "7 of 100", near="long tail")})
+@study(
+    runs=2000,
+    figures={
+        "spend": Figure(
+            GUIDE,
+            "lognormal spend",
+            "7 of 100",
+            near="long tail",
+            tried="Nothing changed: how often does the weight of a long-tailed column seem to?",
+            right="5%",
+            verdict="a little high",
+        )
+    },
+)
 def lognormal_checks(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     hits = sum(
         _flags(rng, _lognormal, "y", ["s1", "s2"], ["x"]).get("s1", False) for _ in range(runs)
@@ -141,3 +165,38 @@ def joint(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         )
         below += float(cast(float, result.rows[0].extra["inputs_shift"])) < 0.1
     return {"below": share(below, runs)}
+
+
+SECTIONS = (
+    Section(
+        "Long-term index: how large may the error of a new experiment be?",
+        "We made up {runs} histories of past experiments, each with an error of its own, and then "
+        "one experiment more. We asked whether that one's error fell inside the range that "
+        "incr.surrogate.check gives for it, where the range does worst.",
+        (allowance,),
+        "With 4 past experiments the range held the new error in {four} cases, and with 30 in "
+        "{thirty} cases. Read it as an allowance, not as a 95% interval.",
+    ),
+    Section(
+        "Long-term index: does the check by groups of users see an error that isn't there?",
+        "We made up {runs} sound indexes, each checked on 12 past experiments of 20,000 users. The "
+        "check compares ten groups of users, from a low to a high index.",
+        (tenths,),
+    ),
+    Section(
+        "Long-term index: do newer users seem to have changed when they haven't?",
+        "We made up {runs} pairs of 2,500 users each, all alike, fitted the index on one part and "
+        "checked it on the other (incr.surrogate.check_users). One kind of spending had a very "
+        "long tail.",
+        (lognormal_checks, shop_checks),
+        "The weights move together, so two at once are no proof of a change: in an ordinary shop, "
+        "two or more of the four seemed to change in {shop} cases.",
+    ),
+    Section(
+        "Long-term index: do an experiment's users read as unlike the past ones when they are not?",
+        "We made up {runs} experiments with 1,000 users in control, all like the past users, and an "
+        "index of 14 columns. The shift (inputs_shift) is 0 for users exactly alike.",
+        (joint,),
+        "The shift stayed below 0.1 in {below} experiments.",
+    ),
+)

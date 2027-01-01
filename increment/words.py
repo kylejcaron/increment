@@ -333,37 +333,36 @@ def _way(share: float, scale: str) -> str:
 def _past(metric: str, notes: "Sequence[cells.Note]", scale: str, gap: float) -> str:
     """What the past experiments say of the gap on its scale, and whether that reaches past the
     tipping gap `gap` on the side of the flip; or why they say nothing."""
-    check = next((one for one in notes if one.code == "checked" and one.metric == metric), None)
-    details = {} if check is None else check.details
-    count = details.get("experiments" if scale == "lift" else "experiments_diff")
+    checked = (one.details for one in notes if one.code == "checked" and one.metric == metric)
+    found = next(checked, {})
+    lift = scale == "lift"
+    count = found.get("experiments" if lift else "experiments_diff")
     if not count:
-        if details.get("experiments") or details.get("experiments_diff"):  # on the other scale
-            return (
-                f"no past experiment has a gap of the {'lift' if scale == 'lift' else 'difference'}"
-            )
+        if found.get("experiments") or found.get("experiments_diff"):  # on the other scale
+            return f"no past experiment has a gap of the {'lift' if lift else 'difference'}"
         return "no past experiment shows how large the gap has been"
-    if (ends := details[f"new_gap_{scale}"]) is None:
+    if (ends := found[f"new_gap_{scale}"]) is None:
         few = "one past experiment is" if count == 1 else f"{count} past experiments are"
         return f"{few} too few to show how large the gap has been"
-    low, high = (_way(end, scale) for end in ends)
     if ends[0] < gap if gap < 0 else ends[1] > gap:
-        verdict = "that is enough to flip it"
-    elif details["depends_on_index"]:  # the range is of average gaps, which can cancel
-        verdict = (
-            f"but in {details['uneven']} of {details['with_tenths']} of them the gap depends on "
-            "the index, so it may be off by more"
+        said = "that is enough to flip it"
+    elif found["depends_on_index"]:  # the range is of average gaps, which can cancel
+        said = (
+            f"but in {found['uneven']} of {found['with_tenths']} of them the gap depends on the "
+            "index, so it may be off by more"
         )
-    elif not details["tenths_shown"]:  # silence of the tenths is no reassurance
-        verdict = (
-            "that would not flip it, but too few of them can show whether the gap depends on "
-            "the index"
+    elif not found["tenths_shown"]:  # silence of the tenths is no reassurance
+        said = (
+            "that would not flip it, but too few of them can show whether the gap depends on the "
+            "index"
         )
     else:
-        verdict = "that would not flip it"
+        said = "that would not flip it"
+    low, high = (_way(end, scale) for end in ends)
     return (
         f"for a change like those checked, allowing for what {count} past experiments cannot rule "
-        f"out, a new experiment's {'ratio' if scale == 'lift' else 'difference'} lies between "
-        f"{low} and {high} than it; {verdict}"
+        f"out, a new experiment's {'ratio' if lift else 'difference'} lies between {low} and "
+        f"{high} than it; {said}"
     )
 
 
@@ -372,16 +371,16 @@ def on_prediction(result: "Result") -> list[str]:
     outcome may move from the prediction before each concluding row's finding flips."""
     roles, decision = ("primary", "guardrail"), result.decision
     predicted = [one.name for one in result.spec.metrics if one.index and one.role in roles]
-    verdicts = {one.verdict for one in (decision, *decision.arms.values())}
-    if not predicted or verdicts == {"not_evaluated"}:
+    if not predicted or all(
+        one.verdict == "not_evaluated" for one in (decision, *decision.arms.values())
+    ):
         return []
     found = [f"{explain('verdict_on_prediction')} Predicted: {', '.join(predicted)}."]
     for row in result.rows:
         gap = row.extra.get("tipping_gap")
         concluding = ("better", "worse", "no_worse", "higher", "lower")
-        if row.role not in roles or row.finding not in concluding or not gap:
-            continue
-        if decision.arms.get(row.arm, decision).verdict == "not_evaluated":
+        judged = decision.arms.get(row.arm, decision).verdict != "not_evaluated"
+        if not (gap and judged and row.role in roles and row.finding in concluding):
             continue
         arm = f"For {row.arm}, " if len(decision.arms) > 1 else ""
         what = "treatment-to-control ratio" if row.scale == "lift" else "difference"

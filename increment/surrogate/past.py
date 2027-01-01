@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, NoReturn
 
 from increment import compare
 from increment.analysis import needs_of
-from increment.cells import Cell, Key, Note, Reading, Test
+from increment.cells import Cell, Key, Note, Slice, Test
 from increment.errors import CODES, IncrementError, check_choice, check_text, refuse
 from increment.metrics import BETTER, conflict, long_term
 from increment.moments import Moments, covariance, mean, weighted
@@ -199,46 +199,36 @@ def _experiment(
 
 
 def _by_tenth(
-    name: str, table: object, spec: Spec, index: Index, needs: Any, labels: list[str]
+    name: str, table: Any, spec: Spec, index: Index, needs: Any, labels: list[str]
 ) -> list[TenthGap]:
-    """Each tenth of the index's gap, from the users the experiment's reading counted.
-
-    An Exposures gives the units its spec needs, as the whole reading does; a table is read as it
-    is. The tenths use the same spec, so they hold the experiment's users.
+    """Each tenth's gap, from a second reading, by tenth, of the users of the arms `labels`, of
+    which the first is control. The treatment arms are added up.
     """
-    given = spec
     if source_of(table) == "exposures":
-        found = spec.names(table.declares)  # type: ignore[attr-defined]
-        # A units table has a row per unit; the log's days do not read it.
-        kept = {key: value for key, value in found.items() if value is not None and key != "date"}
-        given = spec.replace(**kept)
-        table = table.units(given)  # type: ignore[attr-defined]
-    tenthed, tenth = index.tenths_of(table, given.names()["arm"], labels)
-    return _gaps_of_tenths(name, read(tenthed, given.replace(by=tenth), needs), index)
-
-
-def _gaps_of_tenths(name: str, reading: Reading, index: Index) -> list[TenthGap]:
-    """Each tenth's gap: its control, its treatment arms added up, and the index of its users."""
-    residual = [(0, 1.0), *((at, -weight) for at, weight in _fitted(index))], -index.constant
-    tenths: dict[str | None, list[tuple[Key, Moments | None, Moments | None]]] = {}
-    for row in reading.pairs(reading.metrics[0].name):
-        tenths.setdefault(row[0].segment, []).append(row)
+        # Its table of units, a row for each, under the names it gives them.
+        spec = spec.replace(arm=table.arm, unit=table.unit, exposed=table.exposed)
+        table = table.units(spec)
+    ranked, tenth = index.tenths_of(table, spec.names()["arm"], labels)
+    reading = read(ranked, spec.replace(by=tenth), needs)
+    metric, fitted = reading.metrics[0].name, _fitted(index)
+    residual = [(0, 1.0), *((at, -weight) for at, weight in fitted)], -index.constant
     found = []
-    for rows in tenths.values():
-        key, control = rows[0][:2]
-        arms = [arm for _, _, arm in rows if arm is not None]
+    for segment in reading.segments:
+        control, *arms = (reading.moments.get(Slice(metric, one, segment)) for one in labels)
+        arms = [one for one in arms if one is not None]
         treatment = reduce(add, arms) if arms else None
-        held = [one for one in (control, treatment) if one is not None]  # a tenth has users
-        index_mean = mean(weighted(reduce(add, held), "index", _fitted(index), index.constant))
-        n = [0 if arm is None else arm.n for arm in (control, treatment)]
-        own, other = (arm and mean(weighted(arm, "gap", *residual)) for arm in (control, treatment))
+        held = [one for one in (control, treatment) if one is not None]
+        index_mean = mean(weighted(reduce(add, held), "index", fitted, index.constant))
+        n = [0 if one is None else one.n for one in (control, treatment)]
+        own, other = (one and mean(weighted(one, "gap", *residual)) for one in (control, treatment))
         gap = None if own is None or other is None else other - own
+        key = Key(metric, labels[1], segment)
         estimate = unit.estimates(key, control, treatment, *residual)
         if isinstance(estimate, Cell):  # an arm is missing, or there is no spread
             error = None, str(estimate.reason)
         else:
             error = estimate[2].se, None
-        found.append(TenthGap(name, int(key.segment or 0), *n, index_mean, own, gap, *error))
+        found.append(TenthGap(name, int(segment), *n, index_mean, own, gap, *error))
     return found
 
 

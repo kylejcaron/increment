@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 import numpy as np
+from scipy import integrate, special
 
 from increment import pool
 from increment.cells import REASONS, Note
@@ -13,7 +14,6 @@ from increment.errors import check_choice
 from increment.metrics import conflict
 from increment.numerics import critical
 from increment.result import as_plain
-from increment.surrogate import slope
 from increment.tables import Piece, Printed, as_frame
 
 CALLS = ("higher", "lower", "inconclusive")
@@ -104,18 +104,29 @@ def _compared(one: TenthGap) -> bool:
     return one.gap_se is not None and min(one.n_control, one.n_treatment) >= _TENTH_FEWEST
 
 
-def _pooled(
-    gaps: list[tuple[float, float]], alpha: float
-) -> tuple[float | None, float | None, float | None, float | None, float | None]:
-    """The mean, its interval, the spread between experiments and that spread's p-value; None
-    below `pool.FEWEST` experiments."""
+def _spread_mean(residuals2: np.ndarray, variances: np.ndarray, df: int) -> float:
+    """The mean of the confidence distribution of the spread between experiments: the chi-square cdf
+    of the sum of residual^2 / (variance + t), integrated over t from 0. It has no end below df 3.
+    """
+    # In log units of the problem's own scale, so it is accurate at any size of error. The integrand
+    # decays like e^x below and e^(-x/2) above, so +-120 is past double precision.
+    scale = float(variances.max() + residuals2.sum() / df)
+
+    def cdf_at(x: float) -> float:
+        t = scale * np.exp(x)
+        return float(special.chdtr(df, np.sum(residuals2 / (variances + t)))) * t
+
+    return integrate.quad(cdf_at, -120.0, 120.0, epsabs=0.0, epsrel=1e-10, limit=200)[0]
+
+
+def _pooled(gaps: list[tuple[float, float]], alpha: float, beyond: float | None = None) -> Pooled:
+    """Gaps, each with its error, pooled; below `pool.FEWEST` of them, their count alone."""
     if len(gaps) < pool.FEWEST:
-        return None, None, None, None, None
-    y = np.array([gap for gap, _ in gaps])
-    v = np.array([se * se for _, se in gaps])
-    found = pool.spread_of(y, v, alpha)
-    mean, lower, upper, _ = pool.pooled_mean(y, v, found.tau2, alpha)
-    return mean, lower, upper, math.sqrt(found.tau2), found.p_value
+        return Pooled(len(gaps), None, None, None, None, None, beyond)
+    y, se = np.array(gaps).T
+    found = pool.spread_of(y, se * se, alpha)
+    mean, lower, upper, _ = pool.pooled_mean(y, se * se, found.tau2, alpha)
+    return Pooled(len(gaps), mean, lower, upper, math.sqrt(found.tau2), found.p_value, beyond)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -175,8 +186,7 @@ class IndexCheck(Printed):
         check_choice("scale", scale, ("lift", "diff"))
         out, arms = self._beyond(scale)
         beyond = out / arms if arms else None
-        gaps = self._experiment_gaps(scale)
-        return Pooled(len(gaps), *_pooled(gaps, self.alpha), beyond)
+        return _pooled(self._experiment_gaps(scale), self.alpha, beyond)
 
     def new_gap(self, scale: str = "lift") -> tuple[float, float] | None:
         """An allowance for where a new experiment's gap may fall: the ratio less one for a lift,
@@ -189,14 +199,13 @@ class IndexCheck(Printed):
         gaps = self._experiment_gaps(scale)
         if len(gaps) < _NEW_FEWEST:
             return None
-        found, df = self.pooled(scale), len(gaps) - 1
+        _, mean, lower, upper, *_ = _pooled(gaps, self.alpha)
         y, se = np.array(gaps).T
-        spread = slope.spread_mean((y - found.mean) ** 2, se**2, df)
-        half = math.hypot(
-            (found.upper - found.lower) / 2, critical(self.alpha / 2, df) * math.sqrt(spread)
-        )
-        ends = found.mean - half, found.mean + half
-        return ends if scale == "diff" else (math.expm1(ends[0]), math.expm1(ends[1]))
+        df = len(gaps) - 1
+        spread = math.sqrt(_spread_mean((y - mean) ** 2, se**2, df))
+        half = math.hypot((upper - lower) / 2, critical(self.alpha / 2, df) * spread)
+        low, high = mean - half, mean + half
+        return (low, high) if scale == "diff" else (math.expm1(low), math.expm1(high))
 
     def uneven(self) -> tuple[int, int]:
         """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two
@@ -211,7 +220,7 @@ class IndexCheck(Printed):
         for x, gap, se in self._tenth_gaps():
             line, error = np.polyfit(x - x.mean(), gap, 1, w=1 / se, cov="unscaled")
             slopes.append((line[0], math.sqrt(error[0, 0])))
-        return Pooled(len(slopes), *_pooled(slopes, self.alpha), None)
+        return _pooled(slopes, self.alpha)
 
     def _tenth_gaps(self) -> list[np.ndarray]:
         """The index, gap and gap's error of each experiment's tenths that are compared, for the

@@ -181,13 +181,12 @@ class Index(Printed):
             message = f"{conditions}; {self.check.said()}"
             if self.check.outliers():
                 message += "; this row's interval does not allow for these gaps"
-            # More uneven experiments than chance gives among those compared.
             alpha = self.check.alpha
-            depends = uneven > 0 and bool(bdtrc(uneven - 1, with_tenths, alpha) < alpha)
             details = {
                 "uneven": uneven,
                 "with_tenths": with_tenths,
-                "depends_on_index": depends,
+                # More uneven experiments than chance gives among those compared.
+                "depends_on_index": bool(bdtrc(uneven - 1, with_tenths, alpha) < alpha),
                 "tenths_shown": with_tenths >= pool.FEWEST,
                 "experiments": pooled.experiments,
                 "experiments_diff": self.check.pooled("diff").experiments,
@@ -246,28 +245,28 @@ class Index(Printed):
         return frame.with_columns(added.fill_nan(None)).to_native()
 
     def tenths_of(self, table: Any, arm: str, labels: Collection[str]) -> tuple[Any, str]:
-        """The table's users in the arms `labels` with no null or NaN in the outcome or index
-        columns, and the name of the column added with each one's tenth of the index.
-
-        A dataframe comes back as one of the same library; an Ibis table gets an expression.
+        """The users in the arms `labels` with an outcome and an index, and the name of the column
+        added with each one's tenth of the index, as `tenth_of` ranks them.
         """
         frame = nw.from_native(table) if is_ibis_table(table) else open_table(table, "table")
         held = frame.collect_schema()
-        present = []
-        for column in (self.outcome, *self.columns):
-            _check_column(held.names(), column, "table", "table")
-            present.append(~nw.col(column).is_null())
-            if held[column].is_float():
-                present.append(~nw.col(column).is_nan())
-        arms = frame.lazy().select(arm).unique().collect()[arm]
-        chosen = nw.col(arm).is_in([one for one in arms.to_list() if label(one) in labels])
-        frame = frame.filter(nw.all_horizontal(*present, chosen, ignore_nulls=False))
         tenth, taken = "(tenth)", {one.lower() for one in held.names()}
         while tenth in taken:
             tenth += "_"
-        scored = nw.from_native(self.score(frame.to_native(), tenth))
-        ranked = scored.with_columns(rank_key(tenth).alias(tenth))
-        return ranked.with_columns(tenth_in(tenth).alias(tenth)).to_native(), tenth
+        arms = frame.lazy().select(arm).unique().collect()[arm].to_list()
+        chosen = frame.filter(nw.col(arm).is_in([one for one in arms if label(one) in labels]))
+        outcome, value = nw.col(self.outcome), nw.col(tenth)
+        gone = outcome.is_null()
+        if held[self.outcome].is_float():
+            gone = gone | outcome.is_nan()
+        scored = nw.from_native(self.score(chosen.to_native(), tenth))
+        # In billionths of the largest, as `rank_keys`, over the users ranked.
+        keyed = scored.filter(~gone, ~value.is_null()).with_columns(
+            (value / value.abs().max() * RANK_SCALE + 0.5).floor().alias(tenth)
+        )
+        middle = value.rank("min").cast(nw.Int64) + value.rank("max").cast(nw.Int64) - 1
+        tenths = ((TENTHS * middle) // (2 * nw.len())).alias(tenth)
+        return keyed.with_columns(tenths).to_native(), tenth
 
     def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
         """The constant and the weights with their errors and each column's past mean and spread,
@@ -560,24 +559,11 @@ def rank_keys(values: np.ndarray) -> np.ndarray:
     return np.floor(values / (np.abs(values).max() or 1.0) * RANK_SCALE + 0.5)
 
 
-def rank_key(column: str) -> nw.Expr:
-    """`rank_keys` for a table's column, with the largest size over the whole table."""
-    value = nw.col(column)
-    return ((value / value.abs().max()) * RANK_SCALE + 0.5).floor()
-
-
 def tenth_of(values: np.ndarray) -> np.ndarray:
     """Each value's tenth by its middle rank; equal values share a rank, so a tenth may hold more."""
     ordered = np.sort(values)
     twice = np.searchsorted(ordered, values) + np.searchsorted(ordered, values, "right")
     return TENTHS * twice // (2 * len(values))
-
-
-def tenth_in(column: str) -> nw.Expr:
-    """`tenth_of` for a table's column, from the ranks of its least and most value."""
-    value = nw.col(column)
-    middle = value.rank("min").cast(nw.Int64) + value.rank("max").cast(nw.Int64) - 1
-    return (TENTHS * middle) // (2 * nw.len())
 
 
 def tenths_by(
