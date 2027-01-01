@@ -1550,3 +1550,163 @@ def test_arms_spread_alike_over_a_property_have_no_weighed_note():
     w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
 
     assert weighed_notes(w) == []
+
+
+# (plan, size, arm, units, mean, constant?) cells: a constant cell has every value at its mean, an
+# alternating one has its values one up and one down in turn. Two arms, two plans, three sizes.
+NUMBER_SPLIT_25 = [
+    ("x", 1.0, "A", 70, 0.0, True),
+    ("x", 1.0, "B", 36, 1.1, True),
+    ("x", 2.0, "A", 79, 3.0, False),
+    ("x", 2.0, "B", 39, 0.4, True),
+    ("x", 3.0, "A", 29, 2.8, True),
+    ("x", 3.0, "B", 96, 2.4, True),
+    ("y", 1.0, "A", 89, 1.8, False),
+    ("y", 1.0, "B", 74, 0.8, True),
+    ("y", 2.0, "A", 49, 0.4, False),
+    ("y", 2.0, "B", 57, 1.7, False),
+    ("y", 3.0, "A", 49, 1.8, True),
+    ("y", 3.0, "B", 82, 0.9, True),
+]
+
+NUMBER_SPLIT_10 = [
+    ("x", 1.0, "A", 97, 0.6, False),
+    ("x", 1.0, "B", 115, 0.4, False),
+    ("x", 2.0, "A", 35, 2.1, False),
+    ("x", 2.0, "B", 33, 1.3, False),
+    ("x", 3.0, "A", 43, 1.0, False),
+    ("x", 3.0, "B", 102, 2.3, False),
+    ("y", 1.0, "A", 33, 0.4, False),
+    ("y", 1.0, "B", 113, 0.4, False),
+    ("y", 2.0, "A", 98, 2.6, True),
+    ("y", 2.0, "B", 42, 2.9, False),
+    ("y", 3.0, "A", 89, 0.8, False),
+    ("y", 3.0, "B", 52, 1.0, False),
+]
+
+
+def number_split_table(cells):
+    """A table of (plan, size, arm, units, mean, constant?) cells with a number goal `c`."""
+    rows = []
+    for plan, size, arm, n, mean, constant in cells:
+        values = [mean if constant else mean + (1.0 if k % 2 == 0 else -1.0) for k in range(n)]
+        rows.append((plan, size, arm, values))
+    return dealt(rows, "plan", "size", goal="c")
+
+
+def test_a_number_split_keeps_the_groups_the_weighed_sides_support():
+    """Each plan splits on size, with different cut points, where the weighed sides support it."""
+    w = bandit_weights(number_split_table(NUMBER_SPLIT_25), **NUMBER, vary_by=["plan", "size"])
+
+    assert {one.segment for one in w.segments} == {
+        "plan=x & size<2",
+        "plan=x & size>=2",
+        "plan=y & 2<=size<3",
+        "plan=y & size<2",
+        "plan=y & size>=3",
+    }
+
+
+def test_a_number_split_with_the_weighed_variance_does_not_add_a_plan_split():
+    """Size alone splits the arms; plan's split is not accepted on these weighed sides."""
+    w = bandit_weights(number_split_table(NUMBER_SPLIT_10), **NUMBER, vary_by=["plan", "size"])
+
+    assert {one.segment for one in w.segments} == {"size<3", "size>=3"}
+
+
+NO_SHARED_CELL = [
+    ("x", 1, "A", 163, 81),
+    ("x", 2, "A", 107, 15),
+    ("y", 1, "A", 117, 15),
+    ("y", 2, "B", 46, 24),
+]
+
+
+def raked_rate(cells, arm):
+    """`arm`'s yes rate and effective count from (plan, size, arm, n, yes) cells, raked: its units
+    weigh so that each plan and each size hold the share that all arms' units hold there."""
+    total = {}
+    for plan, size, _, n, _ in cells:
+        total[(plan, size)] = total.get((plan, size), 0) + n
+    mine = [(plan, size, n, yes) for plan, size, one, n, yes in cells if one == arm]
+    n = np.array([m[2] for m in mine], dtype=float)
+    y = np.array([m[3] for m in mine], dtype=float)
+    w = np.ones(len(mine))
+    for _ in range(200):
+        for axis in (0, 1):
+            want, have = {}, {}
+            for key, count in total.items():
+                want[key[axis]] = want.get(key[axis], 0) + count
+            for i, m in enumerate(mine):
+                have[m[axis]] = have.get(m[axis], 0) + w[i] * n[i]
+            sum_want, sum_have = sum(want.values()), sum(have.values())
+            for i, m in enumerate(mine):
+                w[i] *= (want[m[axis]] / sum_want) / (have[m[axis]] / sum_have)
+    mean = (w * y).sum() / (w * n).sum()
+    return mean, (w * n).sum() ** 2 / (w * w * n).sum()
+
+
+def test_with_no_cell_shared_by_two_arms_the_arm_with_fewer_results_leaves():
+    """A has 387 units, B 46, and no cell holds both. The arm with fewer results, B, leaves; A is
+    raked to the plan and size shares of all units, B's included. Had A left instead, it would
+    keep its raw rate of 0.2874 and B would be weighed alone.
+    """
+    w = bandit_weights(frame(NO_SHARED_CELL, "plan", "size"), **SAID, vary_by=["plan", "size"])
+
+    assert w.expected["A"] == pytest.approx(centre(*raked_rate(NO_SHARED_CELL, "A")), abs=1e-5)
+    assert w.expected["B"] == pytest.approx(centre(24 / 46, 46), abs=1e-9)
+
+
+def test_the_goal_and_the_bar_are_weighed_over_the_property_that_hands_out_the_arms():
+    """On visit 1, A has 100 units and B 900; on visit 2 the other way round. Raw, A leads the
+    goal y (0.46 against 0.18) and both clear the bar z at 0.90 (0.935 and 0.966). Weighed over
+    the visits, the goal is 0.30 for A and 0.34 for B, and the bar leaves A (chance 0.07) and
+    passes B (0.76), so B leads.
+    """
+    table = two_rates(
+        [
+            (1, "A", 100, 10, 80),
+            (1, "B", 900, 126, 882),
+            (2, "A", 900, 450, 855),
+            (2, "B", 100, 54, 84),
+        ]
+    ).rename({"plan": "visits"})
+    said = SAID | {"metrics": [incr.conversion("y"), incr.conversion("z")]}
+    goal = [(1, "A", 100, 10), (1, "B", 900, 126), (2, "A", 900, 450), (2, "B", 100, 54)]
+
+    plain = bandit_weights(table, **said, require={"z": {"at_least": 0.90}})
+    w = bandit_weights(table, **said, require={"z": {"at_least": 0.90}}, vary_by=["visits"])
+
+    assert plain.expected["A"] == pytest.approx(centre(0.46, 1000), abs=1e-9)
+    assert w.expected["A"] == pytest.approx(centre(*weighed_rate(goal, "A")), abs=1e-9)
+    assert w.expected["B"] == pytest.approx(centre(*weighed_rate(goal, "B")), abs=1e-9)
+    assert w.chance_clears_bar["A"] < w.chance_clears_bar["B"]
+
+
+def test_an_arm_with_too_few_bar_results_is_not_weighed_even_with_enough_goal_results():
+    """Arm C has 40 goal results over both visits but only nine bar results, below the ten the bar
+    needs. C is not compared, so it keeps its raw rate of 0.45 (18 of 40). Counting only the goal
+    would compare C and weigh it too.
+    """
+    cells = [
+        (1, "A", 100, 10, 80),
+        (1, "B", 900, 126, 882),
+        (2, "A", 900, 450, 855),
+        (2, "B", 100, 54, 84),
+        (1, "C", 30, 9, 9),
+        (2, "C", 10, 9, 0),
+    ]
+    goal = [(visit, arm, cell(n, yes)) for visit, arm, n, yes, _ in cells]
+    table = dealt(goal, "visits", goal="y")
+    bar = []
+    for _, arm, n, _, results in cells:
+        if arm == "C":
+            bar += [1] * results + [None] * (n - results)
+        else:
+            bar += cell(n, results)
+    table = table.with_columns(z=pl.Series(bar, dtype=pl.Int64))
+    said = SAID | {"metrics": [incr.conversion("y"), incr.conversion("z", missing="skip")]}
+
+    w = bandit_weights(table, **said, require={"z": {"at_least": 0.90}}, vary_by=["visits"])
+
+    assert w.expected["C"] == pytest.approx(centre(18 / 40, 40), abs=1e-9)
