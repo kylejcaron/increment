@@ -3,6 +3,7 @@ matter, and each refusal with its way out."""
 
 import copy
 import functools
+import json
 import math
 import pickle
 from dataclasses import replace
@@ -452,7 +453,7 @@ def test_segments_that_share_no_cluster_are_compared_on_their_differences():
     x, y = result.rows
     apart, variance = x.diff - y.diff, x.diff_se**2 + y.diff_se**2
     row, _ = asked(result)
-    df = variance**2 / (x.diff_se**4 / x.diff_df + y.diff_se**4 / y.diff_df)
+    df = variance**2 / (x.diff_se**4 / x.extra["diff_df"] + y.diff_se**4 / y.extra["diff_df"])
     assert (row.q, row.p_value) == SAME(
         (apart**2 / variance, 2 * stats.t.sf(abs(apart) / math.sqrt(variance), df))
     )
@@ -467,12 +468,35 @@ def test_segments_of_three_or_more_are_tested_by_welch_f_from_the_closed_form():
     diffs = [0.1, 0.5, -0.2, 0.9, 0.4]
     errors = [0.2, 0.3, 0.1, 0.5, 0.2]
     dfs = [20.0, 30.0, 12.0, 8.0, 40.0]
-    row, _ = asked(by_segment(diffs, errors, row={"diff_df": dfs}))
+    plain = by_segment(diffs, errors)
+    dated = [replace(row, extra={"diff_df": df}) for row, df in zip(plain.rows, dfs, strict=True)]
+    row, _ = asked(replace(plain, rows=tuple(dated)))
     k, y, w = len(diffs), np.array(diffs), 1 / np.square(errors)
     lam = float((((1 - w / w.sum()) ** 2) / np.array(dfs)).sum())
     q = float((w * (y - (w * y).sum() / w.sum()) ** 2).sum())
     f = q / ((k - 1) + 2 * (k - 2) * lam / (k + 1))
     assert row.p_value == SAME(stats.f.sf(f, k - 1, (k * k - 1) / (3 * lam)))
+
+
+def test_a_saved_result_without_the_degrees_of_freedom_still_answers(tmp_path):
+    result = of_shops()
+    result.save(tmp_path / "saved")
+    saved = json.loads((tmp_path / "saved").read_text())
+    for row in saved["body"]["rows"]:
+        row["extra"].pop("log_lift_df", None)
+        row["extra"].pop("diff_df", None)
+    (tmp_path / "earlier").write_text(json.dumps(saved))
+    known = replace(
+        result,
+        rows=tuple(
+            replace(
+                row,
+                extra={k: v for k, v in row.extra.items() if k not in ("log_lift_df", "diff_df")},
+            )
+            for row in result.rows
+        ),
+    )
+    assert asked(incr.load(tmp_path / "earlier"))[0].p_value == asked(known)[0].p_value
 
 
 def test_few_clusters_are_cautioned_about():

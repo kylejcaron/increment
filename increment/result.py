@@ -9,7 +9,7 @@ from functools import partial
 from os import PathLike
 from pathlib import Path
 from types import UnionType
-from typing import Any, ClassVar, get_args, get_origin
+from typing import Any, get_args, get_origin
 
 from increment import _units, cells, sample_ratio, words
 from increment.cells import NUMBERED, Day, Decision, Effect, Note, Row
@@ -63,10 +63,6 @@ class ResultRow:
     diff_se: float | None = None
     se: float | None = None  # of the effect; a lift's is on the log scale, as its interval is
     df: float | None = None
-    log_lift_df: float | None = None  # of log_lift_se; None: its error is known
-    diff_df: float | None = None  # of diff_se; None: its error is known
-    # files saved before these two columns have no key for them: they read as None
-    OPTIONAL_SAVED: ClassVar[tuple[str, ...]] = ("log_lift_df", "diff_df")
     role: str | None = None
     alternative: str | None = None
     method: str | None = None
@@ -95,6 +91,10 @@ def _shown(extra: Mapping[str, object]) -> dict[str, object]:
     return {name: value for name, value in extra.items() if not name.startswith("_")}
 
 
+# Where a segment's row keeps the degrees of freedom of its errors, by scale. A row saved before
+# they were kept has none, and its error counts as known.
+DEGREES = {"lift": "log_lift_df", "diff": "diff_df"}
+
 # The columns after the keys, the default frame's first.
 COLUMNS = tuple(one.name for one in fields(ResultRow) if one.name not in (*KEYS, "extra"))
 DEFAULT = COLUMNS[: COLUMNS.index("reason") + 1]
@@ -108,6 +108,9 @@ def result_row(row: Row, control: str) -> ResultRow:
     lift, diff = row.lift or Effect(), row.diff or Effect()
     shown = {"lift": lift, "diff": diff, "own": row.own or Effect()}[row.scale]
     clusters, successes = row.clusters or (None, None), row.successes or (None, None)
+    extra = dict(row.extra)
+    if row.key.segment is not None:
+        extra |= {DEGREES["lift"]: lift.df, DEGREES["diff"]: diff.df}
     return ResultRow(
         **row.key._asdict(),
         control=row.control,
@@ -133,8 +136,6 @@ def result_row(row: Row, control: str) -> ResultRow:
         diff_se=diff.se,
         se=shown.se,
         df=shown.df,
-        log_lift_df=lift.df,
-        diff_df=diff.df,
         role=row.role,
         alternative=row.alternative,
         method=row.method,
@@ -143,7 +144,7 @@ def result_row(row: Row, control: str) -> ResultRow:
         clusters_treatment=clusters[1],
         successes_control=successes[0],
         successes_treatment=successes[1],
-        extra=dict(row.extra),
+        extra=extra,
     )
 
 
@@ -367,13 +368,9 @@ def from_plain(saved: object, kind: type, name: str, *, gaps: bool = False) -> o
         return Spec.from_dict({"metrics": [saved]}).metrics[0]
     if is_dataclass(kind) and isinstance(saved, dict):
         types = {one.name: one.type for one in fields(kind) if one.init}
-        later = set(getattr(kind, "OPTIONAL_SAVED", ()))
-        if wrong := sorted((types.keys() ^ saved.keys()) - later):
+        if wrong := sorted(types.keys() ^ saved.keys()):
             raise ValueError(f"{name} lacks a field, or has one too many: {', '.join(wrong)}")
-        given = {
-            field: made(saved[field], types[field], field) for field in types if field in saved
-        }
-        return kind(**given | dict.fromkeys(types.keys() - given.keys()))
+        return kind(**{field: made(saved[field], types[field], field) for field in types})
     if isinstance(saved, list) and issubclass(kind, tuple):
         named = getattr(kind, "_fields", ())  # those of a NamedTuple
         parts = tuple(kind.__annotations__[one] for one in named) or parts

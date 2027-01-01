@@ -39,8 +39,7 @@ DEFAULT = ["metric", "arm", "control", "treatment", "effect", "effect_lower", "e
 DEFAULT += ["scale", "confidence", "p_value", "finding", "reason"]
 FURTHER = ["control_arm", "n_control", "n_treatment"]
 FURTHER += ["lift", "lift_lower", "lift_upper", "log_lift_se", "diff", "diff_lower", "diff_upper"]
-FURTHER += ["diff_se", "se", "df", "log_lift_df", "diff_df", "role", "alternative", "method"]
-FURTHER += ["selected"]
+FURTHER += ["diff_se", "se", "df", "role", "alternative", "method", "selected"]
 FURTHER += ["clusters_control", "clusters_treatment", "successes_control", "successes_treatment"]
 
 
@@ -177,18 +176,13 @@ def test_a_further_key_moves_a_column_to_full_detail(keys, moved, tmp_path):
     result = keyed(**keys)
     default = ["metric", *keys, "arm", *(name for name in DEFAULT[2:] if name not in moved)]
     assert len(default) == 12 and result.to_frame().columns == default
-    assert result.to_frame("full").columns == [*default, *moved, *FURTHER, "posterior"]
+    added = ["log_lift_df", "diff_df"] if "segment" in keys else []
+    assert result.to_frame("full").columns == [*default, *moved, *FURTHER, *added, "posterior"]
     assert result.to_frame("full")["posterior"].to_list() == [None, 0.1]
     assert result.rows[1].posterior == 0.1 and not hasattr(result.rows[0], "posterior")
     assert result.row(arm="c", **keys) == result.rows[1]
     result.save(tmp_path / "saved")
     assert incr.load(tmp_path / "saved") == result
-    saved = json.loads((tmp_path / "saved").read_text())
-    for row in saved["body"]["rows"]:
-        del row["log_lift_df"], row["diff_df"]
-    (tmp_path / "earlier").write_text(json.dumps(saved))
-    cleared = tuple(replace(row, log_lift_df=None, diff_df=None) for row in result.rows)
-    assert incr.load(tmp_path / "earlier").rows == cleared
 
 
 @pytest.mark.parametrize(

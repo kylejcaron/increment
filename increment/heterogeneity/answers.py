@@ -21,7 +21,7 @@ from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
 from increment.numerics import critical, welch_df
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
-from increment.result import Result, ResultRow
+from increment.result import DEGREES, Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
 from increment.tables import Piece, Printed, as_frame, as_text
@@ -199,7 +199,6 @@ LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
 ALONE = {"lift": USERS_LOG_LIFT_SE, "diff": USERS_DIFF_SE}
-DFS = {"lift": "log_lift_df", "diff": "diff_df"}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
@@ -280,7 +279,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     shared = (*ALONE.values(), WEIGHTS_DF) if column == "segment" else ()
     held = [
         name
-        for name in (*WORDS, *ENDS, *ERRORS.values(), *DFS.values(), *shared, *LEVELS, *COUNTS)
+        for name in (*WORDS, *ENDS, *ERRORS.values(), *DEGREES.values(), *shared, *LEVELS, *COUNTS)
         if name in frame.columns
     ]
     if "lift_se" in frame.columns and "log_lift_se" not in held:
@@ -304,7 +303,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     for name in (*ERRORS.values(), *ALONE.values()):
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
-    for name in DFS.values():
+    for name in DEGREES.values():
         least = min((one for one in columns.get(name, ()) if one is not None), default=math.inf)
         if least < 1.0:
             route = f"{name}=<degrees of freedom of at least 1, or blank where the error is known>"
@@ -313,7 +312,8 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     rows = []
     for line in zip(*columns.values(), strict=True):
         named = dict(zip(columns, line, strict=True))
-        extra = {n: v for n in shared if (v := named.pop(n, None)) is not None}
+        given = {n: named.pop(n, None) for n in (*shared, *DEGREES.values())}
+        extra = {n: v for n, v in given.items() if v is not None}
         rows.append(ResultRow(**blank | named, extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
@@ -385,7 +385,7 @@ def _shared(row: ResultRow, scale: str) -> float:
 
 def _df(row: ResultRow, scale: str) -> float:
     """The degrees of freedom of a row's error; infinite where the error is known or shared."""
-    df = getattr(row, DFS[scale])
+    df = row.extra.get(DEGREES[scale])
     return math.inf if df is None or _shared(row, scale) else df
 
 
@@ -489,7 +489,7 @@ def _small(
         if found:
             message = (
                 f"{words} in {listed(map(_plain, found), word)}: errors measured on so few {what} are themselves uncertain, "
-                "so differences are found too often"
+                "so differences can be found too often, most of all where values are skewed"
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     left_out = any(_shared(row, scale) for row in members for scale in ALONE)
