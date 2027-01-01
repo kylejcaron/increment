@@ -365,31 +365,31 @@ class UnitSteps:
             columns["taken_day"] = day
         return step("units", units.select(*kept, **columns))
 
-    def through(self, names: Sequence[str], ends: Sequence[date]) -> object:
-        """`table` with, for each day of `ends` counted from 1, each measure of `names` read as if
-        nothing came after that day: `value_<name>_<w>`, `in_<name>_<w>` for whether its window is
-        over, and `counted_<w>`, whether the unit had started.
+    def through(self, units: object, names: Sequence[str], offsets: Sequence[int]) -> object:
+        """`units` with, for each week's end `offsets[w - 1]` days after the first unit's entry, each
+        measure of `names` read as if nothing came after it: `value_<name>_<w>`, `in_<name>_<w>` for
+        whether its window is over, and `counted_<w>`, whether the unit had started. `begun` counts
+        the days from that entry to the unit's start.
         """
-        units, step = self.table, self.query.step
-        found = units
+        step, found = self.query.step, units
         for at, days in enumerate(self.days):
             mine = [name for name in names if self.source(self.windows[name]) == at]
             if not mine:
                 continue
-            rows = days.join(units.select("unit", "start_day"), "unit")
+            rows = days.join(units.select("unit", "begun"), "unit")
             totals = {}
-            for w, end in enumerate(ends, 1):
-                by_then = rows.since <= ibis.literal(end).delta(rows.start_day, unit="day")
-                held = self._totals(rows, mine, by_then)
+            for w, offset in enumerate(offsets, 1):
+                held = self._totals(rows, mine, rows.since + rows.begun <= offset)
                 totals |= {f"{column}_{w}": total for column, total in held.items()}
             totals = rows.group_by("unit").aggregate(**totals)
             found = _joined(found, step(f"through_{at}", totals))
         columns = {}
-        for w, end in enumerate(ends, 1):
+        for w, offset in enumerate(offsets, 1):
+            left = offset - found.begun
             for name in names:
-                value, over = self._value(name, found, end=end, held=f"{name}_{w}")
+                value, over = self._value(name, found, left=left, held=f"{name}_{w}")
                 columns |= {f"value_{name}_{w}": value, f"in_{name}_{w}": over}
-            columns[f"counted_{w}"] = found.counted & (found.start_day <= end).fill_null(False)
+            columns[f"counted_{w}"] = found.counted & (left >= 0).fill_null(False)
         return step("through", found.mutate(**columns))
 
     def _totals(
@@ -414,20 +414,22 @@ class UnitSteps:
         return found
 
     def _value(
-        self, name: str, units: object, *, end: date | None = None, held: str | None = None
+        self, name: str, units: object, *, left: object = None, held: str | None = None
     ) -> tuple[object, object]:
         """A measure from what its rows add up to, null while its window is not over for the unit;
-        and whether it is over. `end` takes the place of the last day its table is complete, for a
-        unit started by then, and `held` that of `name` in the columns of what the rows add up to.
+        and whether it is over. `left`, the days from the unit's start to an end it has reached,
+        takes the place of those to the last day its table is complete, and `held` that of `name` in
+        the columns of what the rows add up to.
         """
         measure = self.measures[name]
         if is_outcome(measure):
-            edge = units[f"edge_{self.source(measure)}"] if end is None else ibis.literal(end)
-            left = edge.delta(units.start_day, unit="day")
+            edge = units[f"edge_{self.source(measure)}"]
+            reached = left is not None
+            left = edge.delta(units.start_day, unit="day") if left is None else left
             days = left + 1 if measure.after is None else ibis.least(left + 1, measure.after)
             over = units.counted & (left >= measure.last).coalesce(False)
-            if end is not None:
-                over &= (units.start_day <= end).fill_null(False)
+            if reached:
+                over &= (left >= 0).fill_null(False)
         else:
             days, over = ibis.literal(measure.pre_days), units.counted
         return ibis.ifelse(over, value_of(held or name, measure, units, days), _NONE), over

@@ -71,8 +71,11 @@ class Sums:
         uptake: str | None,
         units: object,
         cubed: bool = False,
+        centred: Sequence[str] | None = None,
     ) -> None:
         self.query, self.asked, self.splits, self.cubed = query, asked, splits, cubed
+        # The splits whose groups share a centre, all by default: such groups add up by their sums.
+        self.centred = splits if centred is None else centred
         self.clustered, self.uptake = clustered, uptake
         self.means = self._means(units)
 
@@ -115,8 +118,9 @@ class Sums:
                 count = used.count(where=used[f"has{m}"])
                 for j, k in combinations_with_replacement(range(len(size)), 2):
                     centres[f"k{m}_{k}_{j}"] = anchor(count, size[j], size[k])
-        centres = self.query.step(f"{part}_centres", used.group_by(keys).aggregate(**centres))
-        same = [used[key].identical_to(centres[key]) for key in keys]
+        by = ["arm", *(f"value_{name}" for name in self.centred), *keys[len(self.splits) + 1 :]]
+        centres = self.query.step(f"{part}_centres", used.group_by(by).aggregate(**centres))
+        same = [used[key].identical_to(centres[key]) for key in by]
         found = used.join(centres, same, rname="{name}_right")
         found = found.group_by(keys).aggregate(**self._sums(found))
         return self.query.step(f"{part}_sums", found.mutate(part=ibis.literal(part)))

@@ -1020,7 +1020,12 @@ def _rested(
     """
     notes = []
     if reason is not None or week != asked:
-        if reason is None:
+        if reason is None and week > asked:
+            message = (
+                f"the plan runs {_weeks(asked)}, but the past table's earlier weeks hold too few "
+                f"users to have the power; week {week} is used, so its power may differ"
+            )
+        elif reason is None:
             longer = f"read a past table of {_weeks(asked)}"
             if asked > MOST_WEEKS:
                 longer = f"a baseline holds at most {MOST_WEEKS} weeks"

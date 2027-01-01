@@ -4,6 +4,7 @@ Sums are taken in the warehouse. A metric whose unit needs a value of every unit
 one row per unit, which `incr.reading` then reads as it reads any table.
 """
 
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -119,29 +120,34 @@ def entries(data: object, spec: Spec) -> tuple | None:
     offsets = week_edges(max(days, WEEK))
     # A trigger can fire after a week's end, so its units are read week by week too.
     ends = data.trigger is None and all(one.after is not None for one in measures)
-    stacked = _stacked(source, metric, measures, offsets, ends=ends)
+    limits = [*measures, *filter(None, [data.trigger])]  # the tables a week must be complete in
+    step, units = source.query.step, source.units
+    # Weeks count from the first unit's day of entry, as in memory, not from `start`.
+    first = step("first_entry", units.aggregate(first=units.exposed_day.min()))
+    stacked = _stacked(source, metric, limits, first, offsets, ends=ends)
     cubed = metric.kind != "conversion"
     sums = Sums(
         source.query,
         source.asked,
-        splits=("week", "entered"),
+        splits=("week", "until", "entered"),
         clustered=False,
         uptake=None,
         units=stacked,
         cubed=cubed,
+        centred=("entered",),
     )
-    step = source.query.step
     over = reduce(and_, [stacked[f"in_{name}"] for name in metric.measured], stacked.counted)
-    counts = stacked.group_by("arm", "value_week", "value_entered").aggregate(
+    counts = stacked.group_by("arm", "value_week", "value_until", "value_entered").aggregate(
         assigned=stacked.count(),
         picked=stacked.count(where=stacked.counted),
         over=stacked.count(where=over),
     )
-    units = source.units
-    facts = units.aggregate(latest=units.exposed_day.max()).cross_join(source.found.loaded)
+    facts = units.aggregate(first=units.exposed_day.min(), latest=units.exposed_day.max())
+    facts = facts.cross_join(source.found.loaded)
+    weeks = 0 if ends else len(offsets)
     parts = [
-        sums.of(stacked, "weeks"),
-        step("week_counts", counts.mutate(part=ibis.literal("counts"))),
+        _spread(source.query, sums.of(stacked, "weeks"), weeks, "weeks"),
+        _spread(source.query, step("week_counts", counts), weeks, "counts"),
         step("week_facts", facts.mutate(part=ibis.literal("facts"))),
     ]
     step("result", union(parts))
@@ -150,51 +156,104 @@ def entries(data: object, spec: Spec) -> tuple | None:
         name: found.filter(pa.compute.equal(found["part"], name)).to_pylist()
         for name in ("weeks", "counts", "facts")
     }
-    return _read_weeks(data, source, sums, measures, by_part, ends=ends, most=len(offsets))
+    return _read_weeks(data, source, sums, limits, by_part, ends=ends, most=len(offsets))
 
 
 def _stacked(
-    source: "_Exposed", metric: Metric, measures: Sequence, offsets: Sequence[int], *, ends: bool
+    source: "_Exposed",
+    metric: Metric,
+    limits: Sequence,
+    first: object,
+    offsets: Sequence[int],
+    *,
+    ends: bool,
 ) -> object:
-    """The units of every week one under another, each with its day of entry, 1 being `start`, its
-    week, and the metric's values as of that week's end.
+    """A row for each unit and each run of weeks through which it holds the same values: each with
+    its day of entry, 1 being the first unit's, the first week of the run and its last, `until`.
     """
-    start, units = source.data.start, source.units
+    units, last = source.units.cross_join(first), len(offsets)
+    since = [units[f"edge_{source.found.source(one)}"] for one in limits]
+    units = units.mutate(
+        value_entered=units.exposed_day.delta(units.first, unit="day") + 1,
+        begun=units.start_day.delta(units.first, unit="day"),
+        complete=ibis.least(*(edge.delta(units.first, unit="day") for edge in since)),
+    )
     if not ends:
-        units = source.found.through(metric.measured, [start + timedelta(o) for o in offsets])
-    entered = units.exposed_day.delta(ibis.literal(start), unit="day") + 1
-    units = units.mutate(value_entered=entered)
+        units = source.found.through(units, metric.measured, offsets)
     columns = [f"{word}_{name}" for name in metric.columns for word in ("value", "in")]
     if ends:
-        rows = units.filter(units.value_entered <= len(offsets) * WEEK)
+        rows = units.filter(units.value_entered <= last * WEEK)
         week = ibis.literal(0, "int64")
-        return rows.select("arm", "counted", "value_entered", *columns, value_week=week)
-    copies = []
-    for w, offset in enumerate(offsets, 1):
-        # A week that a table is not complete for is not read.
-        end = ibis.literal(start + timedelta(offset))
-        complete = [units[f"edge_{source.found.source(one)}"] >= end for one in measures]
-        rows = units.filter(units.value_entered <= offset + 1, *complete)
-        own = {
-            f"{word}_{name}": rows[f"{word}_{name}_{w}"]
-            for name in metric.measured
-            for word in ("value", "in")
-        }
-        others = [name for name in columns if name not in own]
-        week = ibis.literal(w, "int64")
-        copies.append(
-            rows.select(
-                "arm",
-                "value_entered",
-                *others,
-                counted=rows[f"counted_{w}"],
-                value_week=week,
-                **own,
-            )
+        chosen = ["arm", "counted", "value_entered", *columns]
+        return rows.select(*chosen, value_week=week, value_until=week)
+    # A unit is in a week it entered by, of which every table is complete.
+    held = [(units.value_entered <= offset + 1) & (units.complete >= offset) for offset in offsets]
+    state = [f"{word}_{name}" for name in metric.measured for word in ("value", "in")]
+    state.append("counted")
+
+    # Whether a unit is in week w as it was in week w - 1; a run of weeks starts where it is not.
+    kept = {
+        w: reduce(
+            and_,
+            [units[f"{name}_{w}"].identical_to(units[f"{name}_{w - 1}"]) for name in state],
+            held[w - 1] & held[w - 2],
         )
-    return source.query.step(
-        "stacked", union(copies, {name: copies[0][name].type() for name in copies[0].columns})
+        for w in range(2, last + 1)
+    }
+    starts = {"starts_1": held[0]} | {f"starts_{w}": held[w - 1] & ~kept[w] for w in kept}
+    stops = {f"stops_{w}": ~kept[w + 1] for w in range(1, last)}
+    units = source.query.step("runs", units.mutate(**starts, **stops))
+    until = {}
+    for w in range(1, last + 1):
+        ends_at = [(units[f"stops_{v}"], v) for v in range(w, last)]
+        until[w] = ibis.cases(*ends_at, else_=last) if ends_at else ibis.literal(last)
+    # One row for each run: the weeks it starts on, with the values of each, unnested.
+    runs = ibis.array([ibis.ifelse(units[f"starts_{w}"], w, ibis.null("int64")) for w in until])
+    held = {name: ibis.array([units[f"{name}_{w}"] for w in until]) for name in state}
+    units = units.mutate(
+        value_week=runs.unnest(),
+        until_all=ibis.array(list(until.values())),
+        **{f"all_{name}": one for name, one in held.items()},
     )
+    units = units.filter(units.value_week.notnull())
+    at = units.value_week - 1
+    own = {name: units[f"all_{name}"][at] for name in state}
+    others = [name for name in columns if name not in own]
+    rows = units.select(
+        "arm",
+        "value_entered",
+        *others,
+        value_week=units.value_week.cast("int64"),
+        value_until=units.until_all[at].cast("int64"),
+        **own,
+    )
+    return source.query.step("stacked", rows)
+
+
+def _spread(query: Statement, rows: object, weeks: int, part: str) -> object:
+    """The sums of runs of weeks, each added into every week it holds: runs of one day of entry
+    share a centre, so their sums add up.
+    """
+    keys = ["arm", "value_week", "value_entered"]
+    held = union(
+        rows.filter(rows.value_week <= w, rows.value_until >= w).mutate(
+            value_week=ibis.literal(w, "int64")
+        )
+        for w in range(1, weeks + 1) or (0,)  # windows that end are read as one week, 0
+    )
+    adds = {}
+    for name in held.columns:
+        one = held[name]
+        if name in (*keys, "value_until", "part"):
+            continue
+        if re.fullmatch(r"(p|most)\d+_\d+", name):  # the same in every run
+            adds[name] = one.max()
+        elif re.fullmatch(r"on\d+", name):
+            adds[name] = one.any()
+        else:
+            adds[name] = query.total(one) if one.type().is_floating() else one.sum()
+    found = held.group_by(keys).aggregate(**adds)
+    return query.step(f"{part}_spread", found.mutate(part=ibis.literal(part)))
 
 
 def _read_weeks(
@@ -212,8 +271,9 @@ def _read_weeks(
     edges = [facts[f"edge_{source.found.source(one)}"] for one in measures]
     if facts["latest"] is None or None in edges:
         return None
+    first = facts["first"]
     # A week past the last day a table is complete would count what is to come as nothing.
-    weeks = min(most, len(week_edges((min(edges) - data.start).days + 1)))
+    weeks = min(most, len(week_edges((min(edges) - first).days + 1)))
     held = {}
     for row in parts["weeks"]:
         for key, moments in sums.moments([row], None).items():
@@ -227,8 +287,8 @@ def _read_weeks(
         moments, cubes = held.get((arm, week, day), (None, {}))
         counts = row["assigned"], row["picked"], row["over"]
         arms.setdefault(arm, {})[week, day] = moments, cubes, counts
-    entered = (facts["latest"] - data.start).days + 1
-    return data.start, entered, weeks, ends, arms
+    entered = (facts["latest"] - first).days + 1
+    return first, entered, weeks, ends, arms
 
 
 def traffic(data: object, unit: str, date: str) -> pa.Table:

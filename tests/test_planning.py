@@ -1979,6 +1979,44 @@ def test_a_weeks_eligible_share_counts_the_triggers_that_fired_by_its_end():
     baseline = Baseline.from_data(data, incr.mean("spent"), control="all")
     plan = incr.power(baseline, lift=0.1, traffic=WEEK, weeks=2)
     assert (plan.pilot_units, plan.eligible_control) == (80, round(0.75 * plan.n_control))
+    # A trigger's table that stops on day 20 is complete through day 19: week 3 is not read.
+    seen = con.create_table(
+        "seen_early", seen.filter(pl.col("ts") < START + timedelta(days=20)).to_arrow()
+    )
+    early = replace(data, trigger=incr.measure.occurred(incr.measure.Events(seen, time="ts")))
+    plan = incr.power(
+        Baseline.from_data(early, incr.mean("spent"), control="all"),
+        lift=0.1,
+        traffic=WEEK,
+        weeks=4,
+    )
+    assert (plan.pilot_units, spans(plan)) == (80, [(4, 2)])
+
+
+@pytest.mark.integration
+def test_the_weeks_of_a_log_count_from_its_first_user_not_its_start():
+    """`start` 30 days before the first user: week 3 still holds the users of 15 days of entry,
+    and traffic of the same users begins on the same day."""
+    table = bought_log()
+    users = table.group_by("user_id").agg(pl.col("exposed_on").first(), arm=pl.lit("all"))
+    bought = table.filter(pl.col("bought") == 1)
+    bought = bought.select("user_id", ts=pl.col("day").cast(pl.Datetime) + timedelta(hours=1))
+    con = connect()
+    events = incr.measure.Events(con.create_table("bought", bought.to_arrow()), time="ts")
+    data = incr.Exposures(
+        con.create_table("users", users.to_arrow()),
+        unit="user_id",
+        arm="arm",
+        exposed="exposed_on",
+        start=START - timedelta(days=30),
+        observed_through=START + timedelta(days=41),
+        measures={"bought": incr.measure.occurred(events, days=7)},
+    )
+    baseline = Baseline.from_data(data, incr.conversion("bought"), control="all")
+    traffic = incr.Traffic.from_data(users, unit="user_id", date="exposed_on")
+    plan = incr.power(baseline, lift=0.06, traffic=traffic, weeks=3)
+    told = [note.code for note in plan.notes if note.code in ("baseline_span", "different_start")]
+    assert (plan.pilot_units, told) == (15 * 20, [])
 
 
 @pytest.mark.integration
