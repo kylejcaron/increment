@@ -66,16 +66,16 @@ def _cut(
     spent = test.spent(tested=True)
     # The null is subtracted before anything is rounded: a margin may lie next to the estimate.
     off = found.centre - Fraction(test.null)
-    if found.pieces is None:  # a ratio or a forecast: Student's t, as before
-        lower, upper = interval(found.point, found.se, found.df, spent / 2.0)
-        try:
-            p = p_value(float(off / Fraction(found.se)), found.df, test.side)
-        except OverflowError:
-            p = p_value(math.inf if off > 0 else -math.inf, found.df, test.side)
-        decisive = (lower, upper)
-    else:
-        p = redraw.p_value(found.pieces, found.se, off, test.side)
-        lower, upper = redraw.ends(found.pieces, found.se, test.side, test.level)
+    lower, upper = interval(found.point, found.se, found.df, spent / 2.0)
+    p, decisive = _student_p(found, test), (lower, upper)  # a ratio or a forecast: as before
+    if found.pieces is not None:
+        # An effect is ruled out only where the schedules and Student's t both rule it out: taking
+        # one effect out of every treated window breaks the ties of rare events in line with the
+        # schedule that ran, where the t still holds (§5).
+        p = max(p, redraw.p_value(found.pieces, found.se, off, test.side))
+        low, high = redraw.ends(found.pieces, found.se, test.side, test.level)
+        lower = None if low is None else _snapped(min(low, lower), p, found.se, test)
+        upper = None if high is None else _snapped(max(high, upper), p, found.se, test)
         decisive = {"two-sided": (lower, upper), "greater": (lower,), "less": (upper,)}[test.side]
     if None in decisive:  # the interval is open where the test needs it
         reason = _without_end(law, found, test)
@@ -113,12 +113,30 @@ def _columns(
     """How exactly a drawn p-value is known (§5), and what the next experiment needs where a row
     has no interval end."""
     p_se = None
-    if found.pieces is not None and found.pieces.classes is None and row.p_value is not None:
+    drawn = found.pieces is not None and found.pieces.classes is None
+    # Only a p-value of drawn schedules has an error of its own, not the t's when it is larger.
+    if drawn and row.p_value is not None and row.p_value > _student_p(found, test):
         p_se = math.sqrt(row.p_value * (1 - row.p_value) / len(found.pieces.p))
     plan = dict.fromkeys(("probability", "units", "cycles"))
     if row.reason in NOT_ENDED:
         plan = redraw.advice(law, key.arm, *size, test.side, test.level)
     return {"p_se": p_se, **{f"next_{name}": value for name, value in plan.items()}}
+
+
+def _student_p(found: SwitchbackEstimate, test: Test) -> float:
+    """The p-value of Student's t at the test's null, the null subtracted before any rounding."""
+    off = found.centre - Fraction(test.null)
+    try:
+        return p_value(float(off / Fraction(found.se)), found.df, test.side)
+    except OverflowError:
+        return p_value(math.inf if off > 0 else -math.inf, found.df, test.side)
+
+
+def _snapped(end: float, p: float, se: float, test: Test) -> float:
+    """An end within rounding of a null the test does not rule out is that null: the p-value of a
+    schedule changes where a shifted value ties, and its root is found to about 1e-9 of the error."""
+    near = abs(end - test.null) <= redraw.TOL * max(se, abs(test.null))
+    return test.null if near and p >= test.level else end
 
 
 def _holds(lower: float | None, upper: float | None, test: Test) -> bool:
@@ -293,9 +311,10 @@ def _few_windows(panel: Panel, rests: Mapping) -> Iterable[Note]:
 
 
 def few_events(panel: Panel, measure: PeriodValues, arm: str) -> Iterable[Note]:
-    """Of a conversion under an uneven coin: the rarer arm has few windows with an event, or few
-    without one, and then the interval misses on one side."""
-    if measure.kind != "conversion" or not panel.law.coin:
+    """Of a conversion whose arms hold uneven shares of the windows, an uneven coin or a fixed
+    count: the rarer arm has few windows with an event, or few without one, and then the interval
+    misses on one side. Paired orders hold even shares, so never."""
+    if measure.kind != "conversion":
         return
     rows = kept(panel, arm)
     sizes = {one: int(panel.holds(one)[rows].sum()) for one in (panel.law.control, arm)}

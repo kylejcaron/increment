@@ -139,14 +139,14 @@ too_few_schedules: this size leaves too few other schedules for a test to reach 
 note: treatment: to get an interval for orders, run 2 cycles for each unit next time
 ```
 
-**Rare events under an uneven coin.** With a coin at 0.2 and an event in 1 of 20 windows (20 stores, 20 windows each), 92% of the 95% intervals held the truth, and the misses were nearly all on one side: 7.9% said "lower" and 0.4% "higher", where 2.5% each was promised. The result then carries the note `few_events`, when fewer than 10 windows of the rarer arm have an event, or fewer than 10 have none. Values that are mostly zero (92%) or strongly skewed (94%) miss the same way, and no note says so. A coin at 0.5 has no such problem.
+**Rare events under uneven shares.** With a coin at 0.2 and an event in 1 of 20 windows (20 stores, 20 windows each), 92% of the 95% intervals held the truth, and the misses were nearly all on one side: 7.9% said "lower" and 0.4% "higher", where 2.5% each was promised. A fixed count does the same: with the arm in 1 of 4 periods, 6 stores of 6 cycles and 2% against 3%, 94.2% held the truth, and a guardrail whose margin was the true effect passed in 26.0% of runs, where 5% was promised. The result then carries the note `few_events`, when the arm with under two thirds of the other's windows has fewer than 10 with an event, or fewer than 10 with none. Values that are mostly zero (92%) or strongly skewed (94%) miss the same way, and no note says so. A coin at 0.5 has no such problem.
 
 **A plan promises too much**
 
 - from a small pilot of pairs: with 4 stores and 6 cycles it said 0.82 and the true power was 0.67 on average; with 12 stores 0.75, with 20 stores 0.79. Below 10 stores the plan carries the note `small_pilot`, which says how far off the size can be;
 - for a coin when a store has few windows: with 20 windows, 30% treated, 0.815 was claimed and 0.754 found; the plan then carries the note `few_windows`;
 - for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 to 0.89 and had 0.80. No note says so.
-- for pairs drawn at 0.5 up to 7 stores times cycles, an order other than 0.5 at every size, a shared schedule below 20 blocks, a fixed count of one arm below 20 stores, or of several arms at every size, the formula's power was measured away from the test's; such a plan carries the note `power_off_test`:
+- for pairs drawn at 0.5 up to 7 stores times cycles or with fewer than 6 stores, an order other than 0.5 at every size, a shared schedule below 20 blocks, a fixed count of one arm below 20 stores, or of several arms at every size, the formula's power was measured away from the test's; such a plan carries the note `power_off_test`:
 
 | Design | Planned | The test found |
 |---|---|---|

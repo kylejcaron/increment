@@ -29,6 +29,7 @@ from increment.switchback.row import FEW_WINDOWS
 
 FEW_REPEATS = 10  # units or cycles of a pilot, below which a plan says how far off it can be
 FEW_DRAWS = 7  # of paired orders, up to which the formula was measured well above the test
+FEW_UNITS = 6  # of own paired orders, below which the test finds less than the formula says
 
 __all__ = ["Baseline", "SwitchbackPlan", "baseline", "solve", "unusable_chance"]
 
@@ -295,14 +296,22 @@ def _off_test(spread: Orders, design: Design) -> tuple[Note, ...]:
     if law.shared:
         off = law.uneven or design.cycles < 20
     elif law.paired:
-        off = law.uneven or draws <= FEW_DRAWS
+        off = law.uneven or draws <= FEW_DRAWS or design.units < FEW_UNITS
     else:  # of several arms the smallest p-value is that of one arm beside control alone
         off = len(law.treatments) > 1 or design.units < 20
     if not off:
         return ()
     details = {"probability": 0.5 if law.uneven else None}
     few = "at so few draws the test can find far less than this plan says: see the guide's table"
-    message = few if law.paired and draws <= FEW_DRAWS else NOTES["power_off_test"]
+    # The schedules and Student's t must both reject: with few units they agree less often.
+    fewer = (
+        "with fewer than six units the test finds less than this plan says: see the guide's table"
+    )
+    message = NOTES["power_off_test"]
+    if law.paired and draws <= FEW_DRAWS:
+        message = few
+    elif law.paired and not law.shared and design.units < FEW_UNITS:
+        message = fewer
     return (Note("power_off_test", message, details=details),)
 
 

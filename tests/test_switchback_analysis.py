@@ -126,6 +126,15 @@ def p_of(law, seen, arm, y, tau, side="two-sided", draws=None):
     return float(sum(chance[far]))  # exact where the schedules are listed: 1/20 reads 0.05
 
 
+def both(law, seen, arm, y, tau, side="two-sided", draws=None):
+    """The row's p-value: the larger of the schedules' and Student's t's of the replicates."""
+    t = float(statistic(law, seen[None], seen, arm, y, tau)[0])
+    df = seen.shape[1 if law["shared"] else 0] - 1
+    tails = {"two-sided": 2 * stats.t.sf(abs(t), df), "greater": stats.t.sf(t, df)}
+    student = tails.get(side, stats.t.cdf(t, df))
+    return max(p_of(law, seen, arm, y, tau, side, draws), student)
+
+
 def coded(table, schedule):
     """The panel's kept period totals of `y`, and their arms as codes: (units, cycles, periods)."""
     law, totals = schedule.law, by_period(table, schedule.law, ["y"])
@@ -253,15 +262,15 @@ def test_units_or_blocks_are_compared_with_every_schedule_their_law_can_draw(nam
     arms = sorted(getattr(law, "treated", {"b": 1}))
     for row in incr.analyze(table, design=schedule, metrics=METRICS[:1]).rows:
         want = plain(law, arms)
-        assert row.p_value == p_of(want, seen, row.arm, y, 0.0)  # both exact, then rounded once
+        assert row.p_value == pytest.approx(both(want, seen, row.arm, y, 0.0), rel=1e-9)
         assert row.method == f"switchback_{'block' if law.shared else 'unit'}_schedule"
         if (name, row.arm) in NO_END:
             assert (row.diff_lower, row.diff_upper, row.reason) == (None, None, "too_few_schedules")
             continue
         for end, outward in ((row.diff_lower, -1), (row.diff_upper, 1)):
             step = 1e-6 * row.se
-            assert p_of(want, seen, row.arm, y, end - outward * step) >= 0.05
-            assert p_of(want, seen, row.arm, y, end + outward * step) < 0.05
+            assert both(want, seen, row.arm, y, end - outward * step) >= 0.05
+            assert both(want, seen, row.arm, y, end + outward * step) < 0.05
         code = arms.index(row.arm) + 1
         pair = (seen == 0) | (seen == code)
         mean_all, share = y[pair].mean(), (seen == code)[pair].mean()
@@ -312,6 +321,75 @@ def test_a_p_value_of_one_twentieth_does_not_reject_at_one_twentieth():
     assert (row.p_value, row.rejected) == (0.05, False)
 
 
+def test_one_rare_event_leaves_the_t_interval_and_passes_no_guardrail():
+    """One event in 72 windows, a treated one: removing any effect from the treated windows breaks
+    the ties of the 71 zeros in line with the schedule that ran, so the schedules alone rule out
+    every effect just below 0. Student's t of the six stores' contrasts still holds them."""
+    firsts = np.arange(36).reshape(6, 6) % 2
+    values = np.zeros(72)
+    values[0 if firsts[0, 0] == 0 else 1] = 1.0  # the treated window of store 0's first cycle
+    design, table = paired(firsts, values)
+    guard = incr.mean("y", role="guardrail", better="higher", margin_diff=0.001, name="guard")
+    rows = incr.analyze(table, design=design, metrics=[incr.mean("y"), guard]).rows
+    contrasts = np.array([1.0, 0, 0, 0, 0, 0]) / 6  # store 0 has the event in one of six cycles
+    se = contrasts.std(ddof=1) / math.sqrt(6)
+    half = stats.t.ppf(0.975, 5) * se
+    assert rows[0].diff_lower == pytest.approx(contrasts.mean() - half, rel=1e-9)
+    assert rows[0].diff_upper >= contrasts.mean() + half * (1 - 1e-9)
+    want = stats.t.sf((contrasts.mean() + 0.001) / se, 5)
+    assert rows[1].p_value >= want * (1 - 1e-9)
+    assert rows[1].finding == "inconclusive"
+
+
+@pytest.mark.slow
+def test_rare_events_with_an_effect_are_held_by_their_intervals():
+    """6 stores of 6 cycles, 3% of windows with an event under control and 2% under treatment: the
+    schedules alone held the truth in 79% of runs (method note §5), Student's t in 99.5%."""
+    rng, held, runs = np.random.default_rng(3), 0, 0
+    for _ in range(100):
+        firsts = rng.integers(0, 2, (6, 6))
+        arms = np.array([("ba", "ab")[f] for f in firsts.ravel()])
+        treated = np.array([[one[p] == "b" for p in (0, 1)] for one in arms]).ravel()
+        values = (rng.random(72) < np.where(treated, 0.02, 0.03)).astype(float)
+        design, table = paired(firsts, values)
+        row = incr.analyze(table, design=design, metrics=[incr.mean("y")]).rows[0]
+        if row.diff_lower is None:
+            continue
+        runs += 1
+        held += row.diff_lower <= -0.01 <= row.diff_upper
+    assert runs > 70 and held / runs >= 0.95
+
+
+@pytest.mark.parametrize(
+    ("law", "units", "cycles", "arms"),
+    [
+        (FixedCount(periods=4, treated={"b": 1}, shared=False, **ONE), "ns", 2, "b"),
+        (FixedCount(periods=4, treated={"b": 2}, shared=False, **ONE), "ns", 2, "b"),  # mirrors
+        (FixedCount(periods=3, treated={"b": 2}, shared=False, **ONE), "ns", 2, "b"),
+        (FixedCount(periods=3, treated={"b": 1}, shared=True, **ONE), "ns", 4, "b"),
+        (FixedCount(periods=4, treated={"b": 1, "c": 2}, shared=False, **ONE), "ns", 2, "bc"),
+    ],
+)
+def test_the_smallest_p_value_is_that_of_the_schedules_the_law_admits(law, units, cycles, arms):
+    """Every admitted schedule is as likely as any other, and the most extreme data tie only the
+    observed schedule with its mirror (the arm and control swapped), where the two hold as many
+    periods: so the smallest p-value is 1 or 2 over the count the enumerator admits."""
+    schedule = scheduled(law, cycles=cycles, units=units)
+    seen = coded(panel(schedule), schedule)[1]
+    panels = panel_of(panel(schedule), schedule, METRICS[:1])
+    for arm in arms:
+        count = len(every_schedule(plain(law, list(arms)), seen, arm)[1])
+        mirror = law.periods - sum(law.treated.values()) == law.treated[arm]
+        least = redraw.least(panels, arm)
+        for side in ("two-sided", "greater", "less"):
+            want = (2 if mirror and side == "two-sided" else 1) / count
+            assert least[side] == pytest.approx(want, rel=1e-12)
+            if len(arms) == 1:
+                size = (None if law.shared else len(units), cycles)
+                one = redraw.smallest_p(panels.law, arm, *size, side)
+                assert one == pytest.approx(want, rel=1e-12)
+
+
 @pytest.mark.parametrize("scale", [1e-200, 1e80])
 def test_a_metric_of_any_size_is_tested_beside_any_other(scale):
     """No float holds every metric's own unit, so the pieces are taken over their largest term: a
@@ -328,9 +406,9 @@ def test_a_metric_of_any_size_is_tested_beside_any_other(scale):
     rows = incr.analyze(table, design=schedule, metrics=metrics).rows
     y, seen = coded(table, schedule)
     tiny, _ = coded(table.with_columns(y=pl.col("tiny")), schedule)
-    assert rows[0].p_value == p_of(plain(law), seen, "b", y, 0.0)
+    assert rows[0].p_value == pytest.approx(both(plain(law), seen, "b", y, 0.0), rel=1e-9)
     assert (rows[1].reason, rows[1].p_value) == ("zero_variance", None)
-    assert rows[2].p_value == p_of(plain(law), seen, "b", tiny, 0.0)
+    assert rows[2].p_value == pytest.approx(both(plain(law), seen, "b", tiny, 0.0), rel=1e-9)
 
 
 def test_a_cycle_of_more_than_64_periods_keeps_the_t():
@@ -426,7 +504,13 @@ def test_drawn_schedules_give_the_p_value_of_all_within_its_error(law, cycles):
     row = incr.analyze(table, design=schedule, metrics=METRICS[:1]).rows[0]
     want = p_of(plain(law), seen, "b", y, 0.0, draws=20_000)
     error = math.sqrt(want * (1 - want) * (1 / 9999 + 1 / 20_000))
-    assert abs(row.p_value - want) <= 4 * error
+    panels = panel_of(table, schedule, METRICS[:1])
+    found = at_any_null(panels, panels.measures[0])[0]
+    drawn = redraw.p_value(found.pieces, found.se, found.centre, "two-sided")
+    assert abs(drawn - want) <= 4 * error
+    if row.p_value > drawn:  # Student's t is the larger: its p-value has no error of draws
+        assert row.p_se is None
+        return
     se = math.sqrt(row.p_value * (1 - row.p_value) / 9999)
     assert row.p_se == pytest.approx(se, rel=1e-12)
     near, far = (
@@ -721,10 +805,10 @@ def test_a_one_sided_test_and_a_margin():
     table = panel(schedule)
     y, seen = coded(table, schedule)
     one = incr.analyze(table, design=schedule, metrics=METRICS[:1], alternative="greater").rows[0]
-    assert one.p_value == pytest.approx(p_of(plain(law), seen, "b", y, 0.0, "greater"), rel=1e-9)
+    assert one.p_value == pytest.approx(both(plain(law), seen, "b", y, 0.0, "greater"), rel=1e-9)
     guard = incr.mean("y", role="guardrail", better="higher", margin_diff=0.5)
     row = incr.analyze(table, design=schedule, metrics=[guard]).rows[0]
-    want = p_of(plain(law), seen, "b", y, -0.5, "greater")
+    want = both(plain(law), seen, "b", y, -0.5, "greater")
     assert row.p_value == pytest.approx(want, rel=1e-9)
     assert row.finding == ("no_worse" if want < 0.05 else "inconclusive")
 

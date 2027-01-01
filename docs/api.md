@@ -324,7 +324,7 @@ incr.analyze(hours, design=schedule, metrics=[incr.mean("orders", better="higher
 ```
 ```text
 metric  arm        control   effect  effect_lower  effect_upper  p_value  finding
-orders  treatment  110.6333  2.9792  0.8129        5.1232        0.014    better
+orders  treatment  110.6333  2.9792  0.8099        5.1485        0.014    better
 effects are differences, in the metric's units; 95% intervals
 ```
 

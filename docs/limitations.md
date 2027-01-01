@@ -29,6 +29,9 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | a forecast-adjusted mean in a switchback of 8 stores at 0.8 | 85% | yes, the note names it |
 | a ratio in a switchback of 8 stores of one cycle at 0.8 | 91.4% | yes, the note says intervals can be too narrow |
 | a coin at 0.2 with an event in 1 of 20 windows | 92% | yes, below 10 windows with an event |
+| a fixed count with the arm in 1 of 4 periods, 6 stores of 6 cycles, an event in 2% against 3% of windows | 94.2% | yes, below 10 windows with an event |
+| a fixed count shared by 6 stores, the arm in 2 of 3 periods, 12 blocks, 3% against 2% | 88.5% | yes, below 10 windows with an event |
+| spend that is mostly zero, pairs drawn at 0.8, 6 stores of 6 cycles | 94.2% | no |
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
@@ -98,6 +101,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - What one period leaves behind for the next is assumed to be gone after `washout`. Nothing in the result can check that.
 - The number of independent stores, cycles or windows counts, not the number of orders. One store with a schedule of pairs has nothing to be compared with.
 - There are no segments, looks or secondaries. Only a coin can `pass`, as the arm sizes of the other schedules cannot be checked.
+- With few windows that have an event and uneven shares of the windows, a guardrail whose margin is the true effect can pass it: in 26.0% of runs with the arm in 1 of 4 periods (6 stores of 6 cycles, 2% against 3%), and in 12.3% with a shared fixed count of 2 of 3 periods (6 stores, 12 blocks), where 5% is promised. Spend that is mostly zero does so in 7.8 to 9.6% with pairs of 6 stores. Student's t alone did the same before; the note `few_events` names the conversions.
 
 ### Encouragement
 

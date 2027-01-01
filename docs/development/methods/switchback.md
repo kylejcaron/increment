@@ -203,6 +203,8 @@ The paired p-value is not a row field: it is computed when the result frame is b
 
 **Ends.** The interval holds the effects whose p-value is at least `α`: each end is the farthest such effect on its side. A p-value need not fall steadily from the estimate, so the ends are found from the points where a schedule's membership changes, the roots of `n(n−1) SE² (p + δq)² = δ² (pp + 2δ pq + δ² qq)`, and not by halving. A side whose p-value at the far limit (`τ → ∓∞`) is at least `α` has no end; there the schedules that hit are those with `qq = 0`, `q ≠ 0` and `|q| SE sqrt(n) ≥ sqrt(pp/(n−1))`.
 
+**Both tests.** A row's p-value is the larger of this p-value and Student t's of the same replicates (§4.1, §4.2), at every null, 0 included, and its interval runs from the lower of the two lower ends to the higher of the two upper ends; where the schedules have no end, it has none. Taking one effect out of every treated window is exact at no effect, but where most windows are 0 any effect breaks their ties in line with the schedule that ran, and the schedules alone rule out effects just beside 0. A null is ruled out only where both rule it out, so the row covers at least as often as either test (§4.7). `p_se` is given only when the schedules' p-value is the larger. An end within `1e-9` of the error of a null that is not ruled out is that null.
+
 **The smallest p-value** of a law at a size is the chance of the rarest group of schedules that tie, over the admitted chance, with `D` the number of draws (`UC`, or `C` when shared). Own paired orders at 0.5: `2^{1−D}`; shared at 0.5: `2/(2^D − 2)`; at `p ≠ 0.5`, that of the next-rarest schedule, as the schedules of one order throughout tie. A fixed count: `1/N` (`2/N` two-sided with as many periods of each arm), `N` counted by inclusion and exclusion. Several arms under a fixed count count their listed schedules.
 
 **Planning** reads the same smallest p-value, and plans at the level the steps leave (`sbplan.md` §2.1.1).
@@ -231,7 +233,7 @@ An interval end that is missing gives advice for the next run (`redraw.advice`):
 
 ### 4.5 Lift as a percent of the control level (`con:1480-1539`)
 
-`lift = Δ̂ / μ̂_C`, with a Fieller set on `(Δ̂, μ̂_C)`. **Paired orders and fixed counts** differ: the level is the mean of every window of the pair, `μ̂_C(Δ) = Ȳ − s·Δ`, with `Ȳ` the unweighted mean of all windows and `s` the arm's share of them (½ for paired orders). The lift is `Δ̂ / μ̂_C(Δ̂)`; its interval is the difference's interval, each end mapped through `μ̂_C(·)`, and an end whose level is at most 0 is missing. When `Ȳ < 0`, `μ̂_C(·)` falls as the difference grows, so the lift's lower end comes from the difference's upper end and the two ends swap; a one-sided row shows the opposite end. The level moves with the difference because a lift must agree with it; the Fieller set on a redrawn interval would not. Coins, ratios and forecasts keep the Fieller set.
+`lift = Δ̂ / μ̂_C`, with a Fieller set on `(Δ̂, μ̂_C)`. **Paired orders and fixed counts** differ: the level is the mean of every window of the pair, `μ̂_C(Δ) = Ȳ − s·Δ`, with `Ȳ` the unweighted mean of all windows and `s` the arm's share of them (½ for paired orders). The lift is `Δ̂ / μ̂_C(Δ̂)`; its interval is the difference's interval, each end mapped through `μ̂_C(·)`. Where the level is at most 0 at an end, the lifts run through infinity and split in two, so the lift has no interval (`disconnected_interval`). When `Ȳ < 0`, `μ̂_C(·)` falls as the difference grows, so the lift's lower end comes from the difference's upper end and the two ends swap; a one-sided row shows the opposite end. The level moves with the difference because a lift must agree with it; the Fieller set on a redrawn interval would not. Coins, ratios and forecasts keep the Fieller set.
 
 | Law | `μ̂_C` and moments | Cite |
 |---|---|---|
@@ -294,6 +296,20 @@ No effect, at least 1,000 experiments a case; coverage of the 95% interval unles
 | forecast-adjusted mean, 8 × 1 at 0.8 (t only) | 84.9% | 98.7% (a redraw test not shipped) |
 | fixed count of control, A and B, 8 × 1 / 20 × 6 | 99.1% / 95.2% | 96.9% / 95.3% |
 | the busy period: false difference, fixed count 4 of 5, 48 shared cycles | 7.1% | 3.4% |
+
+**With an effect**, the same runs through the package's own pieces at the true effect, 1,000 to 2,000 experiments a case (coverage se 0.6 to 0.7 points): the schedules alone, Student t, and both (the row).
+
+| Design | Schedules | t | Both | Guardrail at the true effect passes: schedules / t / both |
+|---|---|---|---|---|
+| conversion 3% → 2%, own orders 6 × 6 at 0.5 / 0.8 | 77.6 / 78.5% | 99.5 / 99.4% | 99.8 / 99.7% | 22.4 / 1.0 / 1.0%; 28.6 / 3.6 / 3.6% |
+| the same, three arms of a fixed count, 6 × 6 | 77.3% | 99.8% | 99.8% | 22.7 / 0.9 / 0.9% |
+| conversion 2% → 3%, fixed count 1 of 4, 6 × 6 | 68.7% | 94.0% | 94.2% | 31.3 / 26.0 / 26.0% |
+| conversion 3% → 2%, shared fixed count 2 of 3, 6 units × 12 blocks | 87.1% | 88.3% | 88.5% | 13.0 / 12.9 / 12.3% |
+| the same with 30 units, or 40 blocks, or 30% → 20% | 95.1 to 95.6% | 94.8 to 95.5% | 95.2 to 95.8% | |
+| spend mostly zero, 5% → 3%, own orders 6 × 6 at 0.5 / 0.8 | 86.2 / 83.7% | 96.5 / 94.2% | 96.7 / 94.2% | 15.1 / 7.9 / 7.8%; 23.1 / 9.8 / 9.6% |
+| normal, effect 1 sd, 4 × 2 at 0.5 / 0.8; 6 × 1 at 0.7; 8 × 4 at 0.8 | 94.2 / 97.0%; 96.8%; 96.2% | 93.8 / 95.1%; 94.5%; 94.6% | 95.5 / 98.9%; 97.8%; 96.3% | |
+
+Where both fail, windows with an event are rare and the arms hold uneven shares; for a conversion the note `few_events` says so by the coins' rule, under every law: the arm with under two thirds of the other's windows has fewer than 10 with an event, or without one. Spend that is mostly zero under paired orders holds even shares and gets no note. The larger p-value costs power at 0: at 0.5, 26.1 → 20.7% and 52.0 → 44.1% at 4 × 2, 39.5 → 38.0% at 6 × 1, 40.8 → 40.0% at 8 × 4; at 0.8, 15.4 → 7.6% at 4 × 2.
 
 **The lift** (effect 3): the difference's interval mapped through control's level covers 95.5% at 20 × 1 at 0.8 and 94.2 / 93.4% at 4 × 6 / 20 × 6 at 0.5; Fieller at the redraws' critical value covered 1.3% to 95.8% there and was rejected. At lifts of 0 and 20% it covers 94.2 to 98.0% at 4 × 2 and 8 × 4, 0.5 and 0.8. Relative to control's level over all stores that could have been drawn, 92 to 94% at 8 × 4.
 

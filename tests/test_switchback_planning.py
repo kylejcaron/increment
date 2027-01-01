@@ -172,7 +172,8 @@ def test_two_units_plan_by_the_law_alone_and_advise_a_third():
         (RATE, {"units": 20, "cycles": 6}, "none"),
         (Baseline.orders(BLOCK_LAW, 4.0), {"cycles": 12}, None),  # shared at 0.5: below 20 blocks
         (Baseline.orders(BLOCK_LAW, 4.0), {"cycles": 20}, "none"),
-        (UNITS, {"units": 9, "cycles": 6}, "none"),  # own orders at 0.5: never
+        (UNITS, {"units": 6, "cycles": 6}, "none"),  # own orders at 0.5: from 6 units on
+        (UNITS, {"units": 5, "cycles": 6}, None),  # both tests must reject: fewer find less
         (ARMS, {"units": 3, "cycles": 2}, None),  # several arms: every size
         (ARMS, {"units": 30, "cycles": 6}, None),
     ],
@@ -568,9 +569,10 @@ def test_a_plan_from_a_small_pilot_says_how_far_off_it_can_be(units, codes):
     schedule, frame = _pilot(Paired(**OWN), units, 6)
     base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
     plan = incr.sample_size(base, diff=1.0, cycles=6)
-    assert [note.code for note in plan.notes] == codes
+    notes = [note for note in plan.notes if note.code == "small_pilot"]
+    assert [note.code for note in notes] == codes
     if codes:  # one pilot in five measures a variance below this share of the true one
-        assert plan.notes[0].details["factor"] == pytest.approx(4 / stats.chi2.ppf(0.2, 4))
+        assert notes[0].details["factor"] == pytest.approx(4 / stats.chi2.ppf(0.2, 4))
 
 
 def test_a_pilot_of_a_coin_raises_the_spread_within_units():
