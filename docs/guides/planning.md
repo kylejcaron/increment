@@ -1,4 +1,4 @@
-# Planning: how many users
+# Planning: how many users, and how many days
 
 A baseline says what the metric looks like today. Read it from past users, or type it.
 
@@ -145,7 +145,9 @@ Plan(n_total=13192, n_control=6596, n_treatment=6596, lift=0.05 (+5%), power=0.8
      alternative='two-sided', days=14, notes=['window_not_counted'])
 ```
 
-`days` is the length of the whole experiment. A test that is read once runs for whole weeks, as weekdays differ, so the 14 days here are two weeks, and users enter on all of them. The note `window_not_counted` says that no day was added to measure anyone, as nothing the plan was given has a window.
+`days` is the length of the whole experiment. A test that is read once runs for whole weeks, as weekdays differ, so the 14 days here are two weeks, and users enter on all of them. The note `window_not_counted` says that the days count no window of a metric, as nothing the plan was given has one: if each user is measured for k days from entry, give a spec whose metric has `days=k`, as below.
+
+A typed week is spread evenly over its days. With 5,000 new users on each weekday and 3,000 on each day of the weekend, type `incr.Traffic.weekly(5 * 5_000 + 2 * 3_000)`.
 
 **A metric measured over days.** Say so in the metric, and the last user to enter gets those days:
 
@@ -162,6 +164,8 @@ Plan(n_total=15000, n_control=7500, n_treatment=7500, lift=0.0468 (+4.682%), pow
 ```
 
 Users enter on the first `entry_days` days, printed as "to enter", and the rest of `days` waits for the window of the last of them: `days=7` adds 6 days, `band=7` adds 7, and `band=(21, 28)` adds 27. Entry may stop sooner, once the planned users are in. `weeks=`, on `incr.power` and `incr.mde`, is the whole length in place of a size, and the users who enter in time are divided among the arms.
+
+**Several metrics.** Each is planned alone, so take the longest of their plans. Passing two is less likely than the power of either.
 
 **With looks**, here the monitored plan of above:
 
@@ -209,7 +213,7 @@ Plan(n_total=13192, n_control=6596, n_treatment=6596, lift=0.05 (+5%), power=0.8
 
 From day 8 to day 20 of this table, 2,000 users visit each day and 1,000 of them are new. Typed, that is `incr.Traffic.weekly(7_000)`, not the 14,000 who visit in a week. Where users return, the new ones are fewer every week, so a number taken from the first week says too few days.
 
-The table may be in a [warehouse](warehouse.md): give `from_data` the table of events as it is there. A baseline read from an `incr.Exposures` brings the windows of its measures with it.
+The table may be in a [warehouse](warehouse.md): give `from_data` the table of events as it is there. A baseline read from an `incr.Exposures` brings the windows of its measures with it, and a typed one knows none: where your data will come from a warehouse, take the baseline from the `incr.Exposures`, or the wait is not counted.
 
 | You know | Traffic |
 |---|---|
@@ -217,12 +221,11 @@ The table may be in a [warehouse](warehouse.md): give `from_data` the table of e
 | the part is raised | `enrolled={1: 0.05, 8: 0.5}`: 5% for a week, half from day 8 |
 | the table holds a part of the traffic | `holds=0.1`, such as the exposures of an earlier experiment that enrolled a tenth by a hash, the same tenth on every day read |
 
-- A plan that needs more days than the table holds is refused, as nothing is projected: read a longer table. Where none is kept that long, type a rate, `incr.Traffic.weekly(<the new users of the last whole week read>)`. Where users return, that rate is optimistic: new users keep falling, so the days it gives are too few.
-- End the table with yesterday, as the example does: a day that is not over counts too few users, and a plan that ends on it is refused or comes out short.
+- A plan that needs more days than the table holds is refused, as nothing is projected: read a longer table. Where none is kept that long, type a rate, `incr.Traffic.weekly(<the new users of the last whole week read>)`. Where users return, it says too few days.
+- End the table with yesterday, as the example does: a last day that is cut short counts as a whole day with too few users, and a plan that ends on it is refused or comes out short. Start it where the steady log starts, and look at `days=`: one stray row from months before stretches the log, and the plan's days with it.
 - Times count on their day in UTC.
-- With `eligible=`, read the events where users are assigned, not where the trigger fires.
-- A plan waits for the windows of the metric it sizes and of the spec's primaries and guardrails, also a window that a measure has in the log its baseline was read from. A secondary's window is not waited for. When it is given neither a window nor such a log, its days end when the last user enters, with the note `window_not_counted`: if each user is measured for k days from entry, type the baseline and give a spec whose metric has `days=k`.
-- Whole stores, switchbacks and two segments sized together have no days. More days bring no more stores, and a switchback's schedule is its calendar.
+- With `eligible=`, read the events where users are assigned, not where the trigger fires. The days from there to the trigger [are not counted](../limitations.md).
+- A plan waits for the windows of the metric it sizes and of the spec's primaries and guardrails, also a window that a measure has in the log its baseline was read from. Read once, a secondary's window is not waited for. With looks, every metric of the spec is waited for, secondaries too, as a look leaves out a user who still misses one. An encouragement's `uptake_days=` is waited for as well: in a warehouse log also when read once, in a table of days with looks, and for a typed baseline in both cases, as it may be for a log.
 
 **Why a plan for two weeks is not the plan for eight.** The users who come often enter an experiment first. So the users of a two-week run buy more than those of an eight-week run: the numbers a plan starts from depend on how long it runs, and so do its size and what it can find.
 

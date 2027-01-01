@@ -23,7 +23,6 @@ from increment import _units
 from increment.cells import REASONS, Needs, Note, Slice
 from increment.columns import open_table
 from increment.compare import slope
-from increment.days import wait_of
 from increment.errors import OutOfRange, refuse
 from increment.metrics import Metric, conversion, written
 from increment.moments import Moments, mean, spread
@@ -58,8 +57,9 @@ class Pilot:
     df: float  # as many degrees of freedom of a Normal sample tell a size as well; at least 1
     clusters: int | None = None
     # of each measure of a warehouse log, by name: the last day after exposure it waits for; None
-    # when not read from a log, nor from a table of days whose weeks were read
+    # when not read from a log
     waits: tuple[tuple[str, int], ...] | None = None
+    triggered: bool = False  # only the units a trigger picks were read
 
 
 # Of one arm on one day of entry: its moments, None without a value; their cubes; and its units
@@ -345,11 +345,14 @@ def small_pilot(baseline: object) -> tuple[Note, ...]:
 def fields_of(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     """The fields of a `Baseline`, of the control arm."""
     found = _read(data, metric, spec)
-    waits = measured_waits(data)
-    if waits is None and "entries" in found:  # a table of days shows what the metric waits for
-        waits = tuple((name, wait_of(metric)) for name in metric.measured)
     # As declared: the rows of a log are read with a rule for gaps that is not the metric's.
-    return found | {"pilot": replace(found["pilot"], metric=metric, waits=waits)}
+    read = {"waits": measured_waits(data), "triggered": read_triggered(data)}
+    return found | {"pilot": replace(found["pilot"], metric=metric, **read)}
+
+
+def read_triggered(data: object) -> bool:
+    """`Pilot.triggered` of this data: a log, or its summary, says what trigger it has."""
+    return (isinstance(data, Summary) or _is_log(data)) and data.trigger is not None
 
 
 def measured_waits(data: object) -> tuple[tuple[str, int], ...] | None:

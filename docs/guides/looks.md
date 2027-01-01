@@ -52,6 +52,8 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 
 A change too small for the counts goes unseen: 8% and then 12% treated, in more than 9 of 10 experiments with 5,000 users. That misleads only for a metric that hardly varies but for its movement in time.
 
+**On a table of days a look leaves out a user who misses any metric,** until every window is over. So a plan with looks waits for [every metric's window](planning.md#how-many-days), secondaries too; read once, it does not wait for a secondary's.
+
 **Each look passes everyone so far, complete days only,** with outcomes that no longer change. If an earlier user is gone or has another value, or someone came between them, the look is refused:
 
 ```python

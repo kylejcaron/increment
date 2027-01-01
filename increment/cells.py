@@ -188,7 +188,8 @@ NOTES = {
     "runs, so its power may differ",
     "different_start": "the traffic and the baseline begin on different days, so each week pairs "
     "users of other days",
-    "window_not_counted": "a plan's days end when the last user enters, with no days added to measure anyone",
+    "trigger_delay_not_counted": "a plan's days count no time from assignment to a trigger",
+    "window_not_counted": "a plan's days count no window of a metric",
     "unobserved_response": "steps that count have no value",
     "skewness_unknown": "a plan of looks at unequal arms takes values to be symmetric",
     "unplanned_segments": "units in segments the plan of looks does not name",

@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from decimal import ROUND_FLOOR, Context
 from fractions import Fraction
+from numbers import Integral
 from typing import Any, NoReturn, TypedDict, Unpack
 
 from increment import _units, exact_power
@@ -30,6 +31,7 @@ from increment.closed_form import (
 from increment.days import wait_of, windowed
 from increment.design import Randomized, Sequential
 from increment.errors import (
+    IncrementError,
     OutOfRange,
     check_count,
     check_fraction,
@@ -62,8 +64,13 @@ from increment.traffic import Traffic, days_for, units_in
 # The words this module serves; any other names a unit with a `solve` and a `baseline`.
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
+ARM_SIZES = ("n_control", "n_treatment")
+TRIGGER_DELAY = (
+    "if the trigger can fire days after assignment, those days are not counted: run the experiment "
+    "longer by the longest delay you expect"
+)
 NO_WINDOW = (
-    "the days end when the last user enters; if each user is measured for k days from entry, type "
+    "the days count no window of a metric; if each user is measured for k days from entry, type "
     "the baseline and give a spec whose metric has days=k"
 )
 
@@ -454,9 +461,8 @@ class Request:
     n_treatment: int | None = None
     units: object = None  # for a switchback, as given: its unit checks both
     cycles: object = None
-    lift: float | None = None  # at most one of the two, and none for "effect"
-    diff: float | Mapping[str, float] | None = None  # by treatment arm for a switchback only
-    typed: tuple[str, float] | None = None  # the keyword as given and its value, for a message
+    lift: float | None = None  # also where a difference was asked about; None for "effect"
+    diff: float | Mapping[str, float] | None = None  # as asked; by arm for a switchback only
     power: float | None = None  # the power asked for; None for "power"
     metric: Metric | None = None  # None when asked without a spec
     spec: Spec
@@ -465,7 +471,7 @@ class Request:
 # The three questions
 
 
-def sample_size(
+def sample_size(  # noqa: PLR0913
     baseline: Baseline,
     spec: Spec | None = None,
     *,
@@ -479,6 +485,7 @@ def sample_size(
     units: int | None = None,
     cycles: int | None = None,
     traffic: Traffic | None = None,
+    weeks: int | None = None,
 ) -> Plan:
     """The units needed to find a lift with the power asked for.
 
@@ -492,7 +499,9 @@ def sample_size(
     With `traffic`, the plan also says how many days the experiment takes.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
-    _check_traffic(asked, traffic)
+    if weeks is not None and _undated(asked) is None:
+        _refuse_weeks(weeks)
+    _check_traffic(asked, traffic, weeks)  # a plan without days is told to drop both
     power = check_fraction("power", power, 0.8)
     sizes = _periods(baseline, allocation, units=units, cycles=cycles)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
@@ -500,7 +509,7 @@ def sample_size(
     entries = getattr(baseline, "entries", None)
     if traffic is None or entries is None:
         return _dated(request, _answer(request), traffic)
-    wait = _wait(baseline, request.spec, request.metric) or 0
+    wait, _ = _wait(baseline, request.spec, request.metric)
     request, plan, week, reason = _scanned(request, traffic, wait)
     plan = _dated(request, plan, traffic)
     return _rested(plan, entries, traffic, week, week_of(plan.days), reason, wait)
@@ -531,7 +540,8 @@ def power(  # noqa: PLR0913
     `units`, `cycles` and a `diff` by treatment arm are for a switchback.
     With `traffic`, the plan also says how many days the experiment takes.
     `weeks` is the whole length of the experiment, with the wait for the last window; the units that
-    enter in it are divided as `n_total` is.
+    enter in it are divided as `n_total` is. `Plan.days` can be fewer than those weeks when nobody
+    new comes in the last of them.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     arms = {"n_control": n_control, "n_treatment": n_treatment, "n_total": n_total}
@@ -578,7 +588,8 @@ def mde(  # noqa: PLR0913
     it is the true effect from which on it is shown no worse. `units` and `cycles` are for a
     switchback. With `traffic`, the plan also says how many days the experiment takes.
     `weeks` is the whole length of the experiment, with the wait for the last window; the units that
-    enter in it are divided as `n_total` is.
+    enter in it are divided as `n_total` is. `Plan.days` can be fewer than those weeks when nobody
+    new comes in the last of them.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     power = check_fraction("power", power, 0.8)
@@ -742,11 +753,11 @@ def _effect(
             route = f"diff=<a number above {-baseline.average:g}>"
             reason = "it is added to control's average, which has to stay above 0"
             refuse("out_of_range", field="diff", value=diff, route=route, reason=reason)
-        return {"lift": lift_of(diff, baseline.average), "typed": ("diff", diff)}
+        return {"lift": lift_of(diff, baseline.average), "diff": diff}
     lift = check_number("lift", lift, above=-1.0)
     if lift > MOST_LIFT:
         refuse("out_of_range", field="lift", value=lift, route=f"lift=<at most {MOST_LIFT:g}>")
-    return {"lift": lift, "typed": ("lift", lift)}
+    return {"lift": lift}
 
 
 def _sizes(
@@ -807,6 +818,16 @@ def _check_most(given: Mapping[str, int]) -> None:
             refuse("out_of_range", field=name, value=n, route=f"{name}=<at most {MOST_UNITS}>")
 
 
+def _refuse_weeks(weeks: object) -> NoReturn:
+    """A size is what says how long, so `sample_size` takes no length."""
+    whole = isinstance(weeks, Integral) and weeks >= 1
+    length = weeks if whole else "<a whole number>"  # the named call would refuse any other
+    route = f"incr.mde(..., weeks={length}) for the smallest effect, or "
+    route += f"incr.power(..., weeks={length})"
+    reason = "a size is what says how long an experiment takes"
+    refuse("unsupported", field="weeks", value=weeks, route=route, reason=reason)
+
+
 def _check_traffic(
     asked: Mapping[str, object],
     traffic: object,
@@ -822,10 +843,14 @@ def _check_traffic(
         route = f"without {'= and '.join(given)}="
         value = weeks if traffic is None else traffic
         refuse("unsupported", field=given[0], value=value, route=route, reason=reason)
-    route = "traffic=incr.Traffic.weekly(<units new to the experiment a week>)"
+    route = "traffic=incr.Traffic.weekly(<units new to the experiment a week>) or "
+    route += "traffic=incr.Traffic.from_data(<the entry events>, unit=<a column>, date=<a column>)"
     if weeks is not None:
         if traffic is None:
             refuse("missing_option", field="traffic", value=None, route=route)
+        if not isinstance(weeks, Integral):  # the route of a count would ask about one week
+            whole = "weeks=<a whole number>"
+            refuse("invalid_option", field="weeks", value=weeks, route=whole)
         check_count("weeks", weeks)
         if given := [name for name, n in (sizes or {}).items() if n is not None]:
             reason = "weeks= gives the units of the whole experiment"
@@ -849,58 +874,77 @@ def _undated(asked: Mapping[str, object]) -> str | None:
 
 def _entered_in(asked: Mapping[str, object], traffic: Traffic, weeks: int) -> int:
     """The units of a whole experiment `weeks` long."""
-    wait = _wait(asked["baseline"], asked["spec"], asked["metric"]) or 0
+    wait, _ = _wait(asked["baseline"], asked["spec"], asked["metric"])
     units = units_in(traffic, weeks, wait, _fewest_total(asked))
     if units > MOST_UNITS:
-        reason = (
-            f"the units that enter in {weeks} weeks are more than the {MOST_UNITS} a plan holds"
-        )
+        entered = "1 week are" if weeks == 1 else f"{weeks} weeks are"
+        reason = f"the units that enter in {entered} more than the {MOST_UNITS} a plan holds"
         refuse("out_of_range", field="weeks", value=weeks, route="weeks=<fewer>", reason=reason)
     return units
 
 
-def _wait(baseline: object, spec: Spec, metric: Metric | None) -> int | None:
-    """The longest wait for a window of the metrics that the experiment is read for; None when no
-    metric given has a window, as the users may still be measured over days.
+def _wait(baseline: object, spec: Spec, metric: Metric | None) -> tuple[int, bool]:
+    """The longest wait for a window of the metrics that the experiment is read for, and whether any
+    window was given: without one the users may still be measured over days. Read once, a secondary
+    is not waited for. A look leaves out a user who misses any metric or uptake, so it waits for all.
     """
     pilot = getattr(baseline, "pilot", None)
     read_as = [metric, pilot and pilot.metric]
     given = [one for one in [*(spec.metrics or ()), *read_as] if one is not None]
     logged = None if pilot is None else pilot.waits
-    if logged is None and not any(map(windowed, given)):
-        return None
-    decides = [one for one in spec.metrics or () if one.role in ("primary", "guardrail")]
+    looked = spec.sequential is not None
+    roles = ("primary", "guardrail")
+    decides = [one for one in spec.metrics or () if looked or one.role in roles]
     decides = [one for one in [*decides, *read_as] if one is not None]
     waits = [wait_of(one) for one in decides]
     measures = dict(logged or ())  # whose windows are the log's, not the metric's
     waits += [measures.get(name, 0) for one in decides for name in one.measured]
-    return max(waits, default=0)
+    if spec.design.kind == "encouragement":
+        waits.append(_uptake_wait(spec, logged=logged is not None, looked=looked))
+    # Weeks are read only where the data shows what each metric waits for, no window too.
+    shown = logged is not None or getattr(baseline, "entries", None) is not None
+    return max(waits, default=0), shown or any(map(windowed, given))
+
+
+def _uptake_wait(spec: Spec, *, logged: bool, looked: bool) -> int:
+    """The wait for a user's days to take up. A log counts them from the moment of assignment and
+    leaves the user out until all are over; a table of days knows a day sooner, and waits in looks
+    alone. A baseline that is neither may be for a log.
+    """
+    days = spec.design.uptake_days
+    if days is None:
+        return 0
+    if not logged and spec.date is not None:
+        return days - 1 if looked else 0
+    return days
 
 
 def _dated(request: Request, plan: Plan, traffic: Traffic | None) -> Plan:
     """The plan with the days it takes, which change none of its sizes."""
     if traffic is None:
         return plan
-    wait = _wait(request.baseline, request.spec, request.metric)
+    wait, counted = _wait(request.baseline, request.spec, request.metric)
     stops = None
     if plan.sequential is not None:
         stops = _units.require("sequential", "stops")(request, plan)
-    plan = replace(plan, **days_for(traffic, plan.n_total, wait or 0, stops))
-    if wait is None:
-        note = Note("window_not_counted", NO_WINDOW)
-        plan = replace(plan, notes=(*plan.notes, note))
-    return plan
+    notes = plan.notes
+    if not counted:
+        notes += (Note("window_not_counted", NO_WINDOW),)
+    pilot = getattr(request.baseline, "pilot", None)
+    if pilot is not None and pilot.triggered:
+        notes += (Note("trigger_delay_not_counted", TRIGGER_DELAY),)
+    return replace(plan, **days_for(traffic, plan.n_total, wait, stops), notes=notes)
 
 
 def _planned(request: Request, traffic: Traffic | None, weeks: int | None) -> Plan:
     """The plan for sizes given, on the week of the past table that it runs, where there is one."""
-    plan = _answer(request)
+    plan = _answer_for(request, weeks)
     entries = getattr(request.baseline, "entries", None)
     if traffic is None or entries is None:
         return _dated(request, plan, traffic)
     request, plan, week, reason = _on_a_week(request, plan, traffic, weeks)
     plan = _dated(request, plan, traffic)
-    wait = _wait(request.baseline, request.spec, request.metric) or 0
+    wait, _ = _wait(request.baseline, request.spec, request.metric)
     return _rested(plan, entries, traffic, week, weeks or week_of(plan.days), reason, wait)
 
 
@@ -912,7 +956,7 @@ def _on_a_week(
     """
     baseline = request.baseline
     entries, metric = baseline.entries, baseline.pilot.metric
-    wait = _wait(baseline, request.spec, request.metric) or 0
+    wait, _ = _wait(baseline, request.spec, request.metric)
     asked = weeks or week_of(days_for(traffic, plan.n_total, wait, None)["days"])
     number, found, reason = asked, read_week(entries, metric, asked, wait), None
     if isinstance(found, str):
@@ -925,16 +969,19 @@ def _on_a_week(
         else:
             return request, plan, None, reason
     request = _on_the_week(request, found)
-    return request, replace(_answer(request), _week=(number, request.baseline)), number, reason
+    plan = _answer_for(request, weeks)
+    return request, replace(plan, _week=(number, request.baseline)), number, reason
 
 
 def _on_the_week(request: Request, found: Mapping[str, object]) -> Request:
     """The question asked of the baseline of a week, whose fields these are."""
-    pilot = replace(found["pilot"], waits=request.baseline.pilot.waits)
-    rested = Baseline(**found | {"pilot": pilot})
+    read = found["pilot"]
+    # What the whole table's says of its source holds for a week of it: its windows and its trigger.
+    pilot = replace(request.baseline.pilot, variance=read.variance, units=read.units, df=read.df)
+    rested = Baseline(**found | {"pilot": pilot, "entries": request.baseline.entries})
     request = replace(request, baseline=rested)
-    if request.typed and request.typed[0] == "diff":  # its lift is of the week's average
-        request = replace(request, **_effect(rested, None, request.typed[1], margin=False))
+    if request.diff is not None:  # its lift is of the week's average
+        request = replace(request, **_effect(rested, None, request.diff, margin=False))
     return request
 
 
@@ -1064,22 +1111,6 @@ def _unit(words: Sequence[str], function: str) -> object:
     return None if word is None else _units.require(word, function)
 
 
-def _check_margin_average(request: Request) -> None:
-    """Refuse a smallest effect where a margin on the difference is above the average.
-
-    Past the average, treatment's spread moves with the effect in a way the search does not
-    follow, so no smallest effect is reported; `incr.power` still answers for no effect.
-    """
-    metric = request.metric
-    if metric is None or metric.margin_diff is None or metric.kind == "conversion":
-        return
-    if not isinstance(request.baseline, Baseline) or metric.margin_diff <= request.baseline.average:
-        return
-    route = "incr.power with the same baseline, spec and arm sizes and no lift="
-    reason = "an average this small against the margin does not say how the spread moves"
-    refuse("unsupported", field="margin_diff", value=metric.margin_diff, route=route, reason=reason)
-
-
 def _answer(request: Request) -> Plan:
     """The plan, from the unit that serves the request or from this module."""
     words = [request.baseline.kind, request.spec.design.kind]
@@ -1088,6 +1119,30 @@ def _answer(request: Request) -> Plan:
     words += [request.spec.sequential.kind] if request.spec.sequential is not None else []
     solve = _unit(words, "solve")
     return solve(request) if solve else answer(request, model_for(request))
+
+
+def _answer_for(request: Request, weeks: int | None) -> Plan:
+    """The plan, where a refusal of the arms' sizes names what gave them: with weeks=, no size can
+    be typed.
+    """
+    try:
+        return _answer(request)
+    except IncrementError as error:
+        if weeks is None or not any(f"{name}=" in (error.route or "") for name in ARM_SIZES):
+            raise
+        refused = error
+    # What else the route offers, such as a lower power, stays.
+    _, mark, other = refused.route.partition(" or power=")
+    route = "weeks=<more weeks> or traffic=<more units a week>" + mark + other
+    field, value = refused.field, refused.value
+    if field in ARM_SIZES:
+        field, value = "weeks", weeks
+    reason = (
+        refused.reason or "the units that enter in those weeks give arms too small for the test"
+    )
+    allowed = refused.allowed if field == refused.field else None  # it describes that field
+    said = {"reason": reason, "details": refused.details, "allowed": allowed}
+    refuse(refused.code, field=field, value=value, route=route, **said)
 
 
 # What this module serves: means, ratios and conversions
@@ -1109,7 +1164,12 @@ def answer(request: Request, model: PlannedTest) -> Plan:
         shift = _shift(model, request)
         found = exact_power.power(arms, shift) if model.counted else arms.power(shift)
         return plan_for(request, arms, request.lift, found)
-    _check_margin_average(request)
+    margin = request.metric and request.metric.margin_diff
+    if margin and not model.rate and margin > model.average:
+        # Treatment's spread then moves with the effect in a way that the search does not follow.
+        route = "incr.power with the same baseline, spec and arm sizes and no lift="
+        reason = "an average this small against the margin does not say how the spread moves"
+        refuse("unsupported", field="margin_diff", value=margin, route=route, reason=reason)
     try:
         lift, found = (
             exact_power.smallest_effect(arms) if model.counted else Effects(arms).smallest()
@@ -1237,10 +1297,8 @@ def _size(
     lift = request.lift
     toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
     if not shift.distance * toward > 0.0:
-        field, value = request.typed or ("lift", lift)
-        null = model.test.null
-        if (field == "diff") != (model.test.scale == "diff"):
-            null = null * model.average if field == "diff" else null / model.average
+        field, value = ("lift", lift) if request.diff is None else ("diff", request.diff)
+        null = model.null_lift * (model.average if field == "diff" else 1.0)
         word = "difference" if field == "diff" else "lift"
         reason = f"the test asks whether the {word} is away from {null:g}, and this one is not"
         route = f"{field}=<a number other than {null:g}>"
@@ -1308,8 +1366,7 @@ def plan_for(
     request: Request, arms: SizedPlan, lift: float, found: float | exact_power.Power
 ) -> Plan:
     """The answer with the counts a user can act on."""
-    baseline, margin = request.baseline, abs(request.test.null) or None
-    on_difference = request.test.scale == "diff"
+    baseline, test = request.baseline, request.test
     clusters = arms.clusters or (None, None)
     some = arms.model.eligible < 1.0
     eligible = map(round, arms.analysed) if some else (None, None)
@@ -1321,12 +1378,11 @@ def plan_for(
         arm=request.arm,
         other_arms={arm: _beside(arms.n_treatment, one) for arm, one in request.others.items()},
         lift=lift,
-        diff=lift * arms.model.average if on_difference else None,
-        margin_lift=None if on_difference else margin,
-        margin_diff=margin if on_difference else None,
+        diff=lift * arms.model.average if test.scale == "diff" else None,
+        **{f"margin_{test.scale}": abs(test.null) or None},
         power=found.power if isinstance(found, exact_power.Power) else found,
-        alpha=request.test.level,
-        alternative=request.test.side,
+        alpha=test.level,
+        alternative=test.side,
         clusters_control=clusters[0],
         clusters_treatment=clusters[1],
         eligible_control=eligible_control,

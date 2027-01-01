@@ -88,8 +88,8 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - A plan is as good as the numbers it starts from. From 1,000 users of whom 5% buy, one plan in three has less than 70% power where 80% was asked. A note gives the range.
 - It assumes that a lift multiplies every value.
-- Days are read from past entry events and not projected past them. Without a table that long, a typed number a week stands in; it is a constant, which says too few days where users return.
-- A plan counts a wait only for a window it can see, of the metric sized, the primaries and the guardrails: the metric's own, or that of its measure in the log the baseline was read from. Where it is given neither a window nor such a log, it carries the note `window_not_counted`.
+- A plan's days rest on past entry events, never projected past them, or on one number a week, and count only the windows the plan is given: [how many days](guides/planning.md#how-many-days).
+- If a trigger can fire days after assignment, those days are not counted, as a window starts at the trigger: run the experiment longer by the longest delay you expect.
 - A plan without `traffic=`, or from a baseline with no weeks, reads its baseline as given. Users of a short run can differ from those of a long one: in a made-up log, a plan read over one week and run over eight had 0.70 power where 0.80 was planned.
 - The weeks of a past table say nothing of a season or of growth between the past and the run: where buying was 10% lower in the run, a plan for 0.80 had 0.761.
 - At most 12 weeks of a past table are read, so a longer run rests on the 12th.

@@ -118,7 +118,7 @@ Tables, metrics and experiments can also live in [YAML files](https://getincreme
 
 | Your question | Guide |
 |---|---|
-| How many users do I need? | [Planning](https://getincrement.io/docs/guides/planning/) |
+| How many users do I need, and how many days? | [Planning](https://getincrement.io/docs/guides/planning/) |
 | Can I get a sharper answer from the same users? | [Covariates (CUPED)](https://getincrement.io/docs/guides/covariates/) |
 | May I look before it ends? | [Looks](https://getincrement.io/docs/guides/looks/) |
 | Can we ship it, without breaking anything else? | [Primaries and guardrails](https://getincrement.io/docs/guides/quickstart/) |
