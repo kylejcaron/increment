@@ -9,6 +9,7 @@ import numpy as np
 
 from increment import compare
 from increment.cells import SIZE, Cell, Key, Reading, note_on
+from increment.cuped.regression import hotelling
 from increment.least_squares import independent
 from increment.metrics import Metric
 from increment.moments import Moments
@@ -69,7 +70,26 @@ def _cell(key: Key, metric: Metric, control: Moments | None, treatment: Moments 
         return compare.unavailable(key, "high_leverage", notes)
     if fit.df < 1.0:
         return compare.unavailable(key, "too_many_covariates", notes)
-    return compare.cluster_cell(key, metric.kind, control, treatment, fit, notes)
+    cell = compare.cluster_cell(key, metric.kind, control, treatment, fit, notes)
+    chance = _imbalance(columns, treated)
+    if chance is None or chance >= compare.UNBALANCED:
+        return cell
+    names = [name for name in means if name not in constant]
+    message = f"{', '.join(map(repr, names))}: at least one {compare.DIFFERS}"
+    # One test of all of them together, so no one difference.
+    details = {"covariates": names, "difference": None, "se": None, "p_value": chance}
+    return replace(
+        cell, notes=(*cell.notes, note_on(key, "covariate_imbalance", message, **details))
+    )
+
+
+def _imbalance(columns: np.ndarray, treated: np.ndarray) -> float | None:
+    """The p-value that the two arms' clusters have the same means of the covariates."""
+    parts = [columns[~treated], columns[treated]]
+    means = [part.mean(axis=0) for part in parts]
+    scatter = sum((part - mean).T @ (part - mean) for part, mean in zip(parts, means, strict=True))
+    sizes = [len(part) for part in parts]
+    return hotelling(scatter, means[1] - means[0], sizes)
 
 
 def _constant(column: np.ndarray) -> bool:

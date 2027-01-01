@@ -217,3 +217,48 @@ def test_a_clustered_summary_keeps_its_clusters_for_every_metric_of_the_call():
     with pytest.raises(incr.IncrementError) as refused:
         incr.analyze(summary, metrics=[incr.mean("y", prior="normal")])
     assert refused.value.field == "prior"
+
+
+def test_few_stores_in_one_arm_or_one_segment_are_noted_as_today():
+    beside = analyze(incr.mean("y", covariate="x"), data=drawn((4, 40)))
+    assert beside.rows[0].lift_lower is not None
+    assert "few_clusters" not in {note.code for note in beside.notes}  # 44 in both arms
+    north = pl.when(pl.col("store") % 10 < 3).then(pl.lit("north")).otherwise(pl.lit("south"))
+    split = analyze(
+        incr.mean("y", covariate="x"), data=drawn(10).with_columns(region=north), by="region"
+    )
+    (note,) = [note for note in split.notes if note.code == "few_clusters"]
+    assert "north" in note.details["clusters"]  # one note for the segments, as today
+    assert "adjusted_small_arm" not in {note.code for note in split.notes}
+
+
+def test_a_segments_covariate_row_is_that_segment_read_alone():
+    data = drawn(6).with_columns(
+        store=(pl.col("store") * 7 % 12).cast(pl.String),  # the whole table numbers them otherwise
+        region=pl.when(pl.int_range(pl.len()) % 3 == 0)
+        .then(pl.lit("one"))
+        .otherwise(pl.lit("two")),
+    )
+    metric = incr.mean("y", covariate="x")
+    split = analyze(metric, data=data, by="region", segment_correction="none")
+    (row,) = [one for one in split.rows if one.segment == "one"]
+    alone = analyze(
+        metric,
+        data=data.filter(pl.col("region") == "one").sample(fraction=1.0, shuffle=True, seed=3),
+    )
+    shown = ("lift", "lift_lower", "lift_upper", "df", "p_value")
+    assert [getattr(row, name) for name in shown] == [
+        getattr(alone.rows[0], name) for name in shown
+    ]
+
+
+def test_a_covariate_that_differs_between_the_arms_is_noted_and_a_balanced_one_is_not():
+    metric = incr.mean("y", covariate="x")
+    apart = drawn(12).with_columns(
+        x=pl.col("x") + pl.when(pl.col("arm") == "t").then(3.0).otherwise(0.0)
+    )
+    (note,) = [
+        one for one in analyze(metric, data=apart).notes if one.code == "covariate_imbalance"
+    ]
+    assert note.details["covariates"] == ["x"]
+    assert "covariate_imbalance" not in {one.code for one in analyze(metric, data=drawn(12)).notes}

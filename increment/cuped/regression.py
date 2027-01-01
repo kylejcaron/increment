@@ -104,25 +104,35 @@ class Regression:
         """The p-value of Hotelling's test that two arms have the same covariate means; None when these arms alone
         do not tell the covariates apart (§10.2).
         """
-        p, sizes = self.q.shape[1], [int(self.n[a]) for a in (one, other)]
-        below = sum(sizes) - 1 - p
-        if not p or below < 1:
-            return None
         parts, w = self._by_arm(self.q), _roots(self.n) ** 2
-        pooled = sum(parts[a].T @ parts[a] / w[a] for a in (one, other)) / (sum(sizes) - 2)
-        spread = np.sqrt(np.diag(pooled))
-        if not spread.all():
-            return None
-        correlation = pooled / np.outer(spread, spread)
-        if np.linalg.eigvalsh(correlation)[0] <= p * EPS:
-            return None
-        gap = np.linalg.solve(self.r.T, self.away[other] - self.away[one]) / spread
-        distance = float(gap @ np.linalg.solve(correlation, gap))
-        statistic = sizes[0] * sizes[1] / sum(sizes) * distance * below / (p * (sum(sizes) - 2))
-        return float(special.fdtrc(p, below, statistic))
+        scatter = sum(parts[a].T @ parts[a] / w[a] for a in (one, other))
+        gap = np.linalg.solve(self.r.T, self.away[other] - self.away[one])
+        return hotelling(scatter, gap, [int(self.n[a]) for a in (one, other)])
 
     def _by_arm(self, rows: np.ndarray) -> list[np.ndarray]:
         return np.split(rows, np.cumsum(self.n)[:-1])
+
+
+def hotelling(scatter: np.ndarray, gap: np.ndarray, sizes: Sequence[int]) -> float | None:
+    """Hotelling's p-value that two groups have the same means, from their summed products of rows
+    less their means (`scatter`), the gap of their means and their sizes; None when the groups alone
+    do not tell the columns apart.
+    """
+    p = gap.size
+    below = sum(sizes) - 1 - p
+    if not p or below < 1:
+        return None
+    pooled = scatter / (sum(sizes) - 2)
+    spread = np.sqrt(np.diag(pooled))
+    if not spread.all():
+        return None
+    correlation = pooled / np.outer(spread, spread)
+    if np.linalg.eigvalsh(correlation)[0] <= p * EPS:
+        return None
+    scaled = gap / spread
+    distance = float(scaled @ np.linalg.solve(correlation, scaled))
+    statistic = sizes[0] * sizes[1] / sum(sizes) * distance * below / (p * (sum(sizes) - 2))
+    return float(special.fdtrc(p, below, statistic))
 
 
 def _norm(values: np.ndarray) -> float:
