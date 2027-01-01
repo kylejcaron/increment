@@ -126,7 +126,7 @@ def summary_of(
         refuse("unsupported", field="design", value=value, route=route, reason=reason)
     if word := source_of(data):
         return _units.require(word, "summary")(data, spec, by, needs)
-    spec.names()
+    spec.names(control=False)
     _check_summed(spec.metrics, spec, needs)
     if spec.trend is not None:
         reason, route = "a summary of a table holds whole windows and no days", PER_UNIT["route"]
