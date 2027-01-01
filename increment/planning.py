@@ -51,8 +51,8 @@ from increment.traffic import Traffic, days_for, units_in
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
 NO_WINDOW = (
-    "the days end when the last user enters; if each user is measured for k days from entry, add "
-    "k - 1 days, or type the baseline and give a spec whose metric has days=k"
+    "the days end when the last user enters; if each user is measured for k days from entry, type "
+    "the baseline and give a spec whose metric has days=k"
 )
 
 
