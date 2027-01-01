@@ -1691,6 +1691,14 @@ def closed_form_log():
     return table, counts, Baseline.from_data(table, BOUGHT, **DAILY_PLAN)
 
 
+def normal_power(rate, lift, units):
+    """The Normal's power on the log ratio of two rates, `units` split in halves, at alpha 0.05."""
+    treated, z = rate * (1 + lift), stats.norm.isf(0.025)
+    error = math.sqrt(((1 - rate) / rate + (1 - treated) / treated) / (units / 2))
+    shift = math.log1p(lift) / error
+    return special.ndtr(shift - z) + special.ndtr(-z - shift)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize(
     ("lift", "share", "weeks"), [(0.06, 1.0, 2), (0.06, 0.33, 10), (0.05, 0.5, 8)]
@@ -1699,12 +1707,16 @@ def test_the_plans_of_a_closed_form_have_their_weeks_and_their_power(lift, share
     table, counts, baseline = closed_form_log()
     traffic = incr.Traffic.from_data(table, unit="user_id", date="day", enrolled=share)
     plan = incr.sample_size(baseline, lift=lift, traffic=traffic)
+    # The first week whose own users, in 6 days before its end, reach the power at their rate.
+    held = (
+        w
+        for w in range(1, 11)
+        if normal_power(entrants(7 * w - 6)[1], lift, share * counts[7 * w - 6]) >= 0.8
+    )
+    assert weeks == next(held)
     assert (plan.days, plan.pilot_units) == (7 * weeks, counts[7 * weeks - 6])
     entered = next(d for d in range(1, 71) if share * counts[d] >= plan.n_total)
-    p = entrants(entered)[1]
-    p1, z = p * (1 + lift), stats.norm.isf(0.025)
-    shift = math.log1p(lift) / math.sqrt(((1 - p) / p + (1 - p1) / p1) / (plan.n_total / 2))
-    assert 0.78 <= special.ndtr(shift - z) + special.ndtr(-z - shift) <= 0.83
+    assert 0.78 <= normal_power(entrants(entered)[1], lift, plan.n_total) <= 0.83
 
 
 THREE = incr.Spec(
