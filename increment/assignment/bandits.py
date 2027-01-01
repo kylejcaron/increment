@@ -155,6 +155,7 @@ class BanditWeights:
                     allowed=tuple(frame.columns),
                     route=route,
                 )
+        _check_arms(arms, ("segment", *self.vary_by))
         for name in frame.columns:
             if name == "segment" or name in arms:
                 route = f"units=<a table whose column {name!r} is renamed>"

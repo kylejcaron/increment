@@ -1074,6 +1074,21 @@ def test_an_arm_named_like_a_column_of_the_table_is_refused():
     assert caught.value.route
 
 
+@pytest.mark.parametrize("arm", ["segment", "plan"])
+def test_an_arm_named_like_a_column_of_units_is_refused(arm):
+    named = frame(
+        [("free", arm, 200, 40), ("free", "b", 200, 120)]
+        + [("pro", arm, 200, 120), ("pro", "b", 200, 40)]
+    )
+    w = bandit_weights(named, **SAID, vary_by=["plan"])
+    units = pl.DataFrame({"id": [7], "plan": ["pro"]})
+
+    with pytest.raises(incr.IncrementError) as caught:
+        w.to_frame(units)
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", "arms")
+    assert caught.value.route
+
+
 def test_missing_cells_in_pandas_units_stay_missing():
     w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
     units = pd.DataFrame(
