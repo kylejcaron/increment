@@ -136,7 +136,7 @@ def covariate_coverage(runs: int, rng: np.random.Generator) -> dict[str, Measure
 
 
 def _stores(rng: np.random.Generator, arm: str) -> pl.DataFrame:
-    """Ten stores of one arm: users with lognormal sizes, no effect, covariate correlated 0.834 with the value."""
+    """Ten stores of one arm, of lognormal sizes, no effect; the covariate's store effect is correlated 0.834 with the value's."""
     sizes = np.maximum(2, np.round(40 * rng.lognormal(0, 0.9, 10))).astype(int)
     store = np.repeat(np.arange(10), sizes)
     effect = rng.normal(size=10)
