@@ -66,9 +66,11 @@ def test_the_shift_and_the_tipping_gap_are_the_same_from_every_way_in():
         assert [row[name] for name in names] == pytest.approx(want, rel=1e-9)
     # The same users at a look: the table carries the arrival order that the look reads.
     arrived = table.with_columns(user=pl.int_range(len(table)), exposed=pl.int_range(len(table)))
-    at_look = incr.analyze(arrived, metrics=[metric], **PLAN).rows[0].extra["inputs_shift"]
+    look = incr.analyze(arrived, metrics=[metric], **PLAN).rows[0]
+    # its own interval is wider than the one of a single readout, and so is its gap's end
+    assert look.extra["tipping_gap"] == pytest.approx(1 / (1 + look.lift_lower) - 1, rel=1e-12)
     shift = incr.surrogate.check(index, {"a": table}, **ARMS).experiments[0].shift
-    assert [at_look, shift] == pytest.approx([want[0]] * 2, rel=1e-9)
+    assert [look.extra["inputs_shift"], shift] == pytest.approx([want[0]] * 2, rel=1e-9)
 
 
 SCORED = incr.surrogate.scored("s1", outcome="y")
@@ -354,6 +356,13 @@ def test_users_that_cannot_be_checked_are_refused_as_fit_refuses(made, code, rou
     assert (refused.value.code, refused.value.route) == (code, route)
 
 
+def test_a_users_check_with_its_arguments_swapped_says_so():
+    index, _, newer = _split()
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.surrogate.check_users(newer, index)
+    assert (refused.value.code, refused.value.field) == ("invalid_option", "index")
+
+
 HALF = incr.Randomized(allocation={"c": 1, "t": 1})
 
 
@@ -399,7 +408,7 @@ def test_the_tipping_gap_is_the_way_from_the_nearer_end_to_the_null(
     expected = None
     if end:
         ratio = (1 + null) / (1 + row[end]) - 1
-        expected = pytest.approx(ratio if end.startswith("lift") else null - row[end], rel=1e-9)
+        expected = pytest.approx(ratio if end.startswith("lift") else null - row[end], rel=1e-12)
     assert row["tipping_gap"] == expected
 
 
@@ -409,9 +418,10 @@ def _check_of(gaps, se):
     return IndexCheck("y", ("s1",), 0.0, (1.0,), 0.05, None, (), tuple(rows))
 
 
+@pytest.mark.parametrize("apart", [0.2, 1.0, 20.0])
 @pytest.mark.parametrize("se", [1e-5, 1e-2, 1e3])
-def test_a_new_experiment_s_range_is_the_closed_form_for_equal_errors(se):
-    gaps = se * np.array([1.0, -2.0, 3.0, 0.0])
+def test_a_new_experiment_s_range_is_the_closed_form_for_equal_errors(se, apart):
+    gaps = apart * se * np.array([1.0, -2.0, 3.0, 0.0])
     ss = float(((gaps - gaps.mean()) ** 2).sum())
     spread2 = ss * stats.chi2.cdf(ss / se**2, 1) - se**2 * stats.chi2.cdf(ss / se**2, 3)
     half = stats.t.isf(0.025, 3) * math.sqrt(ss / 12 + spread2)
