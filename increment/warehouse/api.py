@@ -75,6 +75,25 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     return read_summary(source.summary(), source.spec, needs, units=True)
 
 
+def traffic(data: object, unit: str, date: str) -> pa.Table:
+    """The units first seen on each day of a table of visits, and its last day, with 0."""
+    if isinstance(data, Exposures):
+        route = f"data=<its table>, unit={data.unit!r}, date={data.exposed!r}"
+        reason = "traffic is every unit that came, and an experiment holds those it enrolled"
+        refuse("unsupported", field="data", value=repr(data), route=route, reason=reason)
+    check_column("unit", unit, data)
+    check_column("date", date, data, "time")
+    query = Statement(connection([data]))
+    day = local_day(query.instant(data[date]), timedelta(0))  # in UTC: a session has its own clock
+    rows = data.select(unit=without_nan(data[unit]), day=day)
+    rows = query.step("entries", rows.filter(rows.unit.notnull(), rows.day.notnull()))
+    firsts = query.step("first_days", rows.group_by("unit").aggregate(day=rows.day.min()))
+    last = rows.aggregate(day=rows.day.max(), new=ibis.literal(0, "int64"))
+    counts = firsts.group_by("day").aggregate(new=firsts.count())
+    query.step("traffic", counts.union(last.filter(last.day.notnull())))
+    return query.run()
+
+
 def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) -> Summary:
     """The sums for the analysis without `by` and by each of its columns, and for a trend."""
     return _summed(data, spec, by, needs, control=False).summary()

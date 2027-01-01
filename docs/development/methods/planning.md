@@ -379,3 +379,9 @@ Constants of this package, not published: the guard 0.5, `412` and `145` (plain 
 | baseline: the fields of §1.1, `design_effect`, `effective_var` = | §1.5 |
 
 How a result prints is presentation and was not compared.
+
+## 14. How many days
+
+`E(t)` is the units in the experiment by the end of day `t`, the first being 1. With `C(t)` the running total of the units new on each day, and the share enrolled rising to `s_k` on day `d_k` (`s_0 = 0`), `E(t) = Σ_k (s_k − s_{k−1}) · C(t − d_k + 1)`: a raise enrolls no one who came before it. A typed rate is a seventh of a week's units each day, for ten years; a table gives each unit on its first day, divided by `holds`. `day(N)` is the first day with `E ≥ N`.
+
+Read once, `days = 7 · ⌈(day(N) + wait) / 7⌉`, `wait` being the days from entry to the end of the longest window of a metric that decides. At looks `days = day(N) + wait`, the most it takes, with the longest window of any metric, and `days_expected = day(n_expected) + wait`. Nothing is projected past a table's last day: such a plan is refused. Clusters, switchbacks and two segments have no days.

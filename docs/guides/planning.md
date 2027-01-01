@@ -130,3 +130,46 @@ Without looks the same question took 37,140 users: monitoring costs three quarte
 `set_by='error'` in a plan means that the size is set by how well control's average must be known for a lift to be shown at all, not by the power. `set_by='counts'` means that the event is so rare that it can be analyzed only once every count is large.
 
 Percentiles are planned from data only. Two segments: [segments](segments.md). Stores that take turns: [switchbacks](switchbacks.md).
+
+## How many days
+
+Give the plan the traffic: how many users new to the experiment come in each week. The plan then says how many days the experiment takes.
+
+```python
+import increment as incr
+
+typed = incr.Traffic.weekly(7_000)  # new users each week, not visits
+incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=typed)
+```
+```text
+Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=14)
+```
+
+`days` is the whole experiment in whole weeks, from the first user to the end of the last user's window. With the days fixed, ask `incr.power` or `incr.mde` with `weeks=2`.
+
+A table of past visits gives the same. Each user counts on the first day they came, and `enrolled=` says how the experiment starts: here 5% of new users for a week, then half.
+
+```python
+import increment as incr
+import polars as pl
+from datetime import date
+
+days = pl.date_range(date(2025, 3, 1), date(2025, 4, 25), eager=True)
+visits = pl.DataFrame({"visited_on": days.repeat_by(1000).explode()}).with_row_index("user_id")
+traffic = incr.Traffic.from_data(
+    visits, unit="user_id", date="visited_on", enrolled={1: 0.05, 8: 0.5}
+)
+incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=traffic)
+```
+```text
+Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=35)
+```
+
+- **Give the table of those your experiment would take.** From visits it counts everyone who came, as an experiment that starts on the table's first day would, so most enter in the first days, when regular users come by. If only new accounts enter yours, give the table of sign-ups.
+- **A part of the traffic.** If the table holds a tenth of all users, say `holds=0.1`.
+- **A table too short** for the plan is refused, with the days it has: nothing is projected.
+- **A trigger that fires later** than entry is not counted: add the longest delay you expect.
+
+With looks, `days` is the most the experiment takes, and `days_expected` the days until the users it needs on average are in and their last window is over.

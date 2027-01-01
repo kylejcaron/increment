@@ -99,7 +99,7 @@ def _at_midnight(column: nw.Series) -> bool:
     return bool((times == times.astype("datetime64[D]")).all())
 
 
-def entry_line(column: nw.Series) -> DayLine:
+def entry_line(column: nw.Series, role: str = "exposed") -> DayLine:
     """The day each unit entered, for counting arms by day, of a column without nulls. A time with a
     zone counts on its day in UTC, as in a warehouse, unless all are midnight in their zone; a text on
     the day it begins with, and a part of a day as that day.
@@ -108,9 +108,9 @@ def entry_line(column: nw.Series) -> DayLine:
         column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
     elif column.dtype == nw.String and len(column) and ISO.match(column[0]):
         column = column.str.slice(0, 10)
-    line = read_line(column, "exposed")
+    line = read_line(column, role)
     # Within a time in seconds, say, an arm may be written at once.
-    _check_counted(line, "exposed", column)
+    _check_counted(line, role, column)
     return line._replace(number=np.floor(line.number)) if line.number.dtype.kind == "f" else line
 
 
@@ -307,8 +307,7 @@ class DayPanel:
             return np.ones(self.units, dtype=bool)
         edge, last = self.line[-1], 0
         if windowed(metric):
-            first, after = metric.band or (0, metric.days)
-            last = first if after is None else after - 1
+            last = wait_of(metric)
             for name in numbers:
                 seen = self.day[~np.isnan(numbers[name])]
                 edge = min(edge, self.line[seen.max()]) if len(seen) else edge
@@ -384,6 +383,14 @@ class DayPanel:
 
 def windowed(metric: Metric) -> bool:
     return metric.days is not None or metric.band is not None
+
+
+def wait_of(metric: Metric) -> int:
+    """The days after entry that the last window of a metric ends: 0 when it has none."""
+    if not windowed(metric):
+        return 0
+    first, after = metric.band or (0, metric.days)
+    return first if after is None else after - 1
 
 
 def read_panel(

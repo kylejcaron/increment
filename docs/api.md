@@ -199,6 +199,7 @@ revenue = incr.Baseline.from_data(df, incr.mean("revenue"))  # users like those 
 incr.sample_size(revenue, lift=0.03)  # to detect +3%, 80% of the time
 incr.mde(revenue, n_control=10_000)  # the smallest lift 10,000 per arm detects
 incr.power(incr.Baseline.conversion(0.10), lift=0.10, n_control=10_000)  # a 10% rate, from memory
+incr.sample_size(incr.Baseline.conversion(0.10), lift=0.10, traffic=incr.Traffic.weekly(5_000))
 ```
 ```text
 Plan(n_total=37140, n_control=18570, n_treatment=18570, lift=0.03 (+3%), power=0.8, alpha=0.05,
@@ -207,9 +208,13 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.0411 (+4.11%), po
      alternative='two-sided', pilot_units=20000)
 Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0.6349, alpha=0.05,
      alternative='two-sided')
+Plan(n_total=29534, n_control=14767, n_treatment=14767, lift=0.1 (+10%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=42)
 ```
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
+
+`traffic=incr.Traffic.weekly(5_000)` says that 5,000 new users come each week, and the plan gives `days`: the whole weeks to bring the users in and wait for the last window, or with looks the most they take. `weeks=` sizes the users that enter in that many weeks instead. `Traffic.from_data(df, unit=..., date=...)` counts them from a table. Clusters, switchbacks and two segments take no `traffic=` yet. With looks, `days_expected` is the days until the users needed on average are in and their last window is over.
 
 ## 7. What if the events are in a warehouse?
 
