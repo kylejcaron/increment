@@ -340,7 +340,10 @@ def uneven_arms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "average difference, experiments with looks",
             "95.0%",
             near="Experiments with looks",
-            tried="30 experiments, 30% read at five looks: how often does the range of the average difference hold its truth?",
+            tried=(
+                "30 experiments, 30% looked at up to five times: "
+                "how often does the range of the average difference hold its truth?"
+            ),
             right="95%",
             verdict="right",
             also=(
