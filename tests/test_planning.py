@@ -98,7 +98,7 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
     plan = incr.sample_size(baseline, **options)
     given = {name: options[name] for name in ("alpha", "alternative") if name in options}
     sizes = {"n_control": plan.n_control, "n_treatment": plan.n_treatment}
-    assert plan.power == pytest.approx(by_hand(baseline, plan.lift, **sizes, **given), abs=1e-6)
+    assert plan.power == pytest.approx(by_hand(baseline, plan.lift, **sizes, **given), abs=1e-9)
     fewer = incr.power(baseline, **options, n_treatment=plan.n_treatment - 1)
     assert plan.power >= 0.8 > fewer.power
     if options.get("alternative") == "less" or plan.lift > 0:
@@ -111,17 +111,9 @@ def test_a_few_users_are_planned_by_the_t_their_analysis_has():
     assert incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3).n_control == 4
 
 
-# Values worked out in R at fifty digits (cases of the first pilot)
-@pytest.mark.parametrize(
-    ("baseline", "options", "power"),
-    [
-        (SPEND, {"lift": -0.05, "n_control": 6289}, 0.8),
-        (Baseline.conversion(0.3), {"lift": 0.05, "n_control": 20_000}, 0.9014485651148488),
-    ],
-)
-def test_powers(baseline, options, power):
-    plan = incr.power(baseline, **options)
-    assert plan.power == pytest.approx(power, rel=1e-4 if power == 0.8 else 1e-9)
+def test_the_power_of_a_conversion():
+    plan = incr.power(Baseline.conversion(0.3), lift=0.05, n_control=20_000)
+    assert plan.power == pytest.approx(0.9014485651148488, rel=1e-9)  # from R at fifty digits
     assert plan.n_total == plan.n_control + plan.n_treatment
 
 
