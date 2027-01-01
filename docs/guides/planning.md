@@ -144,7 +144,7 @@ Plan(n_total=13192, n_control=6596, n_treatment=6596, lift=0.05 (+5%), power=0.8
      alternative='two-sided', days=14, notes=['window_not_counted'])
 ```
 
-`days` is the length of the whole experiment. A test that is read once runs for whole weeks, as weekdays differ, so the 14 days here are two weeks, and users enter on all of them. The note `window_not_counted` says that no day was added to measure anyone, as nothing the plan was given has a window: if each user is measured for k days from entry, give a spec whose metric has `days=k`, as below.
+`days` is the length of the whole experiment. A test that is read once runs for whole weeks, as weekdays differ, so the 14 days here are two weeks, and users enter on all of them. The note `window_not_counted` says that the days count no window of a metric, as nothing the plan was given has one: if each user is measured for k days from entry, give a spec whose metric has `days=k`, as below.
 
 A typed week is spread evenly over its days. With 5,000 new users on each weekday and 3,000 on each day of the weekend, type `incr.Traffic.weekly(5 * 5_000 + 2 * 3_000)`.
 
