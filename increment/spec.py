@@ -517,8 +517,15 @@ def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -
     """
     if getattr(spec.design, "cluster", None) is None:
         return
-    given = {name: getattr(spec, name) for name in ("date", "trend")}
-    faults = [(name, value, f"without {name}=") for name, value in given.items() if value]
+    faults = []
+    if spec.date or spec.trend:
+        # A table of days has more rows than units: dropping date= alone does not mend it.
+        windowed = any(metric.days is not None for metric in spec.metrics or ())
+        given = {"date": spec.date, "trend": spec.trend, "days": windowed}
+        without = " and ".join(f"{name}=" for name, value in given.items() if value)
+        route = "data=<the table with one row per unit, its days in the window added up>, "
+        name = "date" if spec.date else "trend"
+        faults.append((name, given[name], f"{route}without {without}"))
     for metric in spec.metrics or ():
         if metric.adjusted and spec.design.kind != "randomized":
             columns = ", ".join(metric.covariates)

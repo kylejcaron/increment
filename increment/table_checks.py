@@ -77,7 +77,10 @@ def check_table(
         repeated = len(frame) - frame[names["unit"]].n_unique()
         if repeated:
             route = "data=<the table with one row per unit>"
-            route += " or date='<the column of each row's day>'"
+            if names["cluster"] is None:
+                route += " or date='<the column of each row's day>'"
+            else:  # which has no date=, so the days are added up first
+                route = "data=<the table with one row per unit, its days added up>"
             _refuse_repeated(repeated, route, names["unit"])
     if control is not None:
         known_control(control, known_arms(labels, spec), names["arm"])
