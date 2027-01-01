@@ -9,7 +9,14 @@ from typing import NamedTuple, cast
 import numpy as np
 from scipy import special
 
-from increment.assignment.spread import UnitCells, Weighed, cells_of, handed_out_by, weigh
+from increment.assignment.spread import (
+    UnitCells,
+    Weighed,
+    cells_of,
+    handed_out_by,
+    weigh,
+    weights_of,
+)
 from increment.pool import spread_of
 
 LIMIT = 0.01  # the chance of the best split, times the splits tested, must stay under this
@@ -299,12 +306,23 @@ def weighed_over(
             q = np.bincount(idx, weights=y[seen] ** 2, minlength=size).reshape(cells, arms)
         tallies.append((n, s, q))
     while compared.size:
-        got = [weigh(n, s, q, within.cells.bins, compared) for n, s, q in tallies]
-        if all(one is not None for one in got):
-            return compared, got
+        if compared.size <= 2 or all(_holds(n, within.cells.bins, compared) for n, _, _ in tallies):
+            got = [weigh(n, s, q, within.cells.bins, compared) for n, s, q in tallies]
+            if all(one is not None for one in got):
+                return compared, got
         raw = np.min([n[:, compared].sum(axis=0) for n, _, _ in tallies], axis=0)
         compared = np.delete(compared, int(np.argmin(raw)))
     return compared, []
+
+
+def _holds(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) -> bool:
+    """Whether the cells `weights_of` keeps hold at least half of a set's units (§2.5).
+
+    While more than two arms are compared and this fails, the arm with fewest results leaves,
+    before any weighing, so that a late arm cannot take the others down to its own cells.
+    """
+    keep, _ = weights_of(n, bins, compared)
+    return n[keep].sum() >= 0.5 * n.sum()
 
 
 def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -> float | None:
@@ -322,10 +340,14 @@ def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -
         ns, nr = side[0].sum(axis=0), rest[0].sum(axis=0)
         compared = np.flatnonzero((ns >= one.need) & (nr >= one.need))
         while compared.size >= 2:
-            near = weigh(*side, within.cells.bins, compared)
-            far = weigh(*rest, within.cells.bins, compared)
-            if near is not None and far is not None:
-                break
+            if compared.size <= 2 or (
+                _holds(side[0], within.cells.bins, compared)
+                and _holds(rest[0], within.cells.bins, compared)
+            ):
+                near = weigh(*side, within.cells.bins, compared)
+                far = weigh(*rest, within.cells.bins, compared)
+                if near is not None and far is not None:
+                    break
             compared = np.delete(compared, int(np.argmin(np.minimum(ns, nr)[compared])))
         if compared.size < 2:
             continue

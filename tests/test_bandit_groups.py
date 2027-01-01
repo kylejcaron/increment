@@ -1163,6 +1163,35 @@ def test_a_third_arm_with_few_units_does_not_switch_off_a_property_that_hands_ou
     assert shares(w)["B"] > shares(w)["A"]
 
 
+def test_an_arm_that_enters_late_does_not_cut_the_others_down_to_its_week():
+    """Ten weeks; A has 300 units a week with 90 yes, B 300 with 78 yes, the same every week.
+    D has 200 units in the last week only, 50 yes. Each arm's rate is the same in every week, so
+    the weights only spread A and B over the set's weeks, and the set includes D's 200 units:
+    week 9 is 800 of 6200 units, the others 600 each. A's weights are 10 * 600 / 6200 = 0.968 in
+    weeks 0 to 8 and 10 * 800 / 6200 = 1.290 in week 9, so its effective count is
+    3000**2 / 3028.15 = 2972 of 3000. That moves its share by a bps or two at most; D keeps its
+    raw results. Before, D had no unit in the nine earlier weeks, so those weeks left for every
+    arm, and A and B were compared on the last week alone, which moved their shares by hundreds.
+    """
+    table = frame(
+        [(f"w{k}", "A", 300, 90) for k in range(10)]
+        + [(f"w{k}", "B", 300, 78) for k in range(10)]
+        + [("w9", "D", 200, 50)],
+        "week",
+    )
+
+    plain = bandit_weights(table, **SAID)
+    w = bandit_weights(table, **SAID, vary_by=["week"])
+
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["week"]})]
+    assert w.segments == ()
+    weighed = {arm["key"]: arm["weight_bps"] for arm in w.arms}
+    raw = {arm["key"]: arm["weight_bps"] for arm in plain.arms}
+    assert weighed["D"] == raw["D"]
+    assert abs(weighed["A"] - raw["A"]) <= 2
+    assert abs(weighed["B"] - raw["B"]) <= 2
+
+
 def test_a_text_property_that_hands_out_the_arms_is_weighed_out():
     """Yes rates by plan: A 0.10 free, 0.50 pro, 0.90 team; B 0.20, 0.60, 0.95. B is better in each.
 
