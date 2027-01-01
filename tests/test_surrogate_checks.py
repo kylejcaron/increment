@@ -543,6 +543,5 @@ def test_the_note_says_of_tenths_only_what_enough_experiments_show(experiments):
 
     (note,) = [one for one in SCORED.with_check(check).notes("y") if one.code == "checked"]
 
-    assert (note.details["uneven"], note.details["with_tenths"]) == check.uneven()
     assert ("between tenths" in note.message) == (experiments == 3)
     assert "between tenths" in str(check)

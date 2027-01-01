@@ -64,6 +64,8 @@ class Indexed(Kinded, Protocol):
 
     def notes(self, metric: str) -> "list[Note]": ...
 
+    def past(self, scale: str, gap: float) -> str: ...
+
 
 @renamed
 @dataclass(frozen=True, slots=True)

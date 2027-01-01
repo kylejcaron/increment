@@ -272,9 +272,9 @@ def test_one_experiment_gives_no_average(tmp_path):
     columns = {"experiment": ["e1"], "units": [10.0]}
     one = tracked(tmp_path / "one", differences(DIFFS[:1], ERRORS[:1]), columns)
     for line in one.lines:
-        assert (line.included, line.average, line.reason) == (1, None, "too_few_experiments")
+        assert (line.included, line.average, line.reason) == (1, None, "too_few_estimates")
     shipped = one.shipped
-    assert (shipped.total, shipped.reason) == (None, "too_few_experiments")
+    assert (shipped.total, shipped.reason) == (None, "too_few_estimates")
     assert shipped.measured == pytest.approx(10.0 * DIFFS[0], rel=1e-12)
     assert (shipped.launched, shipped.counted) == (1, 1)
 

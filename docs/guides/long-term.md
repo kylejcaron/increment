@@ -103,7 +103,7 @@ The row's interval holds the true long-term effect if all four hold.
 
 ## Check the index on past experiments
 
-Only experiments that ran until the 180 days were over can check an index. Choose ones like those you mean to read (same product, same kind of change, recent), not picked by their results, and none the index was fitted on.
+Only experiments that ran until the 180 days were over can check an index. Give every one like those you mean to read (same product, same kind of change, recent), launched or not: experiments kept because they won teach a slope nearer to 1 than the truth. Give none the index was fitted on.
 
 No 180-day outcome yet? Try the method on a nearer one: `incr.surrogate.fit` with `outcome="revenue_28d"` and `short_term=["revenue_7d", "bought_7d"]`, then `incr.surrogate.check` on experiments that ran 28 days. It shows how the method does at day 28, not 180.
 
@@ -128,10 +128,11 @@ paywall     20000  +0.5%     -0.5% to +1.5%  +0.375    -0.479 to +1.23  +0.1%  0
 bundles     20000  +0.3%     -0.8% to +1.3%  +0.262    -0.693 to +1.22  +0.2%  0.00
 onboarding  20000  +1.1%     +0.0% to +2.1%  +1.06     +0.109 to +2.01  +0.1%  0.01
 ...
-in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain (p = 0.62)
+in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments' gaps differ by no more than chance can explain (p = 0.62)
 ...
 in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would
 the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; by chance about 5% of arms would
+across 4 past experiments the outcome's lift was 1.04 times the index's (0.90 to 1.18), and one experiment's true effect may lie from about 2.5% below to 2.6% above that line; it holds for changes like the checked ones, in size and kind, and only if the experiments were not kept for their results
 
 outcome's call \ index's  higher  lower  inconclusive
 higher                    3       0      0
@@ -146,14 +147,16 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **The level**: control's mean outcome over its mean index, less one.
 - **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
 - **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, and compared where each arm has 50 users or more, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
+- **The slope**: the outcome's lift against the index's over the past experiments, as `check.slope()` gives it, with its 0.95 interval and how far one experiment may lie from that line. It is learned from four experiments on, and not when one experiment alone carries it. Kept because the index rose, the experiments teach a slope that is off; toward 1, for an index that `fit` made. `print(check)` shows it, and the row does not use it.
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
 
-To judge a check, look at four things:
+To judge a check, look at five things:
 
 1. Whether a new experiment may be off by enough to flip the finding, as the sentence under a [verdict](#what-should-decide) says. If so, the past experiments do not secure it.
 2. The spread. Where experiments differ beyond chance, a new one can be off that much either way.
 3. The share of arms beyond their error. Far above 5% of many arms, the index is wrong for some changes.
 4. Whether the gap depends on the index. If tenths differ in clearly more experiments than chance gives, the average and the allowance hold only for users spread over the index as they were there. See which users in `check.to_frame(of="tenths")`; add a column that tells them apart and fit again, or do not read such a change through the index.
+5. Whether the slope's interval leaves out 1. Then the gap grows with the size of the effect, and the allowance holds only for effects about as large as the checked ones.
 
 Without a role, compare the two yourself:
 
@@ -184,7 +187,7 @@ result
 ```
 ```text
 ...
-note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain; in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval does not allow for these gaps
+note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments' gaps differ by no more than chance can explain; in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval does not allow for these gaps
 ```
 
 `index.save(path)` writes the index, `incr.load` reads it back, and a saved result keeps it. When another experiment has its 180 days, add it; `with_check` alone would replace the earlier check, which a loaded index holds in `index.check`.
@@ -198,7 +201,7 @@ index.save("revenue_180d.index")
 incr.load("revenue_180d.index").check.finding()
 ```
 ```text
-"in 5 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (0.0% to 0.9% higher), and the experiments differ by no more than chance can explain"
+"in 5 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (0.0% to 0.9% higher), and the experiments' gaps differ by no more than chance can explain"
 ```
 
 ## Check it on other users

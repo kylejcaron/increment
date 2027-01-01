@@ -44,7 +44,7 @@ REASONS = (
     | NOTES
     | {
         "no_run": "the store holds no run of this experiment, or none before the day asked",
-        "too_few_experiments": "fewer than two experiments have an estimate on this scale",
+        "too_few_estimates": "fewer than two experiments have an estimate on this scale",
         "none_counted": "no launched experiment has units and a difference to count, so there is no total",
         "model_not_integrated": "the model of the effects could not be integrated to the precision it needs",
     }
@@ -369,7 +369,7 @@ def _scale(
         judged=sum(one in FINDINGS for one in findings),
     )
     if len(used) < 2:
-        return _Scale(replace(line, reason="too_few_experiments"), list(used))
+        return _Scale(replace(line, reason="too_few_estimates"), list(used))
     estimates = [read.estimates[scale] for read in used.values()]
     # A lift loses the lean of its arms first (Lajeunesse 2015; method note, section 3).
     y = [one.y if one.q is None else one.y - (one.q[0] - one.q[1]) / 2 for one in estimates]

@@ -73,6 +73,7 @@ VOCABULARIES = (
     "increment.overlap",
     "increment.program.answers",
     "increment.sitewide",
+    "increment.surrogate.slope",
     "increment.surrogate.users",
     "increment.switchback.planning.plan",
 )

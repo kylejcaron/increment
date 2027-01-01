@@ -7,7 +7,8 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from increment.surrogate.record import ExperimentGap, IndexCheck
+from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
+from increment.surrogate.slope import learn
 from validation._report import Figure, Measured, Section, share, study
 
 GUIDE, LIMITS = "docs/guides/long-term.md", "docs/limitations.md"
@@ -167,6 +168,66 @@ def joint(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return {"below": share(below, runs)}
 
 
+NOTE = "docs/development/methods/surrogate.md"
+
+
+def _taught(rng: np.random.Generator, past: int, *, alike: bool) -> bool | None:
+    """Whether the slope's interval holds the true one, where the true slope, the size of the
+    effects and their distance from the line are drawn; None where no slope is learned. Without
+    `alike` the experiments' errors differ up to tenfold."""
+    slope, moved = rng.choice([0.0, 0.5, 1.0]), rng.choice([2.0, 4.0])
+    off = rng.choice([0.0, 1.0, 3.0])
+    size = np.ones(past) if alike else np.exp(rng.uniform(0.0, np.log(10.0), past))
+    sx, sy = 0.010 * size, 0.012 * size
+    both = 0.4 * sx * sy  # the covariance of an arm's two effects
+    first, second = rng.normal(size=(2, past))
+    true = rng.normal(0.0, moved * 0.010, past)
+    x = true + sx * first
+    y = slope * true + rng.normal(0.0, off * 0.012, past)
+    y += sy * (0.4 * first + np.sqrt(1 - 0.4**2) * second)
+    gap = np.sqrt(sx**2 + sy**2 - 2 * both)
+    arms = []
+    for k, effects in enumerate(np.column_stack([y, sy, x, sx, gap]).tolist()):
+        arms.append(ArmGap(f"e{k}", "t", 9, 9, *effects, *effects, "inconclusive", "inconclusive"))
+    found = learn(arms, 0.05)
+    if found.lower is None or found.upper is None:
+        return None
+    return found.lower <= slope <= found.upper
+
+
+TAUGHT = {4: ("50%", "93%", "91%"), 6: ("71%", "94%", "89%")}
+TAUGHT |= {12: ("93%", "94%", "93%"), 30: ("100%", "95%", "95%")}
+
+
+@study(
+    runs=5000,
+    figures={
+        f"{past} {what}": Figure(
+            NOTE,
+            f"slope {what}, {past} past",
+            shown,
+            near=f"| {past} | ",
+            also=((LIMITS, "held the true slope"),)
+            if (past, what) in ((4, "held"), (6, "held unlike"))
+            else (),
+        )
+        for past, row in TAUGHT.items()
+        for what, shown in zip(("learned", "held", "held unlike"), row, strict=True)
+    },
+)
+def slope_interval(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    found = {}
+    for past in TAUGHT:
+        alike, unlike = (
+            [_taught(rng, past, alike=same) for _ in range(runs)] for same in (True, False)
+        )
+        held, others = ([one for one in ran if one is not None] for ran in (alike, unlike))
+        found[f"{past} learned"] = share(len(held), runs)
+        found[f"{past} held"] = share(sum(held), len(held))
+        found[f"{past} held unlike"] = share(sum(others), len(others))
+    return found
+
+
 SECTIONS = (
     Section(
         "Long-term index: how large may the error of a new experiment be?",
@@ -176,6 +237,16 @@ SECTIONS = (
         (allowance,),
         "With 4 past experiments the range held the new error in {four} cases, and with 30 in "
         "{thirty} cases. Read it as an allowance, not as a 95% interval.",
+    ),
+    Section(
+        "Long-term index: does the range of the slope hold the true one?",
+        "We made up {runs} histories of each length, whose outcomes followed the index's effect by "
+        "a slope of 0, 0.5 or 1, and learned the slope and its 95% range as incr.surrogate.check "
+        "does.",
+        (slope_interval,),
+        "Where a slope was learned, its range held the true one in {4 held} of cases with 4 past "
+        "experiments and {30 held} with 30. Where the experiments' errors differed up to tenfold, "
+        "in {4 held unlike} and {30 held unlike}.",
     ),
     Section(
         "Long-term index: does the check by groups of users see an error that isn't there?",

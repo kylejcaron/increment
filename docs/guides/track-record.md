@@ -209,7 +209,7 @@ A line or the total can have one of three reasons of its own. They are in `recor
 
 | Reason | What it means | What to do |
 |---|---|---|
-| `too_few_experiments` | Fewer than two experiments have an estimate on this scale, so the line has no average, forecast or total. | Save more experiments, or read the other scale. |
+| `too_few_estimates` | Fewer than two experiments have an estimate on this scale, so the line has no average, forecast or total. | Save more experiments, or read the other scale. |
 | `none_counted` | No launched experiment has units and a difference, so the total is left out. | Give the units, or find each launch's reason in the notes below. |
 | `model_not_integrated` | The model of the effects could not be integrated to the precision it needs, so this scale's forecast and total are left out. The plain average and its range stay. | Read the average. The forecast and the total are not given for this scale. |
 

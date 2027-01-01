@@ -32,7 +32,7 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 
 **A thin total costs its own row only.** An arm of nobody gives a row without numbers and the reason `no_values`; leave its `mean` and `sd` empty. A mean of one user gives `too_few_units`; leave its `sd` empty. A conversion of one user is tested. An arm of more users with an empty `sd` gives `unknown_spread`; a table of such rows alone is refused. What cannot be is refused: an `sd` below zero, more `successes` than `n`, a count that is not whole.
 
-**Reduce once, read often.** `incr.summarize` keeps only totals, so the users can go. It serves the overall reading and each split you name:
+**Reduce once, read often.** `incr.summarize` keeps only totals, so the users can go. It serves the overall reading and each split you name. It does not need `control=`; a summary saved without one asks for it when `incr.analyze` reads it:
 
 ```python
 spec = incr.Spec(arm="variant", control="control", metrics=[incr.mean("revenue")])
