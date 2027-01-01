@@ -2,6 +2,7 @@
 matter, and each refusal with its way out."""
 
 import copy
+import functools
 import math
 import pickle
 from dataclasses import replace
@@ -39,7 +40,7 @@ def by_segment(
             arm="t",
             **{scale: point, error_of: math.hypot(error, shared[i] if shared else 0.0)},
             **{name: held[i] for name, held in (row or {}).items()},
-            extra={f"_users_{error_of}": error, "_shared_df": 9} if shared else {},
+            extra={f"users_{error_of}": error, "weights_df": 9} if shared else {},
         )
         for i, (point, error) in enumerate(zip(points, errors, strict=True))
     ]
@@ -551,9 +552,7 @@ def test_a_segment_of_small_counts_has_the_error_of_large_ones():
 
 
 def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_error():
-    noise = pl.Series(np.random.default_rng(5).normal(0.0, 30.0, N))
-    past = USERS.with_columns(later=2 * pl.col("spend") + noise)
-    index = incr.surrogate.fit(past, outcome="later", short_term=["spend"])
+    index = index_of_later()
     wide = replace(index, covariance=tuple(map(tuple, 400 * np.array(index.covariance))))
     users = USERS.with_columns(  # one segment in which nobody differs
         spend=pl.when(pl.col("place") == "y").then(5.0).otherwise("spend")
@@ -577,11 +576,21 @@ def test_segments_of_a_long_term_metric_are_compared_without_the_weights_shared_
     frame = long_term.to_frame(detail="full", backend="polars")
     frame = frame.with_columns(better=pl.lit("higher"))
     scored = incr.long_term(incr.surrogate.scored("spend", outcome="later"), better="higher")
+    scored_result = analyzed(users, metrics=[scored])
+    scored_frame = scored_result.to_frame(detail="full", backend="polars")
+    scored_frame = scored_frame.with_columns(better=pl.lit("higher"))
     left_out, unknown = "weights_error_left_out", "shared_error_unknown"
+    nulled = frame.drop("weights_df").with_columns(
+        users_diff_se=pl.lit(None, pl.Float64), users_log_lift_se=pl.lit(None, pl.Float64)
+    )
     for given, of_test, of_contrast, of_rollout in (
         (long_term, [left_out], [left_out], []),
-        (frame, [unknown], [], [unknown]),
-        (analyzed(users, metrics=[scored]), [], [], []),
+        (frame, [left_out], [left_out], []),
+        (frame.drop("users_diff_se", "users_log_lift_se", "weights_df"), [unknown], [], [unknown]),
+        (nulled, [unknown], [], [unknown]),
+        (frame.drop("weights_df"), [left_out, unknown], [left_out], [unknown]),
+        (scored_result, [], [], []),
+        (scored_frame, [], [], []),
     ):
         pair = HET.contrast(given, "x", "z", scale="diff")
         said = [
@@ -619,16 +628,25 @@ def test_a_saved_result_gives_the_same_answers(tmp_path):
     assert HET.test(again) == HET.test(result) and HET.rollout(again) == HET.rollout(result)
 
 
+@functools.cache
+def index_of_later(seed: int = 5):
+    noise = pl.Series(np.random.default_rng(seed).normal(0.0, 30.0, N))
+    past = USERS.with_columns(later=2 * pl.col("spend") + noise)
+    return incr.surrogate.fit(past, outcome="later", short_term=["spend"])
+
+
 @pytest.mark.parametrize("library", [pl.DataFrame, pd.DataFrame, pa.table])
 def test_a_table_of_estimates_is_answered_as_the_result_it_came_from(library):
-    result = analyzed()
+    long_term = incr.long_term(index_of_later(), better="higher")
+    result = analyzed(metrics=[*METRICS, long_term])
     full = result.to_frame(detail="full")
     better = {"better": ["higher"] * len(full)}
     table = library({name: full[name].to_list() for name in full.columns} | better)
     for answer in (HET.test, HET.rollout):
         assert answer(table) == replace(answer(result), backend=answer(table).backend)
-    pair = {"metric": "spend", "scale": "diff"}
-    assert HET.contrast(table, "x", "y", **pair) == HET.contrast(result, "x", "y", **pair)
+    for metric in dict.fromkeys(row.metric for row in result.rows):
+        pair = {"metric": metric, "scale": "diff"}
+        assert HET.contrast(table, "x", "y", **pair) == HET.contrast(result, "x", "y", **pair)
 
 
 def test_a_table_needs_no_more_than_segments_estimates_and_errors():
@@ -666,6 +684,18 @@ def test_a_table_needs_no_more_than_segments_estimates_and_errors():
         with pytest.raises(incr.IncrementError) as refused:
             HET.test(wrong)
         assert "experiment" in refused.value.route and "segment" not in str(refused.value)
+    # Experiments of separate indexes share no error: stacked, they answer as without the columns.
+    stacked = []
+    for name, seed in (("a", 5), ("b", 6)):
+        result = analyzed(metrics=[incr.long_term(index_of_later(seed), better="higher")])
+        frame = result.to_frame(detail="full", backend="polars")
+        named = pl.format("{}-{}", pl.lit(name), pl.col("segment"))
+        stacked.append(frame.with_columns(experiment=named).drop("segment"))
+    table = pl.concat(stacked)
+    plain = table.drop("users_diff_se", "users_log_lift_se", "weights_df")
+    found = HET.test(table)
+    assert found.rows == HET.test(plain).rows
+    assert "shared_error_unknown" in [note.code for note in found.notes]
 
 
 # Two segments
@@ -1064,6 +1094,31 @@ REFUSED = {
         lambda: HET.test(pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": -1.0})),
         "out_of_range",
         "diff_se",
+    ),
+    "a shared error below zero": (
+        lambda: HET.test(
+            pl.DataFrame(
+                {"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "users_diff_se": -0.5}
+            )
+        ),
+        "out_of_range",
+        "users_diff_se",
+    ),
+    "a shared log error below zero": (
+        lambda: HET.test(
+            pl.DataFrame(
+                {"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "users_log_lift_se": -0.5}
+            )
+        ),
+        "out_of_range",
+        "users_log_lift_se",
+    ),
+    "weights with no degrees of freedom": (
+        lambda: HET.test(
+            pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "weights_df": 0.0})
+        ),
+        "out_of_range",
+        "weights_df",
     ),
     "the error of the lift itself": (
         lambda: HET.test(pl.DataFrame({"segment": ["a", "b"], "lift": 0.5, "lift_se": 0.1})),

@@ -97,6 +97,13 @@ _TABLE = {
     ("log_evidence",): "the logarithm of the evidence against the null, over all units so far",
     ("lift_pieces",): "the lifts that are not ruled out, where they lie in two pieces",
     ("lift_reason",): "why the lift beside a tested difference is missing",
+    # Of a long-term row: the part of its error that its own users make, and the index's weights.
+    ("users_diff_se",): "the part of a long-term row's diff_se from this experiment's own users; "
+    "the rest comes from the index's weights, which every segment shares",
+    ("users_log_lift_se",): "the part of a long-term row's log_lift_se from this experiment's own "
+    "users; the rest comes from the index's weights, which every segment shares",
+    ("weights_df",): "the degrees of freedom of the index's weights; present only where the "
+    "weights add error to the row",
     # Of a switchback
     ("units",): "how many units the comparison rests on",
     ("cycles",): "how many cycles these units ran, added up",
