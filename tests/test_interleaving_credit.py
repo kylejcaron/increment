@@ -67,7 +67,19 @@ def rows(found):
     return pl.DataFrame(found.to_frame()).sort("user", "ranker").rows()
 
 
-@pytest.mark.parametrize("library", [lambda table: table, lambda table: table.to_pandas()])
+def as_categories(table):
+    return table.with_columns(pl.col("item", *({"ranker"} & {*table.columns})).cast(pl.Categorical))
+
+
+@pytest.mark.parametrize(
+    "library",
+    [
+        lambda table: table,
+        lambda table: table.to_pandas(),
+        lambda table: table.to_arrow(),
+        as_categories,
+    ],
+)
 def test_an_event_goes_to_the_ranker_that_placed_its_item_in_that_list(library):
     found = credit(library(SHOWN), library(CLICKS))
     # u1: a is current's, b is new's, d is nobody's. u2: a is new's, e is current's, r9 is no list.
@@ -140,6 +152,12 @@ def test_rankers_that_always_agree_leave_nothing_to_compare():
             "conflicting_option",
         ),
         (lambda: credit(clicks=CLICKS.to_pandas()), "conflicting_option"),  # two libraries
+        (
+            lambda: credit(
+                SHOWN.with_columns(request=pl.lit(1)), CLICKS.with_columns(request=pl.lit(1.0))
+            ),
+            "conflicting_option",
+        ),
         (lambda: credit(clicks=CLICKS.drop("item")), "unknown_column"),
         (lambda: incr.interleaving.credit(SHOWN, {}, unit="user"), "invalid_option"),
         (lambda: credit(ranker=CLICKS), "invalid_option"),

@@ -711,7 +711,7 @@ def _check_events(
     named = {n: f for n, f in tables.items() if request in f.collect_schema().names()}
     orders = {n: f for n, f in tables.items() if n not in named}
     if not named:
-        route = "events={'clicks': <a table with the 'request' column>, ...}"
+        route = f"events={{'clicks': <a table with the {request!r} column>, ...}}"
         refuse("unsupported", field="events", value=sorted(orders), route=route)
     if within is not None and not orders:
         refuse("conflicting_option", field="within", value=within, route="without within=")
@@ -731,24 +731,15 @@ def _check_events(
                 reason=reason,
             )
         for role in (unit, item, *([request] if name in named else [])):
-            if _kind(frame, role) != _kind(first, role):
-                route = f"events[{name!r}]=<a table with {role!r} of the type in shown>"
-                refuse("conflicting_option", field="events", value=role, route=route)
-    if orders:
-        kinds = {}
-        for name, frame in tables.items():
-            dtype = frame.collect_schema()[time]
-            if dtype != nw.Date and not isinstance(dtype, nw.Datetime):
+            one, other = _kind(frame, role), _kind(first, role)
+            if one != other:
+                reason = f"{role!r} is {one} in {name!r} and {other} in shown"
                 route = (
-                    f"events[{name!r}]=<the table with {time!r} cast to a datetime, in its library>"
+                    f"events[{name!r}]=<the table with {role!r} cast to the type it has in shown>"
                 )
-                refuse("invalid_times", field="events", value=name, route=route)
-            kinds[name] = _moment(dtype)
-        first_kind = next(iter(kinds.values()))
-        for name, kind in kinds.items():
-            if kind != first_kind:
-                route = f"events[{name!r}]=<a table whose {time!r} is {first_kind}>"
-                refuse("conflicting_option", field="events", value=time, route=route)
+                refuse("conflicting_option", field="events", value=role, route=route, reason=reason)
+    if orders:
+        _check_times(tables, time)
     for role, column in ((unit, "unit"), (request, "request"), (item, "item")):
         if not _collected(first.filter(nw.col(role).is_null()).head(1)).is_empty():
             route = f"shown=<the table without the rows where {role!r} is empty>"
@@ -766,9 +757,28 @@ def _check_events(
     )
 
 
+def _check_times(tables: Mapping[str, Any], time: str) -> None:
+    """Refuses times that cannot be compared from one table to the next."""
+    kinds = {}
+    for name, frame in tables.items():
+        dtype = frame.collect_schema()[time]
+        if dtype != nw.Date and not isinstance(dtype, nw.Datetime):
+            route = f"events[{name!r}]=<the table with {time!r} cast to a datetime, in its library>"
+            refuse("invalid_times", field="events", value=name, route=route)
+        kinds[name] = _moment(dtype)
+    first_kind = next(iter(kinds.values()))
+    for name, kind in kinds.items():
+        if kind != first_kind:
+            route = f"events[{name!r}]=<a table whose {time!r} is {first_kind}>"
+            refuse("conflicting_option", field="events", value=time, route=route)
+
+
 def _fixed(frame: Any, columns: Mapping[str, str]) -> Any:
-    """The columns a reader needs under fixed names; a date is midnight, so it compares as one."""
+    """The columns a reader needs under fixed names, and every kind of text as one, to be joined; a
+    date is midnight, so it compares as one."""
     frame = frame.select([nw.col(user).alias(fixed) for fixed, user in columns.items()])
+    texts = [one for one in columns if _kind(frame, one) == "text"]
+    frame = frame.with_columns(nw.col(one).cast(nw.String) for one in texts) if texts else frame
     if "time" in columns:
         dtype = frame.collect_schema()["time"]
         zone = None if dtype == nw.Date else dtype.time_zone
@@ -884,9 +894,13 @@ def _collected(frame: Any) -> nw.DataFrame:
 
 
 def _kind(frame: Any, column: str) -> str:
-    """The type of a column as a reader sees it: text, a number, or the type's name."""
+    """What a column holds, in words: two columns are joined only where these agree."""
     dtype = frame.collect_schema()[column]
-    return "text" if dtype == nw.String else "number" if dtype.is_numeric() else str(dtype)
+    if dtype in (nw.String, nw.Categorical, nw.Enum):
+        return "text"
+    # A pandas column of whole numbers with a gap is one of decimals, which pandas joins as well.
+    whole = dtype.is_integer() or (dtype.is_numeric() and frame.implementation.is_pandas())
+    return "a whole number" if whole else str(dtype)
 
 
 def _tally(frame: Any, key: str) -> dict[object, int]:
