@@ -140,6 +140,8 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     if isinstance(data, Summary):
         if clustered or uptake is not None:
             route = "data=<the table with one row per unit>"
+            if clustered:  # the summary knew its clusters; a table has to be told
+                route += f" and design=incr.Randomized(cluster={spec.design.cluster!r})"
             reason = "a summary does not hold how units differ within clusters, nor who took up"
             refuse("unsupported", field="data", value=data, route=route, reason=reason)
         reading = read(data, spec)
