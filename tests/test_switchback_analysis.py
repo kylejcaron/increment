@@ -92,31 +92,47 @@ def every_schedule(law, seen, arm, draws=None, seed=0):
     return shaped, chance / chance.sum()
 
 
-def statistic(law, arms, seen, arm, y, tau):
+def statistic(law, arms, seen, arm, y, tau, f=None):
     """The row's t at an effect tau on schedules `arms` (..., units, cycles, periods) of values
     `y` seen under `seen`: each period under control if the effect is tau, then the effect where
-    the schedule treats (method note §2)."""
+    the schedule treats (method note §2). With forecasts `f`, which no schedule moves, the t of
+    the intercept of outcome on forecast contrasts and its jackknife error (§3.2)."""
     code = law["arms"].index(arm) + 1
-    ys = y - tau * (seen == code) + tau * (arms == code)
     treated, control = arms == code, arms == 0
-    if law["probability"] is not None:
-        p = law["probability"]
-        w = np.where(arms[..., 0] == 0, 1 / (2 * p), 1 / (2 * (1 - p)))
-        d = w * ((ys * treated).sum(-1) - (ys * control).sum(-1))
-    else:
-        d = (ys * treated).sum(-1) / treated.sum(-1) - (ys * control).sum(-1) / control.sum(-1)
-    x = d.mean(-2) if law["shared"] else d.mean(-1)
+
+    def replicates(ys):
+        if law["probability"] is not None:
+            p = law["probability"]
+            w = np.where(arms[..., 0] == 0, 1 / (2 * p), 1 / (2 * (1 - p)))
+            d = w * ((ys * treated).sum(-1) - (ys * control).sum(-1))
+        else:
+            d = (ys * treated).sum(-1) / treated.sum(-1) - (ys * control).sum(-1) / control.sum(-1)
+        return d.mean(-2) if law["shared"] else d.mean(-1)
+
+    x = replicates(y - tau * (seen == code) + tau * (arms == code))
     off, se = x.mean(-1) - tau, x.std(-1, ddof=1) / math.sqrt(x.shape[-1])
+    if f is not None:
+        g, n = replicates(np.broadcast_to(f, arms.shape)), x.shape[-1]
+        left = np.stack([_intercept(np.delete(x, i, -1), np.delete(g, i, -1)) for i in range(n)])
+        off = _intercept(x, g) - tau
+        se = np.sqrt((n - 1) / n * ((left - left.mean(0)) ** 2).sum(0))
     flat = se <= 1e-12 * np.maximum(1.0, np.abs(x).max(-1))
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(flat, np.where(np.abs(off) > 1e-9, np.sign(off) * np.inf, 0.0), off / se)
 
 
-def p_of(law, seen, arm, y, tau, side="two-sided", draws=None):
+def _intercept(x, g):
+    """The intercept of x on g with a slope, over the last axis."""
+    gm, xm = g.mean(-1, keepdims=True), x.mean(-1, keepdims=True)
+    slope = ((g - gm) * (x - xm)).sum(-1) / ((g - gm) ** 2).sum(-1)
+    return xm[..., 0] - slope * gm[..., 0]
+
+
+def p_of(law, seen, arm, y, tau, side="two-sided", draws=None, f=None):
     """The chance, over the schedules, of a t at least as far out as the observed one."""
-    t = float(statistic(law, seen[None], seen, arm, y, tau)[0])
+    t = float(statistic(law, seen[None], seen, arm, y, tau, f)[0])
     arms, chance = every_schedule(law, seen, arm, draws)
-    other = statistic(law, arms, seen, arm, y, tau)
+    other = statistic(law, arms, seen, arm, y, tau, f)
     if side == "two-sided":
         other, t = np.abs(other), abs(t)
     if side == "less":
@@ -126,13 +142,13 @@ def p_of(law, seen, arm, y, tau, side="two-sided", draws=None):
     return float(sum(chance[far]))  # exact where the schedules are listed: 1/20 reads 0.05
 
 
-def both(law, seen, arm, y, tau, side="two-sided", draws=None):
+def both(law, seen, arm, y, tau, side="two-sided", draws=None, f=None):
     """The row's p-value: the larger of the schedules' and Student's t's of the replicates."""
-    t = float(statistic(law, seen[None], seen, arm, y, tau)[0])
-    df = seen.shape[1 if law["shared"] else 0] - 1
+    t = float(statistic(law, seen[None], seen, arm, y, tau, f)[0])
+    df = seen.shape[1 if law["shared"] else 0] - (1 if f is None else 2)
     tails = {"two-sided": 2 * stats.t.sf(abs(t), df), "greater": stats.t.sf(t, df)}
     student = tails.get(side, stats.t.cdf(t, df))
-    return max(p_of(law, seen, arm, y, tau, side, draws), student)
+    return max(p_of(law, seen, arm, y, tau, side, draws, f), student)
 
 
 def coded(table, schedule):
@@ -285,6 +301,50 @@ def test_units_or_blocks_are_compared_with_every_schedule_their_law_can_draw(nam
 
 
 NO_END = {("fixed, two arms", "b")}  # 24 admitted schedules, each tied with its mirror: 2/24
+
+
+@pytest.mark.parametrize(("name", "margin"), [("paired", None), ("fixed", None), ("paired", 0.5)])
+def test_a_forecast_is_compared_with_every_schedule_its_law_can_draw(name, margin):
+    """The forecasts are fixed by the schedule that ran; a redraw moves the outcome's treated
+    windows and which windows each contrast compares."""
+    law, units, cycles = SMALL[name]
+    schedule = scheduled(law, cycles=cycles, units=units)
+    table = panel(schedule)
+    (y, seen), f = (
+        coded(table, schedule),
+        coded(table.with_columns(y=pl.col("forecast")), schedule)[0],
+    )
+    metric, null, side = METRICS[3], 0.0, "two-sided"
+    if margin:
+        metric = incr.mean(
+            "y", covariate="forecast", role="guardrail", better="higher", margin_diff=margin
+        )
+        null, side = -margin, "greater"
+    row = incr.analyze(table, design=schedule, metrics=[metric]).rows[0]
+    assert row.p_value == pytest.approx(both(plain(law), seen, "b", y, null, side, f=f), rel=1e-9)
+    if margin is None:
+        for end, outward in ((row.diff_lower, -1), (row.diff_upper, 1)):
+            step = 1e-6 * row.se
+            assert both(plain(law), seen, "b", y, end - outward * step, f=f) >= 0.05
+            assert both(plain(law), seen, "b", y, end + outward * step, f=f) < 0.05
+
+
+def test_a_forecast_guardrail_of_eight_units_at_four_fifths_is_not_passed_on_the_t_alone():
+    """Found by search: Student's t reads p = 0.015 at the margin, but the schedule that ran, seven
+    units of eight control first, is one of the likeliest: the schedules give 0.8**7."""
+    firsts = [1, 1, 1, 1, 1, 1, 0, 1]
+    f = [12, 7, 11, 13, 13, 6, 14, 12, 11, 6, 14, 8, 14, 7, 5, 13]
+    design, table = paired(firsts, [12, 7, 13, 16, 11, 8, 16, 14, 12, 7, 14, 8, 13, 6, 6, 16], 0.8)
+    table = table.with_columns(forecast=pl.Series(f, dtype=pl.Float64), **CLOCKS)
+    guard = incr.mean("y", covariate="forecast", role="guardrail", better="higher", margin_diff=0.5)
+    row = incr.analyze(table, design=design, metrics=[guard]).rows[0]
+    (y, seen), forecast = (
+        coded(table, design),
+        coded(table.with_columns(y=pl.col("forecast")), design)[0],
+    )
+    want = both(plain(design.law), seen, "b", y, -0.5, "greater", f=forecast)
+    assert want == pytest.approx(0.8**7, rel=1e-12)
+    assert (row.p_value, row.finding) == (pytest.approx(want, rel=1e-9), "inconclusive")
 
 
 def at_any_null(panels, measure):
@@ -1267,7 +1327,7 @@ def test_a_law_and_a_schedule_print_what_was_chosen():
 
 def test_a_schedule_and_a_result_are_read_in_a_new_process(tmp_path, con):
     for name, schedule in {"timed": timed(), "arms": scheduled(LAWS["fixed, two arms"])}.items():
-        spec = incr.Spec(design=schedule, metrics=METRICS[:2])
+        spec = incr.Spec(design=schedule, metrics=[*METRICS[:2], METRICS[3]])
         spec.save(tmp_path / f"{name}.spec")
         loaded = incr.load(tmp_path / f"{name}.spec")
         assert loaded == spec and loaded.design.seed == schedule.seed is not None
@@ -1385,6 +1445,7 @@ LATER = datetime(2025, 1, 1)
 REFUSED = [
     ("out_of_range", "alpha", lambda: analyzed(alpha=1e-4)),
     ("out_of_range", "alpha", lambda: analyzed(metric=incr.mean("y", role="primary"), alpha=1e-4)),
+    ("out_of_range", "alpha", lambda: analyzed(metric=METRICS[3], alpha=1e-4)),
     # The law and the schedule
     (
         "out_of_range",

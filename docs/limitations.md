@@ -26,9 +26,10 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
-| a forecast-adjusted mean in a switchback of 8 stores at 0.8 | 85% | yes, the note names it |
 | a ratio in a switchback of 8 stores of one cycle at 0.8 | 91.4% | yes, the note says intervals can be too narrow |
 | a coin at 0.2 with an event in 1 of 20 windows | 92% | yes, below 10 windows with an event |
+| a coin at 0.2 or 0.3 whose rarer arm's events rise from 2% to 5% of windows, 4 to 20 stores | 73.6 to 92.2% | yes, below 10 windows with an event: run the coin at 0.5 |
+| a skewed mean under a coin at 0.2, 4 to 20 stores | 90.6 to 94.8% | no: run the coin at 0.5 |
 | a fixed count with the arm in 1 of 4 periods, 6 stores of 6 cycles, an event in 2% against 3% of windows | 94.2% | yes, below 10 windows with an event |
 | a fixed count shared by 6 stores, the arm in 2 of 3 periods, 12 blocks, 3% against 2% | 88.5% | yes, below 10 windows with an event |
 | spend that is mostly zero, pairs drawn at 0.8, 6 stores of 6 cycles | 94.2% | no |

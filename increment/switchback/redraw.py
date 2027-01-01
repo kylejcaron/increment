@@ -382,16 +382,24 @@ def pieces(
     if draws.sums.get(measure.name, (None,))[0] != centre:
         # The first metric sums every metric the schedules test, in one pass over the schedules.
         others = {} if draws.sums else _centres(panel, arm)
-        _sum(panel, arm, draws, others | {measure.name: centre})
+        forecast = {(measure.name, "forecast"): Fraction(0)} if measure.covariate else {}
+        _sum(panel, arm, draws, others | {measure.name: centre} | forecast)
     (_, contrast, scale), (rise, big_q) = draws.sums[measure.name], draws.sums[None]
     stat_p = contrast + float(centre / scale) * rise
     replicates = stat_p.shape[1]
-    p, q = stat_p.mean(axis=1), big_q.mean(axis=1)
-    dp, dq = stat_p - p[:, None], big_q - q[:, None]
+    if measure.covariate:  # the intercept on forecast contrasts, which the schedule does not move
+        p, q, pp, pq, qq = _fitted(stat_p, big_q, draws.sums[measure.name, "forecast"][1])
+    else:
+        p, q = stat_p.mean(axis=1), big_q.mean(axis=1)
+        dp, dq = stat_p - p[:, None], big_q - q[:, None]
+        pp, pq, qq = (dp * dp).sum(axis=1), (dp * dq).sum(axis=1), (dq * dq).sum(axis=1)
 
     def recheck(i: int, tau: Fraction) -> bool:
         """Whether schedule i leaves its replicates' contrasts at the effect tau no more apart than
-        rounding the data leaves, decided in whole numbers as the estimate decides it."""
+        rounding the data leaves, decided in whole numbers as the estimate decides it. A forecast
+        fit without spread has none to decide."""
+        if measure.covariate:
+            return True
         one = _schedule(law, arm, draws, i).reshape(-1, panel.cycles, law.periods)
         step = tau / outcome.unit
         whole = raw * step.denominator - step.numerator * (exact_held - (one == code(law, arm)))
@@ -401,9 +409,9 @@ def pieces(
     return Pieces(
         p=p,
         q=q,
-        pp=(dp * dp).sum(axis=1),
-        pq=(dp * dq).sum(axis=1),
-        qq=(dq * dq).sum(axis=1),
+        pp=pp,
+        pq=pq,
+        qq=qq,
         classes=draws.classes,
         chances=draws.chances,
         scale=scale,
@@ -412,6 +420,31 @@ def pieces(
         ends={},
         centre=centre,
     )
+
+
+def _fitted(outcome: np.ndarray, moving: np.ndarray, forecast: np.ndarray) -> tuple:
+    """Of each schedule, the intercept of the replicates' outcome contrasts `outcome + δ moving` on
+    their forecast contrasts, as p + δq, and its jackknife variance (§3.2) as
+    (pp + 2δ pq + δ² qq)/(n(n − 1)): the statistic of a mean, with the fit in place of the mean.
+    A fit that a lone forecast leaves undefined counts as far out as any."""
+    n = outcome.shape[1]
+    sf, sff = forecast.sum(1, keepdims=True), (forecast * forecast).sum(1, keepdims=True)
+    left_f, left_ff = sf - forecast, sff - forecast * forecast
+
+    def intercepts(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        sx, sfx = x.sum(1, keepdims=True), (forecast * x).sum(1, keepdims=True)
+        whole = (sff * sx - sf * sfx)[:, 0] / (n * sff - sf * sf)[:, 0]
+        left = (left_ff * (sx - x) - left_f * (sfx - forecast * x)) / (
+            (n - 1) * left_ff - left_f * left_f
+        )
+        return whole, left - left.mean(axis=1, keepdims=True)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        (p, dp), (q, dq) = intercepts(outcome), intercepts(moving)
+        k = (n - 1) ** 2  # n(n − 1) times the jackknife's (n − 1)/n
+        parts = p, q, k * (dp * dp).sum(1), k * (dp * dq).sum(1), k * (dq * dq).sum(1)
+    bad = ~np.isfinite(sum(parts))
+    return tuple(np.where(bad, float(i == 0), one) for i, one in enumerate(parts))
 
 
 def _centres(panel: Panel, arm: str) -> dict[str, Fraction]:
@@ -438,6 +471,7 @@ def _sum(panel: Panel, arm: str, draws: Redraws, centres: Mapping[str, Fraction]
     replicates = panel.cycles if law.shared else len(panel.units)
     exact_held = panel.holds(arm).astype(object)
     outcomes = {measure.name: measure.outcome for measure in panel.measures}
+    outcomes |= {(m.name, "forecast"): m.forecast for m in panel.measures if m.covariate}
     terms, constants, scales = [], [], []
     for name, centre in centres.items():
         outcome = outcomes[name]

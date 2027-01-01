@@ -175,9 +175,9 @@ One slope per arm, shared by all series. A lone series needs 3 windows per arm (
 
 | Row | Bounds | One-sided plan shows | Cite |
 |---|---|---|---|
-| paired or fixed-count mean and conversion | the effects not ruled out (§4.2.1), at level `α` two-sided, `α` on each side one-sided | one bound on its side; the other end stays open | `redraw.py` |
+| paired or fixed-count mean, conversion and forecast-adjusted mean | the effects not ruled out (§4.2.1), at level `α` two-sided, `α` on each side one-sided | one bound on its side; the other end stays open | `redraw.py` |
 | the same past 64 periods | `point ∓ q·SE` | both bounds, no open side | `con:997-1024` |
-| ratio, forecast-adjusted, window | the same outward form from the exact centre | one bound; `open_side = "upper"` for `greater`, `"lower"` for `less` | `con:1615-1650` |
+| ratio, window | the same outward form from the exact centre | one bound; `open_side = "upper"` for `greater`, `"lower"` for `less` | `con:1615-1650` |
 | envelope | §4.6 | one bound, open side as above | `con:1078-1088` |
 | any row with `SE = 0` | none (§5) | — | `con:1302-1303` |
 
@@ -187,8 +187,8 @@ A one-sided row whose own level is `0.5` or more is refused (`decision.arm_decis
 
 | Row | Statistic and tail | Cite |
 |---|---|---|
-| paired or fixed-count mean and conversion | the share of schedules at least as far out (§4.2.1) | `redraw.py` |
-| ratio, forecast-adjusted, window, and past 64 periods | `z = float((centre − F(null)) / F(SE))` from the exact centre; `greater`: `stdtr(dof, −z)`, `less`: `stdtr(dof, z)`, two-sided: `2·stdtr(dof, −abs(z))` (scipy.special). Stored as `residual_p_value`; `residual_side` is the sign of the exact `centre − null` (`greater`, `less`, `split`) | `uc:115-134`, `con:1687-1693` |
+| paired or fixed-count mean, conversion and forecast-adjusted mean | the share of schedules at least as far out (§4.2.1) | `redraw.py` |
+| ratio, window, and past 64 periods | `z = float((centre − F(null)) / F(SE))` from the exact centre; `greater`: `stdtr(dof, −z)`, `less`: `stdtr(dof, z)`, two-sided: `2·stdtr(dof, −abs(z))` (scipy.special). Stored as `residual_p_value`; `residual_side` is the sign of the exact `centre − null` (`greater`, `less`, `split`) | `uc:115-134`, `con:1687-1693` |
 | envelope | §4.6 | `con:1090-1104` |
 
 The paired p-value is not a row field: it is computed when the result frame is built, and the frame has a `p_value` column only if some row is fixed-count, per-window, ratio or forecast-adjusted (`cres:1364-1376`). Significance is `p < α` where a residual p-value exists, else "the interval excludes the null" (`res:2885-2909`).
@@ -211,7 +211,9 @@ The paired p-value is not a row field: it is computed when the result frame is b
 
 **Why a row has no interval.** `too_few_schedules`: the smallest p-value is not below `α`, or the effects at a far limit are not ruled out because too few other schedules exist (also: own orders of fewer than three units). `common_schedule`: an uneven order whose law could reach `α`, where the schedule drawn is so likely that it is not ruled out. The row then shows its estimate and p-value, and says what to run next (§4.4).
 
-A ratio and a forecast-adjusted mean keep Student t. Where the law's smallest p-value is not below `α` they show no p-value and no interval (`too_few_schedules`): the t could read below a level that no schedule of the law can reach, and would then contradict an interval that cannot end.
+**A forecast-adjusted mean** is redrawn as a mean is: under schedule `s` the outcome contrasts are `P_si + δ·Q_si`, and their intercept on the forecast contrasts and its jackknife error (§3.2) replace the mean and its error. The forecast contrasts are taken under `s`, as its contrasts compare other windows, but the forecasts themselves stay: they were made before any assignment, so no schedule could have moved them. Both the intercept and each fit leaving one replicate out are linear in the outcome, so the statistic is `(p + δq)/sqrt((pp + 2δ pq + δ² qq)/(n(n−1)))` as above, with `p`, `q` the intercepts of `P`, `Q` and `pp`, `pq`, `qq` from the left-out fits, and the p-value, the limits and the ends are those of a mean. A redrawn fit that one forecast leaves without an intercept counts as far out. The row then takes the larger p-value with its own Student t (df `n − 2`), as a mean does.
+
+A ratio keeps Student t. Where the law's smallest p-value is not below `α` it shows no p-value and no interval (`too_few_schedules`): the t could read below a level that no schedule of the law can reach, and would then contradict an interval that cannot end.
 
 ### 4.3 Null, sides and guardrail margins (`dec:800-1017`, `mod:1286-1319`, `mod:1754-1820`)
 
@@ -293,7 +295,7 @@ No effect, at least 1,000 experiments a case; coverage of the 95% interval unles
 | share with p below 0.05: 4 × 2 at 0.5 / 6 × 1 | 4.5% / 4.9% | 5.1% / 3.8% |
 | share with p below 0.05: 4 × 2 / 8 × 1 at 0.8 | 13.9% / 18.0% | 0.1% / 0.0% |
 | coin 0.2, 92% zeros (t only) | 90.3% | 94.6% (a redraw test not shipped) |
-| forecast-adjusted mean, 8 × 1 at 0.8 (t only) | 84.9% | 98.7% (a redraw test not shipped) |
+| forecast-adjusted mean, 8 × 1 at 0.8 | 84.9% | at least 98.7%, the schedules' alone |
 | fixed count of control, A and B, 8 × 1 / 20 × 6 | 99.1% / 95.2% | 99.0% / 93.8% |
 | the busy period: false difference, fixed count 4 of 5, 48 shared cycles | 7.1% | 3.1% |
 
@@ -332,8 +334,8 @@ A row is always returned for each requested metric and arm pair. Columns: E esti
 | forecast-adjusted window fit, lone series with fewer than 3 windows in an arm (the difference and ratio fits cannot lack replicates: a kept unit has 2 per arm) | · | · | · | · | · | · | · | · | `evidence.p_value.unavailable` · `insufficient_replicates` | same |
 | ratio weak denominator / zero spread; forecast high leverage / zero spread / two replicates | ✓ | · | · | · | · | · | · | · | `evidence.p_value.unavailable` · `weak_denominator` (+ arm), `zero_spread`, `high_leverage`, `insufficient_replicates` | same |
 | interval endpoint, or the float root of the variance (§10), not representable; a window difference keeps its lift point and `mean_control` with lift reason `numeric_range` (§4.5 row 6) | ✓ | · | · | · | · | · | · | · | `evidence.p_value.unavailable` · `numeric_range` | `con:1706`, `met:82-90` |
-| paired or fixed-count mean: the law's schedules cannot reach the level, or a side's far limit is not ruled out | ✓ | ✓ | ✓ | · | ✓ | ✓ | · | ✓ | `too_few_schedules`; `common_schedule` under an uneven order (§4.2.1) | `row.py` |
-| ratio or forecast-adjusted mean, the law cannot reach the level | ✓ | · | · | · | · | · | · | · | `too_few_schedules` | `row.py` |
+| paired or fixed-count mean or forecast-adjusted mean: the law's schedules cannot reach the level, or a side's far limit is not ruled out | ✓ | ✓ | ✓ | · | ✓ | ✓ | · | ✓ | `too_few_schedules`; `common_schedule` under an uneven order (§4.2.1) | `row.py` |
+| ratio, the law cannot reach the level | ✓ | · | · | · | · | · | · | · | `too_few_schedules` | `row.py` |
 | paired or fixed count, `SE = 0` | ✓ | 0.0 | ✓ | · | · | ✓ | · | ✓ | `evidence.p_value.unavailable` · `zero_standard_error`; lift reason the same | `con:1749-1758` |
 | window difference, `V = 0` | ✓ | 0.0 | · | · | · | ✓ | · | ✓ | `evidence.p_value.unavailable` · `zero_standard_error` | `win:293-297` |
 | test available, lift not (§4.5 rows 3–9) | ✓ | ✓ | ✓ | ✓ | ✓ | per §4.5 | · | per §4.5 | none; `relative_unavailable_reason` only | `con:1480-1539` |

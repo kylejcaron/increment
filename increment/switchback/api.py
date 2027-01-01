@@ -46,8 +46,8 @@ def check(spec: Spec) -> None:
 
 def _check_levels(spec: Spec) -> None:
     """Refuse an alpha that no drawn schedule can reach: a metric read by redrawing has the least
-    p-value FLOOR, so its level must lie above it (§5). A ratio, a covariate, a coin and a wide
-    fixed count keep Student's t, which has no such floor."""
+    p-value FLOOR, so its level must lie above it (§5). A ratio, a coin and a wide fixed count
+    keep Student's t, which has no such floor."""
     law = named(spec.design.law, spec.design.control)
     metrics = spec.metrics or ()
     check_levels(spec, law, ((m, first_test(m, spec, len(law.treatments)).level) for m in metrics))
@@ -59,11 +59,7 @@ def check_levels(spec: Spec, law: Law, tests: Iterable[tuple[Metric | None, floa
     if law.coin or all(redraw.wide(law, arm) for arm in law.treatments):
         return
     level = min(
-        (
-            level
-            for metric, level in tests
-            if metric is None or not (metric.kind == "ratio" or metric.adjusted)
-        ),
+        (level for metric, level in tests if metric is None or metric.kind != "ratio"),
         default=math.inf,
     )
     if level > redraw.FLOOR:

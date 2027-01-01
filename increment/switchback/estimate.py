@@ -69,7 +69,7 @@ def estimate(
         refuse("not_representable", field="metrics", value=measure.name, route=route, reason=reason)
     if draws is None or found.reason is not None:
         return found
-    if adjusts or wide:  # still Student's t: no schedules drawn
+    if measure.kind == "ratio" or wide:  # still Student's t: no schedules drawn
         return replace(found, least=redraw.least(panel, arm))
     schedules = draws()
     pieces = redraw.pieces(panel, measure, arm, schedules, found.centre)
