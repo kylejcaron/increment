@@ -280,6 +280,40 @@ def conversion(  # noqa: PLR0913
     )
 
 
+def funnel(
+    *steps: str,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
+    covariate: str | Sequence[str] | None = None,
+    missing: str = "refuse",
+    covariate_missing: str = "refuse",
+    **others: Never,
+) -> tuple[Metric, ...]:
+    """The share of units that reach each step, and each step's share of the one before it.
+
+    Each step is a measure made with `occurred(..., after=)`, and each step after the first counts
+    only from the units that reached the one before. `role=`, `better=` and a margin decide on the
+    last step alone.
+    """
+    if others:
+        option, value = next(iter(others.items()))
+        route = "the window on the step's measure: incr.measure.occurred(<events>, days=7)"
+        reason = "a funnel takes no such option"
+        refuse("unsupported", field=option, value=value, route=route, reason=reason)
+    if len(steps) < 2 or len(set(steps)) != len(steps):
+        route = "funnel('<step>', '<later step>', ...) with two or more different steps"
+        refuse("invalid_option", field="steps", value=steps, route=route)
+    options = {"covariate": covariate, "covariate_missing": covariate_missing, "missing": missing}
+    shares = [conversion(name, **options) for name in steps[:-1]]
+    last = {"role": role, "better": better, "margin_lift": margin_lift, "margin_diff": margin_diff}
+    shares.append(conversion(steps[-1], **last, **options))
+    pairs = zip(steps, steps[1:], strict=False)
+    rates = [ratio(later, earlier, **options) for earlier, later in pairs]
+    return (*shares, *rates)
+
+
 def retention(  # noqa: PLR0913
     column: str,
     band: int | tuple[int, int],

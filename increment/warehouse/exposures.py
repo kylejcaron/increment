@@ -148,6 +148,22 @@ class Exposures:
                 route, reason = f"{name}=<a day from {least} on>", "no unit could be measured"
                 refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
 
+    def _check_steps(self) -> None:
+        """A step counts from the step before it, which must be a count from exposure in measures=."""
+        route = "measures={'<name>': incr.measure.occurred(<events>, after='<name>')}"
+        for name in self.measures:
+            seen, one = [name], self.measures[name]
+            while one.follows is not None:
+                prior = one.follows
+                if prior in seen or prior not in self.measures:
+                    reason = "it is not in measures=, or steps go round in a circle"
+                    refuse("invalid_option", field="after", value=prior, route=route, reason=reason)
+                one = self.measures[prior]
+                seen.append(prior)
+                if one.kind != "occurred" or one.pre_days is not None or one.first:
+                    reason = "the step before it must be a count of rows from exposure on"
+                    refuse("invalid_option", field="after", value=prior, route=route, reason=reason)
+
     def _check_measures(self) -> None:
         given = self.measures
         route = "measures={'<name>': incr.measure.total(<events>, '<column>', days=7)}"
@@ -165,9 +181,10 @@ class Exposures:
         if self.trigger is not None:
             one = self.trigger
             plain = isinstance(one, Measure) and one.kind == "occurred" and one.pre_days is None
-            if not plain or (one.first, one.after) != (0, None):
-                route = "trigger=incr.measure.occurred(<events>) without days= and band="
+            if not plain or (one.first, one.after, one.follows) != (0, None, None):
+                route = "trigger=incr.measure.occurred(<events>) without days=, band= and after="
                 refuse("invalid_option", field="trigger", value=one, route=route)
+        self._check_steps()
         mine = self.table[self.unit].type()
         for one in filter(None, [*given.values(), self.trigger]):
             check_column("unit", self.unit, one.events.table)

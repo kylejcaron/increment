@@ -53,10 +53,11 @@ class UnitSteps:
                 refuse("unknown_column", field="metrics", value=name, allowed=known, route=route)
         if cluster is not None:
             check_column("cluster", cluster, said.table)
-        self.measures = {name: said.measures[name] for name in self.names if name in said.measures}
+        steps = _with_steps(self.names, said.measures)
+        self.measures = {name: said.measures[name] for name in steps if name in said.measures}
         took_up = uptake[0] if uptake else None
         if took_up in self.measures:
-            _check_uptake(took_up, self.measures[took_up])
+            _check_uptake(took_up, self.measures[took_up], self.measures)
         # The measures that add up the rows of a window: after the unit's start, or before exposure.
         self.windows = {
             name: one
@@ -78,6 +79,7 @@ class UnitSteps:
         self.loaded = self._loaded()
         self.seen, self.enrolled = self._enrolled()
         self.matched: dict[int, object] = {}  # by table with a window: its rows of enrolled units
+        self.firsts: dict[str, object] = {}  # by step: each unit's first row that counts for it
         self.days = [self._days(at) for at in range(len(self.sources))]
         self.table = self._units()
 
@@ -228,9 +230,34 @@ class UnitSteps:
         on both sides; `after` tells them apart.
         """
         measures = {name: one for name, one in self.windows.items() if self.source(one) == at}
-        apart = [name for name, one in measures.items() if one.kind == "distinct"]
         if not measures:
             return None
+        own = self._own(at, measures, str(at))
+        self.matched[at] = own
+        rows = self._counted(at, measures, own, str(at))
+        found = {}
+        for name, one in measures.items():
+            fits = rows[f"fits_{name}"]
+            if one.column is not None:
+                gone = rows[f"null_{name}"]
+                if one.missing != "zero":
+                    word = "gaps" if one.missing == "refuse" else "skipped"
+                    found[f"{word}_{name}"] = rows.count(where=fits & gone)
+                fits = fits if one.missing == "zero" else fits & ~gone
+            found[f"rows_{name}"] = rows.count(where=fits)
+            if one.kind == "distinct":
+                found[f"sum_{name}"] = rows.count(where=rows[f"new_{name}"])
+                found[f"each_{name}"] = rows[f"value_{name}"].nunique(where=fits)
+            elif f"value_{name}" in rows.columns:
+                value = rows[f"value_{name}"].coalesce(0.0)
+                found |= self._summed(name, one, value, fits)
+        by_day = rows.group_by("unit", "after", "since").aggregate(**found)
+        return self.query.step(f"days_{at}", by_day)
+
+    def _own(self, at: int, measures: dict[str, Measure], tag: str) -> object:
+        """The rows of a table for some measures: whether each fits it, joined to the enrolled units,
+        with a step's rows kept only from its unit's first row of the step before it (`_gated`).
+        """
         events, step = self.sources[at], self.query.step
         table, columns = events.table, {}
         for name, one in measures.items():
@@ -247,10 +274,48 @@ class UnitSteps:
                 elif one.kind not in ("count", "occurred"):
                     columns[f"value_{name}"] = as_float(value)
         at_ = self.query.instant(table[events.time])
-        rows = step(f"events_{at}", table.select(unit=table[self.said.unit], at=at_, **columns))
+        rows = step(f"events_{tag}", table.select(unit=table[self.said.unit], at=at_, **columns))
         rows = rows.join(self.enrolled.select("unit", *ANCHORS, edge=f"edge_{at}"), "unit")
-        rows = step(f"own_{at}", rows.mutate(day=local_day(rows["at"], self.said.offset)))
-        self.matched[at] = rows
+        rows = step(f"own_{tag}", rows.mutate(day=local_day(rows["at"], self.said.offset)))
+        for name, one in measures.items():
+            if one.follows is not None:
+                rows = self._gated(at, rows, name, one.follows, tag)
+        return rows
+
+    def _gated(self, at: int, rows: object, name: str, prior: str, tag: str) -> object:
+        """Keeps a step's rows only from the moment its unit first reached the step before it, by the
+        moment, or by the day when either table is dated.
+        """
+        joined = _joined(rows, self._first(prior))
+        if self.dated[at] or self.dated[self.source(self.measures[prior])]:
+            ok = joined.day >= joined.reach_day
+        else:
+            ok = joined["at"] >= joined.reach_at
+        fits = joined[f"fits_{name}"] & ok.coalesce(False)
+        kept = joined.mutate(**{f"fits_{name}": fits}).drop("reach_at", "reach_day")
+        return self.query.step(f"gated_{tag}_{name}", kept)
+
+    def _first(self, name: str) -> object:
+        """Each unit's first row that counts for a step, with its moment and day: the step's own rows
+        as gated by the step before it, in the window (§2.6). Reused for the steps after it.
+        """
+        if name not in self.firsts:
+            one, tag = self.measures[name], f"first_{name}"
+            at = self.source(one)
+            own = self._own(at, {name: one}, tag)
+            rows = self._counted(at, {name: one}, own, tag)
+            counting = rows.filter(_counting(name, one, rows))
+            reach = counting.group_by("unit").aggregate(
+                reach_at=counting.instant.min(), reach_day=counting.day.min()
+            )
+            self.firsts[name] = self.query.step(f"{tag}_reach", reach)
+        return self.firsts[name]
+
+    def _counted(self, at: int, measures: dict[str, Measure], rows: object, tag: str) -> object:
+        """The rows of a table that are in the window of one of the measures, as of the dates of the
+        table, with what each measure needs of them.
+        """
+        step = self.query.step
         whole = self.dated[at] or self.dated_start
         before = self._before(at, rows, rows.day)
         after = ~before & (rows.day >= rows.start_day if whole else rows["at"] > rows.start)
@@ -260,28 +325,16 @@ class UnitSteps:
             rows.day.delta(rows.start_day, unit="day"),
             rows.day.delta(rows.exposed_day, unit="day"),
         )
-        rows = step(f"dated_{at}", rows.select("unit", *columns, after=after, since=since))
+        kept = [name for name in rows.columns if name.startswith(("fits_", "null_", "value_"))]
+        dated = rows.select(
+            "unit", *kept, after=after, since=since, instant=rows["at"], day=rows.day
+        )
+        rows = step(f"dated_{tag}", dated)
         rows = rows.filter(reduce(or_, [_inside(one, rows) for one in measures.values()]))
+        apart = [name for name, one in measures.items() if one.kind == "distinct"]
         if apart:
-            rows = step(f"marked_{at}", rows.mutate(**self._first_of_value(rows, apart)))
-        found = {}
-        for name, one in measures.items():
-            fits = rows[f"fits_{name}"]
-            if one.column is not None:
-                gone = rows[f"null_{name}"]
-                if one.missing != "zero":
-                    word = "gaps" if one.missing == "refuse" else "skipped"
-                    found[f"{word}_{name}"] = rows.count(where=fits & gone)
-                fits = fits if one.missing == "zero" else fits & ~gone
-            found[f"rows_{name}"] = rows.count(where=fits)
-            if one.kind == "distinct":
-                found[f"sum_{name}"] = rows.count(where=rows[f"new_{name}"])
-                found[f"each_{name}"] = rows[f"value_{name}"].nunique(where=fits)
-            elif f"value_{name}" in columns:
-                value = rows[f"value_{name}"].coalesce(0.0)
-                found |= self._summed(name, one, value, fits)
-        by_day = rows.group_by("unit", "after", "since").aggregate(**found)
-        return step(f"days_{at}", by_day)
+            rows = step(f"marked_{tag}", rows.mutate(**self._first_of_value(rows, apart)))
+        return rows
 
     def _before(self, at: int, rows: object, day: object) -> object:
         """Whether rows of a table came before their unit's exposure; by date, on an earlier day."""
@@ -387,12 +440,25 @@ class UnitSteps:
         """
         measure = self.measures[name]
         if is_outcome(measure):
-            left = units[f"edge_{self.source(measure)}"].delta(units.start_day, unit="day")
+            left = self._edge(name, units).delta(units.start_day, unit="day")
             days = left + 1 if measure.after is None else ibis.least(left + 1, measure.after)
             over = units.counted & (left >= measure.last).coalesce(False)
         else:
             days, over = ibis.literal(measure.pre_days), units.counted
         return ibis.ifelse(over, value_of(name, measure, units, days), _NONE), over
+
+    def _edge(self, name: str, units: object) -> object:
+        """The day through which a measure's rows are complete: the earliest of its table's and of the
+        tables of the steps before it, null while any of them is not known.
+        """
+        one = self.measures[name]
+        edge = units[f"edge_{self.source(one)}"]
+        while one.follows is not None:
+            one = self.measures[one.follows]
+            held = units[f"edge_{self.source(one)}"]
+            both = edge.notnull() & held.notnull()
+            edge = ibis.ifelse(both, ibis.least(edge, held), ibis.null(edge.type()))
+        return edge
 
     def _latest(self, name: str, measure: Measure) -> object:
         """Each unit's latest value of a column, before its exposure or ever (§2.5)."""
@@ -452,7 +518,7 @@ class UnitSteps:
         found = step(f"{trend}_so_far", found.mutate(**held))
         columns, takers = self._takers(found, trend)
         for name, one in outcomes.items():
-            edge = found[f"edge_{self.source(one)}"]
+            edge = self._edge(name, found)
             known = takers & (found.date <= edge).coalesce(False)
             days, counts = ibis.literal(1), _within(one, found.since)
             if trend != "daily":
@@ -593,16 +659,36 @@ def refuse_conflicting(said: Exposures, fact: Mapping[str, object]) -> None:
         refuse(code, field="arm", value=said.arm, route=route, reason=reason, details=details)
 
 
-def _check_uptake(name: str, measure: Measure) -> None:
-    """Refuse a measure that does not say when a unit first took up, or that has days of its own."""
-    if measure.kind == "occurred" and (measure.first, measure.after, measure.pre_days) == (
-        0,
-        None,
-        None,
-    ):
+def _with_steps(names: Iterable[str], measures: Mapping[str, Measure]) -> tuple[str, ...]:
+    """The names, then the measures that the steps among them follow, so that their rows are read."""
+    found = list(dict.fromkeys(names))
+    for name in found:  # a list that grows while it is read: a step's chain is followed to its end
+        one = measures.get(name)
+        if one is not None and one.follows is not None and one.follows not in found:
+            found.append(one.follows)
+    return tuple(found)
+
+
+def _counting(name: str, one: Measure, rows: object) -> object:
+    """Whether a row counts for a measure in its window: where its condition holds, and not null
+    there unless read as zero.
+    """
+    counts = _inside(one, rows) & rows[f"fits_{name}"]
+    if one.column is not None and one.missing != "zero":
+        counts = counts & ~rows[f"null_{name}"]
+    return counts
+
+
+def _check_uptake(name: str, measure: Measure, measures: Mapping[str, Measure]) -> None:
+    """Refuse a measure that does not say when a unit first took up, or that has days of its own,
+    or that a step follows.
+    """
+    followed = any(one.follows == name for one in measures.values())
+    plain = (measure.first, measure.after, measure.pre_days) == (0, None, None)
+    if measure.kind == "occurred" and plain and measure.follows is None and not followed:
         return
-    route = "incr.measure.occurred(<events>, where=...) without days=, band= and pre_days="
-    reason = "it is taken up at an event, within uptake_days= of the design"
+    route = "incr.measure.occurred(<events>, where=...) without days=, band=, pre_days= and after="
+    reason = "it is taken up at an event, within uptake_days= of the design, and no step follows it"
     details = {"kind": measure.kind}
     refuse(
         "invalid_option", field="uptake", value=name, route=route, reason=reason, details=details

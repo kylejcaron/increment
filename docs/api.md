@@ -433,6 +433,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 
 **A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), `description`, one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
 
+`incr.funnel('viewed', 'carted', 'bought')` takes the names of steps made with `incr.measure.occurred(..., after='<earlier step>')`. It returns the share of units reaching each step, then the share of those reaching one step that reach the next. `role`, `better` and a margin decide on the last step only, and `covariate`, `missing` and `covariate_missing` apply to every step.
+
 | Keyword | Values | Default |
 |---|---|---|
 | `name` | what its row is called | the column, or `numerator/denominator` |
