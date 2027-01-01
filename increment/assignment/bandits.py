@@ -182,9 +182,12 @@ class BanditWeights:
         lib = library(backend) if backend is not None else str(source)
         if lib == str(source):
             return table.to_native()
-        columns = {name: table[name].to_list() for name in table.columns}
-        dtypes = {name: table.schema[name] for name in table.columns}
-        return _as_table(columns, dtypes, lib)
+        converters = {
+            "polars": table.to_polars,
+            "pandas": table.to_pandas,
+            "pyarrow": table.to_arrow,
+        }
+        return converters[lib]()
 
 
 def _values_of(group: BanditWeights, values: str) -> dict[str, float | None]:

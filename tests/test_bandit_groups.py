@@ -986,6 +986,20 @@ def test_missing_cells_in_pandas_units_stay_missing():
     assert table["a"].tolist()[1] == shares_from(160, 160, 400)["a"]
 
 
+def test_converting_units_to_pandas_keeps_missing_cells_missing():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    units = pl.DataFrame({"id": [7, None], "plan": ["pro", None]})
+
+    table = w.to_frame(units, backend="pandas")
+
+    assert isinstance(table, pd.DataFrame)
+    assert table["segment"].tolist() == ["plan=pro", ""]
+    assert table["id"].tolist()[0] == 7
+    assert pd.isna(table["id"].tolist()[1])
+    assert pd.isna(table["plan"].tolist()[1])
+    assert table["a"].tolist()[1] == shares_from(160, 160, 400)["a"]
+
+
 def test_the_table_is_in_the_library_of_units_unless_backend_names_another():
     w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
     units = pl.DataFrame({"id": [7], "plan": ["pro"]})
