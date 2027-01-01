@@ -119,7 +119,20 @@ def fields_of(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     return found | {"pilot": replace(found["pilot"], metric=metric)}
 
 
+def refuse_clustered_covariate(metric: Metric, spec: Spec) -> None:
+    """Refuse to size a covariate where whole clusters are assigned: no plan counts what it gains."""
+    if getattr(spec.design, "cluster", None) is None or not metric.adjusted:
+        return
+    route = f"{written(metric)} without covariate="
+    if metric.covariate_missing != "refuse":  # a rule needs a covariate
+        route += " and covariate_missing="
+    reason = "sizing does not count what a covariate removes when whole clusters were assigned"
+    value = ", ".join(metric.covariates)
+    refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
+
+
 def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
+    refuse_clustered_covariate(metric, spec)
     clustered = getattr(spec.design, "cluster", None) is not None
     uptake = getattr(spec.design, "uptake", None)
     if isinstance(data, Summary):

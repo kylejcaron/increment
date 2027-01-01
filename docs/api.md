@@ -213,7 +213,7 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0
 
 ## 7. What if the events are in a warehouse?
 
-Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent. For means, conversions and ratios only totals come back; percentiles, several covariates, a category as covariate and looks fetch a row per user ([how much that is](guides/warehouse.md)).
+Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent. For means, conversions and ratios only totals come back; percentiles, several covariates, a category as covariate, a covariate with whole clusters and looks fetch a row per user ([how much that is](guides/warehouse.md)).
 
 <details>
 <summary>The same users as two warehouse tables, in DuckDB</summary>
@@ -485,7 +485,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take a covariate only as numbers, without `"indicator"`, take no `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
 
 ## The words in a result
 

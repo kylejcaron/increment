@@ -1,6 +1,8 @@
 """The simulated figures of docs/guides/covariates.md, docs/limitations.md and the pages that
 repeat them."""
 
+import math
+
 import numpy as np
 import polars as pl
 
@@ -186,6 +188,56 @@ def covariate_coverage(runs: int, rng: np.random.Generator) -> dict[str, Measure
     return result
 
 
+def _stores(rng: np.random.Generator, arm: str) -> pl.DataFrame:
+    """Ten stores of one arm, of lognormal sizes, no effect; the covariate's store effect is correlated 0.834 with the value's."""
+    sizes = np.maximum(2, np.round(40 * rng.lognormal(0, 0.9, 10))).astype(int)
+    store = np.repeat(np.arange(10), sizes)
+    effect = rng.normal(size=10)
+    x_effect = 0.834 * effect + math.sqrt(1 - 0.834**2) * rng.normal(size=10)
+    n = len(store)
+    return pl.DataFrame(
+        {
+            "arm": [arm] * n,
+            "store": [f"{arm}{s}" for s in store],
+            "y": 10 + effect[store] + 3 * rng.normal(size=n),
+            "x": 10 + x_effect[store] + 3 * rng.normal(size=n),
+        }
+    )
+
+
+@study(
+    runs=3_000,
+    figures={
+        "held": Figure(
+            LIMITS,
+            "covariate with 10 stores an arm of very different sizes, interval holds 0",
+            "93%",
+            near="a covariate with 10 stores an arm of very different sizes",
+            tried="Ten stores an arm of very different sizes, a covariate, no effect: how often does the 95% interval hold 0?",
+            right="95%",
+            verdict="a little low",
+        ),
+    },
+)
+def covariate_unequal_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    metric = incr.mean("y", covariate="x", name="lift")
+    design = incr.Randomized(cluster="store")
+    rows = []
+    for _ in range(runs):
+        data = pl.concat([_stores(rng, "control"), _stores(rng, "treatment")])
+        data = data.with_row_index("id")
+        found = incr.analyze(
+            data,
+            arm="arm",
+            control="control",
+            unit="id",
+            metrics=[metric],
+            design=design,
+        ).rows
+        rows.append(found[0])
+    return {"held": held(rows, "lift", 0.0)}
+
+
 SECTIONS = (
     Section(
         "Covariates: what if a value from before is missing for treated users only?",
@@ -201,5 +253,12 @@ SECTIONS = (
         "covariate (covariate=) that predicts the outcome.",
         (covariate_coverage,),
         "A note on the row says when the interval with a covariate can be too narrow.",
+    ),
+    Section(
+        "Covariates: does the interval hold with a covariate when stores are of very different sizes?",
+        "We made up {runs} experiments per row with no effect: ten stores an arm, of very different "
+        "sizes, and a covariate that follows each store's effect.",
+        (covariate_unequal_stores,),
+        "With so few stores, read an interval that barely clears zero as no finding.",
     ),
 )

@@ -404,6 +404,12 @@ The comparison is live: a quantile off by 1e-12 moves 1,848 values in 76 calls, 
 
 Not float-replaceable, and needed: orthogonal factorization in §3.4 (inverting `S` squares its condition), and the reductions of §3.5 (`K` for 400,000 units does not fit in memory).
 
+## Whole clusters
+
+One row per cluster k: `N_k` the total of the outcome, `D_k` its units (a ratio's total denominator), `z_k` the arm's two indicators and the cluster's mean per unit of each covariate, less their D-weighted mean. The rows are made from the units' (`cuped/clusters.py`). The fit solves `sum z_k (N_k - D_k z_k'b) = 0`, which is weighted least squares of the units on arm and cluster means. Errors are HC2 of the clusters' totals, that is CR2 of the units (Bell and McCaffrey 2002), with their degrees of freedom; the lift is Fieller's from the joint error of control's value `b_0` and the change `b_1 - b_0`. Where the fit leaves no error, df is the smaller arm's clusters less 1.
+
+A row needs 3 clusters in each arm, and the two arms together the covariate columns plus 4; no cluster may have a leverage of 1, and df is at least 1. A covariate with one mean in every cluster is left out. A summary keeps no rows of clusters, so it is refused; so is sizing. With 10 clusters an arm of very different sizes a 95% interval held the truth in 93% of experiments (`validation/studies/covariates.py`).
+
 ## 12. Published procedures
 
 - **CUPED**: Deng, Xu, Kohavi and Walker (2013). 0.1's slope weights by `1/n_a`, not by `n_a - 1`; the two agree with equal arms or equal slopes per arm.

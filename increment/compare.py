@@ -5,7 +5,8 @@ conversion's row. Section numbers are those of docs/development/methods/plain.md
 "cuped" before a section means docs/development/methods/cuped.md. The pieces other units call on their
 own moments are `mean_of`, `ratio_of`, `per_unit`, `slope`, `error_of` and `balance_note`; one
 with an estimate of its own makes the same rows by `fault`, `apart`, `unit_estimates`,
-`unavailable`, `unit_row` and, where the arms' values share an error, `joint_row`.
+`unavailable`, `unit_row` and, where the arms' values share an error, `joint_row`; one with a fit of
+whole clusters' totals by `over_clusters`.
 """
 
 import math
@@ -132,7 +133,7 @@ def _compare(
     if control is None or treatment is None or not control.n or not treatment.n:
         return unavailable(key, fault(key, kind if counted else "mean", control, treatment))
     if control.units is not None:
-        return _over_clusters(key, kind, control, treatment)
+        return over_clusters(key, kind, control, treatment)
     if not counted:
         return _over_units(key, kind, control, treatment, covariate)
     cell = _over_units(key, kind, control, treatment)
@@ -380,19 +381,30 @@ def _verdict(pieces: tuple[Ends, ...], null: float, side: str) -> tuple[bool, st
 # Whole clusters assigned (§4.2)
 
 
-def _over_clusters(key: Key, kind: str, control: Moments, treatment: Moments) -> Cell:
-    """The lift of two totals per unit, from the values their joint error does not rule out."""
+def over_clusters(
+    key: Key,
+    kind: str,
+    control: Moments,
+    treatment: Moments,
+    adjusted: Callable[[], tuple | str] | None = None,
+    found: tuple[Note, ...] = (),
+) -> Cell:
+    """The lift of two totals per unit, from the values their joint error does not rule out.
+
+    `adjusted` gives a fit of its own: the joint error as `joint_row` takes it, its degrees of
+    freedom, the difference and notes; or why there is none. `found` are its notes so far.
+    """
     least, both = min(control.n, treatment.n), control.n + treatment.n
     if least < 2 and key.segment is not None:  # one segment must not take the others with it
-        return unavailable(key, "too_few_units")
+        return unavailable(key, "too_few_units", found)
     if least < 2:
         reason = "the error is read from how the clusters of an arm differ"
         route = "data with two or more clusters in every arm"
         refuse("too_few_clusters", field="cluster", value=least, route=route, reason=reason)
-    notes = ()
+    notes = found
     if both < FEW_CLUSTERS and key.segment is None:  # segments have one note together
         message = f"with {both} clusters in both arms, intervals can be too narrow"
-        notes = (note_on(key, "few_clusters", message, clusters=both),)
+        notes = (note_on(key, "few_clusters", message, clusters=both), *found)
     if reason := _denominator_fault(control, treatment):
         return unavailable(key, reason, notes)
     known = Row(
@@ -405,11 +417,19 @@ def _over_clusters(key: Key, kind: str, control: Moments, treatment: Moments) ->
         treatment=None if kind == "ratio" else per_unit(treatment),
         reason="unsupported_construction" if kind == "ratio" else None,
     )
-    one, other = ratio_of(control), ratio_of(treatment)
-    change, var_base = other.value - one.value, Fraction(one.se) ** 2
-    joint = change, one.value, var_base + Fraction(other.se) ** 2, var_base, -var_base
-    diff = _estimate(as_float(change), one.se, other.se, (control.n - 1, treatment.n - 1))
-    cut = partial(joint_row, known, joint, float(least - 1), diff)
+    if adjusted is None:
+        one, other = ratio_of(control), ratio_of(treatment)
+        change, var_base = other.value - one.value, Fraction(one.se) ** 2
+        joint = change, one.value, var_base + Fraction(other.se) ** 2, var_base, -var_base
+        diff = _estimate(as_float(change), one.se, other.se, (control.n - 1, treatment.n - 1))
+        df, on_diff = float(least - 1), "welch"
+    else:
+        fit = adjusted()
+        if isinstance(fit, str):
+            return unavailable(key, fit, notes)
+        (joint, df, diff, more), on_diff = fit, "regression"
+        notes = (*notes, *more)
+    cut = partial(joint_row, known, joint, df, diff, on_diff=on_diff)
     return Cell(key, cut, notes=notes)
 
 
@@ -744,7 +764,8 @@ def adjusted_notes(reading: Reading, rows: Iterable[Row]) -> list[Note]:
     for row in rows:
         key, metric = row.key, metrics.get(row.key.metric)
         # A switchback has no moments of units, and notes of its own.
-        if metric is None or not (reading.moments and (row.lift or row.diff)):
+        # Over clusters the fit counts its slopes, and a conversion is never tested exactly.
+        if metric is None or row.clusters or not (reading.moments and (row.lift or row.diff)):
             continue
         arms = [
             reading.moments[Slice(key.metric, arm, key.segment, key.date)]

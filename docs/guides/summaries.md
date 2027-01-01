@@ -48,4 +48,4 @@ revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        0.0132
 effects are lifts, relative to control; 95% intervals
 ```
 
-Summaries of different users add up: `monday + tuesday`. A percentile, a statistic of your own, several covariates and looks need every user, and a summary refuses them.
+Summaries of different users add up: `monday + tuesday`. A percentile, a statistic of your own, several covariates, a covariate over clusters and looks need every user, and a summary refuses them.

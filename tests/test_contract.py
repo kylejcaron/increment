@@ -249,7 +249,10 @@ REFUSALS = [
         names,
         {"arm": "a", "control": "c", "design": CLUSTERS, "metrics": [Y, retention("r", 7)]},
     ),
-    ("unsupported", "covariate", "x", Spec, {"design": CLUSTERS, "metrics": [X]}),
+    (
+        *("unsupported", "covariate_missing", "indicator", Spec),
+        {"design": CLUSTERS, "metrics": [mean("y", covariate="x", covariate_missing="indicator")]},
+    ),
     ("unsupported", "metrics", "p", Spec, {"design": CLUSTERS, "metrics": [Y, quantile("p", 0.5)]}),
     ("unsupported", "missing", "skip", Spec, {"date": "d", "metrics": [mean("y", missing="skip")]}),
     (
