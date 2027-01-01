@@ -1197,6 +1197,29 @@ def test_an_arm_that_enters_late_does_not_cut_the_others_down_to_its_week():
     assert abs(weighed["B"] - raw["B"]) <= 2
 
 
+def test_two_arms_that_share_only_some_weeks_are_both_weighed_over_those_weeks():
+    """Ten weeks; A has 300 units a week, 90 yes in weeks 0 to 7 and 150 yes in weeks 8 and 9.
+    D has 300 units in weeks 8 and 9 only, 120 yes in each. With two arms, nothing leaves:
+    weeks 0 to 7 hold no D unit, so they drop out for both arms, and A and D are weighed over
+    weeks 8 and 9 alone. A's rate there is 150 / 300 = 0.50 in each week, D's is 120 / 300 = 0.40,
+    and the weights only spread each arm over those two equal weeks, so A reads 0.50 and D 0.40.
+    If the rule let D leave (its own weeks are the fewest), A would be weighed over all ten weeks
+    against the set's week totals, 300 units in weeks 0 to 7 and 600 in weeks 8 and 9:
+    (8 * 300 * 0.30 + 2 * 600 * 0.50) / (8 * 300 + 2 * 600) = 1,320 / 3,600 = 0.37, not 0.50.
+    """
+    table = frame(
+        [(f"w{k}", "A", 300, 90 if k < 8 else 150) for k in range(10)]
+        + [(f"w{k}", "D", 300, 120) for k in (8, 9)],
+        "week",
+    )
+    w = bandit_weights(table, **SAID, vary_by=["week"])
+
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["week"], "raw": []})]
+    assert abs(w.expected["A"] - 0.50) <= 0.01
+    assert abs(w.expected["D"] - 0.40) <= 0.01
+    assert shares(w)["A"] > shares(w)["D"]
+
+
 def test_a_text_property_that_hands_out_the_arms_is_weighed_out():
     """Yes rates by plan: A 0.10 free, 0.50 pro, 0.90 team; B 0.20, 0.60, 0.95. B is better in each.
 
