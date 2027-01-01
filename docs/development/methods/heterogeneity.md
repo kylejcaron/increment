@@ -32,7 +32,7 @@ What 0.1 (tag `answer-key-2026-12-25`) computes from the rows of a comparison by
 
 ## Where 0.2 differs on purpose
 
-Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the comparison with 0.1 ran with them switched on; these replace them for a user.
+Ruled after an independent review. The table below lists each rule that differs from 0.1 and why; the comparison with 0.1 ran with 0.1's rules switched on.
 
 | 0.1 | New | Why |
 |---|---|---|
