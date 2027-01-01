@@ -1,7 +1,7 @@
 """What a user notices of `incr.quantile`: its interval, its p-value, thin or tied data, its sizing."""
 
 import math
-from datetime import date
+from datetime import date, datetime
 
 import numpy as np
 import pandas as pd
@@ -12,6 +12,8 @@ from scipy import stats
 
 import increment as incr
 from increment import quantiles
+
+from .warehouse_support import connect
 
 LIBRARIES = {"polars": pl.DataFrame, "pandas": pd.DataFrame, "pyarrow": pa.table}
 SIX = [8.0, 9.0, 10.0, 12.0, 13.0, 14.0]
@@ -188,6 +190,66 @@ def test_an_arm_without_a_value_or_a_unit_says_so():
     found = analyze(table(SIX, [None] * 4), skip, SPEND, design=design)
     assert [row.reason for row in found.rows[:2]] == ["no_values", "no_units"]
     assert found.rows[2].p_value is not None
+
+
+def test_a_table_without_any_value_has_no_percentile():
+    skip = incr.quantile("y", 0.5, missing="skip")
+    bare, fine = analyze(table([None] * 6, [None] * 6), skip, SPEND).rows
+    assert (bare.reason, bare.finding, bare.n_control) == ("no_values", "unavailable", None)
+    assert fine.p_value is not None
+
+
+def exposed(buyers):
+    """A log of 40 units, odd ones treated: all were seen, and only `buyers` bought."""
+    con = connect()
+    arms = pl.DataFrame({"u": range(40), "arm": ["c", "t"] * 20, "at": [datetime(2025, 3, 1)] * 40})
+    measures = {}
+    for name, units in (("bought", buyers), ("seen", range(40))):
+        rows = pl.DataFrame(
+            {"u": list(units), "amount": [u + 1.0 for u in units]},
+            schema={"u": pl.Int64, "amount": pl.Float64},
+        ).with_columns(at=pl.lit(datetime(2025, 3, 2)))
+        if units:  # a later row, so that the days of the window are over
+            late = rows.head(1).with_columns(
+                u=pl.lit(999, pl.Int64), at=pl.lit(datetime(2025, 4, 1))
+            )
+            rows = pl.concat([rows, late])
+        events = incr.measure.Events(con.create_table(name, rows), time="at")
+        measures[name] = incr.measure.average(events, "amount", days=7)
+    return incr.Exposures(
+        con.create_table("log", arms),
+        unit="u",
+        arm="arm",
+        exposed="at",
+        start="2025-03-01",
+        end="2025-03-01",
+        observed_through="2025-03-31",
+        measures=measures,
+    )
+
+
+# No event at all, and none in control alone
+NOBODY = [
+    pytest.param((), id="no events"),
+    pytest.param(range(1, 40, 2), id="no events in control"),
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("buyers", NOBODY)
+def test_a_percentile_of_a_log_without_events_says_so(buyers):
+    metrics = [incr.quantile("bought", 0.5), incr.mean("seen")]
+    bought, seen = incr.analyze(exposed(buyers), control="c", metrics=metrics).rows
+    assert (bought.reason, bought.finding, bought.effect) == ("no_values", "unavailable", None)
+    assert (seen.control, seen.treatment) == (20.0, 21.0)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("buyers", NOBODY)
+def test_no_percentile_is_planned_from_a_log_without_values(buyers):
+    with pytest.raises(incr.OutOfRange) as raised:
+        incr.Baseline.from_data(exposed(buyers), incr.quantile("bought", 0.5), control="c")
+    assert (raised.value.code, raised.value.field) == ("out_of_range", "data")
 
 
 def test_a_selected_quantile_is_cut_again_at_the_familys_level():

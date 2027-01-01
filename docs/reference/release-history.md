@@ -15,6 +15,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 - **Pooled segments of a long-term metric hold the error their rows share.** It touches you if you installed from `main`, where `incr.long_term` was first, and gave its result with `by=` to `incr.heterogeneity`; no release had it. The pooled effect, the shrunken effects and the roll-out left out the error of the index's weights. With 500 past users, a large experiment and a large effect, the 95% interval of the pooled effect held the truth 63 times in 100; it now does 97 times. Pooled and shrunken intervals are wider, and a roll-out can choose fewer segments and values them lower; one that was not evaluated, as mostly noise, can now say `no_gain`. The test for a difference is unchanged, and so is every other metric. Give the result itself: its full-detail table does not hold what the rows share, and a note says so.
 - `incr.heterogeneity.test` reads a table of estimates whose rows are experiments, under a column `experiment`.
 - `incr.power`, `incr.mde` and `incr.sample_size` no longer print NumPy's warning `Mean of empty slice` for a rare conversion with a very wide `margin_lift=`. No number changes.
+- `incr.Baseline.from_data(<an incr.Exposures>, incr.quantile(...))`, on a log whose events table is empty, now refuses with the code `out_of_range`, as a mean does, where it was Python's `ZeroDivisionError`. No number changes.
 
 ## 0.2.0a2
 
