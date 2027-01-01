@@ -160,6 +160,15 @@ def _window_end(one: SumRequest, *, measures: Mapping[str, Measure]) -> float:
     return max((math.inf if end is None else end for end in ends), default=0)
 
 
+def _spelled(first: int, after: int | None) -> str:
+    """A window of a measure as the keyword that makes it."""
+    if first == 0 and after is None:
+        return "every day"
+    if first == 0:
+        return f"days={after}"
+    return f"band={first}" if after is None else f"band=({first}, {after})"
+
+
 class _UnitStatement:
     """A statement over a row per unit, and what is made of its answer."""
 
@@ -620,8 +629,9 @@ class _Exposed(_UnitStatement):
         super().__init__(*given)
         said, spec = self.data, self.spec
         spec.names(said.declares)
-        for metric in self.metrics:
-            self._check_metric(metric)
+        self.metrics = [self._check_metric(metric) for metric in self.metrics]
+        if spec.metrics:
+            self.spec = spec.replace(metrics=self.metrics)
         self.found = self.reader(
             said,
             self.named(),
@@ -642,15 +652,13 @@ class _Exposed(_UnitStatement):
             refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
         self.facts = self._facts()
 
-    def _check_metric(self, metric: Metric) -> None:
-        """Refuse what a measure says already, and a covariate or outcome of the wrong time."""
+    def _check_metric(self, metric: Metric) -> Metric:
+        """Refuse what a measure says already, and a covariate or outcome of the wrong time.
+        Returns the metric as read: a `days=` that is the measure's own window is dropped.
+        """
         refuse_itself(metric)
-        for name in ("days", "band"):
-            if getattr(metric, name) is not None:
-                route = f"{written(metric)} of a measure made with {name}="
-                reason = "in a warehouse the window is the measure's"
-                value = getattr(metric, name)
-                refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
+        if metric.days is not None or metric.band is not None:
+            self._check_window(metric)
         if metric.missing == "zero":  # "skip" is what is done anyway
             route = "missing='zero' on the measure, without missing= on the metric"
             reason = "a unit without events counts as 0 already, and an open window is no 0"
@@ -692,6 +700,24 @@ class _Exposed(_UnitStatement):
                     route=route,
                     reason=reason,
                 )
+        return replace(metric, days=None) if metric.days is not None else metric
+
+    def _check_window(self, metric: Metric) -> None:
+        """Refuse a window the metric asks that an outcome's measure does not have."""
+        field = "days" if metric.days is not None else "band"
+        asked = (0, metric.days) if field == "days" else tuple(metric.band)
+        for name in metric.columns:
+            one = self.data.measures.get(name)
+            if one is None or name in (*metric.covariates, *metric.before):
+                continue
+            if (one.first, one.after) != asked:
+                route = f"{written(metric)} of a measure made with {_spelled(*asked)}"
+                reason = (
+                    f"the metric asks {_spelled(*asked)}, "
+                    f"and {name!r} counts {_spelled(one.first, one.after)}"
+                )
+                value = getattr(metric, field)
+                refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
 
     def _facts(self) -> object:
         """One row: how far the tables are loaded, and the units that no arm can have."""

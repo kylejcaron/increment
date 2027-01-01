@@ -4,6 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- `incr.analyze` over an `incr.Exposures` takes a metric's `days=` or `band=` when it is the window of its measure, so a spec planned with that window reads as it is. Another window is refused with both windows named. No number changes.
 - A bandit refuses whole clusters with the way that works: `incr.analyze` with `design=incr.Randomized(cluster=...)`. It said `without cluster=`, which made a bandit count the rows of a table of stores as users. No number changes.
 - At a look (`sequential=`), the note on units whose window is not over counts, once, the units left out for any metric, and sits on the metric with the longest window. It counted each metric's own window alone, so it could report fewer units than the look left out. No estimate or verdict changes.
 - A definitions file's `margin_diff:` is refused with `margin_abs:`, the absolute margin; the warehouse guide shows both margin keys and what each means.

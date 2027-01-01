@@ -594,6 +594,47 @@ def test_how_far_tables_are_loaded_can_be_read_from_them(logs):
     )
 
 
+def test_a_window_the_metric_asks_that_the_measure_has_reads_as_without_it(logs):
+    """A metric's `days=` that equals its measure's window is the same analysis."""
+    measures = {"n": measure.count(logs[1], days=7)}
+    said = incr.analyze(exposures(logs, measures), control="a", metrics=[incr.mean("n", days=7)])
+    assert_same(
+        said, incr.analyze(exposures(logs, measures), control="a", metrics=[incr.mean("n")])
+    )
+
+
+def test_a_window_the_metric_asks_that_the_measure_does_not_have_is_refused(logs):
+    """The refusal names both windows, so the analyst sees which one to change."""
+    measures = {"n": measure.count(logs[1], days=7)}
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(exposures(logs, measures), control="a", metrics=[incr.mean("n", days=5)])
+    assert "days=5" in str(caught.value) and "days=7" in str(caught.value)
+
+
+def test_a_band_the_metric_asks_that_the_measure_has_reads_as_a_mean_of_it(logs):
+    """A retention metric whose `band=` is its measure's band is the share active in that band."""
+    measures = {"r": measure.occurred(logs[1], band=(7, 14))}
+    kept = incr.analyze(
+        exposures(logs, measures),
+        control="a",
+        metrics=[incr.retention("r", band=(7, 14), name="r")],
+    )
+    assert_same(
+        kept,
+        incr.analyze(exposures(logs, measures), control="a", metrics=[incr.mean("r", name="r")]),
+    )
+
+
+def test_a_band_the_metric_asks_that_the_measure_does_not_have_is_refused(logs):
+    """The refusal names both bands."""
+    measures = {"r": measure.occurred(logs[1], band=(7, 14))}
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(
+            exposures(logs, measures), control="a", metrics=[incr.retention("r", band=(7, 21))]
+        )
+    assert "band=(7, 21)" in str(caught.value) and "band=(7, 14)" in str(caught.value)
+
+
 @pytest.mark.cloud
 def test_a_health_check_counts_units_without_an_arm_as_of_a_dataframe(con):
     empty = pl.when(pl.int_range(pl.len()) < 12).then(None)
