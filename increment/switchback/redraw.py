@@ -7,6 +7,7 @@ import itertools
 import math
 from collections.abc import Callable, Mapping
 from fractions import Fraction
+from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
@@ -300,6 +301,7 @@ def _logsumexp(values: list[float]) -> float:
     return top + math.log(sum(math.exp(value - top) for value in values))
 
 
+@lru_cache(maxsize=256)  # a search asks the same sizes again and again, in exact counts
 def _fixed_least(controls: int, held: int, draws: int, side: str) -> float:
     """A fixed count: every admitted schedule is equally likely. Their number N counts the draws
     with no position always control and none always treated, by inclusion and exclusion."""
@@ -505,7 +507,7 @@ def p_value(pieces: Pieces, se: float, off: Fraction, side: str) -> float:
         t = mean / np.sqrt(spread / (n * (n - 1)))
     tau = pieces.centre - off
     # Rounding leaves spread in proportion to the replicates' own size, not to the mean the null
-    # adds: a constant Q, however far the null, adds none.
+    # adds: a constant Q, however far the null, adds none. Terms are at most 1, which floors it.
     own = pieces.p * pieces.p + (pieces.pp + delta * delta * pieces.qq) / n
     for i in np.flatnonzero(spread / (n - 1) <= EPS * np.maximum(own, 1.0)):
         if pieces.recheck(i, tau):
