@@ -1,4 +1,4 @@
-# Planning: how many users
+# Planning: how many users, and how many days
 
 A baseline says what the metric looks like today. Read it from past users, or type it.
 
@@ -146,6 +146,8 @@ Plan(n_total=13192, n_control=6596, n_treatment=6596, lift=0.05 (+5%), power=0.8
 
 `days` is the length of the whole experiment. A test that is read once runs for whole weeks, as weekdays differ, so the 14 days here are two weeks, and users enter on all of them. The note `window_not_counted` says that no day was added to measure anyone, as nothing the plan was given has a window.
 
+A typed week is spread evenly over its days. With 5,000 new users on each weekday and 3,000 on each day of the weekend, type `incr.Traffic.weekly(5 * 5_000 + 2 * 3_000)`.
+
 **A metric measured over days.** Say so in the metric, and the last user to enter gets those days:
 
 ```python
@@ -217,7 +219,7 @@ The table may be in a [warehouse](warehouse.md): give `from_data` the table of e
 | the table holds a part of the traffic | `holds=0.1`, such as the exposures of an earlier experiment that enrolled a tenth by a hash, the same tenth on every day read |
 
 - A plan that needs more days than the table holds is refused, as nothing is projected: read a longer table. Where none is kept that long, type a rate, `incr.Traffic.weekly(<the new users of the last whole week read>)`. Where users return, that rate is optimistic: new users keep falling, so the days it gives are too few.
-- End the table with yesterday, as the example does: a last day that is cut short counts as a whole day with too few users, and a plan that ends on it is refused or comes out short.
+- End the table with yesterday, as the example does: a last day that is cut short counts as a whole day with too few users, and a plan that ends on it is refused or comes out short. Start it where the steady log starts, and look at `days=`: one stray row from months before stretches the log, and the plan's days with it.
 - Times count on their day in UTC.
 - With `eligible=`, read the events where users are assigned, not where the trigger fires. The days between assignment and the trigger are not counted; add the longest you expect.
 - A plan waits for the windows of the metric it sizes and of the spec's primaries and guardrails, also a window that a measure has in the log its baseline was read from. A secondary's window is not waited for. When it is given neither a window nor such a log, its days end when the last user enters, with the note `window_not_counted`: if each user is measured for k days from entry, type the baseline and give a spec whose metric has `days=k`.

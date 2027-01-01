@@ -26,7 +26,7 @@ That shows what changed. To ask whether you can ship, say what has to be true on
 
 | Before the test | |
 |---|---|
-| How many users do I need? | [Planning](guides/planning.md) |
+| How many users do I need, and how many days? | [Planning](guides/planning.md) |
 | Which user gets which version? | [Assignment](guides/assignment.md) |
 
 | While it runs | |
