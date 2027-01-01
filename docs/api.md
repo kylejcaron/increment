@@ -209,9 +209,9 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0
      alternative='two-sided')
 ```
 
-`n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
+`n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. From a table with a row per user and day, `from_data` takes `date=` and `exposed=`. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
 
-With `traffic=`, which is `incr.Traffic.weekly(<users new to the experiment a week>)` or `incr.Traffic.from_data(<visits>, unit=<a column>, date=<a column>)`, a plan also says how many days the experiment takes, and `incr.power` and `incr.mde` take `weeks=` in place of a size: [how many days](guides/planning.md#how-many-days). `incr.Traffic` is experimental: its keywords may change in a release, as with every name but `analyze`, the results, the three solvers and the errors.
+With `traffic=`, which is `incr.Traffic.weekly(<users new to the experiment a week>)` or `incr.Traffic.from_data(<visits>, unit=<a column>, date=<a column>)`, a plan also says how many days the experiment takes, and `incr.power` and `incr.mde` take `weeks=` in place of a size. A baseline read from such a table of days, or from an `incr.Exposures`, then plans on the users of a run of that length, so `traffic=` changes the size too: [how many days](guides/planning.md#how-many-days). `incr.Traffic` is experimental: its keywords may change in a release, as with every name but `analyze`, the results, the three solvers and the errors.
 
 ## 7. What if the events are in a warehouse?
 
