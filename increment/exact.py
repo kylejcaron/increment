@@ -100,7 +100,9 @@ def compare(
 
     The null is rejected where the p-value is below the level and the interval leaves it out. Where
     only one of the two says so the other gives way to the safe side: the interval is widened to
-    the null, or the p-value raised to just above the level.
+    the null, or the p-value raised to just above the level. On a one-sided test only the tested
+    end is widened: the far end is a bound of its own, and gives way only where its own test does
+    not find.
     """
     lower, upper = interval(counts, scale, tails, null)
     way = _nearer(counts, scale, null) if side == "two-sided" else side
@@ -109,7 +111,13 @@ def compare(
     beyond = lower > null if way == "greater" else upper is not None and upper < null
     if p < level and beyond:
         return Tested(p, "higher" if way == "greater" else "lower", lower, upper)
-    return Tested(max(p, math.nextafter(level, 1.0)), None, *holding(null, lower, upper))
+    held = holding(null, lower, upper)
+    far = tails[way == "greater"]
+    if side != "two-sided" and far is not None:
+        other = "less" if side == "greater" else "greater"
+        if p_value(counts, scale, other, null) < far:  # the far end is a bound of its own
+            held = (held[0], upper) if side == "greater" else (lower, held[1])
+    return Tested(max(p, math.nextafter(level, 1.0)), None, *held)
 
 
 def holding(

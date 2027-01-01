@@ -22,7 +22,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 |---|---|---|
 | a skewed mean, 300 users against 60 | 92% | no |
 | a ratio whose denominator is zero for 30% of users, 400 an arm | 93 to 94% | not always |
-| the same with half zeros, 60 an arm | 76% | yes |
+| the same with half zeros and far more skewed values, 60 an arm | 76% | yes |
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
@@ -32,7 +32,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
-Conversions with few events are not on this list: they are tested exactly and hold at every size.
+Conversions with few events are tested exactly, so the verdict keeps its promise at every size, and so does the interval of a primary or a guardrail, at the confidence it reads.
 
 [Small samples](guides/small-samples.md) says what to do in each case. Equal arms and more users help everywhere.
 
@@ -42,7 +42,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - They rest on averages being close to normal. A few huge values break that, most of all in arms of unequal size. A [cap](guides/caps.md) from earlier data helps, and then the answer is about capped values.
 - A lift needs a control average above zero. At or below zero the row shows the difference.
-- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At stricter levels even 50 are few: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 6.1% of experiments without an effect, not 5%, and no note says so.
+- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At a stricter level 50 came close: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 5.2% of experiments without an effect, about two of the simulation's errors above the 5% allowed, and no note says so.
 
 ### Conversions
 
@@ -131,7 +131,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - A confirmed ranking looks better than it is. In a small experiment the chosen users can seem to gain two or three times as much above the average as they do. Only a new experiment on them settles it.
 - With few shops it seldom confirms: 6 of 10 real rankings with 20 or 40 shops.
-- With skewed values and unequal arms the intervals of five groups hold together only 50 to 80% of the time. A note says so.
+- With skewed values and unequal arms the intervals of five groups can hold together only 50 to 80% of the time. A note says so.
 
 ### Surrogate indexes
 
@@ -148,7 +148,7 @@ With a role (`incr.long_term(index, role=...)`) the row decides, and its verdict
 
 The row is read once or at [looks](guides/looks.md) with `method="asymptotic"`. At looks it is conservative: in a simulation where the four conditions held, the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)). Where the change moves the index's columns, the error of the weights does not shrink as users arrive, so with few past users the interval stops narrowing. Where it moves none, the interval keeps narrowing. Not read yet: whole clusters, an encouragement, units that chose their arm, a switchback, an interleaved experiment, `incr.overlap`, `incr.sitewide`, `trend=`, the exact method of looks, `cap=`, `prior=`, and sizing an experiment on the row.
 
-Segments of a long-term row share the error of the index's weights. The [test for a difference](guides/segments.md), the spread and `incr.heterogeneity.contrast` leave it out, which is right where segments move the same columns. Where they move different columns, these find differences too often, most of all with few past users and a large experiment. A pooled effect and a roll-out hold that error, and take it to move all segments together, so where it does not they are wider than they need be.
+Segments of a long-term row share the error of the index's weights. The [test for a difference](guides/segments.md), the spread and `incr.heterogeneity.contrast` leave it out, which is right where segments move the same columns. Where they move different columns, these find differences too often, most of all with few past users and a large experiment. A pooled effect and a roll-out hold that error, and take it to move all segments together, so where it does not they are wider than they need be. A full-detail table of segments pools the same way. One without `users_diff_se`, `users_log_lift_se` and `weights_df` gets a note, and its pooled interval can be too narrow. A table whose rows are experiments is compared and pooled by their whole errors. Where experiments share one index's error, the pooled interval can be too narrow, and the test for a difference is conservative.
 
 An index is one value for each user, so a long-term ratio, such as revenue per order, has none. The error of a model that scored a column is not in the interval.
 
