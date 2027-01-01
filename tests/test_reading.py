@@ -1179,10 +1179,13 @@ def test_a_summary_whose_metric_was_edited_is_refused(made, edited, tmp_path):
 
 
 def test_how_a_saved_metric_is_judged_may_be_edited(tmp_path):
-    """The sums are the same whatever its role is."""
+    """The sums are the same whatever its role is and the words that describe it."""
     path = tmp_path / "saved"
     summary_of(big(50), spec(mean("y"))).save(path)
     saved = json.loads(path.read_text())
     saved["body"]["metrics"] = [PLAIN | {"role": "primary", "better": "higher"}]
     path.write_text(json.dumps(saved))
     assert incr.analyze(incr.load(path), control="c").rows[0].role == "primary"
+    worded = incr.analyze(incr.load(path), spec(mean("y", description="Average of y per unit")))
+    plain = incr.analyze(incr.load(path), spec(mean("y")))
+    assert worded.rows == plain.rows

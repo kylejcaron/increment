@@ -329,9 +329,9 @@ def brackets(words: Words, row: ResultRow) -> str:
 
 
 def _effect(words: Words, row: ResultRow) -> Html:
-    """The effect over its interval, or why there is none."""
+    """The effect over its interval, which can have one end alone, or why there is neither."""
     head = h("strong", words.effect(row), style="font-size:14px;font-weight:600")
-    if row.effect is None and row.reason:
+    if row.effect is None and row.reason and row.effect_lower is None and row.effect_upper is None:
         beneath = h("div", words.reason(row), style=f"{MUTED};font-size:0.85em")
     else:
         beneath = h("div", brackets(words, row), class_="interval")

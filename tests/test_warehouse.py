@@ -1605,10 +1605,11 @@ exposures:
     sql: SELECT "user" AS unit_id, "at" AS ts, arm AS group_id FROM log
 metrics:
   - {name: spend, type: mean, entity: user, fact: paid, aggregation: sum, window_days: 4,
-     preferred_direction: increase}
+     preferred_direction: increase, description: "Spend per unit over four days"}
   - {name: bought, type: conversion, entity: user, fact: paid, window_days: 2,
      preferred_direction: decrease}
-  - {name: back, type: retention, entity: user, fact: seen, threshold_days: [2, 4]}
+  - {name: back, type: retention, entity: user, fact: seen, threshold_days: [2, 4],
+     description: " "}
   - name: per_visit
     type: ratio
     preferred_direction: increase
@@ -1617,6 +1618,7 @@ metrics:
     denominator: {fact: seen, window_days: 4}
 experiments:
   - name: checkout
+    description: Whether the new checkout changes spend
     exposure: log
     unit: user
     start: 2025-03-03
@@ -1645,6 +1647,15 @@ def written(tmp_path, text: str = FILES):
 
 def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs):
     held = incr.warehouse.load(written(tmp_path), con)
+    told = "Spend per unit over four days"
+    assert held.description("checkout") == "Whether the new checkout changes spend"
+    assert {one.name: one.description for one in held.spec("checkout").metrics} == {
+        "spend": told,
+        "spend (plain)": told,
+        "bought": None,
+        "back": None,
+        "per_visit": None,
+    }
     log, events = logs
     paid, seen = (
         measure.Events(events.table.filter(_.kind == kind), time="ts") for kind in ("paid", "seen")
