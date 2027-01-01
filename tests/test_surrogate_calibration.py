@@ -71,9 +71,13 @@ def test_each_arm_of_an_experiment_counts_as_a_share_of_it_in_the_spread():
     assert twice.spread == pytest.approx(learn(_hand(), 0.05, "diff").spread, rel=1e-9)
 
 
-def test_one_exact_arm_does_not_cost_the_others_their_slope():
-    exact = _arms(X, Y, 0.010, 0.012, c=0.010 * 0.012)[:1]
-    assert learn(exact + _arms(X, Y, 0.010, 0.012)[1:], 0.05).reason is None
+def test_an_outcome_that_is_a_multiple_of_the_index_has_that_slope():
+    # No user has noise about the line, as in a made-up table; then one ordinary experiment more.
+    exact = _arms(X, np.multiply(2, X), 0.010, 0.020, c=0.010 * 0.020)
+    found = learn(exact, 0.05)
+    assert (found.slope, found.lower, found.upper) == pytest.approx((2.0, 2.0, 2.0), abs=1e-6)
+    mixed = learn(exact[:11] + _arms(X, np.multiply(2, X), 0.010, 0.030)[11:], 0.05)
+    assert (mixed.slope, mixed.lower, mixed.upper) == pytest.approx((2.0, 2.0, 2.0), abs=1e-3)
 
 
 def test_an_arm_with_a_larger_error_weighs_less():
@@ -100,8 +104,6 @@ def test_an_arm_with_a_larger_error_weighs_less():
             ),
             "one_experiment_carries_it",
         ),
-        # A score whose every user has an outcome of twice it: no noise is left about the line.
-        (_arms(X, np.multiply(2, X), 0.010, 0.020, c=0.010 * 0.020), "outcome_follows_the_index"),
     ],
 )
 def test_a_history_that_teaches_no_slope_says_why(arms, reason):

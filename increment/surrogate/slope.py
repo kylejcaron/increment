@@ -26,7 +26,6 @@ REASONS = {
     "one_experiment_carries_it": (
         "one experiment alone moved the index enough to tell one; another that did would give one"
     ),
-    "outcome_follows_the_index": "the outcome is an exact multiple of the index",
 }
 
 
@@ -75,6 +74,12 @@ def spread_mean(residuals2, variances, arms, df: int) -> float:
     return integrate.quad(cdf, -120.0, 120.0, epsabs=0.0, epsrel=1e-10, limit=200)[0]
 
 
+def _noise(b, t):
+    """The sampling variance of each arm's `y - b x`; never 0, as an exact multiple would have it."""
+    _, sx, _, sy, c = t
+    return np.maximum(sy * sy - 2 * b * c + b * b * sx * sx, 1e-9 * sy * sy)
+
+
 def _estimate(t, idx):
     """The slope of the arms `t` (rows x, sx, y, sy, c), whose experiments are `idx`, and the
     ratio D / σ that says whether they moved the index beyond its noise.
@@ -87,7 +92,7 @@ def _estimate(t, idx):
     sx2, n = sx * sx, len(x)
     w = 1 / (sy * sy)
     b0 = np.sum(w * (x * y - c)) / np.sum(w * (x * x - sx2))
-    v = sy * sy - 2 * b0 * c + b0 * b0 * sx2
+    v = _noise(b0, t)
     r = y - b0 * x
     wv = 1 / v
     spare = wv.sum() - (wv * wv).sum() / wv.sum()
@@ -104,12 +109,9 @@ def _fit(names, t, scale: str, alpha: float) -> Slope:
     """The slope from these arms, with its reason where none is learned."""
     groups, idx, counts = np.unique(names, return_inverse=True, return_counts=True)
     K = len(groups)
-    x, sx, y, sy, c = t
-    sx2 = sx * sx
+    x, y = t[0], t[2]
     if K < FEWEST:
         return Slope(scale, K, len(x), *(None,) * 5, "too_few_experiments")
-    if np.all(c * c >= (1 - 1e-9) * (sx * sy) ** 2):  # no arm has noise about its line
-        return Slope(scale, K, len(x), *(None,) * 5, "outcome_follows_the_index")
     b, ratio = _estimate(t, idx)
     if ratio <= stats.norm.isf(alpha / 2):
         return Slope(scale, K, len(x), *(None,) * 5, "index_barely_moved")
@@ -119,9 +121,8 @@ def _fit(names, t, scale: str, alpha: float) -> Slope:
     left = np.array([one for one, _ in left_out])
     se = math.sqrt((K - 1) / K * np.sum((left - left.mean()) ** 2))
     q = stats.t.isf(alpha / 2, K - 1)
-    v = sy * sy - 2 * b * c + b * b * sx2
     r = y - b * x
-    spread = math.sqrt(spread_mean(r * r, v, counts[idx], K - 1))
+    spread = math.sqrt(spread_mean(r * r, _noise(b, t), counts[idx], K - 1))
     return Slope(
         scale, K, len(x), float(b), float(se), float(b - q * se), float(b + q * se), float(spread)
     )
@@ -162,10 +163,11 @@ def held(
         fit = _fit(names[rest], t[:, rest], scale, alpha)
         if fit.reason is not None:
             continue
-        x, sx, y, sy, c = t[:, mine]
+        x, sx, y = t[:3, mine]
         q = stats.t.isf(alpha / 2, fit.experiments - 1)
-        v = sy * sy - 2 * fit.slope * c + fit.slope**2 * sx * sx
-        half = q * np.sqrt(v + (x * x + sx * sx) * fit.se**2 + fit.spread**2)
+        half = q * np.sqrt(
+            _noise(fit.slope, t[:, mine]) + (x * x + sx * sx) * fit.se**2 + fit.spread**2
+        )
         inside += int(np.sum(np.abs(y - fit.slope * x) <= half))
         read += int(np.sum(mine))
     return (inside, read, len(names)) if read else None
