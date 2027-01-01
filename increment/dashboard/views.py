@@ -144,7 +144,7 @@ def of_data(
     if explore and not columns:
         views.missing.append(Missing((SEGMENTS,), "no column was named", "by='<column>'"))
     if explore and named and not picked:
-        route = "trend='daily', or leave trend= out for all three"
+        route = "trend='daily', or leave trend= out for the default trends"
         views.missing.append(Missing((DAYS, SPLIT_DAYS), "no trend was asked for", route))
     return views
 

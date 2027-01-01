@@ -603,11 +603,11 @@ def test_a_reader_is_told_that_no_day_and_no_early_look_decides():
 
 
 def test_no_trend_asked_leaves_the_days_out_and_the_page_says_why():
-    shown = read(*panel(), parts=["explore"]).held["explore"]
+    shown = read(*panel(), by="country", parts=["explore"]).held["explore"]
     assert "Cumulative" in shown and "Daily" in shown
-    page = read(*panel(), trend=[], parts=["explore", "health"]).held
-    assert "Cumulative" not in page.get("explore", "") and "Daily" not in page.get("explore", "")
-    said = page["health"].partition("Not on this page")[2]
+    page = read(*panel(), by="country", trend=[], parts=["explore", "health"]).held
+    body, _, said = page["explore"].partition("Not on this page")
+    assert "Cumulative" not in body and "Daily" not in body
     assert "Effects by day" in said and "no trend was asked for" in said
 
 
