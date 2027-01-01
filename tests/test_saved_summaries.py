@@ -153,6 +153,9 @@ KINDS = {
     "uptake": of_units(Y, HIT, ADJUSTED, design=UPTAKE),
     "uptake and a ratio": of_units(Y, RATIO, design=incr.Encouragement(uptake="took")),
     "uptake over clusters": of_units(Y, design=incr.Encouragement(uptake="took", cluster="shop")),
+    "uptake over clusters by a segment": of_table(
+        Y, design=incr.Encouragement(uptake="took", cluster="shop"), by=["land"]
+    ),
     "one arm": of_units(Y, HIT, data=UNITS.filter(pl.col("arm") == "a")),
     "an arm without a value": of_units(
         *GAPS[::2],

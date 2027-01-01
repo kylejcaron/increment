@@ -282,8 +282,15 @@ class _UnitStatement:
                 units=units,
                 cubed=self.cubed,
             )
-            if not all(one.clusters for one in self.asked):
+            if not clustered:
                 parts.append(self.sums.of(units, "whole"))
+            elif any(not one.clusters for one in self.asked):
+                # Of clusters, the requests that keep no cluster rows are summed over clusters: for
+                # the whole, and for each split, which holds one column.
+                parts.append(self.sums.of(units, "whole", []))
+                parts += [
+                    self.sums.of(units, f"cut_{at}", [name]) for at, name in enumerate(self.by, 1)
+                ]
             parts += self.sums.clusters(units)
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
         day = None if clustered else self.entry_day()
@@ -319,7 +326,18 @@ class _UnitStatement:
         part = found["part"]
         splits = [f"split_{at}" for at in range(len(self.by))]
         clusters = [f"clusters_{at}" for at in range(len(self.by) + 1)]
-        names = ("facts", "arms", "entered", "units", "whole", *clusters, *splits, *self.trends)
+        cuts = [f"cut_{at}" for at in range(1, len(self.by) + 1)]
+        names = (
+            "facts",
+            "arms",
+            "entered",
+            "units",
+            "whole",
+            *cuts,
+            *clusters,
+            *splits,
+            *self.trends,
+        )
         parts = {name: found.filter(pa.compute.equal(part, name)) for name in names}
         self.fact = parts["facts"].to_pylist()[0]
         self.arm_rows = parts["arms"].to_pylist()
@@ -449,8 +467,13 @@ class _UnitStatement:
             rows = [row for row in parts[trend].to_pylist() if self.shown(row["date"])]
             for by in (None, *self.by):
                 trends[trend, by] = self.sums.moments(rows, by)
-        splits = {by: self.sums.moments(whole, by) for by in self.by}
-        if self.cluster is not None:  # empty parts where no request keeps rows
+        if self.cluster is None:
+            splits = {by: self.sums.moments(whole, by) for by in self.by}
+        else:
+            splits = {
+                by: self.sums.moments(parts[f"cut_{at}"].to_pylist(), by)
+                for at, by in enumerate(self.by, 1)
+            }
             sums |= self.sums.of_clusters(parts["clusters_0"], None)
             for at, by in enumerate(self.by, 1):
                 splits[by] |= self.sums.of_clusters(parts[f"clusters_{at}"], by)

@@ -141,6 +141,8 @@ A segment's label is the text of the trait; Booleans are `true` and `false`.
 
 Values are summed within a cluster, then §3.1 runs over clusters with the pair (total, size), or (total, total of the denominator) for a ratio (`bld:2480-2540`). The size, or the denominator, always stands second; an encouragement's uptake comes after it. Refused: a unit whose rows have two labels, a null label, a cluster with units in two arms (`itg:62-81`, `itg:158-191`).
 
+A summary's whole row and each row of its `by=` columns are made from a row per cluster in that grouping, so a cluster with units in two segments counts once in each row. This is the dataframe's rule. A cross-tab of clusters by segment counts such a cluster once per segment, so it is not used for a clustered summary. The warehouse adds up each grouping itself; only a metric with a covariate has its cluster rows fetched.
+
 ### 3.5 Order of rows
 
 DuckDB splits a table over threads, and a plain float sum depends on the split. The new query adds residuals with `fsum` (compensated), so a sum moves in the last digit only; that is within 1e-12. A quantile ranks units, where equal totals must stay equal, so totals that are fetched per unit are rounded to 15 significant digits.
