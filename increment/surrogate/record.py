@@ -6,7 +6,6 @@ from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 import numpy as np
-from scipy import integrate, special
 
 from increment import pool
 from increment.cells import REASONS, Note
@@ -14,6 +13,8 @@ from increment.errors import check_choice
 from increment.metrics import conflict
 from increment.numerics import critical
 from increment.result import as_plain
+from increment.surrogate.slope import REASONS as SLOPE_REASONS
+from increment.surrogate.slope import Slope, learn, numbers, spread_mean
 from increment.tables import Piece, Printed, as_frame
 
 CALLS = ("higher", "lower", "inconclusive")
@@ -104,21 +105,6 @@ def _compared(one: TenthGap) -> bool:
     return one.gap_se is not None and min(one.n_control, one.n_treatment) >= _TENTH_FEWEST
 
 
-def _spread_mean(residuals2: np.ndarray, variances: np.ndarray, df: int) -> float:
-    """The mean of the confidence distribution of the spread between experiments: the chi-square cdf
-    of the sum of residual^2 / (variance + t), integrated over t from 0. It has no end below df 3.
-    """
-    # In log units of the problem's own scale, so it is accurate at any size of error. The integrand
-    # decays like e^x below and e^(-x/2) above, so +-120 is past double precision.
-    scale = float(variances.max() + residuals2.sum() / df)
-
-    def cdf_at(x: float) -> float:
-        t = scale * np.exp(x)
-        return float(special.chdtr(df, np.sum(residuals2 / (variances + t)))) * t
-
-    return integrate.quad(cdf_at, -120.0, 120.0, epsabs=0.0, epsrel=1e-10, limit=200)[0]
-
-
 def _pooled(gaps: list[tuple[float, float]], alpha: float, beyond: float | None) -> Pooled:
     """Gaps, each with its error, pooled; below `pool.FEWEST` of them, their count alone."""
     if len(gaps) < pool.FEWEST:
@@ -202,10 +188,15 @@ class IndexCheck(Printed):
         _, mean, lower, upper, *_ = _pooled(gaps, self.alpha, None)
         y, se = np.array(gaps).T
         df = len(gaps) - 1
-        spread = math.sqrt(_spread_mean((y - mean) ** 2, se**2, df))
+        spread = math.sqrt(spread_mean((y - mean) ** 2, se**2, np.ones(len(gaps)), df))
         half = math.hypot((upper - lower) / 2, critical(self.alpha / 2, df) * spread)
         low, high = mean - half, mean + half
         return (low, high) if scale == "diff" else (math.expm1(low), math.expm1(high))
+
+    def slope(self) -> Slope:
+        """The outcome's effects against the index's, learned from the arms of past experiments
+        on the lift where any has one; its interval and spread. This row does not use it."""
+        return learn(self.arms, self.alpha)
 
     def uneven(self) -> tuple[int, int]:
         """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two
@@ -255,7 +246,7 @@ class IndexCheck(Printed):
         carry = "carries" if doubted == 1 else "carry"
         more = f"{doubted} of {len(self.experiments)} checked {carry} a note of the reading: print(index.check)"
         tenths = self._tenths_said() if self.uneven()[1] >= pool.FEWEST else ""
-        parts = (self.finding(), tenths, doubted and more, self.outliers())
+        parts = (self.finding(), tenths, doubted and more, self._slope_said(), self.outliers())
         return "; ".join(filter(None, parts))
 
     def _tenths_said(self) -> str:
@@ -282,6 +273,58 @@ class IndexCheck(Printed):
     def _shown_scale(self) -> str:
         """The scale that the arms are counted on."""
         return "lift" if self._beyond("lift")[1] else "diff"
+
+    def _slope_sentence(self, fit: Slope) -> str:
+        """What the slope says of the outcome against the index, with its interval, the spread of
+        the experiments about it, and what it holds on; "" when no slope is learned."""
+        if fit.slope is None:
+            return ""
+        what = "lift" if fit.scale == "lift" else "difference"
+        spread = _size(fit.spread, fit.scale)
+        clause = "it holds only if the experiments were not kept for their results"
+        if fit.one_way:
+            calls = {one.index_call for one in self.arms if numbers(one, fit.scale) is not None}
+            way = {"higher": "up", "lower": "down"}[calls.pop()]
+            clause = (
+                f"every one of them moved the index {way} beyond its noise, and if they were kept "
+                "because it did, the slope leans toward 1"
+            )
+        return (
+            f"across {fit.experiments} past experiments the outcome's {what} was {fit.slope:.2f} "
+            f"times the index's ({fit.lower:.2f} to {fit.upper:.2f}); allowing for what so few "
+            f"experiments cannot rule out, one experiment may lie about {spread} from that line; "
+            f"{clause}, for changes like the checked ones, in size and kind"
+        )
+
+    def _slope_said(self) -> str:
+        """The slope's sentence as the note quotes it, which says the row does not use it."""
+        sentence = self._slope_sentence(self.slope())
+        return f"{sentence}; this row does not use it" if sentence else ""
+
+    def _slope_lines(self) -> list[str]:
+        """The slope with what it holds on, and the smallest index effect it can show; or why none
+        is learned."""
+        fit = self.slope()
+        if fit.slope is None:
+            return [
+                f"no slope is learned from these experiments: {SLOPE_REASONS[fit.reason]}; more "
+                "past experiments, or ones that moved the index further, would give one"
+            ]
+        lines = [self._slope_sentence(fit)]
+        what = "lift" if fit.scale == "lift" else "difference"
+        if fit.held is not None:
+            inside, read = fit.held
+            lines.append(
+                "left out one experiment at a time and read from the others, "
+                f"{inside} of {read} past arms had the outcome's {what} inside the interval"
+            )
+        if (least := fit.least_effect(self.alpha)) is not None:
+            shown = f"{math.expm1(least):.1%}" if fit.scale == "lift" else f"{least:.3g}"
+            lines.append(
+                f"an index {what} under {shown} cannot be told from no long-term effect at any "
+                "number of users"
+            )
+        return lines
 
     def to_frame(self, of: str = "experiments", backend: str | None = None) -> Any:
         """One row per experiment, with its gap on both scales, or with `of="tenths"` one row per
@@ -377,7 +420,7 @@ class IndexCheck(Printed):
             )
         if outliers := self.outliers():
             lines.append(f"{outliers}; by chance about {self.alpha:.0%} of arms would")
-        return lines
+        return lines + self._slope_lines()
 
     def _calls(self) -> list[Piece]:
         """The calls of the outcome against those of the index, and how often they agree."""
@@ -411,8 +454,13 @@ class IndexCheck(Printed):
 def _differ(pooled: Pooled, alpha: float, size: str) -> str:
     """How the experiments' gaps differ: a size only where the test finds more than chance."""
     if pooled.q_p_value >= alpha or not pooled.spread:
-        return "the experiments differ by no more than chance can explain"
+        return "the experiments' gaps differ by no more than chance can explain"
     return f"beyond chance, the gap differs between experiments by about {size}"
+
+
+def _size(spread: float, scale: str) -> str:
+    """A spread about a line on the lift as a percent, on the difference as it is."""
+    return f"{math.expm1(spread):.1%}" if scale == "lift" else f"{spread:.3g}"
 
 
 def _ends(low: float, high: float, digits: str) -> str:
