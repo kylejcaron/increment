@@ -141,8 +141,8 @@ def _measure(cells: tuple[Cell, ...], runs: int, rng: np.random.Generator) -> di
     return found
 
 
-# The calendar case: 5,000 users an arm entering on days 0 to 2, with the rate halved, no late
-# factor, and a lift of 20% on calendar days 7 to 13 against 5% on the others.
+# The calendar case: 5,000 users an arm entering on days 0 to 2, with the rate set so that half
+# the first weeks are zero, and a lift of 20% on calendar days 7 to 13 against 5% on the others.
 CALENDAR_USERS = 5_000
 CALENDAR_ENTRY = np.arange(3)
 
