@@ -76,7 +76,7 @@ class Traffic:
         day = int(np.searchsorted(entered, units)) + 1
         if day > len(entered):
             reason = f"{len(entered)} days bring {math.floor(entered[-1]):,} units, and the plan "
-            route = "a table of more days, a larger share enrolled, or a larger effect"
+            route = "a larger effect, more users a week, or a table of more days"
             reason += f"needs {math.ceil(units):,}"
             refuse("out_of_range", field="traffic", value=self, route=route, reason=reason)
         return day
@@ -84,7 +84,7 @@ class Traffic:
 
 def days_for(traffic: Traffic, units: int, expected: float | None, wait: int) -> dict[str, int]:
     """A plan's days by its fields' names: until `units` are in and, `wait` days later, their last
-    window is over, in whole weeks; with looks the most days, and those of the units `expected`."""
+    window is over, in whole weeks; with looks the most days, and those for the units `expected`."""
     days = traffic.day_of(units) + wait
     if expected is None:
         return {"days": WEEK * math.ceil(days / WEEK)}
@@ -136,7 +136,7 @@ def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarr
     column = frame[date]
     if getattr(column.dtype, "time_zone", None):  # on its day in UTC, as a warehouse counts it
         column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
-    day, unit_of = entry_line(column).number.astype(np.int64), numbered(frame[unit])
+    day, unit_of = entry_line(column, "date").number.astype(np.int64), numbered(frame[unit])
     first = np.full(unit_of.max() + 1, day.max())
     np.minimum.at(first, unit_of, day)
     return np.append(first, day.max()), np.append(np.ones(len(first)), 0.0)
@@ -148,4 +148,4 @@ def _stored(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray]
     if not len(found):
         return np.empty(0, int), np.empty(0)
     column = nw.from_native(found["day"], series_only=True)
-    return entry_line(column).number.astype(np.int64), found["new"].to_numpy()
+    return entry_line(column, "date").number.astype(np.int64), found["new"].to_numpy()

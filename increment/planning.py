@@ -48,7 +48,6 @@ from increment.traffic import Traffic, days_for, units_in
 # The words this module serves; any other names a unit with a `solve` and a `baseline`.
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
-UNDATED = {"segment_pair", "switchback"}  # baselines and designs whose plans have no days
 
 
 class Others(TypedDict, total=False):
@@ -338,7 +337,7 @@ class Plan:
     pilot_units: int | None = None  # what the baseline was read from; None: typed
     pilot_clusters: int | None = None
     days: int | None = None  # with traffic=: whole weeks, to the end of the last window
-    days_expected: int | None = None  # with looks, the days on average when the experiment stops
+    days_expected: int | None = None  # with looks: those until `n_expected` users are in
     notes: tuple[Note, ...] = field(default=(), hash=False)  # cautions about a plan that stands
 
     @property
@@ -743,7 +742,7 @@ def _in_weeks(
         return
     spec, baseline, metric = asked["spec"], asked["baseline"], asked["metric"]
     clustered = getattr(baseline, "cluster_size", None) or getattr(spec.design, "cluster", None)
-    if clustered or {baseline.kind, spec.design.kind, metric and metric.kind} & UNDATED:
+    if clustered or {baseline.kind, spec.design.kind, metric and metric.kind} & _units.UNDATED:
         reason = "more days bring no more stores, cycles or sessions of their own"
         route = "without traffic= and weeks="
         refuse("unsupported", field="traffic", value=traffic, route=route, reason=reason)

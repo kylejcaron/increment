@@ -99,7 +99,7 @@ def _at_midnight(column: nw.Series) -> bool:
     return bool((times == times.astype("datetime64[D]")).all())
 
 
-def entry_line(column: nw.Series) -> DayLine:
+def entry_line(column: nw.Series, role: str = "exposed") -> DayLine:
     """The day each unit entered, for counting arms by day, of a column without nulls. A time with a
     zone counts on its day in UTC, as in a warehouse, unless all are midnight in their zone; a text on
     the day it begins with, and a part of a day as that day.
@@ -108,9 +108,9 @@ def entry_line(column: nw.Series) -> DayLine:
         column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
     elif column.dtype == nw.String and len(column) and ISO.match(column[0]):
         column = column.str.slice(0, 10)
-    line = read_line(column, "exposed")
+    line = read_line(column, role)
     # Within a time in seconds, say, an arm may be written at once.
-    _check_counted(line, "exposed", column)
+    _check_counted(line, role, column)
     return line._replace(number=np.floor(line.number)) if line.number.dtype.kind == "f" else line
 
 

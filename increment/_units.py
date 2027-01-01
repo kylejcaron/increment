@@ -44,6 +44,9 @@ WRITTEN = {
     "switchback": "a switchback schedule as design=",
 }
 
+# The kinds of baseline and design whose plans have no days.
+UNDATED = frozenset(("segment_pair", "switchback"))
+
 # The names reached as `incr.<name>` -> their module, loaded at first use.
 NAMESPACES = {
     "assignment": "increment.assignment",
