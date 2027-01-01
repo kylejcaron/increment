@@ -624,6 +624,17 @@ def test_a_number_of_many_values_is_cut_at_a_decile_of_all_units():
     assert [one.units for one in w.segments] == [220, 320, 260]
 
 
+def test_a_number_of_ten_values_is_cut_at_each_value():
+    # Deciles of ten equal groups never cut at the tenth value; here a leads below 10, b at 10.
+    def yes(value, arm):  # 80 of 100 say yes for the leader, 20 for the other arm
+        return 80 if (arm == "a") == (value < 10) else 20
+
+    w = bandit_weights(by_visits(range(1, 11), yes), **SAID, vary_by=["visits"])
+
+    assert [one.segment for one in w.segments] == ["visits<10", "visits>=10"]
+    assert [one.units for one in w.segments] == [1800, 200]
+
+
 def visited(cells):
     """A table from (visits, n, cost_a, cost_b) cells: n units an arm; half of each arm's costs
     are 3 under its average and half 3 over. `visits` may be None (missing)."""
