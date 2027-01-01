@@ -60,6 +60,13 @@ def check(spec: Spec) -> None:
 
 def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
     own = written(metric)
+    if exact and metric.kind == "ratio":
+        shares = {one.columns for one in spec.metrics if one.kind == "conversion"}
+        if all((column,) in shares for column in metric.columns):  # a funnel's rate
+            reason = "the exact method tests conversions only, and a funnel's rates are ratios"
+            route = "sequential=incr.Sequential(method='asymptotic') or, for its shares alone, "
+            route += "metrics=[m for m in incr.funnel(...) if m.kind == 'conversion']"
+            _refuse("metrics", metric.name, route, reason)
     if metric.kind not in ("mean", "ratio", "conversion", "long_term"):
         reason = "it is read once, at the end"
         _refuse("metrics", metric.name, f"without {own}", reason)

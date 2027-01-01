@@ -34,6 +34,7 @@ from increment.table_checks import (
     check_copied,
     check_uptake_days,
     gap_routes,
+    one_row_each,
     refuse_copy,
     refuse_itself,
     refuse_split,
@@ -813,7 +814,9 @@ class _LazyTable(_UnitStatement):
         if spec.unit is not None and fact["units"] < fact["rows"]:
             find = f"data.filter(ibis._.count().over(group_by={column['unit']!r}) > 1)"
             details = {"repeated_rows": fact["rows"] - fact["units"], "find": find}
-            route = "a table with one row per unit or date='<the column of each row's day>'"
+            route = one_row_each(
+                "a table with one row per unit", getattr(spec.design, "cluster", None)
+            )
             refuse(
                 "duplicate_units", field="unit", value=column["unit"], route=route, details=details
             )

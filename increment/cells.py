@@ -131,6 +131,7 @@ NOTES = {
     "denominator",
     "power_off_test": "a plan's power from the formula was measured away from the test's for "
     "this law",
+    "unsupported_schedule": "a schedule cannot support the comparison",
     "draws_near_level": "the p-value of this row is within twice its standard error of the level, "
     "so it is borderline",
     "not_checked": "no past experiment has checked the surrogate index behind a row",

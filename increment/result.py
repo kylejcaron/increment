@@ -2,7 +2,7 @@
 
 import math
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from datetime import date as Date
 from functools import partial
@@ -236,7 +236,7 @@ class Result(Printed):
             )
         means = cells.DECISION_REASONS | cells.REASONS  # a statistic of your own has its own words
         found += [f"{code}: {means[code]}" for code in dict.fromkeys(said) if code in means]
-        return [*found, *map(str, self.notes)]
+        return [*found, *_noted(self.notes)]
 
     def _on_prediction(self) -> list[str]:
         """That a verdict rests on a long-term metric, where one was reached and does."""
@@ -270,6 +270,19 @@ class Result(Printed):
         the notes.
         """
         return [*as_told(self.rows, self.columns()), *self._remarks()]
+
+
+def _noted(notes: Iterable[cells.Note]) -> list[str]:
+    """Each note's line; one that several metrics share is printed once, with all their names."""
+    shared: dict[tuple, list[cells.Note]] = {}
+    for note in notes:
+        about = note.metric is None, note.arm, note.segment, note.date
+        shared.setdefault((note.code, note.message, *about), []).append(note)
+    lines = []
+    for same in shared.values():
+        names = ", ".join(dict.fromkeys(one.metric for one in same if one.metric is not None))
+        lines.append(str(replace(same[0], metric=names or None)))
+    return lines
 
 
 def _at_floor(p_value: float | None) -> bool:

@@ -517,8 +517,16 @@ def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -
     """
     if getattr(spec.design, "cluster", None) is None:
         return
-    given = {name: getattr(spec, name) for name in ("date", "trend")}
-    faults = [(name, value, f"without {name}=") for name, value in given.items() if value]
+    faults = []
+    if spec.date or spec.trend:
+        # A table of days has more rows than units: dropping date= alone does not mend it.
+        windowed = any(metric.days is not None for metric in spec.metrics or ())
+        given = {"date": spec.date, "trend": spec.trend, "days": windowed}
+        without = " and ".join(f"{name}=" for name, value in given.items() if value)
+        route = f"without {without}, on a table with one row per unit"
+        route += ", its days in the window added up" if windowed else ""
+        name = "date" if spec.date else "trend"
+        faults.append((name, given[name], route))
     for metric in spec.metrics or ():
         if metric.adjusted and spec.design.kind != "randomized":
             columns = ", ".join(metric.covariates)
@@ -547,6 +555,8 @@ def _check_sequential(spec: Spec) -> None:
     design, reason = spec.design, "looks need each unit drawn on its own, at planned shares"
     value = getattr(design, "scheme", design.kind)
     if value != "independent":
+        # A switchback has no scheme to name: show the looks that were asked for.
+        value = repr(spec.sequential) if design.kind == "switchback" else value
         route = "without sequential="
         refuse("unsupported", field="sequential", value=value, route=route, reason=reason)
     if design.allocation is None:

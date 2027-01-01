@@ -11,6 +11,8 @@ import pytest
 
 import increment as incr
 
+from .warehouse_support import connect
+
 FIRST = date(2025, 3, 1)
 KEYS = {"arm": "arm", "control": "c", "unit": "unit", "date": "day", "exposed": "seen"}
 # arm, exposure and value on days 1 to 4; None is a day without a row. Each unit is there twice.
@@ -682,3 +684,45 @@ def test_what_cannot_be_read_by_day_is_refused_with_a_route(code, field, change,
     assert (error.code, error.field) == (code, field) and error.route
     for copied in (copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
         assert (type(copied), copied.code, str(copied)) == (type(error), code, str(error))
+
+
+@pytest.mark.parametrize("call", ["analyze", "from_data"])
+def test_whole_clusters_of_a_table_of_days_are_sent_to_one_row_per_unit(call):
+    place = pl.col("unit").rank("dense").over("arm") // 4
+    days = random_table().with_columns(shop=pl.format("{}-{}", "arm", place))
+    given = {"arm": "arm", "control": "c", "unit": "unit"}
+    given["design"] = incr.Randomized(cluster="shop", allocation={"c": 0.5, "t": 0.5})
+
+    def ask(data, metrics, **keys):
+        if call == "analyze":
+            return incr.analyze(data, metrics=metrics, **keys)
+        return incr.Baseline.from_data(data, *metrics, **keys)
+
+    dated = given | {"date": "day", "exposed": "seen"}
+    with pytest.raises(incr.Unsupported) as refused:
+        ask(days, metrics=[incr.mean("y", days=7)], **dated)
+    assert "one row per unit" in refused.value.route
+    assert "without date= and days=" in refused.value.route
+    summed = (
+        days.filter((pl.col("day") - pl.col("seen")).dt.total_days().is_between(0, 6))
+        .group_by("unit", "arm", "shop", maintain_order=True)
+        .agg(pl.col("y").sum())
+    )
+    assert ask(summed, metrics=[incr.mean("y")], **given)
+    # Without date= and days= the table of days itself is not offered date= again.
+    with pytest.raises(incr.InvalidData) as again:
+        ask(days, metrics=[incr.mean("y")], **given)
+    assert "date=" not in again.value.route.replace("without date=", "")
+
+
+@pytest.mark.integration
+def test_a_warehouse_table_of_days_under_clusters_is_not_offered_date():
+    place = pl.col("unit").rank("dense").over("arm") // 4
+    days = random_table().with_columns(shop=pl.format("{}-{}", "arm", place))
+    table = connect().create_table("days", days)
+    design = incr.Randomized(cluster="shop", allocation={"c": 0.5, "t": 0.5})
+    given = {"arm": "arm", "control": "c", "unit": "unit", "design": design}
+    with pytest.raises(incr.InvalidData) as refused:
+        incr.analyze(table, metrics=[incr.mean("y")], **given)
+    assert refused.value.code == "duplicate_units"
+    assert "date=" not in refused.value.route

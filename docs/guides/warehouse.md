@@ -203,7 +203,69 @@ A user whose days are not over is empty in that table, not zero. If there are an
 
 `incr.warehouse.sql(data, plan)` is the query as text.
 
+**Looks.** A plan with `sequential=` is read from the log as it fills; each later call gets the look before it:
+
+```python
+from dataclasses import replace
+
+looks = plan.replace(
+    design=incr.Randomized(allocation={"old": 0.5, "new": 0.5}),
+    sequential=incr.Sequential(method="asymptotic", expected_units=4000),
+)
+first = incr.analyze(replace(data, observed_through="2025-03-11"), looks)
+incr.analyze(data, previous=first)  # later: the same log, three days further
+```
+```text
+metric      arm  effect   effect_lower  effect_upper  finding
+spend       new  0.1242   0.0712        0.1799        higher
+paid_later  new  -0.0006  -0.0331       0.0331        inconclusive
+effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
+arm sizes: consistent with each unit drawn on its own at these shares
+```
+
 **Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place. A metric's `window_days: 7` is `days=7`, and `window_days: [21, 28]` is `band=(21, 28)`; for a conversion from a later day, write `type: retention` with `threshold_days:`; a ratio's numerator and denominator may each have their own, and need a window both or neither. An experiment's `breakouts:` are checked and named when you print `definitions`, but no call reads them unasked: `incr.analyze(..., by="country")`, one at a time. A metric's `description:` is shown on the dashboard when a reader clicks it. An experiment's goes under the title: `incr.dashboard.show(..., description=definitions.description("checkout"))`.
+
+A whole file, with one metric:
+
+```python
+from pathlib import Path
+
+Path("plain").mkdir()
+_ = Path("plain/checkout.yaml").write_text("""
+fact_sources:
+  - name: payments
+    sql: SELECT *, 'paid' AS event FROM payments
+    timestamp_column: paid_at
+    entities: [user_id]
+    facts: [{name: paid, column: amount}]
+exposures:
+  - {name: seen, sql: "SELECT user_id AS unit_id, seen_at AS ts, arm AS group_id FROM exposures"}
+metrics:
+  - {name: spend, type: mean, entity: user_id, fact: paid, aggregation: sum, window_days: 7, preferred_direction: increase}
+experiments:
+  - name: checkout
+    exposure: seen
+    unit: user_id
+    start: 2025-03-03
+    end: 2025-03-07
+    observation_end: 2025-03-14
+    control_group: old
+    allocation: {old: 0.5, new: 0.5}
+    plan: {primary: spend}
+""")
+plain = incr.warehouse.load("plain", con)
+incr.analyze(plain.exposures("checkout"), plain.spec("checkout"))
+```
+```text
+metric  arm  control  treatment  effect  effect_lower  effect_upper  p_value   finding
+spend   new  52.6350  59.9330    0.1387  0.1016        0.1770        1.79e-14  better
+effects are lifts, relative to control; 95% intervals
+decision: pass
+arm sizes: consistent with each unit drawn on its own at these shares
+```
+
+Such files take no funnel yet: read one from an `incr.Exposures` in code, as in the funnel example above.
 
 **Which warehouses.** DuckDB and PostgreSQL are tested with every change. Snowflake and BigQuery are tested before a release, by fewer tests: each kind of measure, means, ratios, conversions, covariates, segments, clusters, looks, days since exposure, switchbacks, definitions in files and saved results have to give what the same data give as a dataframe. Other warehouses that Ibis reaches are not tested.
 
