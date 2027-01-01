@@ -217,9 +217,8 @@ def _jackknife(
     sx, sy = sum(forecast), sum(outcome)
     sxx, sxy = math.sumprod(forecast, forecast), math.sumprod(forecast, outcome)
     determinant = n * sxx - sx * sx
-    if (
-        determinant <= Fraction(redraw.EPS) * n * sxx
-    ):  # alike up to rounding, as a redrawn fit is judged
+    # Alike up to rounding, as a redrawn fit is judged.
+    if determinant <= Fraction(redraw.EPS) * n * sxx:
         return _without(known, "constant_covariate")
     centre = unit * Fraction(sxx * sy - sx * sxy, determinant)
     point = nearest(centre)
