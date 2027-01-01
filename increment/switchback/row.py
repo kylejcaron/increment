@@ -67,7 +67,7 @@ def _cut(
     # The null is subtracted before anything is rounded: a margin may lie next to the estimate.
     off = found.centre - Fraction(test.null)
     lower, upper = interval(found.point, found.se, found.df, spent / 2.0)
-    p, decisive = _student_p(found, test), (lower, upper)  # a ratio or a forecast: as before
+    p, decisive = _student_p(found, test), (lower, upper)  # a ratio or a wide fixed count
     if found.pieces is not None:
         # An effect is ruled out only where the schedules and Student's t both rule it out: taking
         # one effect out of every treated window breaks the ties of rare events in line with the

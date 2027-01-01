@@ -295,7 +295,8 @@ No effect, at least 1,000 experiments a case; coverage of the 95% interval unles
 | share with p below 0.05: 4 × 2 at 0.5 / 6 × 1 | 4.5% / 4.9% | 5.1% / 3.8% |
 | share with p below 0.05: 4 × 2 / 8 × 1 at 0.8 | 13.9% / 18.0% | 0.1% / 0.0% |
 | coin 0.2, 92% zeros (t only) | 90.3% | 94.6% (a redraw test not shipped) |
-| forecast-adjusted mean, 8 × 1 at 0.8 | 84.9% | at least 98.7%, the schedules' alone |
+| forecast-adjusted mean, effect 1 sd, 8 × 1 / 8 × 4 at 0.8 (600 experiments) | 93.3% / 94.0% | 98.5% / 95.3% |
+| the same: a guardrail whose margin is the true effect passes | 9.8% / 10.7% | 1.8% / 5.7% |
 | fixed count of control, A and B, 8 × 1 / 20 × 6 | 99.1% / 95.2% | 99.0% / 93.8% |
 | the busy period: false difference, fixed count 4 of 5, 48 shared cycles | 7.1% | 3.1% |
 

@@ -347,6 +347,22 @@ def test_a_forecast_guardrail_of_eight_units_at_four_fifths_is_not_passed_on_the
     assert (row.p_value, row.finding) == (pytest.approx(want, rel=1e-9), "inconclusive")
 
 
+@pytest.mark.parametrize("better", ["lower", "higher"])
+def test_a_redrawn_forecast_fit_without_an_intercept_is_as_far_out_as_any(better):
+    """A store level plus one curve over the periods: every store's forecasts differ by the same 3
+    between its periods, so a redraw with all 8 stores, or all but one, in one order leaves the
+    forecast contrasts alike, and its fit no intercept. Those 2 + 16 of 256 schedules count on
+    either side, so no p-value falls below 18/256, however far out the effect."""
+    firsts = [1, 0, 1, 0, 1, 1, 0, 0]
+    forecast = np.repeat(np.arange(8.0), 2) + np.tile([0.0, 3.0], 8)
+    treated = np.array([("ba", "ab")[k][p] == "b" for k in firsts for p in (0, 1)])
+    effect = -20.0 if better == "lower" else 20.0  # far out on the side the guardrail tests
+    design, table = paired(firsts, forecast + 10 + effect * treated + NOISE)
+    table = table.with_columns(forecast=pl.Series(forecast), **CLOCKS)
+    guard = incr.mean("y", covariate="forecast", role="guardrail", better=better, margin_diff=1.0)
+    assert incr.analyze(table, design=design, metrics=[guard]).rows[0].p_value >= 18 / 256
+
+
 def at_any_null(panels, measure):
     """The estimate of arm b, and its row under a test of any null."""
     law, size = panels.law, (None if panels.law.shared else len(panels.units), panels.cycles)

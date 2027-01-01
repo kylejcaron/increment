@@ -388,8 +388,9 @@ def pieces(
     (_, contrast, scale), (rise, big_q) = draws.sums[measure.name], draws.sums[None]
     stat_p = contrast + float(centre / scale) * rise
     replicates = stat_p.shape[1]
+    far = None
     if measure.covariate:  # the intercept on forecast contrasts, which the schedule does not move
-        p, q, pp, pq, qq = _fitted(stat_p, big_q, draws.sums[measure.name, "forecast"][1])
+        p, q, pp, pq, qq, far = _fitted(stat_p, big_q, draws.sums[measure.name, "forecast"][1])
     else:
         p, q = stat_p.mean(axis=1), big_q.mean(axis=1)
         dp, dq = stat_p - p[:, None], big_q - q[:, None]
@@ -420,6 +421,7 @@ def pieces(
         recheck=recheck,
         ends={},
         centre=centre,
+        far=far,
     )
 
 
@@ -427,10 +429,14 @@ def _fitted(outcome: np.ndarray, moving: np.ndarray, forecast: np.ndarray) -> tu
     """Of each schedule, the intercept of the replicates' outcome contrasts `outcome + δ moving` on
     their forecast contrasts, as p + δq, and its jackknife variance (§3.2) as
     (pp + 2δ pq + δ² qq)/(n(n − 1)): the statistic of a mean, with the fit in place of the mean.
-    A fit that a lone forecast leaves undefined counts as far out as any."""
+    A fit whose forecasts are all alike, with or without one replicate, has no intercept; it counts
+    as far out as any, as the observed one would be refused."""
     n = outcome.shape[1]
     sf, sff = forecast.sum(1, keepdims=True), (forecast * forecast).sum(1, keepdims=True)
     left_f, left_ff = sf - forecast, sff - forecast * forecast
+    # Alike up to rounding: a determinant within EPS of the forecasts' own squares.
+    alike = ((n * sff - sf * sf) <= EPS * n * sff)[:, 0]
+    alike |= ((n - 1) * left_ff - left_f * left_f <= EPS * (n - 1) * left_ff).any(axis=1)
 
     def intercepts(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         sx, sfx = x.sum(1, keepdims=True), (forecast * x).sum(1, keepdims=True)
@@ -444,8 +450,8 @@ def _fitted(outcome: np.ndarray, moving: np.ndarray, forecast: np.ndarray) -> tu
         (p, dp), (q, dq) = intercepts(outcome), intercepts(moving)
         k = (n - 1) ** 2  # n(n − 1) times the jackknife's (n − 1)/n
         parts = p, q, k * (dp * dp).sum(1), k * (dp * dq).sum(1), k * (dq * dq).sum(1)
-    bad = ~np.isfinite(sum(parts))
-    return tuple(np.where(bad, float(i == 0), one) for i, one in enumerate(parts))
+    far = alike | ~np.isfinite(sum(parts))
+    return (*(np.where(far, 0.0, one) for one in parts), far)
 
 
 def _centres(panel: Panel, arm: str) -> dict[str, Fraction]:
@@ -630,7 +636,7 @@ def p_value(pieces: Pieces, se: float, off: Fraction, side: str) -> float:
         hit = t >= observed - slack
     else:
         hit = t <= observed + slack
-    return _mass(pieces, hit)
+    return _mass(pieces, hit if pieces.far is None else hit | pieces.far)
 
 
 def _se(pieces: Pieces, se: float) -> float:
@@ -650,7 +656,8 @@ def limit_p(pieces: Pieces, se: float, side: str, toward: int) -> float:
     faster = (
         np.abs(q) * se * math.sqrt(n) >= np.sqrt(pieces.pp / (n - 1)) * (1 - TOL)
     ) | spreadless
-    return _mass(pieces, flat & signed & faster)
+    hit = flat & signed & faster
+    return _mass(pieces, hit if pieces.far is None else hit | pieces.far)
 
 
 def ends(pieces: Pieces, se: float, side: str, level: float) -> tuple[float | None, float | None]:
@@ -686,7 +693,7 @@ def _end(pieces: Pieces, se: float, side: str, level: float, toward: int) -> flo
             far &= mean > 0
         elif side == "less":
             far &= mean < 0
-        return far
+        return far if pieces.far is None else far | pieces.far[rows]
 
     # Where a schedule's membership can change: the roots of that quartic, with the tolerance in
     # it so that they are exactly where `member` turns, and where its mean changes sign.
