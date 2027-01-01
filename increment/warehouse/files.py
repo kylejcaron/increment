@@ -267,6 +267,10 @@ def anything(value: object) -> object:
     return value
 
 
+# A key a Python call has, or a reader expects, that the file spells another way.
+SPELLED = {"margin_diff": "margin_abs"}
+
+
 @dataclass(frozen=True)
 class Record:
     """An entry with named values: which it must have, which it may have, and what they are."""
@@ -281,7 +285,8 @@ class Record:
             raise Faulty("it is not an entry with names and values")
         for name in value:
             if name not in self.must and name not in self.may:
-                raise Faulty(f"there is no {name!r} here", str(name))
+                hint = f"; the file takes {SPELLED[name]!r}" if name in SPELLED else ""
+                raise Faulty(f"there is no {name!r} here{hint}", str(name))
         found: dict[str, object] = {"given": frozenset(value)}
         for name, shape in self.must.items():
             if name not in value:

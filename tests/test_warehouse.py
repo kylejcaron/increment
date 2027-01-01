@@ -2701,3 +2701,11 @@ def test_a_log_fetched_into_pandas_is_read_as_it_was_stored(con, zone):
     one, other = (incr.analyze(data, **given) for data in (users, fetched))
     assert one.rows == other.rows and one.sample_ratio == other.sample_ratio
     assert incr.analyze(stored, **given).sample_ratio == other.sample_ratio
+
+
+def test_a_margin_diff_key_in_a_file_names_the_absolute_margin(tmp_path, con):
+    text = FILES.replace("margin: 0.2", "margin_diff: 0.2", 1)
+    with pytest.raises(IncrementError) as caught:
+        incr.warehouse.load(written(tmp_path, text), con)
+    assert caught.value.code == "invalid_definition"
+    assert "margin_abs" in str(caught.value)
