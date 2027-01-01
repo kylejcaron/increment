@@ -33,13 +33,7 @@ from increment.words import way
 
 HOLDS = "index"  # what a saved file says it holds
 # What a calibrated row says beside the core's columns; None on every other long-term row.
-CALIBRATION = (
-    "slope",
-    "uncalibrated",
-    "uncalibrated_lower",
-    "uncalibrated_upper",
-    "beyond_checked",
-)
+CALIBRATED = ("slope", "uncalibrated", "uncalibrated_lower", "uncalibrated_upper", "beyond_checked")
 MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
 TENTHS = 10
 RANK_SCALE = 10**9  # the index's rank key, in billionths of its largest size
@@ -151,24 +145,16 @@ class Index(Printed):
         return None if fit is None or fit.slope is None else fit
 
     def calibrated(
-        self,
-        control: Fraction,
-        treatment: Fraction,
-        variance: tuple[Fraction, Fraction, Fraction],
-        level: float,
+        self, control: Fraction, treatment: Fraction, three: Sequence[Fraction], level: float
     ) -> tuple[Fraction, tuple[Fraction, ...], dict[str, float | bool]] | None:
         """A look's treatment value and its three numbers of variance, calibrated, and the columns
         that say so; None where no slope was learned or there is no effect on its scale.
         """
         fit = self.learned()
-        if (
-            fit is None
-            or variance[0] <= 0
-            or (fit.scale == "lift" and min(control, treatment) <= 0)
-        ):
+        if fit is None or three[0] <= 0 or (fit.scale == "lift" and min(control, treatment) <= 0):
             return None
-        three = cast(Three, tuple(map(float, variance)))
-        done = fit.applied(control, treatment, three, math.inf)
+        variance = cast(Three, tuple(map(float, three)))
+        done = fit.applied(control, treatment, variance, math.inf)
         # A look reads on the Normal scale: widened for the history's degrees of freedom.
         rho = critical(level / 2.0, done.df) / critical(level / 2.0, None)
         widened = tuple(Fraction(rho * rho * one) for one in done.variance)
@@ -177,8 +163,8 @@ class Index(Printed):
 
     def extras(self, control: Moments | None) -> dict[str, float | str | None]:
         """The words on the inputs of a row: the column whose mean in control lies furthest from the
-        past users', how far in their standard deviations, and the joint shift. The columns of
-        calibration are empty here, for a calibrated row to fill.
+        past users', how far in their standard deviations, and the joint shift. The columns that a
+        calibrated row fills are empty.
         """
         name, shift = None, None
         if self.means and control is not None and control.n:
@@ -189,7 +175,7 @@ class Index(Printed):
             )
             shift, name = max(shifts, key=lambda one: one[0])
         return {
-            **dict.fromkeys(CALIBRATION),
+            **dict.fromkeys(CALIBRATED),
             "furthest_input": name,
             "furthest_input_shift": shift,
             "inputs_shift": self.inputs_shift(control),

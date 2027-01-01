@@ -174,23 +174,20 @@ def _fit(names, t, scale: str, alpha: float) -> Slope:
     b, ratio, w = _estimate(t, idx)
     if ratio <= stats.norm.isf(alpha / 2):
         return Slope(scale, K, len(x), *(None,) * 5, "index_barely_moved")
-    left_out = [_estimate(t[:, idx != k], idx[idx != k]) for k in range(K)]
-    if min(ratio for _, ratio, _ in left_out) <= 1:
+    left_out = [_estimate(t[:, idx != k], idx[idx != k])[:2] for k in range(K)]
+    if min(ratio for _, ratio in left_out) <= 1:
         return Slope(scale, K, len(x), *(None,) * 5, "one_experiment_carries_it")
-    left = np.array([one for one, _, _ in left_out])
+    left = np.array([one for one, _ in left_out])
     se = math.sqrt((K - 1) / K * np.sum((left - left.mean()) ** 2))
     q = stats.t.isf(alpha / 2, K - 1)
     r = y - b * x
     noise = _noise(b, t)
     spread = math.sqrt(spread_mean(r * r, noise, counts[idx], K - 1))
-    vbar = float(np.sum(w * noise) / np.sum(w))
-    spread_df = max((K - 1) * (spread**2 / (spread**2 + vbar)) ** 2, 1.0)
-    return Slope(
-        *(scale, K, len(x), float(b), float(se), float(b - q * se), float(b + q * se)),
-        float(spread),
-        spread_df=spread_df,
-        reach=(min(0.0, float(x.min())), max(0.0, float(x.max()))),
-    )
+    share = spread**2 / (spread**2 + np.average(noise, weights=w))  # of what the residuals show
+    numbers = map(float, (b, se, b - q * se, b + q * se, spread))
+    reach = min(0.0, float(x.min())), max(0.0, float(x.max()))
+    df = max(float((K - 1) * share**2), 1.0)
+    return Slope(scale, K, len(x), *numbers, spread_df=df, reach=reach)
 
 
 def _table(arms: "Sequence[ArmGap]", scale: str):

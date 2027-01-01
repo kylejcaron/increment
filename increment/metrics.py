@@ -69,11 +69,7 @@ class Indexed(Kinded, Protocol):
     ) -> "list[Note]": ...
 
     def calibrated(
-        self,
-        control: "Fraction",
-        treatment: "Fraction",
-        variance: "tuple[Fraction, Fraction, Fraction]",
-        level: float,
+        self, control: "Fraction", treatment: "Fraction", three: "Sequence[Fraction]", level: float
     ) -> "tuple[Fraction, tuple[Fraction, ...], dict[str, float | bool]] | None": ...
 
     def past(self, scale: str, gap: float) -> str: ...

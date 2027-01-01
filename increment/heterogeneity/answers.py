@@ -591,17 +591,14 @@ def _no_scale(key: tuple) -> Note:
 
 def _shared_df(group: _Siblings) -> float | None:
     """The fewest degrees of freedom of the shared error; a row that holds none has none."""
-    return min(
-        (row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), default=None
-    )
+    held = [row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra]
+    return min(held, default=None)
 
 
 def _widened(group: _Siblings, alpha: float) -> np.ndarray:
     """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
-    df = _shared_df(group)
-    if df is None:
-        return group.shared
-    return group.shared * (critical(alpha / 2.0, df) / critical(alpha / 2.0, None))
+    wider = critical(alpha / 2.0, _shared_df(group)) / critical(alpha / 2.0, None)
+    return group.shared * wider
 
 
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")

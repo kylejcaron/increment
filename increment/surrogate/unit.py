@@ -165,7 +165,7 @@ def _cell(
         row = compare.unit_row(*moved, test)
         today = getattr(plain(test), row.scale)
         ends = {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}
-        return replace(row, extra={**row.extra, **ends, "uncalibrated": today.point})
+        return replace(row, extra={**row.extra, "uncalibrated": today.point, **ends})
 
     return Cell(key, cut, notes=notes)
 
