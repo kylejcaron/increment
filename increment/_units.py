@@ -64,7 +64,6 @@ NAMESPACES = {
 
 # The modules with a table REASONS of codes that `cells.py` does not have.
 VOCABULARIES = (
-    "increment.assignment.bandits",
     "increment.bayes",
     "increment.health",
     "increment.heterogeneity.answers",

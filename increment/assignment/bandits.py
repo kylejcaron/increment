@@ -10,7 +10,6 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
-from difflib import get_close_matches
 from hashlib import sha256
 from itertools import repeat
 from numbers import Number, Real
@@ -39,7 +38,7 @@ from increment.reading import (
     summary_of,
     unit_table,
 )
-from increment.spec import KEYWORDS, Spec, Unsplit
+from increment.spec import Spec, Unsplit, check_names
 from increment.summary import Summary
 from increment.tables import library
 from increment.unit_table import Groups, UnitTable, group_moments, group_rows
@@ -56,7 +55,6 @@ NEITHER = (str, bytes, Number, list, tuple, set, type(None))  # no mapping of ar
 OF_A_TEST = ("alpha", "alternative", "fdr", "segment_correction", "segment_fdr")
 LACKING = "{units} units have no value of {property}: they count for everybody and for no group "
 LACKING += "that asks about it"
-REASONS = {"missing_property": LACKING.format(units="some", property="a property")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -755,14 +753,8 @@ def _table(
 
 
 def _check_names(given: Mapping[str, object]) -> None:
-    """Refuse a keyword no spec has, suggesting one a bandit takes; the core lists all of them."""
-    refused = ("by", "trend", "sequential", "date", *OF_A_TEST)
-    takes = tuple(name for name in KEYWORDS if name not in refused)
-    for name, value in given.items():
-        if name not in KEYWORDS:
-            near = [f"{one}=" for one in get_close_matches(name, takes, n=1)]
-            route = " or ".join([*near, f"without {name}="])
-            refuse("invalid_option", field=name, value=value, allowed=takes, route=route)
+    """Refuse a keyword no spec has, offering only those a bandit takes."""
+    check_names(given, without=("by", "trend", "sequential", "date", *OF_A_TEST))
 
 
 def _check_refused(set_: Mapping[str, object], data: object) -> None:
