@@ -21,6 +21,7 @@ from increment import _units
 from increment.cells import REASONS, Needs, Note, Slice
 from increment.columns import open_table
 from increment.compare import slope
+from increment.days import windowed
 from increment.errors import refuse
 from increment.metrics import Metric, conversion, written
 from increment.moments import Moments, mean, spread
@@ -69,8 +70,7 @@ def refuse_other(
     if read == asked:
         return
     right = _measure(metric, covariates=True)
-    windowed = metric.days is not None or metric.band is not None
-    window = ", unit='<column>', date='<column>', exposed='<column>'" if windowed else ""
+    window = ", unit='<column>', date='<column>', exposed='<column>'" if windowed(metric) else ""
     design = ", design=<the same design>" if designed else ""
     refuse(
         "conflicting_option",
