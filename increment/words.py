@@ -65,6 +65,8 @@ _TABLE = {
     ("log_lift_se",): "the standard error of log(1 + lift), the scale on which a lift is tested",
     ("diff_se",): "the standard error of the diff, in the metric's units",
     ("df",): "the degrees of freedom of the test: the fewer, the wider the interval",
+    ("log_lift_df",): "the degrees of freedom of log_lift_se; blank where its error is known",
+    ("diff_df",): "the degrees of freedom of diff_se; blank where its error is known",
     ("role",): "what the metric is for: a primary or a guardrail decides, a secondary informs",
     (
         "alternative",

@@ -11,7 +11,6 @@ from validation._report import Figure, Measured, Section, average, share, study
 GUIDE = "docs/guides/segments.md"
 SMALL = "docs/guides/small-samples.md"
 LIMITS = "docs/limitations.md"
-LATER = "docs/development/later.md"
 VALUES = ("normal", "skewed", "zeros")
 WORDS = {"normal": "close to normal", "skewed": "skewed", "zeros": "mostly zero"}
 ARMS = np.array(["control", "treatment"])
@@ -261,7 +260,7 @@ def _claimed(
         "differs": Figure(
             GUIDE,
             "test claims a difference, lognormal sigma 1 values, ten segments of 180 and 20 users",
-            "19%",
+            "14%",
             near="claimed a difference",
             tried="180 and 20 users, skewed values: is a difference claimed?",
             right="5% or less",
@@ -280,12 +279,11 @@ def skewed_difference(runs: int, rng: np.random.Generator) -> dict[str, Measured
         "differs": Figure(
             LIMITS,
             "test claims a difference, ten segments of 5 users an arm",
-            "16.5%",
+            "4.6%",
             near="ten segments of 5 users",
-            also=((LATER, "ten segments of 5 units"),),
             tried="5 users per arm, bell-shaped values: is a difference claimed?",
             right="5% or less",
-            verdict="too high",
+            verdict="right",
         )
     },
 )

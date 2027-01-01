@@ -19,9 +19,9 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.numerics import critical
+from increment.numerics import critical, welch_df
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
-from increment.result import Result, ResultRow
+from increment.result import DEGREES, Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
 from increment.tables import Piece, Printed, as_frame, as_text
@@ -279,7 +279,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     shared = (*ALONE.values(), WEIGHTS_DF) if column == "segment" else ()
     held = [
         name
-        for name in (*WORDS, *ENDS, *ERRORS.values(), *shared, *LEVELS, *COUNTS)
+        for name in (*WORDS, *ENDS, *ERRORS.values(), *DEGREES.values(), *shared, *LEVELS, *COUNTS)
         if name in frame.columns
     ]
     if "lift_se" in frame.columns and "log_lift_se" not in held:
@@ -303,11 +303,17 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     for name in (*ERRORS.values(), *ALONE.values()):
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
+    for name in DEGREES.values():
+        least = min((one for one in columns.get(name, ()) if one is not None), default=math.inf)
+        if least < 1.0:
+            route = f"{name}=<degrees of freedom of at least 1, or blank where the error is known>"
+            refuse("out_of_range", field=name, value=least, route=route)
     blank = {"metric": None, "arm": None}
     rows = []
     for line in zip(*columns.values(), strict=True):
         named = dict(zip(columns, line, strict=True))
-        extra = {n: v for n in shared if (v := named.pop(n, None)) is not None}
+        given = {n: named.pop(n, None) for n in (*shared, *DEGREES.values())}
+        extra = {n: v for n, v in given.items() if v is not None}
         rows.append(ResultRow(**blank | named, extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
@@ -377,6 +383,12 @@ def _shared(row: ResultRow, scale: str) -> float:
     return math.sqrt(max(own - alone, 0.0)) * math.sqrt(own + alone)
 
 
+def _df(row: ResultRow, scale: str) -> float:
+    """The degrees of freedom of a row's error; infinite where the error is known or shared."""
+    df = row.extra.get(DEGREES[scale])
+    return math.inf if df is None or _shared(row, scale) else df
+
+
 def _by_counts(row: ResultRow) -> bool:
     """Whether the exact test gave the row, so that its lift has no error."""
     return row.log_lift_se is None and row.method == "exact"
@@ -405,6 +417,7 @@ class _Siblings:
     y: np.ndarray
     v: np.ndarray
     shared: np.ndarray
+    dfs: np.ndarray
     lost: dict[str, int]
 
     @classmethod
@@ -413,10 +426,11 @@ class _Siblings:
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
         shared = np.array([_shared(row, scale) for row, _ in used])
+        dfs = np.array([_df(row, scale) for row, _ in used])
         few = sum(one is None and row.reason in NEVER_MEMBER for row, one in found)
         lost = {"lost_to_counts": few, "lost_to_outcomes": len(rows) - len(used) - few}
         return cls(
-            dict(zip(KEYS, key, strict=True)), rows, [r for r, _ in used], y, v, shared, lost
+            dict(zip(KEYS, key, strict=True)), rows, [r for r, _ in used], y, v, shared, dfs, lost
         )
 
     @property
@@ -475,7 +489,7 @@ def _small(
         if found:
             message = (
                 f"{words} in {listed(map(_plain, found), word)}: errors measured on so few {what} are themselves uncertain, "
-                "so differences are found too often"
+                "so differences can be found too often, most of all where values are skewed"
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
     left_out = any(_shared(row, scale) for row in members for scale in ALONE)
@@ -595,7 +609,7 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     known = {**group.key, "scale": scale, "segments": len(group.y), **group.lost}
     if len(group.y) < 2:
         return Difference(**known, reason="too_few_segments"), False
-    found = spread_of(group.y, group.v, alpha)
+    found = spread_of(group.y, group.v, alpha, group.dfs)
     # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
     df = next((row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), None)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df)
@@ -779,7 +793,11 @@ def contrast(
         refuse("conflicting_option", field="against", value=against, route=route, reason=reason)
     (one, var_one), (other, var_other) = pair
     apart, se = one - other, math.sqrt(var_one + var_other)
-    half = critical(alpha / 2.0, None) * se
+    dfs = [_df(rows[label(name)], scale) for name in (segment, against)]
+    df = None
+    if se > 0 and min(dfs) < math.inf:
+        df = welch_df(math.sqrt(var_one), dfs[0], math.sqrt(var_other), dfs[1])
+    half = critical(alpha / 2.0, df) * se
     (effect, lower, upper), lost = _shown((apart, apart - half, apart + half), scale)
     if lost:
         route = "alpha=<a larger level>, or the metric in larger units"

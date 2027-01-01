@@ -32,15 +32,16 @@ What 0.1 (tag `answer-key-2026-12-25`) computes from the rows of a comparison by
 
 ## Where 0.2 differs on purpose
 
-Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the comparison with 0.1 ran with them switched on; these replace them for a user.
+Ruled after an independent review. The table below lists each rule that differs from 0.1 and why; the comparison with 0.1 ran with 0.1's rules switched on.
 
 | 0.1 | New | Why |
 |---|---|---|
 | the prior scale `S = 0.30` is read in the unit of each scale (§4) | a share of control's mean on both. On the additive scale `S = 0.30·|m|`, `m` the mean of the segments' control values weighted by their units (equal weights if any count is missing). `prior_spread={"diff": s}` gives `s` in the metric's units | the shrunken differences changed with the unit; 95% intervals covered 24% (four segments, spread 10, error 2.5, control 200), now 95.0% |
 | | no shrunken differences, reason `no_scale`, when a control value is unknown; or `√(Σn²v)/Σn ≥ |m|/2`; or `|m| < ½ Σn|m_k|/Σn`, where segments above and below zero cancel | a mean at or near zero is no scale |
+| the segment test's chi-square (§2) and the normal for a contrast (§5) and for Pair power (§7.3) | Welch's F (§2); Student's t at Welch–Satterthwaite degrees of freedom for a contrast and Pair power (§5, §7.3); the normal kept for a row whose error its segments share | with ten segments of 5 users an arm and no effect, 16.5% of experiments claimed a difference, now 4.6%; with 180 against 20 users, 19% now 14% |
 | a rollout says no more than its verdict (§6) | each segment has the chance `E[Φ((m_k − c)/hypot(√V_k, h_k))]` over `p(τ)` that it gains more than the cost, with `h_k` the shared error of §4. The words say "gains" from 95% on, "expected to gain" from 50%, else nothing. The verdict says the same: `gains` with a value above zero and a chosen segment at 95%, `expected_gain` with such a value and none, `no_gain` for `no_net_benefit`, `not_evaluated` for `refuse` | with no effect anywhere the value is above zero about half of the time |
 | a metric without a direction is priced as if higher were better | refused; uptake, which has no good side, is left out | a slower page was recommended |
-| a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain, and Q is then too large |
+| a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain; skewed values still give false alarms, most at few units |
 | the pooled interval of two segments (§3) | none, reason `interval_needs_three_segments` | it has one degree of freedom: +10% and +5% with errors of 0.02 give −20% to +44% |
 | a reason beside a missing `I²` | none | nobody misses a number that is not shown |
 | a contrast of rows that the exact test decided is refused (§5) | the error from the counts, as in §2, on both scales | conversions could not be contrasted at any size. From 10 expected conversions per cell the 95% interval held the truth in 94.3 to 95.7% of 400,000 draws, and with 2 to 5 in 94.5 to 99.7% |
@@ -81,7 +82,7 @@ For each group and scale with `K ≥ 2` segments taking part (`meta:160-203`), `
 |---|---|
 | fixed-effect mean | `m = Σ w y / Σ w` |
 | `Q` | `Σ w (y − m)²` |
-| p-value | `P(χ²_{K−1} > Q)`. Under equal effects, with known variances and Normal estimates |
+| p-value | `P(χ²_{K−1} > Q)` under equal effects, with known variances. Where a segment's error is estimated, Welch's F: `F = Q / ((K−1) + 2(K−2)Λ/(K+1))` on `(K−1, f)` degrees of freedom, `Λ = Σ(1−w_k/W)²/ν_k`, `f = (K²−1)/(3Λ)`, `ν_k` the degrees of freedom of that error, `W = Σw_k`; chi-square when `Λ = 0` or `f > 10^100` |
 | `τ²` (DerSimonian and Laird) | `max(0, (Q − (K−1)) / (Σw − Σw²/Σw))` |
 | `I²` | `max(0, (Q − (K−1))/Q)`, 0 when `Q = 0`. Only for `K ≥ 5`: with equal effects it exceeds 25% in 21 to 26 of 100 experiments |
 | ends of `I²` (Higgins and Thompson 2002) | none for `K = 2`. `H = max(1, √(Q/(K−1)))`; `e = ½(ln Q − ln(K−1))/(√(2Q) − √(2K−3))` if `Q > K`, else `e = √( (1/(2(K−2))) (1 − 1/(3(K−2)²)) )`. Ends of `H`: `max(1, exp(ln H − z e))` and `exp(ln H + z e)`, `z = z(alpha/2)`; each becomes `max(0, 1 − 1/H²)` |
@@ -119,7 +120,7 @@ A segment that does not take part has neither its own effect here nor a shrunken
 
 ## 5. Two segments against each other
 
-`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.
+`y_a − y_b ± t(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. `t` has the Welch–Satterthwaite degrees of freedom of the two errors, `ν = (v_a+v_b)² / (v_a²/ν_a + v_b²/ν_b)`; a Normal value where both are known. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one.
 
 It is refused where the exact test decided a row: its set of lifts comes with no error, and counts that small are not Normal. The test of §2 does use the approximate error of §1 there, because it is an approximation throughout.
 
@@ -150,6 +151,8 @@ Every segment counts the same, however many units it has. The limit 2 was measur
 
 ### 7.1 The power of Q
 
+These take the errors as known. Where a segment's error is estimated from few units, `test` uses Welch's F (§2) and finds fewer differences, so these powers are a little high for such segments.
+
 Given the errors `s_k` a design would give (`pc:5073-5210`), and `x = χ²` value with upper tail `alpha` at `K−1`:
 
 | Question | Power |
@@ -169,7 +172,7 @@ Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigne
 
 ### 7.3 The three questions
 
-- **Power:** Normal at `θ/√var` standard errors, both tails when two-sided.
+- **Power:** Student's t at `θ/√var` standard errors, noncentral, with `ν = (Σc)²/Σ(c²/(m−1))` over the four cells: `c` each cell's variance `v/n`, `m` its units or clusters; both tails when two-sided.
 - **Size:** the smallest `n_t` with the power, searched up or down in doubling steps, then by halving, from the closed form `(z(tail) + z(1−power))² (V_a/q_a + V_b/q_b)(1 + p/(1−p))/θ²` (both tails counted, when two-sided). Because cells are whole units the power is not quite monotone in `n_t`, so another start can end a few units away.
 - **Smallest effect:** the first float `r` with `ln(1+r)` found with the power; an increase, or a decrease when the test looks for one. None when the power asked for is at most the power at no difference, or when no float is large enough.
 
