@@ -21,7 +21,14 @@ from scipy import special
 
 from increment.assignment import FULL, _is_text
 from increment.assignment.conditions import key_of, kind_of, meets
-from increment.assignment.groups import find_groups, rounding_tolerance
+from increment.assignment.groups import (
+    find_groups,
+    properties_of,
+    rounding_tolerance,
+    weighed_over,
+    within_of,
+)
+from increment.assignment.spread import Weighed
 from increment.cells import Arms, Needs, Note, Slice
 from increment.columns import as_values, holds, open_table, spelling_route
 from increment.design import Sequential
@@ -209,15 +216,41 @@ def _as_table(columns: dict, dtypes: dict, backend: str) -> object:
     return nw.from_dict(columns, schema=dtypes, backend=backend).to_native()
 
 
+WITHIN = (
+    "arms were handed out by {properties}: each arm's results are weighed over the values of "
+    "{properties} as the units compared are"
+)
+
+
 class _Rate(NamedTuple):
-    n: int
-    successes: int
+    n: float
+    successes: float
 
 
 class _Number(NamedTuple):
-    n: int
+    n: float
     mean: float
     sd: float
+
+
+class _Bandit(NamedTuple):
+    """The groups of `vary_by` with their weights and notes, the properties arms were handed out
+    by (none when none), and everybody's results weighed over those (None when none)."""
+
+    segments: tuple[BanditWeights, ...]
+    lacking: tuple[Note, ...]
+    flagged: tuple[str, ...]
+    on_goal: list[_Rate | _Number] | None
+    on_bar: list[_Rate | _Number] | None
+
+
+def _weighed(w: Weighed, position: int, *, rate: bool) -> _Rate | _Number:
+    """An arm's weighed results as the weights read them: its effective count, then its mean."""
+    count = float(w.count[position])
+    mean = float(w.mean[position])
+    if rate:
+        return _Rate(count, mean * count)
+    return _Number(count, mean, float(np.sqrt(float(w.variance[position]) * count)))
 
 
 class _Averages(NamedTuple):
@@ -277,8 +310,13 @@ def bandit_weights(
         keys, on_goal, on_bar = table.keys, table.on_goal, table.on_bar
         units, notes, unit = table.units, table.notes, table.unit
         if vary_by is not None:
-            segments, lacking = _groups_of(table, lower=lower, bar=bar, vary_by=vary_by)
-            notes += lacking
+            groups = _groups_of(table, lower=lower, bar=bar, vary_by=vary_by)
+            segments, notes = groups.segments, notes + groups.lacking
+            if groups.flagged:
+                on_goal, on_bar = groups.on_goal, groups.on_bar
+                message = WITHIN.format(properties=", ".join(groups.flagged))
+                details = {"properties": list(groups.flagged)}
+                notes += (Note("compared_within_property", message, details=details),)
     if on_bar and isinstance(on_bar[0], _Rate):
         _check_share(bar)
     return _weights_of(
@@ -357,9 +395,10 @@ def _groups_of(
     lower: bool,
     bar: tuple[str, str, float] | None,
     vary_by: Sequence[str],
-) -> tuple[tuple[BanditWeights, ...], tuple[Note, ...]]:
+) -> _Bandit:
     """The groups `find_groups` splits off by `vary_by`, each with the weights of its results,
-    and a note for each property that some unit lacks.
+    a note for each property that some unit lacks, and everybody's results weighed over the
+    properties that arms were handed out by (§2.5).
     """
     rows, needs = table.rows, table.needs
     if rows is None or needs is None:
@@ -385,16 +424,43 @@ def _groups_of(
             for metric in metrics
         ]
 
-    def leading(units: np.ndarray) -> int:
-        """The arm with the largest chance to be the right pick, of those with enough results."""
-        each = sums(units)
-        have = [
+    def compared_of(raw: list[list[_Rate | _Number]]) -> list[int]:
+        """The arms with enough raw results on every metric: the ones weighed (§2.5)."""
+        return [
             k
             for k in range(len(keys))
-            if all(one[k].n >= need for one, need in zip(each, enough, strict=True))
+            if all(one[k].n >= need for one, need in zip(raw, enough, strict=True))
         ]
+
+    def weighed(units: np.ndarray, raw: list[list[_Rate | _Number]]) -> list[list[_Rate | _Number]]:
+        """Each metric's results over these units: the compared arms weighed over the cells of the
+        flagged properties, the others as raw (§2.5). Without a flagged property, `raw` itself."""
+        if within is None:
+            return raw
+        compared, got = weighed_over(
+            units,
+            arm,
+            outcomes,
+            rates,
+            np.array(compared_of(raw), dtype=np.intp),
+            within,
+            len(keys),
+        )
+        if not got:
+            return raw
+        out = [list(one) for one in raw]
+        for metric_results, w, rate in zip(out, got, rates, strict=True):
+            for position, k in enumerate(compared):
+                metric_results[k] = _weighed(w, position, rate=rate)
+        return out
+
+    def leading(units: np.ndarray) -> int:
+        """The arm with the largest chance to be the right pick, of those with enough results."""
+        raw = sums(units)
+        have = compared_of(raw)
         if not have:  # -1 is no arm's place: a side that no arm leads never joins (§2.5)
             return -1
+        each = weighed(units, raw)
         on_bar = None if bar_metric is None else [each[1][k] for k in have]
         right, _ = _chances([each[0][k] for k in have], lower, on_bar, side == "at_least", at)
         return have[int(np.argmax(right))]
@@ -402,18 +468,20 @@ def _groups_of(
     properties = {name: found[goal.name][name] for name in vary_by}
     for name in table.truths.intersection(vary_by):
         properties[name] = _truth_labels(properties[name])
-    groups = find_groups(
-        arm,
-        [found[metric.name][metric.outcome] for metric in metrics],
-        [metric.kind == "conversion" for metric in metrics],
-        enough,
-        properties,
-        leading,
-    )
+    props = properties_of(properties)
+    within = within_of(arm, props)
+    outcomes = [found[metric.name][metric.outcome] for metric in metrics]
+    rates = [metric.kind == "conversion" for metric in metrics]
+    everybody = None
+    if within is not None:
+        every = np.arange(arm.size)
+        each = weighed(every, sums(every))
+        everybody = (each[0], None if bar_metric is None else each[1])
+    groups = find_groups(arm, outcomes, rates, enough, props, leading, within)
     weights = []
     for when, mask in groups:
         units = np.flatnonzero(mask)
-        each = sums(units)
+        each = weighed(units, sums(units))
         group = _weights_of(
             keys,
             each[0],
@@ -432,7 +500,9 @@ def _groups_of(
             if name in when
         }
         weights.append(replace(group, segment=key_of(ordered), when=ordered))
-    return tuple(weights), _lacking(properties)
+    on_goal, on_bar = (None, None) if everybody is None else everybody
+    flagged = () if within is None else within.names
+    return _Bandit(tuple(weights), _lacking(properties), flagged, on_goal, on_bar)
 
 
 def _truth_labels(values: np.ndarray) -> np.ndarray:

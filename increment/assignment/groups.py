@@ -9,6 +9,7 @@ from typing import NamedTuple, cast
 import numpy as np
 from scipy import special
 
+from increment.assignment.spread import UnitCells, Weighed, cells_of, handed_out_by, weigh
 from increment.pool import spread_of
 
 LIMIT = 0.01  # the chance of the best split, times the splits tested, must stay under this
@@ -54,6 +55,13 @@ class _Cuts(NamedTuple):
     codes: np.ndarray
 
 
+class Within(NamedTuple):
+    """The properties a table shows arms were handed out by, and the cells they cross into."""
+
+    names: tuple[str, ...]  # in the order of vary_by
+    cells: UnitCells  # each unit's cell, and each property's bin in each cell
+
+
 @dataclass(frozen=True, slots=True)
 class _Chosen:
     log_chance: float  # the log of the chance: the chance itself underflows to 0 for a large Q
@@ -68,30 +76,49 @@ def find_groups(
     values: Sequence[np.ndarray],
     rates: Sequence[bool],
     enough: Sequence[int],
-    properties: dict[str, np.ndarray],
+    props: dict[str, _Labels | _Cuts],
     leading: Callable[[np.ndarray], int],
+    within: Within | None,
 ) -> list[tuple[When, np.ndarray]]:
     """The groups as (when, mask over units), or none when no split is found (§2.5).
 
     `arm` is each unit's place; `values` each metric's value per unit, NaN where missing, and
     `rates` says which metrics are yes or no; the others are numbers, with `enough` results per
-    arm on each side. With two metrics, the second is a bar. `properties` are each property's
-    column by name: a float column is a number, any other is text. `leading` names the arm that
-    leads a side's units, or -1.
+    arm on each side. With two metrics, the second is a bar. `props` are the properties' bins, from
+    `properties_of`. `within` is the flagged properties from `within_of`, or None. `leading` names
+    the arm that leads a side's units, or -1.
     """
-    props = {
-        name: _numbers(column) if column.dtype.kind == "f" else _text(column)
-        for name, column in properties.items()
-    }
     arms = int(arm.max()) + 1 if arm.size else 0
     root = _Node({}, np.ones(arm.shape, dtype=bool))
     while len(_leaves(root)) < MOST_GROUPS:
-        best, tested = _cheapest(_leaves(root), props, arm, arms, values, rates, enough)
+        best, tested = _cheapest(_leaves(root), props, arm, arms, values, rates, enough, within)
         if best is None or best.log_chance + math.log(tested) >= math.log(LIMIT):
             break
         _grow(best)
     groups = _settle(root, leading)
     return [] if groups == [root] else [(dict(node.when), node.rows) for node in groups]
+
+
+def properties_of(properties: dict[str, np.ndarray]) -> dict[str, _Labels | _Cuts]:
+    """Each property's bins: a float column is a number, any other is text (§2.5)."""
+    return {
+        name: _numbers(column) if column.dtype.kind == "f" else _text(column)
+        for name, column in properties.items()
+    }
+
+
+def within_of(arm: np.ndarray, props: dict[str, _Labels | _Cuts]) -> Within | None:
+    """The properties that the table shows arms were handed out by, and the cells they cross into;
+    None when none is shown (§2.5). A unit with no value of a property is in bin 0 of it.
+    """
+    if not arm.size:
+        return None
+    arms = int(arm.max()) + 1
+    bins = {name: prop.codes + 1 for name, prop in props.items()}
+    names = tuple(name for name, code in bins.items() if handed_out_by(code, arm, arms))
+    if not names:
+        return None
+    return Within(names, cells_of([bins[name] for name in names]))
 
 
 def _text(column: np.ndarray) -> _Labels:
@@ -132,10 +159,14 @@ def _cheapest(
     values: Sequence[np.ndarray],
     rates: Sequence[bool],
     enough: Sequence[int],
+    within: Within | None,
 ) -> tuple[_Chosen | None, int]:
-    """The split with the smallest chance, and how many splits were tested in all."""
+    """The split with the smallest chance, and how many splits were tested in all. With `within`,
+    a split's sides are weighed over the cells of the flagged properties (§2.5)."""
     best, tested = None, 0
     log_twice = math.log(2) if len(values) == 2 else 0.0  # with a bar, a split's chance doubles
+    cells = 1 if within is None else within.cells.bins[0].size
+    cell_arm = arm if within is None else within.cells.of * arms + arm
     for node in leaves:
         rows = np.flatnonzero(node.rows)
         for name, prop in props.items():
@@ -156,9 +187,9 @@ def _cheapest(
                 if (
                     tally := _counts(
                         code,
-                        arm[rows],
+                        cell_arm[rows],
                         goal[rows],
-                        (width, arms),
+                        (width, cells * arms),
                         need,
                         rate=rate,
                         running=isinstance(prop, _Cuts),  # a cut's sides are totals of the bins
@@ -167,7 +198,11 @@ def _cheapest(
                 is not None
             ]
             for place in places:
-                log_chance = _chance_of(tests, place)
+                log_chance = (
+                    _chance_of(tests, place)
+                    if within is None
+                    else _chance_within(tests, place, within, arms)
+                )
                 if log_chance is None:
                     continue
                 log_chance = min(0.0, log_twice + log_chance)  # a chance is at most 1
@@ -235,6 +270,77 @@ def _chance_of(tests: list[_Tally], place: int) -> float | None:
         spread = spread_of(mean - other, var + other_var, 0.05)
         found.append(_log_chance(spread.q, arms.size - 1))
     return min(found, default=None)
+
+
+def weighed_over(
+    units: np.ndarray,
+    arm: np.ndarray,
+    outcomes: Sequence[np.ndarray],
+    rates: Sequence[bool],
+    compared: np.ndarray,
+    within: Within,
+    arms: int,
+) -> tuple[np.ndarray, list[Weighed]]:
+    """Each metric's compared arms' results over these units, each weighed over the cells
+    (`weigh`). While a metric cannot be weighed, the compared arm with the fewest results leaves,
+    in all metrics at once. Returns the arms kept and each metric's weighed results for them, or
+    no results when none is kept.
+    """
+    cells = within.cells.bins[0].size
+    size = cells * arms
+    tallies = []
+    for y, rate in zip(outcomes, rates, strict=True):
+        seen = units[~np.isnan(y[units])]
+        idx = within.cells.of[seen] * arms + arm[seen]
+        n = np.bincount(idx, minlength=size).reshape(cells, arms).astype(float)
+        s = np.bincount(idx, weights=y[seen], minlength=size).reshape(cells, arms)
+        q = s
+        if not rate:
+            q = np.bincount(idx, weights=y[seen] ** 2, minlength=size).reshape(cells, arms)
+        tallies.append((n, s, q))
+    while compared.size:
+        got = [weigh(n, s, q, within.cells.bins, compared) for n, s, q in tallies]
+        if all(one is not None for one in got):
+            return compared, got
+        raw = np.min([n[:, compared].sum(axis=0) for n, _, _ in tallies], axis=0)
+        compared = np.delete(compared, int(np.argmin(raw)))
+    return compared, []
+
+
+def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -> float | None:
+    """`_chance_of` with each side weighed over the cells of the flagged properties (§2.5).
+
+    An arm that cannot be weighed on a side leaves, the one with fewest results on its thinner
+    side first. None when no metric is tested.
+    """
+    found = []
+    cells = within.cells.bins[0].size
+    for one in tests:
+        side = [part[place].reshape(cells, arms) for part in (one.n, one.s, one.q)]
+        totals = (one.n_all, one.s_all, one.q_all)
+        rest = [total.reshape(cells, arms) - part for total, part in zip(totals, side, strict=True)]
+        ns, nr = side[0].sum(axis=0), rest[0].sum(axis=0)
+        compared = np.flatnonzero((ns >= one.need) & (nr >= one.need))
+        while compared.size >= 2:
+            near = weigh(*side, within.cells.bins, compared)
+            far = weigh(*rest, within.cells.bins, compared)
+            if near is not None and far is not None:
+                break
+            compared = np.delete(compared, int(np.argmin(np.minimum(ns, nr)[compared])))
+        if compared.size < 2:
+            continue
+        sides = [_weighed_side(w, one.floor) for w in (near, far)]
+        spread = spread_of(sides[0][0] - sides[1][0], sides[0][1] + sides[1][1], 0.05)
+        found.append(_log_chance(spread.q, compared.size - 1))
+    return min(found, default=None)
+
+
+def _weighed_side(w: Weighed, floor: float | None) -> tuple[np.ndarray, np.ndarray]:
+    """`_side` for a side weighed by `weigh`: its effective count stands for its units."""
+    if floor is None:
+        mean = (w.mean * w.count + 1) / (w.count + 2)
+        return mean, mean * (1 - mean) / (w.count + 2)
+    return w.mean, np.maximum(w.variance, floor / w.count)
 
 
 def _side(

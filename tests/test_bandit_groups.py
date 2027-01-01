@@ -441,6 +441,28 @@ def test_an_arm_with_too_few_results_on_a_side_does_not_lead_it():
     assert bandit_weights(frame(cells), **SAID, vary_by=["plan"]).segments == ()
 
 
+def test_an_arm_with_few_results_at_a_value_can_lead_everybody():
+    """c has nine results on free and 300 of 2000 on pro. Spread over the plans as the units
+    compared are, 4009 and 6000 of 10009 (0.4005 and 0.5995): c = 0.4005·1.00 + 0.5995·0.15 = 0.490,
+    b = 0.4005·0.20 + 0.5995·0.40 = 0.320, a = 0.4005·0.10 + 0.5995·0.20 = 0.160. So c leads the
+    whole. On free, c is not compared and b leads (0.20 against 0.10); on pro, b leads (0.40).
+    The plans differ, so there are two groups.
+    """
+    cells = [
+        ("free", "a", 2000, 200),
+        ("free", "b", 2000, 400),
+        ("free", "c", 9, 9),
+        ("pro", "a", 2000, 400),
+        ("pro", "b", 2000, 800),
+        ("pro", "c", 2000, 300),
+    ]
+    w = bandit_weights(frame(cells), **SAID, vary_by=["plan"])
+
+    assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
+    assert leader(w) == "c"
+    assert leader(w.for_unit({"plan": "pro"})) == "b"
+
+
 def test_two_sides_join_only_when_the_arm_leading_both_leads_them_together():
     """On plan a, B has 0.90 to A's 0.70; on b, 0.13 to 0.10. Pooled, A has 0.645 and B 0.20."""
     table = frame(
@@ -1078,3 +1100,127 @@ def test_the_table_is_in_the_library_of_units_unless_backend_names_another():
     assert isinstance(w.to_frame(units.to_pandas()), pd.DataFrame)
     assert isinstance(w.to_frame(units.to_pandas(), backend="polars"), pl.DataFrame)
     assert isinstance(w.to_frame(), pl.DataFrame)
+
+
+# Arms handed out by a property: each arm's results are weighed to how all units are spread over it.
+
+
+def weighed_notes(w):
+    return [
+        (note.code, note.details) for note in w.notes if note.code == "compared_within_property"
+    ]
+
+
+def test_a_number_property_that_hands_out_the_arms_is_weighed_out():
+    """Yes rates by visits: A 0.10 at 1 and 0.50 at 2; B 0.14 and 0.54. B is better at both.
+
+    Units: at 1, A 100 and B 900; at 2, A 900 and B 100. Pooled, A has 460 of 1000 and B 180.
+    Weighed to how all units are spread over visits (half at each value), A has
+    (0.10 + 0.50) / 2 = 0.30 and B (0.14 + 0.54) / 2 = 0.34. There is no group: B leads at both.
+    """
+    table = frame(
+        [(1, "A", 100, 10), (1, "B", 900, 126), (2, "A", 900, 450), (2, "B", 100, 54)], "visits"
+    )
+
+    plain = bandit_weights(table, **SAID)
+    w = bandit_weights(table, **SAID, vary_by=["visits"])
+
+    assert shares(plain)["A"] > shares(plain)["B"]
+    assert shares(w)["B"] > shares(w)["A"]
+    assert abs(w.expected["A"] - 0.30) <= 0.02
+    assert abs(w.expected["B"] - 0.34) <= 0.02
+    assert w.segments == ()
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["visits"]})]
+
+
+def test_a_text_property_that_hands_out_the_arms_is_weighed_out():
+    """Yes rates by plan: A 0.10 free, 0.50 pro, 0.90 team; B 0.20, 0.60, 0.95. B is better in each.
+
+    Units: A 100, 300, 600; B 600, 300, 100. Pooled, A has 700 yes of 1000 and B 395.
+    All units are 700, 600 and 700 over the plans: shares 0.35, 0.30 and 0.35. Weighed to them,
+    A has 0.035 + 0.150 + 0.315 = 0.500 and B 0.070 + 0.180 + 0.3325 = 0.5825. No group: B leads each plan.
+    """
+    table = frame(
+        [
+            ("free", "A", 100, 10),
+            ("pro", "A", 300, 150),
+            ("team", "A", 600, 540),
+            ("free", "B", 600, 120),
+            ("pro", "B", 300, 180),
+            ("team", "B", 100, 95),
+        ]
+    )
+
+    plain = bandit_weights(table, **SAID)
+    w = bandit_weights(table, **SAID, vary_by=["plan"])
+
+    assert shares(plain)["A"] > shares(plain)["B"]
+    assert shares(w)["B"] > shares(w)["A"]
+    assert abs(w.expected["A"] - 0.500) <= 0.02
+    assert abs(w.expected["B"] - 0.5825) <= 0.02
+    assert w.segments == ()
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["plan"]})]
+
+
+def test_a_bar_on_a_number_goal_is_weighed_too():
+    """Clean by kind: cheap 0.95 on easy and 0.60 on hard; dear 0.97 on both. Costs 0.25 and 9.
+
+    Units: easy, cheap 900 and dear 100; hard, cheap 100 and dear 900. Pooled, cheap is clean
+    915 of 1000, passes the bar of 0.90, and is cheaper: cheap gets the larger weight. Over all
+    units, cheap is clean 0.5 * 0.95 + 0.5 * 0.60 = 0.775, fails the bar: dear gets the larger
+    weight. Groups: on easy cheap leads; on hard cheap fails the bar and dear leads.
+    """
+    cells = [
+        ("easy", "cheap", alternating(0.2, 0.3, 900), 855),
+        ("easy", "dear", alternating(8.5, 9.5, 100), 97),
+        ("hard", "cheap", alternating(0.2, 0.3, 100), 60),
+        ("hard", "dear", alternating(8.5, 9.5, 900), 873),
+    ]
+    table = barred(cells).rename({"plan": "kind"})
+
+    plain = bandit_weights(table, **BAR)
+    w = bandit_weights(table, **BAR, vary_by=["kind"])
+
+    assert shares(plain)["cheap"] > shares(plain)["dear"]
+    assert shares(w)["dear"] > shares(w)["cheap"]
+    assert [one.segment for one in w.segments] == ["kind=easy", "kind=hard"]
+    assert leader(w.for_unit({"kind": "easy"})) == "cheap"
+    assert leader(w.for_unit({"kind": "hard"})) == "dear"
+
+
+def two_rates(cells):
+    """A table from (plan, arm, n, yes, bar_yes) cells: goal `y` of each unit and bar `z`."""
+    table = dealt([(plan, arm, cell(n, yes)) for plan, arm, n, yes, _ in cells], "plan", goal="y")
+    return table.with_columns(
+        z=pl.Series([flag for *_, n, _, bar in cells for flag in cell(n, bar)])
+    )
+
+
+def test_a_yes_or_no_bar_is_read_from_its_own_metric():
+    """Goal y, bar z at 0.50. On free, a has y 0.30 and z 0.90, b has 0.70 and 0.20; on pro the
+    other way round for z: a 0.30 and 0.20, b 0.70 and 0.90. Units: a free 400, pro 100;
+    b free 100, pro 400. On free only a passes the bar, on pro only b: a leads free, b leads pro.
+    Read as the goal's y, the bar would pass b on both plans.
+    """
+    table = two_rates(
+        [
+            ("free", "a", 400, 120, 360),
+            ("free", "b", 100, 70, 20),
+            ("pro", "a", 100, 30, 20),
+            ("pro", "b", 400, 280, 360),
+        ]
+    )
+    said = SAID | {"metrics": [incr.conversion("y"), incr.conversion("z")]}
+
+    w = bandit_weights(table, **said, require={"z": {"at_least": 0.5}}, vary_by=["plan"])
+
+    assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
+    assert leader(w.for_unit({"plan": "free"})) == "a"
+    assert leader(w.for_unit({"plan": "pro"})) == "b"
+
+
+def test_arms_spread_alike_over_a_property_have_no_weighed_note():
+    """Each plan has 200 units of each arm, so no property hands out the arms: no note is due."""
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+
+    assert weighed_notes(w) == []
