@@ -97,8 +97,8 @@ def solve(request: Request) -> Plan:
 
     def power(arms: SizedPlan, lift: float) -> float | None:
         """None where a cell is too small to be analysed."""
-        variance = _variance(pair, arms, test.tail)
-        return None if variance is None else _power(math.log1p(lift), variance, request)
+        found = _variance(pair, arms, test.tail)
+        return None if found is None else _power(math.log1p(lift), found[0], request, found[1])
 
     if request.question == "size":
         lift = _check_lift(request)
@@ -169,13 +169,13 @@ def _check_lift(request: Request) -> float:
     return lift
 
 
-def _power(distance: float, variance: float, request: Request) -> float:
-    """The chance to tell the segments apart at a log distance."""
+def _power(distance: float, variance: float, request: Request, df: float) -> float:
+    """The chance to tell the segments apart at a log distance, under Student's t at `df`."""
     if not distance:
         return request.test.level
     size = math.log(abs(distance)) - math.log(variance) / 2.0
     away = math.exp(size) if size < LOG_LARGEST else math.inf
-    return chance(math.copysign(away, distance), request.test, None)
+    return chance(math.copysign(away, distance), request.test, df)
 
 
 def _unit_variance(baseline: Baseline) -> float:
@@ -188,12 +188,16 @@ def _unit_variance(baseline: Baseline) -> float:
     return found
 
 
-def _variance(pair: Pair, arms: SizedPlan, tail: float) -> float | None:
-    """The variance of the log ratio of the two changes; None where a cell is too small (§7.2)."""
+def _variance(pair: Pair, arms: SizedPlan, tail: float) -> tuple[float, float] | None:
+    """The variance of the log ratio of the two changes, and its degrees of freedom (Welch's,
+    §7.2); None where a cell is too small.
+
+    Each arm's cell in each segment adds its variance over its units, or clusters, less one.
+    """
     cells = zip(
         *(_divided(n, pair.shares) for n in (arms.n_control, arms.n_treatment)), strict=True
     )
-    total = 0.0
+    total, spent = 0.0, 0.0
     for baseline, (control, treatment) in zip(pair.baseline.values(), cells, strict=True):
         size, least = baseline.cluster_size, 2
         adjusted = baseline.rho or baseline.absorbed or size is not None
@@ -204,8 +208,13 @@ def _variance(pair: Pair, arms: SizedPlan, tail: float) -> float | None:
         few = min(control, treatment)
         if few < least or (size is not None and math.ceil(few / size) < 2):
             return None
-        total += _unit_variance(baseline) * (1.0 / treatment + 1.0 / control)
-    return total
+        unit = _unit_variance(baseline)
+        for n in (control, treatment):
+            cell = unit / n
+            units = n if size is None else math.ceil(n / size)
+            total += cell
+            spent += cell * cell / (units - 1)
+    return total, total * total / spent
 
 
 def _divided(n: int, shares: Mapping[str, float]) -> list[int]:

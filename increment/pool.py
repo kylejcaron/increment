@@ -32,18 +32,37 @@ class Spread(NamedTuple):
     i2_upper: float | None
 
 
-def spread_of(y: np.ndarray, v: np.ndarray, alpha: float) -> Spread:
-    """Cochran's test of equal effects, and how much they vary (§2)."""
-    w, df = 1.0 / v, len(y) - 1
+def spread_of(y: np.ndarray, v: np.ndarray, alpha: float, df: np.ndarray | None = None) -> Spread:
+    """Cochran's test of equal effects, and how much they vary (§2).
+
+    `df` holds each gap's degrees of freedom, where its error is estimated: the test is then
+    Welch's F (§2.1). Without it, or where every error is known, Cochran's chi-square is used.
+    """
+    w, k = 1.0 / v, len(y)
     total = w.sum()
     q = float((w * (y - (w * y).sum() / total) ** 2).sum())
     # 1 less the sum of squared shares, by products of pairs: no overflow and no cancellation.
     shares = np.sort(w) / total
     spare = 2.0 * float(shares[1:] @ np.cumsum(shares)[:-1])
-    tau2 = max(0.0, float((q - df) / total / spare))
-    i2 = max(0.0, (q - df) / q) if q else 0.0
-    ends = _i2_ends(q, len(y), critical(alpha / 2.0, None))
-    return Spread(q, float(special.chdtrc(df, q)), tau2, i2 if len(y) >= ENOUGH else None, *ends)
+    tau2 = max(0.0, float((q - (k - 1)) / total / spare))
+    i2 = max(0.0, (q - (k - 1)) / q) if q else 0.0
+    ends = _i2_ends(q, k, critical(alpha / 2.0, None))
+    p = _welch_p(q, w / total, df, k) if df is not None else None
+    if p is None:
+        p = float(special.chdtrc(k - 1, q))
+    return Spread(q, p, tau2, i2 if k >= ENOUGH else None, *ends)
+
+
+def _welch_p(q: float, share: np.ndarray, df: np.ndarray, k: int) -> float | None:
+    """Welch's F for Cochran's Q, from each gap's share of the weight; None where it is chi-square.
+
+    The F has k - 1 and f degrees of freedom, with the correction of Welch (1951) for unequal errors.
+    """
+    lam = float(((1.0 - share) ** 2 / df).sum())
+    if lam == 0.0 or (k * k - 1) / (3.0 * lam) > 1e100:
+        return None
+    scale = (k - 1) + 2.0 * (k - 2) * lam / (k + 1)
+    return float(special.fdtrc(k - 1, (k * k - 1) / (3.0 * lam), q / scale))
 
 
 def _i2_ends(q: float, k: int, z: float) -> tuple[float | None, float | None]:

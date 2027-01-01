@@ -452,9 +452,12 @@ def test_segments_that_share_no_cluster_are_compared_on_their_differences():
     x, y = result.rows
     apart, variance = x.diff - y.diff, x.diff_se**2 + y.diff_se**2
     row, _ = asked(result)
-    assert row.q == SAME(apart**2 / variance)
+    df = variance**2 / (x.diff_se**4 / x.diff_df + y.diff_se**4 / y.diff_df)
+    assert (row.q, row.p_value) == SAME(
+        (apart**2 / variance, 2 * stats.t.sf(abs(apart) / math.sqrt(variance), df))
+    )
     found = HET.contrast(result, "x", "y", scale="diff")
-    half = stats.norm.isf(0.025) * math.sqrt(variance)
+    half = stats.t.isf(0.025, df) * math.sqrt(variance)
     assert (found.effect, found.effect_upper) == SAME((apart, apart + half))
     free = HET.rollout(result).rows[0]
     assert (free.scale, free.verdict) == ("diff", "gains")
@@ -940,6 +943,14 @@ def normal_power(lift, variance, level=0.05):
     return stats.norm.sf(beyond - away) + stats.norm.sf(beyond + away)
 
 
+def student_power(lift, cells):
+    """Power of a two-sided t test; `cells` hold each arm's variance and its units, as Welch's df."""
+    variance = sum(v for v, _ in cells)
+    df = variance**2 / sum(v * v / (m - 1) for v, m in cells)
+    beyond, away = stats.t.isf(0.025, df), math.log1p(lift) / math.sqrt(variance)
+    return stats.nct.sf(beyond, df, away) + stats.nct.cdf(-beyond, df, away)
+
+
 def test_a_pair_of_typed_baselines_is_sized_beside_a_long_term_metric():
     """It takes a lift alone, which the metric of the plan does not change."""
     pair = HET.Pair(MEAN, shares=HALVES)
@@ -954,7 +965,8 @@ def test_a_pair_of_segments_is_sized_on_whole_cells():
 
     def by_hand(n):  # an odd unit goes to the first segment
         first, second = n - n // 2, n // 2
-        return normal_power(0.10, 0.25 * 2 / first + 1.0 * 2 / second)
+        cells = [(0.25 / first, first)] * 2 + [(1.0 / second, second)] * 2
+        return student_power(0.10, cells)
 
     plan = incr.sample_size(pair, lift=0.10)
     n = plan.n_treatment
@@ -962,8 +974,8 @@ def test_a_pair_of_segments_is_sized_on_whole_cells():
     assert by_hand(n) >= 0.8 > by_hand(n - 1)
     assert incr.power(pair, lift=0.10, n_control=101).power == SAME(by_hand(101))
     plan = incr.power(pair, lift=0.10, n_control=300, n_treatment=100)
-    variance = (0.25 + 1.0) * (1 / 50 + 1 / 150)
-    assert plan.power == SAME(normal_power(0.10, variance))
+    cells = [(0.25 / 150, 150), (0.25 / 50, 50), (1.0 / 150, 150), (1.0 / 50, 50)]
+    assert plan.power == SAME(student_power(0.10, cells))
     either = incr.mde(pair, n_control=500)
     assert either.lift > 0.0 and either.power == SAME(0.8)
     found = incr.mde(pair, n_control=500, alternative="less")

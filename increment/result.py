@@ -63,6 +63,8 @@ class ResultRow:
     diff_se: float | None = None
     se: float | None = None  # of the effect; a lift's is on the log scale, as its interval is
     df: float | None = None
+    log_lift_df: float | None = None  # of log_lift_se; None: its error is known
+    diff_df: float | None = None  # of diff_se; None: its error is known
     role: str | None = None
     alternative: str | None = None
     method: str | None = None
@@ -129,6 +131,8 @@ def result_row(row: Row, control: str) -> ResultRow:
         diff_se=diff.se,
         se=shown.se,
         df=shown.df,
+        log_lift_df=lift.df,
+        diff_df=diff.df,
         role=row.role,
         alternative=row.alternative,
         method=row.method,

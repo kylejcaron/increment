@@ -39,7 +39,8 @@ DEFAULT = ["metric", "arm", "control", "treatment", "effect", "effect_lower", "e
 DEFAULT += ["scale", "confidence", "p_value", "finding", "reason"]
 FURTHER = ["control_arm", "n_control", "n_treatment"]
 FURTHER += ["lift", "lift_lower", "lift_upper", "log_lift_se", "diff", "diff_lower", "diff_upper"]
-FURTHER += ["diff_se", "se", "df", "role", "alternative", "method", "selected"]
+FURTHER += ["diff_se", "se", "df", "log_lift_df", "diff_df", "role", "alternative", "method"]
+FURTHER += ["selected"]
 FURTHER += ["clusters_control", "clusters_treatment", "successes_control", "successes_treatment"]
 
 
