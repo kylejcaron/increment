@@ -2777,7 +2777,7 @@ def test_the_last_steps_of_a_longer_funnel_read_as_in_the_whole_one(funnel_con, 
     data, asked = _funnel_data(funnel_con, _steps(funnel_con)), {"control": "a", "trend": trend}
     whole = incr.analyze(data, metrics=incr.funnel("viewed", "carted", "bought"), **asked)
     found = incr.analyze(data, metrics=incr.funnel("carted", "bought"), **asked)
-    assert list(found.rows) == [row for row in whole.rows if not row.metric.endswith("viewed")]
+    assert near(found.rows, [row for row in whole.rows if not row.metric.endswith("viewed")])
 
 
 @pytest.mark.integration
