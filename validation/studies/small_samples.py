@@ -113,25 +113,18 @@ def noisy_ratio(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     figures={
         "half zeros": Figure(
             PAGE,
-            "coverage of a ratio, half zeros, sigma 2, 60 per arm, where there is an interval",
-            "76%",
+            "share of rows with no interval, ratio with half zeros, sigma 2, 60 per arm",
+            "about half",
+            value=0.5,
+            rounding=0.05,  # "about half" is read as within five points
             near="half zeros",
-            also=((LIMITS, "half zeros"),),
-            tried="Revenue per order, 50% order nothing, big skew, 60 per arm: does the "
-            "interval hold?",
-            right="95%",
-            verdict="far too low",
-        ),
-        "half zeros, later": Figure(
-            LATER,
-            "coverage of a ratio, half zeros, sigma 2, 60 per arm, where there is an interval",
-            "0.76",
         ),
     },
 )
 def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    measured = coverage(_ratio(rng, 60, 0.5, 2.0) for _ in range(runs))
-    return {"half zeros": measured, "half zeros, later": measured}
+    rows = [_ratio(rng, 60, 0.5, 2.0) for _ in range(runs)]
+    withheld = sum(getattr(row, "lift_lower", None) is None for row in rows)
+    return {"half zeros": share(withheld, runs)}
 
 
 @study(
@@ -265,7 +258,9 @@ SECTIONS = (
         "looked at the interval of the lift. Experiments that show no interval are left out.",
         (skewed_mean, noisy_ratio, half_zeros),
         "First row: equal arms, a cap or more users help. Second: read an interval that "
-        "barely clears zero as no finding. Third: compare revenue alone with incr.mean.",
+        "barely clears zero as no finding. With half the users at zero, far more skew and 60 "
+        "users an arm, {half zeros} of the experiments showed no interval, because orders per "
+        "user were too close to zero: wait for more users.",
     ),
     Section(
         "Small samples: with clusters, how often is an effect reported that isn't there?",

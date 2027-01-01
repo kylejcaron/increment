@@ -4,8 +4,8 @@ conversion's row. Section numbers are those of docs/development/methods/plain.md
 `cells` serves a whole reading, `compare` any two arms, both with or without one numeric covariate;
 "cuped" before a section means docs/development/methods/cuped.md. The pieces other units call on their
 own moments are `mean_of`, `ratio_of`, `per_unit`, `slope`, `error_of` and `balance_note`; one
-with an estimate of its own makes the same rows by `fault`, `apart`, `unit_estimates`,
-`unavailable`, `unit_row` and, where the arms' values share an error, `joint_row`.
+with an estimate of its own makes the same rows by `fault`, `apart`, `unit_estimates` (which
+gives a ratio its whole cell), `unavailable`, `unit_row` and, where the arms' values share an error, `joint_row`.
 """
 
 import math
@@ -256,7 +256,8 @@ def unit_estimates(
     """What two arms of units are tested by, or the cell that says why there is no estimate.
 
     The row is not yet tested; the estimates are of the log ratio, None without a lift, and of the
-    difference.
+    difference. A ratio's is always a cell: whether its denominator is too close to zero depends
+    on the level.
     """
     if reason := fault(key, kind, control, treatment):
         return unavailable(key, reason)
@@ -283,8 +284,11 @@ def unit_estimates(
         reason = "zero_variance"
     elif math.hypot(one.log_se, other.log_se) >= UNRELIABLE:
         reason = "unreliable_lift"
+    withheld = None
     if reason and (unresolved or not (one.se or other.se)):
-        return unavailable(key, reason, notes)
+        if kind != "ratio":
+            return unavailable(key, reason, notes)
+        withheld = unavailable(key, reason, notes).cut
     known = Row(
         key=key,
         method="welch",
@@ -299,7 +303,33 @@ def unit_estimates(
     if not reason:
         log = _estimate(log_ratio(other.value / one.value), one.log_se, other.log_se, df)
     diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
+    if kind == "ratio":
+        denominators = tuple(zip(errors, df, strict=True))
+        cut = partial(_ratio_row, known, log, diff, denominators, withheld)
+        return Cell(key, cut, notes=notes)
     return known, log, diff, notes
+
+
+def _ratio_row(
+    known: Row,
+    log: Estimate | None,
+    diff: Estimate,
+    denominators: tuple[tuple[float, int], ...],
+    withheld: Callable[[Test], Row] | None,
+    test: Test,
+) -> Row:
+    """A ratio's row: its points alone where an arm's mean denominator lies within the critical
+    value of zero (§6.4), else the row of `withheld` where §6.1 gives none, else that of two tests.
+    """
+    if all(error * critical(test.tail, df) < 1.0 for error, df in denominators):
+        return withheld(test) if withheld else unit_row(known, log, diff, test)
+    lift = None if log is None else Effect(math.expm1(log.point))
+    point = Effect(diff.point)
+    if test.use == "selected":  # withheld by the selection alone: segments are compared by these
+        lift = lift and replace(lift, se=log.se, df=log.df)
+        point = replace(point, se=diff.se, df=diff.df)
+    scale = "diff" if test.scale == "diff" or lift is None else "lift"
+    return replace(known, scale=scale, lift=lift, diff=point, reason="weak_denominator")
 
 
 def _estimate(point: float, se_one: float, se_other: float, df: tuple[int, int]) -> Estimate:

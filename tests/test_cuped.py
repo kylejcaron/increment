@@ -842,7 +842,8 @@ def test_a_ratio_is_doubted_for_its_adjusted_denominator():
         for at, arm in enumerate(("control", "treatment")):
             mean, se, _ = by_derivatives(lambda *arms, at=at: arms[at][1], columns, note.arm)
             assert note.details[arm] == close(se / mean)
-    assert {one.arm for one in result.notes if one.code == "imprecise_denominator"} == {"a", "b"}
+    # arm b's row is withheld as weak, so no caution is about its interval
+    assert {one.arm for one in result.notes if one.code == "imprecise_denominator"} == {"a"}
 
 
 SEVERAL = incr.mean("y", covariate=["x", "z"])
