@@ -278,34 +278,13 @@ def _log_chance(q: float, df: int) -> float:
     """The log of the chance of Cochran's Q on df degrees of freedom (§2.5).
 
     The chi-square tail is exact while it is a normal float. Past that it underflows to 0, and
-    the log comes from the continued fraction of the upper incomplete gamma, which converges there.
+    the log comes from Tricomi's U, which the upper incomplete gamma is a multiple of.
     """
     tail = special.chdtrc(df, q)
     if tail >= sys.float_info.min:
         return math.log(tail)
     a, x = df / 2, q / 2
-    return -x + a * math.log(x) - special.gammaln(a) + math.log(_gamma_fraction(a, x))
-
-
-def _gamma_fraction(a: float, x: float) -> float:
-    """Continued fraction of the upper incomplete gamma, by Lentz's method, for x > a + 1."""
-    tiny = 1e-300
-    b = x + 1 - a
-    c, d = 1 / tiny, 1 / b
-    h = d
-    for i in range(1, 1000):
-        an = -i * (i - a)
-        b += 2
-        d = an * d + b
-        d = d if abs(d) > tiny else tiny
-        c = b + an / c
-        c = c if abs(c) > tiny else tiny
-        d = 1 / d
-        step = d * c
-        h *= step
-        if abs(step - 1) < 1e-15:
-            break
-    return h
+    return -x + a * math.log(x) - special.gammaln(a) + math.log(special.hyperu(1, a + 1, x))
 
 
 def _grow(split: _Chosen) -> None:
