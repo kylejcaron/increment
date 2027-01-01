@@ -315,6 +315,8 @@ def _eligible(metric: Metric, control: str, valued: int, source: Summary | UnitT
     A new experiment is to count its assigned units, whatever became of the others. A unit whose
     window is not over yet would have a value there.
     """
+    if not valued:  # no window of control may be over yet; the caller refuses so few values
+        return 0.0
     if isinstance(source, UnitTable):
         over = source.assigned().units[control] - source.waiting(metric).get(control, 0)
         return valued / max(over, valued, 1)

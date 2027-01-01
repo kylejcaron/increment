@@ -996,6 +996,16 @@ def test_the_power_is_the_chance_of_a_finding(rate, n, m, lift, options):
 # With a spec
 
 
+def test_a_margin_that_leaves_no_table_in_doubt_is_planned_without_a_warning():
+    """The test rejects as soon as control converts at all, against a margin this wide."""
+    rare = incr.conversion("won", margin_lift=10_000.0, better="lower")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        baseline = Baseline.conversion(1e-7)
+        plan = incr.power(baseline, incr.Spec(metrics=[rare]), n_total=2_000, lift=0.0)
+    assert plan.power == pytest.approx(1.0 - (1.0 - 1e-7) ** 1_000, rel=1e-3)
+
+
 def test_a_metric_is_sized_for_its_role():
     spec = incr.Spec(
         control="c",

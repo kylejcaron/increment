@@ -201,7 +201,8 @@ class _Edge:
         mine = (self.i[rows] >= self.counts[0]) & (self.i[rows] <= self.counts[-1])
         rejected = np.ones(mine.sum(), dtype=bool)
         low, high = self._allowed(self.i[rows[mine]].astype(int), self.j[places[mine]].astype(int))
-        for rank, reached in self._ranked():
+        # Where the test's two sides of the edge meet, no table is near enough to be ranked.
+        for rank, reached in self._ranked() if rows.size else ():
             rejected &= rank[mine] < _least(reached, low, high)
         # From the last table that is not rejected on, all are.
         start = int(self.counts[0] - self.i[0])
