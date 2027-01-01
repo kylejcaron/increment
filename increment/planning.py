@@ -389,9 +389,8 @@ class Request:
     n_treatment: int | None = None
     units: object = None  # for a switchback, as given: its unit checks both
     cycles: object = None
-    lift: float | None = None  # at most one of the two, and none for "effect"
-    diff: float | Mapping[str, float] | None = None  # by treatment arm for a switchback only
-    typed: tuple[str, float] | None = None  # the keyword as given and its value, for a message
+    lift: float | None = None  # also where a difference was asked about; None for "effect"
+    diff: float | Mapping[str, float] | None = None  # as asked; by arm for a switchback only
     power: float | None = None  # the power asked for; None for "power"
     metric: Metric | None = None  # None when asked without a spec
     spec: Spec
@@ -650,11 +649,11 @@ def _effect(
             route = f"diff=<a number above {-baseline.average:g}>"
             reason = "it is added to control's average, which has to stay above 0"
             refuse("out_of_range", field="diff", value=diff, route=route, reason=reason)
-        return {"lift": lift_of(diff, baseline.average), "typed": ("diff", diff)}
+        return {"lift": lift_of(diff, baseline.average), "diff": diff}
     lift = check_number("lift", lift, above=-1.0)
     if lift > MOST_LIFT:
         refuse("out_of_range", field="lift", value=lift, route=f"lift=<at most {MOST_LIFT:g}>")
-    return {"lift": lift, "typed": ("lift", lift)}
+    return {"lift": lift}
 
 
 def _sizes(
@@ -718,22 +717,6 @@ def _unit(words: Sequence[str], function: str) -> object:
     return None if word is None else _units.require(word, function)
 
 
-def _check_margin_average(request: Request) -> None:
-    """Refuse a smallest effect where a margin on the difference is above the average.
-
-    Past the average, treatment's spread moves with the effect in a way the search does not
-    follow, so no smallest effect is reported; `incr.power` still answers for no effect.
-    """
-    metric = request.metric
-    if metric is None or metric.margin_diff is None or metric.kind == "conversion":
-        return
-    if not isinstance(request.baseline, Baseline) or metric.margin_diff <= request.baseline.average:
-        return
-    route = "incr.power with the same baseline, spec and arm sizes and no lift="
-    reason = "an average this small against the margin does not say how the spread moves"
-    refuse("unsupported", field="margin_diff", value=metric.margin_diff, route=route, reason=reason)
-
-
 def _answer(request: Request) -> Plan:
     """The plan, from the unit that serves the request or from this module."""
     words = [request.baseline.kind, request.spec.design.kind]
@@ -763,7 +746,12 @@ def answer(request: Request, model: PlannedTest) -> Plan:
         shift = _shift(model, request)
         found = exact_power.power(arms, shift) if model.counted else arms.power(shift)
         return plan_for(request, arms, request.lift, found)
-    _check_margin_average(request)
+    margin = request.metric and request.metric.margin_diff
+    if margin and not model.rate and margin > model.average:
+        # Treatment's spread then moves with the effect in a way that the search does not follow.
+        route = "incr.power with the same baseline, spec and arm sizes and no lift="
+        reason = "an average this small against the margin does not say how the spread moves"
+        refuse("unsupported", field="margin_diff", value=margin, route=route, reason=reason)
     try:
         lift, found = (
             exact_power.smallest_effect(arms) if model.counted else Effects(arms).smallest()
@@ -891,10 +879,8 @@ def _size(
     lift = request.lift
     toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
     if not shift.distance * toward > 0.0:
-        field, value = request.typed or ("lift", lift)
-        null = model.test.null
-        if (field == "diff") != (model.test.scale == "diff"):
-            null = null * model.average if field == "diff" else null / model.average
+        field, value = ("lift", lift) if request.diff is None else ("diff", request.diff)
+        null = model.null_lift * (model.average if field == "diff" else 1.0)
         word = "difference" if field == "diff" else "lift"
         reason = f"the test asks whether the {word} is away from {null:g}, and this one is not"
         route = f"{field}=<a number other than {null:g}>"
@@ -962,8 +948,7 @@ def plan_for(
     request: Request, arms: SizedPlan, lift: float, found: float | exact_power.Power
 ) -> Plan:
     """The answer with the counts a user can act on."""
-    baseline, margin = request.baseline, abs(request.test.null) or None
-    on_difference = request.test.scale == "diff"
+    baseline, test = request.baseline, request.test
     clusters = arms.clusters or (None, None)
     some = arms.model.eligible < 1.0
     eligible = map(round, arms.analysed) if some else (None, None)
@@ -975,12 +960,11 @@ def plan_for(
         arm=request.arm,
         other_arms={arm: _beside(arms.n_treatment, one) for arm, one in request.others.items()},
         lift=lift,
-        diff=lift * arms.model.average if on_difference else None,
-        margin_lift=None if on_difference else margin,
-        margin_diff=margin if on_difference else None,
+        diff=lift * arms.model.average if test.scale == "diff" else None,
+        **{f"margin_{test.scale}": abs(test.null) or None},
         power=found.power if isinstance(found, exact_power.Power) else found,
-        alpha=request.test.level,
-        alternative=request.test.side,
+        alpha=test.level,
+        alternative=test.side,
         clusters_control=clusters[0],
         clusters_treatment=clusters[1],
         eligible_control=eligible_control,

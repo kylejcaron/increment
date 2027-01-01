@@ -183,10 +183,10 @@ A metric with `margin_diff=` is tested on the difference of the arms, so it is p
 - **No guard** (§2.4): the verdict is read from the difference also where the lift is withheld.
 - **The smallest size** rises from the first size that passes, as in §2.2.
 - **The smallest effect.** A decrease keeps the spread, so a larger one is always easier to find. An increase multiplies treatment's spread and is easier to find the larger it is; the search covers the increases the power reaches, or ends at no effect when none is an increase. A mean or a ratio with a margin on the difference above its average has no smallest effect: `incr.mde` refuses it (`unsupported`, on `margin_diff`), and `incr.power` answers for no effect. With a margin up to the average and 3 or 4 treated units the power fell by up to 0.039 as the lift rose, in the designs tried, as Welch's degrees of freedom move too.
-- **A rate** is refused when its null rate `m0 + δ` is not from 0 to 1. Inside, a larger rate `p` is always further from the null rate `q` in standard errors, which the searches rely on. With `n` treated units and `c > 0` control's term, the derivative in `p` of `(p - q)/√(p(1-p)/n + c)` has the sign of `[2p(1-p) - (p-q)(1-2p)]/(2n) + c`. For `p < 1/2`, `(p-q)(1-2p) <= p(1-2p)`, so the bracket is at least `p > 0`; for `p >= 1/2` the second term only adds.
+- **A rate** is refused when its null rate `m0 + δ` is not from 0 to 1 (`out_of_range`). Inside, a larger rate `p` is always further from the null rate `q` in standard errors, which the searches rely on. With `n` treated units and `c > 0` control's term, the derivative in `p` of `(p - q)/√(p(1-p)/n + c)` has the sign of `[2p(1-p) - (p-q)(1-2p)]/(2n) + c`. For `p < 1/2`, `(p-q)(1-2p) <= p(1-2p)`, so the bracket is at least `p > 0`; for `p >= 1/2` the second term only adds.
 - **A conversion by its counts** (§3.3) is summed over its tables with the null on the difference. Where its counts are large the usual test's statistic is `(p̂_t - p̂_c - δ)/√(p̂_t(1-p̂_t)/(n_t-1) + p̂_c(1-p̂_c)/(n_c-1))`. With `n_c·n_t <= 8192` the grid of rates holds both ends of every table's allowed rates: one table is much of the power there, and its chance can turn at an end.
 - **Looks** take the same scale (the looks sizing note §2.2). The exact method of looks tests the lift and takes no `margin_diff=`.
-- **Refused:** a `prior=` or a baseline with `uptake` below 1 (`unsupported`); a rate's null outside 0 to 1 (`out_of_range`); a margin over the average that no float holds (`not_representable`); for `incr.mde`, a mean's or ratio's margin on the difference above its average (`unsupported`, on `margin_diff`).
+- **Refused too:** a `prior=` or a baseline with `uptake` below 1 (`unsupported`); a margin over the average that no float holds (`not_representable`).
 
 **Why the sum.** Before this was built, with the formulas written out and the analysis run as it is, Normal values, no effect:
 
@@ -204,16 +204,16 @@ A metric with `margin_diff=` is tested on the difference of the arms, so it is p
 
 Run once on the built planner: Normal values with mean 20 (an effect multiplies every value of treatment) and, last, a rate, each cell at the size `incr.sample_size` gives, read by `incr.analyze`, 4,000 experiments a cell (standard error 0.006). Treated is treatment's share.
 
-| Spread | Margin | Covariates | Treated | True difference | Units, control and treatment | Planned power | Read `no_worse` | Runs |
-|---|---|---|---|---|---|---|---|---|
-| 20 | 5 | none | 50% | 0 | 199, 199 | 0.801 | 0.815 | 4,000 |
-| 20 | 5 | none | 10% | 0 | 1,008, 112 | 0.803 | 0.805 | 4,000 |
-| 20 | 5 | none | 50% | 2.5 | 898, 898 | 0.800 | 0.800 | 4,000 |
-| 20 | 5 | none | 10% | 2.5 | 4,914, 546 | 0.800 | 0.802 | 4,000 |
-| 2 | 6 | none | 50% | 0 | 3, 3 | 0.866 | 0.870 | 4,000 |
-| 2 | 6 | none | 10% | 0 | 27, 3 | 0.938 | 0.935 | 4,000 |
-| 20 | 11 | two, 36% of the variance | 50% | 0 | 27, 27 | 0.802 | 0.787 | 4,000 |
-| refunds of 3.1% | 0.01 | none | 50% | 0 | 3,758, 3,758 | 0.800 | 0.792 | 4,000 |
+| Spread | Margin | Covariates | Treated | True difference | Units, control and treatment | Planned power | Read `no_worse` |
+|---|---|---|---|---|---|---|---|
+| 20 | 5 | none | 50% | 0 | 199, 199 | 0.801 | 0.815 |
+| 20 | 5 | none | 10% | 0 | 1,008, 112 | 0.803 | 0.805 |
+| 20 | 5 | none | 50% | 2.5 | 898, 898 | 0.800 | 0.800 |
+| 20 | 5 | none | 10% | 2.5 | 4,914, 546 | 0.800 | 0.802 |
+| 2 | 6 | none | 50% | 0 | 3, 3 | 0.866 | 0.870 |
+| 2 | 6 | none | 10% | 0 | 27, 3 | 0.938 | 0.935 |
+| 20 | 11 | two, 36% of the variance | 50% | 0 | 27, 27 | 0.802 | 0.787 |
+| refunds of 3.1% | 0.01 | none | 50% | 0 | 3,758, 3,758 | 0.800 | 0.792 |
 
 Every row is within 0.02 of its plan, where one standard error is 0.006. The row with two covariates falls short by most: 1.5 points, and 1.9 in 12,000 further runs. Its test has fewer degrees of freedom than Welch's, which the plan takes (§3.3.1).
 
