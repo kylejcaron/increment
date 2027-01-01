@@ -360,12 +360,13 @@ def with_looks(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 SECTIONS = (
     Section(
         "Track record: how often do its ranges hold the truth?",
-        "We made up {runs} programmes of experiments where we know every true effect. Each "
+        "We made up {runs} programmes of experiments where we know every true effect. "
+        "Revenue is skewed, with a spread of three times its mean, or 0.3 times in the precise "
+        "experiments. A total counts only the programmes in which something launched. Each "
         "experiment has 10,000 users and is analyzed, saved and read back by the record. An "
         "experiment launches when its analysis finds it better, and then counts 20,000 units.",
         (ordinary, precise, large_winners, uneven_arms, with_looks),
         "With a few very large effects at arms of 9,000 to 1,000, the truth was above the total's "
-        "range in {total above} of programmes and below it in {total below}: the total errs low "
-        "there.",
+        "range in {total above} of programmes and below it in {total below}.",
     ),
 )

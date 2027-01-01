@@ -25,7 +25,7 @@ log = log(x_t / n_t) - log(x_c / n_c)
 v = 1/x_t - 1/n_t + 1/x_c - 1/n_c
 ```
 
-A zero count gives no estimate.
+A zero count gives no estimate of the lift; the difference still counts where it has an error.
 
 **Plain.** `diff` is `treatment - control`, with `v = se_c² + se_t²`. `lift` is `log(treatment / control)`, with `v = q_c + q_t` and `q = (se / average)²` per arm. The plain reading applies to a row with looks, since a look's interval is not an estimate with an error, and to a covariate estimate whose smaller arm holds under 45% of the units (`UNEVEN = 0.45` in `increment/pool.py`). The same limit picks the pooled method for rows (`heterogeneity.md` §3); the record uses the same 45% limit, so both switch away from the covariate's error at the same share of units.
 
@@ -44,7 +44,7 @@ The code applies these rules in order:
 - the arms' plain errors are that large, `sqrt(q_c + q_t) >= 0.5`;
 - an arm's average is at or below zero and both arm errors are known.
 
-For a covariate row the second test binds, because the adjusted error is smaller. A lift with no value can carry the analysis's own reason: `zero_variance`, or `nonpositive_mean` for an ordinary mean with a control average below zero. On the plain path, an arm at or below zero gives `nonpositive_mean`.
+For a covariate row the second test binds, because the adjusted error is smaller. A lift with no value can carry the analysis's own reason: `zero_variance`, or `nonpositive_mean` for an ordinary mean with a control average at or below zero, or for a conversion that nobody in control has. On the plain path, an arm at or below zero gives `nonpositive_mean`.
 
 A probe, not the package, draws 400,000 sets of averages directly (2,500 units an arm, a true lift of 5%, a covariate with R² of 0.9), with the slope known. Here `r` is one arm's plain relative error; at equal arms `r = 0.354` gives `sqrt(q_c + q_t) = 0.5`.
 

@@ -7,6 +7,7 @@ import polars as pl
 import pytest
 
 import increment as incr
+from increment.cells import USERS_DIFF_SE
 from increment.program.reading import read
 from increment.sample_ratio import SampleRatio
 from increment.switchback import Coin, draw
@@ -44,6 +45,20 @@ PLAIN_DIFF = {"y": 1.0, "v": 0.3**2 + 0.4**2, "plain": True, "reason": None}
 def case(name, source, *, metric="y", arm=None, both=None, **scales):
     """What a result gives: the fields named, on each scale or on both."""
     return pytest.param(source, metric, arm, scales or {"lift": both, "diff": both}, id=name)
+
+
+def no_control_conversions():
+    """200 users an arm; nobody in control converts and 9 in treatment do. Analysed once."""
+    frame = pl.DataFrame(
+        {
+            "user": [f"u{i}" for i in range(400)],
+            "variant": ["a"] * 200 + ["t"] * 200,
+            "bought": [False] * 200 + [i < 9 for i in range(200)],
+        }
+    )
+    return incr.analyze(
+        frame, metrics=[incr.conversion("bought")], unit="user", arm="variant", control="a"
+    )
 
 
 CASES = [
@@ -135,6 +150,13 @@ CASES = [
         diff={"y": 1.0, "v": 0.5**2, "reason": None},
     ),
     case(
+        "conversion-nobody-in-control",
+        no_control_conversions(),
+        metric="bought",
+        lift={"y": None, "reason": "nonpositive_mean"},
+        diff={"y": 9 / 200, "v": 0.045 * 0.955 / 199, "df": 199, "reason": None},
+    ),
+    case(
         "two-treatment-arms-without-arm",
         result([arms_row(arm="b", diff=1.0), arms_row(arm="c", diff=2.0)]),
         both={"reason": "no_row", "y": None},
@@ -187,7 +209,7 @@ CASES = [
     ),
     case(
         "long-term-shared-index",
-        result([arms_row(extra={"_users_diff_se": 0.6})], LONG_TERM),
+        result([arms_row(extra={USERS_DIFF_SE: 0.6})], LONG_TERM),
         both={"reason": "shared_index", "y": None},
     ),
     case(
@@ -209,9 +231,10 @@ CASES = [
     case(
         "look-with-no-point-gets-its-own-reason",
         result(
-            [arms_row(arm_errors=False, **NO_LIFT, **NO_DIFF, reason="one_sided")], sequential=LOOKS
+            [arms_row(arm_errors=False, **NO_LIFT, **NO_DIFF, reason="nonpositive_mean")],
+            sequential=LOOKS,
         ),
-        both={"reason": "one_sided", "y": None, "monitored": True},
+        both={"reason": "nonpositive_mean", "y": None, "monitored": True},
     ),
     case(
         "error-too-large-to-square-gets-a-reason",
@@ -226,7 +249,7 @@ CASES = [
     case(
         "long-term-row-keeps-its-own-reason-before-shared-index",
         result(
-            [arms_row(**NO_LIFT, reason="unreliable_lift", extra={"_users_diff_se": 0.6})],
+            [arms_row(**NO_LIFT, reason="unreliable_lift", extra={USERS_DIFF_SE: 0.6})],
             LONG_TERM,
         ),
         lift={"reason": "unreliable_lift", "y": None},
