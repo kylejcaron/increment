@@ -18,7 +18,7 @@ from typing import NoReturn
 from increment.cells import NOTES, SIZE, TAKEN, UPTAKE, Arms, Day, Note, Slice, Trigger
 from increment.columns import RESERVED, as_values, open_table
 from increment.design import in_order, label
-from increment.errors import IncrementError, listed, refuse, to_float
+from increment.errors import IncrementError, keep, listed, refuse, to_float
 from increment.metrics import Metric, as_call, written
 from increment.moments import Moments, bernoulli, covariance, exact_mean, spread
 from increment.numerics import rounded
@@ -276,7 +276,9 @@ def with_clusters(spec: Spec, summary: Summary) -> Spec:
     """The spec with the clusters that a summary was made of: every rule about them reads it."""
     column, design = summary.columns.get("cluster"), spec.design
     if column and design.kind == "randomized" and design.cluster is None:
-        return spec.replace(design=replace(design, cluster=column))
+        found = spec.replace(design=replace(design, cluster=column))
+        keep(found, saved=spec.saved)
+        return found
     return spec
 
 
