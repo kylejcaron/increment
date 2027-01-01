@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, NoReturn
 
 from increment import compare
 from increment.analysis import needs_of
-from increment.cells import Cell, Key, Note, Test
+from increment.cells import Cell, Key, Note, Slice, Test
 from increment.errors import CODES, IncrementError, check_choice, check_text, refuse
 from increment.metrics import BETTER, conflict, long_term
 from increment.moments import Moments, covariance, mean, weighted
@@ -25,7 +25,7 @@ from increment.spec import Spec
 from increment.summary import Summary
 from increment.surrogate import unit
 from increment.surrogate.index import MISSING, Index
-from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
+from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck, TenthGap
 
 EXPERIMENTS = "experiments={'<name>': <the experiment's table>, ...}"
 APART = "; if the other experiments are read otherwise, check this one in a call of its own and add them with +"
@@ -79,14 +79,16 @@ def check(
     arms: list[ArmGap] = []
     gaps: list[ExperimentGap] = []
     notes: list[Note] = []
+    tenths: list[TenthGap] = []
     for name, table in experiments.items():
         try:
-            found, gap, told = _experiment(name, table, spec, index, test)
+            found, gap, told, held = _experiment(name, table, spec, index, test)
         except IncrementError as fault:
             _refuse_in(name, table, fault)
         arms += found
         gaps.append(gap)
         notes += told
+        tenths += held
     return IndexCheck(
         outcome=index.outcome,
         columns=index.columns,
@@ -97,6 +99,7 @@ def check(
         arms=tuple(arms),
         experiments=tuple(gaps),
         notes=tuple(notes),
+        tenths=tuple(tenths),
     )
 
 
@@ -169,24 +172,64 @@ def _refuse_in(name: str, table: object, fault: IncrementError) -> NoReturn:
 
 def _experiment(
     name: str, table: object, spec: Spec, index: Index, test: Test
-) -> tuple[list[ArmGap], ExperimentGap, list[Note]]:
-    """Each treatment arm's gap, the experiment's, and what the reader left out or doubts."""
-    reading = read(table, spec, needs_of(table, spec))
+) -> tuple[list[ArmGap], ExperimentGap, list[Note], list[TenthGap]]:
+    """Each treatment arm's gap, the experiment's, its tenths of the index, and what the reader
+    left out or doubts."""
+    needs = needs_of(table, spec)
+    reading = read(table, spec, needs)
     pairs = list(reading.pairs(reading.metrics[0].name))
     arms = [_arm(name, key, control, one, index, test) for key, control, one in pairs]
     key, control, _ = pairs[0]
     # An arm without an estimate is not added in: a lone user's value would move the whole.
-    used = [p[2] for p, arm in zip(pairs, arms, strict=True) if arm.gap_diff_se is not None]
-    total = reduce(add, used) if used else None
-    gap = _gap(name, key, control, total, index, len(used))
-    if not used:
+    kept = [pair for pair, arm in zip(pairs, arms, strict=True) if arm.gap_diff_se is not None]
+    total = reduce(add, [pair[2] for pair in kept]) if kept else None
+    gap = _gap(name, key, control, total, index, len(kept))
+    tenths: list[TenthGap] = []
+    if kept:
+        labels = [reading.control, *(pair[0].arm for pair in kept)]
+        tenths = _by_tenth(name, table, spec, index, needs, labels)
+    else:
         gap = gap._replace(reason=arms[0].reason, n_treatment=sum(arm.n_treatment for arm in arms))
     sizes = check_all(reading.arms, reading.trigger)
     told = [*reading.notes, *notes_on(sizes, reading.arms, spec.exposed, alone=True)]
     notes = [
         replace(note, metric=None, details={**note.details, "experiment": name}) for note in told
     ]
-    return arms, gap, notes
+    return arms, gap, notes, tenths
+
+
+def _by_tenth(
+    name: str, table: Any, spec: Spec, index: Index, needs: Any, labels: list[str]
+) -> list[TenthGap]:
+    """Each tenth's gap, from a second reading, by tenth, of the users of the arms `labels`, of
+    which the first is control. The treatment arms are added up.
+    """
+    if source_of(table) == "exposures":
+        # Its table of units, a row for each, under the names it gives them.
+        spec = spec.replace(arm=table.arm, unit=table.unit, exposed=table.exposed)
+        table = table.units(spec)
+    ranked, tenth = index.tenths_of(table, spec.names()["arm"], labels)
+    reading = read(ranked, spec.replace(by=tenth), needs)
+    metric, fitted = reading.metrics[0].name, _fitted(index)
+    residual = [(0, 1.0), *((at, -weight) for at, weight in fitted)], -index.constant
+    found = []
+    for segment in reading.segments:
+        control, *arms = (reading.moments.get(Slice(metric, one, segment)) for one in labels)
+        arms = [one for one in arms if one is not None]
+        treatment = reduce(add, arms) if arms else None
+        held = [one for one in (control, treatment) if one is not None]
+        index_mean = mean(weighted(reduce(add, held), "index", fitted, index.constant))
+        n = [0 if one is None else one.n for one in (control, treatment)]
+        own, other = (one and mean(weighted(one, "gap", *residual)) for one in (control, treatment))
+        gap = None if own is None or other is None else other - own
+        key = Key(metric, labels[1], segment)
+        estimate = unit.estimates(key, control, treatment, *residual)
+        if isinstance(estimate, Cell):  # an arm is missing, or there is no spread
+            error = None, str(estimate.reason)
+        else:
+            error = estimate[2].se, None
+        found.append(TenthGap(name, int(segment), *n, index_mean, own, gap, *error))
+    return found
 
 
 def _fitted(index: Index) -> Weights:
@@ -283,10 +326,13 @@ def _gap(
         if mean(weighted(control, "index", _fitted(index), index.constant)) > 0.0:
             ratio, error = _level(control, index)
             level = ratio - 1.0, error
+    shift = index.inputs_shift(control)
     found = _effects(key, control, treatment, index)
     if isinstance(found, str):
-        return ExperimentGap(name, arms, *n, None, None, None, None, *level, found)
+        return ExperimentGap(name, arms, *n, None, None, None, None, *level, found, shift=shift)
     diff, log, log_se = found.gap[2], None, found.log_se
     if log_se is not None:
         log = found.outcome[1].point - found.index[1].point
-    return ExperimentGap(name, arms, *n, diff.point, diff.se, log, log_se, *level, found.no_lift)
+    return ExperimentGap(
+        name, arms, *n, diff.point, diff.se, log, log_se, *level, found.no_lift, shift=shift
+    )

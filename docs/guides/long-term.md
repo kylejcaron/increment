@@ -101,11 +101,11 @@ The row's interval holds the true long-term effect if all four hold.
 3. **The outcome is a straight line in the columns.**
 4. **The experiment's users are like the past users**, with the columns named, measured and windowed alike.
 
-A check can show that one failed; it cannot prove that all hold. The interval is narrower than waiting would give, and that is what the conditions buy.
-
 ## Check the index on past experiments
 
 Only experiments that ran until the 180 days were over can check an index. Choose ones like those you mean to read (same product, same kind of change, recent), not picked by their results, and none the index was fitted on.
+
+No 180-day outcome yet? Try the method on a nearer one: `incr.surrogate.fit` with `outcome="revenue_28d"` and `short_term=["revenue_7d", "bought_7d"]`, then `incr.surrogate.check` on experiments that ran 28 days. It shows how the method does at day 28, not 180.
 
 Each is a table with one row per user, or an `incr.Exposures`:
 
@@ -122,14 +122,15 @@ check
 ```text
 checked on 4 past experiments, 4 treatment arms
 
-experiment  users  lift gap  0.95 interval   diff gap  0.95 interval    level
-coupon      20000  +0.1%     -0.9% to +1.2%  +0.185    -0.791 to +1.16  +0.7%
-paywall     20000  +0.5%     -0.5% to +1.5%  +0.375    -0.479 to +1.23  +0.1%
-bundles     20000  +0.3%     -0.8% to +1.3%  +0.262    -0.693 to +1.22  +0.2%
-onboarding  20000  +1.1%     +0.0% to +2.1%  +1.06     +0.109 to +2.01  +0.1%
+experiment  users  lift gap  0.95 interval   diff gap  0.95 interval    level  shift
+coupon      20000  +0.1%     -0.9% to +1.2%  +0.185    -0.791 to +1.16  +0.7%  0.00
+paywall     20000  +0.5%     -0.5% to +1.5%  +0.375    -0.479 to +1.23  +0.1%  0.00
+bundles     20000  +0.3%     -0.8% to +1.3%  +0.262    -0.693 to +1.22  +0.2%  0.00
+onboarding  20000  +1.1%     +0.0% to +2.1%  +1.06     +0.109 to +2.01  +0.1%  0.01
 ...
 in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain (p = 0.62)
 ...
+in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would
 the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; by chance about 5% of arms would
 
 outcome's call \ index's  higher  lower  inconclusive
@@ -141,17 +142,34 @@ of the call to launch ('higher'): precision 100%, recall 100%
 ...
 ```
 
-- **The gap**: how much larger the outcome's lift was than the index's; `diff gap` the same for differences. Several treatment arms get a row each.
+- **The gap**: how much larger the outcome's lift was than the index's; `diff gap` the same for differences. Several treatment arms get a row each; the experiment's row, average, spread and allowance add them up, so two arms' opposite gaps cancel: read each arm's row and the share beyond its error.
 - **The level**: control's mean outcome over its mean index, less one.
-- **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. The print also gives the average gap in the outcome's units, and in how many arms the index moved: a wrong weight can show only there.
+- **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
+- **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, and compared where each arm has 50 users or more, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
+- **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
 
-To judge a check, set three things beside the effect you want to claim:
+To judge a check, look at four things:
 
-1. The interval of the average gap. If it reaches as far as the effect, the index is not shown good enough.
+1. Whether a new experiment may be off by enough to flip the finding, as the sentence under a [verdict](#what-should-decide) says. If so, the past experiments do not secure it.
 2. The spread. Where experiments differ beyond chance, a new one can be off that much either way.
 3. The share of arms beyond their error. Far above 5% of many arms, the index is wrong for some changes.
+4. Whether the gap depends on the index. If tenths differ in clearly more experiments than chance gives, the average and the allowance hold only for users spread over the index as they were there. See which users in `check.to_frame(of="tenths")`; add a column that tells them apart and fit again, or do not read such a change through the index.
 
-Here the gap reaches 1.1% at most, small beside the 4.7% predicted, and the experiments do not differ. One arm in four beyond its error proves little. Gaps of both signs can average to nothing, so never read the average alone. If the check fails for one kind of change, do not read that kind through this index. Averages and spread start at three experiments.
+Without a role, compare the two yourself:
+
+```python
+full = incr.analyze(this_test, spec, metrics=[incr.long_term(index)]).to_frame(detail="full")
+gap, allowed = full["tipping_gap"][0], check.new_gap()
+assert allowed  # None below four experiments
+None if gap is None else round(gap, 4), [round(end, 4) for end in allowed]
+```
+```text
+(-0.0033, [-0.0133, 0.0235])
+```
+
+The interval stays above zero unless the outcome's ratio is over 0.33% below the index's, and four experiments cannot rule out 1.3% below. `tipping_gap` is empty where the interval already holds zero. “No more than chance can explain” is a test; the allowance is wider, as few experiments cannot rule a spread out. It is not a 95% interval: in a simulation it held a new experiment's gap in about 98 of 100 runs or more with four past experiments, and in 92 of 100 with thirty that differ by half their own error.
+
+One in four beyond chance proves little. If the check fails for one kind of change, do not read that kind through this index. Averages and spread start at three experiments, the allowance at four.
 
 To a manager: "If the change works through what we measured in two weeks, we predict this much more 180-day revenue. Past experiments that waited came within that much of it." Do not say that the index was validated.
 
@@ -166,7 +184,7 @@ result
 ```
 ```text
 ...
-note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval includes none of it
+note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain; in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval does not allow for these gaps
 ```
 
 `index.save(path)` writes the index, `incr.load` reads it back, and a saved result keeps it. When another experiment has its 180 days, add it; `with_check` alone would replace the earlier check, which a loaded index holds in `index.check`.
@@ -183,6 +201,39 @@ incr.load("revenue_180d.index").check.finding()
 "in 5 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (0.0% to 0.9% higher), and the experiments differ by no more than chance can explain"
 ```
 
+## Check it on other users
+
+Are newer users still like those the index was fitted on? Fit on older ones and check on newer, with 180 days between them, as far apart as in real use; a split in the middle of a short history tests less. Here `user` follows arrival, and the 4,000 left out stand for the 180 days.
+
+```python
+older = past.filter(pl.col("user") < 8_000)
+newer = past.filter(pl.col("user").is_between(12_000, 15_999))
+older_index = incr.surrogate.fit(
+    older, outcome=index.outcome, short_term=index.short_term, covariate=index.covariate
+)
+incr.surrogate.check_users(older_index, newer)
+```
+```text
+checked on 4000 users of 'revenue_180d'
+whether these users are like the ones the index was fitted on; whether it predicts effects is what check asks
+level, mean outcome over mean index less one: +1.1%, 0.95 interval -0.3% to +2.6%
+
+weights fitted again on these users beside the index's
+column       weight    again    change   0.95 interval
+(constant)   9.5984    9.6610   0.0626   -1.65 to +1.77
+revenue_14d  1.7387    1.8869   0.1482   -0.0614 to +0.358
+bought_14d   100.7113  97.1875  -3.5237  -14 to +6.97
+pre_revenue  2.0210    2.0281   0.0072   -0.0774 to +0.0917
+the change's 0.95 interval leaves out zero in 0 of 4 numbers, the constant included; by chance about 5% of them would
+
+users in tenths of the index: mean outcome beside mean index
+...
+```
+
+The weights' numbers move together, so two of four beyond chance is no proof of a change: with nothing changed, two or more of the four, the constant included, were in 7 of 100 simulated checks. `older_index` is checked here, a stand-in for yours.
+
+The weight of a column with a long tail is flagged a little more often than chance says: lognormal spend was in 7 of 100.
+
 ## Which users a row counts
 
 A row needs every column of the index, over the same window as the past users had.
@@ -191,7 +242,7 @@ A row needs every column of the index, over the same window as the past users ha
 - **A warehouse.** Give an `incr.Exposures` with a measure for each column, named as in the index. Users whose window is not over are left out. To fit, fetch rows first: `exposures.units().to_pyarrow()`.
 - **A table by user and day.** Pass `days=`, the window of the columns: `incr.long_term(index, days=14)`. Each column is added up over the user's first `days`, so a yes/no column must be 1 on one day at most. A transformed column is added up wrongly, and an index with a covariate cannot be read this way.
 
-In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. It also holds `users_diff_se` and `users_log_lift_se`, the part of a row's error from this experiment's own users, with their degrees of freedom `users_diff_df` and `users_log_lift_df`, and `weights_df`, those of the index's weights; `incr.heterogeneity` on that table answers as on the result.
+In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. `inputs_shift` is the shift of a [check](#check-the-index-on-past-experiments), for this experiment; users like the past ones read near 0, and with 14 columns and 1,000 users in control, 95 of 100 simulated runs read below about 0.1. Full detail also holds `users_diff_se` and `users_log_lift_se`, the part of a row's error from this experiment's own users, with their degrees of freedom `users_diff_df` and `users_log_lift_df`, and `weights_df`, those of the index's weights; `incr.heterogeneity` on that table answers as on the result.
 
 ## What should decide
 
@@ -216,13 +267,14 @@ bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        0
 effects are lifts, relative to control
 decision: pass
 The verdict rests on a prediction of a long-term outcome, so it holds only under the conditions that the note on that metric's row states. Predicted: revenue_180d (predicted).
+revenue_180d (predicted) stays better unless the outcome's treatment-to-control ratio is more than 0.33% lower than the predicted one; for a change like those checked, allowing for what 5 past experiments cannot rule out, a new experiment's ratio lies between 0.43% lower and 1.4% higher than it; that is enough to flip it.
 arm sizes: consistent with each unit drawn on its own at these shares
 ...
 ```
 
-`allocation` gives the planned shares; without it nothing can pass. A guardrail needs a margin: `margin_lift=0.05` passes only when the metric is shown to lose less than 5%. Too few users to tell is no pass. A second row from the same index, such as a predicted guardrail, needs `name=`. `bought_14d` only shows the form, as the index reads it: guard something the index does not, such as refunds.
+`allocation` gives the planned shares; without it nothing can pass. A guardrail needs a margin: `margin_lift=0.05` passes only when the metric is shown to lose less than 5%. Too few users to tell is no pass. A second row from the same index, such as a predicted guardrail, needs `name=`. `bought_14d` only shows the form: guard something the index does not read, such as refunds.
 
-The sentence under the verdict is part of the answer: pass it on with the verdict. A prediction can be right about the columns and wrong about the outcome. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%. So [check the index](#check-the-index-on-past-experiments) on past experiments.
+The sentence under the verdict is part of the answer: pass it on with the verdict. Here the past experiments do not secure the `pass`: treat it as a lead, or wait. A prediction can be right about the columns and wrong about the outcome. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%.
 
 If you have no past experiments to check it on, let a short-term metric be the primary and put `incr.long_term(index)`, with no role, beside it.
 
@@ -322,11 +374,11 @@ In a simulation where the true effect is known, the 95% interval of the lift at 
 | A line through spend alone, where revenue is no line | 200,000 | 100,000 | 0.015 ±0.006 |
 | Users 30% above the past users' level | 200,000 | 16,000 | 0.725 ±0.022 |
 
-With Normal inputs the interval was about three quarters as wide as waiting's. Skew asks for more past users. A failed condition's error stays as users are added while the interval shrinks, so a larger experiment holds the truth less often. With no effect, the interval left out zero in about 0.05 of runs in six cases, as it should; the furthest, 0.064, came to 0.048 ±0.002 in a larger run.
+With Normal inputs the interval was about three quarters as wide as waiting's. Skew asks for more past users. A failed condition's error stays as users are added while the interval shrinks, so a larger experiment holds the truth less often. With no effect, the interval left out zero in about 0.05 of runs, as it should.
 
 In six worlds with a wrong index, with 16,000 users in each past experiment, twelve experiments showed the fault, in the average gap or the spread, in 79% of checks or more; three in 37% to 74%. For scale, one of the faults added 0.10 on average to an outcome with a mean of 8. Smaller faults, noisier outcomes or smaller experiments are seen less often.
 
-A valid index can fail a check, its fitted weights being off. It checked clean from 5,000 past users with experiments of 20,000, and from 50,000 with experiments of 200,000.
+A valid index can fail a check, its fitted weights being off. It checked clean from 5,000 past users with experiments of 20,000, and from 50,000 with experiments of 200,000. With 50,000 past users and experiments of 20,000, tenths differed beyond chance in 5 of 100 experiments, as chance would have it.
 
 ## Limits and cost
 

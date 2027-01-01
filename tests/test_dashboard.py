@@ -15,6 +15,7 @@ from ibis import _
 
 import increment as incr
 from increment.dashboard import text
+from increment.words import on_prediction
 
 from .dashboard_support import (
     HALVES,
@@ -121,6 +122,8 @@ def test_a_verdict_on_a_long_term_metric_says_that_it_rests_on_a_prediction(role
     pills = [why for _, words, why in badges(made) if words.startswith("Plan")]
     assert [sentence in why for why in pills] == [shown]
     assert (sentence in Reader(made).held["report"]) is shown
+    result = incr.analyze(table(), spec(metrics=[*spec().metrics, long_term]))
+    assert all(one in Reader(made).held["report"] for one in on_prediction(result))
 
 
 def test_an_open_result_is_no_harm_when_the_arm_sizes_were_not_checked():

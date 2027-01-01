@@ -220,7 +220,7 @@ class Result(Printed):
             each |= {f"decision for {arm}": one for arm, one in arms.items()}
             said = [*(code for one in each.values() for code in one.reasons), *said]
             found += [f"{name}: {self._said(one)}" for name, one in each.items()]
-            found += self._on_prediction()
+            found += words.on_prediction(self)
         elif not _NO_VERDICT & {*self.decision.reasons} and any(
             metric.kind != "custom" for metric in self.spec.metrics
         ):  # not where a role gives no verdict: by=, trend=, arm sizes no test can check, custom
@@ -237,15 +237,6 @@ class Result(Printed):
         means = cells.DECISION_REASONS | cells.REASONS  # a statistic of your own has its own words
         found += [f"{code}: {means[code]}" for code in dict.fromkeys(said) if code in means]
         return [*found, *_noted(self.notes)]
-
-    def _on_prediction(self) -> list[str]:
-        """That a verdict rests on a long-term metric, where one was reached and does."""
-        roles = ("primary", "guardrail")
-        predicted = [one.name for one in self.spec.metrics if one.index and one.role in roles]
-        verdicts = {one.verdict for one in (self.decision, *self.decision.arms.values())}
-        if not predicted or verdicts == {"not_evaluated"}:
-            return []
-        return [f"{words.explain('verdict_on_prediction')} Predicted: {', '.join(predicted)}."]
 
     def _planned(self) -> str:
         """When the plan was made, as far as a file can tell someone who was not there."""
