@@ -16,7 +16,7 @@ from increment.dashboard.text import (
     confidence,
 )
 from increment.result import ResultRow
-from increment.words import explain
+from increment.words import explain, on_prediction
 
 
 def hero(page: Page, title: str, description: str | None, interactions: Any) -> Html:
@@ -67,25 +67,12 @@ def _plan(result: incr.Result | None, words: Words) -> tuple[str, str, str | Non
     else:
         text = ("Plan passed" if passed else "Plan not passed") + (" yet" if late else "")
     reasons = [explain(code) for code in decision.reasons]
-    if predicted(result):
-        reasons.append(explain("verdict_on_prediction"))
+    reasons += on_prediction(result)[:1]  # how far it may be off is on the report
     why = " ".join(dict.fromkeys(reasons)) or None
     if passed:
         return text, "good", why
     harm = HARM & {*decision.reasons} or any(map(words.adverse, result.rows))
     return text, "bad" if harm else "inconclusive", why
-
-
-def predicted(result: incr.Result) -> bool:
-    """Whether a verdict on a primary or guardrail metric rests on an index's prediction."""
-    decision = result.decision
-    judged = decision.verdict != "not_evaluated" or any(
-        one.verdict != "not_evaluated" for one in decision.arms.values()
-    )
-    return judged and any(
-        m.index is not None and m.role in ("primary", "guardrail")
-        for m in result.spec.metrics or ()
-    )
 
 
 def primary(words: Words, result: incr.Result, class_: str) -> Html | None:

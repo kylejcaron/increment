@@ -1,6 +1,6 @@
 # Surrogate index: the method
 
-How `incr.surrogate` fits a prediction of a long-term outcome, how `incr.long_term` reads an experiment through it, and how `incr.surrogate.check` tests it on past experiments. The guide is [long-term effects](../../guides/long-term.md); what the method cannot show is in [limitations](../../limitations.md#surrogate-indexes). Code: `increment/surrogate/index.py` (fit, file, score), `unit.py` (the row), `past.py` and `record.py` (the check), `increment/pool.py` and `increment/least_squares.py`.
+How `incr.surrogate` fits a prediction of a long-term outcome, how `incr.long_term` reads an experiment through it, and how `incr.surrogate.check` tests it on past experiments. The guide is [long-term effects](../../guides/long-term.md); what the method cannot show is in [limitations](../../limitations.md#surrogate-indexes). Code: `increment/surrogate/index.py` (fit, file, score), `unit.py` (the row), `past.py` and `record.py` (the check), `users.py` (other users), `increment/pool.py` and `increment/least_squares.py`.
 
 **Notation.** A past user `i` of `n` has `p` inputs `z_i` (the short-term columns, then the index's own covariates) and a long-term outcome `y_i`. An experiment has arms `c` and `t`, of `n_c` and `n_t` users. `m_a` is arm `a`'s mean of the inputs, `z̄` the past users' mean of them, `b_0` and `b` the fitted constant and weights, and `I_a = b_0 + b·m_a` the arm's mean index. `V` is the covariance of `(b_0 + b·z̄, b)`: of the index at the past means, then of the weights.
 
@@ -32,7 +32,7 @@ A column with `s_j ≤ 1e−12 · max_i |z_ij|` is constant and becomes zeros. C
 
 **Tenths.** For each input, a user's middle rank is `r_i = (#{x < x_i} + #{x ≤ x_i}) / 2`, and the group is `⌊10 r_i / n⌋`. Equal values share a rank and so a group; empty groups are dropped. Each group reports its users, mean input, mean outcome and mean index. No test of straightness is made.
 
-The fit also keeps each input's mean and standard deviation among past users.
+The fit also keeps each input's mean among past users, and the inputs' covariance.
 
 ## 2. The long-term row
 
@@ -76,7 +76,7 @@ The code applies the two-part rule twice (the arms, then the result with `w`), w
 
 **An arm without spread.** Whether there is an estimate, and whether a lift is withheld for it, is what `incr.mean` would say of the scored column. The weights' error widens an interval that the arms give; it does not make one. The lift is withheld where either arm's mean index is not positive, or where it is unreliable by the whole error.
 
-**Under looks** (asymptotic method, [sequential.md](sequential.md) §2.2 and §3) the row is the index compared as a mean, and the three numbers are added to the three of its users' variance at that lift, `v(x) = V(1 + x) = (v0 + 2 v1 + v2) + 2 (v1 + v2) x + v2 x²`, where `v0`, `v1`, `v2` and `V(r)` are those of sequential.md §2.2, for the ratio `r = 1 + x`. The set is every lift with `(T − (1 + x) C)² ≤ K(N) · (v(x) + w(x))`, with `K(N)` the boundary at `N` users, unchanged. The history's error is one draw, fixed before the first user of the experiment arrived: it is the same at every look and does not shrink as users arrive, so it is added whole to the variance of each look. This is an approximation and not a proof: the boundary is that of the users' error, and the history's is taken inside it; §6 measures it. The draw is the same at every look; what it adds is `w(x)` at that look's movement of the columns. Where the change moves them, that part of the width stays as users arrive; where it moves none, the added part shrinks with the users' own. Where unequal arms are levelled, the weights' numbers come from the users kept. The index must be the same at every look; the plan's digest holds it.
+**Under looks** (asymptotic method, [sequential.md](sequential.md) §2.2 and §3) the row is the index compared as a mean, and the three numbers are added to the three of its users' variance at that lift, `v(x) = V(1 + x) = (v0 + 2 v1 + v2) + 2 (v1 + v2) x + v2 x²`, where `v0`, `v1`, `v2` and `V(r)` are those of sequential.md §2.2, for the ratio `r = 1 + x`. The set is every lift with `(T − (1 + x) C)² ≤ K(N) · (v(x) + w(x))`, with `K(N)` the boundary at `N` users, unchanged. The history's error is one draw, fixed before the first user of the experiment arrived: it is the same at every look and does not shrink as users arrive, so it is added whole to the variance of each look. This is an approximation and not a proof: the boundary is that of the users' error, and the history's is taken inside it; §7 measures it. The draw is the same at every look; what it adds is `w(x)` at that look's movement of the columns. Where the change moves them, that part of the width stays as users arrive; where it moves none, the added part shrinks with the users' own. Where unequal arms are levelled, the weights' numbers come from the users kept. The index must be the same at every look; the plan's digest holds it.
 
 **Width at a look.** With `u = N/λ` at the expected `N`, the information there, the tuning solves `u − ln(1 + u) = −2 ln α`, and `K = (1 + 1/u) (ln(1 + u) − 2 ln α) = 1 + u`. At `α = 0.05`, `u = 8.212` and `K = 9.212`, against `1.960² = 3.841` for one readout: the set is `√(9.212 / 3.841) = 1.549` times as wide, for any metric with the same variance. `K(N)` is least at the expected `N`, so it is wider at every other number. At `α = 0.1` the factor is 1.68, at 0.01 it is 1.39.
 
@@ -84,7 +84,7 @@ The code applies the two-part rule twice (the arms, then the result with `w`), w
 
 **Finding.** The method is `index`. A row has a level, a side, a p-value and a finding as a mean of its role does, checked or not; a primary or a guardrail adds to a verdict the sentence that it rests on a prediction. Without a role the finding of a tested row is `reported`, with no word of "higher" or "lower". Where `by=` selects rows under a false-discovery rate, long-term rows without a role are a family of their own: they conclude nothing, so beside the other metrics they would use up rejections that no claim shows, and change what those metrics claim.
 
-**Full detail** adds `furthest_input` and `furthest_input_shift`: the input `j` with the largest `|m_cj − mean_j| / sd_j` against the past users' mean and standard deviation, and that ratio. It decides nothing.
+**Full detail** adds `furthest_input` and `furthest_input_shift`: the input `j` with the largest `|m_cj − mean_j| / sd_j` against the past users' mean and standard deviation, and that ratio. It also adds `inputs_shift`, the joint shift: the square root of `δᵀΣ⁻¹δ − tr(Σ⁻¹C)/n_c − p/n`, floored at zero, with `δ` the control means less the past users' means, `Σ` the past users' covariance, `C` control's covariance, `n_c` control's users, `n` the past users and `p` the number of columns. It decides nothing.
 
 ## 3. The check
 
@@ -111,7 +111,23 @@ The gap reported as a lift is `exp(gap) − 1`, the outcome's ratio over the ind
 Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 ```
 
+It is the error of its users alone: every experiment of a check shares the weights, so their error would move all levels together. A check of other users (below) is one sample, and its level's error holds the weights' as well.
+
 **Over experiments**, one gap each, on each scale: the average with the Hartung and Knapp interval, the spread by DerSimonian and Laird, and Cochran's test of no spread, as the package pools segments ([heterogeneity.md](heterogeneity.md) §2 and §3; `increment/pool.py`). Arms of one experiment share a control, so pooling arms would count an experiment several times. Below three experiments nothing is pooled. A spread is stated as a size only where the test rejects; otherwise the experiments differ by no more than chance explains.
+
+**The allowance for a new experiment** (`new_gap`, from four experiments on) is where a new experiment's gap may fall. With `m` the pooled average, `h` the half-width of its interval, `t = t_{α/2, k−1}` and `S̄` the spread's mean below,
+
+```
+m ± sqrt(h² + t² · S̄)
+```
+
+on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: [simulated](#the-checks-of-an-index), it held a further experiment's gap 0.92 to 0.99 of the time. Where the gaps are equal to rounding, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
+
+**The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ r²/(v+t)`, `r` the residuals of the average and `F` the chi-square cdf (`_spread_mean` in `record.py`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
+
+**The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. Wherever the interval leaves out the null, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown.
+
+**On the row.** The note of a checked index and `print(index)` give the lifts' average and spread, the tenths count below from three experiments with two tenths to compare, and the arms beyond their own error. Under a verdict of a row that is `better`, `worse`, `no_worse`, `higher` or `lower`, the allowance is set beside the tipping gap `g`: it is enough to flip the finding where its lower end lies below `g < 0`, or its upper end above `g > 0`. The allowance is of average gaps, which can cancel across tenths. So where `u` of `m` experiments are uneven and `P(X ≥ u) < α` for `X` binomial `(m, α)`, a range that would not flip the finding says that the gap depends on the index. Short of that, with fewer than three experiments to compare by tenths, it says that too few can show whether the gap depends on it. The tail already allows for how few experiments there are, so it has no minimum of its own: 2 uneven of 2 counts, though the row's note gives counts from three.
 
 **Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
 
@@ -121,7 +137,41 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 **The same index.** `+` and `with_check` require the same outcome and columns, and the same constant and weights to nine digits (`math.isclose`, `rel_tol=1e-9`, `abs_tol=1e-12`); otherwise `conflicting_option`. The outcome counts because every scored column has constant 0 and weight 1. `+` also wants the same `alpha` and `better`, and no experiment named twice.
 
-## 4. What segments and summaries answer
+### By tenths of the index
+
+Each experiment is read a second time, with each user's tenth of the index as a segment. The users are those the experiment counts: control and every treatment arm with an estimate, with a value in the outcome and in each column. A tenth is the user's middle rank over all of them, arms together, as in §1: `⌊10 r_i / n⌋`. So equal values share a tenth, and there may be fewer than ten.
+
+What is ranked is `round(i / max|i| · 10⁹)`, with `i` the user's index. A table in memory and a warehouse add the same terms in another order and can differ in the last digits. The key rounds to billionths of the largest, so such totals share a rank and both ways in form the same tenths, but for a total that happens to lie on a rounding edge.
+
+`tenth` runs from 0, the lowest index, to 9. In tenth `k`, `control_gap` is `c_k`, control's mean outcome less its mean index, and `gap` is `g_k`, the effect on `y − I` with the treatment arms added up, with the error of its users alone. `index` is the mean index of all the tenth's users. Both sums below take a tenth only with an error and 50 users or more in each arm: a variance estimated on fewer is too poor to weigh by. Under a valid index the share of uneven experiments was up to 0.072 with 20 users in each arm and up to 0.058 with 50 ([simulation](#the-checks-of-an-index)). A tenth left out keeps its own gap, error and reason.
+
+- **Where they add up.** Wherever every tenth with users has both arms, the experiment's gap is `Σ_k (n_tk / n_t)(g_k + c_k) − Σ_k (n_ck / n_c) c_k`. It is not an average of the `g_k` alone, since a change can move users between tenths.
+- **Uneven** (`uneven`). Cochran's test of one gap across the tenths, per experiment (`pool.spread_of`), counted over the experiments with two tenths or more.
+- **A bend cancels.** Where the outcome is no line in the columns, `y − I` has a mean that depends on the index. Users of both arms in a tenth have about the same index, so they share that mean, and `g_k` loses it. `c_k` shows it.
+
+Tenths are formed after the change. A tenth's gap compares users at the same index in two arms, not the same users.
+
+### The joint shift
+
+Each experiment's `shift` is `inputs_shift` of its control users (§2). It is empty for a scored column and for fewer than two control users.
+
+## 4. Other users whose outcome is known
+
+The users are a table `u` with the outcome and the index's columns. Index `i = c + w·x` as fitted.
+As many users as it was fitted on, whose weights fitted again predict what the index does to nine
+digits, are the fitted ones: named as such, with no level.
+
+- Level: `r = mean(y) / mean(i) - 1`. Its error is `sqrt(v + (1+r)² a'Va) / mean(i)`, where
+  `v = var(y - (1+r) i) / n` and `a = (1, mean(x) - index means)`, `V` the index's covariance.
+  A mean index of zero or below gives no level.
+- Change of a weight: `again - own`; its error `sqrt(var_again + var_index)`, each variance with
+  the constant taken at zero of the columns, as the index holds them.
+- A refit the users cannot support (a column the same for all of them, within rounding as the
+  index judges it, collinear columns, a weight one user decides, a constant outcome) leaves every
+  weight with no change and the reason `refit_refused`. Too few users are refused.
+- Tenths: the index's, by the rank of §3.
+
+## 5. What segments and summaries answer
 
 **Segments.** All rows of one metric share the weights' error. The test, the spread and `contrast` of `incr.heterogeneity` leave it out, as it cancels where segments move the same inputs; [limitations](../../limitations.md) say what that costs where they do not. A pooled effect, the shrunken effects and a roll-out hold it ([heterogeneity.md](heterogeneity.md) §3, §4 and §6). How often the 95% interval of the pooled lift held the true one, with four segments of one true effect, before that error was added and after:
 
@@ -137,19 +187,19 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 | | 2,000 | 0.914 | 0.993 | 0.87, 1.15 |
 | | 5,000 | 0.939 | 0.986 | 0.81, 0.94 |
 
-One standard error is at most 0.007. The usual effect is the one of §6; the large one is a difference of 0.6 in an outcome whose noise around the index is 6. The error matters where the experiment is large beside the history and the change moves the inputs far. Seed 0, 5,000 runs a row, at commits `ef2ea2799` and `2b2bc7ef2`, by [simulate_pooled_segments.py](https://github.com/kylejcaron/increment/blob/48d14d2e10ea526c7ee32ca8e4b092e066a9e141/scripts/simulate_pooled_segments.py).
+One standard error is at most 0.007. The usual effect is the one of §7; the large one is a difference of 0.6 in an outcome whose noise around the index is 6. The error matters where the experiment is large beside the history and the change moves the inputs far. Seed 0, 5,000 runs a row, at commits `ef2ea2799` and `2b2bc7ef2`, by [simulate_pooled_segments.py](https://github.com/kylejcaron/increment/blob/48d14d2e10ea526c7ee32ca8e4b092e066a9e141/scripts/simulate_pooled_segments.py).
 
 **A result's full-detail frame** holds the error of the users alone, `users_diff_se` and `users_log_lift_se`, and `weights_df` where the weights add error; `incr.heterogeneity` on it reads them and answers as on the result. A table without the columns gets `shared_error_unknown` on a long-term row, since it does not say how much error its rows share; `weights_error_left_out` is given where rows are compared by less than their whole error. Experiments of a table are compared and pooled by their whole errors, since they may come from separate indexes.
 
 **Summaries.** A summary holds the sums of the columns of the index, not its weights, so it answers any index over the same columns, covariate and `missing=`. `incr.Summary.from_stats` holds one column and cannot.
 
-## 5. Not in the interval
+## 6. Not in the interval
 
 - How far the four conditions are from true: the change reaching the outcome only through the inputs, the weights being what moving a column does, the outcome being a line in them, and the experiment's users being like the past ones. A verdict on the row, at one readout or at a look, rests on them too.
 - The error of a model that scored a column, for a scored index.
 - The result of a check: the check never moves or widens a row.
 
-## 6. Simulation
+## 7. Simulation
 
 A simulation draws worlds where the true effect is known, and counts how often each 95% interval holds it. `±` is one standard error of the simulation. Seed 0, run at commit `eb1007e08`; the larger run of the false alarms is seed 1000 with 20,000 runs. The script is [simulate_long_term.py at a30927fff](https://github.com/kylejcaron/increment/blob/a30927fffee4f82f41deba1673d2fa527739cad8/scripts/simulate_long_term.py).
 
@@ -246,6 +296,52 @@ The worlds: the index is **valid**; its weights are **confounded** and past effe
 - **Read the share of arms beyond their own error.** It is near 0.05 for a valid index with many past users for the size of the experiments, and far above it in the failing worlds. With 500 past users and experiments of 200,000 it was 0.22 for a valid one. With few arms, one beyond its error proves little.
 - **Agreement misleads.** In the world with direct effects of 0.10, calls agree in 92% of arms and the row covers 0.47.
 - **An amount added to everyone moves the lift and not the difference**: the lift is held 0.73 of the time, the difference 0.95.
+
+### The checks of an index
+
+Seed 0, run at commit `94bad4600`, with [simulate_index_checks.py](https://github.com/kylejcaron/increment/blob/94bad460025d020b0d4d164be9094ced2f02c51b/scripts/simulate_index_checks.py). Where nothing is wrong, the share of intervals that leave out zero should be 0.05. `python -m validation surrogate_checks` measures the figures of the guide again.
+
+**Tenths.** Twelve past experiments a check, 50,000 past users unless said. "Uneven" is the share of experiments whose tenths differ. 5,000 checks in the first seven rows, 1,000 in the others.
+
+| Index valid, unless the row says | Users per experiment | Uneven |
+|---|---|---|
+| Normal columns, half treated | 20,000 | 0.052 ±0.001 |
+| Normal columns, 1 in 10 treated | 20,000 | 0.052 ±0.001 |
+| Zero-heavy spend, half treated | 20,000 | 0.050 ±0.001 |
+| Zero-heavy spend, 1 in 10 treated | 20,000 | 0.053 ±0.001 |
+| Normal columns, 1 in 10 treated | 5,000 | 0.056 ±0.001 |
+| Zero-heavy spend, half treated | 2,000 | 0.054 ±0.001 |
+| Zero-heavy spend, 1 in 10 treated | 5,000 | 0.056 ±0.001 |
+| Normal columns, 5,000 past users | 20,000 | 0.052 ±0.002 |
+| The same gap of 0.1 in every tenth | 20,000 | 0.045 ±0.002 |
+| A bend in the outcome, both arms alike | 20,000 | 0.054 ±0.002 |
+| A gap that falls with the index and cancels on average, a scored column | 20,000 | 1.000 ±0.000 |
+
+Small, unequal experiments stay a little above 0.05. In a separate run of 8,400 experiments a case, with tenths taken from 20 users in each arm, their uneven share reached 0.072, and from 50 at most 0.058, which is why a tenth needs 50. A gap that is the same in every tenth is for the average to show, and a bend that both arms share cancels.
+
+**Other users.** An index fitted on 2,500 users and checked on 2,500 alike, 5,000 times: the level's interval left out zero in 0.045 ±0.003 with Normal columns, and the weights' intervals in 0.044 to 0.054 with Normal columns, the guide's shop or lognormal spend, but for the weight of lognormal spend, 0.066 ±0.004. The numbers of one check move together: two or more of its four weights, the constant included, left out zero in 0.068 ±0.006 of checks for shop users, as `python -m validation surrogate_checks` measures.
+
+**The allowance for a new experiment.** How often it held the gap of a further experiment, 5,000 runs a cell, a simulation error of 0.001 to 0.004. Columns are the spread between experiments over the error of one; the first number is for past experiments of one size, the second for sizes from 800 to 80,000 users.
+
+| Past experiments | No spread | Half | One | Three |
+|---|---|---|---|---|
+| 4 | 0.992 / 0.995 | 0.985 / 0.994 | 0.980 / 0.990 | 0.981 / 0.981 |
+| 12 | 0.988 / 0.991 | 0.949 / 0.960 | 0.939 / 0.942 | 0.960 / 0.956 |
+| 30 | 0.994 / 0.992 | 0.920 / 0.934 | 0.933 / 0.944 | 0.957 / 0.954 |
+| 100 |  | 0.918 / 0.921 |  |  |
+
+It held 0.98 or more with four past experiments, or where the experiments do not differ, and 0.92 to 0.96 otherwise, least with many past experiments that differ by about half their own error.
+
+**The shift of alike users.** The 95th percentile of `inputs_shift` in 1,000 runs, where the experiment's users are like the past ones.
+
+| Columns | Control users | Normal | Zero-heavy |
+|---|---|---|---|
+| 3 | 1,000 | 0.072 | 0.061 |
+| 3 | 4,000 | 0.036 | 0.036 |
+| 3 | 100,000 | 0.012 | 0.013 |
+| 14 | 1,000 | 0.100 | 0.103 |
+| 14 | 4,000 | 0.049 | 0.054 |
+| 14 | 100,000 | 0.017 | 0.018 |
 
 ### A valid index with a small history
 

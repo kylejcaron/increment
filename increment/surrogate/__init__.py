@@ -7,8 +7,9 @@ holds a model's prediction of your own.
 from increment.surrogate.index import Index, fit, scored
 from increment.surrogate.past import check
 from increment.surrogate.record import IndexCheck
+from increment.surrogate.users import UsersCheck, check_users
 
-__all__ = ["Index", "IndexCheck", "check", "fit", "scored"]
+__all__ = ["Index", "IndexCheck", "UsersCheck", "check", "check_users", "fit", "scored"]
 
 
 def __dir__() -> list[str]:
