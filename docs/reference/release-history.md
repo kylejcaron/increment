@@ -16,6 +16,8 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 - `incr.heterogeneity.test` reads a table of estimates whose rows are experiments, under a column `experiment`.
 - **A saved or warehouse summary of clusters keeps its clusters when `design=` is not given.** It touches you if you analyzed such a summary without `design=` and used a prior or compared its segments with `incr.heterogeneity`: both now refuse it, as they refuse a table of clusters, where they answered before. Every metric of the call reads the same design, so a covariate over clusters and a metric without one agree. No other number changes.
 
+- **A covariate whose gaps differ between the arms is noted over whole clusters.** It touches you if you assigned whole clusters, filled a covariate's gaps with `covariate_missing="mean"` or `"zero"`, and one arm had more gaps: the reading now says `covariate_gaps_differ_by_arm` with its p-value, where it said nothing. Each cluster counts once, so units that went missing together are one value. A saved or warehouse summary of clusters gives the same note. No number changes.
+
 ## 0.2.0a2
 
 - `increment[warehouse]` works with SQLGlot from 29.0.1, not only from 30.14, so it can be installed beside packages that still ask for SQLGlot 29.

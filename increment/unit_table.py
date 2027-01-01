@@ -182,6 +182,31 @@ class UnitTable:
             return {}
         return {name: self._gone(name) for name in metric.covariates if name in self.numbers}
 
+    def gap_shares(self) -> dict[tuple[str, str], list[np.ndarray]]:
+        """Over clusters: for each metric and covariate whose gaps a rule fills, and where some unit
+        has a value, each arm's clusters' shares of the units the metric keeps that had a gap.
+
+        Units of one cluster go missing together, so each cluster counts once. `{}` without clusters.
+        """
+        if self.cluster is None:
+            return {}
+        count = int(self.cluster.max()) + 1 if len(self.cluster) else 0
+        found = {}
+        for metric in self.metrics:
+            kept = ~np.isnan(self.numbers[metric.outcome])
+            for name, gone in self.filled(metric).items():
+                if not gone.any() or gone.all():
+                    continue
+                shares = []
+                for place in range(len(self.arms)):
+                    mine = kept & (self.arm == place)
+                    sizes = np.bincount(self.cluster[mine], minlength=count)
+                    gaps = np.bincount(self.cluster[mine & gone], minlength=count)
+                    have = sizes > 0
+                    shares.append(gaps[have] / sizes[have])
+                found[(metric.name, name)] = shares
+        return found
+
     def left_out(self, metric: Metric) -> np.ndarray:
         """The units without a value of a metric, a ratio's when either column lacks one."""
         return np.logical_or.reduce([np.isnan(self.numbers[name]) for name in metric.measured])

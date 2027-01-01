@@ -11,6 +11,7 @@ from collections import defaultdict
 from dataclasses import fields, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from itertools import combinations
 from types import SimpleNamespace
 
 import ibis
@@ -18,6 +19,7 @@ import numpy as np
 import polars as pl
 import pytest
 from ibis import _
+from scipy import stats
 
 import increment as incr
 from increment import measure
@@ -315,6 +317,42 @@ def test_a_gap_under_the_default_rule_from_a_warehouse_offers_mean_and_zero(con)
         assert f"covariate_missing='{rule}'" in refused.value.route
         metric = incr.mean("y", covariate="gappy", covariate_missing=rule)
         assert incr.analyze(con.table("users"), metrics=[metric], **given).rows[0].lift is not None
+
+
+def test_gaps_more_common_in_treated_shops_are_noted_on_every_way_in_with_segments(con, tmp_path):
+    shop = USERS["shop"].to_numpy()
+    rng = np.random.default_rng(5)
+    share = {
+        one: rng.uniform(0.0, 0.2) if one[0] == "a" else rng.uniform(0.3, 0.5) for one in set(shop)
+    }
+    gone = rng.random(len(shop)) < np.array([share[one] for one in shop])
+    data = USERS.select("arm", "shop", "y", "plan_known", "before").with_columns(
+        lacking=pl.when(pl.Series(gone)).then(None).otherwise(pl.col("before"))
+    )
+    con.create_table("lacking", data.to_arrow(), overwrite=True)
+    given = {
+        "metrics": [incr.mean("y", covariate="lacking", covariate_missing="mean")],
+        "arm": "arm",
+        "control": "a",
+        "design": incr.Randomized(cluster="shop"),
+        "by": "plan_known",
+    }
+    whole = pl.DataFrame({"shop": shop, "gone": gone, "arm": USERS["arm"]})
+    shares = whole.group_by("shop", "arm").agg(pl.col("gone").mean())
+    by_arm = [shares.filter(pl.col("arm") == arm)["gone"].to_numpy() for arm in ("a", "b", "c")]
+    expected = min(
+        stats.ttest_ind(by_arm[j], by_arm[i], equal_var=False).pvalue
+        for i, j in combinations(range(3), 2)
+    )
+    incr.summarize(data, **given).save(tmp_path / "saved")
+    for result in (
+        incr.analyze(data, **given),
+        incr.analyze(con.table("lacking"), **given),
+        incr.analyze(incr.load(tmp_path / "saved"), control="a", by="plan_known"),
+    ):
+        (note,) = [one for one in result.notes if one.code.startswith("covariate_")]
+        assert note.code == "covariate_gaps_differ_by_arm" and "indicator" not in note.message
+        assert note.details["p_value"] == pytest.approx(expected, rel=1e-9)
 
 
 ENCOURAGED = incr.Encouragement(uptake="took", exclusion="it does nothing else")

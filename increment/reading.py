@@ -5,22 +5,25 @@ warehouse reads itself goes to its unit. Section numbers are those of
 docs/development/methods/plain.md.
 """
 
+import math
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
+from itertools import combinations
 
 import numpy as np
 from narwhals.dependencies import is_ibis_table
 from scipy import special
 
 from increment import _units
-from increment.cells import Arms, Needs, Note, Reading, Slice, Trigger
+from increment.cells import SIZE, Arms, Needs, Note, Reading, Slice, Trigger
 from increment.columns import holds, open_table, spelling_route
 from increment.design import in_order
 from increment.errors import SHOWN, listed, refuse
 from increment.metrics import Metric, written
-from increment.moments import Moments
+from increment.moments import GAPS, Moments
+from increment.numerics import p_value, welch_df
 from increment.segments import MISSING, Split, split_by
 from increment.spec import Spec
 from increment.summary import (
@@ -103,7 +106,16 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         units=units,
         values=values,
         notes=(
-            *_notes(table.metrics, arms, left, table.fills(), sums, arms.units, _way(spec)),
+            *_notes(
+                table.metrics,
+                arms,
+                left,
+                table.fills(),
+                sums,
+                arms.units,
+                _way(spec),
+                shares=table.gap_shares(),
+            ),
             *(() if by is None else _segments_by_arm(counted, arms)),
             *(() if by is None else _without_value(spec.by, by.labels)),
             *table.day_notes(spec.trend),
@@ -283,7 +295,16 @@ def summary_notes(
     return told_once(
         (
             *(note for note in summary.notes if _is_shown(note, spec)),
-            *_notes(metrics, arms, left, summary.fills, held, told.units, _way(spec, units=units)),
+            *_notes(
+                metrics,
+                arms,
+                left,
+                summary.fills,
+                held,
+                told.units,
+                _way(spec, units=units),
+                shares=_shares(summary.moments, metrics),
+            ),
         ),
         clustered=arms.clusters is not None,
     )
@@ -404,6 +425,8 @@ def _notes(
     sums: Mapping[Slice, Moments],
     whole: Mapping[str, int],
     way: str,
+    *,
+    shares: Mapping[tuple[str, str], Sequence[np.ndarray]] = {},
 ) -> tuple[Note, ...]:
     """What the reader should know of missing and limited values; `left` has the units a metric
     leaves out, of the `whole` number it could have counted, and `way` is `_way`'s.
@@ -424,7 +447,11 @@ def _notes(
             filled = {arm: fills.get((metric.name, name, arm), 0) for arm in whole}
             if any(filled.values()) and filled != whole:  # without any value there is no row
                 clustered = arms.clusters is not None
-                notes.append(_gaps(metric, name, filled, whole, way, clustered=clustered))
+                shares_of = shares.get((metric.name, name), ())
+                found = _gaps(
+                    metric, name, filled, whole, way, clustered=clustered, shares=shares_of
+                )
+                notes.append(found)
     return tuple(notes)
 
 
@@ -448,6 +475,8 @@ def _way(spec: Spec, *, units: bool = True) -> str:
     """
     if spec.design.kind != "randomized" or spec.sequential is not None or spec.trend is not None:
         return "leave out covariate="
+    if getattr(spec.design, "cluster", None) is not None:
+        return "use a covariate missing about as often in every arm, or leave out covariate="
     if units:
         return "use covariate_missing='indicator', or leave out covariate="
     return (
@@ -464,6 +493,7 @@ def _gaps(
     way: str,
     *,
     clustered: bool,
+    shares: Sequence[np.ndarray] = (),
 ) -> Note:
     """What became of a covariate's gaps, with a warning when a number fills more of them in one arm:
     the units of that arm are then taken for others than they were, and the difference for an effect.
@@ -471,8 +501,8 @@ def _gaps(
     code, rule = "covariate_filled", metric.covariate_missing
     message = f"units without a value of {name!r} {FILLED[rule]}"
     there = {arm: n for arm, n in filled.items() if whole[arm]}
-    # Units of one cluster go missing together, which this test does not allow for.
-    p = None if clustered else _differing(there, whole)
+    # Units of one cluster go missing together: over clusters, each cluster's share is one value.
+    p = _clusters_differ(shares) if clustered else _differing(there, whole)
     if rule != "indicator" and p is not None and p < DIFFERS:
         code = "covariate_gaps_differ_by_arm"
         counts = ", ".join(f"{n:,} of {whole[arm]:,} in {arm!r}" for arm, n in there.items())
@@ -645,6 +675,52 @@ def _rare_together(table: np.ndarray) -> np.ndarray:
         return table
     one = np.vstack([table[~small], table[small].sum(axis=0)])
     return one if _expected(one)[-1].min() >= LEAST else one[:-1]
+
+
+def _shares(
+    sums: Mapping[Slice, Moments], metrics: Sequence[Metric]
+) -> dict[tuple[str, str], list[np.ndarray]]:
+    """Over clusters, for each metric and covariate whose gaps a rule fills: each arm's clusters'
+    shares of their units that had a gap, from the whole arms' rows of a summary.
+    """
+    whole = {}
+    for key in sums:
+        if key.segment is None and key.date is None:
+            whole.setdefault(key.metric, []).append(key)
+    found = {}
+    for metric in metrics:
+        for name in metric.covariates:
+            shares = []
+            for key in whole.get(metric.name, ()):
+                rows = sums[key].by_cluster
+                if rows is None or GAPS + name not in rows.names:
+                    shares.append(np.empty(0))
+                    continue
+                size = rows.of(SIZE)
+                have = size > 0
+                shares.append(rows.of(GAPS + name)[have] / size[have])
+            if any(len(one) for one in shares):
+                found[(metric.name, name)] = shares
+    return found
+
+
+def _clusters_differ(shares: Sequence[np.ndarray]) -> float | None:
+    """The least two-sided Welch p-value over every two arms' clusters' shares; each arm's standard
+    error is its shares' deviation over the root of its clusters. None where no pair is testable.
+    """
+    found = [
+        (one.mean(), one.std(ddof=1) / math.sqrt(len(one)), len(one) - 1)
+        for one in shares
+        if len(one) >= 2
+    ]
+    best = None
+    for (mean, se, df), (other, other_se, other_df) in combinations(found, 2):
+        if se == 0 and other_se == 0:
+            continue
+        z = (mean - other) / math.hypot(se, other_se)
+        p = p_value(z, welch_df(se, df, other_se, other_df), "two-sided")
+        best = p if best is None else min(best, p)
+    return best
 
 
 def _differing(gone: Mapping[str, int], units: Mapping[str, int]) -> float | None:

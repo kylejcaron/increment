@@ -6,6 +6,7 @@ import json
 import numpy as np
 import polars as pl
 import pytest
+from scipy import stats
 
 import increment as incr
 
@@ -266,6 +267,22 @@ def test_a_covariate_that_differs_between_the_arms_is_noted_and_a_balanced_one_i
     assert "covariate_imbalance" not in {one.code for one in analyze(metric, data=drawn(12)).notes}
 
 
+def test_more_gaps_in_treated_stores_are_noted():
+    rng = np.random.default_rng(4)
+    shares = np.r_[rng.uniform(0.0, 0.2, 20), rng.uniform(0.2, 0.4, 20)]
+    data = drawn(20, users=20)
+    gone = rng.random(len(data)) < shares[data["store"].to_numpy()]
+    data = data.with_columns(gappy=pl.Series(np.where(gone, None, data["x"].to_numpy())))
+    result = analyze(incr.mean("y", covariate="gappy", covariate_missing="mean"), data=data)
+    codes = {"covariate_filled", "covariate_gaps_differ_by_arm"}
+    (note,) = [note for note in result.notes if note.code in codes]
+    by_store = pl.DataFrame({"store": data["store"], "gone": gone}).group_by("store")
+    lacking = by_store.agg(pl.col("gone").mean()).sort("store")["gone"].to_numpy()
+    expected = stats.ttest_ind(lacking[20:], lacking[:20], equal_var=False).pvalue
+    assert note.code == "covariate_gaps_differ_by_arm"
+    assert note.details["p_value"] == pytest.approx(expected, rel=1e-9)
+
+
 def _saved_summary(data, path):
     metrics = [incr.mean("y", covariate="x")]
     incr.summarize(data, metrics=metrics, arm="arm", control="c", design=BY_STORE).save(path)
@@ -311,6 +328,10 @@ def test_adding_clustered_summaries_in_either_order_gives_the_same_answer(tmp_pa
     second = incr.summarize(STORES.tail(STORES.height - half), **given)
     (first + second).save(tmp_path / "ab")
     (second + first).save(tmp_path / "ba")
+    for name in ("ab", "ba"):
+        for _, value in json.loads((tmp_path / name).read_text())["body"]["moments"]:
+            rows = value["by_cluster"]["values"]
+            assert rows == sorted(rows)
     ab, ba = (incr.analyze(incr.load(tmp_path / name), control="c").rows for name in ("ab", "ba"))
     assert [(row.metric, row.arm) for row in ab] == [(row.metric, row.arm) for row in ba]
     assert [row.lift for row in ab] == pytest.approx([row.lift for row in ba], nan_ok=True)
