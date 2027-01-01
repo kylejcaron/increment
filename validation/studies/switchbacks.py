@@ -433,7 +433,7 @@ def _passes(
     for _ in range(runs):
         plain, guarded = _compared(law, units, cycles, rng, value, metric, guard)
         rows.append(plain)
-        passed += guarded.p_value is not None and guarded.p_value < 0.05
+        passed += guarded.finding == "no_worse"  # a row beyond its margin is tested the other way
     return held(rows, "diff", truth), share(passed, runs)
 
 
