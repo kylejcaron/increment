@@ -1,11 +1,10 @@
 """Power by formula: how likely the analysis is to reject, and the smallest size or effect for which
 that is likely enough.
 
-A plan compares two arms' means by their logarithms or, for a margin on the difference, by their
-difference. By the logarithms the estimate is Normal around the true log ratio, or Student over
-clusters; on the difference the test is Welch's. An increase multiplies the spread of a mean too, and
-a decrease leaves it, whichever needs more units; a rate has the variance of its own value. Section
-numbers are those of docs/development/methods/planning.md.
+A plan compares two arms' means by their logarithms, or for a margin on the difference by Welch's
+test of it. The estimate is Normal around the true log ratio, or Student over clusters. An increase
+multiplies the spread of a mean too, and a decrease leaves it, whichever needs more units; a rate
+has the variance of its own value. Section numbers are those of docs/development/methods/planning.md.
 """
 
 import math
@@ -25,7 +24,6 @@ from increment.metrics import MOST_LIFT
 from increment.numerics import LOG_LARGEST, critical, welch_df
 
 MOST_UNITS = 10**12  # in an arm: nothing larger is planned
-SMALL_ARM = 30  # below this many units, what an arm's sample variance can be moves Welch's test
 
 # Why no effect is the answer: the words of `NoEffect.reason`.
 NO_EFFECT = {
@@ -44,10 +42,10 @@ class NoEffect(Exception):
 
 
 class Shift(NamedTuple):
-    """Where treatment's mean lies, from control's and from the null."""
+    """Where treatment's mean lies, on the log scale."""
 
     log_ratio: float  # from control's mean
-    distance: float  # from the null, on the test's scale over control's mean; its sign is the side
+    distance: float  # from the null's; its sign is the side
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -65,7 +63,7 @@ class PlannedTest:
     counted: str | None = None
     # How a rate is decided from its counts: "auto" by the count rule, "exact" always by the exact
     # test; None: by the estimate and its error, as everything else
-    test: Test  # its null is on its own scale, a lift or a difference; `null_lift` is it as a lift
+    test: Test  # its null is a lift over all assigned units, or a difference; see `null_lift`
     target: float = 0.8  # the power asked for
     share: float = 0.5  # treatment's, of the two arms
     fewest: int = 2  # analysed units an arm needs
@@ -190,7 +188,7 @@ class SizedPlan:
 
     @property
     def df(self) -> int | None:
-        """The degrees of freedom of a lift's test: one less than the smaller arm's clusters."""
+        """The degrees of freedom of the test: one less than the smaller arm's clusters."""
         if self.clusters is None:
             return None
         return int(min(self.units)) - 1
@@ -214,16 +212,11 @@ class SizedPlan:
         return chance(away, self.model.test, self.df) if away else self.model.test.level
 
     def _welch(self, shift: Shift) -> float:
-        """The chance of Welch's test of the difference."""
-        logs = self.log_variances(shift.log_ratio)
-        # A common unit, other than 1 only where a float could not hold the larger term.
-        most, held = max(logs), LOG_LARGEST / 2.0
-        unit = (most - min(max(most, -held), held)) / 2.0
-        control, treatment = (math.exp(one - 2.0 * unit) for one in logs)
-        distance = shift.distance if self.model.test.side == "greater" else -shift.distance
-        gap = distance * math.exp(min(-unit, LOG_LARGEST))
+        """The chance of Welch's test of the difference, on its own scale (§12.2)."""
+        control, treatment = (math.exp(one) for one in self.log_variances(shift.log_ratio))
         units_c, units_t = self.units
-        return welch_chance(gap, (treatment, control), (units_t, units_c), self.model.test.tail)
+        df = welch_df(math.sqrt(treatment), units_t - 1, math.sqrt(control), units_c - 1)
+        return chance(shift.distance / math.sqrt(control + treatment), self.model.test, df)
 
     def _at_the_edge(self, shift: Shift, away: float) -> float:
         """`away` where it is less by the error that the analysis has when it just rejects.
@@ -251,7 +244,7 @@ class SizedPlan:
         return math.copysign(min(abs(away), beyond + low / math.sqrt(variance)), away)
 
     def log_variance(self, log_ratio: float) -> float:
-        """The logarithm of the variance of the estimate over control's mean (§2.1 step 3)."""
+        """The logarithm of the variance of the log ratio (§2.1 step 3)."""
         return float(np.logaddexp(*self.log_variances(log_ratio)))
 
     def log_variances(self, log_ratio: float) -> tuple[float, float]:
@@ -305,39 +298,6 @@ def chance(away: float, test: Test, df: float | None) -> float:
     if df is None:
         return min(1.0, sum(float(special.ndtr(one - beyond)) for one in sides))
     return min(1.0, sum(_student_tail(beyond, df, one) for one in sides))
-
-
-def welch_chance(
-    gap: float, terms: tuple[float, float], units: tuple[float, float], tail: float
-) -> float:
-    """The chance that Welch's one-sided test rejects with the truth `gap` beyond the null, on its
-    side.
-
-    `terms` are treatment's and control's parts of the estimate's variance, in the units of `gap`
-    squared, and `units` their independent units. A small arm's sample variance is summed over, as
-    the test's error and degrees of freedom move with it.
-    """
-    (a, b), (u_t, u_c) = terms, units
-    error = math.sqrt(a + b)
-    if min(units) >= SMALL_ARM:
-        df = welch_df(math.sqrt(a), u_t - 1, math.sqrt(b), u_c - 1)
-        return chance(gap / error, Test(tail, "greater"), df)
-    critical(tail, min(units) - 1)  # refuses a level that no quantile serves
-    x, w_x = _variances(u_t)
-    y, w_y = _variances(u_c)
-    a_x, b_y = a / (a + b) * x[:, None], b / (a + b) * y[None, :]
-    df = (a_x + b_y) ** 2 / (a_x**2 / (u_t - 1) + b_y**2 / (u_c - 1))
-    reach = gap / error + special.stdtrit(df, tail) * np.sqrt(a_x + b_y)
-    return min(1.0, float(w_x @ special.ndtr(reach) @ w_y))
-
-
-@lru_cache(maxsize=8)
-def _variances(units: float) -> tuple[np.ndarray, np.ndarray]:
-    """What an arm's sample variance over its truth can be, and the chance of each value."""
-    if units >= SMALL_ARM:
-        return np.ones(1), np.ones(1)
-    nodes, weights = special.roots_genlaguerre(60, (units - 1) / 2 - 1)
-    return 2.0 * nodes / (units - 1), weights / weights.sum()
 
 
 def _student_tail(beyond: float, df: float, away: float) -> float:

@@ -110,9 +110,7 @@ def _stop_by_estimate(
     limits = _limits(test, tuple(shares), tuple(compared), tuple(came), member=member)
     model = arms.model
     scale = math.log(model.average) - math.log(model.variance) / 2.0
-    gap = shift.distance
-    if test.scale == "lift":
-        gap = (1.0 + test.null) * math.expm1(gap)
+    gap = shift.distance if test.scale == "diff" else (1 + test.null) * math.expm1(shift.distance)
     return _stop(limits, gap / error * math.exp(min(scale, LOG_LARGEST)), test)
 
 

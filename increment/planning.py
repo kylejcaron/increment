@@ -317,7 +317,6 @@ class Plan:
     arm: str | None = None  # with several treatment arms, the smallest, which `n_treatment` counts
     other_arms: Mapping[str, int] = field(default_factory=dict, hash=False)  # the others' units
     lift: float
-    diff: float | None = None  # the lift in the metric's units, for a test on the difference
     margin_lift: float | None = None  # the margin that the metric is tested against
     margin_diff: float | None = None  # the same, in the metric's units
     power: float
@@ -346,7 +345,7 @@ class Plan:
     def __repr__(self) -> str:
         """The units of the whole experiment, then those of its arms and whatever else there is."""
         names = ["n_total", "n_expected", "n_control", "n_treatment", "arm", "other_arms", "lift"]
-        names += ["diff", "margin_lift", "margin_diff", "power", "alpha", "alternative"]
+        names += ["margin_lift", "margin_diff", "power", "alpha", "alternative"]
         names += ["clusters_control", "clusters_treatment", "eligible_control"]
         names += ["eligible_treatment", "sequential", "set_by", "pilot_units", "pilot_clusters"]
         held = {name: getattr(self, name) for name in names}
@@ -387,8 +386,8 @@ class Request:
     n_treatment: int | None = None
     units: object = None  # for a switchback, as given: its unit checks both
     cycles: object = None
-    lift: float | None = None  # also where a difference was asked about; None for "effect"
-    diff: float | Mapping[str, float] | None = None  # as asked; by arm for a switchback only
+    lift: float | None = None  # at most one of the two, and none for "effect"
+    diff: float | Mapping[str, float] | None = None  # by treatment arm for a switchback only
     power: float | None = None  # the power asked for; None for "power"
     metric: Metric | None = None  # None when asked without a spec
     spec: Spec
@@ -647,7 +646,7 @@ def _effect(
             route = f"diff=<a number above {-baseline.average:g}>"
             reason = "it is added to control's average, which has to stay above 0"
             refuse("out_of_range", field="diff", value=diff, route=route, reason=reason)
-        return {"lift": lift_of(diff, baseline.average), "diff": diff}
+        return {"lift": lift_of(diff, baseline.average)}
     lift = check_number("lift", lift, above=-1.0)
     if lift > MOST_LIFT:
         refuse("out_of_range", field="lift", value=lift, route=f"lift=<at most {MOST_LIFT:g}>")
@@ -746,8 +745,6 @@ def answer(request: Request, model: PlannedTest) -> Plan:
         return plan_for(request, arms, request.lift, found)
     margin = request.metric and request.metric.margin_diff
     if margin and not model.rate and margin > model.average:
-        # Treatment's spread then moves with the effect in a way that the search does not follow.
-        # The refusal also covers the lower side, where it is conservative.
         route = "incr.power with the same baseline, spec and arm sizes and no lift="
         reason = "an average this small against the margin does not say how the spread moves"
         refuse("unsupported", field="margin_diff", value=margin, route=route, reason=reason)
@@ -773,12 +770,12 @@ def model_for(request: Request) -> PlannedTest:
     if metric is not None:
         adjusted, prior, method = adjusted or metric.adjusted, metric.prior, metric.method
     clustered = baseline.cluster_size is not None
-    by_counts = rate and not (clustered or adjusted or baseline.absorbed)
+    by_counts = rate and not (clustered or adjusted or baseline.absorbed or on_difference)
     if on_difference:
         _check_difference(baseline, metric)
     if method == "exact" and (prior is not None or not by_counts):
         route = f"{written(metric)} without method="
-        reason = "the exact test takes no prior and no absorbed factor"
+        reason = "the exact test takes no prior, no absorbed factor and no margin on the difference"
         refuse("unsupported", field="method", value=method, route=route, reason=reason)
     by_design = spec.design.kind == "randomized" and baseline.uptake == 1.0
     model = PlannedTest(
@@ -789,31 +786,23 @@ def model_for(request: Request) -> PlannedTest:
         eligible=baseline.eligible,
         cluster_size=baseline.cluster_size or 1.0,
         taking_part=baseline.clusters_eligible or 1.0,
-        # A margin on the difference has its verdict also where the lift is withheld.
         guarded=by_design and not (clustered or baseline.absorbed or by_counts or on_difference),
         counted=(method or "auto") if by_counts and prior is None else None,
         test=test,
         target=request.power or 0.8,
         share=request.share,
-        moves=not (rate or on_difference),
-        # On the difference a decrease keeps the spread of a mean or a ratio. A rate's null lies
-        # within 0 and 1, where a larger rate is always further from it in standard errors.
+        moves=not rate,
         rising=on_difference,
     )
-    null_rate = model.treated_rate(0.0, model.null_lift) if rate else 0
-    if not 0 <= null_rate <= 1:
-        reason = "the margin allows a rate above 1"
-        if not on_difference:
-            field, most = "margin_lift", 1 / model.average - 1
-        elif null_rate > 1:
-            field, most = "margin_diff", 1 - model.average
-        else:
-            field, most = "margin_diff", model.average
-            reason = f"a rate of {model.average:g} cannot fall by {metric.margin_diff:g}, "
-            reason += "so nothing could fail this margin"
+    if rate and not 0 <= model.treated_rate(0.0, model.null_lift) <= 1:
+        field, most = "margin_lift", 1 / model.average - 1
+        if on_difference:
+            field, most = "margin_diff", 1 - model.average if model.null_lift > 0 else model.average
         route = written(metric, f"{field}=<at most {most:.6g}>")
-        value = getattr(metric, field)
-        refuse("out_of_range", field=field, value=value, route=route, reason=reason)
+        reason = "the margin takes the rate outside 0 to 1"
+        refuse(
+            "out_of_range", field=field, value=getattr(metric, field), route=route, reason=reason
+        )
     return model
 
 
@@ -867,14 +856,14 @@ def _size(
     toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
     if not shift.distance * toward > 0.0:
         field, value = ("lift", lift) if request.diff is None else ("diff", request.diff)
-        null = model.null_lift * (model.average if field == "diff" else 1.0)
-        word = "difference" if field == "diff" else "lift"
-        reason = f"the test asks whether the {word} is away from {null:g}, and this one is not"
-        route = f"{field}=<a number other than {null:g}>"
+        null = f"{model.test.null:g}"
+        word = "lift" if field == "lift" else "difference"
+        reason = f"the test asks whether the {word} is away from {null}, and this one is not"
+        route = f"{field}=<a number other than {null}>"
         if model.test.side != "two-sided":
             way = "above" if model.test.side == "greater" else "below"
-            reason = f"the test looks for a {word} {way} {null:g}"
-            route = f"{field}=<a number {way} {null:g}>"
+            reason = f"the test looks for a {word} {way} {null}"
+            route = f"{field}=<a number {way} {null}>"
         refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
     if model.counted and model.average * (1.0 + lift * model.uptake) <= 0.0:
         found = None
@@ -935,7 +924,7 @@ def plan_for(
     request: Request, arms: SizedPlan, lift: float, found: float | exact_power.Power
 ) -> Plan:
     """The answer with the counts a user can act on."""
-    baseline, test = request.baseline, request.test
+    baseline, null = request.baseline, request.test.null
     clusters = arms.clusters or (None, None)
     some = arms.model.eligible < 1.0
     eligible = map(round, arms.analysed) if some else (None, None)
@@ -947,11 +936,10 @@ def plan_for(
         arm=request.arm,
         other_arms={arm: _beside(arms.n_treatment, one) for arm, one in request.others.items()},
         lift=lift,
-        diff=lift * arms.model.average if test.scale == "diff" else None,
-        **{f"margin_{test.scale}": abs(test.null) or None},
+        **{f"margin_{request.test.scale}": abs(null) or None},
         power=found.power if isinstance(found, exact_power.Power) else found,
-        alpha=test.level,
-        alternative=test.side,
+        alpha=request.test.level,
+        alternative=request.test.side,
         clusters_control=clusters[0],
         clusters_treatment=clusters[1],
         eligible_control=eligible_control,
