@@ -71,15 +71,9 @@ def _flag_table(code: np.ndarray, arm: np.ndarray, arms: int) -> tuple[np.ndarra
     return table, table.sum() / code.size
 
 
-def weights_of(
-    n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """The cells a set keeps, and each kept cell's weight for each compared arm.
-
-    `n` holds the set's units by cell and arm. A bin in which a compared arm has no unit leaves,
-    with its cells, until none does. Then each compared arm's weights spread it over each property's
-    bins as the set's units are spread, in rounds that stop once settled or after SWEEPS. The rows of
-    the weights follow the cells kept.
+def kept_cells(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) -> np.ndarray:
+    """The cells a set keeps: a bin in which a compared arm has no unit leaves, with its cells,
+    until none does.
     """
     nc = n[:, compared]
     keep = n.sum(axis=1) > 0
@@ -92,6 +86,20 @@ def weights_of(
             if bad.any():
                 keep &= ~bad[b]
                 changed = True
+    return keep
+
+
+def weights_of(
+    n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """The cells a set keeps, and each kept cell's weight for each compared arm.
+
+    `n` holds the set's units by cell and arm. The cells `kept_cells` keeps, then each compared
+    arm's weights spread them over each property's bins as the set's units are spread, in rounds
+    that stop once settled or after SWEEPS. The rows of the weights follow the cells kept.
+    """
+    nc = n[:, compared]
+    keep = kept_cells(n, bins, compared)
     if not keep.any():
         return keep, np.empty((0, compared.size))
     cells = nc[keep]

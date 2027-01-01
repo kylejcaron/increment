@@ -14,8 +14,8 @@ from increment.assignment.spread import (
     Weighed,
     cells_of,
     handed_out_by,
+    kept_cells,
     weigh,
-    weights_of,
 )
 from increment.pool import spread_of
 
@@ -330,7 +330,7 @@ def _holds(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) -> b
     While more than two arms are compared and this fails, the arm with fewest results leaves,
     before any weighing, so that a late arm cannot take the others down to its own cells.
     """
-    keep, _ = weights_of(n, bins, compared)
+    keep = kept_cells(n, bins, compared)
     return n[keep].sum() >= 0.5 * n.sum()
 
 
