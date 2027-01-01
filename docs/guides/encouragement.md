@@ -49,7 +49,7 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 
 | Option | Values | Default |
 |---|---|---|
-| `uptake`, `uptake_days` | the 0/1 column; count it only within so many days. Without a trend or looks, a table of days counts a user whose window is not over as it stands; with `trend='completed'`, with looks or from a warehouse log, the window must be over | required; ever |
+| `uptake`, `uptake_days` | the 0/1 column; count it only within so many days. A table of days counts a user whose window is not over as it stands, except with `trend='completed'` or looks; those, and a warehouse log, wait until the window is over | required; ever |
 | `one_sided` | `True`: control cannot take it up, and the data must show none | `False` |
 | `min_first_stage_z` | how clearly the email must move clicking before `late` is given | `4.0` |
 | `allocation`, `scheme`, `cluster` | as for `incr.Randomized` | |
