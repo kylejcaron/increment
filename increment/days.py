@@ -386,6 +386,14 @@ def windowed(metric: Metric) -> bool:
     return metric.days is not None or metric.band is not None
 
 
+def wait_of(metric: Metric) -> int:
+    """The days after entry that the last window of a metric ends: 0 when it has none."""
+    if not windowed(metric):
+        return 0
+    first, after = metric.band or (0, metric.days)
+    return first if after is None else after - 1
+
+
 def read_panel(
     date: nw.Series,
     exposed: nw.Series | None,
