@@ -22,7 +22,6 @@ from increment.days import (
     not_over,
     read_line,
     wait_of,
-    windowed,
 )
 from increment.errors import InternalError, refuse
 from increment.metrics import Metric
@@ -176,6 +175,10 @@ class UnitTable:
             return {}
         return self.count(~self.panel.over(metric, self._by_row(metric)))
 
+    def recorded(self, metric: Metric) -> float:
+        """`DayPanel.recorded` of the metric's columns."""
+        return self.panel.recorded(metric, self._by_row(metric))
+
     def through(
         self, metric: Metric, edges: Sequence[float]
     ) -> tuple[np.ndarray, list[dict[str, np.ndarray]]]:
@@ -189,19 +192,13 @@ class UnitTable:
             return entry, [self.columns(metric)]
         walk = self.panel.by_day(metric, self._by_row(metric), "cumulative")
         ends = _later(exposed, wait_of(metric))
-        recorded = math.inf  # as `DayPanel.over`: no window is over past a measure's last value
-        if windowed(metric):
-            for column in self._by_row(metric).values():
-                days = self.panel.day[~np.isnan(column)]
-                recorded = min(recorded, self.panel.line[days.max()]) if len(days) else recorded
         at, found = -1, []
         held = {name: np.zeros(self.panel.units) for name in metric.measured}
         for edge in edges:
             place = np.searchsorted(self.panel.line, edge + 1) - 1  # the last day starting by it
             while at < place:
                 at, _, held = next(walk)
-            last = min(edge, recorded)
-            values = {name: np.where(ends > last, math.nan, held[name]) for name in held}
+            values = {name: np.where(ends > edge, math.nan, held[name]) for name in held}
             found.append(self.columns(metric, values))
         return entry, found
 

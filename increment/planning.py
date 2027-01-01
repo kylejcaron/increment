@@ -1006,6 +1006,8 @@ def _rested(
                 f"week {asked} of the baseline could not be read: {reason}; {used} is used, so its "
                 "power may differ"
             )
+            if (week is None or week < asked) and asked <= MOST_WEEKS:  # the past is too short
+                message += f": read a past table of {asked} weeks"
         notes.append(Note("baseline_span", message, details={"week": asked, "used": week}))
     first, start = traffic._first, entries.first
     if first is not None and start is not None and first != start:

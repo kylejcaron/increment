@@ -68,7 +68,8 @@ class Entries:
 
     first: date | None  # the first day of entry, when the table's days are dates
     entered: int  # days from the first day of entry to the last
-    weeks: int  # whole weeks observed from the first day of entry
+    # whole weeks from the first day of entry that the metric is recorded, at most `MOST_WEEKS`
+    weeks: int
     # control's, by (week, day of entry): moments, cubes and units assigned; week 0 for a window
     # that ends
     sums: Mapping[tuple[int, int], tuple[Moments, Cubes, int]]
@@ -168,7 +169,8 @@ def _entries(table: UnitTable, metric: Metric, control: str) -> Entries | None:
     if panel is None or panel.exposed is None or not weekly(metric):
         return None
     low = panel.exposed.min()
-    edges = week_edges(int(panel.line[-1] - low) + 1)
+    # A week past a column's last value would count those days as nothing.
+    edges = week_edges(int(table.recorded(metric) - low) + 1)
     arms = table.arms if metric.adjusted else (control,)
     sums = {arm: {} for arm in arms}
     if edges:
@@ -199,8 +201,10 @@ def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, 
                 f"the past table has users entering over {entries.entered} days, fewer than the "
                 f"{cut} of week {number}"
             )
+        if number > MOST_WEEKS == entries.weeks:
+            return f"at most {MOST_WEEKS} weeks of a past table are read"
         plural = "" if entries.weeks == 1 else "s"
-        return f"the past table holds {entries.weeks} whole week{plural}"
+        return f"the past table holds {entries.weeks} whole week{plural} of the metric"
     key = 0 if _ends(metric) else number
     parts = [one for (at, day), one in entries.sums.items() if at == key and day <= cut]
     try:

@@ -305,12 +305,18 @@ class DayPanel:
         """The units whose days could all be seen by the last day the metric has a value (§1.5)."""
         if self.exposed is None or not self.units:
             return np.ones(self.units, dtype=bool)
-        edge, last = self.line[-1], wait_of(metric)
+        return _later(self.exposed, wait_of(metric)) <= self.recorded(metric, numbers)
+
+    def recorded(self, metric: Metric, numbers: Mapping[str, np.ndarray]) -> float:
+        """The last day the table tells of a metric: with a window, the last on which every column
+        has a value.
+        """
+        last = self.line[-1]
         if windowed(metric):
             for name in numbers:
                 seen = self.day[~np.isnan(numbers[name])]
-                edge = min(edge, self.line[seen.max()]) if len(seen) else edge
-        return _later(self.exposed, last) <= edge
+                last = min(last, self.line[seen.max()]) if len(seen) else last
+        return last
 
     def cut(self, metric: Metric) -> np.ndarray:
         """The units with days that count for a metric before the first day of the table."""

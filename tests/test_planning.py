@@ -1466,6 +1466,7 @@ DAILY_PLAN = {"unit": "user_id", "date": "day", "exposed": "exposed_on"}
         (incr.mean("spent"), 0),  # summed through each week's own last day
         (incr.retention("active", 7), 7),  # week 1 holds no day of entry
         (incr.ratio("spent", "x", days=7), 6),
+        (incr.retention("active", (7, 14)), 13),  # a band that ends
     ],
 )
 def test_a_week_plans_as_the_table_cut_at_its_last_day(metric, wait):
@@ -1571,19 +1572,26 @@ def test_a_covariate_filled_with_its_mean_plans_on_the_whole_table():
     )
 
 
-def test_a_week_past_a_measures_last_recorded_day_leaves_out_who_the_whole_table_would():
-    """`active` is recorded for 21 days: who entered too late to be seen is not a user lost."""
-    recorded = pl.col("day") < START + timedelta(days=21)
-    table = spent_log().with_columns(active=pl.when(recorded).then("active"))
-    metric = incr.retention("active", 7, missing="zero")
+@pytest.mark.parametrize(
+    ("column", "metric"),
+    [
+        ("spent", incr.mean("spent", days=7, missing="zero")),
+        ("active", incr.retention("active", 7, missing="zero")),
+    ],
+)
+def test_a_week_past_the_last_day_a_column_is_recorded_is_not_read(column, metric):
+    """The column is 3 days late: 39 of the 42 days record it, which hold 5 whole weeks."""
+    recorded = pl.col("day") < START + timedelta(days=39)
+    table = spent_log().with_columns(pl.when(recorded).then(column).alias(column))
     whole = Baseline.from_data(table, metric, **DAILY_PLAN)
     cut = table.filter(pl.col("day") < START + timedelta(days=35))
     today = Baseline.from_data(cut, metric, **DAILY_PLAN)
-    found = incr.power(whole, lift=0.01, traffic=WEEK, weeks=5)
+    found = incr.power(whole, lift=0.01, traffic=WEEK, weeks=6)
     same = incr.power(today, lift=0.01, n_total=found.n_total)
-    assert (found.power, found.pilot_units) == (
+    assert (found.power, found.pilot_units, spans(found)) == (
         pytest.approx(same.power, rel=1e-9),
         same.pilot_units,
+        [(6, 5)],
     )
 
 
