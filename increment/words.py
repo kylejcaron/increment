@@ -287,6 +287,8 @@ ADVICE = {
     "no_spread": "Check that the column is still filled: a broken log looks like this too.",
     "arms_off_plan": "Find out why. If the share was raised on the way, leave out the users from before it "
     "was reached, or give each share a plan of its own.",
+    "own_event_counts": "If that is because it is the event that triggered them, ask who had it again "
+    "from the next day on: band=1, or retention with threshold_days: 1 in a definitions file.",
     "entry_not_dated": "Give exposed= a column of dates, of times, of ISO text or of days counted from a "
     "first one. date= alone is not enough.",
     # Findings and decisions

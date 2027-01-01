@@ -345,8 +345,8 @@ def refuse_uptake(name: str, wrong: int, empty: int = 0) -> None:
 
 
 def check_copied(columns: Collection[str], uptake: str) -> bool:
-    """Whether `Exposures.units` made a table, refused if it was not made for this uptake: that
-    counts from the instant of exposure, as no other measure does.
+    """Whether `Exposures.units` made a table, refused if it was not made for this uptake: an
+    uptake counts from the exposure, whatever the trigger.
     """
     if EXPOSED_DAY in columns and TAKEN_DAY not in columns:
         refuse_copy(uptake, "the table of units was made without the spec that names it")

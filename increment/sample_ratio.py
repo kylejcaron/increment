@@ -6,16 +6,18 @@ docs/development/methods/srm_health.md.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import accumulate
 from typing import TYPE_CHECKING, Any
 
-from increment.cells import Arms, Note, Trigger
+from increment.cells import NOTES, Arms, Note, Row, Trigger
 from increment.errors import refuse
 
 if TYPE_CHECKING:
     import numpy as np
+
+    from increment.spec import Spec
 
 ALPHA = 0.001
 # How sure of the planned shares each part of the bet against them is, in units. The shares it expects
@@ -166,6 +168,27 @@ def notes_on(
     if arms.entered == {} and sizes.log_e_value is not None:
         found.append(_undated(exposed))
     return found
+
+
+def had_by_all(rows: Iterable[Row], sizes: SampleRatio, spec: "Spec") -> list[Note]:
+    """A note for each conversion that every triggered unit has in both arms: the event that
+    triggered them may be it. Read from the counts, so an estimate that was not made does not
+    hide it, and every row of the metric must be all successes. Needs the trigger, so a plain
+    table of units or an untriggered log gives none."""
+    if sizes.picked is None:
+        return []
+    conversions = {metric.name for metric in spec.metrics if metric.kind == "conversion"}
+    every: dict[str, bool] = {}
+    for row in rows:
+        if row.key.metric in conversions:
+            every[row.key.metric] = every.get(row.key.metric, True) and (
+                row.successes == (row.n_control, row.n_treatment)
+            )
+    return [
+        Note("own_event_counts", NOTES["own_event_counts"], metric)
+        for metric, yes in every.items()
+        if yes
+    ]
 
 
 def _off_plan(sizes: SampleRatio, *, looks: bool) -> Note:

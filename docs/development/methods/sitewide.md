@@ -36,14 +36,14 @@ As `warehouse_reader` §2 gives them, with these differences:
 
 | | Rule | 0.1 |
 |---|---|---|
-| Outcome | the sum, or count of rows, of the events after the unit's first exposure (strictly) through `H` | `nat:4877-4899` |
+| Outcome | the sum, or count of rows, of the events at or after the unit's first exposure through `H` | `nat:4877-4899` |
 | `H` | the day of `end`, also when the observation goes on longer; without `end` as in the reader | `nat:4876` |
 | Triggered units | those with a trigger row at or after their exposure and not after the *observation's* cutoff, even if after `end`; their outcomes still count from the *exposure* | `nat:4858-4862`; ran: `combos.late_trigger` |
 | Covariates, roles, margins, looks | not used | ran: `combos.plan`, `combos.cuped` |
 
 ### 2.2 The site's total
 
-`V_j` is the sum (or number) of all rows of the measure's events, whoever they belong to, with `start <= day <= H`; rows without a unit too; 0 without a row (`bld:863-902`; ran: `directed.events_outside_every_unit`). The measure's filters and its rule for nulls apply; a null that no rule explains refuses the call, whoever's row it is in (`nat:4751-4790`). A row before a unit's exposure, or at its very instant, is in `V` and not in the unit's outcome (ran: same call).
+`V_j` is the sum (or number) of all rows of the measure's events, whoever they belong to, with `start <= day <= H`; rows without a unit too; 0 without a row (`bld:863-902`; ran: `directed.events_outside_every_unit`). The measure's filters and its rule for nulls apply; a null that no rule explains refuses the call, whoever's row it is in (`nat:4751-4790`). A row before a unit's exposure is in `V` and not in its outcome; one at its very instant is in both (ran: same call).
 
 ### 2.3 Completeness
 

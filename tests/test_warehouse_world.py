@@ -178,7 +178,7 @@ class World:
         found = []
         for row in mine:
             day = self.day(name, row[1])
-            later = day >= begun if whole or self.dated[name] else row[1] > start
+            later = day >= begun if whole or self.dated[name] else row[1] >= start
             later = later and not self.before(name, row[1], exposed)
             last = edge if after is None else begun + DAY * (after - 1)
             if later and begun + first * DAY <= day <= last:

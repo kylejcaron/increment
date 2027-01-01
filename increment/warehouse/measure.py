@@ -2,7 +2,7 @@
 
 A measure reads a unit's rows after its exposure, `days` calendar days with the exposure day as the
 first, or with `pre_days` the rows before it, back to the start of that many days earlier. A row at
-the very instant of exposure is in neither. Where events or exposures have a date and no time, the
+the very instant of exposure counts as after it. Where events or exposures have a date and no time, the
 day of exposure counts whole, as after it. Rows are matched by the unit's column, which has the same
 name in the events table as in the exposures.
 """

@@ -382,6 +382,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | have names that differ in capitals only | both are kept | refused | some warehouses take them for one |
 | have rows without a user in a table of properties | refused | they match nobody and are left out | |
 | cut the data off in the middle of a day, or have a trigger at that very instant | the part of the day counts, and the trigger | whole days count | |
+| log an event at the instant a user is exposed or triggered | not counted as an outcome | counted as an outcome; a yes or no that every triggered user has is noted as `own_event_counts` | |
 | let the warehouse adjust a metric by regression | an error up to 0.2% different from a dataframe's | the same numbers as from a dataframe | one method |
 
 ### The dashboard
