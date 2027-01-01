@@ -172,7 +172,7 @@ class Sums:
             for j, name in enumerate(one.names):
                 value = self._column(one, name, units)
                 columns[f"x{m}_{j}"] = ibis.ifelse(has, value, NONE)
-                if one.clusters and name in self._filled(one):
+                if one.clusters and name in one.metric.filled:
                     columns[f"gap{m}_{j}"] = has & number(units, name).isnull()
             if one.metric is not None and (one.metric.floor, one.metric.cap) != (None, None):
                 outcome = number(units, one.own[0]).coalesce(0.0)
@@ -181,12 +181,6 @@ class Sums:
                 high = ibis.literal(False) if cap is None else outcome > cap
                 columns |= {f"low{m}": has & low, f"high{m}": has & high}
         return units.select(**columns)
-
-    def _filled(self, one: SumRequest) -> tuple[str, ...]:
-        """The covariates whose gaps a number fills."""
-        if one.metric is None or one.metric.covariate_missing not in ("mean", "zero"):
-            return ()
-        return one.metric.covariates
 
     def _known(self, one: SumRequest, name: str, units: object) -> object:
         """Whether a unit has a value of a metric's own column."""

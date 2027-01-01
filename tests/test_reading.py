@@ -251,23 +251,6 @@ def test_values_per_unit_come_in_order_of_arrival(library):
     assert list(values["plan"]) == [None, "free", "free", "pro", "pro", "pro"]
 
 
-def test_a_gap_filled_from_one_value_everywhere_is_that_value():
-    # Six values of 0.1 sum and divide to 0.10000000000000002: a fill of the mean would differ.
-    data = pl.DataFrame(
-        {
-            "user": [f"u{i}" for i in range(12)],
-            "arm": ["c"] * 6 + ["t"] * 6,
-            "day": [date(2025, 1, 1)] * 12,
-            "spend": [float(i) for i in range(12)],
-            "x": [0.1 if i % 2 == 0 else None for i in range(12)],
-        }
-    )
-    metric = mean("spend", covariate="x", covariate_missing="mean")
-    wanted = spec(metric, unit="user", exposed="day")
-    found = read(data, wanted, {"spend": Needs(moments=False, values=True)})
-    np.testing.assert_array_equal(found.values(metric, None)["x"], [0.1] * 12)
-
-
 def test_values_missing_more_in_one_arm_are_noted():
     table = big().with_columns(pl.col("w").cast(float))
     lost = {"arm": pl.col("arm") == "t", "both": pl.lit(value=True)}

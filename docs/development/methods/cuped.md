@@ -406,13 +406,11 @@ Not float-replaceable, and needed: orthogonal factorization in §3.4 (inverting 
 
 ## Whole clusters
 
-With whole clusters a covariate is fitted to the clusters' totals, not to the users. The estimate is the arms' difference in means adjusted by the covariate's slope. Its columns are scaled by a power of two, which rounds nothing, and centred by exact sums, so no order of the rows changes the centre (`cuped/clusters.py`).
+With whole clusters a covariate is fitted to the clusters' totals, not to the users. The estimate is the arms' difference in means adjusted by the covariate's slope.
 
-The fit solves Σ z_k (N_k − D_k z_k′b) = 0, one row per cluster (`least_squares.in_totals`), with an HC2 error (the CR2 error of the users' regression) and Bell and McCaffrey's degrees of freedom. The clusters are fitted in an order of their values, so a segment's row is the same as when it is analysed alone.
+The fit solves Σ z_k (N_k − D_k z_k′b) = 0, one row per cluster (`least_squares.in_totals`), with an HC2 error (the CR2 error of the users' regression) and Bell and McCaffrey's degrees of freedom. The clusters' rows are kept in an order of their values, so neither their order nor their names show, and a segment's row is the same as when it is analysed alone.
 
 Refusals come in the order the code checks them: the cluster checks; a gap the covariate may not have (`missing_covariate`); a negative denominator (`nonpositive_denominator`); fewer than 3 clusters in an arm, or the two arms together below the covariate's columns plus 4 (`too_many_covariates`); redundant columns (`redundant_covariates`); a cluster that leaves the fit alone (`high_leverage`); degrees of freedom below 1 (`too_many_covariates`).
-
-Over whole arms a note says when a covariate's gaps differ by arm (`covariate_gaps_differ_by_arm`); its test covers every pair of arms.
 
 The row is labelled experimental. The label lifts when a simulation publishes a coverage table, and none does yet.
 

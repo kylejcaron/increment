@@ -48,6 +48,6 @@ revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        0.0132
 effects are lifts, relative to control; 95% intervals
 ```
 
-Summaries of different users add up: `monday + tuesday`. A percentile, a statistic of your own and looks need every user, and a summary refuses them. So do several covariates; with whole clusters a summary keeps each cluster's row for a metric with covariates, and serves any number of them.
+Summaries of different users add up: `monday + tuesday`. A percentile, a statistic of your own and looks need every user, and a summary refuses them. So do several covariates, except with whole clusters.
 
-Those rows make such a summary large: it keeps one for each cluster of each covariate metric, in the whole table and again in each split of `by=`, so its size grows as clusters × covariate metrics × (1 + splits). One covariate metric over a million households saved 86 MB.
+The rows of clusters make a summary large: its size grows as clusters × covariate metrics × (1 + splits). One covariate metric over a million households saved 86 MB.
