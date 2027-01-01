@@ -138,6 +138,7 @@ class Pieces(NamedTuple):
         [int, Fraction], bool
     ]  # whether schedule i has no spread at effect tau, exactly
     ends: dict  # the ends already found, by side, level and standard error
+    far: np.ndarray | None = None  # per schedule: as far out as any, on every side (§3.2)
 
 
 @dataclass(frozen=True, slots=True)

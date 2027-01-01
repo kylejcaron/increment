@@ -383,16 +383,25 @@ def pieces(
     if draws.sums.get(measure.name, (None,))[0] != centre:
         # The first metric sums every metric the schedules test, in one pass over the schedules.
         others = {} if draws.sums else _centres(panel, arm)
-        _sum(panel, arm, draws, others | {measure.name: centre})
+        forecast = {(measure.name, "forecast"): Fraction(0)} if measure.covariate else {}
+        _sum(panel, arm, draws, others | {measure.name: centre} | forecast)
     (_, contrast, scale), (rise, big_q) = draws.sums[measure.name], draws.sums[None]
     stat_p = contrast + float(centre / scale) * rise
     replicates = stat_p.shape[1]
-    p, q = stat_p.mean(axis=1), big_q.mean(axis=1)
-    dp, dq = stat_p - p[:, None], big_q - q[:, None]
+    far = None
+    if measure.covariate:  # the intercept on forecast contrasts, which the schedule does not move
+        p, q, pp, pq, qq, far = _fitted(stat_p, big_q, draws.sums[measure.name, "forecast"][1])
+    else:
+        p, q = stat_p.mean(axis=1), big_q.mean(axis=1)
+        dp, dq = stat_p - p[:, None], big_q - q[:, None]
+        pp, pq, qq = (dp * dp).sum(axis=1), (dp * dq).sum(axis=1), (dq * dq).sum(axis=1)
 
     def recheck(i: int, tau: Fraction) -> bool:
         """Whether schedule i leaves its replicates' contrasts at the effect tau no more apart than
-        rounding the data leaves, decided in whole numbers as the estimate decides it."""
+        rounding the data leaves, decided in whole numbers as the estimate decides it. A forecast
+        fit without spread has none to decide."""
+        if measure.covariate:
+            return True
         one = _schedule(law, arm, draws, i).reshape(-1, panel.cycles, law.periods)
         step = tau / outcome.unit
         whole = raw * step.denominator - step.numerator * (exact_held - (one == code(law, arm)))
@@ -402,9 +411,9 @@ def pieces(
     return Pieces(
         p=p,
         q=q,
-        pp=(dp * dp).sum(axis=1),
-        pq=(dp * dq).sum(axis=1),
-        qq=(dq * dq).sum(axis=1),
+        pp=pp,
+        pq=pq,
+        qq=qq,
         classes=draws.classes,
         chances=draws.chances,
         scale=scale,
@@ -412,7 +421,37 @@ def pieces(
         recheck=recheck,
         ends={},
         centre=centre,
+        far=far,
     )
+
+
+def _fitted(outcome: np.ndarray, moving: np.ndarray, forecast: np.ndarray) -> tuple:
+    """Of each schedule, the intercept of the replicates' outcome contrasts `outcome + δ moving` on
+    their forecast contrasts, as p + δq, and its jackknife variance (§3.2) as
+    (pp + 2δ pq + δ² qq)/(n(n − 1)): the statistic of a mean, with the fit in place of the mean.
+    A fit whose forecasts are all alike, with or without one replicate, has no intercept; it counts
+    as far out as any, as the observed one would be refused."""
+    n = outcome.shape[1]
+    sf, sff = forecast.sum(1, keepdims=True), (forecast * forecast).sum(1, keepdims=True)
+    left_f, left_ff = sf - forecast, sff - forecast * forecast
+    # Alike up to rounding: a determinant within EPS of the forecasts' own squares.
+    alike = ((n * sff - sf * sf) <= EPS * n * sff)[:, 0]
+    alike |= ((n - 1) * left_ff - left_f * left_f <= EPS * (n - 1) * left_ff).any(axis=1)
+
+    def intercepts(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        sx, sfx = x.sum(1, keepdims=True), (forecast * x).sum(1, keepdims=True)
+        whole = (sff * sx - sf * sfx)[:, 0] / (n * sff - sf * sf)[:, 0]
+        left = (left_ff * (sx - x) - left_f * (sfx - forecast * x)) / (
+            (n - 1) * left_ff - left_f * left_f
+        )
+        return whole, left - left.mean(axis=1, keepdims=True)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        (p, dp), (q, dq) = intercepts(outcome), intercepts(moving)
+        k = (n - 1) ** 2  # n(n − 1) times the jackknife's (n − 1)/n
+        parts = p, q, k * (dp * dp).sum(1), k * (dp * dq).sum(1), k * (dq * dq).sum(1)
+    far = alike | ~np.isfinite(sum(parts))
+    return (*(np.where(far, 0.0, one) for one in parts), far)
 
 
 def _centres(panel: Panel, arm: str) -> dict[str, Fraction]:
@@ -439,6 +478,7 @@ def _sum(panel: Panel, arm: str, draws: Redraws, centres: Mapping[str, Fraction]
     replicates = panel.cycles if law.shared else len(panel.units)
     exact_held = panel.holds(arm).astype(object)
     outcomes = {measure.name: measure.outcome for measure in panel.measures}
+    outcomes |= {(m.name, "forecast"): m.forecast for m in panel.measures if m.covariate}
     terms, constants, scales = [], [], []
     for name, centre in centres.items():
         outcome = outcomes[name]
@@ -596,7 +636,7 @@ def p_value(pieces: Pieces, se: float, off: Fraction, side: str) -> float:
         hit = t >= observed - slack
     else:
         hit = t <= observed + slack
-    return _mass(pieces, hit)
+    return _mass(pieces, hit if pieces.far is None else hit | pieces.far)
 
 
 def _se(pieces: Pieces, se: float) -> float:
@@ -616,7 +656,8 @@ def limit_p(pieces: Pieces, se: float, side: str, toward: int) -> float:
     faster = (
         np.abs(q) * se * math.sqrt(n) >= np.sqrt(pieces.pp / (n - 1)) * (1 - TOL)
     ) | spreadless
-    return _mass(pieces, flat & signed & faster)
+    hit = flat & signed & faster
+    return _mass(pieces, hit if pieces.far is None else hit | pieces.far)
 
 
 def ends(pieces: Pieces, se: float, side: str, level: float) -> tuple[float | None, float | None]:
@@ -652,7 +693,7 @@ def _end(pieces: Pieces, se: float, side: str, level: float, toward: int) -> flo
             far &= mean > 0
         elif side == "less":
             far &= mean < 0
-        return far
+        return far if pieces.far is None else far | pieces.far[rows]
 
     # Where a schedule's membership can change: the roots of that quartic, with the tolerance in
     # it so that they are exactly where `member` turns, and where its mean changes sign.

@@ -69,7 +69,7 @@ def estimate(
         refuse("not_representable", field="metrics", value=measure.name, route=route, reason=reason)
     if draws is None or found.reason is not None:
         return found
-    if adjusts or wide:  # still Student's t: no schedules drawn
+    if measure.kind == "ratio" or wide:  # still Student's t: no schedules drawn
         return replace(found, least=redraw.least(panel, arm))
     schedules = draws()
     pieces = redraw.pieces(panel, measure, arm, schedules, found.centre)
@@ -217,7 +217,8 @@ def _jackknife(
     sx, sy = sum(forecast), sum(outcome)
     sxx, sxy = math.sumprod(forecast, forecast), math.sumprod(forecast, outcome)
     determinant = n * sxx - sx * sx
-    if not determinant:
+    # Alike up to rounding, as a redrawn fit is judged.
+    if determinant <= Fraction(redraw.EPS) * n * sxx:
         return _without(known, "constant_covariate")
     centre = unit * Fraction(sxx * sy - sx * sxy, determinant)
     point = nearest(centre)
