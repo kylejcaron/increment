@@ -290,7 +290,7 @@ def weighed_over(
 ) -> tuple[np.ndarray, list[Weighed]]:
     """Each metric's compared arms' results over these units, each weighed over the cells
     (`weigh`). While more than two arms are compared and the cells left hold under half of the
-    units, the arm whose leaving brings the most units back leaves (`_leaving`); when no cell is
+    units, the arm that keeps the fewest units alone leaves (`_leaving`); when no cell is
     left, the compared arm with the fewest results leaves, in all metrics at once. Returns the arms
     kept and each metric's weighed results for them, or
     no results when none is kept.
@@ -345,14 +345,15 @@ def _holds(n: np.ndarray, keep: np.ndarray) -> bool:
 def _leaving(
     tables: Sequence[np.ndarray], bins: Sequence[np.ndarray], compared: np.ndarray, raw: np.ndarray
 ) -> int:
-    """The index in `compared` of the arm whose leaving brings the most units back into the cells
-    kept, summed over `tables` (one per metric, or a side); among equals, the fewest raw results.
+    """The index in `compared` of the arm that keeps the fewest units were it the only arm compared:
+    the arm whose own cells hold the least of the set's units, summed over `tables` (one per metric,
+    or a side); among equals, the fewest raw results.
     """
-    back = [
-        sum(float(t[kept_cells(t, bins, np.delete(compared, i))].sum()) for t in tables)
+    own = [
+        sum(float(t[kept_cells(t, bins, compared[i : i + 1])].sum()) for t in tables)
         for i in range(compared.size)
     ]
-    return int(np.lexsort((raw, -np.asarray(back)))[0])
+    return int(np.lexsort((raw, np.asarray(own)))[0])
 
 
 def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -> float | None:

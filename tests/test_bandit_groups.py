@@ -1318,11 +1318,11 @@ def test_a_yes_or_no_bar_is_read_from_its_own_metric():
     assert leader(w.for_unit({"plan": "pro"})) == "b"
 
 
-def test_the_arm_that_leaves_is_the_one_whose_leaving_brings_back_the_most_units():
+def test_the_arm_that_leaves_is_the_one_that_alone_keeps_the_fewest_units():
     """Ten weeks. A has 100 units and B 300 in every week; D has 2,000 units in the last week only.
-    The last week holds 2,400 of 6,000 units, under half, so one arm leaves. A's leaving keeps the
-    last week's 2,400 units, the same for B's; D's brings back all 6,000, so D leaves and A and B
-    are weighed over the ten weeks. Their rates are the same in every week (A 0.20, B 0.30).
+    The last week holds 2,400 of 6,000 units, under half, so one arm leaves. Alone, A and B each
+    keep all 6,000 units, while D keeps the last week's 2,000, so D leaves and A and B are weighed
+    over the ten weeks. Their rates are the same in every week (A 0.20, B 0.30).
     """
     table = frame(
         [(week, "A", 100, 20) for week in range(10)]
@@ -1346,6 +1346,30 @@ def test_the_arm_that_leaves_is_the_one_whose_leaving_brings_back_the_most_units
         assert w.expected[arm] == pytest.approx(centre(*weighed_rate(cells, arm)), abs=1e-9)
     for arm, share in shares(plain).items():
         assert abs(shares(w)[arm] - share) <= 0.02
+
+
+def test_an_arm_seen_in_few_weeks_does_not_limit_the_others_to_those_weeks():
+    """Ten weeks. A has 20 units a week, 4 yes, in every week (0.20). B has 580 a week with 174 yes
+    (0.30) in weeks 0 to 8, and 300 in week 9 with 72 yes (0.24). D and E have 300 units each in
+    week 9 only, with 75 and 45 yes (0.25 and 0.15).
+
+    While D and E are compared, only week 9 holds units of all four arms: 920 of 6,320 units, under
+    half. D keeps 920 alone, as E does; they tie on results, so D leaves, then E keeps 920 alone
+    and leaves. A and B are weighed over the ten weeks, the week shares taken over all 6,320 units
+    of the set, D's and E's included. B's weighed rate is therefore pulled toward its week 9 share
+    of the set, not its week 9 rate of 0.24 alone.
+    """
+    base = [(f"w{k}", "A", 20, 4) for k in range(10)] + [(f"w{k}", "B", 580, 174) for k in range(9)]
+    cells = base + [("w9", "B", 300, 72), ("w9", "D", 300, 75), ("w9", "E", 300, 45)]
+    table = frame(cells, "week")
+
+    plain = bandit_weights(table, **SAID)
+    w = bandit_weights(table, **SAID, vary_by=["week"])
+
+    for arm in ("A", "B"):
+        assert w.expected[arm] == pytest.approx(centre(*weighed_rate(cells, arm)), abs=1e-9)
+    for arm in ("D", "E"):
+        assert w.expected[arm] == pytest.approx(plain.expected[arm], abs=1e-9)
 
 
 # Per-unit closed forms: a unit weighs the units of all arms in its bin over its arm's units there,
