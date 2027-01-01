@@ -258,6 +258,20 @@ def test_the_days_of_six_arms_have_lines_that_differ_and_a_gap_where_there_is_no
     assert "2 of 5 days have no value." in page.held["explore"]
 
 
+def test_a_conversion_that_nobody_in_control_has_shows_its_lowest_lift_and_each_arms_days():
+    frame, plan = panel()
+    frame = frame.with_columns(at=START, bought=(pl.col("arm") == "new") & (pl.col("id") % 3 == 0))
+    metric = incr.conversion("bought", role="primary", better="higher")
+    page = read(frame, plan.replace(metrics=[metric]))
+    row = incr.analyze(frame, plan.replace(metrics=[metric])).row()
+    assert row.effect is None
+    assert f"[{row.effect_lower:+,.1%}, ∞)" in page.held["readout"]
+    cumulative = page.held["explore"].partition("Daily")[2]
+    assert "Not available" in cumulative  # no day has a lift to draw
+    absolute = page.page.partition('data-when="slice:all mode:absolute')[2].partition("</table>")[0]
+    assert absolute.count("<polyline") == 2  # the days of both arms are drawn all the same
+
+
 def test_the_checks_say_whether_the_data_is_in_order_and_when_it_was_not():
     page = read(table(), spec())
     assert "Allocation check passed" in page.said["header"]

@@ -600,16 +600,21 @@ def _exact_row(
     if not finite.resolves(counts, test.tail):  # one cell's counts, so the others of the call stand
         return Row(key=key, method="exact", scale="diff", reason="beyond_exact_test")
     x_c, n_c, x_t, n_t = counts
-    # Without a conversion in control there is no lift to show, and no effect is the same on both.
-    on_diff = test.scale == "diff" or not (x_c or test.null)
+    on_diff = test.scale == "diff"  # the request decides the scale, so the interval keeps its level
     spent = test.spent(tested=on_diff)
-    ends = None if test.side == "less" else test.tail, None if test.side == "greater" else test.tail
+    ends = test.shown(test.tail, test.tail)
     both = spent / 2.0, spent / 2.0
     scale = "diff" if on_diff else "lift"
     found = finite.compare(counts, scale, test.side, test.null, both if on_diff else ends)
-    other = finite.interval(counts, *(("lift", ends) if on_diff else ("diff", both)))
+    other_scale, other_tails = ("lift", ends) if on_diff else ("diff", both)
+    other = finite.interval(counts, other_scale, other_tails)
     if not test.null and found.direction is None:  # one question on both scales, so one answer
-        other = finite.holding(0.0, *other)
+        wide = finite.holding(0.0, *other)
+        # an end of the other scale stays only where the same end of the scale shown leaves out 0
+        other = (
+            other[0] if found.lower is not None and found.lower > 0.0 else wide[0],
+            other[1] if found.upper is not None and found.upper < 0.0 else wide[1],
+        )
     lift, diff = (other, found[2:4]) if on_diff else (found[2:4], other)
     reason = None
     if not x_c:  # no conversion in control: the lifts not rejected have a lower end and no point

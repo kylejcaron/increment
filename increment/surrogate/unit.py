@@ -12,7 +12,21 @@ from functools import partial
 from typing import NoReturn, cast
 
 from increment import compare
-from increment.cells import Cell, Key, Needs, Note, Reading, Row, Schema, Test
+from increment.cells import (
+    USERS_DIFF_DF,
+    USERS_DIFF_SE,
+    USERS_LOG_LIFT_DF,
+    USERS_LOG_LIFT_SE,
+    WEIGHTS_DF,
+    Cell,
+    Key,
+    Needs,
+    Note,
+    Reading,
+    Row,
+    Schema,
+    Test,
+)
 from increment.errors import refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, exact_sum, weighted
@@ -177,12 +191,13 @@ def estimates(
         lift = compare.as_float(other / one - 1)
         total = exact_sum([gap, 2.0 * cross * lift, base * lift * lift])
         errors = math.sqrt(max(total, 0.0)) / compare.as_float(other), errors[1]
+    # The errors of these users alone, which segments of one index are compared by.
+    users = {USERS_DIFF_SE: diff.se, USERS_LOG_LIFT_SE: log and log.se}
+    users |= {USERS_DIFF_DF: diff.df, USERS_LOG_LIFT_DF: log and log.df}
+    known = replace(known, extra=users)
     if any(errors):
-        # The errors of these users alone, which segments of one index are compared by.
         df = cast(int, index.units) - len(weights) - 1
-        users = {"_users_diff_se": diff.se, "_users_log_lift_se": log and log.se, "_shared_df": df}
-        users |= {"_users_diff_df": diff.df, "_users_log_lift_df": log and log.df}
-        known = replace(known, extra=users)
+        known = replace(known, extra=users | {WEIGHTS_DF: df})
         log, diff = log and _with_error(log, errors[0], df), _with_error(diff, errors[1], df)
         if log and log.se >= compare.UNRELIABLE:
             known, log = replace(known, reason="unreliable_lift"), None

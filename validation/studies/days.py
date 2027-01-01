@@ -7,7 +7,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, Section, share, study
 
 GUIDE = "docs/guides/days.md"
 LIMITS = "docs/limitations.md"
@@ -45,9 +45,25 @@ AMOUNTS = (
 )
 
 COUNT_FIGURES = {
-    "count 60 wrong": Figure(GUIDE, "wrong alarms, counts, 60 an arm", "6%", near=WRONG, also=ALSO),
+    "count 60 wrong": Figure(
+        GUIDE,
+        "wrong alarms, counts, 60 an arm",
+        "6%",
+        near=WRONG,
+        also=ALSO,
+        tried="Counts, 60 users an arm, nothing changes: how often is a change reported?",
+        right="5%",
+        verdict="a little high",
+    ),
     "count 400 wrong": Figure(
-        GUIDE, "wrong alarms, counts, 400 an arm", "5%", near=WRONG, also=ALSO
+        GUIDE,
+        "wrong alarms, counts, 400 an arm",
+        "5%",
+        near=WRONG,
+        also=ALSO,
+        tried="Counts, 400 users an arm, nothing changes: how often is a change reported?",
+        right="5%",
+        verdict="about right",
     ),
 }
 AMOUNT_FIGURES = {
@@ -73,7 +89,14 @@ AMOUNT_FIGURES = {
         GUIDE, "wrong alarms, amounts, 400 an arm", "6%", near=WRONG, also=ALSO
     ),
     "amount, 2 400 wrong": Figure(
-        GUIDE, "wrong alarms, amounts, sd 2, 400 an arm", "8%", near=WRONG, also=ALSO
+        GUIDE,
+        "wrong alarms, amounts, sd 2, 400 an arm",
+        "8%",
+        near=WRONG,
+        also=ALSO,
+        tried="Amounts, 400 users an arm, sd 2, nothing changes: how often is a change reported?",
+        right="5%",
+        verdict="too high",
     ),
 }
 CALENDAR_FIGURES = {
@@ -82,6 +105,10 @@ CALENDAR_FIGURES = {
         "a calendar effect read as age, 10,000 users in three days",
         "198 of 200",
         near="Users who entered together",
+        tried="Users who entered together, a calendar effect and none with age: how often is "
+        "a rise read?",
+        right="5% or less",
+        verdict="far too high",
     ),
 }
 
@@ -193,3 +220,26 @@ def calendar(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         lower = _calendar_ratio(rng).lift_lower
         hits += lower is not None and lower > 0
     return {"calendar higher": share(hits, runs)}
+
+
+SECTIONS = (
+    Section(
+        "Days: comparing the last week with the first, how often is a change reported that "
+        "isn't there?",
+        "We made up experiments in which nothing changed, for counts and for amounts, with 60 "
+        "and 400 users an arm. Each was analyzed as the ratio of the fourth week to the first. "
+        "Experiments that show no interval are left out.",
+        (counts, amounts),
+        "With 60 users an arm, amounts mostly show no interval, so wait for more users.",
+    ),
+    Section(
+        "Days: when users entered together, does the last week against the first read a change "
+        "that is only the calendar?",
+        "We made up 200 experiments of 10,000 users who entered within three days. The "
+        "treatment adds 20% to sales in calendar days 7 to 13 and 5% on other days, and the "
+        "ratio of the second week to the first was analyzed.",
+        (calendar,),
+        "Compare users who entered in different weeks: entry over several weeks weakens this "
+        "and does not remove it.",
+    ),
+)

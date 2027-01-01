@@ -191,7 +191,7 @@ A row needs every column of the index, over the same window as the past users ha
 - **A warehouse.** Give an `incr.Exposures` with a measure for each column, named as in the index. Users whose window is not over are left out. To fit, fetch rows first: `exposures.units().to_pyarrow()`.
 - **A table by user and day.** Pass `days=`, the window of the columns: `incr.long_term(index, days=14)`. Each column is added up over the user's first `days`, so a yes/no column must be 1 on one day at most. A transformed column is added up wrongly, and an index with a covariate cannot be read this way.
 
-In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3.
+In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. It also holds `users_diff_se` and `users_log_lift_se`, the part of a row's error from this experiment's own users, with their degrees of freedom `users_diff_df` and `users_log_lift_df`, and `weights_df`, those of the index's weights; `incr.heterogeneity` on that table answers as on the result.
 
 ## What should decide
 
@@ -210,14 +210,13 @@ incr.analyze(
 )
 ```
 ```text
-metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding   reason
-revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.0347    better    null
-bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        null          4.53e-06  no_worse  one_sided
-effects are lifts, relative to control; 95% intervals
+metric                    arm        control  treatment  effect  effect_lower  effect_upper  confidence  p_value   finding
+revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.95        0.0347    better
+bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        0.2392        0.9         4.53e-06  no_worse
+effects are lifts, relative to control
 decision: pass
 The verdict rests on a prediction of a long-term outcome, so it holds only under the conditions that the note on that metric's row states. Predicted: revenue_180d (predicted).
 arm sizes: consistent with each unit drawn on its own at these shares
-one_sided: the test looks one way, and the interval has only the end that it needs
 ...
 ```
 

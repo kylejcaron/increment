@@ -31,6 +31,15 @@ class Figure:
     also: tuple[str | tuple[str, str], ...] = ()  # other pages that print it; (page, near)
     value: float | None = None  # only where `shown` is no number
     rounding: float | None = None
+    # Its row for a reader who has not seen the page: all three, or no row.
+    tried: str | None = None  # the situation, then the question
+    right: str | None = None  # what a correct method gives: "5%", "5% or less"
+    verdict: str | None = None  # our reading of it at full size: "right", "a little low"
+
+    def __post_init__(self) -> None:
+        row = (self.tried, self.right, self.verdict)
+        if any(row) and not all(row):
+            raise ValueError(f"{self.claim!r}: give tried=, right= and verdict=, or none of them")
 
 
 def _number(text: str) -> float:
@@ -105,3 +114,13 @@ def study(
 ) -> Callable[[Simulate], Study]:
     """Declare a simulation, its own size and the figures it measures."""
     return lambda f: Study(f.__name__, runs, seed, figures, f)  # ty: ignore[missing-attribute]
+
+
+@dataclass(frozen=True)
+class Section:
+    """One question of a topic, and the studies whose figures answer it."""
+
+    question: str  # "Caps: is a result still right when extreme values are cut off?"
+    how: str  # what was made up and what was done; "{runs}" is filled in
+    studies: tuple[Study, ...]
+    closing: str = ""  # under the table; "{found capped}" is that figure as measured; also "{runs}"

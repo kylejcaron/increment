@@ -980,9 +980,7 @@ def test_a_count_that_can_be_small_is_not_planned_by_formula():
     ],
 )
 def test_the_power_is_the_chance_of_a_finding(rate, n, m, lift, options):
-    """Also where control may convert no one: it is then tested on the difference, which ranks the
-    counts a little differently.
-    """
+    """Also where control may convert no one: the same tables reject as in the analysis."""
     lift = -0.6 if options.get("alternative") == "less" else lift
     shares = {"control": n / (n + m), "treatment": m / (n + m)}
     plan = incr.power(

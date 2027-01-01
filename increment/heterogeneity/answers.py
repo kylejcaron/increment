@@ -14,7 +14,16 @@ from typing import Any, ClassVar, NamedTuple
 import narwhals as nw
 import numpy as np
 
-from increment.cells import NEVER_MEMBER, NOTES, Note
+from increment.cells import (
+    NEVER_MEMBER,
+    NOTES,
+    USERS_DIFF_DF,
+    USERS_DIFF_SE,
+    USERS_LOG_LIFT_DF,
+    USERS_LOG_LIFT_SE,
+    WEIGHTS_DF,
+    Note,
+)
 from increment.cells import REASONS as ROW_REASONS
 from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
@@ -200,8 +209,8 @@ WORDS = (*KEYS, "segment", "method", "reason")
 LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
-ALONE = {"lift": "_users_log_lift_se", "diff": "_users_diff_se"}
-ALONE_DEGREES = {"lift": "_users_log_lift_df", "diff": "_users_diff_df"}
+ALONE = {"lift": USERS_LOG_LIFT_SE, "diff": USERS_DIFF_SE}
+ALONE_DEGREES = {"lift": USERS_LOG_LIFT_DF, "diff": USERS_DIFF_DF}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
@@ -282,11 +291,13 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     column = "experiment" if "experiment" in given and "segment" not in given else "segment"
     if column in given:
         frame = frame.rename({column: "segment"})
-    degree_routes = {
+    # Experiments may come from separate indexes, so their errors are compared whole.
+    alone = (*ALONE.values(), WEIGHTS_DF) if column == "segment" else ()
+    degrees = {
         name: f"{name}=<degrees of freedom of at least 1, or empty where the error is known>"
-        for name in DEGREES.values()
+        for name in (*DEGREES.values(), *(ALONE_DEGREES.values() if alone else ()))
     }
-    wanted = (*WORDS, *ENDS, *ERRORS.values(), *DEGREES.values(), *LEVELS, *COUNTS)
+    wanted = (*WORDS, *ENDS, *ERRORS.values(), *degrees, *alone, *LEVELS, *COUNTS)
     held = [name for name in wanted if name in frame.columns]
     if "lift_se" in frame.columns and "log_lift_se" not in held:
         reason = "the error of log(1 + lift) is needed, and lift_se may be that of the lift itself"
@@ -303,23 +314,25 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        number = partial(check_number, name, route=degree_routes.get(name))
+        floor = 0.0 if name == WEIGHTS_DF else -math.inf
+        number = partial(check_number, name, above=floor, route=degrees.get(name))
         read = label if name in WORDS else number
         columns[name] = [None if gone else read(value) for value, gone in cells]
-    degrees = {name: columns.pop(name) for name in DEGREES.values() if name in columns}
-    for name, cells in degrees.items():
-        if (least := min((one for one in cells if one is not None), default=1.0)) < 1.0:
-            refuse("out_of_range", field=name, value=least, route=degree_routes[name])
-    for name in ERRORS.values():
+    for name, route in degrees.items():
+        cells = (one for one in columns.get(name, ()) if one is not None)
+        if (least := min(cells, default=1.0)) < 1.0:
+            refuse("out_of_range", field=name, value=least, route=route)
+    for name in (*ERRORS.values(), *ALONE.values()):
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
-    cells = zip(*columns.values(), strict=True)
     blank = {"metric": None, "arm": None}
     rows = []
-    for i, line in enumerate(cells):
-        # A blank cell stays: the error is known by intent, unlike a table without the column.
-        extra = {name: one[i] for name, one in degrees.items()}
-        rows.append(ResultRow(**blank | dict(zip(columns, line, strict=True)), extra=extra))
+    for line in zip(*columns.values(), strict=True):
+        named = dict(zip(columns, line, strict=True))
+        # Blank degrees of freedom stay: the error is known by intent, unlike without the column.
+        extra = {name: named.pop(name) for name in degrees if name in named}
+        extra |= {n: v for n in alone if (v := named.pop(n, None)) is not None}
+        rows.append(ResultRow(**blank | named, extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
         reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
@@ -375,15 +388,14 @@ def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
 
 
 def _error(row: ResultRow, scale: str) -> float | None:
-    """The error a segment is compared by: that of its own users, where the row keeps it; else the
-    row's own.
-    """
-    return row.extra.get(ALONE[scale], getattr(row, ERRORS[scale]))
+    """The error a segment is compared by: that of its own users, where the row keeps it."""
+    alone = row.extra.get(ALONE[scale])
+    return getattr(row, ERRORS[scale]) if alone is None else alone
 
 
 def _df_name(row: ResultRow, scale: str) -> str:
     """The column of `extra` for the degrees of freedom of the error `_error` reads."""
-    return (ALONE_DEGREES if ALONE[scale] in row.extra else DEGREES)[scale]
+    return (DEGREES if row.extra.get(ALONE[scale]) is None else ALONE_DEGREES)[scale]
 
 
 def _df(row: ResultRow, scale: str) -> float:
@@ -506,6 +518,14 @@ def _of_errors(rows: Sequence[ResultRow], scales: Sequence[str]) -> str:
     return said
 
 
+def _unread(row: ResultRow) -> bool:
+    """Whether a long-term row does not say which part of its error its users make."""
+    return row.method == "index" and any(
+        getattr(row, ERRORS[scale]) is not None and row.extra.get(ALONE[scale]) is None
+        for scale in ALONE
+    )
+
+
 def _small(
     key: tuple,
     members: Collection[ResultRow],
@@ -545,11 +565,11 @@ def _small(
             said = said.format(what=what, word=word)
             message = f"{words} in {listed(map(_plain, found), word)}: {said}"
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
-    if any(ALONE["diff"] in row.extra for row in members):
+    left_out = any(_shared(row, scale) for row in members for scale in ALONE)
+    if left_out:
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
-    # A result's `extra` says what an index's weights add; a table's holds degrees of freedom alone.
-    degrees = set(DEGREES.values())
-    if any(row.method == "index" and not row.extra.keys() - degrees for row in members):
+    no_df = left_out and not any(WEIGHTS_DF in row.extra for row in members)
+    if no_df or any(map(_unread, members)):
         notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
     return [note for note in notes if note.code != omit]
 
@@ -665,7 +685,7 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
         return Difference(**known, reason="too_few_segments"), False
     found = spread_of(group.y, group.v, alpha, group.df)
     # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
-    df = next((row.extra["_shared_df"] for row in group.used if "_shared_df" in row.extra), None)
+    df = next((row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), None)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df)
     if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
         return Difference(**known, reason="not_representable"), False

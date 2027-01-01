@@ -36,7 +36,8 @@ TAKEN = "(outcome of takers)"  # the metric's outcome where the unit took it up,
 
 # Why a number of a row is missing: the words of `Row.reason`, beside a custom statistic's own.
 REASONS = {
-    "nonpositive_mean": "an arm's mean is zero or below, so there is no lift",
+    "nonpositive_mean": "there is no estimate of the lift, because an arm's mean is zero or below "
+    "or nobody in control converted",
     "zero_variance": "an arm's values are all the same, so the lift has no error",
     "unreliable_lift": "an arm's value is too close to zero for its noise",
     "zero_relative_variance": "the lift has no error",
@@ -124,6 +125,11 @@ METHODS = {
     "switchback_forecast_t": "a switchback adjusted by a forecast",
 }
 
+# A long-term row's error from its own users, and the degrees of freedom of its index's weights:
+# full detail names them, so a table of estimates is answered as the result it came from.
+USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF = "users_diff_se", "users_log_lift_se", "weights_df"
+USERS_DIFF_DF, USERS_LOG_LIFT_DF = "users_diff_df", "users_log_lift_df"
+
 # The cautions a result can come with: the words of `Note.code`, beside those of REASONS, which are
 # used where a covariate is left out for one of them.
 NOTES = {
@@ -142,9 +148,10 @@ NOTES = {
     "weights_error_left_out": "the test for a difference, the spread and "
     "`incr.heterogeneity.contrast` leave out the error that a long-term metric's rows share; where "
     "segments move different inputs they find differences too often",
-    "shared_error_unknown": "the table does not show how much of a long-term row's error its "
-    "segments share, so pooled and shrunken effects and a rollout's chances can be too sure: give "
-    "the result itself",
+    "shared_error_unknown": "how much of their error long-term rows share could not be read from "
+    "the table, so where one index read them all, pooled and shrunken effects and a rollout's "
+    "chances can be too sure; for the segments of one experiment, give the result or its "
+    "full-detail table",
     "few_clusters": "with so few clusters intervals can be too narrow",
     "imprecise_denominator": "a ratio's denominator is imprecise",
     "skewed_denominator": "a ratio's denominator is skewed for this many units",

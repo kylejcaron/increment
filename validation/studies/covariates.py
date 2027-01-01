@@ -7,7 +7,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, average, held, study
+from validation._report import Figure, Measured, Section, average, held, study
 
 GUIDE = "docs/guides/covariates.md"
 LIMITS = "docs/limitations.md"
@@ -37,9 +37,15 @@ def _experiment(rng: np.random.Generator) -> pl.DataFrame:
 @study(
     runs=200,
     figures={
-        "mean": Figure(GUIDE, "effect found with a mean fill", "4.2", near="found 4.2"),
-        "zero": Figure(GUIDE, "effect found with a zero fill", "8", near="8, and no interval"),
-        "indicator": Figure(GUIDE, "effect found with an indicator", "1.0", near="found 1.0"),
+        "mean": Figure(
+            GUIDE,
+            "effect found with a mean fill",
+            "4.2",
+            near="found 4.2",
+            tried='Gaps filled with the average ("mean"): what effect is found?',
+            right="1.0",
+            verdict="far too high",
+        ),
         "mean held": Figure(
             GUIDE,
             "interval holds the truth, mean fill",
@@ -47,6 +53,19 @@ def _experiment(rng: np.random.Generator) -> pl.DataFrame:
             kind="at most",
             value=0.0,
             near="no interval held",
+            tried='Gaps filled with the average ("mean"): how often does the interval hold the '
+            "true effect?",
+            right="95%",
+            verdict="never: don't do this",
+        ),
+        "zero": Figure(
+            GUIDE,
+            "effect found with a zero fill",
+            "8",
+            near="8, and no interval",
+            tried='Gaps filled with 0 ("zero"): what effect is found?',
+            right="1.0",
+            verdict="far too high",
         ),
         "zero held": Figure(
             GUIDE,
@@ -55,9 +74,28 @@ def _experiment(rng: np.random.Generator) -> pl.DataFrame:
             kind="at most",
             value=0.0,
             near="no interval held",
+            tried='Gaps filled with 0 ("zero"): how often does the interval hold the true effect?',
+            right="95%",
+            verdict="never: don't do this",
+        ),
+        "indicator": Figure(
+            GUIDE,
+            "effect found with an indicator",
+            "1.0",
+            near="found 1.0",
+            tried='Gaps marked as gaps ("indicator"): what effect is found?',
+            right="1.0",
+            verdict="right",
         ),
         "indicator held": Figure(
-            GUIDE, "interval holds the truth, indicator", "93%", near="93% did"
+            GUIDE,
+            "interval holds the truth, indicator",
+            "93%",
+            near="93% did",
+            tried='Gaps marked as gaps ("indicator"): how often does the interval hold the '
+            "true effect?",
+            right="95%",
+            verdict="a little low",
         ),
     },
 )
@@ -82,12 +120,41 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "88%",
             near="a covariate, 5 users against 50",
             also=(DIFFERENCES,),
+            tried="5 treated against 50, with a covariate: how often does the interval hold "
+            "the truth?",
+            right="95%",
+            verdict="too low",
+        ),
+        "5 against 50 plain": Figure(
+            LATER,
+            "plain interval, 5 users against 50, holds 0",
+            "94.2",
+            value=0.942,
+            rounding=0.0005,
+            near="plain interval covers 94.2",
+            tried="5 treated against 50, no covariate: how often does the interval hold the truth?",
+            right="95%",
+            verdict="a little low",
         ),
         "10 against 100": Figure(
             LIMITS,
             "covariate, 10 users against 100, interval holds 0",
             "92%",
             near="a covariate, 10 users against 100",
+            tried="10 treated against 100, with a covariate: how often does the interval hold "
+            "the truth?",
+            right="95%",
+            verdict="a little low",
+        ),
+        "10 against 100 plain": Figure(
+            LATER,
+            "plain interval, 10 users against 100, holds 0",
+            "94.8%",
+            near="and 94.8%",
+            tried="10 treated against 100, no covariate: how often does the interval hold the "
+            "truth?",
+            right="95%",
+            verdict="right",
         ),
         "5 against 50 later": Figure(
             LATER,
@@ -100,20 +167,6 @@ def gap_fills(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "covariate, 10 users against 100, interval holds 0, one more digit",
             "92.4%",
             near="92.4% at 10 against 100",
-        ),
-        "5 against 50 plain": Figure(
-            LATER,
-            "plain interval, 5 users against 50, holds 0",
-            "94.2",
-            value=0.942,
-            rounding=0.0005,
-            near="plain interval covers 94.2",
-        ),
-        "10 against 100 plain": Figure(
-            LATER,
-            "plain interval, 10 users against 100, holds 0",
-            "94.8%",
-            near="and 94.8%",
         ),
     },
 )
@@ -160,6 +213,9 @@ def _stores(rng: np.random.Generator, arm: str) -> pl.DataFrame:
             "covariate with 10 stores an arm of very different sizes, interval holds 0",
             "93%",
             near="a covariate with 10 stores an arm of very different sizes",
+            tried="Ten stores an arm of very different sizes, a covariate, no effect: how often does the 95% interval hold 0?",
+            right="95%",
+            verdict="a little low",
         ),
     },
 )
@@ -180,3 +236,29 @@ def covariate_unequal_stores(runs: int, rng: np.random.Generator) -> dict[str, M
         ).rows
         rows.append(found[0])
     return {"held": held(rows, "lift", 0.0)}
+
+
+SECTIONS = (
+    Section(
+        "Covariates: what if a value from before is missing for treated users only?",
+        "A covariate is a number known before the experiment, here past spending. We made up "
+        "{runs} experiments of 8,000 users with a true effect of 1, where only treated users "
+        "lacked it, big spenders most often. covariate_missing= says how to fill the gaps.",
+        (gap_fills,),
+        'Use "indicator" when one arm may have more gaps than the other.',
+    ),
+    Section(
+        "Covariates: does the interval hold with a covariate and very few treated users?",
+        "We made up {runs} experiments per row with no effect, bell-shaped values and a "
+        "covariate (covariate=) that predicts the outcome.",
+        (covariate_coverage,),
+        "A note on the row says when the interval with a covariate can be too narrow.",
+    ),
+    Section(
+        "Covariates: does the interval hold with a covariate when stores are of very different sizes?",
+        "We made up {runs} experiments per row with no effect: ten stores an arm, of very different "
+        "sizes, and a covariate that follows each store's effect.",
+        (covariate_unequal_stores,),
+        "With so few stores, read an interval that barely clears zero as no finding.",
+    ),
+)

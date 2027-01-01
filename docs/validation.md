@@ -37,15 +37,17 @@ The 27 that do not agree are pairs of headlines without a single click: SciPy gi
 
 ## Conversions: every table that can occur
 
-Below about 2,100 conversions in an arm Increment uses an exact test of its own, so there is nothing to compare it with. Its false alarms can be computed instead of simulated: give it every table that can occur, and add up the chance of those it calls a finding.
+Below about 2,100 conversions in an arm Increment uses an exact test of its own. No other tool gives its numbers, but the reference cases below hold its p-value of no effect to exact2x2's, on the same side of each level. Its false alarms can be computed instead of simulated: give it every table that can occur, and add up the chance of those it calls a finding.
 
 - For 24 real pairs of headlines, at five rates each, that chance was at most 4.95% at a level of 5%.
 - On 118,325 real pairs it has 29,718 findings where Fisher's exact test has 28,512. It gives the same verdict in 117,095.
 - 0.1 had 14,706 findings on these pairs. None of them is lost.
 - Over six pairs of arm sizes, none above 120 users, and 202 rates from 0.02% to 99.5%, a true null is called a finding in at most 4.98%. A guardrail with a margin, tried on four cases and up to 999 rates, lets a change right at its margin pass in at most 4.93%.
-- Over those six pairs and 202 rates, the 95% interval that a row shows held the truth in 93.1% of experiments at the lowest: 30 against 30 users, where control converts once in 1,000 and treatment 31 times in 100. That is less than the 95% it is meant to hold, and sizes not tried can be lower. The row shows a difference when nobody in control converts and a lift otherwise: each of the two misses in less than 5% of all experiments, but their misses add up.
+- Over those six pairs of sizes and 202 rates, the 95% interval that a row without a margin shows held the truth in at least 95.0% of experiments.
+- Over the four guardrails with a margin and 202 rates, the 90% interval that a guardrail's row shows held the truth in at least 90.1% of experiments.
+- Over three pairs of sizes of 12 to 30 users an arm and both sides, the 90% interval that a primary tested one way shows held the truth in at least 90.1% of experiments.
 
-`uv run python -m validation conversions` computes the last two points again.
+`uv run python -m validation conversions` computes the last four points again.
 
 ## Arm sizes: a fault whose dates are known
 
@@ -69,7 +71,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 - [long-term effects](guides/long-term.md): a surrogate index checked on past experiments, and how often its interval holds
 
-To get a simulated number again, run `uv run python -m validation <topic>` in a copy of the repository, for example `uv run python -m validation small_samples`. Some topics take hours. The command prints the page's number beside the new one, and says `yes` in its Match column if they agree within five of the simulation's errors and the page's rounding, or `NO`. `uv run python -m validation --list` names every number it covers, and its page. Some simulated numbers on our pages are not among them. A fast test, which draws nothing, fails when a page no longer shows a number on that list. More in [validation/README.md](https://github.com/kylejcaron/increment/blob/main/validation/README.md).
+To get a simulated number again, run `uv run python -m validation <topic>` in a copy of the repository, for example `uv run python -m validation small_samples`. Some topics take hours. For each topic the command prints what was tried, the right answer, what it got and a verdict in words. A verdict that reads `CHANGED` or `not in docs` means that the new number and the page no longer agree within five of the simulation's errors and the page's rounding, or that the page lost the number. `uv run python -m validation --list` names every number it covers, and its page. Some simulated numbers on our pages are not among them. A fast test, which draws nothing, fails when a page no longer shows a number on that list. More in [validation/README.md](https://github.com/kylejcaron/increment/blob/main/validation/README.md).
 
 Adjusting for a number and a category together was simulated with equal arms, an outcome linear in the number and a fixed shift per category, in 4,000 experiments per figure: the 95% intervals of the lift held the true lift in 95.2% (normal noise) and 95.6% (skewed noise) with 50 users per arm, and in 94.9% and 95.1% with 500. Where treatment did nothing, false alarms at a level of 5% came up in 4.3% and 5.0% with 50 users per arm, and in 5.3% and 5.0% with 500, in the same order of noise.
 
@@ -77,7 +79,7 @@ Adjusting for a number and a category together was simulated with equal arms, an
 
 The fast tests run on every change to the code. They hold results to SciPy, to formulas written a second time in the test, and to the same data through another route. The code examples in the README, on the API page and in the guides are run, and what they print has to be what the page shows. The warehouse queries run in DuckDB and in a real PostgreSQL. Before a release, the tests that reach each part of the SQL also run on Snowflake and BigQuery, where they have to give what a dataframe or plain Python gives. Other warehouses that Ibis reaches are not tested.
 
-Six methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers, within 1e-9, and the same picks. `uv run python -m validation` prints their numbers beside ours, in one table.
+Seven methods are also held to numbers that another tool computed, saved in `tests/references/`. The package gives the same numbers, within 1e-9, and the same picks, for six of them. The exact test of two conversion rates is held less tightly, because the package raises its largest chance by 0.4% and tries only rates the data allow. On every table of 30 against 30 users its p-values fall on the same side of 1%, 5% and 10% as exact2x2's; on the 19 tables where the conversions of both arms add up to 30 and exact2x2's p-value is at least 1e-6, the package's is never below it and at most 1% above it. `uv run python -m validation` prints the numbers of the six beside ours, in one table.
 
 | What is held | Computed by | File |
 |---|---|---|
@@ -87,6 +89,7 @@ Six methods are also held to numbers that another tool computed, saved in `tests
 | how much effects differ between segments | metafor | `segments.json` |
 | which secondary metrics are picked | R's `p.adjust` | `selection.json` |
 | the difference where nobody was randomized, and its error for two of three methods | DoubleML and statsmodels | `adjustment.json` |
+| the exact test of two conversion rates: where its p-value is below 1%, 5% and 10% | exact2x2, a package of R | `conversion_exact.json` |
 
 ## What nobody has checked
 
@@ -97,6 +100,7 @@ Six methods are also held to numbers that another tool computed, saved in `tests
 - **Priors and shrunken segments.** No other tool computed their numbers. Our tests compute them a second way, by numerical integration, and simulations cover some cases.
 - **Parts of adjustment where nobody was randomized.** DoubleML and statsmodels were given each person's chance of choosing the treatment, and used straight-line models of the outcome. They did not check the lifts, how Increment fits the chances and its own outcome model, the default error, or the error of `method="aipw"`.
 - **The width of a percentile's interval.** R gave the ranks and the percentiles; the formula for the width is ours, and no case has ties inside an interval.
+- **The exact test of two conversion rates beyond 30 against 30.** exact2x2 was checked on every table of 30 against 30 users, with equal arms and the p-value of no effect only. Not unequal arms, where the two rank the tables differently; not a margin; and not the intervals, which exact2x2 builds another way.
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
 
 ## Tell us about a number that is wrong

@@ -7,7 +7,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, average, share, study
+from validation._report import Figure, Measured, Section, average, share, study
 
 GUIDE = "docs/guides/segments.md"
 SMALL = "docs/guides/small-samples.md"
@@ -16,6 +16,7 @@ LATER = "docs/development/later.md"
 VALUES = ("normal", "skewed", "zeros")
 WORDS = {"normal": "close to normal", "skewed": "skewed", "zeros": "mostly zero"}
 ARMS = np.array(["control", "treatment"])
+ROW_WORDS = {"normal": "bell-shaped values", "skewed": "skewed values", "zeros": "90% zeros"}
 
 
 def _draw(rng: np.random.Generator, values: str, size: int) -> np.ndarray:
@@ -68,6 +69,7 @@ def _cell(
     treatment: int,
     values: str,
     shown: str,
+    verdict: str,
     also: tuple[str | tuple[str, str], ...] = (),
 ) -> Figure:
     users = f"{control:,} and {treatment:,}"
@@ -77,6 +79,9 @@ def _cell(
         shown,
         near=f"| {users} |",
         also=also,
+        tried=f"{control:,} and {treatment:,} users, {ROW_WORDS[values]}: is one reported?",
+        right="10% or less",
+        verdict=verdict,
     )
 
 
@@ -95,24 +100,32 @@ def _cells(
 @study(
     runs=3_100,
     figures={
-        "normal 100/100": _cell(100, 100, "normal", "9%"),
-        "skewed 100/100": _cell(100, 100, "skewed", "19%"),
-        "zeros 100/100": _cell(100, 100, "zeros", "4%"),
-        "normal 180/20": _cell(180, 20, "normal", "10%"),
+        "normal 100/100": _cell(100, 100, "normal", "9%", "right"),
+        "skewed 100/100": _cell(100, 100, "skewed", "19%", "too high"),
+        "zeros 100/100": _cell(100, 100, "zeros", "4%", "right"),
+        "normal 180/20": _cell(180, 20, "normal", "10%", "right"),
         "skewed 180/20": _cell(
-            180, 20, "skewed", "50%", also=((LIMITS, "with 180 against 20, in 50%"),)
+            180,
+            20,
+            "skewed",
+            "50%",
+            "far too high",
+            also=((LIMITS, "with 180 against 20, in 50%"),),
         ),
-        "zeros 180/20": _cell(180, 20, "zeros", "79%"),
-        "normal 900/100": _cell(900, 100, "normal", "10%"),
+        "zeros 180/20": _cell(180, 20, "zeros", "79%", "far too high"),
+        "normal 900/100": _cell(900, 100, "normal", "10%", "right"),
         "skewed 900/100": _cell(
-            900, 100, "skewed", "34%", also=((LIMITS, "900 against 100 users"),)
+            900, 100, "skewed", "34%", "too high", also=((LIMITS, "900 against 100 users"),)
         ),
-        "zeros 900/100": _cell(900, 100, "zeros", "41%"),
+        "zeros 900/100": _cell(900, 100, "zeros", "41%", "too high"),
         "capped": Figure(
             GUIDE,
             "some segment reported, skewed values, 900 and 100 users, cap from earlier data",
             "21%",
             near="brings the 34%",
+            tried="900 and 100 users, skewed values, cap set from earlier data: is one reported?",
+            right="10% or less",
+            verdict="too high",
         ),
         "small samples low": Figure(
             SMALL,
@@ -145,9 +158,9 @@ def skewed_segments(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 @study(
     runs=800,
     figures={
-        "normal 2000/2000": _cell(2_000, 2_000, "normal", "10%"),
-        "skewed 2000/2000": _cell(2_000, 2_000, "skewed", "11%"),
-        "zeros 2000/2000": _cell(2_000, 2_000, "zeros", "14%"),
+        "normal 2000/2000": _cell(2_000, 2_000, "normal", "10%", "right"),
+        "skewed 2000/2000": _cell(2_000, 2_000, "skewed", "11%", "a little high"),
+        "zeros 2000/2000": _cell(2_000, 2_000, "zeros", "14%", "too high"),
     },
 )
 def large_equal_segments(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -157,9 +170,9 @@ def large_equal_segments(runs: int, rng: np.random.Generator) -> dict[str, Measu
 @study(
     runs=700,
     figures={
-        "normal 4500/500": _cell(4_500, 500, "normal", "10%"),
-        "skewed 4500/500": _cell(4_500, 500, "skewed", "22%"),
-        "zeros 4500/500": _cell(4_500, 500, "zeros", "16%"),
+        "normal 4500/500": _cell(4_500, 500, "normal", "10%", "right"),
+        "skewed 4500/500": _cell(4_500, 500, "skewed", "22%", "too high"),
+        "zeros 4500/500": _cell(4_500, 500, "zeros", "16%", "too high"),
     },
 )
 def large_unequal_segments(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -174,6 +187,9 @@ def large_unequal_segments(runs: int, rng: np.random.Generator) -> dict[str, Mea
             "split by buyer or not, some segment reported though nothing changed",
             "95%",
             near="In 300 experiments",
+            tried='Split by "buyer or not", revenue unchanged: is a segment reported?',
+            right="10% or less",
+            verdict="far too high",
         )
     },
 )
@@ -194,16 +210,19 @@ def split_by_outcome(runs: int, rng: np.random.Generator) -> dict[str, Measured]
 @study(
     runs=1_000,
     figures={
-        "one of each": Figure(
-            GUIDE,
-            "some segment reported, one metric with a role and one without",
-            "16%",
-            near="With one of each",
-        ),
         "two alike": Figure(
             GUIDE,
             "some segment reported, two metrics without a role",
             "9%",
+            near="With one of each",
+            tried="50 and 50 users, two metrics without a role=: is one reported?",
+            right="10% or less",
+            verdict="right",
+        ),
+        "one of each": Figure(
+            GUIDE,
+            "some segment reported, one metric with a role and one without",
+            "16%",
             near="With one of each",
         ),
     },
@@ -251,6 +270,9 @@ def _claimed(
             "test claims a difference, lognormal sigma 1 values, ten segments of 180 and 20 users",
             "14%",
             near="claimed a difference in",
+            tried="180 and 20 users, skewed values: is a difference claimed?",
+            right="5% or less",
+            verdict="too high: don't do this",
         ),
         "diff": Figure(
             GUIDE,
@@ -273,6 +295,9 @@ def skewed_difference(runs: int, rng: np.random.Generator) -> dict[str, Measured
             "test claims a difference, ten segments of 5 users an arm, values close to normal",
             "5%",
             near="even at 5 users an arm",
+            tried="5 users per arm, bell-shaped values: is a difference claimed?",
+            right="5% or less",
+            verdict="right",
         )
     },
 )
@@ -288,6 +313,9 @@ def small_segment_difference(runs: int, rng: np.random.Generator) -> dict[str, M
             "test claims a difference on the lift, lognormal sigma 1 values, ten segments of 20 users an arm",
             "13.6%",
             near="at ten segments of 20 users an arm",
+            tried="20 users per arm, skewed values: is a difference claimed?",
+            right="5% or less",
+            verdict="too high: don't do this",
         )
     },
 )
@@ -319,12 +347,18 @@ def _sized(se: np.ndarray, shape: np.ndarray, power: float = 0.8) -> np.ndarray:
             "test finds a difference between five segments, 5 users an arm, where it promised 80%",
             "65%",
             near="65% at 5",
+            tried="Five segments of 5 users an arm, real differences: how often is one found?",
+            right="80%",
+            verdict="too low: don't plan on 80%",
         ),
         "at 20": Figure(
             GUIDE,
             "test finds a difference between five segments, 20 users an arm, where it promised 80%",
             "77%",
             near="finds 77%",
+            tried="Five segments of 20 users an arm, real differences: how often is one found?",
+            right="80%",
+            verdict="a little low",
         ),
     },
 )
@@ -349,6 +383,9 @@ def known_errors_power(runs: int, rng: np.random.Generator) -> dict[str, Measure
             "shrunk 95% interval holds the truth, twelve segments, where there is one",
             "93%",
             near="A shrunk interval",
+            tried="Twelve segments: how often does the shrunk 95% interval hold the true effect?",
+            right="95%",
+            verdict="a little low",
         )
     },
 )
@@ -418,3 +455,56 @@ def rollout_without_effect(runs: int, rng: np.random.Generator) -> dict[str, Mea
         "gains high": max(gains),
         "expected gain": average(expected.tolist()),
     }
+
+
+SECTIONS = (
+    Section(
+        "Segments: with no effect anywhere, how often is some segment reported?",
+        "We made up at least {runs} experiments per row, with ten segments and no effect at all. "
+        "A row gives the users of each segment in control and in treatment.",
+        (skewed_segments, large_equal_segments, large_unequal_segments, role_families),
+        "What helps: equal arms, more users, and a cap set from earlier data. Metrics with a "
+        "role= and those without are each held to 10% on their own: with one of each, some "
+        "segment was reported in {one of each} of experiments.",
+    ),
+    Section(
+        "Segments: what if users are split by something the treatment changed?",
+        "We made up {runs} experiments of 4,000 users, where treatment raised how many buy but "
+        "left revenue alone, and split each by who bought.",
+        (split_by_outcome,),
+        "Split only by what was known before the experiment.",
+    ),
+    Section(
+        "Segments: is a difference between segments claimed where there is none?",
+        "We made up {runs} experiments per row, with ten segments and no effect, and asked "
+        "incr.heterogeneity.test whether the effect differs between them.",
+        (skewed_difference, small_segment_difference, skewed_twenty),
+        "With skewed values, read the test on the difference in the metric's units, not on the "
+        "lift: there it claims one only slightly too often.",
+    ),
+    Section(
+        "Segments: when a real difference exists, how often does the difference test find it?",
+        "We made up {runs} experiments per row, with five segments, each with a real difference "
+        "sized so that a test with known errors finds it 80% of the time.",
+        (known_errors_power,),
+        "incr.heterogeneity.test_power takes each segment's error as known, so it promises a "
+        "little too much at 20 users an arm, and much too much at 5.",
+    ),
+    Section(
+        "Segments: how often does a shrunk interval hold the true effect?",
+        "incr.heterogeneity.test pulls the results of noisy segments toward the others, "
+        "which is called shrinking. We made up {runs} sets of results for twelve segments "
+        "whose true effects differ, some measured more precisely than others.",
+        (shrunk_intervals,),
+    ),
+    Section(
+        "Segments: what does rollout() say when nothing has an effect?",
+        'rollout() says where a change pays: "gains" when it is at least 95% sure of a '
+        'segment, "expected_gain" when it only expects one. We made up {runs} sets of '
+        "segment results without any effect, for each of 2, 5, 10 and 30 segments.",
+        (rollout_without_effect,),
+        'Depending on the number of segments it said "gains" in {gains low} to {gains high} '
+        'experiments. Over all of them it said "expected_gain" in {expected gain}. Act on '
+        '"gains", not on "expected_gain".',
+    ),
+)

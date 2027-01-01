@@ -176,7 +176,7 @@ change         treatment  -10.5617  -10.3930   0.1687  -0.4400       0.7774     
 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 arm sizes: consistent with each unit drawn on its own at these shares
-nonpositive_mean: an arm's mean is zero or below, so there is no lift
+nonpositive_mean: there is no estimate of the lift, because an arm's mean is zero or below or nobody in control converted
 ```
 
 - **The ratio** says whether the lift changed: its effect is (1 + the lift of week 4) / (1 + the lift of week 1) − 1.
