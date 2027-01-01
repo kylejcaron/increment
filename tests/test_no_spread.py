@@ -171,11 +171,7 @@ def test_nor_is_a_switchback(law, shared, con):
     )
     metrics = [PRICE, SAME, incr.mean("line", covariate="past")]
     held = con.create_table("steps", table.to_arrow(), overwrite=True)
-    # `treated` never holds: the arms are "a" and "treatment". So `same` has no effect and no
-    # spread, its centre is within rounding of 0, and every schedule is as far out: p = 1.
-    expected = [("zero_variance", None), (None, 1.0), ("zero_variance", None)]
-    if not paired:
-        expected = [("zero_variance", None)] * 3
+    expected = [("zero_variance", None)] * 3
     for data in (table, held):
         rows = incr.analyze(data, metrics=metrics, design=schedule).rows
         assert [(row.reason, row.p_value) for row in rows] == expected

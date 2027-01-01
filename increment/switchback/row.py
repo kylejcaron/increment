@@ -56,7 +56,18 @@ def cut(
         diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
     rejected = p < test.level
     direction = ("higher" if off > 0 else "lower") if rejected else None
+    if found.pieces is not None and rejected and _holds(lower, upper, test):
+        # The test rules out the null itself, but not every effect on either side of it: the
+        # interval runs to the outermost effects not ruled out, so the direction is not settled.
+        direction = None
     return Row(diff=diff, p_value=p, rejected=rejected, direction=direction, **known)
+
+
+def _holds(lower: float | None, upper: float | None, test: Test) -> bool:
+    """Whether the ends the test shows hold its null; a missing end is open."""
+    low = lower is None or lower <= test.null or test.side == "less"
+    high = upper is None or test.null <= upper or test.side == "greater"
+    return low and high
 
 
 def _without_end(pieces: Pieces | None, least: Mapping[str, float] | None, test: Test) -> str:

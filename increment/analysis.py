@@ -133,7 +133,8 @@ def _rows(reading: Reading, spec: Spec) -> tuple[list[Row], list[Note]]:
         if note.metric is not None or note not in notes:
             notes.append(note)
     priors = [metric.prior.kind for metric in spec.metrics if metric.prior is not None]
-    for kind in dict.fromkeys([*(metric.kind for metric in spec.metrics), *priors]):
+    kinds = [spec.design.kind, *(metric.kind for metric in spec.metrics), *priors]
+    for kind in dict.fromkeys(kinds):
         remarks = _units.find(kind, "remarks")
         notes += remarks(rows) if remarks else []
     notes += compare.adjusted_notes(reading, rows)

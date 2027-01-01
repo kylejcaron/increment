@@ -65,9 +65,9 @@ def estimate(
         refuse("not_representable", field="metrics", value=measure.name, route=route, reason=reason)
     if draws is None or found.reason is not None:
         return found
+    if measure.kind == "ratio" or measure.covariate:  # still Student's t: no schedules are drawn
+        return replace(found, least=redraw.least(panel, arm))
     schedules = draws()
-    if measure.kind == "ratio" or measure.covariate:
-        return replace(found, least=schedules.least)
     pieces = redraw.pieces(panel, measure, arm, schedules, found.centre)
     return replace(found, least=schedules.least, pieces=pieces)
 
@@ -128,17 +128,16 @@ def _difference(
     variance = unit * unit * Fraction(spread, n * n * (n - 1))
     if levels.spreadless(top, bottom, unit, held):
         variance = ZERO
-        # Without spread, a centre no larger than rounding leaves is none: the test then reads t = 0,
-        # as it does for the redraws whose mean is as small.
-        if centre * centre <= held.least(unit**2 * (levels.square(top) + levels.square(bottom))):
-            centre, point = ZERO, 0.0
     se = root(variance) if variance else 0.0
     if se is None:
         raise OverflowError
+    # Without spread no test is made: values all equal, a conversion without events among them,
+    # would otherwise read p = 1 and an interval of 0 to 0, which looks like proof of no effect.
+    reason = None if variance else "zero_variance"
     control = _control(contrasts, bottom, unit, held)
     if not variance:
         control = control._replace(var_effect=ZERO, covariance=ZERO)
-    return SwitchbackEstimate(known.method, point, centre, se, float(n - 1), None, control)
+    return SwitchbackEstimate(known.method, point, centre, se, float(n - 1), reason, control)
 
 
 def _near(y: Exact, d: Exact) -> Exact:

@@ -6,7 +6,7 @@ from functools import cache, partial
 
 from narwhals.dependencies import is_ibis_table
 
-from increment.cells import Arms, Cell, Key, Needs, Reading
+from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row
 from increment.columns import open_table
 from increment.errors import refuse
 from increment.metrics import Metric, written
@@ -18,6 +18,8 @@ from increment.switchback.estimate import METHODS, estimate
 from increment.switchback.panel import read_panel, with_forecasts
 from increment.switchback.schedule import Schedule, admit, counts, windows
 from increment.switchback.types import Panel, SwitchbackEstimate
+
+SCHEDULED = {METHODS["units"], METHODS["blocks"]}  # tested over the schedules their law could draw
 
 # Columns of a default frame that no switchback ever fills (docs/api.md journey 6).
 unfilled = ("treatment",)
@@ -196,6 +198,29 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
         cut = partial(row.cut, Key(metric.name, arm), one, _level(one), counts(panel, arm))
         found.append(Cell(Key(metric.name, arm), cut, notes=tuple(notes)))
     return found
+
+
+def remarks(rows: Sequence[Row]) -> list[Note]:
+    """Notes on the finished rows: for each arm, the metrics whose test rules out the null but
+    whose interval holds it, so that they claim no direction (§5)."""
+    unsettled: dict[str | None, list[str]] = {}
+    for one in rows:
+        if one.method in SCHEDULED and one.rejected and one.direction is None:
+            unsettled.setdefault(one.key.arm, []).append(one.key.metric)
+    message = (
+        "the test of {} rules out the null itself, but not every effect on either side of it, "
+        "so which way the effect goes is not settled"
+    )
+    return [
+        Note(
+            "direction_not_settled",
+            message.format(", ".join(names)),
+            None,
+            arm,
+            details={"metrics": ", ".join(names)},
+        )
+        for arm, names in unsettled.items()
+    ]
 
 
 def _level(found: SwitchbackEstimate) -> float | None:

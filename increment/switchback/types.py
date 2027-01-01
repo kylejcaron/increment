@@ -107,12 +107,14 @@ class Control(NamedTuple):
 class Pieces(NamedTuple):
     """Per-schedule pieces of the adjusted statistic of one estimate, for the redraws (§5)."""
 
-    p: np.ndarray  # per schedule: mean of P over replicates, shape (S,)
+    p: np.ndarray  # per schedule: mean of P over replicates, in units of `scale`, shape (S,)
     q: np.ndarray  # per schedule: mean of Q
     pp: np.ndarray  # centred cross sums of P with itself, shape (S,)
     pq: np.ndarray  # centred cross sums of P with Q
     qq: np.ndarray  # centred cross sums of Q with itself
-    chances: np.ndarray | None  # per schedule chance; None when the schedules were drawn
+    classes: np.ndarray | None  # per schedule: its class of equal chance; None when drawn
+    chances: tuple[Fraction, ...]  # the exact chance of one schedule of each class
+    scale: Fraction  # what P is measured in: no float holds every metric's own unit
     n: int  # replicates
     centre: Fraction  # the estimate the pieces are taken at
     recheck: Callable[
