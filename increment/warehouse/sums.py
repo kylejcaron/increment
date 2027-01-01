@@ -140,14 +140,14 @@ class Sums:
         that keep cluster rows: a covariate's gaps need them. The others are summed over clusters
         by `of()`, so a cluster with units in two segments is one in each row.
         """
-        if not self.clustered or not any(one.clusters for one in self.asked):
+        if not any(one.clusters for one in self.asked):
             return []
         keys = [f"value_{name}" for name in self.splits]
         used = self._used_step(units, ["arm", *keys], "clusters_used")
         found = []
         for at, split in enumerate([[], *([key] for key in keys)]):
             part = f"clusters_{at}"
-            rows = self._by_cluster(used, ["arm", *split], clusters=True)
+            rows = self._by_cluster(used, ["arm", *split], kept=True)
             found.append(self.query.step(part, rows.mutate(part=ibis.literal(part))))
         return found
 
@@ -217,22 +217,19 @@ class Sums:
             return value
         return value.coalesce(0.0 if metric.covariate_missing == "zero" else units[f"mean_{name}"])
 
-    def _by_cluster(
-        self, used: object, keys: Sequence[str], *, clusters: bool | None = False
-    ) -> object:
-        """The same by whole cluster: a cluster's value is its units' sum (§3.4). Of the requests
-        whose `clusters` is given (None: all), with the units whose gaps were filled for those that
-        keep their rows.
+    def _by_cluster(self, used: object, keys: Sequence[str], *, kept: bool = False) -> object:
+        """The same by whole cluster: a cluster's value is its units' sum (§3.4). With `kept`, of the
+        requests that keep those rows, with the units whose gaps were filled.
         """
         columns = {}
         for m, one in enumerate(self.asked):
-            if clusters is not None and one.clusters != clusters:
+            if one.clusters != kept:
                 continue
             has = used[f"has{m}"]
             columns |= {f"on{m}": used[f"on{m}"].any(), f"has{m}": has.any()}
             for j, name in enumerate(one.names):
                 columns[f"x{m}_{j}"] = self.query.total(used[f"x{m}_{j}"], has)
-                if one.clusters and name in one.metric.covariates and not self.query.careful:
+                if kept and name in one.metric.covariates and not self.query.careful:
                     columns[f"x{m}_{j}"] = self._exact_if_one(
                         used[f"x{m}_{j}"], columns[f"x{m}_{j}"]
                     )
@@ -335,8 +332,8 @@ class Sums:
         return found
 
     def of_clusters(self, table: pa.Table, by: str | None) -> dict[Slice, Moments]:
-        """The moments of every request from its clusters' rows: by arm, and by the segments of one
-        column.
+        """The moments, with their rows, of the requests that keep a row per cluster: by arm, and by
+        the segments of one column.
         """
         columns = {name: table[name].to_numpy(zero_copy_only=False) for name in table.column_names}
         segments = [None] * table.num_rows
@@ -348,15 +345,14 @@ class Sums:
             groups.setdefault(key, []).append(place)
         found = {}
         for m, one in enumerate(self.asked):
-            if f"on{m}" not in columns:
+            if not one.clusters:
                 continue
-            name = None if one.metric is None else one.metric.name
             for (arm, segment), places in groups.items():
                 rows = np.array(places)
                 if not columns[f"on{m}"][rows].any():
                     continue
                 rows = rows[columns[f"has{m}"][rows].astype(bool)]
-                found[Slice(name, arm, segment)] = self._of_rows(one, m, columns, rows)
+                found[Slice(one.metric.name, arm, segment)] = self._of_rows(one, m, columns, rows)
         return found
 
     def _of_rows(
@@ -382,7 +378,7 @@ class Sums:
             third=True,
             units=int(units.sum()),
             clipped=clipped,
-            by_cluster=cluster_rows(totals, units, gaps) if one.clusters else None,
+            by_cluster=cluster_rows(totals, units, gaps),
         )
         self._check_held(one, found.ref, found.c2)
         return found
