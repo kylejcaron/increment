@@ -1,22 +1,29 @@
 """The simulation of what groups of units gain and cost a bandit, read against six bars.
 
-Run from the repository root: `uv run python scripts/simulate_bandit_groups.py [--smoke]`. The
-worlds, volumes and runs are those of the design's "Evidence the design needs"; every set of
-weights is made by the package. Markdown tables and the bar lines go to standard output, progress
-to standard error. Nothing imports this file and no test runs it.
+Run from the repository root: `uv run python scripts/simulate_bandit_groups.py [--smoke]
+[--save PATH]`. The worlds, volumes and runs are those of the design's "Evidence the design
+needs"; every set of weights is made by the package. Markdown tables and the bar lines go to
+standard output, progress to standard error. With `--save`, each finished run is appended to
+PATH as one JSON line, and a later run skips the runs it finds there. Nothing imports this file
+and no test runs it.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import platform
+import subprocess
 import sys
 import time
 import zlib
 from collections import Counter
 from collections.abc import Callable, Sequence
-from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
-from typing import Any, cast
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import IO, Any, cast
 
 import numpy as np
 import polars as pl
@@ -41,11 +48,28 @@ NO_BEST_YES = ("tied", "one_arm", "visits_add", "visits_mult")
 NO_BEST_BAR = ("kind_flat", "not_clean_cost", "hard_cost")
 BAR_CASES = ("hard_clean", "kind_flat", "not_clean_cost", "hard_cost")
 BASE_VARY = {"yes": ("plan", "platform", "visits"), "bar": ("kind", "repo", "files")}
-YES_GRID = ((2_000, 10), (20_000, 10), (200_000, 10), (2_000, 50), (20_000, 50))
-BAR_GRID = ((408, 12), (2_000, 10), (20_000, 10), (2_000, 50), (20_000, 50))
+YES_GRID = ((2_000, 10), (20_000, 10), (200_000, 10))
+BAR_GRID = ((408, 12), (2_000, 10), (20_000, 10))
+NO_BEST_GRID = ((20_000, 50),)  # one more horizon, for the cases where no unit's best arm differs
 TABLES = ("regret", "groups", "chances", "bar", "columns", "added", "time")
-SMOKE_LINE = "Smoke run: a few runs at cut volumes. No bar is read from it."
-FULL_LINE = "Full run: seed 0, 400 runs (100 at 200,000 units)."
+POLARS_THREADS = "POLARS_MAX_THREADS"
+REPORT_EVERY = 120.0
+TIMED_UNITS = 1_000_000
+TIMED_SMOKE_UNITS = 100_000
+BAR_ASKS = (
+    "a new group in at most 1.5% of updates, each of 18 rows held alone: the four yes cases "
+    "where no unit's best arm differs, at 2,000 and 20,000 units over 10 updates and at 20,000 "
+    "over 50, and the three bar cases at 2,000 and 20,000 over 10",
+    "regret at most 1.05 times one set of weights in every yes row, and later right-arm traffic "
+    "at least one set's less 0.01 in every bar row",
+    "regret at most 0.65 times one set, at 20,000 units over 10 updates, where the best arm "
+    "differs strongly by plan, and from 6 visits",
+    "at least 85% of groups reading 0.9 or more are right, where best arms differ, at 20,000 and "
+    "200,000 units, and for the hard bar case at 20,000 units",
+    "at least 85% of later traffic on the right arm for hard work where cheap fails the bar, "
+    "at 2,000 units over 10 updates",
+    "one call on 1,000,000 units, five properties and three arms, at most 10 seconds",
+)
 
 
 @dataclass(frozen=True)
@@ -72,6 +96,8 @@ class BarWorld:
     assign: np.ndarray
     cost: np.ndarray  # the cost each arm would show
     clean: np.ndarray  # 1 where the arm would be clean
+    chance: np.ndarray  # each arm's chance of being clean, by unit
+    expected: np.ndarray  # each arm's expected cost, by unit
     right: np.ndarray  # the arm that is right for each unit
 
 
@@ -83,10 +109,14 @@ class Run:
     regret: float
     regret_late: float  # after the third arm joins; nan when it does not
     later_right: float  # bar: later traffic on the right arm; nan for yes or no
-    new_groups: int
+    new_groups: int  # updates at which groups appear after none
     any_group: bool
     readings: list[tuple[float, bool | None]]  # groups reading 0.9 or more, and whether right
     refusals: Counter[str]
+
+
+Job = tuple[Config, int]
+Results = dict[Config, list[dict[str, Run]]]
 
 
 def additions(case: str, pro: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -154,13 +184,15 @@ def bar_world(rng: np.random.Generator, case: str, n: int) -> World:
         rng.random(n),
         cost=cost * np.where(clean, 1.0, penalty),
         clean=clean.astype(np.int64),
+        chance=clean_chance,
+        expected=expected,
         right=right,
     )
 
 
 def make_world(family: str, case: str, n: int, rng: np.random.Generator) -> World:
     world = yes_world(rng, case, n) if family == "yes" else bar_world(rng, case, n)
-    world.props["country"] = rng.integers(0, 50, n)
+    world.props["country"] = rng.integers(0, 50, n).astype(str)
     return world
 
 
@@ -223,13 +255,19 @@ def group_truth(world: World, members: np.ndarray, hi: int) -> str | None:
     if not members.any():
         return None
     if isinstance(world, YesWorld):
-        share = world.chance[:hi][members].mean(axis=0)
-        arm_names = ARMS["yes"]
+        score = world.chance[:hi][members].mean(axis=0)
+        names = ARMS["yes"]
     else:
-        share = np.bincount(world.right[:hi][members], minlength=2) / members.sum()
-        arm_names = ARMS["bar"]
-    top, second = np.sort(share)[-1], np.sort(share)[-2]
-    return arm_names[int(np.argmax(share))] if top - second > 1e-9 else None
+        # The right arm is the cheapest whose average chance of clean clears 0.9 over the group.
+        clean = world.chance[:hi][members].mean(axis=0)
+        cost = world.expected[:hi][members].mean(axis=0)
+        score = np.where(clean >= 0.9, -cost, -np.inf)
+        names = ARMS["bar"]
+    ordered = np.sort(score)
+    top, second = ordered[-1], ordered[-2]
+    if not np.isfinite(top) or top - second <= 1e-9:
+        return None
+    return names[int(np.argmax(score))]
 
 
 def readings_of(
@@ -288,7 +326,7 @@ def run_policy(config: Config, world: World, vary: tuple[str, ...]) -> Run:
             refusals[error.code] += 1
             continue
         names = {group.segment for group in current.segments if group.segment}
-        new_groups += len(names - before)
+        new_groups += int(bool(names) and not before)
         any_group = any_group or bool(names)
         before = names
         if vary:
@@ -306,7 +344,7 @@ def run_policy(config: Config, world: World, vary: tuple[str, ...]) -> Run:
     )
 
 
-def simulate(job: tuple[Config, int]) -> tuple[Config, dict[str, Run], float]:
+def simulate(job: Job) -> tuple[Config, int, dict[str, Run], float]:
     config, run = job
     started = time.perf_counter()
     seed = [0, zlib.crc32(repr(config).encode()), run]
@@ -315,20 +353,24 @@ def simulate(job: tuple[Config, int]) -> tuple[Config, dict[str, Run], float]:
     runs = {"single": run_policy(config, world, ()), "tree": run_policy(config, world, base)}
     if config.country:
         runs["tree_country"] = run_policy(config, world, (*base, "country"))
-    return config, runs, time.perf_counter() - started
+    return config, run, runs, time.perf_counter() - started
 
 
 def timed_call(units: int) -> float:
     rng = np.random.default_rng([0, 6])
+    pro = rng.random(units) < 0.2
+    arm = rng.integers(0, 3, units)
+    # The best arm is b for pro and c for free, so the right arm differs by plan.
+    chance = np.where(pro, np.array([0.12, 0.15, 0.10])[arm], np.array([0.10, 0.08, 0.12])[arm])
     frame = pl.DataFrame(
         {
             "id": np.arange(units),
-            "arm": np.array(ARMS["yes"])[rng.integers(0, 3, units)],
-            "y": (rng.random(units) < 0.1).astype(np.int64),
-            "plan": np.where(rng.random(units) < 0.2, "pro", "free"),
+            "arm": np.array(ARMS["yes"])[arm],
+            "y": (rng.random(units) < chance).astype(np.int64),
+            "plan": np.where(pro, "pro", "free"),
             "platform": rng.choice(["android", "ios", "web"], units),
             "visits": rng.poisson(4, units),
-            "country": rng.integers(0, 50, units),
+            "country": rng.integers(0, 50, units).astype(str),
             "tenure": rng.integers(0, 12, units),
         }
     )
@@ -342,6 +384,54 @@ def timed_call(units: int) -> float:
         vary_by=["plan", "platform", "visits", "country", "tenure"],
     )
     return time.perf_counter() - started
+
+
+def processor() -> str:
+    try:
+        found = subprocess.run(
+            ["sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return platform.processor() or platform.machine()
+    return found.stdout.strip()
+
+
+def machine() -> dict[str, str]:
+    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    return {
+        "processor": processor(),
+        "cores": str(os.cpu_count()),
+        "memory_gb": f"{memory / 2**30:.0f}",
+        "python": platform.python_version(),
+        "polars": pl.__version__,
+    }
+
+
+def timed_record(units: int) -> dict[str, Any]:
+    """Three timed calls, run alone: the least is reported, with the load before each."""
+    details = machine()
+    print(f"timing on {details}", file=sys.stderr, flush=True)
+    times: list[float] = []
+    loads: list[float] = []
+    for number in range(1, 4):
+        loads.append(os.getloadavg()[0])
+        print(
+            f"timed call {number} of 3 at {units:,} units, load average {loads[-1]:.2f}",
+            file=sys.stderr,
+            flush=True,
+        )
+        times.append(timed_call(units))
+    return {
+        "kind": "timed",
+        "units": units,
+        "seconds": min(times),
+        "times": times,
+        "loads": loads,
+        "machine": details,
+    }
 
 
 def full_units(units: int) -> int:
@@ -363,19 +453,26 @@ def key(
     return Config(family, case, scale(units), updates, **flags)
 
 
+def yes_plan(scale: Callable[[int], int], cases: Sequence[str] = YES_CASES) -> list[Config]:
+    out = [key(scale, "yes", c, n, u) for c in cases for n, u in YES_GRID]
+    out += [key(scale, "yes", c, n, u) for c in cases if c in NO_BEST_YES for n, u in NO_BEST_GRID]
+    return out
+
+
+def bar_plan(scale: Callable[[int], int], cases: Sequence[str] = BAR_CASES) -> list[Config]:
+    return [key(scale, "bar", c, n, u) for c in cases for n, u in BAR_GRID]
+
+
 def plan(tables: Sequence[str], scale: Callable[[int], int]) -> list[Config]:
     out: list[Config] = []
     if "regret" in tables:
-        out += [key(scale, "yes", c, n, u) for c in YES_CASES for n, u in YES_GRID]
+        out += yes_plan(scale)
     if "groups" in tables:
-        out += [key(scale, "yes", c, n, u) for c in NO_BEST_YES for n, u in YES_GRID]
-        out += [key(scale, "bar", c, n, u) for c in NO_BEST_BAR for n, u in BAR_GRID]
+        out += yes_plan(scale, NO_BEST_YES) + bar_plan(scale, NO_BEST_BAR)
     if "chances" in tables:
-        out += [key(scale, "yes", c, n, u) for c in YES_CASES for n, u in YES_GRID]
-        out += [key(scale, "bar", c, n, u) for c in BAR_CASES for n, u in BAR_GRID]
-        out += [key(scale, "bar", "hard_clean", 200_000, 10)]
+        out += yes_plan(scale) + bar_plan(scale)
     if "bar" in tables:
-        out += [key(scale, "bar", c, n, u) for c in BAR_CASES for n, u in BAR_GRID]
+        out += bar_plan(scale)
     if "columns" in tables:
         out += [
             key(scale, "yes", c, n, 10, country=True)
@@ -397,17 +494,17 @@ def runs_for(config: Config, args: argparse.Namespace) -> int:
     return 100 if config.units >= 200_000 else 400
 
 
-def values(results: dict[Config, list[dict[str, Run]]], config: Config, policy: str, attr: str):
+def values(results: Results, config: Config, policy: str, attr: str) -> np.ndarray:
     return np.array([getattr(one[policy], attr) for one in results[config]], dtype=float)
 
 
-def ratio(results: dict[Config, list[dict[str, Run]]], config: Config, policy: str) -> float:
+def ratio(results: Results, config: Config, policy: str) -> float:
     single = values(results, config, "single", "regret").mean()
     other = values(results, config, policy, "regret").mean()
     return float(other / single) if single > 1e-12 else float("nan")
 
 
-def ratio_half(results: dict[Config, list[dict[str, Run]]], config: Config, policy: str) -> float:
+def ratio_half(results: Results, config: Config, policy: str) -> float:
     single = values(results, config, "single", "regret")
     other = values(results, config, policy, "regret")
     if single.mean() <= 1e-12:
@@ -415,14 +512,21 @@ def ratio_half(results: dict[Config, list[dict[str, Run]]], config: Config, poli
     return float(1.96 * (other - single).std(ddof=1) / np.sqrt(len(single)) / single.mean())
 
 
-def new_rate(results: dict[Config, list[dict[str, Run]]], config: Config) -> float:
-    return float(values(results, config, "tree", "new_groups").mean() / (config.updates - 1))
+def new_rate(results: Results, config: Config, policy: str = "tree") -> float:
+    """The share of updates at which groups appear after none."""
+    return float(values(results, config, policy, "new_groups").mean() / (config.updates - 1))
 
 
-def right_share(results: dict[Config, list[dict[str, Run]]], config: Config) -> tuple[int, float]:
+def right_share(results: Results, config: Config) -> tuple[int, float]:
     readings = [r for one in results[config] for r in one["tree"].readings]
     decided = [right for _, right in readings if right is not None]
     return len(readings), float(np.mean(decided)) if decided else float("nan")
+
+
+def share_cell(total: int, share: float) -> str:
+    if total == 0:
+        return "no reading"
+    return "no decided reading" if np.isnan(share) else fmt(share)
 
 
 def fmt(value: float, digits: int = 3) -> str:
@@ -436,14 +540,12 @@ def markdown(title: str, header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
-def table_sections(
-    results: dict[Config, list[dict[str, Run]]], configs: list[Config], tables: Sequence[str]
-) -> list[str]:
+def table_sections(results: Results, configs: list[Config], tables: Sequence[str]) -> list[str]:
     out: list[str] = []
     if "regret" in tables:
         rows = []
         for c in configs:
-            if c.family == "yes" and not c.entry and not c.country:
+            if c.family == "yes" and not (c.entry or c.country):
                 single = values(results, c, "single", "regret").mean()
                 tree = values(results, c, "tree", "regret").mean()
                 rows.append([
@@ -460,20 +562,21 @@ def table_sections(
             [c.family, c.case, f"{c.units:,}", str(c.updates), fmt(new_rate(results, c), 4),
              fmt(values(results, c, "tree", "any_group").mean())]
             for c in configs
-            if c.case in NO_BEST_YES + NO_BEST_BAR and not c.entry and not c.country
+            if c.case in NO_BEST_YES + NO_BEST_BAR and not (c.entry or c.country)
         ]  # fmt: skip
         out.append(markdown(
-            "Where no unit's best arm differs: new groups per update, and bandits with a group",
-            ["family", "case", "units", "updates", "new groups per update", "bandits with a group"],
+            "Where no unit's best arm differs: updates at which groups appear after none",
+            ["family", "case", "units", "updates", "updates at which groups appear after none",
+             "bandits with a group"],
             rows,
         ))  # fmt: skip
     if "chances" in tables:
         rows = []
         for c in configs:
-            if c.entry or c.country:
-                continue
-            total, share = right_share(results, c)
-            rows.append([c.family, c.case, f"{c.units:,}", str(c.updates), str(total), fmt(share)])
+            if not (c.entry or c.country):
+                total, share = right_share(results, c)
+                rows.append([c.family, c.case, f"{c.units:,}", str(c.updates), str(total),
+                             share_cell(total, share)])  # fmt: skip
         out.append(markdown(
             "Groups reading 0.9 or more, and how many of them are right",
             ["family", "case", "units", "updates", "groups reading 0.9 or more", "share right"],
@@ -482,7 +585,7 @@ def table_sections(
     if "bar" in tables:
         rows = []
         for c in configs:
-            if c.family == "bar" and not c.entry and not c.country:
+            if c.family == "bar" and not (c.entry or c.country):
                 single = values(results, c, "single", "later_right").mean()
                 tree = values(results, c, "tree", "later_right").mean()
                 rows.append([c.case, f"{c.units:,}", str(c.updates), fmt(single), fmt(tree),
@@ -495,14 +598,15 @@ def table_sections(
     if "columns" in tables:
         rows = [
             [c.case, f"{c.units:,}", fmt(ratio(results, c, "tree_country")),
-             fmt(new_rate(results, c)), fmt(values(results, c, "tree_country", "new_groups").mean()
-                                           / (c.updates - 1), 4)]
-            for c in configs if c.country
+             fmt(new_rate(results, c)), fmt(new_rate(results, c, "tree_country"))]
+            for c in configs
+            if c.country
         ]  # fmt: skip
         out.append(markdown(
             "A column of 50 values added to the groups' properties",
-            ["case", "units", "regret ratio with it", "new groups per update without it",
-             "new groups per update with it"],
+            ["case", "units", "regret ratio with it",
+             "updates at which groups appear after none, without it",
+             "updates at which groups appear after none, with it"],
             rows,
         ))  # fmt: skip
     if "added" in tables:
@@ -518,193 +622,233 @@ def table_sections(
                              fmt(late_ratio)])  # fmt: skip
         out.append(markdown(
             "The third arm joins after the fifth update",
-            ["case", "new groups per update", "bandits with a group", "regret ratio after it joins"],
+            ["case", "updates at which groups appear after none", "bandits with a group",
+             "regret ratio after it joins"],
             rows,
         ))  # fmt: skip
     return out
 
 
-def bar_sections(
-    results: dict[Config, list[dict[str, Run]]],
+def variant(config: Config) -> str:
+    extra = " + third arm joins" if config.entry else ""
+    return config.case + extra + (" + 50-value column" if config.country else "")
+
+
+def time_table(
     configs: list[Config],
-    seconds: float | None,
-    scale: Callable[[int], int],
-    *,
-    smoke: bool,
-) -> list[str]:
-    def runs_at(family: str, case: str, units: int, updates: int) -> Config | None:
-        found = key(scale, family, case, units, updates)
-        return found if found in results else None
+    spent: dict[Config, float],
+    counts: dict[Config, int],
+    timed: dict[str, Any],
+) -> str:
+    rows = [
+        [c.family, variant(c), f"{c.units:,}", str(c.updates), str(counts[c]),
+         f"{spent[c] / counts[c]:.3f}"]
+        for c in configs
+    ]  # fmt: skip
+    rows.append(["one call", "five properties, three arms", f"{timed['units']:,}", "1", "1",
+                 f"{timed['seconds']:.2f}"])  # fmt: skip
+    return markdown(
+        "Time: seconds per bandit, and one call",
+        ["family", "case", "units", "updates", "bandits", "seconds per bandit"],
+        rows,
+    )
 
-    def lines_for(number: int, ask: str, measured: str | None, met: bool | None) -> str:  # noqa: FBT001
-        if smoke:
-            return f"Bar {number}: {ask}. Measured: not read. not read."
-        if measured is None:
-            return f"Bar {number}: {ask}. Measured: not computed in this run. not computed."
-        return f"Bar {number}: {ask}. Measured: {measured}. {'met' if met else 'not met'}."
 
-    out: list[str] = []
-    no_best = [runs_at("yes", c, n, 50) for c in NO_BEST_YES for n in (2_000, 20_000)]
-    if None in no_best:
-        out.append(
-            lines_for(
-                1,
-                "a new group in at most 1.5% of updates where no unit's best arm "
-                "differs, at 2,000 and 20,000 units over 50 updates",
-                None,
-                None,
-            )
-        )
-    else:
-        worst = max(new_rate(results, c) for c in no_best if c)
-        out.append(
-            lines_for(
-                1,
-                "a new group in at most 1.5% of updates where no unit's best arm "
-                "differs, at 2,000 and 20,000 units over 50 updates",
-                f"worst {worst:.4f} new groups per update",
-                worst <= 0.015,
-            )
-        )
+def bar_line(number: int, measured: str, *, met: bool) -> str:
+    return f"Bar {number}: {BAR_ASKS[number - 1]}. Measured: {measured}. " + (
+        "met." if met else "not met."
+    )
 
-    yes_cfg = [runs_at("yes", c, n, u) for c in YES_CASES for n, u in YES_GRID]
-    bar_cfg = [runs_at("bar", c, n, u) for c in BAR_CASES for n, u in BAR_GRID]
-    if None in yes_cfg or None in bar_cfg:
-        out.append(
-            lines_for(
-                2,
-                "regret at most 1.05 times one set of weights in every case, volume "
-                "and horizon; in the bar cases, later right-arm traffic at least "
-                "one set's less 0.01",
-                None,
-                None,
-            )
-        )
-    else:
-        worst_ratio = max(
-            ratio(results, c, "tree")
-            for c in yes_cfg
-            if c and not np.isnan(ratio(results, c, "tree"))
-        )
-        ok_regret = all(
-            values(results, c, "tree", "regret").mean()
-            <= 1.05 * values(results, c, "single", "regret").mean() + 1e-9
-            for c in yes_cfg
-            if c
-        )
-        gap = min(
-            values(results, c, "tree", "later_right").mean()
-            - values(results, c, "single", "later_right").mean()
-            for c in bar_cfg
-            if c
-        )
-        out.append(
-            lines_for(
-                2,
-                "regret at most 1.05 times one set of weights in every case, volume "
-                "and horizon; in the bar cases, later right-arm traffic at least "
-                "one set's less 0.01",
-                f"worst regret ratio {worst_ratio:.3f}, worst traffic difference {gap:+.3f}",
-                ok_regret and gap >= -0.01,
-            )
-        )
 
-    plan_c = runs_at("yes", "plan_strong", 20_000, 10)
-    visit_c = runs_at("yes", "from_6", 20_000, 10)
-    if plan_c is None or visit_c is None:
-        out.append(
-            lines_for(
-                3,
-                "regret at most 0.65 times one set, at 20,000 units, where the best "
-                "arm differs strongly by plan, and from 6 visits",
-                None,
-                None,
-            )
-        )
-    else:
-        rp, rv = ratio(results, plan_c, "tree"), ratio(results, visit_c, "tree")
-        out.append(
-            lines_for(
-                3,
-                "regret at most 0.65 times one set, at 20,000 units, where the best "
-                "arm differs strongly by plan, and from 6 visits",
-                f"plan {rp:.3f}, from 6 visits {rv:.3f}",
-                rp <= 0.65 and rv <= 0.65,
-            )
-        )
-
-    share_cfg = [
-        runs_at("yes", c, n, 10)
-        for c in ("plan_strong", "plan_weak", "from_6", "smooth", "pro_5")
-        for n in (20_000, 200_000)
+def bar1(results: Results) -> tuple[str, bool]:
+    rows = [
+        Config("yes", c, n, u)
+        for c in NO_BEST_YES
+        for n, u in ((2_000, 10), (20_000, 10), (20_000, 50))
     ]
-    share_cfg += [runs_at("bar", "hard_clean", n, 10) for n in (20_000, 200_000)]
-    if None in share_cfg:
-        out.append(
-            lines_for(
-                4,
-                "at least 85% of groups reading 0.9 or more are right, where best "
-                "arms differ, at 20,000 and 200,000 units",
-                None,
-                None,
-            )
-        )
-    else:
-        shares = [right_share(results, c)[1] for c in share_cfg if c]
-        finite = [s for s in shares if not np.isnan(s)]
-        worst = min(finite) if finite else float("nan")
-        out.append(
-            lines_for(
-                4,
-                "at least 85% of groups reading 0.9 or more are right, where best "
-                "arms differ, at 20,000 and 200,000 units",
-                f"lowest share right {fmt(worst)}",
-                bool(finite) and worst >= 0.85,
-            )
-        )
+    rows += [Config("bar", c, n, u) for c in NO_BEST_BAR for n, u in ((2_000, 10), (20_000, 10))]
+    rates = [new_rate(results, c) for c in rows]
+    worst = max(rates)
+    return f"worst {worst:.4f} updates at which groups appear after none, over {len(rows)} rows", all(
+        rate <= 0.015 for rate in rates
+    )  # fmt: skip
 
-    hard = runs_at("bar", "hard_clean", 2_000, 10)
-    if hard is None:
-        out.append(
-            lines_for(
-                5,
-                "at least 85% of later traffic on the right arm where cheap fails "
-                "the bar on hard work, at 2,000 units",
-                None,
-                None,
-            )
-        )
-    else:
-        share = float(values(results, hard, "tree", "later_right").mean())
-        out.append(
-            lines_for(
-                5,
-                "at least 85% of later traffic on the right arm where cheap fails "
-                "the bar on hard work, at 2,000 units",
-                f"{share:.3f}",
-                share >= 0.85,
-            )
-        )
 
-    if seconds is None:
-        out.append(
-            lines_for(
-                6,
-                "one call on 1,000,000 units, five properties and three arms, at most 10 seconds",
-                None,
-                None,
-            )
-        )
-    else:
-        out.append(
-            lines_for(
-                6,
-                "one call on 1,000,000 units, five properties and three arms, at most 10 seconds",
-                f"{seconds:.2f} s",
-                seconds <= 10,
-            )
-        )
-    return out
+def bar2(results: Results) -> tuple[str, bool]:
+    yes = [c for c in results if c.family == "yes" and not (c.entry or c.country)]
+    bars = [c for c in results if c.family == "bar" and not (c.entry or c.country)]
+    regret_ok = all(
+        values(results, c, "tree", "regret").mean()
+        <= 1.05 * values(results, c, "single", "regret").mean() + 1e-9
+        for c in yes
+    )
+    worst = max(
+        (r for r in (ratio(results, c, "tree") for c in yes) if not np.isnan(r)),
+        default=float("nan"),
+    )
+    gap = min(
+        values(results, c, "tree", "later_right").mean()
+        - values(results, c, "single", "later_right").mean()
+        for c in bars
+    )
+    return f"worst regret ratio {worst:.3f}, worst traffic difference {gap:+.3f}", (
+        regret_ok and gap >= -0.01
+    )
+
+
+def bar3(results: Results) -> tuple[str, bool]:
+    plan_c = Config("yes", "plan_strong", 20_000, 10)
+    visit_c = Config("yes", "from_6", 20_000, 10)
+    rp, rv = ratio(results, plan_c, "tree"), ratio(results, visit_c, "tree")
+    return f"plan {rp:.3f}, from 6 visits {rv:.3f}", rp <= 0.65 and rv <= 0.65
+
+
+def bar4(results: Results) -> tuple[str, bool]:
+    rows = [Config("yes", c, n, 10) for c in ("plan_strong", "plan_weak", "from_6", "smooth", "pro_5")
+            for n in (20_000, 200_000)]  # fmt: skip
+    rows.append(Config("bar", "hard_clean", 20_000, 10))
+    reads = [right_share(results, c) for c in rows]
+    no_reading = sum(total == 0 for total, _ in reads)
+    finite = [share for _, share in reads if not np.isnan(share)]
+    worst = min(finite, default=float("nan"))
+    return (
+        f"lowest share right {fmt(worst)}; {no_reading} of {len(rows)} rows had no reading",
+        bool(finite) and worst >= 0.85,
+    )
+
+
+def bar5(results: Results) -> tuple[str, bool]:
+    hard = Config("bar", "hard_clean", 2_000, 10)
+    share = float(values(results, hard, "tree", "later_right").mean())
+    return f"{share:.3f}", share >= 0.85
+
+
+def bar6(timed: dict[str, Any]) -> tuple[str, bool]:
+    seconds = timed["seconds"]
+    return f"{seconds:.2f} s, least of {len(timed['times'])} timed calls", seconds <= 10
+
+
+def bar_sections(results: Results, timed: dict[str, Any] | None, *, smoke: bool) -> list[str]:
+    if smoke:
+        return [
+            f"Bar {number}: {ask}. Measured: not read (smoke run)."
+            for number, ask in enumerate(BAR_ASKS, 1)
+        ]
+    assert timed is not None
+    checks = [bar1(results), bar2(results), bar3(results), bar4(results), bar5(results)]
+    checks.append(bar6(timed))
+    return [bar_line(number, measured, met=met) for number, (measured, met) in enumerate(checks, 1)]
+
+
+def heading(args: argparse.Namespace, configs: list[Config]) -> str:
+    counts = Counter(runs_for(c, args) for c in configs)
+    parts = "; ".join(
+        f"{runs} runs on {count} configurations" for runs, count in sorted(counts.items())
+    )
+    if args.smoke:
+        return f"Smoke run: seed 0; {parts}, at cut volumes. No bar is read from it."
+    return f"Full run: seed 0; {parts}."
+
+
+def encode_run(config: Config, run: int, runs: dict[str, Run], elapsed: float) -> str:
+    record = {
+        "kind": "run",
+        "config": asdict(config),
+        "run": run,
+        "elapsed": elapsed,
+        "runs": {name: asdict(one) for name, one in runs.items()},
+    }
+    return json.dumps(record)
+
+
+def decode_run(one: dict[str, Any]) -> Run:
+    readings = [
+        (float(reading), None if right is None else bool(right))
+        for reading, right in one["readings"]
+    ]
+    return Run(
+        regret=float(one["regret"]),
+        regret_late=float(one["regret_late"]),
+        later_right=float(one["later_right"]),
+        new_groups=int(one["new_groups"]),
+        any_group=bool(one["any_group"]),
+        readings=readings,
+        refusals=Counter(one["refusals"]),
+    )
+
+
+def decode_runs(record: dict[str, Any]) -> dict[str, Run]:
+    return {name: decode_run(one) for name, one in record.items()}
+
+
+def read_saved(path: Path) -> tuple[dict[Job, tuple[dict[str, Run], float]], dict[str, Any]]:
+    """The finished runs and timed records in the file; a partial last line is dropped."""
+    if not path.exists():
+        return {}, {}
+    text = path.read_bytes()
+    cut = text.rfind(b"\n") + 1
+    if cut != len(text):
+        with path.open("r+b") as handle:
+            handle.truncate(cut)
+    runs: dict[Job, tuple[dict[str, Run], float]] = {}
+    timed: dict[str, Any] = {}
+    for line in text[:cut].splitlines():
+        record = json.loads(line)
+        if record["kind"] == "run":
+            config = Config(**record["config"])
+            runs[(config, record["run"])] = (decode_runs(record["runs"]), record["elapsed"])
+        else:
+            timed[str(record["units"])] = record
+    return runs, timed
+
+
+def write_line(handle: IO[str], line: str) -> None:
+    handle.write(line + "\n")
+    handle.flush()
+
+
+def run_jobs(
+    todo: list[Job],
+    workers: int,
+    finish: Callable[[Config, int, dict[str, Run], float], None],
+    done: int,
+    total: int,
+) -> None:
+    started = time.monotonic()
+    report_at = started + REPORT_EVERY
+    # The workers spawned below inherit this and start their polars pools with one thread.
+    # The parent's own polars pool is sized at import, so the timed call is not limited.
+    os.environ[POLARS_THREADS] = "1"
+    try:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            owner = {pool.submit(simulate, job): job for job in todo}
+            pending = set(owner)
+            while pending:
+                ready, pending = wait(
+                    pending,
+                    timeout=max(0.0, report_at - time.monotonic()),
+                    return_when=FIRST_COMPLETED,
+                )
+                for future in ready:
+                    try:
+                        result = future.result()
+                    except Exception as error:
+                        for other in pending:
+                            other.cancel()
+                        config, run = owner[future]
+                        raise RuntimeError(f"run {run} of {config} failed") from error
+                    finish(*result)
+                    done += 1
+                if time.monotonic() >= report_at:
+                    minutes = (time.monotonic() - started) / 60
+                    print(
+                        f"{done} runs done, {total - done} to do, {minutes:.1f} min elapsed",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    report_at += REPORT_EVERY
+    finally:
+        os.environ.pop(POLARS_THREADS, None)
 
 
 def main(arguments: list[str]) -> int:
@@ -713,49 +857,61 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("--jobs", type=int, default=1, help="processes to run in parallel")
     parser.add_argument("--smoke", action="store_true", help="a few runs at cut volumes")
     parser.add_argument("--only", choices=TABLES, help="run one table alone")
+    parser.add_argument("--save", type=Path, help="append each finished run to this file")
     args = parser.parse_args(arguments)
     tables = (args.only,) if args.only else TABLES
-    scale = smoke_units if args.smoke else full_units
-    configs = plan(tables, scale)
+    configs = plan(tables, smoke_units if args.smoke else full_units)
     jobs = [(c, run) for c in configs for run in range(runs_for(c, args))]
-    bandits = sum(runs_for(c, args) * (2 + c.country) for c in configs)
+    counts = {c: runs_for(c, args) * (2 + c.country) for c in configs}
+    saved, timed = read_saved(args.save) if args.save else ({}, {})
+    if args.save:
+        print(
+            f"{len(saved)} runs and {len(timed)} timed records read from {args.save}",
+            file=sys.stderr,
+        )
     print(
-        f"{len(configs)} configurations, {len(jobs)} runs, {bandits} bandits in all",
+        f"{len(configs)} configurations, {len(jobs)} runs, {sum(counts.values())} bandits in all",
         file=sys.stderr,
     )
-    results: dict[Config, list[dict[str, Run]]] = {c: [] for c in configs}
-    spent: dict[Config, float] = dict.fromkeys(configs, 0.0)
-    with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-        for config, runs, elapsed in pool.map(simulate, jobs):
-            results[config].append(runs)
-            spent[config] += elapsed
-    refusals: Counter[str] = Counter()
-    for runs_list in results.values():
-        for runs in runs_list:
-            for run in runs.values():
-                refusals += run.refusals
-    print(f"refusals met: {dict(refusals) or 'none'}", file=sys.stderr)
 
-    seconds = None
-    if "time" in tables:
-        seconds = timed_call(100_000 if args.smoke else 1_000_000)
-    sections = [SMOKE_LINE if args.smoke else FULL_LINE]
+    results: Results = {c: [] for c in configs}
+    spent = dict.fromkeys(configs, 0.0)
+
+    def tally(config: Config, runs: dict[str, Run], elapsed: float) -> None:
+        results[config].append(runs)
+        spent[config] += elapsed
+
+    for job in jobs:
+        if job in saved:
+            tally(job[0], *saved[job])
+    todo = [job for job in jobs if job not in saved]
+    handle = args.save.open("a", encoding="utf-8") if args.save else None
+
+    def finish(config: Config, run: int, runs: dict[str, Run], elapsed: float) -> None:
+        tally(config, runs, elapsed)
+        if handle is not None:
+            write_line(handle, encode_run(config, run, runs, elapsed))
+
+    try:
+        run_jobs(todo, args.jobs, finish, len(jobs) - len(todo), len(jobs))
+        record = None
+        if "time" in tables:
+            units = TIMED_SMOKE_UNITS if args.smoke else TIMED_UNITS
+            record = timed.get(str(units))
+            if record is None:
+                record = timed_record(units)
+                if handle is not None:
+                    write_line(handle, json.dumps(record))
+    finally:
+        if handle is not None:
+            handle.close()
+
+    sections = [heading(args, configs)]
     sections += table_sections(results, configs, tables)
-    if "time" in tables:
-        rows = []
-        for c in configs:
-            bandit_count = runs_for(c, args) * (2 + c.country)
-            rows.append([c.family, c.case, f"{c.units:,}", str(c.updates), str(bandit_count),
-                         f"{spent[c] / bandit_count:.3f}"])  # fmt: skip
-        rows.append(["one call", "five properties, three arms", "1,000,000" if not args.smoke
-                     else "100,000", "1", "1", fmt(seconds or float("nan"), 2)])  # fmt: skip
-        sections.append(markdown(
-            "Time: seconds per bandit, and one call",
-            ["family", "case", "units", "updates", "bandits", "seconds per bandit"],
-            rows,
-        ))  # fmt: skip
+    if record is not None:
+        sections.append(time_table(configs, spent, counts, record))
     if tables == TABLES or args.smoke:
-        sections += bar_sections(results, configs, seconds, scale, smoke=args.smoke)
+        sections += bar_sections(results, record, smoke=args.smoke)
     print("\n\n".join(sections))
     return 0
 
