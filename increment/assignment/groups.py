@@ -336,8 +336,8 @@ def weighed_over(
 def _holds(n: np.ndarray, keep: np.ndarray) -> bool:
     """Whether the cells `keep` hold at least half of a set's units (§2.5).
 
-    While more than two arms are compared and this fails, an arm leaves before any weighing
-    (`_leaving`), so that a late arm cannot take the others down to its own cells.
+    While more than two arms are compared and this fails, one arm leaves before any weighing:
+    the arm whose own cells hold the fewest of the set's units (`_leaving`).
     """
     return n[keep].sum() >= 0.5 * n.sum()
 
