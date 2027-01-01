@@ -106,7 +106,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
             *_notes(table.metrics, arms, left, table.fills(), sums, arms.units, _way(spec)),
             *(() if by is None else _segments_by_arm(counted, arms)),
             *(() if by is None else _without_value(spec.by, by.labels)),
-            *table.day_notes(spec.trend),
+            *table.day_notes(spec.trend, looks=spec.sequential is not None),
             *single_precision(table.metrics, sums, table.single(), spec.by, spec.trend),
         ),
         backend=str(table.frame.implementation),

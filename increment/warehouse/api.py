@@ -18,7 +18,7 @@ import pyarrow as pa
 
 from increment.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from increment.columns import RESERVED
-from increment.days import MOST_DAYS, ONE_IN, entry_days
+from increment.days import MOST_DAYS, entry_days, not_over
 from increment.design import label
 from increment.errors import SHOWN, hidden, refuse
 from increment.metrics import Metric, written
@@ -831,14 +831,15 @@ class _Exposed(_UnitStatement):
             )
             found.append(Note("exposed_before_start", message, details={"units": early}))
         units = self.by_arm("used")
-        for m, one in enumerate(self.asked):
-            left = self.by_arm(f"open{m}")
-            many = ONE_IN * sum(left.values()) > sum(units.values())
-            if one.metric is not None and many:
-                message = f"{sum(left.values())} of {sum(units.values())} units entered too late "
-                message += "for their window to be over, and are left out"
-                details = {"left_out": left, "units": units}
-                found.append(Note("window_not_over", message, one.metric.name, details=details))
+        if self.spec.sequential is None:
+            waiting = [
+                (one.metric.name, self.by_arm(f"open{m}"))
+                for m, one in enumerate(self.asked)
+                if one.metric is not None
+            ]
+        else:  # a look leaves out of every metric who waits for any
+            waiting = [(None, self.by_arm("open_all"))]
+        found += filter(None, (not_over(name, left, units) for name, left in waiting))
         others = [
             at for at in self.found.matched if fact[f"held_{at}"] > fact[f"matched_{at}"] == 0
         ]

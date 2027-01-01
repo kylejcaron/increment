@@ -14,7 +14,7 @@ import numpy as np
 
 from increment.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
 from increment.columns import as_labels, missing
-from increment.days import DayPanel, cut_off, entry_days, not_over, read_line
+from increment.days import DayPanel, cut_off, entry_days, not_over, read_line, windowed
 from increment.errors import InternalError, refuse
 from increment.metrics import Metric
 from increment.moments import Moments, bernoulli, centred, exact_sum
@@ -358,15 +358,21 @@ class UnitTable:
         """The columns that hold floats of 32 bits."""
         return {name for name, kind in self.frame.schema.items() if kind == nw.Float32}
 
-    def day_notes(self, trend: str | None = None) -> tuple[Note, ...]:
+    def day_notes(self, trend: str | None = None, *, looks: bool = False) -> tuple[Note, ...]:
         """What to know of units whose days are not all in the table: on each metric that leaves
         many out, their window not being over, or that counts some without their first days.
+        A look leaves out of every metric who waits for any, or to take up: one note counts them.
         """
         notes, units = [], self.count()
+        if looks and self.panel is not None:
+            uptake = [self.uptake] if self.uptake else []
+            overs = [self.panel.over(m, self._by_row(m)) for m in (*self.metrics, *uptake)]
+            if overs:
+                notes.append(not_over(None, self.count(~np.logical_and.reduce(overs)), units))
         for metric in self.metrics if self.panel is not None else ():
             over = self.panel.over(metric, self._by_row(metric))
-            if trend is None:
-                notes.append(not_over(metric, self.count(~over), units))
+            if trend is None and not looks and windowed(metric):
+                notes.append(not_over(metric.name, self.count(~over), units))
             if trend != "daily":  # a row of one day needs no other
                 counted = self.panel.cut(metric) & (over | (trend == "cumulative"))
                 notes.append(cut_off(metric, self.count(counted), units))

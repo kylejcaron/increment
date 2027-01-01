@@ -454,14 +454,17 @@ def check(spec: Spec) -> None:
             refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
 
 
-def not_over(metric: Metric, left: Mapping[str, int], units: Mapping[str, int]) -> Note | None:
-    """A note when many units entered too late for their window to be over (§10)."""
-    if not windowed(metric) or ONE_IN * sum(left.values()) <= sum(units.values()):
+def not_over(metric: str | None, left: Mapping[str, int], units: Mapping[str, int]) -> Note | None:
+    """A note when many units entered too late for their window to be over (§10).
+
+    `metric`: whose window it is; None for a look, which leaves a unit out of every metric.
+    """
+    if ONE_IN * sum(left.values()) <= sum(units.values()):
         return None
     message = f"{sum(left.values())} of {sum(units.values())} units entered too late for their "
     message += "window to be over, and are left out"
     details = {"left_out": dict(left), "units": dict(units)}
-    return Note("window_not_over", message, metric.name, details=details)
+    return Note("window_not_over", message, metric, details=details)
 
 
 def cut_off(metric: Metric, cut: Mapping[str, int], units: Mapping[str, int]) -> Note | None:
