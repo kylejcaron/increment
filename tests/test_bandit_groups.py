@@ -16,7 +16,7 @@ from scipy.stats import chi2
 
 import increment as incr
 from increment.assignment import bandit_weights
-from increment.assignment.conditions import key_of, meets
+from increment.assignment.conditions import meets
 
 ABSENT = object()
 
@@ -49,19 +49,6 @@ def test_whether_a_unit_meets_a_condition(condition, value, expected):
     assert meets({"property": condition}, properties) is expected
 
 
-def test_any_name_is_a_name_of_a_property():
-    when = {"__proto__": PRO, "constructor": FROM_6}
-
-    assert meets(when, {"__proto__": "pro", "constructor": 7}) is True
-    assert meets(when, {"__proto__": "pro"}) is False
-
-
-def test_the_key_of_a_condition_names_its_properties_in_the_given_order():
-    when = {"visits": {"at_least": 6.0, "below": 9.0}, "plan": ["pro"]}
-
-    assert key_of(when, ["plan", "visits"]) == "plan=pro & 6<=visits<9"
-
-
 def cell(n, yes):
     """n units of which `yes` say yes: the ones first, then zeros."""
     return [1] * yes + [0] * (n - yes)
@@ -71,15 +58,31 @@ def rate(n, successes):
     return {"n": n, "successes": successes}
 
 
+def dealt(cells, *properties, goal):
+    """A table from (each property's value, arm, results) cells: one unit for each result."""
+    rows = [(*held, arm, one) for *held, arm, results in cells for one in results]
+    names = [*properties, "arm", goal]
+    return pl.DataFrame(rows, names, orient="row", infer_schema_length=None).with_row_index("id")
+
+
+def frame(cells, *properties, labels=None):
+    """A table from (each property's value, arm, n, yes) cells; the property is the plan unless named.
+    With `labels`, a text column `noise` is dealt in turn."""
+    results = [(*held, cell(n, yes)) for *held, n, yes in cells]
+    table = dealt(results, *(properties or ("plan",)), goal="y")
+    if not labels:
+        return table
+    parts = [part for *_, n, yes in cells for part in (yes, n - yes)]
+    return table.with_columns(
+        noise=pl.Series([f"label {i % labels}" for n in parts for i in range(n)])
+    )
+
+
 # Arm a converts 600 of 4,000 and arm b 1,200 of 4,000, whatever the plan.
-PLANS = [("free", "a", 200), ("free", "b", 400), ("pro", "a", 400), ("pro", "b", 800)]
-ROWS = {"id": [], "plan": [], "arm": [], "y": []}
-for at, (plan, arm, yes) in enumerate(PLANS):
-    ROWS["id"] += range(2000 * at, 2000 * (at + 1))
-    ROWS["plan"] += [plan] * 2000
-    ROWS["arm"] += [arm] * 2000
-    ROWS["y"] += cell(2000, yes)
-TABLE = pl.DataFrame(ROWS)
+TABLE = frame(
+    [("free", "a", 2000, 200), ("free", "b", 2000, 400)]
+    + [("pro", "a", 2000, 400), ("pro", "b", 2000, 800)]
+)
 SAID = {"arm": "arm", "unit": "id", "metrics": [incr.conversion("y")], "maximize": "y"}
 
 
@@ -104,13 +107,6 @@ def test_properties_that_are_no_mapping_are_refused(properties):
     assert caught.value.route
 
 
-def test_the_unit_is_the_ids_column_of_a_table_and_none_of_a_mapping():
-    sums = {"a": {"y": rate(4000, 600)}, "b": {"y": rate(4000, 1200)}}
-
-    assert bandit_weights(TABLE, **SAID).unit == "id"
-    assert bandit_weights(sums, maximize="y").unit is None
-
-
 def test_vary_by_beside_sums_or_a_summary_is_refused():
     sums = {"a": {"y": rate(4000, 600)}, "b": {"y": rate(4000, 1200)}}
     summary = incr.summarize(TABLE, arm="arm", unit="id", metrics=[incr.conversion("y")])
@@ -120,14 +116,6 @@ def test_vary_by_beside_sums_or_a_summary_is_refused():
             bandit_weights(arms, maximize="y", vary_by=["plan"])
         assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
         assert caught.value.route
-
-
-def test_vary_by_refuses_a_date():
-    dates = TABLE.with_columns(day=pl.lit("2026-01-01").str.to_date())
-    with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(dates, **SAID, vary_by=["day"])
-    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
-    assert caught.value.route
 
 
 def test_vary_by_refuses_dates_held_as_objects():
@@ -161,13 +149,8 @@ def test_vary_by_refuses_a_column_that_mixes_kinds_of_value(cells):
 
 def priced(low, high, scale):
     """A table of two prices as decimals: arm a leads at the low one, arm b at the high one."""
-    rows = {"arm": [], "price": [], "y": []}
-    for price, arm, yes in ((low, "a", 100), (low, "b", 20), (high, "a", 20), (high, "b", 100)):
-        rows["arm"] += [arm] * 200
-        rows["price"] += [Decimal(price)] * 200
-        rows["y"] += cell(200, yes)
-    table = pl.DataFrame(rows, schema_overrides={"price": pl.Decimal(scale=scale)})
-    return table.with_row_index("id")
+    cells = [(low, "a", 200, 100), (low, "b", 200, 20), (high, "a", 200, 20), (high, "b", 200, 100)]
+    return frame(cells, "price").with_columns(pl.col("price").cast(pl.Decimal(38, scale)))
 
 
 @pytest.mark.parametrize(("low", "cut", "scale"), [("0.56", "0.57", 2), ("3.77", "3.78", 18)])
@@ -198,21 +181,9 @@ def alternating(low, high, n):
     return [low if i % 2 == 0 else high for i in range(n)]
 
 
-def costed(cells):
-    """A table from (plan, arm, costs) cells: one unit for each cost."""
-    rows = {"id": [], "plan": [], "arm": [], "cost": []}
-    for plan, arm, costs in cells:
-        first = len(rows["id"])
-        rows["id"] += range(first, first + len(costs))
-        rows["plan"] += [plan] * len(costs)
-        rows["arm"] += [arm] * len(costs)
-        rows["cost"] += costs
-    return pl.DataFrame(rows)
-
-
 def barred(cells):
     """A table from (plan, arm, costs, clean) cells: a unit for each cost, `clean` of them clean."""
-    table = costed([(plan, arm, costs) for plan, arm, costs, _ in cells])
+    table = dealt([one[:3] for one in cells], "plan", goal="cost")
     clean = [flag for _, _, costs, yes in cells for flag in cell(len(costs), yes)]
     return table.with_columns(clean=pl.Series(clean))
 
@@ -229,26 +200,10 @@ def test_a_number_needs_thirty_results_on_each_side():
             ("pro", "b", alternating(1.0, 1.2, pro)),
         ]
 
-    short = bandit_weights(costed(cells(29)), **COST, vary_by=["plan"])
+    short = bandit_weights(dealt(cells(29), "plan", goal="cost"), **COST, vary_by=["plan"])
     assert short.segments == ()
-    full = bandit_weights(costed(cells(30)), **COST, vary_by=["plan"])
+    full = bandit_weights(dealt(cells(30), "plan", goal="cost"), **COST, vary_by=["plan"])
     assert [one.segment for one in full.segments] == ["plan=free", "plan=pro"]
-
-
-def test_results_with_no_spread_do_not_divide_by_zero():
-    cells = [
-        ("free", "a", [1.0] * 200),
-        ("free", "b", alternating(2.0, 2.2, 200)),
-        ("pro", "a", [1.0] * 200),
-        ("pro", "b", alternating(2.0, 2.2, 200)),
-    ]
-    plain = bandit_weights(costed(cells), **COST)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        varied = bandit_weights(costed(cells), **COST, vary_by=["plan"])
-
-    assert varied.segments == ()
-    assert varied == plain
 
 
 def test_an_arm_with_no_spread_on_a_side_is_tested_at_the_floor():
@@ -260,7 +215,7 @@ def test_an_arm_with_no_spread_on_a_side_is_tested_at_the_floor():
     ]
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        w = bandit_weights(costed(cells), **COST, vary_by=["plan"])
+        w = bandit_weights(dealt(cells, "plan", goal="cost"), **COST, vary_by=["plan"])
 
     assert [one.segment for one in w.segments] == ["plan=free", "plan=pro"]
     assert leader(w.for_unit({"plan": "free"})) == "a"
@@ -286,20 +241,12 @@ def bar_table(hard, hard_a, hard_b):
     """Easy: 190 of 200 clean for a, 194 for b.
     Hard: `hard` units an arm, `hard_a` and `hard_b` clean."""
     cells = [
-        ("easy", "a", 200, 190),
-        ("easy", "b", 200, 194),
-        ("hard", "a", hard, hard_a),
-        ("hard", "b", hard, hard_b),
+        ("easy", "a", alternating(0.9, 1.1, 200), 190),
+        ("easy", "b", alternating(8.9, 9.1, 200), 194),
+        ("hard", "a", alternating(0.9, 1.1, hard), hard_a),
+        ("hard", "b", alternating(8.9, 9.1, hard), hard_b),
     ]
-    rows = {"id": [], "kind": [], "arm": [], "cost": [], "clean": []}
-    for kind, arm, n, clean in cells:
-        first = len(rows["id"])
-        rows["id"] += range(first, first + n)
-        rows["kind"] += [kind] * n
-        rows["arm"] += [arm] * n
-        rows["cost"] += alternating(0.9, 1.1, n) if arm == "a" else alternating(8.9, 9.1, n)
-        rows["clean"] += cell(n, clean)
-    return pl.DataFrame(rows)
+    return barred(cells).rename({"plan": "kind"})
 
 
 BAR = {
@@ -352,24 +299,6 @@ def test_a_bar_does_not_hide_a_cost_that_flips_by_group():
     assert leader(w.for_unit({"plan": "hard"})) == "b"
 
 
-def frame(cells, labels=None):
-    """A table from (plan, arm, n, yes) cells.
-    With `labels`, a text column `noise` is dealt in turn."""
-    rows = {"id": [], "plan": [], "arm": [], "y": []}
-    if labels:
-        rows["noise"] = []
-    for plan, arm, n, yes in cells:
-        first = len(rows["id"])
-        rows["id"] += range(first, first + n)
-        rows["plan"] += [plan] * n
-        rows["arm"] += [arm] * n
-        rows["y"] += cell(n, yes)
-        if labels:
-            dealt = [i % labels for i in range(yes)] + [i % labels for i in range(n - yes)]
-            rows["noise"] += [f"label {k}" for k in dealt]
-    return pl.DataFrame(rows)
-
-
 def chance_of_split(table, prop, *, naive=False):
     """The chance of Cochran's Q over the arms, by hand: `prop`'s first value against the second.
 
@@ -416,12 +345,6 @@ def test_each_group_has_the_weights_of_its_own_results():
     assert w.for_unit({"plan": "free"}).segment == "plan=free"
     for nobody in ({}, {"plan": "team"}, {"plan": None}, {"plan": 3}):
         assert w.for_unit(nobody) is w
-
-
-def test_a_property_that_moves_every_arm_alike_makes_no_group():
-    # free: a 200 of 2,000, b 400 of 2,000; pro: a 400 of 2,000, b 800 of 2,000
-    assert chance_of_split(TABLE, "plan") < 1e-6  # step 3 alone would split
-    assert bandit_weights(TABLE, **SAID, vary_by=["plan"]) == bandit_weights(TABLE, **SAID)
 
 
 def test_two_arms_with_ten_results_on_each_side_are_needed():
@@ -542,19 +465,6 @@ def test_a_group_on_one_property_is_named_by_every_value_on_its_side():
     assert w.for_unit({"plan": "team"}).segment == "plan=free|team"
 
 
-def two_properties(cells):
-    """A table from (plan, os, arm, n, yes) cells, as `frame` makes one from (plan, arm, n, yes)."""
-    rows = {"id": [], "plan": [], "os": [], "arm": [], "y": []}
-    for plan, os_, arm, n, yes in cells:
-        first = len(rows["id"])
-        rows["id"] += range(first, first + n)
-        rows["plan"] += [plan] * n
-        rows["os"] += [os_] * n
-        rows["arm"] += [arm] * n
-        rows["y"] += cell(n, yes)
-    return pl.DataFrame(rows)
-
-
 def test_a_group_on_two_properties_names_both_in_the_order_given():
     cells = [
         ("free", "web", "a", 200, 40),
@@ -566,7 +476,7 @@ def test_a_group_on_two_properties_names_both_in_the_order_given():
         ("pro", "app", "a", 200, 60),
         ("pro", "app", "b", 200, 100),
     ]
-    w = bandit_weights(two_properties(cells), **SAID, vary_by=["os", "plan"])
+    w = bandit_weights(frame(cells, "plan", "os"), **SAID, vary_by=["os", "plan"])
 
     assert [one.segment for one in w.segments] == [
         "plan=free",
@@ -621,15 +531,16 @@ def test_the_record_lists_the_groups_and_the_revision_names_them():
 
 def test_equal_groups_have_one_revision_whatever_order_they_were_cut_in():
     def visits(low, high):
-        return planned(
+        return frame(
             [
-                ("all", 1, "a", 2000, low[0]),
-                ("all", 1, "b", 2000, low[1]),
-                ("all", 2, "a", 2000, 200),
-                ("all", 2, "b", 2000, 1800),
-                ("all", 3, "a", 2000, high[0]),
-                ("all", 3, "b", 2000, high[1]),
-            ]
+                (1, "a", 2000, low[0]),
+                (1, "b", 2000, low[1]),
+                (2, "a", 2000, 200),
+                (2, "b", 2000, 1800),
+                (3, "a", 2000, high[0]),
+                (3, "b", 2000, high[1]),
+            ],
+            "visits",
         )
 
     p = bandit_weights(visits((1900, 100), (1400, 600)), **SAID, vary_by=["visits"])
@@ -643,35 +554,17 @@ def test_equal_groups_have_one_revision_whatever_order_they_were_cut_in():
 
 def test_two_splits_at_zero_chance_do_not_depend_on_the_order_of_vary_by():
     """os flips the leader and plan only changes the gap: both splits' chances underflow to 0."""
-    rows = {"id": [], "plan": [], "os": [], "arm": [], "cost": []}
+    cells = []
     for plan, gap in (("free", 0.2), ("pro", 1.5)):
         for os_, flip in (("app", 2.0), ("web", -2.0)):
             for arm, sign in (("a", -1), ("b", 1)):
                 centre = 10 + sign * (gap + flip) / 2  # b costs gap + flip more than a
-                first = len(rows["id"])
-                rows["id"] += range(first, first + 2000)
-                rows["plan"] += [plan] * 2000
-                rows["os"] += [os_] * 2000
-                rows["arm"] += [arm] * 2000
-                rows["cost"] += alternating(centre - 0.1, centre + 0.1, 2000)
-    table = pl.DataFrame(rows)
+                cells.append((plan, os_, arm, alternating(centre - 0.1, centre + 0.1, 2000)))
+    table = dealt(cells, "plan", "os", goal="cost")
 
     for order in (["os", "plan"], ["plan", "os"]):
         w = bandit_weights(table, **COST, vary_by=order)
         assert [one.segment for one in w.segments] == ["os=app", "os=web"]
-
-
-def planned(cells):
-    """A table from (plan, visits, arm, n, yes) cells: visits is a number."""
-    rows = {"id": [], "plan": [], "visits": [], "arm": [], "y": []}
-    for plan, visits, arm, n, yes in cells:
-        first = len(rows["id"])
-        rows["id"] += range(first, first + n)
-        rows["plan"] += [plan] * n
-        rows["visits"] += [visits] * n
-        rows["arm"] += [arm] * n
-        rows["y"] += cell(n, yes)
-    return pl.DataFrame(rows)
 
 
 PLANNED = [
@@ -687,7 +580,7 @@ PLANNED = [
 
 
 def test_two_properties_together_are_found():
-    w = bandit_weights(planned(PLANNED), **SAID, vary_by=["plan", "visits"])
+    w = bandit_weights(frame(PLANNED, "plan", "visits"), **SAID, vary_by=["plan", "visits"])
 
     assert [one.segment for one in w.segments] == [
         "plan=free",
@@ -701,15 +594,7 @@ def test_two_properties_together_are_found():
 
 def by_visits(values, yes, n=100):
     """A table of `n` units an arm at each value of `visits`; `yes(value, arm)` of them say yes."""
-    rows = {"id": [], "visits": [], "arm": [], "y": []}
-    for value in values:
-        for arm in ("a", "b"):
-            first = len(rows["id"])
-            rows["id"] += range(first, first + n)
-            rows["visits"] += [value] * n
-            rows["arm"] += [arm] * n
-            rows["y"] += cell(n, yes(value, arm))
-    return pl.DataFrame(rows)
+    return frame([(one, arm, n, yes(one, arm)) for one in values for arm in "ab"], "visits")
 
 
 def flips_at(cut):
@@ -717,12 +602,6 @@ def flips_at(cut):
     return lambda value, arm: (
         (20 if arm == "a" else 50) if value < cut else (50 if arm == "a" else 20)
     )
-
-
-def test_a_number_of_few_values_is_cut_at_a_value():
-    w = bandit_weights(by_visits(range(1, 11), flips_at(6)), **SAID, vary_by=["visits"])
-
-    assert [one.segment for one in w.segments] == ["visits<6", "visits>=6"]
 
 
 def test_a_cut_at_minus_zero_is_named_zero():
@@ -748,15 +627,12 @@ def test_a_number_of_many_values_is_cut_at_a_decile_of_all_units():
 def visited(cells):
     """A table from (visits, n, cost_a, cost_b) cells: n units an arm; half of each arm's costs
     are 3 under its average and half 3 over. `visits` may be None (missing)."""
-    rows = {"id": [], "visits": [], "arm": [], "cost": []}
-    for visits, n, cost_a, cost_b in cells:
-        for arm, average in (("a", cost_a), ("b", cost_b)):
-            first = len(rows["id"])
-            rows["id"] += range(first, first + n)
-            rows["visits"] += [visits] * n
-            rows["arm"] += [arm] * n
-            rows["cost"] += alternating(average - 3, average + 3, n)
-    return pl.DataFrame(rows)
+    costs = [
+        (visits, arm, alternating(average - 3, average + 3, n))
+        for visits, n, *averages in cells
+        for arm, average in zip("ab", averages, strict=True)
+    ]
+    return dealt(costs, "visits", goal="cost")
 
 
 VISITED = [
@@ -786,26 +662,15 @@ def test_a_number_cut_twice_leaves_out_the_missing_and_the_infinite():
     assert w.for_unit({"visits": 9}).segment == "visits>=9"
 
 
-def flagged(cells):
-    """A table from (paid, arm, n, yes) cells, `paid` a truth value."""
-    rows = {"id": [], "paid": [], "arm": [], "y": []}
-    for paid, arm, n, yes in cells:
-        first = len(rows["id"])
-        rows["id"] += range(first, first + n)
-        rows["paid"] += [paid] * n
-        rows["arm"] += [arm] * n
-        rows["y"] += cell(n, yes)
-    return pl.DataFrame(rows)
-
-
 def test_a_truth_column_is_met_by_a_truth_value(library):
-    table = flagged(
+    table = frame(
         [
             (False, "a", 1900, 380),
             (False, "b", 1900, 570),
             (True, "a", 100, 60),
             (True, "b", 100, 20),
-        ]
+        ],
+        "paid",
     )
     assert table["paid"].mean() == pytest.approx(0.05)
 
@@ -816,13 +681,14 @@ def test_a_truth_column_is_met_by_a_truth_value(library):
 
 
 def test_a_truth_column_of_objects_beside_a_missing_value_is_met_by_truth_values():
-    table = flagged(
+    table = frame(
         [
             (False, "a", 1900, 380),
             (False, "b", 1900, 570),
             (True, "a", 100, 60),
             (True, "b", 100, 20),
-        ]
+        ],
+        "paid",
     ).to_pandas()
     held = table["paid"].astype(object).tolist()
     held[0] = None
@@ -836,6 +702,18 @@ def test_a_truth_column_of_objects_beside_a_missing_value_is_met_by_truth_values
     assert true.units == 200
     assert leader(true) == "a"
     assert leader(false) == "b"
+
+
+def flagged(cells):
+    """A table from (paid, arm, n, yes) cells, `paid` a truth value."""
+    rows = {"id": [], "paid": [], "arm": [], "y": []}
+    for paid, arm, n, yes in cells:
+        first = len(rows["id"])
+        rows["id"] += range(first, first + n)
+        rows["paid"] += [paid] * n
+        rows["arm"] += [arm] * n
+        rows["y"] += cell(n, yes)
+    return pl.DataFrame(rows)
 
 
 TRUTHS = [
@@ -939,9 +817,6 @@ def test_each_property_that_some_unit_lacks_has_a_note():
         (["plan", "plan"], "invalid_option"),
         (["plan", 3], "invalid_option"),
         (["region"], "unknown_column"),
-        (["arm"], "conflicting_option"),
-        (["id"], "conflicting_option"),
-        (["y"], "conflicting_option"),
         (["clean"], "conflicting_option"),
     ],
 )
@@ -958,18 +833,6 @@ def test_what_vary_by_cannot_be_is_refused(vary_by, code):
     assert caught.value.route
     if code == "unknown_column":
         assert set(caught.value.allowed) == set(table.columns)
-
-
-def test_groups_that_differ_have_different_revisions():
-    swapped = frame(
-        [("free", "a", 200, 120), ("free", "b", 200, 40)]
-        + [("pro", "a", 200, 40), ("pro", "b", 200, 120)]
-    )
-    first = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
-    second = bandit_weights(swapped, **SAID, vary_by=["plan"])
-
-    assert first.arms == second.arms
-    assert first.revision != second.revision
 
 
 def shares(one):

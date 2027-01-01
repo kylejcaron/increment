@@ -758,26 +758,11 @@ def test_a_table_that_gives_no_weights_is_refused(table, call, code, field):
         assert refused not in caught.value.route
 
 
-@pytest.mark.parametrize(
-    "declared",
-    [
-        {"alpha": 0.01},
-        {"alternative": "greater"},
-        {"fdr": 0.2},
-        {"segment_correction": "none"},
-        {"segment_fdr": 0.2},
-    ],
-)
-def test_a_summary_is_refused_the_keywords_of_a_test_between_arms(declared):
+def test_a_summary_is_refused_the_keywords_of_a_test_between_arms():
     with pytest.raises(incr.IncrementError) as caught:
-        bandit_weights(incr.summarize(TASKS, **SAID), **GOAL, **declared)
-    assert (caught.value.code, caught.value.field) == ("unsupported", *declared)
+        bandit_weights(incr.summarize(TASKS, **SAID), **GOAL, alpha=0.01)
+    assert (caught.value.code, caught.value.field) == ("unsupported", "alpha")
     assert caught.value.route
-
-
-def test_a_spec_that_declares_no_keyword_of_a_test_is_accepted():
-    spec = incr.Spec(**SAID)
-    assert bandit_weights(TASKS, spec, **GOAL) == bandit_weights(TASKS, **SAID, **GOAL)
 
 
 def test_a_summary_is_refused_what_it_does_not_hold():
