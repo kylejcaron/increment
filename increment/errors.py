@@ -195,7 +195,8 @@ def _shown(value: object) -> object:
     """
     if isinstance(value, list | tuple) and len(value) <= SHOWN:
         if all(isinstance(item, Number) for item in value):
-            return list(value) if isinstance(value, list) else tuple(value)
+            shown = [plain(item) for item in value]
+            return shown if isinstance(value, list) else tuple(shown)
     return hidden(value) if isinstance(value, Mapping | list | tuple) else plain(value)
 
 

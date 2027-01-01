@@ -360,7 +360,7 @@ def test_segments_of_all_metrics_are_selected_together_and_those_without_a_role_
         *("inconclusive", "inconclusive", "no_worse", "unavailable", "inconclusive")
     ]
     assert level(rows[1]) == close(0.05)
-    assert decide(spec, rows, FAIR).reasons == ("incomplete_scope",)
+    assert decide(spec, rows, FAIR).reasons == ("split_scope",)
 
 
 @pytest.mark.parametrize("reason", ["beyond_exact_test", "no_values"])

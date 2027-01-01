@@ -398,6 +398,12 @@ def test_a_list_longer_than_a_message_lists_is_shown_as_its_type():
     assert raised.value.value == "<list>"
 
 
+def test_a_short_list_of_huge_numbers_is_shown_as_floats_not_refused_by_the_printer():
+    with pytest.raises(incr.IncrementError) as raised:
+        Spec(by=[Fraction(10**5000, 3), 2])
+    assert raised.value.value == [math.inf, 2]
+
+
 def test_a_refusal_carries_several_values_and_never_a_units_id_or_data():
     with pytest.raises(incr.InvalidData) as raised:
         unit, seen = hidden("user-42"), {"rows": 3, "frame": object()}
