@@ -10,6 +10,7 @@ from increment.dashboard.health import CHECKS, flagged
 from increment.dashboard.layout import Page, csv_link, misfit
 from increment.dashboard.markup import Html, h
 from increment.dashboard.text import ARM_SIZES, listing
+from increment.words import on_prediction
 
 
 def _plan(result: incr.Result) -> list[str]:
@@ -50,8 +51,7 @@ def tab(page: Page, title: str) -> Html | None:
         misfit(whole.sample_ratio) if name == sizes else f"Data check out of order: {name}."
         for name in flagged(page)
     ]
-    if hero.predicted(whole):
-        said.append(incr.explain("verdict_on_prediction"))
+    said += on_prediction(whole)
     arms = listing(dict.fromkeys(row.arm for row in whole.rows))
     made = whole.provenance.get("created")
     foot = [f"{arms} vs {whole.rows[0].control_arm}", made and f"made {str(made)[:10]}"]

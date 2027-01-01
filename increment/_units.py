@@ -71,6 +71,7 @@ VOCABULARIES = (
     "increment.observational.targeting.validate",
     "increment.overlap",
     "increment.sitewide",
+    "increment.surrogate.users",
     "increment.switchback.planning.plan",
 )
 
