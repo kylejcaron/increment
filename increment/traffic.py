@@ -3,7 +3,7 @@ docs/development/methods/planning.md)."""
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import narwhals.stable.v1 as nw
 import numpy as np
@@ -23,7 +23,7 @@ class Traffic:
     """The units new on each day, and the share of them that the experiment enrolls."""
 
     new: tuple[float, ...]  # by day, the first day first, were all enrolled
-    enrolled: Mapping[int, float]  # from each day on
+    enrolled: Mapping[int, float] = field(hash=False)  # from each day on
     made: str  # the call that made it
 
     @classmethod

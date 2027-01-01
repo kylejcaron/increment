@@ -166,7 +166,13 @@ def test_a_warehouse_counts_no_unit_for_a_row_whose_id_is_nan():
 
 SHARED = SwitchbackBaseline.windows(Coin(probability=0.5, shared=True, washout=0, observe=1), 2.0)
 PAIR = incr.heterogeneity.Pair(SPEND, shares={"us": 0.2, "eu": 0.3})
-TEN_DAYS = Traffic.from_data(TEN, unit="unit", date="date")
+
+
+def read_ten(data=TEN, **given):
+    return Traffic.from_data(data, **{"unit": "unit", "date": "date"} | given)
+
+
+TEN_DAYS = read_ten()
 
 
 @pytest.mark.parametrize(
@@ -222,6 +228,9 @@ TEN_DAYS = Traffic.from_data(TEN, unit="unit", date="date")
             "enrolled",
             "enrolled=",
         ),
+        (lambda: read_ten(unit="user"), "unknown_column", "unit", "unit=<one of"),
+        (lambda: read_ten(holds=1.5), "out_of_range", "holds", "holds=<a share"),
+        (lambda: read_ten(TEN.head(0)), "out_of_range", "data", "each time a unit came"),
     ],
 )
 def test_a_refusal_names_its_code_field_and_a_route_that_answers(call, code, field, route):
