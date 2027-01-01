@@ -145,7 +145,7 @@ Rows `(YT_i, DT_i, YC_i, DC_i)` are the arm levels of numerator and denominator.
 - `n < 2`: `insufficient_replicates`, no point. Then `det = n·Σf² − (Σf)²`; `det ≤ 2^-40 · n·Σf²`, forecasts alike up to rounding as in a redrawn fit (§4.2.1): `rank_deficient`, no point.
 - point = intercept `(Σf²·Σy − Σf·Σfy) / det`. It is not shifted by the observed forecast mean.
 - `n = 2`: `insufficient_replicates`, point only.
-- Delete each replicate and refit: `a_(i)`. A zero determinant on deletion: `high_leverage`, point only.
+- Delete each replicate and refit: `a_(i)`. A determinant on deletion at most `2^-40` of its first term, as above: `high_leverage`, point only.
 - `Var = ((n−1)/n) Σ(a_(i) − ā)²`, `dof = n − 2`. `Var = 0`: `zero_spread`, point only.
 - The sum of squares is computed as `z_i = float((a_(i) − min)/(max − min))`, `z̄ = fsum(z)/n`, `F(fsum((z_i − z̄)²)) · (n−1)/n · (max − min)²`, each square formed by multiplication, not `** 2` (§10) (`met:191-204`).
 
@@ -509,7 +509,7 @@ It is not a balance test and holds no p-value. 3,443 saved diagnostic fields rep
 | Fixed-count mean and `M2` exact; test centre exact | float pipeline: 17 calls move by up to `4e-15` | `uc:69-90` |
 | Test statistic from the exact centre minus the null (fixed, ratio, adjusted, window) | using the rounded point: 18 calls move by up to `8e-15`; matters when a guardrail margin is within a few floats of the estimate | `uc:115-134` |
 | Window moments, weights, Welch dof exact; HC2 terms to 128 bits | float moments: 13 calls move, up to `6e-12`; `metric.degenerate_fits` (constant ratio) returns SE `1.3e-9` and an interval where 0.1 reports `zero_spread` | `win:63-70`, `win:406-412` |
-| Ratio and forecast fits on integer-scaled exact columns; zero tests (`zero_denominator`, `rank_deficient`, `high_leverage`, `zero_spread`) are exact equalities, but for the forecast fit's determinant (§3.2) | the same failure as the row above: an exact degeneracy becomes a tiny number (inferred for the non-window fits; measured for the window fit) | `met:48-65`, `met:207-234` |
+| Ratio and forecast fits on integer-scaled exact columns; zero tests (`zero_denominator`, `rank_deficient`, `high_leverage`, `zero_spread`) are exact equalities, but for the forecast fit's determinants (§3.2) | the same failure as the row above: an exact degeneracy becomes a tiny number (inferred for the non-window fits; measured for the window fit) | `met:48-65`, `met:207-234` |
 | Outward rounding of fixed/ratio/adjusted/window bounds, lift bounds, envelope bounds, cutoff and p-value | nearest rounding: up to `3e-15` | `uc:53-66`, `res:3648-3683` |
 | Alpha split rounded down | nearest rounding can exceed the exact share (inferred; no saved call lands on such a float) | `comp:300-338` |
 | Calendar: integer and decimal events of a step added exactly, floats by `fsum` to one float | adding float events of a step exactly instead: 8 calendar calls move by up to `3e-15` | `fcal:235-269` |

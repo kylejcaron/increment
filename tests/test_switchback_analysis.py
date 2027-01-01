@@ -1194,6 +1194,15 @@ def test_missing_data_leaves_the_other_metrics_and_arms_standing():
             METRICS[3],
             "constant_covariate",
         ),
+        # The same but for the first block, without which no slope is left.
+        (
+            {
+                "forecast": pl.col("cycle") * 11.1
+                + pl.when(cycle=0).then(2.9).otherwise(0.7) * pl.col("arm").ne("a").cast(pl.Float64)
+            },
+            METRICS[3],
+            "high_leverage",
+        ),
     ],
 )
 def test_a_row_says_why_a_number_is_missing(change, metric, reason):
