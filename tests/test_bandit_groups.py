@@ -1019,6 +1019,17 @@ def test_converting_pandas_units_to_polars_needs_no_pyarrow(monkeypatch):
     assert table["plan"].to_list() == ["pro", None]
 
 
+def test_arms_keep_their_float_type_when_converted_from_an_empty_table():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    units = pd.DataFrame({"id": pd.array([], dtype="Int64"), "plan": pd.array([], dtype="string")})
+
+    table = w.to_frame(units, backend="polars")
+
+    assert table["a"].dtype == pl.Float64
+    assert table["b"].dtype == pl.Float64
+    assert table["segment"].dtype == pl.String
+
+
 def test_converting_a_units_table_with_an_index_keeps_only_its_columns():
     w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
     units = pd.DataFrame({"id": [7, 8], "plan": ["pro", "free"]}, index=[5, 9])
