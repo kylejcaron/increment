@@ -214,8 +214,7 @@ class IndexCheck(Printed):
         gaps = self._experiment_gaps(scale)
         if len(gaps) < _NEW_FEWEST:
             return None
-        weights = self._unit_weights(scale)
-        _, mean, lower, upper, *_ = _pooled(gaps, self.alpha, None, weights)
+        _, mean, lower, upper, *_ = _pooled(gaps, self.alpha, None)
         y, se = np.array(gaps).T
         df = len(gaps) - 1
         spread = math.sqrt(_spread_mean((y - mean) ** 2, se**2, df))
