@@ -2384,6 +2384,28 @@ def test_a_funnel_from_the_log_is_the_funnel_of_its_users_copy(con):
     assert_same(found, incr.analyze(copy, arm="arm", control="a", metrics=funnel), but=OF_EVENTS)
 
 
+@pytest.mark.cloud
+def test_a_funnel_of_twelve_steps_by_three_segments_is_summed_as_its_users_are(con):
+    """About the longest statement that a user sends: each warehouse must be able to plan it."""
+    users, cuts = con.table("step_users"), {"one": "s04", "two": "s08", "three": "s12"}
+    users = users.mutate(
+        **{name: ibis.ifelse(users.user <= last, "first", "second") for name, last in cuts.items()}
+    )
+    steps, before = {}, None
+    for i, kind in enumerate(("view", "cart", "buy", "review") * 3):
+        before = kind_of(con, kind, days=7, after=before)
+        steps[f"step_{i}"] = before
+    given = {"unit": "user", "arm": "arm", "exposed": "seen"}
+    data = incr.Exposures(users, measures=steps, **given, **STEP_DAYS)
+    spec = incr.Spec(control="a", metrics=incr.funnel(*steps))
+    summary = incr.summarize(data, spec, by=[*cuts])
+    for cut in (None, "two"):
+        asked = {"by": cut, "control": "a", "metrics": incr.funnel(*steps)}
+        copy = data.units(incr.Spec(**asked)).to_polars()
+        expected = incr.analyze(copy, arm="arm", **asked)
+        assert_same(incr.analyze(summary, **asked), expected, but=(*OF_EVENTS, "no_events"))
+
+
 def test_a_ratio_of_two_occurrences_out_of_order_is_read_and_told(con):
     funnel = incr.funnel(
         "viewed", "bought", "carted", "paid"
