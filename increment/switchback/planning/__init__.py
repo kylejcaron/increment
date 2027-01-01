@@ -28,7 +28,7 @@ from increment.switchback.planning.unusable import (
 from increment.switchback.row import FEW_WINDOWS
 
 FEW_REPEATS = 10  # units or cycles of a pilot, below which a plan says how far off it can be
-FEW_DRAWS = 7  # of own orders at 0.5, up to which the formula was measured over 0.03 too high
+FEW_DRAWS = 7  # of paired orders, up to which the formula was measured well above the test
 
 __all__ = ["Baseline", "SwitchbackPlan", "baseline", "solve", "unusable_chance"]
 
@@ -304,7 +304,7 @@ def _off_test(spread: Orders, design: Design) -> tuple[Note, ...]:
         return ()
     details = {"probability": 0.5 if uneven else None}
     few = "at so few draws the test can find far less than this plan says: see the guide's table"
-    message = few if draws <= FEW_DRAWS else NOTES["power_off_test"]
+    message = few if law.paired and draws <= FEW_DRAWS else NOTES["power_off_test"]
     return (Note("power_off_test", message, details=details),)
 
 

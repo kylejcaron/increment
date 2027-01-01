@@ -109,7 +109,7 @@ Where the formula was measured more than 0.03 away from the test, the plan carri
 7. Solve `power(nc) = want` for `nc`, then `(n - nc² a) x² - 2 nc² b x - nc² c = 0` for the smaller root, by the form that does not cancel (`sbp:924-950`, `sbp:964-986`).
 8. Answer the **first float** at which the published power reaches the target (`sbp:989-1059`). None in range: `unattained` at a domain end, else `unrepresentable`.
 
-**2.1.4 Smallest size** (`sbp:1361-1452`). A size at which the law cannot reach the level is not answered: the search goes on past it, as reach only grows with size. `δ` at or on the wrong side of the null → `non_favorable_effect`; two-sided accepts either side. No power at `n = 2` → that reason. Independent: the smallest `n` in [2, 2^53] by doubling and bisection; power rises with `n`.
+**2.1.4 Smallest size** (`sbp:1361-1452`). A size at which the law cannot reach the level is not answered: the search goes on past it, as reach only grows with size. `δ` at or on the wrong side of the null → `non_favorable_effect`; two-sided accepts either side. No power at `n = 2` → that reason. Independent: where p-values come in steps (§2.1.1) power need not rise at every `n`. Doubling and bisection find the first `n` with the power at `α` itself, and up to 256 sizes from there are tried in turn with the stepped level; none → `search_limit`. A shared fixed count, whose usable schedules can take far longer, goes on by doubling and bisection after that walk.
 
 Shared: power is `cond(n) A(n)` and `A` is not monotone. Let `both(n) = 1 - p^n - q^n`. Start at the first `n` with `cond·both ≥ target - 1e-9`, then try up to 4,096 sizes in order; none → `search_budget_exhausted` (`sbp:1319-1358`, `sbp:1413-1420`).
 
