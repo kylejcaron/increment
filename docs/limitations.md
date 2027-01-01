@@ -163,7 +163,7 @@ What a check cannot show:
 - A clean check of few or small experiments shows little; read the interval of the gap.
 - A failed condition apart from a small history, since the fitted weights' own error is a gap too.
 - Gaps with heavy tails, which the average's interval takes as Normal.
-- Where exactly a new experiment's gap will fall. The allowance beside a verdict held it 92 to 99 times in 100 in a simulation, least often with 30 past experiments or more that differ by about half their own error.
+- Where exactly a new experiment's gap will fall. The allowance beside a verdict held it 98 of 100 or more with four past experiments, and 95 of 100 with thirty; least, 92 of 100 with a hundred past experiments that differ by half their own error.
 
 ### Priors
 

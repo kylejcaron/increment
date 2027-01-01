@@ -119,7 +119,7 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 m ± sqrt(h² + t² · S̄)
 ```
 
-on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: [simulated](#the-checks-of-an-index), it held a further experiment's gap 0.92 to 0.99 of the time. Where the gaps are equal to rounding, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
+on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: [simulated](#the-checks-of-an-index), it held a further experiment's gap 0.98 or more of the time with four past experiments, and 0.95 with thirty. Where the gaps are equal to rounding, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
 
 **The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ r²/(v+t)`, `r` the residuals of the average and `F` the chi-square cdf (`slope.spread_mean`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
 
@@ -321,7 +321,7 @@ Seed 0, run at commit `94bad4600`, with [simulate_index_checks.py](https://githu
 
 Small, unequal experiments stay a little above 0.05. With tenths taken from 20 users in each arm their uneven share reached 0.072, which is why a tenth needs 50. A gap that is the same in every tenth is for the average to show, and a bend that both arms share cancels.
 
-**Other users.** An index fitted on 2,500 users and checked on 2,500 alike, 5,000 times: the level's interval left out zero in 0.045 ±0.003 with Normal columns, and the weights' intervals in 0.044 to 0.054 with Normal columns, the guide's shop or lognormal spend, but for the weight of lognormal spend, 0.066 ±0.004. The numbers of one check move together: two or more of its four left out zero in 0.019 to 0.070 of checks.
+**Other users.** An index fitted on 2,500 users and checked on 2,500 alike, 5,000 times: the level's interval left out zero in 0.045 ±0.003 with Normal columns, and the weights' intervals in 0.044 to 0.054 with Normal columns, the guide's shop or lognormal spend, but for the weight of lognormal spend, 0.066 ±0.004. The numbers of one check move together: two or more of its four weights, the constant included, left out zero in 0.068 ±0.006 of checks for shop users, as `python -m validation surrogate_checks` measures.
 
 **The allowance for a new experiment.** How often it held the gap of a further experiment, 5,000 runs a cell, a simulation error of 0.001 to 0.004. Columns are the spread between experiments over the error of one; the first number is for past experiments of one size, the second for sizes from 800 to 80,000 users.
 
