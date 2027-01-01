@@ -220,7 +220,7 @@ def _shares(
             near="Ordinary experiments",
             tried="Ten ordinary experiments: how often does the range of the total hold its truth?",
             right="95%",
-            verdict="too high",
+            verdict="a little high",
         ),
     },
 )
@@ -265,7 +265,10 @@ def precise(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "86.5%",
             near="A few very large effects",
             also=((LIMITS, "held 86.5%"), (LATER, "held 86.5%")),
-            tried="100 very large effects among the experiments: how often does the range of the total hold its truth?",
+            tried=(
+                "100 experiments, a few with very large effects, arms of 9,000 to 1,000: "
+                "how often does the range of the total hold its truth?"
+            ),
             right="95%",
             verdict="too low",
         ),
@@ -303,7 +306,10 @@ def large_winners(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "94.5%",
             near="Uneven arms",
             also=((LIMITS, "the next difference held 94.5%"),),
-            tried="100 experiments with uneven arms: how often does the range of the next difference hold its truth?",
+            tried=(
+                "100 experiments, arms of 9,000 to 1,000: "
+                "how often does the range of the next difference hold its truth?"
+            ),
             right="95%",
             verdict="right",
         ),
@@ -313,7 +319,10 @@ def large_winners(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "93.0%",
             near="Uneven arms",
             also=((LIMITS, "the average lift held 93.0%"),),
-            tried="100 experiments with uneven arms: how often does the range of the average lift hold its truth?",
+            tried=(
+                "100 experiments, arms of 9,000 to 1,000: "
+                "how often does the range of the average lift hold its truth?"
+            ),
             right="95%",
             verdict="a little low",
         ),
@@ -347,12 +356,13 @@ def with_looks(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 
 SECTIONS = (
     Section(
-        "Track record: does a launch's range hold the truth?",
-        "We ran {runs} programmes for each setting on the page. Each programme analyses its "
-        "experiments, saves them and reads the record. A range holds when it contains the truth; "
-        "the method note in section 10 says what was measured.",
+        "Track record: how often do its ranges hold the truth?",
+        "We made up {runs} programmes of experiments where we know every true effect. Each "
+        "experiment has 10,000 users and is analyzed, saved and read back by the record. An "
+        "experiment launches when its analysis finds it better, and then counts 20,000 units.",
         (ordinary, precise, large_winners, uneven_arms, with_looks),
-        "In a few very large effects the truth was above the total's range in {total above} of "
-        "programmes and below it in {total below}.",
+        "With a few very large effects at arms of 9,000 to 1,000, the truth was above the total's "
+        "range in {total above} of programmes and below it in {total below}: the total errs low "
+        "there.",
     ),
 )
