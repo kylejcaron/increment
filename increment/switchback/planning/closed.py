@@ -104,7 +104,7 @@ class Orders:
         law = self.law
 
         def smallest(units: int | None, cycles: int) -> float:
-            return redraw.smallest_p(law, self.arm, units, cycles, test.side)
+            return redraw.planned_p(law, self.arm, units, cycles, test.side)
 
         # The smallest p-value only falls with size, and its exact count grows with the draws.
         cycles = min(design.cycles, DRAWS)

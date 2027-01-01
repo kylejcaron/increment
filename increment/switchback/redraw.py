@@ -229,6 +229,53 @@ def smallest_p(law: Law, arm: str, units: int | None, cycles: int, side: str) ->
     return _fixed_least(law.controls, law.treated_periods[arm], draws, side)
 
 
+TYPICAL = 21  # schedules whose own smallest p a plan of several arms of a fixed count reads
+TRIED = 400  # candidates, of which the first TYPICAL that can be analysed are read
+
+
+def planned_p(law: Law, arm: str, units: int | None, cycles: int, side: str) -> float:
+    """The smallest p-value to expect of a size before its schedule is drawn.
+
+    `smallest_p`, but for several arms of a fixed count: the analysis holds the other arms' places
+    and counts the schedules left, which depend on the schedule that ran. Where they are listed,
+    this is the median over a few schedules drawn from the law: most reach a level above it.
+    """
+    draws = cycles if law.shared else units * cycles
+    several = len(law.treatments) > 1 and not law.paired
+    if not several or (
+        math.comb(law.controls + law.treated_periods[arm], law.controls) ** draws > ENUMERATED
+    ):
+        return smallest_p(law, arm, units, cycles, side)
+    counts = tuple(law.treated_periods[one] for one in law.treatments)
+    return _typical(law.controls, counts, law.treatments.index(arm), draws)[side]
+
+
+@lru_cache(maxsize=256)  # a search asks the same sizes again and again
+def _typical(controls: int, counts: tuple[int, ...], at: int, draws: int) -> Mapping[str, float]:
+    """The median of the analysis' own smallest p over drawn schedules, by side. It depends on the
+    draws alone, whether they are units' or shared cycles."""
+    arms = tuple(str(i) for i in range(len(counts)))
+    law = Law(
+        scheme="fixed_count",
+        shared=False,
+        periods=controls + sum(counts),
+        control="",
+        treatments=arms,
+        treated_periods=dict(zip(arms, counts, strict=True)),
+    )
+    row = np.repeat(np.arange(len(arms) + 1, dtype=np.int8), (controls, *counts))
+    tried = np.random.default_rng(START).permuted(np.tile(row, (TRIED, draws, 1)), axis=2)
+    control = (tried == 0).sum(axis=1)
+    ran = np.ones(TRIED, bool)
+    for code_ in range(1, len(arms) + 1):
+        treated = (tried == code_).sum(axis=1)
+        ran &= ~schedule.unsupported(treated, control, draws).any(axis=-1)
+    units = tuple(str(i) for i in range(draws))
+    found = [least(Panel(law, units, 1, one[:, None, :]), arms[at]) for one in tried[ran][:TYPICAL]]
+    # Where no schedule can be analysed, no test can reject.
+    return {side: float(np.median([p[side] for p in found])) if found else 1.0 for side in SIDES}
+
+
 def advice(
     law: Law, arm: str, units: int | None, cycles: int, side: str, level: float
 ) -> dict[str, float | int | None]:
@@ -247,7 +294,7 @@ def advice(
         enough, law = True, replace(law, probability_ct=0.5)
         plan["probability"] = 0.5
     more = cycles
-    while smallest_p(law, arm, units, more, side) >= level:  # it falls as the cycles grow
+    while planned_p(law, arm, units, more, side) >= level:  # it falls as the cycles grow
         more += 1
     if more > cycles:
         return plan | {"cycles": more}
