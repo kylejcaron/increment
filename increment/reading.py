@@ -8,7 +8,6 @@ docs/development/methods/plain.md.
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
-from decimal import Decimal
 from functools import partial
 
 import narwhals as nw
@@ -18,7 +17,7 @@ from scipy import special
 
 from increment import _units
 from increment.cells import Arms, Needs, Note, Reading, Slice, Trigger
-from increment.columns import as_values, holds, open_table, spelling_route
+from increment.columns import holds, open_table, spelling_route
 from increment.design import in_order
 from increment.errors import SHOWN, listed, refuse
 from increment.metrics import Metric, written
@@ -174,6 +173,7 @@ def unit_table(data: object, spec: Spec, needs: Mapping[str, Needs]) -> UnitTabl
 def _decimals_as_floats(data: object, spec: Spec, needs: Mapping[str, Needs]) -> object:
     """The table with each decimal column that `needs` alone name as the nearest floats, as a
     warehouse hands it over. Through text: a direct cast can be a last digit off.
+    Decimals held as objects are read from their text anyway.
     """
     frame = open_table(data)
     measured = {name for metric in spec.metrics or () for name in metric.columns}
@@ -181,17 +181,9 @@ def _decimals_as_floats(data: object, spec: Spec, needs: Mapping[str, Needs]) ->
     floats = [
         nw.col(name).cast(nw.String).cast(nw.Float64)
         for name in frame.columns
-        if name in asked and _is_decimal(frame[name])
+        if name in asked and frame[name].dtype == nw.Decimal
     ]
     return frame.with_columns(floats).to_native() if floats else data
-
-
-def _is_decimal(column: nw.Series) -> bool:
-    if column.dtype != nw.Object:
-        return column.dtype == nw.Decimal
-    # Decimals alone: any other mix is the reader's to read or refuse.
-    values = [x for x in as_values(column) if x is not None]
-    return bool(values) and all(isinstance(x, Decimal) for x in values)
 
 
 def _summed(table: UnitTable, needs: Mapping[str, Needs]) -> list[Metric]:

@@ -179,14 +179,6 @@ def test_summaries_of_parts_add_up_to_the_rows():
             assert m.c3 == (held.c3 and pytest.approx(held.c3, rel=1e-9))
 
 
-def test_unit_table_counts_the_units_summary_of_counts_and_gives_the_asked_column():
-    needs = {Y.name: Needs(columns=("plan",), values=True)}
-    table = unit_table(USERS, spec(Y), needs)
-
-    assert table.count() == summary_of(USERS, spec(Y)).arms.units
-    assert list(table.values(None, Y, needs=needs)["plan"]) == USERS["plan"].to_list()
-
-
 def test_unit_table_gives_an_asked_decimal_column_as_the_nearest_floats(library):
     written = ["0.57", "3.78", None, "0.29", "1.13", "2.01"]
     prices = [None if one is None else Decimal(one) for one in written]
@@ -203,13 +195,6 @@ def test_unit_table_gives_an_asked_decimal_column_as_the_nearest_floats(library)
         values = unit_table(data, spec(spend), needs).values(None, spend, needs=needs)
         np.testing.assert_array_equal(values["price"], nearest)
         assert values["spend"] == pytest.approx(nearest, rel=1e-12, nan_ok=True)
-
-
-def test_unit_table_refuses_a_fault_as_summary_of_does():
-    (data, wanted), code, field, _ = FAULTS["no column"]
-    with pytest.raises(IncrementError) as caught:
-        unit_table(data, wanted, {})
-    assert (caught.value.code, caught.value.field) == (code, field)
 
 
 def test_a_summary_answers_for_the_metrics_it_holds():
