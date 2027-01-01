@@ -1664,6 +1664,65 @@ def test_one_table_of_midnights_in_a_zone_begins_on_one_day_as_traffic_and_as_ba
     assert "different_start" not in [note.code for note in plan.notes]
 
 
+THREE = incr.Spec(
+    metrics=[incr.conversion("bought", days=7)],
+    design=incr.Randomized(allocation={"control": 0.5, "a": 0.25, "b": 0.25}),
+    control="control",
+)
+LOOKED = incr.Spec(
+    metrics=[incr.conversion("bought", days=7)],
+    sequential=incr.Sequential(method="asymptotic", looks=14),
+    design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
+    control="control",
+)
+
+
+@pytest.mark.parametrize(
+    ("spec", "units", "pilot"),
+    [
+        (None, 14_001, 160),
+        (LOOKED, 14_001, 160),
+        (THREE, 14_001, 160),
+        (WITH_GUARD, 14_001, 160),  # waits 13: week 3 here is the first with 8 days of entry
+    ],
+    ids=["read once", "looks", "three arms", "guardrail"],
+)
+def test_a_size_is_not_one_that_an_earlier_week_which_failed_brings(spec, units, pilot):
+    """A tenth buy on day 1 and seven in ten after it: week 2's size is in on day 1, when the run
+    would end in week 1, whose units cannot find the lift. One unit more brings in day 2."""
+    table = bought_log(buyers=(2,) + (14,) * 27)
+    baseline = Baseline.from_data(table, BOUGHT, **DAILY_PLAN)
+    asked = {} if spec is None else {"spec": spec, "metric": "bought"}
+    traffic = incr.Traffic.weekly(98_000)  # 14,000 new users a day
+    found = incr.sample_size(baseline, lift=0.06, traffic=traffic, **asked)
+    assert (found.n_total, found.pilot_units, spans(found)) == (units, pilot, [])
+    for read in (
+        incr.power(baseline, lift=0.06, traffic=traffic, n_total=found.n_total, **asked),
+        incr.power(baseline, lift=0.06, traffic=traffic, weeks=math.ceil(found.days / 7), **asked),
+    ):
+        assert read.power >= 0.8 and spans(read) == []
+
+
+def test_a_week_is_passed_over_when_its_size_does_not_fit_it():
+    """So large a lift is found by fewer users than give it without noise: week 2's 70 users have
+    the power, but its size is 96."""
+    first = (pl.col("user_id") % 20 == 0) & (pl.col("day") < START + timedelta(days=8))
+    table = bought_log(buyers=(0,) * 28).with_columns(
+        y=pl.when(first)
+        .then(30.0)
+        .when(pl.col("day") < START + timedelta(days=8))
+        .then(1.0)
+        .otherwise(1.0 + pl.col("user_id") % 2)
+    )
+    metric = incr.mean("y")
+    baseline = Baseline.from_data(table, metric, **DAILY_PLAN)
+    cut = table.filter(pl.col("day") < START + timedelta(days=21))
+    today = Baseline.from_data(cut, metric, **DAILY_PLAN)
+    found = incr.sample_size(baseline, lift=8, traffic=incr.Traffic.weekly(35))
+    alone = incr.sample_size(today, lift=8)
+    assert (found.pilot_units, found.n_total, spans(found)) == (420, alone.n_total, [])
+
+
 def spent_log_in_a_warehouse(table, measures, recorded=42, **columns):
     """The rows of `table` as a log whose events are those of the first `recorded` days."""
     held = [pl.col("exposed_on").first(), *(pl.col(name).first() for name in columns)]
