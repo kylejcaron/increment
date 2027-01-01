@@ -256,7 +256,7 @@ Plan(n_total=68482, n_control=34241, n_treatment=34241, lift=0.05 (+5%), power=0
 [0.188, 0.076, 0.059, 0.051, 0.045, 0.042, 0.039, 0.036]
 ```
 
-`sample_size` takes the first week, counted up, whose own users have the power and are as many as the size. `power` and `mde` take the week the run lasts. The plan prints that week and its numbers inside `days`, as `baseline of week 4: rate 0.127`. A run of the size found reads back with `n_total=` or `weeks=` alike.
+`sample_size` takes the first week, counted up, whose own users have the power and are as many as the size. `power` and `mde` take the week the run lasts. The plan prints that week and its numbers inside `days`, as `baseline of week 5: rate 0.158` above. A run of the size found reads back with `n_total=` or `weeks=` alike.
 
 - A past table shorter than the plan, or a week with too few users, gives the nearest week that can be read, with the note `baseline_span`. At most 12 weeks are read.
 - For a metric with a window, weeks stop at the last day on which every column of the metric has a value, as where revenue arrives some days late.

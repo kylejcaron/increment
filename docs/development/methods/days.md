@@ -413,7 +413,7 @@ Each step was replaced by its plain float version and the proof run again; the t
 | correctly rounded sums, exact Bernoulli variances, Fieller, clamps, conservative division, the quantile by the tail | 0 | 3.7e-13 | |
 | the running total by exact sums (the other way round) | 0 | 6.7e-14 | about 5,200 values change a last digit |
 
-- *Exact sums.* Whole windows and all moments are correctly rounded sums (plain §1.4), so row order does not matter. The sums by day of entry of a plan's weeks are the one exception: they agree with the correctly rounded ones to about 1e-12.
+- *Exact sums.* Whole windows and all moments are correctly rounded sums (plain §1.4), so row order does not matter. The sums by day of entry of a plan's weeks are an exception too: they agree with the correctly rounded ones to about 1e-12.
 - *The running total is the exception*: added day by day in plain floats, starting at +0.0 (`fm:1203-1209`). The last day of an as-of series can differ from the whole window in the last digit. Exact sums there change the last digit only.
 - *Warehouse sums* are DuckDB's and not correctly rounded; with one thread they repeat, and agree with exact sums to 2e-14 relative here.
 - *Whole-number days* are subtracted without wrapping (`fp:435-450`; `edge.day_index_extremes`).
