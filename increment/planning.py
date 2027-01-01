@@ -30,6 +30,7 @@ from increment.closed_form import (
 from increment.days import wait_of, windowed
 from increment.design import Randomized, Sequential
 from increment.errors import (
+    OutOfRange,
     check_count,
     check_fraction,
     check_number,
@@ -44,6 +45,7 @@ from increment.numerics import UNIT
 from increment.pilot import (
     Entries,
     Pilot,
+    entry_cut,
     fields_of,
     held_weeks,
     refuse_other,
@@ -494,7 +496,13 @@ def sample_size(
     sizes = _periods(baseline, allocation, units=units, cycles=cycles)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
     request = Request(question="size", power=power, **asked, **sizes, **effect)
-    return _dated(request, _answer(request), traffic)
+    entries = getattr(baseline, "entries", None)
+    if traffic is None or entries is None:
+        return _dated(request, _answer(request), traffic)
+    wait = _wait(baseline, request.spec, request.metric) or 0
+    request, plan, week, reason = _scanned(request, traffic, wait)
+    plan = _dated(request, plan, traffic)
+    return _rested(plan, entries, traffic, week, week_of(plan.days), reason)
 
 
 def power(  # noqa: PLR0913
@@ -914,12 +922,60 @@ def _on_a_week(
                 break
         else:
             return request, plan, None, reason
-    pilot = replace(found["pilot"], waits=baseline.pilot.waits)
+    request = _on_the_week(request, found)
+    return request, replace(_answer(request), _week=(number, request.baseline)), number, reason
+
+
+def _on_the_week(request: Request, found: Mapping[str, object]) -> Request:
+    """The question asked of the baseline of a week, whose fields these are."""
+    pilot = replace(found["pilot"], waits=request.baseline.pilot.waits)
     rested = Baseline(**found | {"pilot": pilot})
     request = replace(request, baseline=rested)
     if request.typed and request.typed[0] == "diff":  # its lift is of the week's average
         request = replace(request, **_effect(rested, None, request.typed[1], margin=False))
-    return request, replace(_answer(request), _week=(number, rested)), number, reason
+    return request
+
+
+def _scanned(
+    request: Request, traffic: Traffic, wait: int
+) -> tuple[Request, Plan, int | None, str | None]:
+    """The size on the first week, counted up, whose own units have the power asked, and on the
+    last week read when none has: the request, its plan, the week, and why no week was read.
+    """
+    entries, metric = request.baseline.entries, request.baseline.pilot.metric
+    chosen, reason = None, None
+    for number in held_weeks(entries, wait):
+        cut = entry_cut(number, wait)
+        if traffic.days is not None and cut > traffic.days:
+            reason = f"the traffic read holds {traffic.days} days, fewer than the {cut} of week "
+            reason += str(number)
+            break
+        found = read_week(entries, metric, number, wait)
+        if isinstance(found, str):
+            reason = found
+            continue
+        chosen = number, _on_the_week(request, found)
+        if _holds(chosen[1], traffic.units_by(cut)):
+            break
+    if chosen is None:
+        # No week at all: the first one says why.
+        reason = reason or read_week(entries, metric, week_of(wait + 1), wait)
+        return request, _answer(request), None, reason
+    number, request = chosen
+    return request, replace(_answer(request), _week=(number, request.baseline)), number, None
+
+
+def _holds(request: Request, units: int) -> bool:
+    """Whether an experiment of `units` units in all has the power that a size is asked for."""
+    asked = {"share": request.share, "others": request.others}
+    if units < _fewest_total(asked):
+        return False
+    sizes = _divided(asked, min(units, MOST_UNITS))
+    try:
+        plan = _answer(replace(request, question="power", power=None, **sizes))
+    except OutOfRange:  # too few units for the test: the size has to say what else is wrong
+        return False
+    return plan.power >= request.power
 
 
 def _rested(
@@ -930,22 +986,34 @@ def _rested(
     asked: int,
     reason: str | None,
 ) -> Plan:
-    """The dated plan with a note when the week it rests on is not the one it runs."""
-    if reason is None and week == asked:
-        return plan
-    if reason is None:
+    """The dated plan with notes on a week other than the one it runs, and on traffic counted from
+    another day than the baseline.
+    """
+    notes = []
+    if reason is not None or week != asked:
+        if reason is None:
+            message = (
+                f"the baseline covers {week} of the plan's {asked} weeks, so its power may differ: "
+                f"read a past table of {asked} weeks"
+            )
+        else:
+            used = "the whole past table" if week is None else f"week {week}"
+            message = (
+                f"week {asked} of the baseline could not be read: {reason}; {used} is used, so its "
+                "power may differ"
+            )
+        notes.append(Note("baseline_span", message, details={"week": asked, "used": week}))
+    first, start = traffic._first, entries.first
+    if first is not None and start is not None and first != start:
         message = (
-            f"the baseline covers {week} of the plan's {asked} weeks, so its power may differ: "
-            f"read a past table of {asked} weeks"
+            f"the traffic is counted from {first} and the baseline from {start}, so each week pairs "
+            "users of other days; this is expected for an earlier experiment's control, and a "
+            "mistake if one table was filtered to another day"
         )
-    else:
-        used = "the whole past table" if week is None else f"week {week}"
-        message = (
-            f"week {asked} of the baseline could not be read: {reason}; {used} is used, so its "
-            "power may differ"
+        notes.append(
+            Note("different_start", message, details={"traffic": first, "baseline": start})
         )
-    note = Note("baseline_span", message, details={"week": asked, "used": week})
-    return replace(plan, notes=(*plan.notes, note))
+    return replace(plan, notes=(*plan.notes, *notes)) if notes else plan
 
 
 def _unit(words: Sequence[str], function: str) -> object:

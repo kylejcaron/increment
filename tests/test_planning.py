@@ -1571,6 +1571,79 @@ def test_a_covariate_filled_with_its_mean_plans_on_the_whole_table():
     )
 
 
+def test_a_week_past_a_measures_last_recorded_day_leaves_out_who_the_whole_table_would():
+    """`active` is recorded for 21 days: who entered too late to be seen is not a user lost."""
+    recorded = pl.col("day") < START + timedelta(days=21)
+    table = spent_log().with_columns(active=pl.when(recorded).then("active"))
+    metric = incr.retention("active", 7, missing="zero")
+    whole = Baseline.from_data(table, metric, **DAILY_PLAN)
+    cut = table.filter(pl.col("day") < START + timedelta(days=35))
+    today = Baseline.from_data(cut, metric, **DAILY_PLAN)
+    found = incr.power(whole, lift=0.01, traffic=WEEK, weeks=5)
+    same = incr.power(today, lift=0.01, n_total=found.n_total)
+    assert (found.power, found.pilot_units) == (
+        pytest.approx(same.power, rel=1e-9),
+        same.pilot_units,
+    )
+
+
+WITH_GUARD = incr.Spec(
+    metrics=[
+        incr.conversion("bought", days=7, role="primary", better="higher"),
+        incr.conversion(
+            "bought", days=14, role="guardrail", better="higher", margin_lift=0.5, name="late"
+        ),
+    ]
+)
+# Days 9 to 15 bring no buyer, so week 3's rate falls below what its units can show.
+DIPPING = (10,) + (3,) * 6 + (4,) + (0,) * 7 + (1,) * 6 + (0,) + (2,) * 6
+
+
+@pytest.mark.parametrize(
+    ("buyers", "spec", "traffic", "units", "days", "rate"),
+    [
+        (None, None, QUICK, 300, 21, 66 / 300),  # 15 days of entry
+        (None, WITH_GUARD, QUICK, 300, 28, 66 / 300),  # the plan waits 13: 15 days of entry again
+        (DIPPING, None, incr.Traffic.weekly(32_900), 160, 14, 32 / 160),  # week 2, not week 4
+    ],
+)
+def test_a_size_is_found_on_the_first_week_counted_up_that_holds_it(
+    buyers, spec, traffic, units, days, rate
+):
+    table = bought_log(**({"buyers": buyers} if buyers else {}))
+    baseline = Baseline.from_data(table, BOUGHT, **DAILY_PLAN)
+    asked = {} if spec is None else {"spec": spec, "metric": "bought"}
+    found = incr.sample_size(baseline, lift=0.06, traffic=traffic, **asked)
+    alone = incr.sample_size(Baseline.conversion(rate), lift=0.06, **asked)
+    assert (found.pilot_units, found.days, found.n_total) == (units, days, alone.n_total)
+    assert spans(found) == []
+
+
+def test_a_pilot_shorter_than_the_plan_and_traffic_from_another_day_are_said():
+    short = bought_log().filter(pl.col("day") < START + timedelta(days=14))  # weeks 1 and 2
+    plan = incr.sample_size(
+        Baseline.from_data(short, BOUGHT, **DAILY_PLAN), lift=0.06, traffic=QUICK
+    )
+    assert (plan.pilot_units, plan.days, spans(plan)) == (160, 21, [(3, 2)])  # E = 10: 3 weeks
+    entries = pl.DataFrame(  # 2,500 new users a day for 84 days, as QUICK
+        {"user_id": np.arange(2_500 * 84), "day": np.repeat(np.arange(84), 2_500)}
+    ).with_columns(day=pl.lit(START) + pl.duration(days="day"))
+    earlier = entries.with_columns(pl.col("day") - timedelta(days=7))
+    baseline = Baseline.from_data(bought_log(), BOUGHT, **DAILY_PLAN)
+    aligned, shifted = (
+        incr.sample_size(
+            baseline,
+            lift=0.06,
+            traffic=incr.Traffic.from_data(one, unit="user_id", date="day"),
+        )
+        for one in (entries, earlier)
+    )
+    same = (aligned.n_total, aligned.days, aligned.pilot_units)
+    assert (shifted.n_total, shifted.days, shifted.pilot_units) == same
+    codes = [[note.code for note in one.notes] for one in (aligned, shifted)]
+    assert ("different_start" in codes[0], "different_start" in codes[1]) == (False, True)
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("picked", [1.0, 0.5])
 def test_clusters_still_waiting_are_not_clusters_without_a_value(picked):

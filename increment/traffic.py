@@ -5,6 +5,7 @@ table of entry events. A plan's days are worked out here (docs/development/metho
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date as Date
 from numbers import Integral, Real
 from typing import NoReturn
 
@@ -32,6 +33,8 @@ class Traffic:
     # From each day on, the share of the traffic in the experiment.
     enrolled: Mapping[int, float] = field(default_factory=lambda: {1: 1.0})
     holds: float = 1.0  # the share of the traffic that the table read held
+    # the first day of the rows read, when they are dates; None when typed
+    _first: Date | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         keep(self, enrolled=_shares(self.enrolled), holds=_share("holds", self.holds, HOLDS))
@@ -112,8 +115,8 @@ class Traffic:
         # Both before any row is read, or any query sent.
         holds, shares = _share("holds", holds, HOLDS), _shares(enrolled)
         read = _stored if source_of(data) else _in_memory
-        days, new = read(data, unit, date)
-        return cls(new=_daily(days, new, holds), enrolled=shares, holds=holds)
+        days, new, first = read(data, unit, date)
+        return cls(new=_daily(days, new, holds), enrolled=shares, holds=holds, _first=first)
 
     def __repr__(self) -> str:
         if self.per_week is None:
@@ -225,9 +228,9 @@ def _shares(value: object) -> dict[int, float]:
     return shares
 
 
-def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray]:
+def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray, Date | None]:
     """Each unit's first day, then the last day of any row; each first day comes with 1 new unit and
-    the last day with 0.
+    the last day with 0. Then the first of those days, when they are dates.
     """
     frame = open_table(data)
     for role, name in (("unit", unit), ("date", date)):
@@ -240,20 +243,28 @@ def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarr
     column = frame[date]
     if getattr(column.dtype, "time_zone", None):  # on its day in UTC, as a warehouse counts it
         column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
-    day = entry_line(column, "date").number.astype(np.int64)
+    line = entry_line(column, "date")
+    day = line.number.astype(np.int64)
     unit_of = numbered(frame[unit])
     first = np.full(unit_of.max() + 1, np.iinfo(np.int64).max)
     np.minimum.at(first, unit_of, day)
-    return np.append(first, day.max()), np.append(np.ones(len(first)), 0.0)
+    days, new = np.append(first, day.max()), np.append(np.ones(len(first)), 0.0)
+    return days, new, _first_date(line.kind, day)
 
 
-def _stored(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray]:
+def _stored(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray, Date | None]:
     """The same from a warehouse, whose unit counts the new units of each day."""
     found = _units.require(source_of(data), "traffic")(data, unit, date)
     if not len(found):
         _refuse_empty()
-    column = nw.from_native(found["day"], series_only=True)
-    return entry_line(column, "date").number.astype(np.int64), found["new"].to_numpy()
+    line = entry_line(nw.from_native(found["day"], series_only=True), "date")
+    day = line.number.astype(np.int64)
+    return day, found["new"].to_numpy(), _first_date(line.kind, day)
+
+
+def _first_date(kind: str, day: np.ndarray) -> Date | None:
+    """The first of days counted from 1970, when they are dates."""
+    return np.datetime64(int(day.min()), "D").item() if kind == "dates" else None
 
 
 def _refuse_empty() -> None:

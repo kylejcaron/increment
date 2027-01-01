@@ -122,9 +122,10 @@ def _by_entry(
 ) -> dict[int, tuple[Moments, Cubes, int]]:
     """By day of entry up to `edge_day`: the moments and cubes of one arm's units with a value, and
     its units assigned. These sums are added as they come, not correctly rounded.
+
+    In memory a unit without a value is one whose window is not over, which is not one assigned.
     """
     rows = np.flatnonzero(of_arm & (entry <= edge_day))
-    assigned = np.bincount(entry[rows], minlength=edge_day + 1)
     rows = rows[~np.isnan(columns[metric.outcome][rows])]
     day = entry[rows]
     held = {name: column[rows] for name, column in columns.items()}
@@ -146,7 +147,7 @@ def _by_entry(
         triples = combinations_with_replacement(span, 3)
         c3 = {(i, j, k): summed(left[i] * left[j] * left[k]) for i, j, k in triples}
     found = {}
-    for at in np.flatnonzero(assigned).tolist():
+    for at in np.flatnonzero(n).tolist():
         cubes = {key: float(one[at]) for key, one in c3.items()}
         moments = Moments(
             tuple(held),
@@ -157,7 +158,7 @@ def _by_entry(
             cubes[1, 1, 1] if metric.kind == "ratio" else None,
             None if ones is None else int(ones[at]),
         )
-        found[at] = moments, cubes, int(assigned[at])
+        found[at] = moments, cubes, int(n[at])
     return found
 
 
