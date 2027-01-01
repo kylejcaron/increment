@@ -187,9 +187,11 @@ class IndexCheck(Printed):
         return [(gap, se) for gap, se in gaps if gap is not None]
 
     def _unit_weights(self, scale: str) -> np.ndarray | None:
-        """The weights of `_experiment_gaps`' gaps by their units, None where the arms are even."""
+        """The units' weights for `_experiment_gaps`; None if arms are even or too few pool."""
         of = "log" if scale == "lift" else "diff"
         used = [one for one in self.experiments if getattr(one, of) is not None]
+        if len(used) < pool.FEWEST:
+            return None
         weights, _ = pool.unit_weights(used)
         return weights
 
