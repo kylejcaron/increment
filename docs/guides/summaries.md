@@ -48,6 +48,8 @@ revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        0.0132
 effects are lifts, relative to control; 95% intervals
 ```
 
+The file keeps sums, not the plan. To hand a decision on, send the spec as well: without it a colleague reads the same rows, and `not_evaluated` in place of a verdict.
+
 Summaries of different users add up: `monday + tuesday`. A percentile, a statistic of your own and looks need every user, and a summary refuses them. So do several covariates, except with whole clusters.
 
 The rows of clusters make a summary large: its size grows as clusters × covariate metrics × (1 + splits). One covariate metric over a million households saved 86 MB.
