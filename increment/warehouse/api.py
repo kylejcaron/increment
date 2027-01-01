@@ -4,7 +4,6 @@ Sums are taken in the warehouse. A metric whose unit needs a value of every unit
 one row per unit, which `incr.reading` then reads as it reads any table.
 """
 
-import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -154,10 +153,11 @@ def _source(
     return kind(data, spec, needs, by, trends)
 
 
-def _window_end(one: SumRequest, *, measures: Mapping[str, Measure]) -> float:
-    """The day a metric's windows end after exposure, as far as its measures read; open last."""
-    ends = [measures[name].after for name in one.own if name in measures]
-    return max((math.inf if end is None else end for end in ends), default=0)
+def _window_end(one: SumRequest, *, measures: Mapping[str, Measure]) -> int:
+    """The day a metric's windows end after exposure. For a look, where only a measure of the days
+    before exposure has no end.
+    """
+    return max((measures[name].after or 0 for name in one.own if name in measures), default=0)
 
 
 def _spelled(first: int, after: int | None) -> str:

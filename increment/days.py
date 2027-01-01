@@ -386,11 +386,11 @@ def windowed(metric: Metric) -> bool:
     return metric.days is not None or metric.band is not None
 
 
-def window_end(metric: Metric) -> float:
-    """The day a metric's window ends, counted from a unit's first day; an open band ends last."""
-    if metric.band is not None:
-        return math.inf if metric.band[1] is None else metric.band[1]
-    return metric.days or 0
+def window_end(metric: Metric) -> int:
+    """The day a metric's window ends, counted from a unit's first day. For a look, which takes no
+    window without an end.
+    """
+    return metric.band[1] if metric.band else metric.days or 0
 
 
 def read_panel(

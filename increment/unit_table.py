@@ -14,7 +14,15 @@ import numpy as np
 
 from increment.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
 from increment.columns import as_labels, missing
-from increment.days import DayPanel, cut_off, entry_days, not_over, read_line, window_end
+from increment.days import (
+    DayPanel,
+    cut_off,
+    entry_days,
+    not_over,
+    read_line,
+    window_end,
+    windowed,
+)
 from increment.errors import InternalError, refuse
 from increment.metrics import Metric
 from increment.moments import Moments, bernoulli, centred, exact_sum
@@ -361,22 +369,22 @@ class UnitTable:
     def day_notes(self, trend: str | None = None, *, looks: bool = False) -> tuple[Note, ...]:
         """What to know of units whose days are not all in the table: units whose window is not
         over, or that count some without their first days. At a look, the units whose window of
-        any metric is not over are left out of every metric: one note counts them, on the metric
-        whose window is the longest.
+        any metric, or of taking up, is not over are left out of every metric: one note counts
+        them, on the metric whose window is the longest.
         """
         notes, units = [], self.count()
         if self.panel is None:
             return ()
-        overs = {
-            metric.name: self.panel.over(metric, self._by_row(metric)) for metric in self.metrics
-        }
+        overs = {m.name: self.panel.over(m, self._by_row(m)) for m in self.metrics}
         if looks and self.metrics:
-            everyone = np.logical_and.reduce(list(overs.values()))
+            uptake = [self.uptake] if self.uptake else []
+            waits = [self.panel.over(m, self._by_row(m)) for m in uptake]
+            everyone = np.logical_and.reduce([*overs.values(), *waits])
             longest = max(self.metrics, key=window_end)
             notes.append(not_over(longest, self.count(~everyone), units))
         for metric in self.metrics:
             over = overs[metric.name]
-            if trend is None and not looks:
+            if trend is None and not looks and windowed(metric):
                 notes.append(not_over(metric, self.count(~over), units))
             if trend != "daily":  # a row of one day needs no other
                 counted = self.panel.cut(metric) & (over | (trend == "cumulative"))

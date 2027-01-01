@@ -348,8 +348,8 @@ def account(
             found[f"events_{name}"] = units[f"events_{name}"].sum(where=counted)
         if f"skipped_{name}" in units.columns:
             found[f"skipped_{name}"] = units[f"skipped_{name}"].sum(where=here)
-    everyone = reduce(and_, [units[f"in_{name}"] for one in asked for name in one.own], counted)
-    found["open_all"] = units.count(where=counted & ~everyone)
+    if "settled" in units.columns:  # of an Exposures: the units that a look reads
+        found["open_all"] = units.count(where=counted & ~units.settled)
     for m, one in enumerate(asked):
         on = reduce(and_, [units[f"in_{name}"] for name in one.own], counted)
         found[f"open{m}"] = units.count(where=counted & ~on)
