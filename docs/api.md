@@ -434,8 +434,6 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 
 **A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), `description`, one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
 
-`incr.funnel(*steps)` takes measures that follow each other and gives, for each step, its share of all users, then the rate from each step to the next. `role`, the margins, `method` and `prior` apply to the last share only; the other options apply to every row.
-
 | Keyword | Values | Default |
 |---|---|---|
 | `name` | what its row is called | the column, or `numerator/denominator` |
@@ -452,6 +450,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `method` | `"exact"`: a conversion is always tested exactly | exact below about 2,100 conversions per arm |
 | `prior` | `incr.bayes.Normal(mean, sd)`, `incr.bayes.StudentT(df, scale)`, `incr.bayes.Mixture(weights, means, sds)` | |
 | `takes` | for `incr.custom`: `"arms"`, or `"units"` for a function that needs everyone at once | `"arms"` |
+
+`incr.funnel(*steps)` takes measures that follow each other and gives, for each step, its share of all users, then the rate from each step to the next. `role`, the margins, `method` and `prior` apply to the last share only; the other options apply to every row.
 
 **`incr.Randomized(...)` and `incr.Sequential(...)`**
 
