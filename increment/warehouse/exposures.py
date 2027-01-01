@@ -1,7 +1,7 @@
 """Who was exposed, when, and what is measured on them, as tables of a warehouse."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from numbers import Real
 from typing import Any, ClassVar
@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 from increment.errors import check_choice, refuse
 from increment.spec import Spec
 from increment.stored import EXPOSED_DAY, TAKEN_DAY, check_table, name_of
-from increment.warehouse.measure import Measure, earlier, plain_occurred, same, same_event
+from increment.warehouse.measure import Measure, earlier, plain_occurred, same
 from increment.warehouse.statement import check_column, check_spelling
 
 LATEST = "latest_event"
@@ -19,7 +19,7 @@ CONFLICTING = ("refuse", "skip")
 
 def _repeats(step: Measure, trigger: Measure) -> bool:
     """Whether a step counts the trigger's own event from exposure, whatever its window ends."""
-    return step.first == 0 and step.follows is None and same_event(step, trigger)
+    return same(replace(step, after=None), trigger)
 
 
 @dataclass(frozen=True, slots=True, eq=False)

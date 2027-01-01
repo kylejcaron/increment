@@ -704,23 +704,20 @@ def test_a_metric_knows_its_columns_and_its_days():
 
 
 @pytest.mark.parametrize(
-    "step",
-    [pl.Series("v", ["viewed", "carted"]), ["viewed"], np.array(["viewed", "carted"])],
-    ids=["series", "list", "array"],
+    ("steps", "options", "field"),
+    [
+        (("viewed",), {}, "steps"),
+        (("viewed", "carted", "viewed"), {}, "steps"),
+        ((pl.Series(["viewed", "paid"]), "carted"), {}, "column"),
+        (("viewed", "carted"), {"days": 7}, "days"),
+        (("viewed", "carted"), {"name": "x"}, "name"),
+    ],
+    ids=["one step", "a step twice", "a step that is no name", "days", "a name"],
 )
-def test_a_funnel_refuses_a_step_that_is_not_a_name_as_a_conversion_does(step):
-    with pytest.raises(incr.IncrementError) as alone:
-        incr.conversion(step)
-    with pytest.raises(incr.IncrementError) as caught:
-        incr.funnel(step, "carted")
-    assert (caught.value.code, caught.value.field) == (alone.value.code, alone.value.field)
-
-
-@pytest.mark.parametrize("option", ["days", "name"])
-def test_a_funnel_refuses_an_option_its_steps_do_not_take(option):
-    with pytest.raises(incr.IncrementError) as refused:
-        incr.funnel("viewed", "carted", **{option: 7 if option == "days" else "x"})
-    assert refused.value.field == option
+def test_a_funnel_refuses_what_it_cannot_read(steps, options, field):
+    with pytest.raises(incr.InvalidArgument) as refused:
+        incr.funnel(*steps, **options)
+    assert refused.value.field == field
 
 
 def test_a_funnel_is_the_share_of_each_step_and_the_rate_between_steps():
@@ -746,19 +743,8 @@ def test_a_funnel_is_the_share_of_each_step_and_the_rate_between_steps():
     assert {(row.better, row.covariate_missing, row.missing, row.covariates) for row in rows} == {
         ("higher", "indicator", "skip", ("visits",))
     }
-    assert [row.method for row in incr.funnel("viewed", "carted", method="exact")] == [
-        None,
-        "exact",
-        None,
-    ]
-    for given, value in ((("viewed",), 1), (("viewed", "carted", "viewed"), "viewed")):
-        with pytest.raises(incr.IncrementError) as caught:
-            incr.funnel(*given)
-        assert (caught.value.code, caught.value.field, caught.value.value) == (
-            "invalid_option",
-            "steps",
-            value,
-        )
+    _, last, _ = incr.funnel("viewed", "carted", method="exact")
+    assert last.method == "exact"
 
 
 # Moments

@@ -464,47 +464,29 @@ def funnel(
         route = "incr.funnel('<first step>', '<second step>', ...)"
         reason = "a funnel has two steps or more"
         refuse("invalid_option", field="steps", value=len(steps), route=route, reason=reason)
-    for name in steps:
-        check_text("column", name)
+    both = {
+        "covariate": covariate,
+        "better": better,
+        "missing": missing,
+        "covariate_missing": covariate_missing,
+    }
+    *before, last = steps
+    decides = conversion(
+        last,
+        role=role,
+        margin_lift=margin_lift,
+        margin_diff=margin_diff,
+        method=method,
+        prior=prior,
+        **both,
+    )
+    shares = [*(conversion(name, **both) for name in before), decides]
     repeated = [name for name in steps if steps.count(name) > 1]
     if repeated:
         route = "each step once, in the order of their after="
         refuse("invalid_option", field="steps", value=repeated[0], route=route)
-    *before, last = steps
-    shares = [
-        conversion(
-            name,
-            covariate=covariate,
-            better=better,
-            missing=missing,
-            covariate_missing=covariate_missing,
-        )
-        for name in before
-    ]
-    shares.append(
-        conversion(
-            last,
-            covariate=covariate,
-            better=better,
-            missing=missing,
-            covariate_missing=covariate_missing,
-            role=role,
-            margin_lift=margin_lift,
-            margin_diff=margin_diff,
-            method=method,
-            prior=prior,
-        )
-    )
     rates = [
-        ratio(
-            later,
-            earlier,
-            covariate=covariate,
-            better=better,
-            missing=missing,
-            covariate_missing=covariate_missing,
-        )
-        for earlier, later in zip(steps, steps[1:], strict=False)
+        ratio(later, earlier, **both) for earlier, later in zip(steps, steps[1:], strict=False)
     ]
     return (*shares, *rates)
 
