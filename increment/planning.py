@@ -743,7 +743,7 @@ def _in_weeks(
     spec, baseline, metric = asked["spec"], asked["baseline"], asked["metric"]
     clustered = getattr(baseline, "cluster_size", None) or getattr(spec.design, "cluster", None)
     if clustered or {baseline.kind, spec.design.kind, metric and metric.kind} & _units.UNDATED:
-        reason = "the days of stores, switchbacks and two segments are not worked out yet"
+        reason = "the days of clusters, switchbacks and two segments are not worked out yet"
         route = "without traffic= and weeks="
         refuse("unsupported", field="traffic", value=traffic, route=route, reason=reason)
     if not isinstance(traffic, Traffic):
