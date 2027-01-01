@@ -172,4 +172,4 @@ Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8
 - **A table too short** for the plan is refused, with the days it has: nothing is projected.
 - **A trigger that fires later** than entry is not counted: add the longest delay you expect.
 
-With looks, `days` is the most the experiment takes, and `days_expected` the days until the users it needs on average are in.
+With looks, `days` is the most the experiment takes, and `days_expected` the days until the users it needs on average are in and their last window is over.

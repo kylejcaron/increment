@@ -336,8 +336,8 @@ class Plan:
     # power asked for
     pilot_units: int | None = None  # what the baseline was read from; None: typed
     pilot_clusters: int | None = None
-    days: int | None = None  # with traffic=: whole weeks, to the end of the last window
-    days_expected: int | None = None  # with looks: those until `n_expected` users are in
+    days: int | None = None  # with traffic=: whole weeks, or at looks the most days
+    days_expected: int | None = None  # with looks: those for `n_expected` users
     notes: tuple[Note, ...] = field(default=(), hash=False)  # cautions about a plan that stands
 
     @property
