@@ -62,6 +62,11 @@ class Pilot:
     waits: tuple[tuple[str, int], ...] | None = None
 
 
+# Of one arm on one day of entry: its moments, None without a value; their cubes; and its units
+# assigned, those a trigger picks, and those of them whose window is over.
+EntryDay = tuple[Moments | None, Cubes, tuple[int, int, int]]
+
+
 @dataclass(frozen=True, slots=True)
 class Entries:
     """The weeks of a past table, as sums by day of entry."""
@@ -70,9 +75,9 @@ class Entries:
     entered: int  # days from the first day of entry to the last
     # whole weeks from the first day of entry that the metric is recorded, at most `MOST_WEEKS`
     weeks: int
-    # control's, by (week, day of entry): moments, cubes and units assigned; week 0 for a window
-    # that ends
-    sums: Mapping[tuple[int, int], tuple[Moments, Cubes, int]]
+    # whether each window ends, so that every week reads one value, held as week 0
+    ends: bool
+    sums: Mapping[tuple[int, int], EntryDay]  # control's, by (week, day of entry)
     # with a covariate, the other arms' moments by the same keys: its slope is fitted over every arm
     others: Mapping[str, Mapping[tuple[int, int], Moments]]
 
@@ -120,9 +125,9 @@ def _by_entry(
     columns: Mapping[str, np.ndarray],
     of_arm: np.ndarray,
     edge_day: int,
-) -> dict[int, tuple[Moments, Cubes, int]]:
-    """By day of entry up to `edge_day`: the moments and cubes of one arm's units with a value, and
-    its units assigned. These sums are added as they come, not correctly rounded.
+) -> dict[int, EntryDay]:
+    """`EntryDay` of one arm, by day of entry up to `edge_day`. The sums are added as they come, not
+    correctly rounded.
 
     In memory a unit without a value is one whose window is not over, which is not one assigned.
     """
@@ -159,7 +164,7 @@ def _by_entry(
             cubes[1, 1, 1] if metric.kind == "ratio" else None,
             None if ones is None else int(ones[at]),
         )
-        found[at] = moments, cubes, int(n[at])
+        found[at] = moments, cubes, (int(n[at]),) * 3
     return found
 
 
@@ -173,8 +178,8 @@ def _entries(table: UnitTable, metric: Metric, control: str) -> Entries | None:
     edges = week_edges(int(table.recorded(metric) - low) + 1)
     arms = table.arms if metric.adjusted else (control,)
     sums = {arm: {} for arm in arms}
+    ends = _ends(metric)
     if edges:
-        ends = _ends(metric)
         entry, found = table.through(metric, () if ends else [low + edge for edge in edges])
         weeks = range(1, len(edges) + 1)
         cuts = [(0, len(edges))] if ends else zip(weeks, weeks, strict=True)
@@ -185,9 +190,37 @@ def _entries(table: UnitTable, metric: Metric, control: str) -> Entries | None:
                 held |= {(key, day): one for day, one in by_day.items()}
     label = panel.labels[0]
     first = label + timedelta(days=int(low - panel.line[0])) if isinstance(label, date) else None
-    own = sums.pop(control)
-    others = {arm: {at: one[0] for at, one in held.items()} for arm, held in sums.items()}
-    return Entries(first, int(panel.exposed.max() - low) + 1, len(edges), own, others)
+    entered = int(panel.exposed.max() - low) + 1
+    return _entries_of(first, entered, len(edges), ends=ends, arms=sums, control=control)
+
+
+def _log_entries(data: object, spec: Spec, control: str) -> Entries | None:
+    """The weeks of a warehouse log, read there; None when it has none to give."""
+    found = _units.require(source_of(data), "entries")(data, spec)
+    if found is None:
+        return None
+    first, entered, weeks, ends, arms = found
+    if not spec.metrics[0].adjusted:
+        arms = {control: arms.get(control, {})}
+    return _entries_of(first, entered, weeks, ends=ends, arms=arms, control=control)
+
+
+def _entries_of(
+    first: date | None,
+    entered: int,
+    weeks: int,
+    *,
+    ends: bool,
+    arms: Mapping[str, Mapping[tuple[int, int], EntryDay]],
+    control: str,
+) -> Entries:
+    """`Entries` of the sums of each arm, control's apart."""
+    others = {
+        arm: {at: held for at, (held, _, _) in days.items() if held is not None}
+        for arm, days in arms.items()
+        if arm != control
+    }
+    return Entries(first, entered, weeks, ends, arms.get(control, {}), others)
 
 
 def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, object] | str:
@@ -205,11 +238,12 @@ def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, 
             return f"at most {MOST_WEEKS} weeks of a past table are read"
         plural = "" if entries.weeks == 1 else "s"
         return f"the past table holds {entries.weeks} whole week{plural} of the metric"
-    key = 0 if _ends(metric) else number
-    parts = [one for (at, day), one in entries.sums.items() if at == key and day <= cut]
+    key = 0 if entries.ends else number
+    days = [one for (at, day), one in entries.sums.items() if at == key and day <= cut]
+    parts = [(held, cubes) for held, cubes, _ in days if held is not None]
     try:
-        _check_enough(metric, sum(held.n for held, _, _ in parts), "units")
-        summed = reduce(Moments.__add__, (held for held, _, _ in parts))
+        _check_enough(metric, sum(held.n for held, _ in parts), "units")
+        summed = reduce(Moments.__add__, (held for held, _ in parts))
         arms = {ALONE: summed}
         for arm, by_day in entries.others.items():
             held = [one for (at, day), one in by_day.items() if at == key and day <= cut]
@@ -218,15 +252,16 @@ def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, 
         found = _from_moments(metric, ALONE, arms, {ALONE: _joined(parts, summed)})
     except OutOfRange as refused:
         return refused.reason
-    return found | {"eligible": summed.n / sum(assigned for _, _, assigned in parts)}
+    assigned, picked, over = map(sum, zip(*(counts for _, _, counts in days), strict=True))
+    return found | {"eligible": picked / assigned * (summed.n / max(over, summed.n))}
 
 
-def _joined(parts: Sequence[tuple[Moments, Cubes, int]], summed: Moments) -> Cubes:
+def _joined(parts: Sequence[tuple[Moments, Cubes]], summed: Moments) -> Cubes:
     """The cubes of groups as one, about the centre of their summed moments."""
-    if not all(math.isfinite(one) for _, cubes, _ in parts for one in cubes.values()):
+    if not all(math.isfinite(one) for _, cubes in parts for one in cubes.values()):
         return {}
     total = dict.fromkeys(parts[0][1], Fraction(0))
-    for held, cubes, _ in parts:
+    for held, cubes in parts:
         pairs = zip(held.ref, summed.ref, strict=True)
         offsets = [Fraction(own) - Fraction(joint) for own, joint in pairs]
         for key in total:
@@ -340,13 +375,16 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
         asked = _units.require("covariate", "needs")
         needs[metric.name] = asked(metric, spec, schema(data))
     fitted = metric.name in needs and needs[metric.name].values
-    summary, waiting = None, {}
+    summary, waiting, weeks = None, {}, {}
     if source_of(data):
         sums = spec.replace(metrics=(_without_covariates(metric),)) if fitted else spec
         enough = not (clustered or fitted or uptake is not None)  # for what is read of the units
         summary, control, cubes, waiting = _summed(data, sums, more=enough or clustered)
+        if enough and _is_log(data) and weekly(metric):
+            if (entries := _log_entries(data, sums, control)) is not None:
+                weeks["entries"] = entries
         if enough and summary.arms.units[control] > MOST_FETCHED:
-            return _of_sums(metric, control, summary.moments, summary, cubes)
+            return _of_sums(metric, control, summary.moments, summary, cubes) | weeks
     table, control = _pilot_table(data, spec, needs)
     metric = table.metrics[0]  # a warehouse has its own rule for a unit without a value
     known = _values(metric, table, control)
@@ -380,7 +418,7 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     if not (source_of(data) or clustered or fitted):
         if (entries := _entries(table, metric, control)) is not None:
             found["entries"] = entries
-    return found
+    return found | weeks
 
 
 def values_of(data: object, metric: Metric, spec: Spec) -> tuple[np.ndarray, float]:

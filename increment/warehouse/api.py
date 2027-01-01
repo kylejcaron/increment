@@ -22,6 +22,7 @@ from increment.days import MOST_DAYS, ONE_IN, entry_days
 from increment.design import label
 from increment.errors import SHOWN, hidden, refuse
 from increment.metrics import Metric, written
+from increment.pilot import MOST_WEEKS, week_edges
 from increment.reading import read as read_table
 from increment.reading import read_summary, split_arms, told_once, triggered
 from increment.segments import split_by
@@ -38,6 +39,7 @@ from increment.table_checks import (
     refuse_uptake,
     value_routes,
 )
+from increment.traffic import WEEK
 from increment.warehouse.exposures import DAY, LATEST, Exposures
 from increment.warehouse.measure import UNDEFINED
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
@@ -98,6 +100,130 @@ def pilot(
         over = source.by_arm("clusters_over")
         waiting = {arm: n - over[arm] for arm, n in source.by_arm("clusters_used").items()}
     return summary, source.cubes, waiting
+
+
+def entries(data: object, spec: Spec) -> tuple | None:
+    """The weeks of one metric of a log, in one statement: its first day, its days of entry, its
+    whole weeks, whether its windows end, and `pilot.EntryDay` by arm and (week, day of entry),
+    with week 0 for windows that end. None for a metric that is no measure of what happened, or one
+    that leaves out units without a value.
+    """
+    (metric,) = spec.metrics
+    measures = [data.measures.get(name) for name in metric.measured]
+    if any(one is None or not is_outcome(one) or one.missing == "skip" for one in measures):
+        return None
+    source = _source(data, spec, {}, (), ())
+    days = MOST_WEEKS * WEEK
+    if data.observed_through != LATEST:
+        days = (data.observed_through - data.start).days + 1
+    offsets = week_edges(max(days, WEEK))
+    # A trigger can fire after a week's end, so its units are read week by week too.
+    ends = data.trigger is None and all(one.after is not None for one in measures)
+    stacked = _stacked(source, metric, offsets, ends=ends)
+    cubed = metric.kind != "conversion"
+    sums = Sums(
+        source.query,
+        source.asked,
+        splits=("week", "entered"),
+        clustered=False,
+        uptake=None,
+        units=stacked,
+        cubed=cubed,
+    )
+    step = source.query.step
+    over = reduce(and_, [stacked[f"in_{name}"] for name in metric.measured], stacked.counted)
+    counts = stacked.group_by("arm", "value_week", "value_entered").aggregate(
+        assigned=stacked.count(),
+        picked=stacked.count(where=stacked.counted),
+        over=stacked.count(where=over),
+    )
+    units = source.units
+    facts = units.aggregate(latest=units.exposed_day.max()).cross_join(source.found.loaded)
+    parts = [
+        sums.of(stacked, "weeks"),
+        step("week_counts", counts.mutate(part=ibis.literal("counts"))),
+        step("week_facts", facts.mutate(part=ibis.literal("facts"))),
+    ]
+    step("result", union(parts))
+    found = source.query.run()
+    by_part = {
+        name: found.filter(pa.compute.equal(found["part"], name)).to_pylist()
+        for name in ("weeks", "counts", "facts")
+    }
+    return _read_weeks(data, source, sums, measures, by_part, ends=ends, most=len(offsets))
+
+
+def _stacked(source: "_Exposed", metric: Metric, offsets: Sequence[int], *, ends: bool) -> object:
+    """The units of every week one under another, each with its day of entry, 1 being `start`, its
+    week, and the metric's values as of that week's end.
+    """
+    start, units = source.data.start, source.units
+    if not ends:
+        units = source.found.through(metric.measured, [start + timedelta(o) for o in offsets])
+    entered = units.exposed_day.delta(ibis.literal(start), unit="day") + 1
+    units = units.mutate(value_entered=entered)
+    columns = [f"{word}_{name}" for name in metric.columns for word in ("value", "in")]
+    if ends:
+        rows = units.filter(units.value_entered <= len(offsets) * WEEK)
+        week = ibis.literal(0, "int64")
+        return rows.select("arm", "counted", "value_entered", *columns, value_week=week)
+    copies = []
+    for w, offset in enumerate(offsets, 1):
+        rows = units.filter(units.value_entered <= offset + 1)
+        own = {
+            f"{word}_{name}": rows[f"{word}_{name}_{w}"]
+            for name in metric.measured
+            for word in ("value", "in")
+        }
+        others = [name for name in columns if name not in own]
+        week = ibis.literal(w, "int64")
+        copies.append(
+            rows.select(
+                "arm",
+                "value_entered",
+                *others,
+                counted=rows[f"counted_{w}"],
+                value_week=week,
+                **own,
+            )
+        )
+    return source.query.step(
+        "stacked", union(copies, {name: copies[0][name].type() for name in copies[0].columns})
+    )
+
+
+def _read_weeks(
+    data: Exposures,
+    source: "_Exposed",
+    sums: Sums,
+    measures: Sequence,
+    parts: Mapping[str, list[dict]],
+    *,
+    ends: bool,
+    most: int,
+) -> tuple | None:
+    """What `entries` gives, of the rows of its statement."""
+    (facts,) = parts["facts"]
+    edges = [facts[f"edge_{source.found.source(one)}"] for one in measures]
+    if facts["latest"] is None or None in edges:
+        return None
+    # A week past the last day a table is complete would count what is to come as nothing.
+    weeks = min(most, len(week_edges((min(edges) - data.start).days + 1)))
+    held = {}
+    for row in parts["weeks"]:
+        for key, moments in sums.moments([row], None).items():
+            cubes = sums.cubes([row])[key.arm] if sums.cubed else {}
+            held[key.arm, row["value_week"], row["value_entered"]] = moments, cubes
+    arms = {}
+    for row in sorted(parts["counts"], key=lambda row: (row["value_week"], row["value_entered"])):
+        week, day, arm = row["value_week"], row["value_entered"], label(row["arm"])
+        if week > weeks or day > weeks * WEEK:
+            continue
+        moments, cubes = held.get((arm, week, day), (None, {}))
+        counts = row["assigned"], row["picked"], row["over"]
+        arms.setdefault(arm, {})[week, day] = moments, cubes, counts
+    entered = (facts["latest"] - data.start).days + 1
+    return data.start, entered, weeks, ends, arms
 
 
 def traffic(data: object, unit: str, date: str) -> pa.Table:

@@ -3,7 +3,7 @@
 Section numbers are those of docs/development/methods/warehouse_reader.md.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from functools import reduce
 from operator import and_, or_
@@ -365,11 +365,43 @@ class UnitSteps:
             columns["taken_day"] = day
         return step("units", units.select(*kept, **columns))
 
-    def _totals(self, days: object) -> dict[str, object]:
-        """What the days inside each measure's window add up to."""
+    def through(self, names: Sequence[str], ends: Sequence[date]) -> object:
+        """`table` with, for each day of `ends` counted from 1, each measure of `names` read as if
+        nothing came after that day: `value_<name>_<w>`, `in_<name>_<w>` for whether its window is
+        over, and `counted_<w>`, whether the unit had started.
+        """
+        units, step = self.table, self.query.step
+        found = units
+        for at, days in enumerate(self.days):
+            mine = [name for name in names if self.source(self.windows[name]) == at]
+            if not mine:
+                continue
+            rows = days.join(units.select("unit", "start_day"), "unit")
+            totals = {}
+            for w, end in enumerate(ends, 1):
+                by_then = rows.since <= ibis.literal(end).delta(rows.start_day, unit="day")
+                held = self._totals(rows, mine, by_then)
+                totals |= {f"{column}_{w}": total for column, total in held.items()}
+            totals = rows.group_by("unit").aggregate(**totals)
+            found = _joined(found, step(f"through_{at}", totals))
+        columns = {}
+        for w, end in enumerate(ends, 1):
+            for name in names:
+                value, over = self._value(name, found, end=end, held=f"{name}_{w}")
+                columns |= {f"value_{name}_{w}": value, f"in_{name}_{w}": over}
+            columns[f"counted_{w}"] = found.counted & (found.start_day <= end).fill_null(False)
+        return step("through", found.mutate(**columns))
+
+    def _totals(
+        self, days: object, names: Iterable[str] | None = None, by_then: object = None
+    ) -> dict[str, object]:
+        """What the days inside each measure's window add up to; `by_then` picks among them."""
         found = {}
-        for name, one in self.windows.items():
+        for name in self.windows if names is None else names:
+            one = self.windows[name]
             inside = _inside(one, days)
+            if by_then is not None:
+                inside &= by_then
             for state, add in (*STATES.items(), ("gaps", "sum"), ("skipped", "sum")):
                 if f"{state}_{name}" not in days.columns:
                     continue
@@ -381,18 +413,24 @@ class UnitSteps:
                 found[f"{state}_{name}"] = total
         return found
 
-    def _value(self, name: str, units: object) -> tuple[object, object]:
+    def _value(
+        self, name: str, units: object, *, end: date | None = None, held: str | None = None
+    ) -> tuple[object, object]:
         """A measure from what its rows add up to, null while its window is not over for the unit;
-        and whether it is over.
+        and whether it is over. `end` takes the place of the last day its table is complete, for a
+        unit started by then, and `held` that of `name` in the columns of what the rows add up to.
         """
         measure = self.measures[name]
         if is_outcome(measure):
-            left = units[f"edge_{self.source(measure)}"].delta(units.start_day, unit="day")
+            edge = units[f"edge_{self.source(measure)}"] if end is None else ibis.literal(end)
+            left = edge.delta(units.start_day, unit="day")
             days = left + 1 if measure.after is None else ibis.least(left + 1, measure.after)
             over = units.counted & (left >= measure.last).coalesce(False)
+            if end is not None:
+                over &= (units.start_day <= end).fill_null(False)
         else:
             days, over = ibis.literal(measure.pre_days), units.counted
-        return ibis.ifelse(over, value_of(name, measure, units, days), _NONE), over
+        return ibis.ifelse(over, value_of(held or name, measure, units, days), _NONE), over
 
     def _latest(self, name: str, measure: Measure) -> object:
         """Each unit's latest value of a column, before its exposure or ever (§2.5)."""

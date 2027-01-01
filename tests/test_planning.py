@@ -1664,6 +1664,171 @@ def test_one_table_of_midnights_in_a_zone_begins_on_one_day_as_traffic_and_as_ba
     assert "different_start" not in [note.code for note in plan.notes]
 
 
+def spent_log_in_a_warehouse(table, measures, recorded=42, **columns):
+    """The rows of `table` as a log whose events are those of the first `recorded` days."""
+    held = [pl.col("exposed_on").first(), *(pl.col(name).first() for name in columns)]
+    users = table.group_by("user_id").agg(*held, arm=pl.lit("all")).with_columns(**columns)
+    con = connect()
+    noon = pl.col("day").cast(pl.Datetime) + timedelta(hours=12)
+    kept = table.filter(pl.col("day") < START + timedelta(days=recorded))
+    rows = kept.select("user_id", "spent", "x", "active", ts=noon)
+    paid = con.create_table("paid", rows.to_arrow())
+    events = incr.measure.Events(paid, time="ts")
+    return incr.Exposures(
+        con.create_table("users", users.to_arrow()),
+        unit="user_id",
+        arm="arm",
+        exposed="exposed_on",
+        start=START,
+        observed_through=START + timedelta(days=recorded - 1),
+        measures=measures(events, paid),
+    )
+
+
+def totals(window):
+    return lambda events, paid: {"spent": incr.measure.total(events, "spent", days=window)}
+
+
+def came_back(**window):
+    def measures(events, paid):
+        on = incr.measure.Events(paid.filter(paid.active), time="ts")
+        return {"active": incr.measure.occurred(on, **window)}
+
+    return measures
+
+
+def per_x(events, paid):
+    return {
+        "spent": incr.measure.total(events, "spent", days=7),
+        "x": incr.measure.total(events, "x", days=7),
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("recorded", [42, 39])  # the events table ends three days early
+@pytest.mark.parametrize(
+    ("measures", "logged", "held", "covariate"),
+    [
+        (totals(7), incr.mean("spent"), incr.mean("spent", days=7, missing="zero"), None),
+        (
+            totals(7),
+            incr.mean("spent", covariate="before"),
+            incr.mean("spent", days=7, missing="zero", covariate="before"),
+            "before",
+        ),
+        (totals(None), incr.mean("spent"), incr.mean("spent", missing="zero"), None),
+        (
+            came_back(band=(7, None)),
+            incr.conversion("active"),
+            incr.retention("active", 7, missing="zero"),
+            None,
+        ),
+        (
+            per_x,
+            incr.ratio("spent", "x"),
+            incr.ratio("spent", "x", days=7, missing="zero"),
+            None,
+        ),
+        (
+            came_back(days=7),
+            incr.conversion("active"),
+            incr.conversion("active", days=7, missing="zero"),
+            None,
+        ),
+        (
+            came_back(band=(7, 14)),
+            incr.conversion("active"),
+            incr.retention("active", (7, 14), missing="zero"),
+            None,
+        ),
+    ],
+    ids=["window", "covariate", "no window", "retention", "ratio", "conversion", "band"],
+)
+def test_the_weeks_of_a_warehouse_log_are_those_of_the_same_rows_in_memory(
+    measures, logged, held, covariate, recorded
+):
+    table = spent_log()
+    paid_at_all = table.with_columns(
+        pl.when(pl.col("day") < START + timedelta(days=recorded)).then(name).alias(name)
+        for name in ("spent", "x", "active")
+    )
+    if held.days is None and held.band is None:  # a log holds nothing past the days it covers
+        paid_at_all = table.filter(pl.col("day") < START + timedelta(days=recorded))
+    columns = {"before": pl.col("before")} if covariate else {}
+    data = spent_log_in_a_warehouse(table, measures, recorded, **columns)
+    stored = Baseline.from_data(data, logged, control="all")
+    here = Baseline.from_data(paid_at_all, held, **DAILY_PLAN)
+    for weeks in (2, 4, 6):  # a band from day 7 has no week 1
+        there, found = (
+            incr.power(one, lift=0.01, traffic=WEEK, weeks=weeks) for one in (stored, here)
+        )
+        assert (there.pilot_units, spans(there)) == (found.pilot_units, spans(found))
+        assert there.power == pytest.approx(found.power, rel=1e-9)
+        small = [
+            [(n.details["least"], n.details["most"]) for n in one.notes if n.code == "small_pilot"]
+            for one in (there, found)
+        ]
+        assert small[0] == [pytest.approx(one, rel=1e-9) for one in small[1]]
+
+
+@pytest.mark.integration
+def test_a_week_of_very_skewed_values_says_the_same_from_a_log_as_from_the_same_rows():
+    """Week 2 holds 170 users of values skewed enough for their cubes, summed by day of entry, to
+    say how little they tell."""
+    table = spent_log().with_columns(pl.col("spent") ** 4)
+    data = spent_log_in_a_warehouse(table, totals(7))
+    stored = Baseline.from_data(data, incr.mean("spent"), control="all")
+    here = Baseline.from_data(table, incr.mean("spent", days=7), **DAILY_PLAN)
+    there, found = (incr.power(one, lift=0.1, traffic=WEEK, weeks=2) for one in (stored, here))
+    small = [
+        [(n.details["least"], n.details["most"]) for n in one.notes if n.code == "small_pilot"]
+        for one in (there, found)
+    ]
+    assert small[1] and small[0] == [pytest.approx(one, rel=1e-9) for one in small[1]]
+
+
+@pytest.mark.integration
+def test_a_log_covariate_filled_with_its_mean_plans_on_the_whole_log():
+    """As `test_a_covariate_filled_with_its_mean_plans_on_the_whole_table`, from a log."""
+    before = pl.when(pl.col("user_id") % 5 == 0).then(None).otherwise("before")
+    data = spent_log_in_a_warehouse(spent_log(), totals(7), before=before)
+    metric = incr.mean("spent", covariate="before", covariate_missing="mean")
+    whole = Baseline.from_data(data, metric, control="all")
+    found = incr.power(whole, lift=0.1, traffic=WEEK, weeks=2)
+    alone = incr.power(whole, lift=0.1, n_total=found.n_total)
+    assert (found.power, found.pilot_units) == (
+        pytest.approx(alone.power, rel=1e-12),
+        alone.pilot_units,
+    )
+
+
+@pytest.mark.integration
+def test_a_log_whose_entry_ends_before_its_rows_reads_no_week_past_it():
+    """As `test_rows_that_run_on_after_entry_stopped_make_no_more_weeks`, with `end=`."""
+    table = bought_log()
+    users = table.select("user_id", "exposed_on", arm=pl.lit("all"))
+    noon = pl.col("day").cast(pl.Datetime) + timedelta(hours=1)
+    bought = table.filter(pl.col("bought") == 1).select("user_id", ts=noon)
+    later = datetime.combine(START + timedelta(days=56), datetime.min.time())
+    late = pl.DataFrame({"user_id": [-1], "ts": [later]})
+    con = connect()
+    rows = pl.concat([bought, late.cast(bought.schema)])
+    events = incr.measure.Events(con.create_table("bought", rows.to_arrow()), time="ts")
+    data = incr.Exposures(
+        con.create_table("users", users.to_arrow()),
+        unit="user_id",
+        arm="arm",
+        exposed="exposed_on",
+        start=START,
+        end=START + timedelta(days=27),
+        observed_through=START + timedelta(days=55),
+        measures={"bought": incr.measure.occurred(events, days=7)},
+    )
+    baseline = Baseline.from_data(data, incr.conversion("bought"), control="all")
+    plan = incr.power(baseline, lift=0.06, traffic=QUICK, weeks=8)
+    assert (plan.pilot_units, spans(plan)) == (22 * 20, [(8, 4)])
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("picked", [1.0, 0.5])
 def test_clusters_still_waiting_are_not_clusters_without_a_value(picked):
