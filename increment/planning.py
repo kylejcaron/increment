@@ -58,7 +58,7 @@ TRIGGER_DELAY = (
     "longer by the longest delay you expect"
 )
 NO_WINDOW = (
-    "the days end when the last user enters; if each user is measured for k days from entry, type "
+    "the days count no window of a metric; if each user is measured for k days from entry, type "
     "the baseline and give a spec whose metric has days=k"
 )
 
