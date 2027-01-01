@@ -112,9 +112,10 @@ def test_power_of_a_coin_uses_the_expected_windows():
 
 
 def test_power_includes_that_a_shared_schedule_is_usable():
-    # Of two blocks one must run each order, which half of all draws do.
-    plan = incr.power(Baseline.orders(BLOCK_LAW, 4.0), diff=1e6, cycles=2)
-    assert (plan.unusable, plan.power) == (0.5, pytest.approx(0.5))
+    # Of two blocks one must run each order: the chance that all six cycles run one order is 2 * 0.5**6.
+    # Six cycles leave schedules the redraw can reject with, so the power is t's, usable only.
+    plan = incr.power(Baseline.orders(BLOCK_LAW, 4.0), diff=1e6, cycles=6)
+    assert (plan.unusable, plan.power) == (pytest.approx(1 / 32), pytest.approx(31 / 32))
     assert incr.power(ROSTER, diff=1e6, cycles=4).power == pytest.approx(6 / 16)
     # Units with schedules of their own have the chance beside a power that leaves it out.
     apart = incr.power(UNITS, diff=1.0, units=500, cycles=6)
@@ -178,7 +179,7 @@ def test_one_more_cycle_can_lose_the_power():
     assert incr.power(base, diff=1e6, cycles=41).power < incr.power(base, diff=1e6, cycles=40).power
 
 
-def test_an_effect_is_found_though_a_larger_one_has_less_power():
+def test_the_smallest_effect_with_the_power_is_found():
     # The later period is 3 higher, which an uneven law turns into noise that moves with the effect.
     law = Paired(probability=0.3, **SHARED)
     schedule = draw(law, units=["a"], cycles=40, seed=3, control="control")
@@ -186,9 +187,9 @@ def test_an_effect_is_found_though_a_larger_one_has_less_power():
     frame = schedule.to_frame("polars").with_columns(step=0, y=3.0 * pl.col("period") + noise)
     base = incr.Baseline.from_data(frame.drop("arm"), incr.mean("y"), design=schedule)
     spec = incr.Spec(metrics=[incr.mean("y", better="lower")])
-    found = incr.mde(base, spec, cycles=5, power=0.825)
+    found = incr.mde(base, spec, cycles=8, power=0.825)
     assert found.power == pytest.approx(0.825)
-    assert incr.power(base, diff=1000 * found.diff, cycles=5).power < 0.825
+    assert incr.power(base, diff=found.diff / 2, cycles=8).power < 0.825
 
 
 def test_a_shared_fixed_count_runs_long_enough_to_be_usable():
@@ -202,6 +203,47 @@ def test_a_size_can_be_large():
     plan = incr.sample_size(UNITS, diff=0.05, cycles=6)
     normal = (stats.norm.isf(0.025) + stats.norm.ppf(0.8)) ** 2 * (4.0 / 0.05) ** 2
     assert plan.units == pytest.approx(normal, rel=1e-4)
+
+
+PAIRED_HALF = Baseline.orders(Paired(probability=0.5, **SHARED), 4.0)
+FIXED_HALF = Baseline.conversion(FixedCount(periods=4, treated={"t": 2}, **SHARED), 0.5, units=200)
+
+
+@pytest.mark.parametrize(
+    ("base", "diff", "alternative", "cycles"),
+    [
+        (PAIRED_HALF, 0.9, "two-sided", 5),  # 2/32 = 0.0625, above 0.05
+        (BLOCKS, 0.9, "two-sided", 6),  # 2 * 0.606**6 = 0.099
+        (FIXED_HALF, 0.2, "two-sided", 2),  # 2/36 = 0.056
+        (PAIRED_HALF, 0.9, "greater", 4),  # 1/16 = 0.0625
+    ],
+)
+def test_a_design_with_too_few_schedules_has_no_power(base, diff, alternative, cycles):
+    # The least p-value is the mirror's chance times the typical schedule's, to the draws (§5).
+    plan = incr.power(base, diff=diff, cycles=cycles, alternative=alternative)
+    assert plan.power == 0
+    assert [note.code for note in plan.notes] == ["too_few_schedules"]
+
+
+@pytest.mark.parametrize(
+    ("base", "diff", "alternative", "cycles"),
+    [
+        (PAIRED_HALF, 0.9, "two-sided", 6),  # 2/64 = 0.031, below 0.05
+        (BLOCKS, 0.9, "two-sided", 8),  # 2 * 0.606**8 = 0.036
+        (FIXED_HALF, 0.2, "two-sided", 3),  # 2/216
+        (PAIRED_HALF, 0.9, "greater", 5),  # 1/32
+    ],
+)
+def test_a_design_with_enough_schedules_can_reject(base, diff, alternative, cycles):
+    plan = incr.power(base, diff=diff, cycles=cycles, alternative=alternative)
+    assert plan.power > 0
+    assert "too_few_schedules" not in [note.code for note in plan.notes]
+
+
+def test_a_design_that_cannot_reject_gets_a_size_that_can():
+    size = incr.sample_size(BLOCKS, diff=0.9)
+    assert size.cycles >= 8
+    assert incr.power(BLOCKS, diff=0.9, cycles=size.cycles).power >= 0.8
 
 
 def test_several_arms_share_the_level_and_the_hardest_sets_the_size():

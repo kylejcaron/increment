@@ -46,6 +46,10 @@ REASONS = {
     "not_a_count": "a value is not a whole number: within one merged list only counts and yes or no "
     "are compared",
     "too_few_units": "an arm has too few units or clusters with a value, or a part of it has",
+    "too_few_schedules": (
+        "the schedules the design could have drawn cannot rule out an effect at this level: "
+        "more cycles or units, and with an uneven probability= also 0.5"
+    ),
     "unknown_spread": "an arm's standard deviation is not given, so there is no error",
     "weak_denominator": "a ratio's denominator is too close to zero for its noise",
     "zero_denominator": "an arm's mean denominator is zero",

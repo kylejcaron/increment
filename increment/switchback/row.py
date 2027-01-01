@@ -7,6 +7,7 @@ from fractions import Fraction
 from increment.cells import Effect, Key, Note, Row, Test
 from increment.metrics import Metric
 from increment.numerics import fieller_set, interval, p_value, t_quantile
+from increment.switchback.redraw import Redraws
 from increment.switchback.schedule import counts, kept
 from increment.switchback.types import Control, Gap, Panel, PeriodValues, SwitchbackEstimate
 
@@ -14,17 +15,25 @@ FEW_WINDOWS = 40  # an arm with fewer windows than this is warned about
 FEW_REPEATS = 20  # and so is a test on fewer units or blocks
 FEW_EVENTS = 10  # and so is a conversion, where one arm has under two thirds of the other's windows
 WITHOUT_POINT = "unsupported_construction"
+TOO_FEW = "too_few_schedules"
 
 
 def cut(
-    key: Key, found: SwitchbackEstimate, level: float | None, extra: Mapping[str, int], test: Test
+    key: Key,
+    found: SwitchbackEstimate,
+    level: float | None,
+    extra: Mapping[str, int],
+    test: Test,
+    *,
+    redraws: Redraws | None = None,
 ) -> Row:
     """The row of an estimate under a test: always of the difference, with the lift beside it.
 
-    `level` is control's average, where the design gives one.
+    `level` is control's average, where the design gives one. With `redraws`, the test is the
+    schedules' own (§5) and the lift follows from it.
     """
     reason = untested(found, test)
-    lift, unlifted = _lift(found, test, tested=reason is None)
+    lift, unlifted = _lift(found, test, tested=reason is None and redraws is None)
     known = {"key": key, "method": found.method, "scale": "diff", "control": level, "lift": lift}
     if reason is None and found.adjusts:
         reason, unlifted = WITHOUT_POINT, None  # it explains control's average too, which is shown
@@ -36,16 +45,69 @@ def cut(
         return Row(diff=None if found.point is None else Effect(found.point), **known)
     spent = test.spent(tested=True)
     lower, upper = interval(found.point, found.se, found.df, spent / 2.0)
-    diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
     # The null is subtracted before anything is rounded: a margin may lie next to the estimate.
     off = found.centre - Fraction(test.null)
     try:
         p = p_value(float(off / Fraction(found.se)), found.df, test.side)
     except OverflowError:
         p = p_value(math.inf if off > 0 else -math.inf, found.df, test.side)
-    rejected = p < test.level
+    if redraws is not None:
+        ends = _redrawn_ends(redraws, test, lower, upper)
+        if ends is None:
+            return Row(diff=Effect(found.point), **{**known, "reason": TOO_FEW})
+        lower, upper = ends
+        p = max(p, redraws.p_value(float(test.null), test.side))
+        lift, unlifted = _redrawn_lift(found, redraws, ends, test)
+        known |= {"lift": lift, "extra": {**extra, "lift_reason": unlifted}}
+    diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
+    rejected = p < test.level if redraws is None else _outside(test, lower, upper)
     direction = ("higher" if off > 0 else "lower") if rejected else None
     return Row(diff=diff, p_value=p, rejected=rejected, direction=direction, **known)
+
+
+def _outside(test: Test, lower: float | None, upper: float | None) -> bool:
+    """Whether the null lies outside the ends the test's side looks at (§5)."""
+    below = lower is not None and test.null < lower
+    above = upper is not None and test.null > upper
+    return {"two-sided": below or above, "greater": below, "less": above}[test.side]
+
+
+def _redrawn_ends(
+    redraws: Redraws, test: Test, lower: float, upper: float
+) -> tuple[float | None, float | None] | None:
+    """The ends where the schedules stop ruling effects out, searched outward from Student's ends;
+    None where they rule out none. A one-sided test needs its own end only, the other stays None
+    (§5)."""
+    two = test.side == "two-sided"
+    needs_low, needs_high = test.side != "less", test.side != "greater"
+    low = redraws.end(lower, "two-sided" if two else "greater", test.level) if needs_low else None
+    high = redraws.end(upper, "two-sided" if two else "less", test.level) if needs_high else None
+    if (needs_low and low is None) or (needs_high and high is None):
+        return None
+    return low, high
+
+
+def _redrawn_lift(
+    found: SwitchbackEstimate,
+    redraws: Redraws,
+    ends: tuple[float | None, float | None],
+    test: Test,
+) -> tuple[Effect | None, str | None]:
+    """The lift with the ends of a redrawn test. Under an effect d, control's level is the pair's
+    average less the arm's share of it, so level + share·(centre − d) (§4.5)."""
+    level = found.control.level
+    if level <= 0:
+        return None, "nonpositive_mean"
+    point = float(found.centre / level)
+    share, centre = redraws.share, redraws.centre
+    low_end, high_end = ends
+    base = None if high_end is None else float(level) + share * (centre - high_end)
+    if base is not None and base <= 0:
+        return Effect(point), "nonpositive_mean"
+    low = None if low_end is None else low_end / (float(level) + share * (centre - low_end))
+    shown = test.shown(low, None if high_end is None else high_end / base)
+    lift = Effect(point, None, found.control.df, *shown, 1.0 - test.spent())
+    return lift, "one_sided" if test.opens else None
 
 
 def untested(found: SwitchbackEstimate, test: Test) -> str | None:
@@ -162,11 +224,11 @@ def _few_windows(panel: Panel, rests: Mapping) -> Iterable[Note]:
 
 
 def few_events(panel: Panel, measure: PeriodValues, arm: str) -> Iterable[Note]:
-    """Of a conversion under an uneven coin: the rarer arm has few windows with an event, or few
+    """Of a conversion under an uneven design: the rarer arm has few windows with an event, or few
     without one, and then the interval misses on one side."""
-    if measure.kind != "conversion" or not panel.law.coin:
+    if measure.kind != "conversion":
         return
-    rows = kept(panel, arm)
+    rows = kept(panel, arm) if panel.law.coin else slice(None)
     sizes = {one: int(panel.holds(one)[rows].sum()) for one in (panel.law.control, arm)}
     fewer, more = sorted(sizes, key=sizes.get)
     events = int(measure.outcome.values[rows][panel.holds(fewer)[rows]].sum())

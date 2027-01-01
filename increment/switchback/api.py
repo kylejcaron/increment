@@ -16,8 +16,9 @@ from increment.spec import Spec
 from increment.switchback import row, schedule
 from increment.switchback.estimate import estimate
 from increment.switchback.panel import read_panel, with_forecasts
+from increment.switchback.redraw import LARGE, Redraws, redraws
 from increment.switchback.schedule import Schedule, admit, counts, windows
-from increment.switchback.types import Panel, SwitchbackEstimate
+from increment.switchback.types import Panel, PeriodValues, SwitchbackEstimate
 
 # Columns of a default frame that no switchback ever fills (docs/api.md journey 6).
 unfilled = ("treatment",)
@@ -184,7 +185,10 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
         notes = [row.gap_note(metric, name, measure.unobserved[name], panel) for name in lacks]
         if one.reason is None:
             notes += row.few_events(panel, measure, arm)
-        cut = partial(row.cut, Key(metric.name, arm), one, _level(one), counts(panel, arm))
+        redrawn = _redrawn(panel, measure, arm, one)
+        cut = partial(
+            row.cut, Key(metric.name, arm), one, _level(one), counts(panel, arm), redraws=redrawn
+        )
         found.append(Cell(Key(metric.name, arm), cut, notes=tuple(notes)))
     return found
 
@@ -192,6 +196,21 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
 def _level(found: SwitchbackEstimate) -> float | None:
     """Control's average, where the estimate comes with one that a float holds."""
     return None if found.control is None or found.point is None else nearest(found.control.level)
+
+
+def _redrawn(
+    panel: Panel, measure: PeriodValues, arm: str, found: SwitchbackEstimate
+) -> Redraws | None:
+    """The schedules' own test of an arm: for a paired order or a fixed count, a mean or a
+    conversion without a covariate, with an error and a control level, and few enough draws."""
+    plain = measure.kind in ("mean", "conversion") and measure.covariate is None
+    if panel.law.coin or not plain or measure.outcome is None:
+        return None
+    if found.reason is not None or found.control is None or not found.se:
+        return None
+    if len(schedule.draws(panel)) > LARGE:
+        return None
+    return redraws(panel, measure.outcome, arm, float(found.centre), found.se)
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> object:

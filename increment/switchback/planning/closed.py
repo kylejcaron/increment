@@ -16,6 +16,7 @@ from increment.cells import Test
 from increment.closed_form import chance, first_whole
 from increment.numerics import critical, scaled_root
 from increment.switchback.planning.unusable import positions_lost, split_chances, support
+from increment.switchback.redraw import LARGE
 
 ROUNDING = 1e-12  # of the chance to miss an effect that a size may miss it by more
 WALK = 256  # sizes tried in turn on a shared schedule, whose power can fall as it grows
@@ -92,10 +93,31 @@ class Orders:
         if not se:
             return Point(None, unusable, reason="flat_baseline")
         df = self._repeats(design) - 1
+        if self._never_reaches(design, test):
+            return Point(0.0, unusable, se, df)
         return Point(usable * chance((diff - test.null) / se, test, df), unusable, se, df)
 
     def _repeats(self, design: Design) -> int:
         return design.cycles if self.shared else design.units
+
+    def _never_reaches(self, design: Design, test: Test) -> bool:
+        """Whether no schedule the design could draw rejects at the level (§5).
+
+        A typical schedule has chance `each`, and its mirror is as far out, so the least p-value
+        is `mirrored * each**draws`. Only schedules of at most LARGE draws are redrawn.
+        """
+        draws = design.cycles if self.shared else design.units * design.cycles
+        if draws > LARGE:
+            return False
+        if self.chance is not None:
+            p = self.chance
+            each = p**p * (1 - p) ** (1 - p)
+            mirrored = test.side == "two-sided"
+        else:
+            controls, on, _ = self.periods
+            each = 1.0 / math.comb(controls + on, on)
+            mirrored = test.side == "two-sided" and controls == on
+        return (2 if mirrored else 1) * each**draws >= test.level
 
     def _se(self, design: Design, diff: float) -> float:
         """The standard error of an effect: other cycles than the pilot's change a unit's part."""
@@ -124,6 +146,8 @@ class Orders:
         """The effect nearest the null, on the favourable side, with the power (§2.1.3)."""
         if self._usable(design)[0] <= power:
             return None, "not_reached"
+        if self._never_reaches(design, test):
+            return None, "too_few_schedules"
         low, high = self.effects
         start, sign = min(max(test.null, low), high), -1 if down else 1
         room = start - low if down else high - start
@@ -159,6 +183,8 @@ class Orders:
         def promised(n: int) -> bool:
             """Whether it has the power when every schedule is usable, or all but the simplest."""
             design = sized(n)
+            if self._never_reaches(design, test):
+                return False
             both = 1.0
             if self.shared and self.chance is not None:
                 both -= self.chance**n + (1.0 - self.chance) ** n

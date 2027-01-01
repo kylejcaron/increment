@@ -115,6 +115,10 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 - `dof = V² / Σ_{s,a} [w_s⁴ (s²_as/n_as)² / (n_as − 1)]` (Welch–Satterthwaite), reference Student t
 - `V = 0`: point and `SE = 0.0` with reason `zero_standard_error` (§5).
 
+### 2.6 Redrawn schedules (`increment/switchback/redraw.py`)
+
+For a paired order or a fixed count, with at most `LARGE = 1000` draws, the p-value is also the share of schedules the design could have drawn whose difference is at least as far from zero as the observed one. Each schedule is weighted by its chance and kept only if it is admitted (§2.2). The interval is the set of effects that this share does not reject at the level, found by bisection from the estimate. A one-sided row needs only its own end, and the other stays open. With no schedule reaching the level, the row reads `too_few_schedules`, and planning gives power 0 (`planning/closed.py`, `_never_reaches`): with `m` the mirror factor (2 when two-sided, for a fixed count only with equal control and treated periods; otherwise 1), `each` the chance of a typical schedule and `draws` the count, the design never reaches when `m · each**draws >= level`. Above `LARGE` the draws are not enumerated and the t approximation of §4 stands.
+
 ## 3. Metric kinds
 
 | Kind | Period value | Estimator | Method label | Cite |

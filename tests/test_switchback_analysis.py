@@ -97,7 +97,7 @@ def levels(table, schedule, value, arm):
 
 @pytest.mark.parametrize("name", [name for name in LAWS if not name.startswith("coin")])
 def test_units_or_blocks_are_compared_by_students_t(name):
-    schedule = scheduled(LAWS[name])
+    schedule = scheduled(LAWS[name], cycles=1001)  # above LARGE: the draws are not redrawn
     table = panel(schedule)
     for row in incr.analyze(table, design=schedule, metrics=METRICS[:1], alpha=0.1).rows:
         treated, control = levels(table, schedule, "y", row.arm)
@@ -113,7 +113,8 @@ def test_units_or_blocks_are_compared_by_students_t(name):
 @pytest.mark.parametrize("units", [2, 5])
 def test_the_ends_of_a_lift_are_the_lifts_a_t_test_just_rejects(units):
     """With two units the effect and the level vary together exactly: nothing may round before."""
-    schedule = scheduled(LAWS["fixed"], units="nsewm"[:units])
+    # Just above LARGE draws: 1001 // units + 1 cycles, so every lift stays Student's t.
+    schedule = scheduled(LAWS["fixed"], units="nsewm"[:units], cycles=1001 // units + 1)
     table = panel(schedule)
     row = incr.analyze(table, design=schedule, metrics=METRICS[:1], alpha=0.2).rows[0]
     treated, control = levels(table, schedule, "y", "b")
@@ -220,7 +221,7 @@ def test_a_ratio_of_windows_is_weighted_as_the_units_are():
 
 
 def test_a_one_sided_test_and_a_margin():
-    schedule = scheduled(LAWS["paired"])
+    schedule = scheduled(LAWS["paired"], cycles=300)  # above LARGE: Student's t only
     table = panel(schedule)
     two = incr.analyze(table, design=schedule, metrics=METRICS[:1], alpha=0.1).rows[0]
     one = incr.analyze(
@@ -325,8 +326,9 @@ def test_whole_numbers_past_the_floats_are_exact():
         table, design=schedule, metrics=[incr.mean("y"), incr.mean("far")]
     ).rows
     assert (far.diff, far.se, far.p_value) == (near.diff, near.se, near.p_value)
-    moved = table.with_columns(far=pl.col("w") - 2**60 * pl.col("arm").ne("a").cast(pl.Int64))
-    guard = incr.mean("far", role="guardrail", better="higher", margin_diff=2.0**60)
+    # Redrawn contrasts stay exact only within floats' 2**53: the margin here is 2**30.
+    moved = table.with_columns(far=pl.col("w") - 2**30 * pl.col("arm").ne("a").cast(pl.Int64))
+    guard = incr.mean("far", role="guardrail", better="higher", margin_diff=2.0**30)
     held = incr.analyze(moved, design=schedule, metrics=[guard]).rows[0]
     one = incr.analyze(table, design=schedule, metrics=[incr.mean("y")], alternative="greater")
     assert held.p_value == one.rows[0].p_value  # the margin leaves before anything is rounded
@@ -478,10 +480,10 @@ def test_a_row_says_why_a_number_is_missing(change, metric, reason):
 
 @pytest.mark.parametrize(
     ("change", "reason"),
-    [(-pl.col("y"), "nonpositive_mean"), (pl.col("y") - 9.8, "disconnected_interval")],
+    [(-pl.col("y"), "nonpositive_mean"), (pl.col("y") - 9.95, "disconnected_interval")],
 )
 def test_a_sound_row_says_in_full_detail_only_why_its_lift_lacks_a_number(change, reason):
-    schedule = scheduled(LAWS["fixed shared"])
+    schedule = scheduled(LAWS["fixed shared"], cycles=1001)  # above LARGE draws: Student's t
     table = panel(schedule).with_columns(y=change)
     result = incr.analyze(table, design=schedule, metrics=METRICS[:1])
     (row,) = result.rows
@@ -532,6 +534,18 @@ def test_few_events_in_the_rarer_arm_of_a_coin_are_a_caution(chance, rate, few):
         events = table.filter(arm="treatment")["event"].sum()
         wanted = min(events, len(table.filter(arm="treatment")) - events)
         assert cautions[0].details == {"arm": "treatment", "windows": wanted}
+
+
+def test_few_events_in_a_fixed_count_are_a_caution_too():
+    units = [f"u{i:02d}" for i in range(20)]
+    schedule = scheduled(
+        FixedCount(periods=4, treated={"treatment": 1}, shared=False, **ONE), cycles=1, units=units
+    )
+    table = panel(schedule)
+    draws = np.random.default_rng(8).random(len(table))
+    table = table.with_columns(event=pl.Series(draws < 0.05))
+    result = incr.analyze(table, design=schedule, metrics=[incr.conversion("event")])
+    assert [note.code for note in result.notes if note.code == "few_events"] == ["few_events"]
 
 
 @pytest.mark.parametrize("name", ["coin", "coin shared", "coin, two arms"])
