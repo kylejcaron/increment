@@ -97,6 +97,8 @@ DEFAULT = COLUMNS[: COLUMNS.index("reason") + 1]
 MOVED = ("treatment", "p_value")  # to full detail, one for each further key: twelve is the limit
 # The same by day, where both averages are drawn as lines and no row concludes anything.
 MOVED_BY_DAY = ("p_value", "confidence", "treatment")
+# Reasons that leave no verdict for a role, so the note that a role gives none is not said.
+_NO_VERDICT = {"incomplete_scope", "split_scope", "allocation_not_checked"}
 
 
 def result_row(row: Row, control: str) -> ResultRow:
@@ -212,7 +214,7 @@ class Result(Printed):
             said = [*(code for one in each.values() for code in one.reasons), *said]
             found += [f"{name}: {self._said(one)}" for name, one in each.items()]
             found += self._on_prediction()
-        elif not {"incomplete_scope", "allocation_not_checked"} & {*self.decision.reasons} and any(
+        elif not _NO_VERDICT & {*self.decision.reasons} and any(
             metric.kind != "custom" for metric in self.spec.metrics
         ):  # not where a role gives no verdict: by=, trend=, arm sizes no test can check, custom
             found.append(f"decision: {cells.NO_ROLE}")

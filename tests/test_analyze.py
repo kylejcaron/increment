@@ -239,6 +239,14 @@ def test_a_result_without_roles_says_that_nothing_is_decided():
     assert "decision" not in repr(own)  # which takes no role
 
 
+def test_a_split_says_what_it_can_claim_and_not_the_launch_words():
+    table = pl.DataFrame(USERS).with_columns(country=pl.lit("us"))
+    split = analyze(table, metrics=ROLES[:1], by="country")
+    assert "split_scope" in split.decision.reasons
+    assert "incomplete_scope" not in split.decision.reasons
+    assert "launching" not in str(split.decision)
+
+
 def test_what_every_row_shares_is_said_once_and_not_in_columns():
     """The frame keeps every column; a row of another scale or level brings the column back."""
     alike = analyze(metrics=METRICS[:1], data=pl.DataFrame(USERS).filter(pl.col("variant") != "c"))

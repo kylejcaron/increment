@@ -37,7 +37,7 @@ from increment import (
 )
 from increment.cells import Test
 from increment.design import in_order, label
-from increment.errors import CODES, check_alpha, check_number, hidden, refuse
+from increment.errors import CODES, SHOWN, check_alpha, check_number, hidden, refuse
 from increment.metrics import as_call
 
 HALVES = {"control": 0.5, "treatment": 0.5}
@@ -110,7 +110,7 @@ REFUSALS = [
     ("invalid_option", "description", " ", mean, {"column": "y", "description": " "}),
     ("invalid_option", "description", "<int>", mean, {"column": "y", "description": 5}),
     ("invalid_option", "covariate", "x", mean, {"column": "y", "covariate": ["x", "x"]}),
-    ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": []}),
+    ("invalid_option", "covariate", [], mean, {"column": "y", "covariate": []}),
     ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": ["x", "x", [1]]}),
     ("conflicting_option", "covariate", "y", mean, {"column": "y", "covariate": "y"}),
     (
@@ -216,8 +216,9 @@ REFUSALS = [
     ("unknown_control", "control", "ctrl", Spec, {"design": DRAWN, "control": "ctrl"}),
     ("invalid_option", "metrics", "spend", Spec, {"metrics": ["spend"]}),
     ("invalid_option", "metrics", "spend", Spec, {"metrics": "spend"}),
-    ("invalid_option", "metrics", "<list>", Spec, {"metrics": []}),
+    ("invalid_option", "metrics", [], Spec, {"metrics": []}),
     ("invalid_option", "by", "<list>", Spec, {"by": ["country", "plan"]}),
+    ("invalid_option", "by", [1, 2], Spec, {"by": [1, 2]}),
     ("duplicate_metric_name", "metrics", "y", Spec, {"metrics": [Y, Y]}),
     ("conflicting_option", "alternative", "less", Spec, {"metrics": [UP], "alternative": "less"}),
     (
@@ -389,6 +390,12 @@ def test_a_refusal_names_the_fault_and_each_way_it_offers_works(refusal):
     for same in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
         assert type(same) is type(error) and vars(same) == vars(error)
         assert str(same) == str(error)
+
+
+def test_a_list_longer_than_a_message_lists_is_shown_as_its_type():
+    with pytest.raises(incr.IncrementError) as raised:
+        Spec(by=list(range(SHOWN + 1)))
+    assert raised.value.value == "<list>"
 
 
 def test_a_refusal_carries_several_values_and_never_a_units_id_or_data():

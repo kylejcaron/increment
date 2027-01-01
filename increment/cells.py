@@ -208,8 +208,10 @@ SCALES = ("lift", "diff", "own")  # of a row's effect; "own": a custom statistic
 VERDICTS = ("pass", "block", "not_evaluated")
 # The codes behind a verdict: the words of `Decision.reasons`.
 DECISION_REASONS = {
-    "incomplete_scope": "no row here is one to decide on: they are by segment or by day, or none "
-    "compares launching both experiments with launching neither",
+    "incomplete_scope": "no row here is one to decide on: no row compares launching both "
+    "experiments with launching neither",
+    "split_scope": "no row here is one to decide on: a split by segment or by day shows how the "
+    "effect varies, not the decision on the whole",
     "primary_unavailable": "no primary is declared, or a primary's row has no test",
     "primary_inconclusive": "a primary is not shown to differ, or to stay within its margin",
     "primary_worse": "a primary moved the wrong way",

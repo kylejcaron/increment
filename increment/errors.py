@@ -189,7 +189,13 @@ def one_of(field: str, values: Iterable[object]) -> str:
 
 
 def _shown(value: object) -> object:
-    """A single value as it is; anything that holds several, perhaps a column's, as its type."""
+    """A single value as it is, and a short list of numbers as typed, such as a window.
+
+    Labels and ids may be data, so any other list or tuple is shown as its type.
+    """
+    if isinstance(value, list | tuple) and len(value) <= SHOWN:
+        if all(isinstance(item, Number) for item in value):
+            return list(value) if isinstance(value, list) else tuple(value)
     return hidden(value) if isinstance(value, Mapping | list | tuple) else plain(value)
 
 

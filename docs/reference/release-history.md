@@ -4,6 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- A refusal shows a short list of numbers, such as a window `band=(7, 14)`, as typed; other lists and tuples show only their type, so labels and unit ids stay out of the message. The note on a split by `by=` or `trend=` now says it shows how the effect varies, not a decision, instead of speaking of launching both experiments. Its code is `split_scope`; overlap's no-both-row case keeps `incomplete_scope`. No number changes.
 - The "What combines" table lists what looks do not take: a prior, several covariates, `margin_diff=` with `Sequential(method="exact")`, and `incr.heterogeneity` on a result with looks, each with the way around it. The code already refused them; only the page was silent. No number changes.
 - `incr.dashboard.show` and `html` with `trend=[]` leave the day views out, and the page says why; before, `trend=[]` drew all three, as the default does. The default is unchanged.
 - `incr.analyze` over an `incr.Exposures` takes a metric's `days=` or `band=` when it is the window of its measure, so a spec planned with that window reads as it is. Another window is refused with both windows named. No number changes.
