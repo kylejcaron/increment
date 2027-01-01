@@ -366,9 +366,9 @@ class UnitSteps:
         return step("units", units.select(*kept, **columns))
 
     def through(self, units: object, names: Sequence[str], offsets: Sequence[int]) -> object:
-        """`units` with, for each week's end `offsets[w - 1]` days after the first unit's entry, what
-        `state` gives as of then, each column ending in `_<w>`; and `events`, whether the unit has
-        rows of days. `begun` counts the days from that entry to the unit's start.
+        """`units` with what its rows of days add up to by each week's end, `offsets[w - 1]` days
+        after the first unit's entry, for `state`; and `events`, whether the unit has such rows.
+        `begun` counts the days from that entry to the unit's start.
         """
         step, found, seen = self.query.step, units, [ibis.literal(False)]
         for at, days in enumerate(self.days):
@@ -383,13 +383,7 @@ class UnitSteps:
             totals = rows.group_by("unit").aggregate(**totals)
             found = _joined(found, step(f"through_{at}", totals))
             seen.append(found[f"seen_{at}"].notnull())
-        found = found.mutate(events=reduce(or_, seen))
-        columns = {
-            f"{column}_{w}": one
-            for w, offset in enumerate(offsets, 1)
-            for column, one in self.state(found, names, offset - found.begun, w).items()
-        }
-        return found.mutate(**columns)
+        return step("through", found.mutate(events=reduce(or_, seen)))
 
     def state(self, units: object, names: Sequence[str], left: object, w: int) -> dict:
         """Each measure of `names` `left` days after the unit's start, of its rows through week w:

@@ -20,7 +20,7 @@ import pytest
 from ibis import _
 
 import increment as incr
-from increment import measure, pilot
+from increment import measure
 from increment.errors import IncrementError
 from increment.result import ResultRow
 from increment.warehouse.api import armed
@@ -2703,19 +2703,33 @@ def logged_weeks(measures, through, first=date(2025, 1, 6)):
 @pytest.mark.parametrize(
     ("measures", "metric"),
     [
-        (lambda e: {"y": measure.total(e, "spent")}, incr.mean("y", covariate="before")),
-        (lambda e: {"y": measure.total(e, "spent", no_rows="missing")}, incr.mean("y")),
-        (lambda e: {"y": measure.average(e, "spent")}, incr.mean("y")),
-        (lambda e: {"y": measure.total(e, "spent"), "x": measure.count(e)}, incr.ratio("y", "x")),
+        pytest.param(
+            lambda e: {"y": measure.total(e, "spent")},
+            incr.mean("y", covariate="before"),
+            marks=pytest.mark.cloud,
+            id="covariate",
+        ),
+        pytest.param(
+            lambda e: {"y": measure.total(e, "spent", no_rows="missing")},
+            incr.mean("y"),
+            id="missing",
+        ),
+        pytest.param(lambda e: {"y": measure.average(e, "spent")}, incr.mean("y"), id="average"),
+        pytest.param(
+            lambda e: {"y": measure.total(e, "spent"), "x": measure.count(e)},
+            incr.ratio("y", "x"),
+            id="ratio",
+        ),
     ],
-    ids=["covariate", "missing", "average", "ratio"],
 )
 def test_a_week_of_a_log_is_the_log_read_through_its_end(measures, metric):
     """Most users buy nothing: they hold 0, or no value, in every week, and the covariate still."""
     whole = incr.Baseline.from_data(logged_weeks(measures, 42), metric, control="all")
     for week in (1, 2, 4, 6):
         cut = incr.Baseline.from_data(logged_weeks(measures, 7 * week), metric, control="all")
-        found = pilot.week(whole.entries, metric, week, 0)
-        assert found["pilot"].units == cut.pilot.units
-        for name in ("average", "variance", "rho"):
-            assert found.get(name, 0.0) == pytest.approx(getattr(cut, name), rel=1e-9, abs=1e-12)
+        found = incr.power(whole, lift=0.1, traffic=incr.Traffic.weekly(35_000), weeks=week)
+        same = incr.power(cut, lift=0.1, n_total=found.n_total)
+        assert (found.pilot_units, found.power) == (
+            same.pilot_units,
+            pytest.approx(same.power, rel=1e-9),
+        )

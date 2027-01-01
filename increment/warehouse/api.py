@@ -194,55 +194,25 @@ def _stacked(
         value_until=ibis.least((units.complete + 1) // 7, last),
     )
     state = [f"{word}_{name}" for name in metric.measured for word in ("value", "in")]
-    state.append("counted")
-    others = [name for name in columns if name not in state]
-    # A unit without events holds one value throughout, and flags that turn once at most.
-    ends_of = (7 * units[week] - 1 - units.begun for week in ("value_week", "value_until"))
-    opens, closes = (source.found.state(units, metric.measured, left, 1) for left in ends_of)
-    same = [opens[name].identical_to(closes[name]) for name in state]
-    plain = reduce(and_, same, ~units.events & (units.value_week <= units.value_until))
-    still = units.filter(plain).select(
-        "arm", "value_entered", "value_week", "value_until", *others, **closes
-    )
-    units = units.filter(~plain)
-    held = [(units.value_week <= w) & (w <= units.value_until) for w in range(1, last + 1)]
+    kept = ["arm", "value_entered", *(name for name in columns if name not in state)]
 
-    # Whether a unit is in week w as it was in week w - 1; a run of weeks starts where it is not.
-    kept = {
-        w: reduce(
-            and_,
-            [units[f"{name}_{w}"].identical_to(units[f"{name}_{w - 1}"]) for name in state],
-            held[w - 1] & held[w - 2],
-        )
-        for w in range(2, last + 1)
-    }
-    starts = {"starts_1": held[0]} | {f"starts_{w}": held[w - 1] & ~kept[w] for w in kept}
-    stops = {f"stops_{w}": ~kept[w + 1] for w in range(1, last)}
-    units = source.query.step("runs", units.mutate(**starts, **stops))
-    until = {}
+    def on(table: object, week: object, held: int) -> dict:
+        """A unit's values and flags at the end of `week`, of its rows through week `held`."""
+        return source.found.state(table, metric.measured, 7 * week - 1 - table.begun, held)
+
+    # A unit without events holds one value throughout, and flags that turn once at most.
+    opens, closes = (on(units, units[w], 1) for w in ("value_week", "value_until"))
+    same = [opens[name].identical_to(closes[name]) for name in closes]
+    plain = reduce(and_, same, ~units.events & (units.value_week <= units.value_until))
+    units = source.query.step("split", units.mutate(plain=plain))
+    still = units.filter(units.plain)
+    rows = [still.select(*kept, "value_week", "value_until", **on(still, still.value_until, 1))]
+    # Any other unit, a row for each week it is in.
     for w in range(1, last + 1):
-        ends_at = [(units[f"stops_{v}"], v) for v in range(w, last)]
-        until[w] = ibis.cases(*ends_at, else_=last) if ends_at else ibis.literal(last)
-    # One row for each run: the weeks it starts on, with the values of each, unnested.
-    runs = ibis.array([ibis.ifelse(units[f"starts_{w}"], w, ibis.null("int64")) for w in until])
-    held = {name: ibis.array([units[f"{name}_{w}"] for w in until]) for name in state}
-    units = units.mutate(
-        value_week=runs.unnest(),
-        until_all=ibis.array(list(until.values())),
-        **{f"all_{name}": one for name, one in held.items()},
-    )
-    units = units.filter(units.value_week.notnull())
-    at = units.value_week - 1
-    own = {name: units[f"all_{name}"][at] for name in state}
-    rows = units.select(
-        "arm",
-        "value_entered",
-        *others,
-        value_week=units.value_week.cast("int64"),
-        value_until=units.until_all[at].cast("int64"),
-        **own,
-    )
-    return source.query.step("stacked", union([still, rows]))
+        one = units.filter(~units.plain, units.value_week <= w, units.value_until >= w)
+        week = ibis.literal(w, "int64")
+        rows.append(one.select(*kept, value_week=week, value_until=week, **on(one, w, w)))
+    return source.query.step("stacked", union(rows))
 
 
 def _spread(query: Statement, rows: object, weeks: int, part: str) -> object:
