@@ -1030,8 +1030,7 @@ class _GroupSums:
 
     @classmethod
     def of(cls, frame: nw.DataFrame, spec: Spec, names: Sequence[str]) -> "_GroupSums":
-        # No group is the control: a summary only asks that one is named.
-        summary = summary_of(frame.to_native(), spec.replace(design=None, control=GROUP))
+        summary = summary_of(frame.to_native(), spec.replace(design=None, control=None))
         some = [name for name, units in summary.arms.units.items() if units]
         if len(some) < 2:
             route = "data=<the table with units that are in several of the experiments>"

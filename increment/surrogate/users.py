@@ -1,0 +1,173 @@
+"""Checks an index on other users whose outcome is known.
+
+The level and the tenths say whether the index still hits their mean outcome, over all and by
+tenth. The weights fitted again say whether the same columns still carry the outcome alike.
+"""
+
+import math
+from dataclasses import dataclass
+from typing import Any, NamedTuple
+
+import numpy as np
+
+from increment.errors import IncrementError, check_choice, refuse
+from increment.numerics import critical
+from increment.result import as_plain
+from increment.surrogate.index import (
+    MISSING,
+    Index,
+    Tenth,
+    fit_rows,
+    rank_keys,
+    read_rows,
+    tenths_by,
+)
+from increment.tables import Piece, Printed, as_frame, as_text
+
+REASONS = {
+    "fitted_on_these_users": "these are the users the index was fitted on, so they agree with it",
+    "refit_refused": (
+        "these users cannot support the weights fitted again, as where a column is the same for all "
+        "of them, so only the level and tenths show"
+    ),
+    "nonpositive_index_mean": "the index's mean over these users is zero or below, so no level",
+}
+
+
+class WeightChange(NamedTuple):
+    """A weight beside the index's own: fitted again on these users, the change and its error."""
+
+    column: str
+    weight: float
+    again: float | None = None
+    change: float | None = None
+    change_se: float | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class UsersCheck(Printed):
+    """What the check on other users shows; `reason` says why there is no level, if none."""
+
+    outcome: str
+    users: int
+    left_out: int
+    level: float | None = None
+    level_se: float | None = None
+    weights: tuple[WeightChange, ...] = ()
+    tenths: tuple[Tenth, ...] = ()
+    alpha: float = 0.05
+    reason: str | None = None
+
+    def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
+        """The weights beside the index's, or with `of="tenths"` the tenths, as a dataframe."""
+        check_choice("of", of, ("weights", "tenths"))
+        rows, kind = (self.tenths, Tenth) if of == "tenths" else (self.weights, WeightChange)
+        return as_frame(rows, kind._fields, backend, kind)
+
+    def to_dict(self) -> dict[str, object]:
+        """The check as plain data."""
+        return as_plain(self)
+
+    def _parts(self) -> list[Piece]:
+        head = f"checked on {self.users} users of {self.outcome!r}"
+        if self.left_out:
+            head += f"; {self.left_out} left out for an empty value"
+        if self.reason == "fitted_on_these_users":
+            return [head, REASONS[self.reason]]
+        z = critical(self.alpha / 2.0, None)
+        label = f"{1.0 - self.alpha:.4g}"
+        if self.level is None:
+            level = REASONS[self.reason]
+        else:
+            low, high = self.level - z * self.level_se, self.level + z * self.level_se
+            level = (
+                f"level, mean outcome over mean index less one: {self.level:+.1%}, "
+                f"{label} interval {low:+.1%} to {high:+.1%}"
+            )
+        table = as_text(self.weights, WeightChange._fields[:4])
+        table[0].append(f"{label} interval")
+        compared = beyond = 0
+        for row, one in zip(table[1:], self.weights, strict=True):
+            if one.change is None:
+                row.append("")
+                continue
+            half = z * one.change_se
+            row.append(f"{one.change - half:+.3g} to {one.change + half:+.3g}")
+            compared += 1
+            beyond += abs(one.change) > half
+        lines: list[Piece] = [
+            head,
+            "whether these users are like the ones the index was fitted on; "
+            "whether it predicts effects is what check asks",
+            level,
+            "",
+            "weights fitted again on these users beside the index's",
+            table,
+        ]
+        lines += [REASONS[why] for why in dict.fromkeys(one.reason for one in self.weights) if why]
+        if compared:
+            lines.append(
+                f"the change's {label} interval leaves out zero in {beyond} of {compared} "
+                f"numbers, the constant included; by chance about {self.alpha:.0%} of them would"
+            )
+        lines += ["", "users in tenths of the index: mean outcome beside mean index"]
+        lines.append(as_text(self.tenths, ("users", "index", "outcome")))
+        return lines
+
+
+def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCheck:
+    """Check `index` on other users: a table with a row per user, whose outcome is known.
+
+    Give users other than those `index` was fitted on. Exactly the fitted users are named as such;
+    a subset or a mix of them is checked as any other users. `missing="skip"` leaves out users with
+    a gap in the outcome or a column.
+    """
+    if not isinstance(index, Index):
+        route = "index=incr.surrogate.fit(...) or index=incr.surrogate.scored(...)"
+        refuse("invalid_option", field="index", value=type(index).__name__, route=route)
+    check_choice("missing", missing, MISSING)
+    y, x, left_out = read_rows(
+        users, index.outcome, index.short_term, index.covariate, missing, "users"
+    )
+    again = None
+    try:
+        short = len(index.short_term)
+        again = fit_rows(y, x, index.outcome, index.columns, short, argument="users")
+    except IncrementError as refused:
+        if refused.field == "users":  # too few of them, as `fit` refuses them
+            raise
+    i = index.constant + x @ np.array(index.weights)
+    if again is not None and index.units == len(y):
+        # Compared as predictions: weights that differ only in rounding predict alike.
+        if np.abs(again.constant + x @ again.weights - i).max() <= 1e-9 * np.abs(i).max():
+            return UsersCheck(index.outcome, len(y), left_out, reason="fitted_on_these_users")
+
+    level = level_se = reason = None
+    mean_index = float(i.mean())
+    if mean_index > 0:
+        ratio = float(y.mean()) / mean_index
+        # The weights' error, at these users' means; a scored column's weight has none.
+        a = np.r_[1.0, x.mean(axis=0) - (index.means or 0.0)]
+        variance = np.var(y - ratio * i, ddof=1) / len(y)
+        variance += ratio**2 * (a @ np.array(index.covariance) @ a)
+        level, level_se = ratio - 1.0, math.sqrt(variance) / mean_index
+    else:
+        reason = "nonpositive_index_mean"
+
+    refit = {} if again is None else {one.column: one for one in again._weighted()}
+    weights = []
+    for own in index._weighted():
+        one = refit.get(own.column)
+        if one is None:
+            weights.append(WeightChange(own.column, own.weight, reason="refit_refused"))
+        else:
+            change, error = one.weight - own.weight, math.hypot(own.se, one.se)
+            weights.append(WeightChange(own.column, own.weight, one.weight, change, error))
+
+    tenths = tenths_by(("(index)",), rank_keys(i)[:, None], y, i)
+    # The one column ranked here is the index itself, so its mean is the mean index.
+    tenths = tuple(one._replace(mean=one.index) for one in tenths)
+    return UsersCheck(
+        index.outcome, len(y), left_out, level, level_se, tuple(weights), tenths, reason=reason
+    )
