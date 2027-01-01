@@ -63,6 +63,31 @@ Everything is the **control arm** of the analysed population: the assigned units
 
 A frame, a panel and a moments file carry no trigger: they plan the assigned units at `trigger_rate = 1`. The entry points give the same baseline to about 1e-15 (ran: `ingress.*`), not bit for bit.
 
+#### Weeks of a past table
+
+A table with a row per unit and day with each unit's exposure, and an `Exposures`, also give a baseline for each whole week `w = 1..W` of the past, `W <= 12` (`pilot.week_edges`). Days count from the first day of entry, which is day 1. A metric with `missing="skip"` or `covariate_missing="mean"` has none, as both rules read every unit; nor have clusters, uptake, a quantile, several covariates or a category. A table of days that begins after some units entered has none either, as its early weeks hold mostly units whose first days are lacking; and a baseline changed with `dataclasses.replace` loses them, as a week's numbers would take the place of the changed ones.
+
+- **Edges.** Week `w` is observed through day `7w`. For a metric with a window, `7W` is at most the last day on which every column of the metric has a value (`DayPanel.recorded`), and in a log at most the last day its tables are complete: a week past it would count what is to come as nothing.
+- **Units.** With the plan's wait `a`, week `w` holds the units that entered by day `7w − a`. It is read if that day is no later than the last day of entry. A window that ends gives a unit one value for every week; otherwise a value is the sum, or "ever", through day `7w`.
+- **Sums.** What is kept is, by day of entry, control's moments, the sums of products of three residuals and three counts: units assigned, picked by a trigger, and of those the ones whose window is over. With a covariate the other arms' moments too, as the slope is fitted over every arm (step 3). A week adds its days' moments; the sums of products move to the joint centre by `Σ(a+dᵢ)(b+dⱼ)(c+dₖ)`, the one function `pilot._moved`. A spread no larger than those sums can round off by (`numerics.LOST` of each column's sum of squares about its own centre, which a log shares between weeks) is none: such a week holds one value, and is not read. Then the rules above apply, and the share eligible is `picked/assigned × n/max(over, n)`.
+- **`power`, `mde`.** They take the week the run ends in, `⌈days/7⌉`, or `weeks=`; where it cannot be read, the nearest that can, the later on a tie, with the note `baseline_span`.
+- **`sample_size`.** Weeks are counted up. A week passes when its own units, `U_w = units in by day 7w − a` of the traffic, have the power asked (one power, not a size), and the size then found on it is at most `U_w`. With none, the last week read is solved. Where the size is at most `U_v` of an earlier week `v` that failed, the run would end where the power is lacking, so it is raised to the fewest units above `U_v` that have the power on the week chosen. Left unraised, such plans found their effect 0.70 to 0.81 of the time for 0.80 planned. Under the exact test a power can dip as units grow, so the scan may rest on a later week than the size would.
+
+**Does it hold.** 2,000 runs each, no window, 0.80 planned, weeks 1 to 4: where spend falls with the length of the run 0.814, 0.795, 0.792 and 0.798, where the whole table's plan found 0.602 to 0.766; flat 0.811 (week 1, with a large past), 0.802, 0.810, 0.797; rising 0.800, 0.803, 0.801, 0.808.
+
+**How the rule does on sampled past tables.** Past tables were sampled at 2%, 5% and 20% of the traffic, about 4,150, 10,380 and 41,530 users over 64 days of entry, from a closed form in which the users who come often enter first and buy more or less. Each cell has 500 draws. A plan is scored by its true power at its size, on the users in by its last day of entry. The largest standard error of a mean in the table is 0.0014. The first figure is the mean power; the bracket is the share of plans below 0.78.
+
+| Rate with the length of the run | Lift, share of traffic | 2% | 5% | 20% | Whole table |
+|---|---|---|---|---|---|
+| falls (0.149 to 0.121) | +6%, 0.5 | 0.806 (16%) | 0.807 (6%) | 0.807 (0%) | 0.840 |
+| falls | +5%, 1.0 | 0.807 (26%) | 0.808 (14%) | 0.810 (1%) | 0.866 |
+| flat (0.13) | +6%, 0.5 | 0.800 (16%) | 0.800 (9%) | 0.801 (1%) | 0.800 |
+| flat | +5%, 1.0 | 0.800 (22%) | 0.798 (14%) | 0.800 (0%) | 0.800 |
+| rises (0.121 to 0.149) | +6%, 0.5 | 0.788 (36%) | 0.788 (28%) | 0.788 (15%) | 0.737 |
+| rises | +5%, 1.0 | 0.779 (56%) | 0.780 (55%) | 0.779 (62%) | 0.704 |
+
+A run's entry closes on the day its size is in, before the week's last day of entry, so its users are those of a shorter span than the week's. Where a rate rises with the span they buy less than the week did, and with the true rates in place of a sample the rule gives 0.778; sampling moves it by at most 0.012.
+
 ### 1.4 What a baseline must satisfy, in this order (`core:558-629`)
 
 Types and required fields first, in field order. Then: `mean` finite and > 0; `var` finite and > 0; `cuped_rho` in (-1, 1); `compliance` in (0, 1]; `trigger_rate` in (0, 1]; `icc` in [0, 1); `cluster_icc` in [0, 1); participation finite and in (0, 1]; with `q = 1` participation is none or 1; with `q < 1` and cluster size above 1 it is required; cluster size finite and at least 1; `cluster_size_cv` finite and at least 0; the analysed mean size (next line) finite and at least 1, checked when participation is given; `cluster_icc > 0` needs an analysed mean size above 1.
@@ -397,6 +422,7 @@ None.
 
 | What | Condition | Content |
 |---|---|---|
+| `small_pilot` of a week of a past table | as for any baseline | its degrees of freedom are read from the skewness of the week's sums, not from every value: on made-up tables they were 0.46 to 0.85 of those, and the range the note tests moved by at most 0.017 |
 | warning `power.quantile_size_at_delta_method_limit` (`core:2133-2145`) | a quantile size set by the guard, not by power | `n_per_arm`, the planned error, 0.5 |
 | `power_basis` | `asymptotic` here; `exact` or `lower_bound` from `conversion-exact` | |
 | `numerical_qualification` | `closed_form_model_only_v1`; sequential `sequential_crossing_quadrature_v1`; enumerated `scipy_special_function_error_model_conditional_v1` (`core:1003-1019`) | a label of the basis |

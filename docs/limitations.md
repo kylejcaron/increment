@@ -99,7 +99,10 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - It assumes that a lift multiplies every value.
 - A plan's days rest on past entry events, never projected past them, or on one number a week, and count only the windows the plan is given: [how many days](guides/planning.md#how-many-days).
 - If a trigger can fire days after assignment, those days are not counted, as a window starts at the trigger: run the experiment longer by the longest delay you expect.
-- A plan reads its baseline as given. Users of a short run can differ from those of a long one: in a made-up log, a plan read over one week and run over eight had 0.70 power where 0.80 was planned.
+- A plan without `traffic=`, or from a baseline with no weeks, reads its baseline as given. Users of a short run can differ from those of a long one: in a made-up log, a plan read over one week and run over eight had 0.70 power where 0.80 was planned; for a metric without a window, read over eight and run over one, 0.41.
+- The weeks of a past table say nothing of a season or of growth between the past and the run: where buying was 10% lower in the run, a plan for 0.80 had 0.761.
+- At most 12 weeks of a past table are read, so a longer run rests on the 12th.
+- Where a rate rises with the length of the run, a plan with `traffic=` finds its effect about 2 points less often than asked: 78% for 80%.
 - The number of looks does not follow the days: declare `looks=` as you will look.
 - It takes values to be close to normal. With skewed values, such as revenue that is zero for half the users, the test finds a lift more often than planned when arms are small or unequal: 0.90 where 0.80 was planned with 120 against 30 users and a spread as large as the average. It rarely finds less: 0.098 where 0.108 was planned with 40 against 10 users at +30%.
 - A lift so large that its planned error on the log scale is above a quarter, about +100% at 80% power, is found less often than planned: 0.67 where 0.80 was planned with 10 users an arm and a spread as large as the average.

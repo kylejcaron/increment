@@ -6,6 +6,7 @@ import math
 from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date as Date
 from numbers import Integral, Real
 from typing import NoReturn
 
@@ -32,6 +33,8 @@ class Traffic:
     # From each day on, the share of the traffic in the experiment.
     enrolled: Mapping[int, float] = field(default_factory=lambda: {1: 1.0}, hash=False)
     holds: float = 1.0  # the share of the traffic that the table read held
+    # the first day of the rows read, when they are dates; None when typed
+    _first: Date | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         keep(self, enrolled=_shares(self.enrolled), holds=_share("holds", self.holds))
@@ -64,6 +67,10 @@ class Traffic:
             entered += (share - below) * max(day - start + 1, 0) * self.per_week / WEEK
             below = share
         return entered
+
+    def units_by(self, day: int) -> int:
+        """The units in by the end of `day`, the first being 1."""
+        return math.floor(round(self._entered(day), 6))
 
     def _day_of(self, units: float) -> int | None:
         """The first day by whose end `units` are in; None past the days read."""
@@ -104,9 +111,10 @@ class Traffic:
         # Both before any row is read, or any query sent.
         holds, shares = _share("holds", holds), _shares(enrolled)
         read = _stored if source_of(data) else _in_memory
-        days, new = read(data, unit, date)
+        days, new, dated = read(data, unit, date)
         every = np.bincount(days - days.min(), new) / holds
-        return cls(new=tuple(every.tolist()), enrolled=shares, holds=holds)
+        first = np.datetime64(int(days.min()), "D").item() if dated else None
+        return cls(new=tuple(every.tolist()), enrolled=shares, holds=holds, _first=first)
 
     def __repr__(self) -> str:
         if self.per_week is None:
@@ -162,12 +170,12 @@ def units_in(traffic: Traffic, weeks: int, wait: int, least: int) -> int:
     entry = WEEK * weeks - wait
     if traffic.days is not None and entry > traffic.days:
         _beyond(traffic, f"the {_days(entry)} to enter go past them")
-    return math.floor(round(traffic._entered(entry), 6))
+    return traffic.units_by(entry)
 
 
 def _beyond(traffic: Traffic, needed: str) -> NoReturn:
     """Refuse a plan that the days read do not reach: nothing is projected."""
-    brought = math.floor(round(traffic._entered(traffic.days), 6))
+    brought = traffic.units_by(traffic.days)
     read, verb = _days(traffic.days), "brings" if traffic.days == 1 else "bring"
     reason = f"the {read} read {verb} {brought:,} units, and {needed}"
     route = f"incr.Traffic.from_data(<the entry events of more than {read}>, ...) or "
@@ -238,9 +246,9 @@ def _shares(value: object) -> dict[int, float]:
     return shares
 
 
-def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray]:
+def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray, bool]:
     """Each unit's first day, then the last day of any row; each first day comes with 1 new unit and
-    the last day with 0.
+    the last day with 0. Then whether the days are dates.
     """
     frame = open_table(data)
     for role, name in (("unit", unit), ("date", date)):
@@ -250,23 +258,22 @@ def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarr
     frame = frame.filter(~absent(frame[unit]) & ~absent(frame[date]))
     if not len(frame):
         _refuse_empty()
-    column = frame[date]
-    if getattr(column.dtype, "time_zone", None):  # on its day in UTC, as a warehouse counts it
-        column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
-    day = entry_line(column, "date").number.astype(np.int64)
+    line = entry_line(frame[date], "date")
+    day = line.number.astype(np.int64)
     unit_of = numbered(frame[unit])
     first = np.full(unit_of.max() + 1, np.iinfo(np.int64).max)
     np.minimum.at(first, unit_of, day)
-    return np.append(first, day.max()), np.append(np.ones(len(first)), 0.0)
+    days, new = np.append(first, day.max()), np.append(np.ones(len(first)), 0.0)
+    return days, new, line.kind == "dates"
 
 
-def _stored(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray]:
+def _stored(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray, bool]:
     """The same from a warehouse, whose unit counts the new units of each day."""
     found = _units.require(source_of(data), "traffic")(data, unit, date)
     if not len(found):
         _refuse_empty()
-    column = nw.from_native(found["day"], series_only=True)
-    return entry_line(column, "date").number.astype(np.int64), found["new"].to_numpy()
+    line = entry_line(nw.from_native(found["day"], series_only=True), "date")
+    return line.number.astype(np.int64), found["new"].to_numpy(), line.kind == "dates"
 
 
 def _refuse_empty() -> None:

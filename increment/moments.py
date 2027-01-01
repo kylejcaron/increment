@@ -72,6 +72,7 @@ class Moments:
     """One arm's count and centred sums of one metric's columns; two disjoint groups add up.
 
     Each sum is correctly rounded from float residuals about `ref`, so row order never shows.
+    The one exception: a baseline's sums by day of entry (`pilot._by_entry`).
     """
 
     # The outcome, a ratio's denominator (over clusters any metric has one: SIZE, unless it is a

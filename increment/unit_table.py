@@ -16,6 +16,7 @@ from increment.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, 
 from increment.columns import as_labels, missing
 from increment.days import (
     DayPanel,
+    _later,
     cut_off,
     entry_days,
     not_over,
@@ -158,14 +159,17 @@ class UnitTable:
     asked: Mapping[str, np.ndarray] = field(default_factory=dict)
     # columns of no metric that a unit asked for, by name: as in `numbers`, or a category as text
 
-    def columns(self, metric: Metric) -> dict[str, np.ndarray]:
+    def columns(
+        self, metric: Metric, found: dict[str, np.ndarray] | None = None
+    ) -> dict[str, np.ndarray]:
         """A metric's columns with its rules for missing values applied (§1.3 step 6).
 
         A category is text, None where missing. `cap` and `floor` are not applied yet.
+        `found` gives the measured columns, by unit, in place of those of the whole table.
         """
-        if self.panel is not None:
+        if found is None and self.panel is not None:
             found = self.panel.whole(metric, self._by_row(metric))
-        else:
+        elif found is None:
             found = {name: self.numbers[name] for name in metric.measured}
         if metric.missing == "zero" and self.panel is None:
             found = {name: _filled(col, np.isnan(col), 0.0) for name, col in found.items()}
@@ -207,6 +211,25 @@ class UnitTable:
                     gaps = np.bincount(self.cluster[mine], gone[mine])
                     shares = found.setdefault((metric.name, name), [])
                     shares.append(gaps[sizes > 0] / sizes[sizes > 0])
+        return found
+
+    def recorded(self, metric: Metric) -> float:
+        """`DayPanel.recorded` of the metric's columns."""
+        return self.panel.recorded(metric, self._by_row(metric))
+
+    def through(self, metric: Metric, edges: Sequence[float]) -> list[dict[str, np.ndarray]]:
+        """`columns` with each unit's values through each edge, a day of the panel in rising order;
+        NaN where the wait of the metric is not over there.
+        """
+        walk = self.panel.by_day(metric, self._by_row(metric), "cumulative")
+        ends = _later(self.panel.exposed, wait_of(metric))
+        at, held, found = -1, {}, []
+        for edge in edges:
+            place = np.searchsorted(self.panel.line, edge + 1) - 1  # the last day starting by it
+            while at < place:
+                at, _, held = next(walk)
+            values = {name: np.where(ends > edge, math.nan, held[name]) for name in held}
+            found.append(self.columns(metric, values))
         return found
 
     def left_out(self, metric: Metric) -> np.ndarray:
