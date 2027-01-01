@@ -147,12 +147,12 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **The level**: control's mean outcome over its mean index, less one.
 - **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
 - **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, and compared where each arm has 50 users or more, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
-- **The slope**: the outcome's lift against the index's over the past experiments, as `check.slope()` gives it, with its 0.95 interval and how far one experiment may lie from that line. It is learned from four experiments on, and not when one experiment alone carries it. Kept because the index rose, the experiments teach a slope that is off; toward 1, for an index that `fit` made. `print(check)` shows it, and the row does not use it.
+- **The slope**: the outcome's lift against the index's over the past experiments, as `check.slope()` gives it, with its 0.95 interval and how far one experiment may lie from that line. It is learned from four experiments on, and not when one experiment alone carries it. Kept because the index rose, the experiments teach a slope that is off; toward 1, for an index that `fit` made. `print(check)` shows it, and once the check is on the index the row is calibrated by it.
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
 
 To judge a check, look at five things:
 
-1. Whether a new experiment may be off by enough to flip the finding, as the sentence under a [verdict](#what-should-decide) says. If so, the past experiments do not secure it.
+1. Whether a new experiment may be off by enough to flip the finding, as the sentence under a [verdict](#what-should-decide) says where no slope calibrates the row. If so, the past experiments do not secure it.
 2. The spread. Where experiments differ beyond chance, a new one can be off that much either way.
 3. The share of arms beyond their error. Far above 5% of many arms, the index is wrong for some changes.
 4. Whether the gap depends on the index. If tenths differ in clearly more experiments than chance gives, the average and the allowance hold only for users spread over the index as they were there. See which users in `check.to_frame(of="tenths")`; add a column that tells them apart and fit again, or do not read such a change through the index.
@@ -178,7 +178,7 @@ To a manager: "If the change works through what we measured in two weeks, we pre
 
 ## Save it and add to the check
 
-Put the check on the index, and every row's note says what it found:
+Put the check on the index, and every row's note says what it found. Where the check learned a slope, the row read once is also calibrated by it: the estimate is the slope times the index's, and the interval holds the slope's error and the spread of past experiments about that line.
 
 ```python
 index = index.with_check(check)
@@ -186,8 +186,10 @@ result = incr.analyze(this_test, spec, metrics=[incr.long_term(index)])
 result
 ```
 ```text
+metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
+revenue_180d (predicted)  treatment  86.9728  91.1975    0.0486  -3.45e-05     0.0995        0.0502   reported
 ...
-note: ...; in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments' gaps differ by no more than chance can explain; in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would; the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; this row's interval does not allow for these gaps
+note: revenue_180d (predicted): calibrated on 4 past experiments, in which the outcome's lift was 1.04 times the index's (0.90 to 1.18); it holds only if this change is like theirs in size and kind, those experiments were not kept for their results, and these users are like the past ones; in 4 past experiments ...
 ```
 
 `index.save(path)` writes the index, `incr.load` reads it back, and a saved result keeps it. When another experiment has its 180 days, add it; `with_check` alone would replace the earlier check, which a loaded index holds in `index.check`.
@@ -245,7 +247,7 @@ A row needs every column of the index, over the same window as the past users ha
 - **A warehouse.** Give an `incr.Exposures` with a measure for each column, named as in the index. Users whose window is not over are left out. To fit, fetch rows first: `exposures.units().to_pyarrow()`.
 - **A table by user and day.** Pass `days=`, the window of the columns: `incr.long_term(index, days=14)`. Each column is added up over the user's first `days`, so a yes/no column must be 1 on one day at most. A transformed column is added up wrongly, and an index with a covariate cannot be read this way.
 
-In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. `inputs_shift` is the shift of a [check](#check-the-index-on-past-experiments), for this experiment; users like the past ones read near 0, and with 14 columns and 1,000 users in control, 95 of 100 simulated runs read below about 0.1. Full detail also holds `users_diff_se` and `users_log_lift_se`, the part of a row's error from this experiment's own users, and `weights_df`, the degrees of freedom of the index's weights; `incr.heterogeneity` on that table answers as on the result.
+In full detail `furthest_input` names the column furthest from the past users', and `furthest_input_shift` says by how many standard deviations: cents for dollars shows as dozens, half a window perhaps as 0.3. `inputs_shift` is the shift of a [check](#check-the-index-on-past-experiments), for this experiment; users like the past ones read near 0, and with 14 columns and 1,000 users in control, 95 of 100 simulated runs read below about 0.1. Full detail also holds `users_diff_se` and `users_log_lift_se`, the part of a row's error from this experiment's own users, and `weights_df`, the degrees of freedom of the rest, from the index's weights and any past experiments; `incr.heterogeneity` on that table answers as on the result.
 
 ## What should decide
 
@@ -265,19 +267,20 @@ incr.analyze(
 ```
 ```text
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  confidence  p_value   finding
-revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.95        0.0347    better
+revenue_180d (predicted)  treatment  86.9728  91.2106    0.0487  0.0020        0.0976        0.95        0.0408    better
 bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        0.2392        0.9         4.53e-06  no_worse
 effects are lifts, relative to control
 decision: pass
 The verdict rests on a prediction of a long-term outcome, so it holds only under the conditions that the note on that metric's row states. Predicted: revenue_180d (predicted).
-revenue_180d (predicted) stays better unless the outcome's treatment-to-control ratio is more than 0.33% lower than the predicted one; for a change like those checked, allowing for what 5 past experiments cannot rule out, a new experiment's ratio lies between 0.43% lower and 1.4% higher than it; that is enough to flip it.
+revenue_180d (predicted) stays better unless the outcome's treatment-to-control ratio is more than 0.2% lower than the predicted one; the interval already allows for how far past experiments were from the prediction.
+revenue_180d (predicted) without the past experiments: 0.0467 (0.0033 to 0.0919).
 arm sizes: consistent with each unit drawn on its own at these shares
 ...
 ```
 
 `allocation` gives the planned shares; without it nothing can pass. A guardrail needs a margin: `margin_lift=0.05` passes only when the metric is shown to lose less than 5%. Too few users to tell is no pass. A second row from the same index, such as a predicted guardrail, needs `name=`. `bought_14d` only shows the form: guard something the index does not read, such as refunds.
 
-The sentence under the verdict is part of the answer: pass it on with the verdict. Here the past experiments do not secure the `pass`: treat it as a lead, or wait. A prediction can be right about the columns and wrong about the outcome. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%.
+The sentence under the verdict is part of the answer: pass it on with the verdict. On a row calibrated by a slope, as here, a second sentence says what the row would be without the past experiments, and a third, where the change moved the index further than any of them, that the slope is not shown to hold for it. On a row without a slope the first sentence says instead whether the past experiments secure the finding; where they do not, treat it as a lead, or wait. A prediction can be right about the columns and wrong about the outcome. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%.
 
 If you have no past experiments to check it on, let a short-term metric be the primary and put `incr.long_term(index)`, with no role, beside it.
 
@@ -318,7 +321,7 @@ arm sizes: consistent with each unit drawn on its own at these shares
 - **A table with one row per user is read as given.** Half a total counts as a whole one, so filter to complete users first. A table by day with `days=` (for an index without a covariate) or an `incr.Exposures` leaves the others out itself.
 - **The interval is wider.** At `alpha=0.05` it is about 1.55 times as wide as one readout at the planned number of users, and more at any other number. It is the one to quote if you stop early.
 
-Each look takes the table of every user complete so far, those of earlier looks unchanged, with `previous=`. It takes no `metrics=` and no spec. Put the check on the index before the first look: the plan keeps that index, and a check you add later does not show in the looks. To use a refitted index, make one readout at the end. `missing="skip"` is not allowed at a look; `"zero"` is. Read from a warehouse log, a later look can be refused though no user changed: see the [limits](../limitations.md#looks-while-it-runs).
+Each look takes the table of every user complete so far, those of earlier looks unchanged, with `previous=`. It takes no `metrics=` and no spec. Put the check on the index before the first look: the plan keeps that index, and a check you add later does not show in the looks. A look is not calibrated by the slope. To use a refitted index, make one readout at the end. `missing="skip"` is not allowed at a look; `"zero"` is. Read from a warehouse log, a later look can be refused though no user changed: see the [limits](../limitations.md#looks-while-it-runs).
 
 You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction. Read the reason beside a `block`. `primary_inconclusive` or `guardrail_inconclusive` means not yet shown: go on. `primary_worse` or `guardrail_worse` means a loss is shown, for the long-term row a predicted one. `allocation_mismatch` means the arm sizes are off: find out why first.
 
@@ -336,8 +339,8 @@ by_country
 ```
 ```text
 metric                    segment  arm        control  effect  effect_lower  effect_upper  p_value  finding
-revenue_180d (predicted)  eu       treatment  86.3233  0.0335  -0.0267       0.0973        0.282    reported
-revenue_180d (predicted)  us       treatment  87.6234  0.0600  -0.0015       0.1253        0.0559   reported
+revenue_180d (predicted)  eu       treatment  86.3233  0.0349  -0.0287       0.1028        0.289    reported
+revenue_180d (predicted)  us       treatment  87.6234  0.0627  -0.0026       0.1322        0.0601   reported
 effects are lifts, relative to control; 95% intervals
 ...
 ```

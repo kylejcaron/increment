@@ -31,6 +31,16 @@ from increment.moments import Moments, exact_sum, weighted
 from increment.numerics import welch_df
 from increment.spec import Spec
 from increment.surrogate.index import Index, adjusted_means
+from increment.surrogate.slope import Slope, at_lift, carried
+
+# What a calibrated row says beside the core's columns; None on every other long-term row.
+CALIBRATION = (
+    "slope",
+    "uncalibrated",
+    "uncalibrated_lower",
+    "uncalibrated_upper",
+    "beyond_checked",
+)
 
 
 def check(spec: Spec) -> None:
@@ -131,16 +141,94 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
         build = partial(_cell, *pair, covariate=covariate, index=index)
         found.append(_named(compare.apart(key, build), index, control))
     if found:
-        found[0] = replace(found[0], notes=(*index.notes(metric.name), *found[0].notes))
+        notes = index.notes(metric.name, calibrate=True)
+        found[0] = replace(found[0], notes=(*notes, *found[0].notes))
     return found
 
 
-def _cell(key: Key, *pair: object, **given: object) -> Cell:
-    found = estimates(key, *pair, **given)
+def _cell(
+    key: Key,
+    control: Moments | None,
+    treatment: Moments | None,
+    weights: Sequence[tuple[int, float]],
+    constant: float,
+    *,
+    covariate: str | None,
+    index: Index,
+) -> Cell:
+    """The row of the index, calibrated where its check learned a slope that it can be moved by."""
+    pair = control, treatment
+    found = estimates(key, *pair, weights, constant, covariate=covariate, index=index)
     if isinstance(found, Cell):
         return found
     known, log, diff, notes = found
-    return Cell(key, partial(compare.unit_row, known, log, diff), notes=notes)
+    plain = partial(compare.unit_row, known, log, diff)
+    fit = None if index.check is None else index.check.slope()
+    if fit is None or fit.slope is None:
+        return Cell(key, plain, notes=notes)
+    tested = log if fit.scale == "lift" else diff
+    if tested is None or not tested.se:
+        return Cell(key, plain, notes=notes)
+    pair = cast("tuple[Moments, Moments]", pair)
+    moved, added = _calibrated(fit, index, pair, covariate, known, log, tested)
+
+    def cut(test: Test) -> Row:
+        row = compare.unit_row(*moved, test)
+        today = getattr(plain(test), row.scale)
+        ends = {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}
+        return replace(row, extra=row.extra | added | ends | {"uncalibrated": today.point})
+
+    return Cell(key, cut, notes=notes)
+
+
+def _calibrated(
+    fit: Slope,
+    index: Index,
+    pair: tuple[Moments, Moments],
+    covariate: str | None,
+    known: Row,
+    log: compare.Estimate | None,
+    tested: compare.Estimate,
+) -> tuple[tuple[Row, compare.Estimate | None, compare.Estimate], dict]:
+    """What the calibrated row is tested by, and its columns but for the uncalibrated ones."""
+    found = compare.arm_values("mean", index.weighted_pair(pair, covariate), covariate)
+    _, one, other, _ = cast(tuple, found)  # `estimates` has refused what has no values
+    weights = index.weights_variance(pair, covariate)
+    own = one.se**2 + other.se**2, one.se**2, one.se**2
+    total = tuple(map(math.fsum, zip(own, weights, strict=True)))
+    done = fit.applied(one.value, other.value, total, cast(float, tested.df))
+    c, b, e = float(one.value), fit.slope, done.effect
+    lifted = fit.scale == "lift"
+    step = c * math.expm1(b * e) if lifted else b * e
+    users = carried(own, done.p, done.q)
+    diff = compare.Estimate(step, math.sqrt(done.variance[0]), done.df)
+    extra = {USERS_DIFF_SE: math.sqrt(users[0]), USERS_LOG_LIFT_SE: None}
+    reason = known.reason
+    if log is not None:
+        if done.treatment <= 0:
+            log, reason = None, "nonpositive_mean"
+        else:
+            x = step / c
+            se = math.sqrt(at_lift(done.variance, x)) / done.treatment
+            log = compare.Estimate(b * e if lifted else math.log1p(x), se, done.df)
+            extra[USERS_LOG_LIFT_SE] = math.sqrt(at_lift(users, x)) / done.treatment
+            if se >= compare.UNRELIABLE:
+                log, reason = None, "unreliable_lift"
+    # The weights' part of the error on the slope's scale, which every segment shares.
+    if lifted:
+        x = compare.as_float(other.value / one.value - 1)
+        part = math.sqrt(at_lift(weights, x)) / float(other.value)
+    else:
+        part = math.sqrt(weights[0])
+    if part or done.history:
+        df = math.inf if index.units is None else index.units - len(index.weights) - 1
+        shared = abs(b) * part, df, math.sqrt(done.history), done.history_df
+        extra[WEIGHTS_DF] = welch_df(*shared)
+    shown = cast(float, known.control)
+    moved = shown * math.exp(b * e) if lifted else shown + step
+    known = replace(known, method="calibrated_index", treatment=moved, reason=reason, extra=extra)
+    low, high = cast(tuple, fit.reach)
+    return (known, log, diff), {"slope": b, "beyond_checked": not low <= e <= high}
 
 
 def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
@@ -150,7 +238,7 @@ def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
 
     def cut(test: Test) -> Row:
         row = cell.cut(test)
-        return replace(row, extra={**row.extra, **added})
+        return replace(row, extra={**dict.fromkeys(CALIBRATION), **row.extra, **added})
 
     return replace(cell, cut=cut)
 

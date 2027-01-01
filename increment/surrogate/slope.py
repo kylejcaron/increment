@@ -10,6 +10,9 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 from scipy import integrate, special, stats
 
+from increment import compare
+from increment.numerics import welch_df
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -27,6 +30,36 @@ REASONS = {
         "one experiment alone moved the index enough to tell one; another that did would give one"
     ),
 }
+
+
+Three = tuple[float, float, float]
+"""`gap`, `cross` and `base`: at a lift x, `T - (1 + x) C` has variance
+`gap + 2 cross x + base x^2`."""
+
+
+def carried(three: Three, p: float, q: float) -> Three:
+    """The three numbers of C and T carried to C and `p T + q C`."""
+    gap, cross, base = three
+    r = p + q - 1.0
+    return p * p * gap - 2.0 * p * r * cross + r * r * base, p * cross - r * base, base
+
+
+def at_lift(three: Three, x: float) -> float:
+    gap, cross, base = three
+    return max(gap + 2.0 * cross * x + base * x * x, 0.0)
+
+
+class Applied(NamedTuple):
+    """A comparison of an index moved by the slope; all errors on the slope's scale but `variance`."""
+
+    treatment: float  # control moved by the calibrated effect
+    variance: Three  # of control and that treatment
+    df: float
+    effect: float  # the index's own, not calibrated
+    history: float  # the variance that the past experiments add
+    history_df: float
+    p: float  # the treatment moves as `p T + q C`
+    q: float
 
 
 class Slope(NamedTuple):
@@ -47,6 +80,33 @@ class Slope(NamedTuple):
     spread: float | None
     reason: str | None = None
     one_way: str | None = None
+    spread_df: float | None = None  # the spread's own degrees of freedom
+    reach: tuple[float, float] | None = None  # the checked arms' index effects, with 0
+
+    def applied(self, control, treatment, variance: Three, df: float) -> Applied:
+        """The effect of `treatment` on `control`, means of the index, moved by the slope, with the
+        slope's error and the spread of past experiments about the line added."""
+        b, se, spread = self.slope, self.se, self.spread
+        c, t = float(control), float(treatment)
+        if self.scale == "lift":
+            e = compare.log_ratio(treatment / control)
+            x = compare.as_float(treatment / control - 1)
+            own = at_lift(variance, x) / (t * t)
+            moved = c * math.exp(b * e)
+            p, q = b * moved / t, (1.0 - b) * moved / c
+        else:
+            e, own = compare.as_float(treatment - control), variance[0]
+            moved, p, q = c + b * e, b, 1.0 - b
+        size = math.sqrt(e * e + own) * se
+        history = size * size + spread * spread
+        history_df, joint = math.inf, df
+        if history:
+            history_df = welch_df(size, self.experiments - 1, spread, self.spread_df)
+            part = abs(b) * math.sqrt(own), math.sqrt(history)
+            joint = min(df, welch_df(part[0], df, part[1], history_df))
+        gap, cross, base = carried(variance, p, q)
+        gap += history * (moved * moved if self.scale == "lift" else 1.0)
+        return Applied(moved, (gap, cross, base), joint, e, history, history_df, p, q)
 
 
 def _row(one: "ArmGap", scale: str) -> tuple | None:
@@ -102,7 +162,7 @@ def _estimate(t, idx):
     per = np.bincount(
         idx, weights=w * np.sqrt(2 * sx2 * sx2 + 4 * np.maximum(x * x - sx2, 0) * sx2)
     )
-    return np.sum(w * (x * y - c)) / d, d / math.sqrt(np.sum(per * per))
+    return np.sum(w * (x * y - c)) / d, d / math.sqrt(np.sum(per * per)), w
 
 
 def _fit(names, t, scale: str, alpha: float) -> Slope:
@@ -112,19 +172,25 @@ def _fit(names, t, scale: str, alpha: float) -> Slope:
     x, y = t[0], t[2]
     if K < FEWEST:
         return Slope(scale, K, len(x), *(None,) * 5, "too_few_experiments")
-    b, ratio = _estimate(t, idx)
+    b, ratio, w = _estimate(t, idx)
     if ratio <= stats.norm.isf(alpha / 2):
         return Slope(scale, K, len(x), *(None,) * 5, "index_barely_moved")
     left_out = [_estimate(t[:, idx != k], idx[idx != k]) for k in range(K)]
-    if min(ratio for _, ratio in left_out) <= 1:
+    if min(ratio for _, ratio, _ in left_out) <= 1:
         return Slope(scale, K, len(x), *(None,) * 5, "one_experiment_carries_it")
-    left = np.array([one for one, _ in left_out])
+    left = np.array([one for one, _, _ in left_out])
     se = math.sqrt((K - 1) / K * np.sum((left - left.mean()) ** 2))
     q = stats.t.isf(alpha / 2, K - 1)
     r = y - b * x
-    spread = math.sqrt(spread_mean(r * r, _noise(b, t), counts[idx], K - 1))
+    noise = _noise(b, t)
+    spread = math.sqrt(spread_mean(r * r, noise, counts[idx], K - 1))
+    vbar = float(np.sum(w * noise) / np.sum(w))
+    spread_df = max((K - 1) * (spread**2 / (spread**2 + vbar)) ** 2, 1.0)
     return Slope(
-        scale, K, len(x), float(b), float(se), float(b - q * se), float(b + q * se), float(spread)
+        *(scale, K, len(x), float(b), float(se), float(b - q * se), float(b + q * se)),
+        float(spread),
+        spread_df=spread_df,
+        reach=(min(0.0, float(x.min())), max(0.0, float(x.max()))),
     )
 
 

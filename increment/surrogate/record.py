@@ -3,6 +3,7 @@
 import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -18,6 +19,7 @@ from increment.surrogate.slope import REASONS as SLOPE_REASONS
 from increment.tables import Piece, Printed, as_frame
 
 CALLS = ("higher", "lower", "inconclusive")
+_learn = lru_cache(maxsize=32)(learn)  # every row and note asks, and a fit takes milliseconds
 
 
 class ArmGap(NamedTuple):
@@ -194,7 +196,7 @@ class IndexCheck(Printed):
     def slope(self) -> Slope:
         """The outcome's effects against the index's, learned from the arms of past experiments
         on the lift where any has one; its interval and spread."""
-        return learn(self.arms, self.alpha, self._shown_scale())
+        return _learn(self.arms, self.alpha, self._shown_scale())
 
     def uneven(self) -> tuple[int, int]:
         """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two
@@ -290,8 +292,7 @@ class IndexCheck(Printed):
                 "beyond its noise, and if they were kept because it did, the slope may be off"
             )
         lines = [
-            f"across {fit.experiments} past experiments the outcome's {what} was {fit.slope:.2f} "
-            f"times the index's ({fit.lower:.2f} to {fit.upper:.2f}), and one experiment's true "
+            f"across {fit.experiments} past experiments {times_said(fit)}, and one experiment's true "
             f"effect may lie from about {below} below to {above} above that line; it holds for "
             f"changes like the checked ones, in size and kind{kept}"
         ]
@@ -427,6 +428,15 @@ class IndexCheck(Printed):
             f"to move in {moved} of {_of(len(arms))}"
         )
         return lines
+
+
+def times_said(fit: Slope) -> str:
+    """How many times the index's effect the outcome's was, where a slope is learned."""
+    what = "lift" if fit.scale == "lift" else "difference"
+    return (
+        f"the outcome's {what} was {fit.slope:.2f} times the index's "
+        f"({fit.lower:.2f} to {fit.upper:.2f})"
+    )
 
 
 def _differ(pooled: Pooled, alpha: float, size: str) -> str:

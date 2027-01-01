@@ -23,10 +23,10 @@ from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.metrics import conflict
 from increment.moments import Moments, covariance, exact_mean, exact_sum, mean, weighted
-from increment.result import as_plain, from_plain
+from increment.result import ResultRow, as_plain, from_plain
 from increment.spec import write_file
-from increment.surrogate.record import IndexCheck
-from increment.tables import Piece, Printed, as_frame, as_text
+from increment.surrogate.record import IndexCheck, times_said
+from increment.tables import Piece, Printed, _text, as_frame, as_text
 from increment.words import way
 
 HOLDS = "index"  # what a saved file says it holds
@@ -166,8 +166,8 @@ class Index(Printed):
         chance = np.trace(solved[:, 1:]) / control.n + len(at) / self.units
         return math.sqrt(max(delta @ solved[:, 0] - chance, 0.0))
 
-    def notes(self, metric: str) -> list[Note]:
-        """What a row of this index rests on."""
+    def notes(self, metric: str, *, calibrate: bool = False) -> list[Note]:
+        """What a row of this index rests on; `calibrate`, whether its rows use the check's slope."""
         conditions = (
             f"the interval holds only if the change reaches {self.outcome!r} through these columns "
             "alone, the weights are what moving a column does, the outcome is a straight line in "
@@ -178,9 +178,19 @@ class Index(Printed):
             notes = [Note("not_checked", message, metric)]
         else:
             pooled = self.check.pooled("lift")
-            message = f"{conditions}; {self.check.said()}"
-            if self.check.outliers():
-                message += "; this row's interval does not allow for these gaps"
+            fit = self.check.slope() if calibrate else None
+            if fit is not None and fit.slope is not None:
+                message = (
+                    f"calibrated on {fit.experiments} past experiments, in which {times_said(fit)}; "
+                    "it holds only if this change is like theirs in size and kind, those "
+                    "experiments were not kept for their results, and these users are like the past "
+                    f"ones; {self.check.said()}"
+                )
+            else:
+                fit = None
+                message = f"{conditions}; {self.check.said()}"
+                if self.check.outliers():
+                    message += "; this row's interval does not allow for these gaps"
             details = {
                 "experiments": pooled.experiments,
                 "gap": None if pooled.mean is None else math.expm1(pooled.mean),
@@ -188,15 +198,37 @@ class Index(Printed):
                 # as `outliers` counts
                 "beyond": self.check.pooled(self.check._shown_scale()).beyond,
             }
+            if fit is not None:
+                details |= {"slope": fit.slope, "slope_lower": fit.lower}
+                details |= {"slope_upper": fit.upper, "slope_spread": fit.spread}
             notes = [Note("checked", message, metric, details=details)]
         if self.units is None:
             message = "the error of the model that scored the column is not in the interval"
             notes.append(Note("own_model_error_not_counted", message, metric))
         return notes
 
-    def past(self, scale: str, gap: float) -> str:
+    def apart(self, row: "ResultRow") -> list[str]:
+        """What a calibrated row says of the past experiments under a verdict."""
+        if row.method != "calibrated_index":
+            return []
+        extra = row.extra
+        keys = ("uncalibrated", "uncalibrated_lower", "uncalibrated_upper")
+        point, low, high = (_text("effect", extra[key]) for key in keys)
+        said = [f"{row.metric} without the past experiments: {point} ({low} to {high})."]
+        if extra["beyond_checked"]:
+            said.append(
+                f"{row.metric}: this change moved the index further than any past experiment did in "
+                "that direction, so the slope is not shown to hold for it."
+            )
+        return said
+
+    def past(self, scale: str, gap: float, method: str) -> str:
         """What the past experiments say of the gap on its scale, and whether that reaches past the
         tipping gap `gap` on the side of the flip; or why they say nothing."""
+        if method == "calibrated_index":
+            return (
+                "the interval already allows for how far past experiments were from the prediction"
+            )
         check = self.check
         lift = scale == "lift"
         count = 0 if check is None else check.pooled(scale).experiments

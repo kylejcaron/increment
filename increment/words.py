@@ -111,11 +111,19 @@ _TABLE = {
     ("lift_reason",): "why the lift beside a tested difference is missing",
     # Of a long-term row: the part of its error that its own users make, and the index's weights.
     ("users_diff_se",): "the part of a long-term row's diff_se from this experiment's own users; "
-    "the rest comes from the index's weights, which every segment shares",
+    "the rest comes from the index's weights and any past experiments, which every segment shares",
     ("users_log_lift_se",): "the part of a long-term row's log_lift_se from this experiment's own "
-    "users; the rest comes from the index's weights, which every segment shares",
-    ("weights_df",): "the degrees of freedom of the index's weights; present only where the "
-    "weights add error to the row",
+    "users; the rest comes from the index's weights and any past experiments, which every segment "
+    "shares",
+    ("weights_df",): "the degrees of freedom of the error every segment shares, from the index's "
+    "weights and any past experiments; present only where there is one",
+    ("slope",): "how many times the index's effect the outcome's was in past experiments, by which "
+    "a long-term row is calibrated",
+    ("uncalibrated",): "a calibrated long-term row's effect without the past experiments, on the "
+    "scale the row shows",
+    ("uncalibrated_lower", "uncalibrated_upper"): "the ends of uncalibrated's interval",
+    ("beyond_checked",): "whether the change moved the index further than any past experiment did "
+    "in that direction",
     # Of a switchback
     ("units",): "how many units the comparison rests on",
     ("cycles",): "how many cycles these units ran, added up",
@@ -345,15 +353,18 @@ def on_prediction(result: "Result") -> list[str]:
         gap = row.extra.get("tipping_gap")
         concluding = ("better", "worse", "no_worse", "higher", "lower")
         judged = decision.arms.get(row.arm, decision).verdict != "not_evaluated"
-        if not (gap and judged and row.role in roles and row.finding in concluding):
+        if not (judged and row.role in roles and row.metric in predicted):
             continue
         arm = f"For {row.arm}, " if len(decision.arms) > 1 else ""
-        what = "treatment-to-control ratio" if row.scale == "lift" else "difference"
-        found.append(
-            f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's {what} "
-            f"is more than {way(gap, row.scale)} than the predicted one; "
-            f"{predicted[row.metric].past(row.scale, gap)}."
-        )
+        index = predicted[row.metric]
+        if gap and row.finding in concluding:
+            what = "treatment-to-control ratio" if row.scale == "lift" else "difference"
+            found.append(
+                f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's "
+                f"{what} is more than {way(gap, row.scale)} than the predicted one; "
+                f"{index.past(row.scale, gap, row.method)}."
+            )
+        found += [f"{arm}{said}" for said in index.apart(row)]
     return found
 
 

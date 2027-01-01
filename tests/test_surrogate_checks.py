@@ -447,7 +447,7 @@ def _spent(spend):
         (_past_index, experiment, "no past experiment shows how large"),
         (lambda: _checked_worlds(2), experiment, "2 past experiments are too few"),
         (
-            lambda: _checked_worlds(0, spoiled=5),
+            lambda: _checked_worlds(0, spoiled=3),  # too few for a slope
             experiment,
             "no past experiment has a gap of the lift",
         ),
@@ -472,11 +472,8 @@ def test_the_sentence_says_what_past_experiments_can_and_cannot_rule_out(index, 
 
 def test_the_range_in_the_sentence_is_that_of_the_row_s_scale():
     index = _checked_worlds(4, spoiled=1)  # four gaps of the lifts, five of the differences
-    for metric, scale, what, count, unit in (
-        ({}, "lift", "ratio", 4, "%"),
-        ({"margin_diff": 0.1, "role": "guardrail"}, "diff", "difference", 5, ""),
-    ):
-        said = _sentence(index, experiment(), **metric)
+    for scale, what, count, unit in (("lift", "ratio", 4, "%"), ("diff", "difference", 5, "")):
+        said = index.past(scale, -0.001, "index")  # as under a row that no slope calibrates
         ends = (
             rf"what {count} past .* {what} lies between (\S+?){unit} (\w+) and (\S+?){unit} (\w+)"
         )

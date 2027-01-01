@@ -261,14 +261,12 @@ def unit_estimates(
     if reason := fault(key, kind, control, treatment):
         return unavailable(key, reason)
     arms, notes = (control, treatment), ()
-    one, other = raw = tuple(map(ratio_of if kind == "ratio" else mean_of, arms))
-    errors = tuple(map(denominator_error, arms)) if kind == "ratio" else ()
+    found = arm_values(kind, arms, covariate)
+    if isinstance(found, str):
+        return unavailable(key, found)
+    raw, one, other, errors = found
     if covariate is not None:
-        x = control.names.index(covariate, 1)  # the first column is the outcome, whatever named
-        found = _adjusted(kind, arms, x)
-        if isinstance(found, str):
-            return unavailable(key, found)
-        one, other, errors = found
+        x = control.names.index(covariate, 1)
         notes = tuple(filter(None, [balance_note(key, control, treatment, x)]))
     if errors:
         notes += _denominator_notes(key, control, treatment, errors)
@@ -300,6 +298,20 @@ def unit_estimates(
         log = _estimate(log_ratio(other.value / one.value), one.log_se, other.log_se, df)
     diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
     return known, log, diff, notes
+
+
+def arm_values(kind: str, arms: tuple[Moments, Moments], covariate: str | None):
+    """Both arms' values as observed, then each one's as compared, and the errors of a ratio's
+    denominators; or why no covariate adjustment can be made."""
+    one, other = raw = tuple(map(ratio_of if kind == "ratio" else mean_of, arms))
+    errors = tuple(map(denominator_error, arms)) if kind == "ratio" else ()
+    if covariate is not None:
+        x = arms[0].names.index(covariate, 1)  # the first column is the outcome, whatever named
+        found = _adjusted(kind, arms, x)
+        if isinstance(found, str):
+            return found
+        one, other, errors = found
+    return raw, one, other, errors
 
 
 def _estimate(point: float, se_one: float, se_other: float, df: tuple[int, int]) -> Estimate:
