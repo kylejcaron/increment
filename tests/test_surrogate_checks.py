@@ -470,6 +470,12 @@ def test_the_sentence_says_what_past_experiments_can_and_cannot_rule_out(index, 
     assert says in _sentence(index(), table())
 
 
+def test_a_calibrated_row_still_says_that_the_gap_depends_on_the_index():
+    uneven, even = _checked_offsets(6, 0), _checked_offsets(1, 3)  # one in four is chance
+    said = [one.past("lift", -0.001, calibrated=True) for one in (uneven, even)]
+    assert ["depends on the index" in one for one in said] == [True, False]
+
+
 def test_the_range_in_the_sentence_is_that_of_the_row_s_scale():
     index = _checked_worlds(4, spoiled=1)  # four gaps of the lifts, five of the differences
     for scale, what, count, unit in (("lift", "ratio", 4, "%"), ("diff", "difference", 5, "")):

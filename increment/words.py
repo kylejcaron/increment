@@ -361,11 +361,7 @@ def on_prediction(result: "Result") -> list[str]:
         arm = f"For {row.arm}, " if len(decision.arms) > 1 else ""
         calibrated = row.extra.get("slope") is not None
         if gap and row.finding in concluding:
-            past = (
-                "the interval already allows for how far past experiments were from the prediction"
-            )
-            if not calibrated:
-                past = predicted[row.metric].past(row.scale, gap)
+            past = predicted[row.metric].past(row.scale, gap, calibrated=calibrated)
             what = "treatment-to-control ratio" if row.scale == "lift" else "difference"
             found.append(
                 f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's "

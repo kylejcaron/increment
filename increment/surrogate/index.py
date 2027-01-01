@@ -276,10 +276,21 @@ class Index(Printed):
                 notes.append(Note("slope_cannot_settle", message, metric, details=details))
         return notes
 
-    def past(self, scale: str, gap: float) -> str:
+    def past(self, scale: str, gap: float, *, calibrated: bool = False) -> str:
         """What the past experiments say of the gap on its scale, and whether that reaches past the
         tipping gap `gap` on the side of the flip; or why they say nothing."""
-        check = self.check
+        check, doubt = self.check, ""
+        if check is not None:
+            uneven, several = check.uneven()
+            if bdtrc(uneven - 1, several, check.alpha) < check.alpha:  # more than chance
+                doubt = f"in {uneven} of {several} of them the gap depends on the index, so it may "
+                doubt += "be off by more"
+        if calibrated:
+            said = (
+                "the interval allows for how far past experiments were from the prediction, for a "
+                "change of about their usual size; a larger one can be off by more"
+            )
+            return f"{said}; but {doubt}" if doubt else said
         lift = scale == "lift"
         count = 0 if check is None else check.pooled(scale).experiments
         if not count:
@@ -292,15 +303,10 @@ class Index(Printed):
         if (ends := check.new_gap(scale)) is None:
             few = "one past experiment is" if count == 1 else f"{count} past experiments are"
             return f"{few} too few to show how large the gap has been"
-        uneven, several = check.uneven()
-        depends = bool(bdtrc(uneven - 1, several, check.alpha) < check.alpha)  # more than chance
         if ends[0] < gap if gap < 0 else ends[1] > gap:
             said = "that is enough to flip it"
-        elif depends:  # the range is of average gaps, which can cancel
-            said = (
-                f"but in {uneven} of {several} of them the gap depends on the index, so it may be "
-                "off by more"
-            )
+        elif doubt:  # the range is of average gaps, which can cancel
+            said = f"but {doubt}"
         elif several < pool.FEWEST:  # silence of the tenths is no reassurance
             said = (
                 "that would not flip it, but too few of them can show whether the gap depends on "
