@@ -336,8 +336,8 @@ class Plan:
     # power asked for
     pilot_units: int | None = None  # what the baseline was read from; None: typed
     pilot_clusters: int | None = None
-    days: int | None = None  # with traffic=: whole weeks, or at looks the most days
-    days_expected: int | None = None  # with looks: those for `n_expected` users
+    days: int | None = None  # to the end of the last window: whole weeks, or the most at looks
+    days_expected: int | None = None  # the same for `n_expected` users, at looks
     notes: tuple[Note, ...] = field(default=(), hash=False)  # cautions about a plan that stands
 
     @property
@@ -743,7 +743,7 @@ def _in_weeks(
     spec, baseline, metric = asked["spec"], asked["baseline"], asked["metric"]
     clustered = getattr(baseline, "cluster_size", None) or getattr(spec.design, "cluster", None)
     if clustered or {baseline.kind, spec.design.kind, metric and metric.kind} & _units.UNDATED:
-        reason = "more days bring no more stores, cycles or sessions of their own"
+        reason = "the days of stores, switchbacks and two segments are not worked out yet"
         route = "without traffic= and weeks="
         refuse("unsupported", field="traffic", value=traffic, route=route, reason=reason)
     if not isinstance(traffic, Traffic):
