@@ -334,7 +334,11 @@ class Held:
                     blame(faults, one, f"inference: {name} does not go with kind: {looks['kind']}")
             if not exact and looks["expected_decision_sample_size"] is None:
                 reason = "inference: asymptotic_mean needs expected_decision_sample_size, about how"
-                blame(faults, one, f"{reason} many units there will be in all arms together")
+                blame(
+                    faults,
+                    one,
+                    f"{reason} many units there will be in control and one treatment arm together",
+                )
             if len(looks["segments"]) > 1:
                 blame(faults, one, "inference takes segments of one column")
         if plan["compliance"] is not None and looks is None:

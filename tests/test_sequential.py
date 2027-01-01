@@ -249,6 +249,23 @@ def test_a_look_is_tuned_to_the_units_of_both_arms():
         assert square == pytest.approx(float(Boundary.tuned(0.05, N, N).square(0.05)), rel=1e-9)
 
 
+THIRDS = TABLE.with_columns(
+    arm=pl.Series(np.array(["a", "a", "b", "c"])[TABLE["id"].to_numpy() % 4])
+)
+SPLIT = {"design": incr.Randomized(allocation={"a": 2, "b": 1, "c": 1}, scheme="independent")}
+
+
+def test_each_of_several_arms_reads_as_alone_at_its_part_of_alpha():
+    spend = incr.mean("spend", covariate="pre", role="primary", better="higher")
+    first = look(until(9, THIRDS), [spend], ROUGH, **SPLIT)
+    rows = incr.analyze(THIRDS, previous=first).rows
+    assert [row.arm for row in rows] == ["b", "c"]
+    for row in rows:
+        design = incr.Randomized(allocation={"a": 2, row.arm: 1}, scheme="independent")
+        pair = THIRDS.filter(pl.col("arm").is_in(["a", row.arm]))
+        assert row == look(pair, [spend], ROUGH, design=design, alpha=0.025).row()
+
+
 def test_with_nothing_in_control_only_the_side_of_the_gap_is_known():
     """Control's mean is 0, so any lift leaves the gap as it is: above 0, all are ruled out or none."""
     flat, above = np.tile([-1.0, 1.0], 20), np.tile([-1.0, 1.2], 20)
@@ -1264,7 +1281,6 @@ REFUSED = {
     "a covariate, exactly": (
         {"metrics": [incr.conversion("bought", covariate="pre")]}, "covariate", {"sequential": ROUGH}
     ),
-    "two arms, roughly": (PLAN | THREE, "allocation", {"metrics": [BOUGHT], "sequential": EXACT}),
     "a margin in units, of one tested exactly": (
         PLAN
         | {
@@ -1290,6 +1306,16 @@ REFUSED = {
     ),
     "a category": (
         PLAN | {"metrics": [incr.mean("spend", covariate="land")]}, "covariate", {"metrics": [incr.mean("spend", covariate="pre")]}
+    ),
+    "no treatment arm": (
+        {"design": incr.Randomized(allocation={"a": 1}, scheme="independent")},
+        "allocation",
+        {"design": incr.Randomized(**HALVES)},
+    ),
+    "no treatment arm, asymptotic": (
+        {"design": incr.Randomized(allocation={"a": 1}, scheme="independent"), "sequential": ROUGH},
+        "allocation",
+        {"design": incr.Randomized(**HALVES), "sequential": ROUGH},
     ),
     "a day's rows": (
         {"date": "ds", "trend": "cumulative", "metrics": [incr.conversion("bought", days=1)]}, "trend", {"trend": None}

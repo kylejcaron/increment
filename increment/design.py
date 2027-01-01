@@ -220,16 +220,16 @@ def _check_models(design: Observational) -> None:
 class Sequential:
     """A plan to look at results more than once and still stop at any look.
 
-    `method="exact"` holds at every look, however few the users, and serves conversions only. It
-    costs users: to find +10% on a 10% rate, 4.6 times as many at most as one test at the end, or 3.8
-    times with `baseline_rate=`; more for a rarer conversion or a smaller lift. `"asymptotic"` needs
-    1.7 times as many there, and 20 users in each arm before it says anything.
+    `method="exact"` holds at every look, however few the users, and serves conversions only.
+    `"asymptotic"` serves means and ratios too, and says nothing before 20 users in each arm at
+    `alpha=0.05`, or a few more with several arms. Both compare each treatment arm with control.
+    Looks cost users, the exact method far more of them: `incr.sample_size` says how many.
     """
 
     method: str  # "exact" or "asymptotic"
     expected_units: int | None = None
-    # asymptotic only: about how many units you expect in all, where the interval is narrowest.
-    # An analysis needs it; sizing finds it
+    # asymptotic only: about how many users you expect in control and one treatment arm together,
+    # where the interval is narrowest. An analysis needs it; sizing finds it
     baseline_rate: float | None = None  # exact only: control's rate you expect; it moves power only
     segments: Mapping[str, Sequence[Any]] | None = field(default=None, hash=False)
     # segment column -> its values, fixed before any outcome is read

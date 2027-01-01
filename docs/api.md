@@ -460,8 +460,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `allocation` | arm to planned share, control included | not declared, so arm sizes are not checked and nothing can `pass` |
 | `scheme` | how units were drawn, written only when it was not each on its own: `"blocked"`, `"fixed_counts"`, `"quota"` or `"adaptive"`, whose arm sizes no test here can check | `"independent"`: each unit drawn on its own, at shares that did not change |
 | `cluster` | the column of the groups that were assigned as a whole | units were assigned |
-| `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions, with one treatment arm | required |
-| `expected_units` | about how many users you expect in all, all arms: where the interval is narrowest. `incr.sample_size(...)` finds it, and gives fewer for skewed values in unequal arms, where a look leaves some out | required to analyze with `"asymptotic"` |
+| `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions. Each treatment arm is compared with control | required |
+| `expected_units` | about how many users you expect in control and one treatment arm together: where the interval of each comparison is narrowest. `incr.sample_size(...)` finds it, and gives fewer for skewed values in unequal arms, where a look leaves some out | required to analyze with `"asymptotic"` |
 | `baseline_rate` | the control rate you expect; it changes power, not validity | for `"exact"` |
 | `segments` | the values of the `by=` column, fixed before the first look: `{"country": ["us", "eu"]}` | |
 | `looks` | how many looks you plan; read only when sizing | `14` |
@@ -494,7 +494,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
-Looks take no `prior=`: drop it, or analyze once at the end. Looks take one covariate at most: keep one column, or analyze once at the end. At looks with `Sequential(method="exact")` a guardrail takes `margin_lift=`, not `margin_diff=`; with two arms, `method="asymptotic"` keeps a margin in points. `incr.heterogeneity` takes no result with looks: run `incr.analyze(..., by=...)` without `sequential=`, then compare the segments of that result, once, at the end fixed beforehand.
+Looks take no `prior=`: drop it, or analyze once at the end. Looks take one covariate at most: keep one column, or analyze once at the end. At looks with `Sequential(method="exact")` a guardrail takes `margin_lift=`, not `margin_diff=`; `method="asymptotic"` keeps a margin in points. `incr.heterogeneity` takes no result with looks: run `incr.analyze(..., by=...)` without `sequential=`, then compare the segments of that result, once, at the end fixed beforehand.
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `trend=` or looks, and a window (`days=`, `band=`) or retention only from a warehouse; an encouragement read once takes `band=` only on a warehouse measure; `trend=` takes no cap, and a covariate only from a warehouse. Whole clusters are read once, at an end fixed beforehand.
 

@@ -35,7 +35,7 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 | `method=` | For | Holds |
 |---|---|---|
 | `"exact"` | conversions | at every look, however few the users; it needs [far more of them](planning.md) to find the same lift |
-| `"asymptotic"` | means, ratios, conversions, covariates, [long-term rows](long-term.md#read-it-at-weekly-looks); one treatment arm | from 20 users in each arm at `alpha=0.05`, 40 at 0.005 and so on; before that there is no verdict |
+| `"asymptotic"` | means, ratios, conversions, covariates, [long-term rows](long-term.md#read-it-at-weekly-looks) | from 20 users in each arm at `alpha=0.05`, 40 at 0.005 and so on; before that there is no verdict |
 
 **`"asymptotic"` is quickest with equal arms when values are skewed.** From 20 users in each arm it raised a false alarm in at most 5% of simulated experiments at `alpha=0.05`, whatever the split; where the arms lie otherwise than planned, as they may in a segment, in at most 5.5%. With skewed values in unequal arms it gets there by leaving part of the larger arm out, spread evenly over its arrival; the row counts the users compared, and the note `skewed_for_looks` says how many and why. So the verdict comes later. Half the experiments had seen an exponential metric halve by user 510 in a 10% canary, and by user 1,030 in a 5% one; a revenue that is zero for 90% of users, halved in a 5% canary, was seen within 5,000 users in 7 of 100 runs. For "did it break", add `incr.conversion("purchased", method="exact")`: it compares everyone.
 
@@ -51,6 +51,41 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 - **The share has to change, or already did.** Take a plan for each share, with its own `allocation=`, of the users who came under it alone: `df.filter(pl.col("enrolled_on") >= raised_on)`. Decide by the last one, at your `alpha`; if any of them may decide, divide `alpha` by their number.
 
 A change too small for the counts goes unseen: 8% and then 12% treated, in more than 9 of 10 experiments with 5,000 users. That misleads only for a metric that hardly varies but for its movement in time.
+
+**Several arms.** Each arm is compared with control and has a decision of its own, `decision for a`; act on that one. Primaries share `alpha` over the arms, so with two treatment arms each is tested at 0.025, and a verdict needs 25 users in each arm.
+
+**When one arm is turned off,** what to do depends on where its users go:
+
+- **They are still counted in the arm and see what control sees.** Nothing to do: the shares hold. From that day its rows mix both, so its result is its row in the look saved before. With [our assignment](assignment.md) this is the way, as an arm's weight cannot be zero.
+- **It gets no more users, and the others keep their shares beside each other.** The looks soon block. Its result is its row in the last look before that day. If you saved no look before that day, read the users who entered before it with the old plan. Go on with the others as a plan of their own: the table without that arm, and `alpha` times the treatment arms that go on over all of them.
+- **Its users went to control, or to one other arm.** That changes the shares, so the last look before that day is the result. To go on, take a new plan at the new shares, of the users from that day on. Decide by one of the two, or divide `alpha` between them, as for a share that has to change (above); the arm that was turned off keeps its part of `alpha`.
+
+```python
+in_order = pl.int_range(pl.len()) % 3  # an experiment with three arms, in thirds
+tested = df.with_columns(variant=pl.lit(pl.Series(["control", "new", "newer"])).gather(in_order))
+three = incr.Spec(
+    arm="variant",
+    control="control",
+    unit="user_id",
+    exposed="enrolled_on",
+    design=incr.Randomized(allocation={"control": 1, "new": 1, "newer": 1}),
+    metrics=[incr.conversion("purchased", role="primary", better="higher")],
+    sequential=incr.Sequential(method="asymptotic", expected_units=13_000),
+)
+going_on = incr.Randomized(allocation={"control": 1, "new": 1})
+alone = three.replace(design=going_on, alpha=0.05 * 1 / 2)  # one of the two arms goes on
+incr.analyze(tested.filter(pl.col("variant") != "newer"), alone)
+```
+```text
+metric     arm  effect   effect_lower  effect_upper  finding
+purchased  new  -0.0108  -0.0463       0.0260        inconclusive
+effects are lifts, relative to control; 97.5% intervals
+decision: block (primary_inconclusive: purchased)
+arm sizes: consistent with each unit drawn on its own at these shares
+primary_inconclusive: a primary is not shown to differ, or to stay within its margin
+```
+
+This is not starting again because of what a look showed: the arm that goes on reads the row it would have read in the plan of three arms, so its 5% holds whatever made you turn the other one off. It takes no `previous=` at its first look; later looks continue from it as usual. The check against earlier looks begins again, a metric that was frozen is not, and guardrails and secondaries are tested at the smaller `alpha` too, secondaries among the arms that go on, so either can lose its finding.
 
 **Each look passes everyone so far, complete days only,** with outcomes that no longer change. If an earlier user is gone or has another value, or someone came between them, the look is refused:
 
