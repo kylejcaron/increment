@@ -1,4 +1,6 @@
-"""A condition on a unit's properties, and whether a unit meets it."""
+"""A bandit's groups of units: how they are found, weighed, named and served, and what
+`vary_by=` refuses.
+"""
 
 import datetime
 import hashlib

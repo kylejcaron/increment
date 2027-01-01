@@ -59,7 +59,7 @@ ARMS = f"arms: a mapping of 2 to {MOST_ARMS} arms to their results"
 NEITHER = (str, bytes, Number, list, tuple, set, type(None))  # no mapping of arms and no table
 # What a spec may declare for a test between arms, which a bandit does not make.
 OF_A_TEST = ("alpha", "alternative", "fdr", "segment_correction", "segment_fdr")
-LACKING = "{units} units have no value of {property}: they count for everybody and for no group "
+LACKING = "units with no value of {property}: {units}; they count for everybody and for no group "
 LACKING += "that asks about it"
 
 
@@ -801,7 +801,7 @@ def _check_names(given: Mapping[str, object]) -> None:
     check_names(given, without=("by", "trend", "sequential", "date", *OF_A_TEST))
 
 
-def _check_refused(set_: Mapping[str, object], data: object) -> None:
+def _check_refused(set_: Mapping[str, object], data: object, out: str = "without {}=") -> None:
     """Refuse, before data is read, the keywords set that say to read more than one total per arm,
     or how to test a difference between arms.
     """
@@ -814,13 +814,15 @@ def _check_refused(set_: Mapping[str, object], data: object) -> None:
     for name in OF_A_TEST:
         if name in set_:
             reason = "a bandit tests no difference between arms"
-            value, route = set_[name], f"without {name}="
+            value, route = set_[name], out.format(name)
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
 
 
 def _check_options(spec: Spec, data: object) -> None:
     """Refuse, before data is read, the keywords of a spec that a bandit does not take."""
-    _check_refused({name: getattr(spec, name) for name in spec.declared}, data)
+    # An experiment's spec from a definitions file always says how to test it.
+    out = "metrics= and the table's other keywords in place of spec=, or a spec without {}="
+    _check_refused({name: getattr(spec, name) for name in spec.declared}, data, out)
     if spec.design.kind != "randomized":
         _refuse_design(spec.design.kind, "without design=")
     if spec.design.cluster is not None:
