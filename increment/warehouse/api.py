@@ -39,7 +39,7 @@ from increment.table_checks import (
     value_routes,
 )
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import UNDEFINED, earlier
+from increment.warehouse.measure import UNDEFINED, earlier, same
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
 from increment.warehouse.sums import Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
@@ -879,10 +879,11 @@ class _Exposed(_UnitStatement):
             top, under = self.data.measures.get(numerator), self.data.measures.get(denominator)
             if top is None or under is None or top.kind != "occurred" or under.kind != "occurred":
                 continue
-            if any(step is under for step in earlier(top)):
+            if any(same(step, under) for step in earlier(top)):
                 continue
-            message = f"{metric.name!r} counts who did {numerator!r} whether or not they did "
-            message += f"{denominator!r} first, so it can be above 1"
+            message = f"{metric.name!r}: nothing in these measures says that {numerator!r} comes "
+            message += f"after {denominator!r}: if it is a later step, give it after=; else check "
+            message += "that the ratio cannot pass 1"
             details = {"numerator": numerator, "denominator": denominator}
             found.append(Note("steps_unordered", message, metric.name, details=details))
         return found

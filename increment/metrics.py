@@ -458,6 +458,8 @@ def funnel(
         route = "incr.funnel('<first step>', '<second step>', ...)"
         reason = "a funnel has two steps or more"
         refuse("invalid_option", field="steps", value=len(steps), route=route, reason=reason)
+    for name in steps:
+        check_text("column", name)
     repeated = [name for name in steps if steps.count(name) > 1]
     if repeated:
         route = "each step once, in the order of their after="

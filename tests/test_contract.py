@@ -703,6 +703,19 @@ def test_a_metric_knows_its_columns_and_its_days():
     assert (retention("y", 7).band, retention("y", (7, 14)).band) == ((7, None), (7, 14))
 
 
+@pytest.mark.parametrize(
+    "step",
+    [pl.Series("v", ["viewed", "carted"]), ["viewed"], np.array(["viewed", "carted"])],
+    ids=["series", "list", "array"],
+)
+def test_a_funnel_refuses_a_step_that_is_not_a_name_as_a_conversion_does(step):
+    with pytest.raises(incr.IncrementError) as alone:
+        incr.conversion(step)
+    with pytest.raises(incr.IncrementError) as caught:
+        incr.funnel(step, "carted")
+    assert (caught.value.code, caught.value.field) == (alone.value.code, alone.value.field)
+
+
 def test_a_funnel_is_the_share_of_each_step_and_the_rate_between_steps():
     rows = incr.funnel(
         "viewed",

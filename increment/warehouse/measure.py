@@ -152,7 +152,8 @@ def occurred(
 
     `band=(7, 14)` asks for a row on days 7 to 13 after exposure; `band=7` for one on day 7 or any
     later day. `after=` is a step before it: the rows count from the moment the unit reached that
-    step, which must itself be an `occurred` after exposure.
+    step, which must itself be an `occurred` after exposure. One event can be two steps (say "cart
+    or buy", then "buy"): each step filters its own rows.
     """
     made = _measure(
         "occurred", events, column, (days, band, pre_days), where, missing, "zero", others
@@ -190,11 +191,36 @@ def earlier(one: Measure) -> tuple[Measure, ...]:
     return tuple(steps)
 
 
+def same(one: Measure, other: Measure) -> bool:
+    """Whether two measures read the same rows the same way, however they were written."""
+    return _key(one) == _key(other)
+
+
+def _key(one: Measure) -> tuple:
+    follows = None if one.follows is None else _key(one.follows)
+    return (
+        one.kind,
+        one.events.table.op(),
+        one.events.time,
+        one.column,
+        one.first,
+        one.after,
+        one.pre_days,
+        repr(one.where),
+        one.missing,
+        one.no_rows,
+        repr(one.promises),
+        follows,
+    )
+
+
 def followed(named: Mapping[str, Measure], known: Mapping[str, Measure]) -> dict[str, Measure]:
     """`named`, with each step they follow added under the name `known` gives it."""
     found = dict(named)
     for one in named.values():
         for step in earlier(one):
+            if any(step is other for other in found.values()):
+                continue
             name = next(name for name, other in known.items() if other is step)
             found.setdefault(name, step)
     return found

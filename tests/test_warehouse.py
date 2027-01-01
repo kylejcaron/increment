@@ -2005,6 +2005,70 @@ def test_a_ratio_of_two_occurrences_out_of_order_is_read_and_told(con):
     assert "steps_unordered" not in {note.code for note in plain.notes}
 
 
+@pytest.mark.parametrize(
+    "case", ["a shorter window", "a narrower filter", "refunds over purchases"]
+)
+def test_a_ratio_nothing_orders_is_told_without_a_claim_that_it_passes_one(case, con):
+    log = measure.Events(con.table("step_log"), time="at")
+    refunds = con.create_table(
+        "step_refunds",
+        pl.DataFrame({"user": ["s01", "s02"], "on": [date(2025, 3, 4), date(2025, 3, 5)]}),
+        overwrite=True,
+    )
+    measures = steps_of(con) | {
+        "short": measure.occurred(log, days=3, where=_.kind == "view"),
+        "any": measure.occurred(log, days=7),
+        "buys": measure.occurred(log, days=7, where=_.kind == "buy"),
+        "refunded": measure.occurred(measure.Events(refunds, time="on"), days=7),
+    }
+    first, later = {
+        "a shorter window": ("viewed", "short"),
+        "a narrower filter": ("any", "buys"),
+        "refunds over purchases": ("paid", "refunded"),
+    }[case]
+    found = incr.analyze(stepped(con, measures), control="a", metrics=incr.funnel(first, later))
+    (note,) = [note for note in found.notes if note.code == "steps_unordered"]
+    assert note.metric == f"{later}/{first}"
+    assert "above 1" not in note.message and "after=" in note.message
+    assert "cannot pass 1" in note.message
+
+
+def test_a_step_written_twice_alike_is_the_same_step(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    twin = measure.occurred(log, days=7, where=_.kind == "view")
+    measures = {
+        "viewed": measure.occurred(log, days=7, where=_.kind == "view"),
+        "twin": twin,
+        "carted": measure.occurred(log, days=7, where=_.kind == "cart", after=twin),
+    }
+    found = incr.analyze(
+        stepped(con, measures), control="a", metrics=incr.funnel("viewed", "carted")
+    )
+    assert "steps_unordered" not in {note.code for note in found.notes}
+
+
+def test_a_step_under_two_names_keeps_the_name_the_call_used(con):
+    measures = steps_of(con) | {"watched": steps_of(con)["viewed"]}
+    metrics = [incr.conversion("watched"), incr.conversion("carted")]
+    columns = stepped(con, measures).units(incr.Spec(control="a", metrics=metrics)).to_polars()
+    assert {"watched", "carted"} <= set(columns.columns) and "viewed" not in columns.columns
+
+
+def test_uptake_limits_a_step_the_same_whether_or_not_the_call_names_it(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    measures = steps_of(con) | {"took": measure.occurred(log, where=_.kind == "buy")}
+    design = incr.Encouragement(uptake="took", exclusion="none", uptake_days=2)
+
+    data = stepped(con, measures)
+
+    def ordered(*metrics):
+        spec = incr.Spec(control="a", metrics=list(metrics), design=design)
+        return [row for row in incr.analyze(data, spec).rows if row.metric == "ordered"]
+
+    every = [incr.conversion(name) for name in ("viewed", "carted", "ordered")]
+    assert near(ordered(incr.conversion("ordered")), ordered(*every))
+
+
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_a_quantile_of_very_large_totals_is_read_without_a_warning(con):
     users = LOG.unique("user", keep="first", maintain_order=True)
