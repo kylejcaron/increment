@@ -343,7 +343,11 @@ def as_plain(value: object) -> object:
     if isinstance(value, Metric):
         return Spec(metrics=[value]).to_dict()["metrics"][0]
     if is_dataclass(value):
-        return {one.name: as_plain(getattr(value, one.name)) for one in fields(value) if one.init}
+        return {
+            one.name: as_plain(getattr(value, one.name))
+            for one in fields(value)
+            if one.init and not (one.name == "by_cluster" and getattr(value, one.name) is None)
+        }
     if isinstance(value, Mapping) and any(isinstance(name, tuple) for name in value):
         return [[as_plain(name), as_plain(item)] for name, item in value.items()]
     if isinstance(value, Mapping):

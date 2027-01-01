@@ -1,6 +1,8 @@
 """What a user notices of `covariate=` when whole clusters were assigned: the row and its error, what
 costs a row, and the notes. The numbers are R's, as in tests/test_compare.py."""
 
+import json
+
 import numpy as np
 import polars as pl
 import pytest
@@ -262,3 +264,60 @@ def test_a_covariate_that_differs_between_the_arms_is_noted_and_a_balanced_one_i
     ]
     assert note.details["covariates"] == ["x"]
     assert "covariate_imbalance" not in {one.code for one in analyze(metric, data=drawn(12)).notes}
+
+
+def _saved_summary(data, path):
+    metrics = [incr.mean("y", covariate="x")]
+    incr.summarize(data, metrics=metrics, arm="arm", control="c", design=BY_STORE).save(path)
+    return json.loads(path.read_text())
+
+
+def test_a_file_without_a_covariate_holds_no_cluster_rows(tmp_path):
+    plain = incr.summarize(
+        STORES, metrics=[incr.mean("y")], arm="arm", control="c", design=BY_STORE
+    )
+    plain.save(tmp_path / "plain.json")
+    assert "by_cluster" not in (tmp_path / "plain.json").read_text()
+
+
+def test_a_summary_of_clusters_lists_its_rows_in_the_order_of_their_values(tmp_path):
+    metrics = [incr.mean("y", covariate="x")]
+    one = incr.summarize(STORES, metrics=metrics, arm="arm", control="c", design=BY_STORE)
+    one.save(tmp_path / "one.json")
+    for seed in (1, 2, 3):
+        shuffled = STORES.sample(fraction=1.0, shuffle=True, seed=seed)
+        other = incr.summarize(shuffled, metrics=metrics, arm="arm", control="c", design=BY_STORE)
+        assert one == other
+        other.save(tmp_path / f"other{seed}.json")
+        assert (tmp_path / "one.json").read_text() == (tmp_path / f"other{seed}.json").read_text()
+    rows = _cluster_values(json.loads((tmp_path / "one.json").read_text())["body"])
+    assert rows == sorted(rows)
+
+
+def _cluster_values(body):
+    """The values of the first set of cluster rows found in a saved body."""
+    if isinstance(body, dict):
+        if isinstance(body.get("by_cluster"), dict):
+            return body["by_cluster"]["values"]
+        for item in body.values():
+            if (found := _cluster_values(item)) is not None:
+                return found
+    if isinstance(body, list):
+        for item in body:
+            if (found := _cluster_values(item)) is not None:
+                return found
+    return None
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [lambda row: row.__setitem__(1, None), lambda row: row.__setitem__(1, row[1] + 1.0)],
+    ids=["null", "edited"],
+)
+def test_a_file_whose_cluster_rows_do_not_add_up_is_refused(tmp_path, edit):
+    path = tmp_path / "summary.json"
+    text = _saved_summary(STORES, path)
+    edit(_cluster_values(text["body"])[0])
+    path.write_text(json.dumps(text))
+    with pytest.raises(incr.IncrementError):
+        incr.load(path)

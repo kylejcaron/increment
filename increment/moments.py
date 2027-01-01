@@ -274,4 +274,5 @@ def cluster_rows(
 
     totals = {name: column for name, column in columns.items() if name != SIZE}
     names = (SIZE, *totals, *(GAPS + name for name in gaps))
-    return ClusterRows(names, np.column_stack([units, *totals.values(), *gaps.values()]))
+    rows = np.column_stack([units, *totals.values(), *gaps.values()])
+    return ClusterRows(names, rows[np.lexsort(rows.T[::-1])])

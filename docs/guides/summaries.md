@@ -32,7 +32,7 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 
 **A thin total costs its own row only.** An arm of nobody gives a row without numbers and the reason `no_values`; leave its `mean` and `sd` empty. A mean of one user gives `too_few_units`; leave its `sd` empty. A conversion of one user is tested. An arm of more users with an empty `sd` gives `unknown_spread`; a table of such rows alone is refused. What cannot be is refused: an `sd` below zero, more `successes` than `n`, a count that is not whole.
 
-**Reduce once, read often.** `incr.summarize` keeps only totals, so the users can go. It serves the overall reading and each split you name:
+**Reduce once, read often.** `incr.summarize` keeps only totals, so the users can go. The one exception: with `covariate=` over clusters it keeps a row of totals for each cluster, without the cluster's name; a cluster of one user then has that user's values. It serves the overall reading and each split you name:
 
 ```python
 spec = incr.Spec(arm="variant", control="control", metrics=[incr.mean("revenue")])
@@ -48,4 +48,4 @@ revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        0.0132
 effects are lifts, relative to control; 95% intervals
 ```
 
-Summaries of different users add up: `monday + tuesday`. A percentile, a statistic of your own, several covariates and looks need every user, and a summary refuses them.
+Summaries of different users add up: `monday + tuesday`. A percentile, a statistic of your own and looks need every user, and a summary refuses them. So do several covariates, unless the summary is over clusters.

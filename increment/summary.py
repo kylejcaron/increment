@@ -180,7 +180,11 @@ class Summary:
     __hash__ = None
 
     def save(self, path: str | PathLike) -> None:
-        """Write the summary to a file that `incr.load` reads: sums and labels, and no unit's id."""
+        """Write the summary to a file that `incr.load` reads: sums and labels, and no unit's id.
+
+        Over clusters with a covariate it also holds a row of totals for each cluster, without the
+        cluster's name: a cluster of one user is that user's values.
+        """
         write_file(path, "summary", _nulled(as_plain(self)))
 
     def __repr__(self) -> str:
@@ -407,7 +411,16 @@ def _rows_fit(metric: Metric | None, sums: Moments) -> bool:
     filled = metric.covariates if metric.covariate_missing in ("mean", "zero") else ()
     totals = (name for name in sums.names if name != SIZE)
     names = (SIZE, *totals, *(GAPS + name for name in filled))
-    return len(rows) == sums.n and rows.names == names and rows.of(SIZE).sum() == sums.units
+    if not (len(rows) == sums.n and rows.names == names and rows.of(SIZE).sum() == sums.units):
+        return False
+    if not all(math.isfinite(value) for value in rows.values.ravel()):
+        return False
+    # Each column's total over the clusters is n * ref + c1, correctly rounded.
+    return all(
+        abs(rows.of(name).sum() - (sums.n * ref + c1)) <= 1e-9 * (1 + abs(sums.n * ref))
+        for name, ref, c1 in zip(sums.names, sums.ref, sums.c1, strict=True)
+        if name != SIZE
+    )
 
 
 def _possible(sums: Moments) -> bool:

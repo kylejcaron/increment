@@ -264,6 +264,22 @@ def test_clusters_with_covariates_give_one_answer_on_every_way_in(con, tmp_path)
         assert_same(found, expected)
 
 
+def test_a_clustered_summary_is_the_same_in_any_order_and_the_warehouse_agrees(con, tmp_path):
+    given = {
+        "metrics": [incr.mean("y", covariate="before")],
+        "arm": "arm",
+        "control": "a",
+        "design": incr.Randomized(cluster="shop"),
+    }
+    shuffled = USERS.sample(fraction=1.0, shuffle=True, seed=7)
+    from_frame = incr.summarize(USERS, **given)
+    assert from_frame == incr.summarize(shuffled, **given)
+    from_frame.save(tmp_path / "frame")
+    incr.summarize(shuffled, **given).save(tmp_path / "shuffled")
+    assert (tmp_path / "frame").read_text() == (tmp_path / "shuffled").read_text()
+    assert_same(incr.analyze(con.table("users"), **given), incr.analyze(shuffled, **given))
+
+
 def test_a_warehouse_that_loses_digits_fills_a_gap_as_the_same_value_and_adjusts_nothing(
     con, monkeypatch
 ):
