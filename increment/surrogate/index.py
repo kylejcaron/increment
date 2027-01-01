@@ -555,7 +555,7 @@ def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -
 
 def rank_keys(values: np.ndarray) -> np.ndarray:
     """The index in billionths of its largest size, rounded half up: totals that differ in their
-    last digits, or by less than a billionth of the largest, share a rank.
+    last digits share a rank, but for one on a rounding edge.
     """
     return np.floor(values / (np.abs(values).max() or 1.0) * RANK_SCALE + 0.5)
 

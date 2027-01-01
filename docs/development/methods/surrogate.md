@@ -141,7 +141,7 @@ on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% 
 
 Each experiment is read a second time, with each user's tenth of the index as a segment. The users are those the experiment counts: control and every treatment arm with an estimate, with a value in the outcome and in each column. A tenth is the user's middle rank over all of them, arms together, as in §1: `⌊10 r_i / n⌋`. So equal values share a tenth, and there may be fewer than ten.
 
-What is ranked is `round(i / max|i| · 10⁹)`, with `i` the user's index. A table in memory and a warehouse add the same terms in another order and can differ in the last digits. The key gives such totals, and any within a billionth of the largest, one rank, so both ways in form the same tenths.
+What is ranked is `round(i / max|i| · 10⁹)`, with `i` the user's index. A table in memory and a warehouse add the same terms in another order and can differ in the last digits. The key rounds to billionths of the largest, so such totals share a rank and both ways in form the same tenths, but for a total that happens to lie on a rounding edge.
 
 `tenth` runs from 0, the lowest index, to 9. In tenth `k`, `control_gap` is `c_k`, control's mean outcome less its mean index, and `gap` is `g_k`, the effect on `y − I` with the treatment arms added up, with the error of its users alone. `index` is the mean index of all the tenth's users. Both sums below take a tenth only with an error and 50 users or more in each arm: a variance estimated on fewer is too poor to weigh by. Under a valid index the share of uneven experiments was up to 0.072 with 20 users in each arm and up to 0.058 with 50 ([simulation](#the-checks-of-an-index)). A tenth left out keeps its own gap, error and reason.
 
