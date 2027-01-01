@@ -68,7 +68,7 @@ A row belongs to an outcome when `t > s`, strictly, and `T <= H` and `k` is insi
 | `count` | rows whose value is not null; rows, for a fact without a column | 0 |
 | conversion, retention | 1 if there is any row, else 0 | 0 |
 | `avg_event` | `Σ v / rows` | none: the unit is left out |
-| `avg_calendar_day` | `Σ v / D`, `D = min(H - S + 1, w)` days | 0 |
+| `avg_calendar_day` | `Σ v / D`, `D = min(H - S + 1, b) - a` days, with the window `[a, b)` (`[0, w)` for `days=w`) | 0 |
 | `min`, `max` | of `v` | 0 |
 | `count_distinct` | 0.1: number of different daily totals `Σ_{T=d} v`; new: number of different values `v` in the window | 0 |
 

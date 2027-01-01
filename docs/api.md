@@ -380,6 +380,8 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | **About a metric** | | |
 | Did the slow requests get faster? | `incr.quantile("latency_ms", 0.9)` | [percentiles](guides/percentiles.md) |
 | Did people come back in week two? | `incr.retention("active", band=(7, 14))` | [days](guides/days.md) |
+| What did they spend in their fourth week? | `incr.mean("spent", band=(21, 28))`; in a warehouse `incr.measure.total(payments, "amount", band=(21, 28))` | [days](guides/days.md) |
+| Does the effect fade? | a row for each week, `incr.mean("spent", band=(7 * k, 7 * k + 7))`; the last week against the first, in amounts `incr.mean("change")` and in lifts `incr.ratio("week_4", "week_1")` | [days](guides/days.md) |
 | Do a few huge orders drown the rest? | `incr.mean("revenue", cap=500)`, a cap fixed beforehand | [caps](guides/caps.md) |
 | What does an empty value mean? | `missing="zero"` or `missing="skip"` on the metric; without it, a gap refuses the call | [options](api.md#the-options) |
 | Can I use several covariates, a category, a model's prediction? | `incr.mean("revenue", covariate=["pre_revenue", "country"])` | [covariates](guides/covariates.md) |
@@ -425,8 +427,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `alternative` | `"two-sided"`; `"greater"` or `"less"` looks for a change in that direction only, in every metric without a margin | `"two-sided"` | |
 | `fdr` | the share of false alarms allowed among selected secondaries | `0.10` | |
 | `segment_correction`, `segment_fdr` | how segments are selected: `"fdr"`, `"bonferroni"`, `"none"`; the share for `"fdr"` | `"fdr"`, `0.10` or with looks what `fdr` is; with `trend=` or an encouragement `"none"`; with `"asymptotic"` looks `"bonferroni"` | |
-| `exposed` | the column of when a unit entered | | with `sequential=`, `trend=`, `days=`, `incr.retention` |
-| `date` | the column of each row's day, when rows are per user and day. A user without any row [is not counted](guides/days.md) | | with `trend=`, `days=`, `incr.retention` |
+| `exposed` | the column of when a unit entered | | with `sequential=`, `trend=`, `days=`, `band=`, `incr.retention` |
+| `date` | the column of each row's day, when rows are per user and day. A user without any row [is not counted](guides/days.md) | | with `trend=`, `days=`, `band=`, `incr.retention` |
 | `trend` | `"cumulative"`, `"daily"` or `"completed"`: a row per day, to watch | one row | |
 | `sequential` | `incr.Sequential(...)`: a plan of several looks | one look | |
 | `previous`, `freeze` | the look before; metrics that keep to its units from now on. Only for `analyze` | | `previous` from the second look on |
@@ -445,6 +447,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `covariate_missing` | an empty covariate `"refuse"`s the call, or is filled: `"indicator"`, `"mean"`, `"zero"` ([which one](guides/covariates.md)) | `"refuse"` |
 | `cap`, `floor` | limits on a unit's value, for a mean | |
 | `days` | count only so many days, the day of exposure first. In a warehouse the measure has this option | every day |
+| `band` | count from one day up to another: `band=(21, 28)` is days 21 to 27, the day of exposure being 0; the second number is the first day left out, and `band=21` day 21 and every later one. For a mean, a ratio, a custom metric and retention; a conversion from a later day on is retention. In a warehouse the measure has this option | every day |
 | `method` | `"exact"`: a conversion is always tested exactly | exact below about 2,100 conversions per arm |
 | `prior` | `incr.bayes.Normal(mean, sd)`, `incr.bayes.StudentT(df, scale)`, `incr.bayes.Mixture(weights, means, sds)` | |
 | `takes` | for `incr.custom`: `"arms"`, or `"units"` for a function that needs everyone at once | `"arms"` |
@@ -474,6 +477,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `alternative="greater"` | yes | yes | yes | yes | no | yes | yes |
 | `cap=` | yes | no | no | no | no | no | no |
 | `days=` | yes | yes | yes | no | no | yes | yes |
+| `band=` | yes | yes | no | yes | no | yes | no |
 | `prior=` | yes | yes | yes | yes | yes | no | no |
 | `by=` | yes | yes | yes | yes | no | yes | yes |
 | `trend=` | yes | yes | yes | yes | no | yes | no |
@@ -485,7 +489,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate or `trend=`, and a window (`days=`, `band=`) or retention only from a warehouse; an encouragement read once takes `band=` only on a warehouse measure; `trend=` takes no cap, and a covariate only from a warehouse.
 
 ## The words in a result
 

@@ -9,7 +9,7 @@ from narwhals.dependencies import is_ibis_table
 from increment.cells import Arms, Cell, Key, Needs, Reading
 from increment.columns import open_table
 from increment.errors import refuse
-from increment.metrics import Metric, written
+from increment.metrics import Metric, made_by, written
 from increment.numerics import nearest
 from increment.plan import first_test
 from increment.spec import Spec
@@ -24,8 +24,8 @@ unfilled = ("treatment",)
 
 # Keywords of `analyze` that ask for an analysis no switchback has.
 UNUSED = ("by", "exposed", "date", "trend", "sequential", "segment_correction", "segment_fdr")
-OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "cap": None, "floor": None}
-OPTIONS |= {"method": None}
+OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "band": None, "cap": None}
+OPTIONS |= {"floor": None, "method": None}
 
 
 def check(spec: Spec) -> None:
@@ -42,7 +42,7 @@ def check(spec: Spec) -> None:
 
 def _check_metric(metric: Metric, design: Schedule) -> None:
     call = written(metric)
-    if metric.kind not in ("mean", "conversion", "ratio") or metric.band is not None:
+    if made_by(metric) not in ("mean", "conversion", "ratio"):
         reason = "a switchback compares means, conversions and ratios"
         refuse(
             "unsupported",

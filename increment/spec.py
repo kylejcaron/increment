@@ -29,7 +29,16 @@ from increment.errors import (
     one_of,
     refuse,
 )
-from increment.metrics import Kinded, Metric, as_call, conflict, from_call, has_kind, written
+from increment.metrics import (
+    Kinded,
+    Metric,
+    as_call,
+    conflict,
+    from_call,
+    has_kind,
+    made_by,
+    written,
+)
 
 # A row for every day: from that day's data alone; from all data up to it; or from the same, with a
 # unit counted only once its metric's window is over.
@@ -467,8 +476,9 @@ def _check_days(spec: Spec, metric: Metric) -> None:
         refuse("unsupported", field=limits[0], value=value, route=route, reason=reason)
     if metric.band is not None and metric.band[1] is None and spec.trend != "cumulative":
         first = metric.band[0]
-        route = written(metric, f"band=({first}, <the first day left out>)")
-        route += " or trend='cumulative'"
+        route = "trend='cumulative'"
+        if spec.trend == "completed":  # a window with an end is only over under this trend
+            route = written(metric, f"band=({first}, <the first day left out>)") + " or " + route
         reason = "a band without an end is never over"
         refuse("unsupported", field="band", value=first, route=route, reason=reason)
 
@@ -504,7 +514,7 @@ def _check_columns(spec: Spec, names: Mapping[str, str | None]) -> None:
 def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -> None:
     """Whole clusters were assigned: what no estimate over clusters exists for.
 
-    With the `names` of all sources, retention is refused too where no source has its own days:
+    With the `names` of all sources, a band is refused too where no source has its own days:
     it would need `date=`, which is refused here.
     """
     if getattr(spec.design, "cluster", None) is None:
@@ -515,8 +525,11 @@ def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -
         if metric.adjusted:
             columns = ", ".join(metric.covariates)
             faults.append(("covariate", columns, f"{written(metric)} without covariate="))
-        if metric.kind == "quantile" or (metric.band and names and names["date"] is None):
+        open_band = bool(metric.band and names and names["date"] is None)
+        if metric.kind == "quantile" or (open_band and made_by(metric) == "retention"):
             faults.append(("metrics", metric.name, f"without {written(metric)}"))
+        elif open_band:
+            faults.append(("band", metric.band[0], f"{written(metric)} without band="))
         if metric.method == "exact":
             faults.append(("method", metric.method, f"{written(metric)} without method="))
         if metric.days is not None:
