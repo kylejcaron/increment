@@ -27,6 +27,7 @@ from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck
 from increment.tables import Piece, Printed, as_frame, as_text
+from increment.words import _way
 
 HOLDS = "index"  # what a saved file says it holds
 MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
@@ -177,32 +178,59 @@ class Index(Printed):
             notes = [Note("not_checked", message, metric)]
         else:
             pooled = self.check.pooled("lift")
-            uneven, with_tenths = self.check.uneven()
             message = f"{conditions}; {self.check.said()}"
             if self.check.outliers():
                 message += "; this row's interval does not allow for these gaps"
-            alpha = self.check.alpha
             details = {
-                "uneven": uneven,
-                "with_tenths": with_tenths,
-                # More uneven experiments than chance gives among those compared.
-                "depends_on_index": bool(bdtrc(uneven - 1, with_tenths, alpha) < alpha),
-                "tenths_shown": with_tenths >= pool.FEWEST,
                 "experiments": pooled.experiments,
-                "experiments_diff": self.check.pooled("diff").experiments,
                 "gap": None if pooled.mean is None else math.expm1(pooled.mean),
                 "spread": pooled.spread,
                 # as `outliers` counts
                 "beyond": self.check.pooled(self.check._shown_scale()).beyond,
             }
-            for scale in ("lift", "diff"):
-                ends = self.check.new_gap(scale)
-                details[f"new_gap_{scale}"] = ends and list(ends)
             notes = [Note("checked", message, metric, details=details)]
         if self.units is None:
             message = "the error of the model that scored the column is not in the interval"
             notes.append(Note("own_model_error_not_counted", message, metric))
         return notes
+
+    def past(self, scale: str, gap: float) -> str:
+        """What the past experiments say of the gap on its scale, and whether that reaches past the
+        tipping gap `gap` on the side of the flip; or why they say nothing."""
+        check = self.check
+        if check is None:
+            return "no past experiment shows how large the gap has been"
+        lift = scale == "lift"
+        count = check.pooled(scale).experiments
+        if not count:
+            if check.pooled("diff" if lift else "lift").experiments:  # on the other scale
+                return f"no past experiment has a gap of the {'lift' if lift else 'difference'}"
+            return "no past experiment shows how large the gap has been"
+        if (ends := check.new_gap(scale)) is None:
+            few = "one past experiment is" if count == 1 else f"{count} past experiments are"
+            return f"{few} too few to show how large the gap has been"
+        uneven, several = check.uneven()
+        depends = bool(bdtrc(uneven - 1, several, check.alpha) < check.alpha)  # more than chance
+        if ends[0] < gap if gap < 0 else ends[1] > gap:
+            said = "that is enough to flip it"
+        elif depends:  # the range is of average gaps, which can cancel
+            said = (
+                f"but in {uneven} of {several} of them the gap depends on the index, so it may be "
+                "off by more"
+            )
+        elif several < pool.FEWEST:  # silence of the tenths is no reassurance
+            said = (
+                "that would not flip it, but too few of them can show whether the gap depends on "
+                "the index"
+            )
+        else:
+            said = "that would not flip it"
+        low, high = (_way(end, scale) for end in ends)
+        return (
+            f"for a change like those checked, allowing for what {count} past experiments cannot "
+            f"rule out, a new experiment's {'ratio' if lift else 'difference'} lies between "
+            f"{low} and {high} than it; {said}"
+        )
 
     def to_dict(self) -> dict[str, object]:
         """The index as plain data."""
