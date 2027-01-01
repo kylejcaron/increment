@@ -18,6 +18,7 @@ import increment as incr
 from increment.plan import Decision
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
+from tests.surrogate_support import narrowest_half
 
 HET = incr.heterogeneity
 SAME = pytest.approx
@@ -135,7 +136,7 @@ def test_a_lift_is_compared_as_a_ratio():
 
 @pytest.mark.parametrize("scale", ["lift", "diff"])
 def test_a_pooled_effect_holds_the_error_its_segments_share(scale):
-    """Weighted as the mean is, by the t of the index and not of the segments."""
+    """Weighted as the mean is, with one reference for it and the error between the segments."""
     y, errors, shared = np.array([0.2, 0.5, 0.9]), [0.1, 0.3, 0.1], [0.3, 0.1, 0.0]
     given = {"lifts" if scale == "lift" else "diffs": np.expm1(y) if scale == "lift" else y}
     plain, row = (
@@ -145,7 +146,8 @@ def test_a_pooled_effect_holds_the_error_its_segments_share(scale):
     ends = np.array([[one.pooled_lower, one.pooled_upper] for one in (plain, row)])
     alone, half = np.ptp(np.log1p(ends) if scale == "lift" else ends, axis=1) / 2.0
     share = np.average(shared, weights=1.0 / (np.square(errors) + plain.spread**2))
-    assert half == SAME(math.hypot(alone, stats.t.isf(0.025, 9) * share))
+    own = alone / stats.t.isf(0.025, 2)
+    assert half == SAME(narrowest_half(own, 2, share, 9, 0.025), rel=1e-4)
 
 
 def test_a_pooled_effect_of_few_past_users_takes_the_t_of_the_index():

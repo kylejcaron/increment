@@ -280,7 +280,7 @@ def test_the_row_says_whether_the_change_went_beyond_the_checked_ones(bare, made
     assert _once(index).rows[0].beyond_checked is beyond  # today's lift is about 9%
 
 
-def test_calibrated_segments_share_the_fewest_degrees_of_freedom(bare, made):
+def test_each_segment_is_shrunk_by_its_own_degrees_of_freedom(bare, made):
     index = _given(bare, made, X[:5], OFF[:5])
     frame = _once(index, given=ARMS | {"by": "place"}).to_frame(detail="full")
     # The same errors widened beforehand, and no degrees of freedom: nothing left to widen by.
@@ -293,6 +293,32 @@ def test_calibrated_segments_share_the_fewest_degrees_of_freedom(bare, made):
     found, want = (incr.heterogeneity.test(one).segments for one in (frame, widened))
     ends = [[(one.shrunk_lower, one.shrunk_upper) for one in held] for held in (found, want)]
     assert np.array(ends[0]) == pytest.approx(np.array(ends[1]), rel=1e-9)
+
+
+def _segments(slope, se, diffs=(0.0, 5.0, 10.0)):
+    """A table of calibrated segments, their index effects `diffs` apart, with errors of 1."""
+    effects = [slope * one for one in diffs]
+    held = {"slope": slope, "slope_se": se, "slope_df": 5}
+    return pl.DataFrame({"segment": list("abc"), "diff": effects, "diff_se": 1.0, **held})
+
+
+@pytest.mark.parametrize("se", [0.01, 0.4, 1.0], ids=["well known", "known", "not told from 0"])
+def test_calibrated_segments_differ_only_as_far_as_the_slope_differs_from_0(se):
+    found = incr.heterogeneity.test(_segments(0.5, se).with_columns(control=pl.lit(10.0)))
+    y = np.array([0.0, 2.5, 5.0])
+    cochran = stats.chi2.sf(np.sum((y - y.mean()) ** 2), 2)
+    p = max(cochran, 2 * stats.t.sf(0.5 / se, 5))
+    (row,) = (one for one in found.rows if one.scale == "diff")
+    assert row.p_value == pytest.approx(p, rel=1e-9)
+    assert row.finding == ("differs" if p < 0.05 else "inconclusive")
+    assert "differences_rest_on_slope" in {one.code for one in found.notes}
+
+
+def test_a_contrast_of_calibrated_segments_holds_the_slopes_error():
+    found = incr.heterogeneity.contrast(_segments(0.5, 0.1), "c", "a", scale="diff")
+    users, more = math.sqrt(2.0), 5.0 * 0.1 / 0.5
+    half = narrowest_half(users, math.inf, more, 5, 0.025)
+    assert (found.effect_lower, found.effect_upper) == pytest.approx((5 - half, 5 + half), rel=1e-4)
 
 
 def test_the_narrowest_reference_by_brute_force():

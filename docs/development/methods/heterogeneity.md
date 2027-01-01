@@ -92,11 +92,11 @@ Both scales are answered, because equal ratios are not equal differences when se
 
 ## 3. The pooled effect
 
-Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± hypot(t(alpha/2, K−1) √V, t_s(alpha/2) h)`, where `h = Σ (u_k/Σu) s_k`, and `t_s` has the index's residual df, its units less its weights less 1. No floor on `V`.
+Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± t_ν(alpha/2) hypot(√V, h)`, where `h = Σ (u_k/Σu) s_k` and `ν` is the narrowest reference of [surrogate.md](surrogate.md) §3, of `√V` on `K−1` and `h` on the smallest `weights_df` of the rows. No floor on `V`.
 `s_k` is the shared error of row `k`: the part of its error that its users' error leaves out, `√(own² − users²)`, zero when either is missing. The test and the spread of §2 and the comparison of §5 leave it out.
-`h` takes the parts to move all together, an upper bound since no weight is negative: segments that move different inputs, or move them opposite ways, get a wider interval than they need. It is the index's error and not estimated from the `K` segments, so it has its own reference: the interval then holds at least its level wherever each part alone does. On `t(K−1)` for both, with three or four segments and a well-known shared error, it covered 0.97 to 1.00.
+`h` takes the parts to move all together, an upper bound since no weight is negative: segments that move different inputs, or move them opposite ways, get a wider interval than they need. It is the index's error and not estimated from the `K` segments, so it has its own degrees of freedom. With `h = 0` the interval is `t(K−1) √V`; on `t(K−1)` for both, with three or four segments and a well-known shared error, it covered 0.97 to 1.00.
 
-If `V < 1e-8 / Σu`, the segments are the same to rounding: the first term is `z(alpha/2)/√Σu`, with a warning. On the relative scale the point and both ends are shown as `e^x − 1`.
+If `V < 1e-8 / Σu`, the segments are the same to rounding: the interval is `μ ± hypot(z(alpha/2)/√Σu, t_s(alpha/2) h)`, `t_s` on the shared error's degrees of freedom, with a warning. On the relative scale the point and both ends are shown as `e^x − 1`.
 
 With three or four segments this interval can be too narrow (`docs/limitations.md`).
 
@@ -104,7 +104,7 @@ With three or four segments this interval can be too narrow (`docs/limitations.m
 
 A segment's own estimate is pulled toward the others by as much as the data say the segments are alike. Morris (1983), with `τ` integrated out (`meta:880-950`):
 
-- Given `τ`: `u_k = 1/(v_k+τ²)`, `μ(τ) = Σuy/Σu`, `λ_k = τ²/(v_k+τ²)`; `θ_k` is Normal with mean `μ + λ_k(y_k−μ)` and variance `λ_k v_k + (1−λ_k)²/Σu`, and carries the shared error `h_k = λ_k s_k + (1−λ_k) Σ(u/Σu) s`.
+- Given `τ`: `u_k = 1/(v_k+τ²)`, `μ(τ) = Σuy/Σu`, `λ_k = τ²/(v_k+τ²)`; `θ_k` is Normal with mean `μ + λ_k(y_k−μ)` and variance `λ_k v_k + (1−λ_k)²/Σu`, and carries the shared error `h_k = λ_k s_k + (1−λ_k) Σ(u/Σu) s`. Each `s_k` is first multiplied by `t_{df_k}(alpha/2) / z(alpha/2)`, with `df_k` that row's `weights_df`, as the effect is read on the Normal scale.
 - Weight of a `τ`: `p(τ) ∝ exp(−τ²/(2S²)) · Π(v_k+τ²)^{−1/2} · (Σu)^{−1/2} · exp(−½ Σu(y−μ)²)`: a half-Normal prior with scale `S` times the likelihood with the mean profiled out.
 - Averages over `p`: the shrunken effect `E θ_k`; its variance `E[var + h_k²] + Var[mean]`; the weight `E λ_k`; the pooled mean `E μ`.
 - Interval: `Eθ_k ± z(alpha/2) √Var`. A Normal summary, not quantiles of the posterior.

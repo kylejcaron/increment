@@ -12,6 +12,7 @@ from typing import Any, ClassVar, NamedTuple
 
 import narwhals as nw
 import numpy as np
+from scipy import special
 
 from increment.cells import NEVER_MEMBER, NOTES, USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF, Note
 from increment.cells import REASONS as ROW_REASONS
@@ -19,7 +20,7 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.numerics import critical
+from increment.numerics import critical, narrowest_df
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
 from increment.result import Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
@@ -199,6 +200,7 @@ LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
 ALONE = {"lift": USERS_LOG_LIFT_SE, "diff": USERS_DIFF_SE}
+SLOPE = ("slope", "slope_se", "slope_df")  # of a calibrated long-term row
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
@@ -276,7 +278,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     if column in given:
         frame = frame.rename({column: "segment"})
     # Experiments may come from separate indexes, so their errors are compared whole.
-    shared = (*ALONE.values(), WEIGHTS_DF) if column == "segment" else ()
+    shared = (*ALONE.values(), WEIGHTS_DF, *SLOPE) if column == "segment" else ()
     held = [
         name
         for name in (*WORDS, *ENDS, *ERRORS.values(), *shared, *LEVELS, *COUNTS)
@@ -520,6 +522,12 @@ def test(
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
         notes += [note for note in _small(key, members, source.word) if note not in notes]
+        if any(map(_slope_of, members)):
+            message = (
+                f"these rows are calibrated by a slope, and the {source.word}' effects differ only "
+                "if it differs from 0: a p-value is the larger of Cochran's and the slope's own"
+            )
+            notes.append(Note("differences_rest_on_slope", message, key[0], key[2]))
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
             row, equal = _difference(group, scale, alpha)
@@ -597,8 +605,15 @@ def _shared_df(group: _Siblings) -> float | None:
 
 def _widened(group: _Siblings, alpha: float) -> np.ndarray:
     """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
-    wider = critical(alpha / 2.0, _shared_df(group)) / critical(alpha / 2.0, None)
+    z = critical(alpha / 2.0, None)
+    wider = [critical(alpha / 2.0, row.extra.get(WEIGHTS_DF)) / z for row in group.used]
     return group.shared * wider
+
+
+def _slope_of(row: ResultRow) -> list[float] | None:
+    """The slope a long-term row is calibrated by, its error and that error's degrees of freedom."""
+    held = [row.extra.get(name) for name in SLOPE]
+    return None if None in held else held
 
 
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
@@ -615,6 +630,12 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     (pooled, *ends), reason = _shown(pooled, scale)
     if len(group.y) < FEWEST:
         ends, reason = (None, None), "interval_needs_three_segments"
+    p_value = found.p_value
+    if held := next(filter(None, map(_slope_of, group.used)), None):
+        # Differences of calibrated effects are the slope times those of the index.
+        slope, se, slope_df = held
+        own = 2.0 * float(special.stdtr(slope_df, -abs(slope) / se)) if se else float(not slope)
+        p_value = max(p_value, own)
     known |= {"spread": math.sqrt(found.tau2), "i2": found.i2}
     known |= {"i2_lower": found.i2_lower, "i2_upper": found.i2_upper}
     if group.lost["lost_to_outcomes"]:
@@ -622,8 +643,8 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
         known |= dict.fromkeys(("spread", "i2", "i2_lower", "i2_upper"))
     row = Difference(
         **known,
-        finding="differs" if found.p_value < alpha else "inconclusive",
-        p_value=found.p_value,
+        finding="differs" if p_value < alpha else "inconclusive",
+        p_value=p_value,
         q=found.q,
         pooled=pooled,
         pooled_lower=ends[0],
@@ -789,8 +810,15 @@ def contrast(
         reason = "a segment does not differ from itself"
         refuse("conflicting_option", field="against", value=against, route=route, reason=reason)
     (one, var_one), (other, var_other) = pair
-    apart, se = one - other, math.sqrt(var_one + var_other)
-    half = critical(alpha / 2.0, None) * se
+    apart, se, df = one - other, math.sqrt(var_one + var_other), None
+    sides = (rows[label(segment)], rows[label(against)])
+    if held := next(filter(None, map(_slope_of, sides)), None):
+        # The slope's relative error moves the difference as a whole.
+        slope, slope_se, slope_df = held
+        more = abs(apart) * slope_se / abs(slope) if slope else 0.0
+        df = narrowest_df(se, math.inf, more, slope_df, alpha / 2.0)
+        se = math.hypot(se, more)
+    half = critical(alpha / 2.0, df) * se
     (effect, lower, upper), lost = _shown((apart, apart - half, apart + half), scale)
     if lost:
         route = "alpha=<a larger level>, or the metric in larger units"

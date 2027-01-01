@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special
 
-from increment.numerics import critical
+from increment.numerics import critical, narrowest_df
 
 FEWEST = 3  # groups from which a pooled effect has an interval worth showing (§3)
 ENOUGH = 5  # segments below which the point of I2 is mostly noise (§2)
@@ -81,8 +81,13 @@ def pooled_mean(
     varies = variance >= ALIKE / total
     se = math.sqrt(variance if varies else 1.0 / total)
     share = 0.0 if shared is None else float((w / total) @ shared)
-    half = critical(alpha / 2.0, df if varies else None) * se
-    half = math.hypot(half, critical(alpha / 2.0, shared_df) * share)
+    tail, own_df = alpha / 2.0, df if varies else None
+    if own_df is None or not share:
+        half = math.hypot(critical(tail, own_df) * se, critical(tail, shared_df) * share)
+    else:  # one reference for both parts
+        more_df = math.inf if shared_df is None else shared_df
+        joint = narrowest_df(se, own_df, share, more_df, tail)
+        half = critical(tail, joint) * math.hypot(se, share)
     return mean, mean - half, mean + half, varies
 
 
