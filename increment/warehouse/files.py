@@ -285,7 +285,9 @@ class Record:
             raise Faulty("it is not an entry with names and values")
         for name in value:
             if name not in self.must and name not in self.may:
-                hint = f"; the file takes {SPELLED[name]!r}" if name in SPELLED else ""
+                spelled = SPELLED.get(name)
+                taken = spelled in self.must or spelled in self.may
+                hint = f"; the file takes {spelled!r}" if taken else ""
                 raise Faulty(f"there is no {name!r} here{hint}", str(name))
         found: dict[str, object] = {"given": frozenset(value)}
         for name, shape in self.must.items():

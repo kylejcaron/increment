@@ -2709,3 +2709,13 @@ def test_a_margin_diff_key_in_a_file_names_the_absolute_margin(tmp_path, con):
         incr.warehouse.load(written(tmp_path, text), con)
     assert caught.value.code == "invalid_definition"
     assert "margin_abs" in str(caught.value)
+
+
+def test_a_margin_diff_key_where_no_margin_is_taken_does_not_suggest_one(tmp_path, con):
+    text = FILES.replace(
+        "metrics:\n", "metrics:\n  - {name: total, type: total, fact: paid, margin_diff: 0.1}\n", 1
+    )
+    with pytest.raises(IncrementError) as caught:
+        incr.warehouse.load(written(tmp_path, text), con)
+    assert "margin_diff" in str(caught.value)
+    assert "margin_abs" not in str(caught.value)
