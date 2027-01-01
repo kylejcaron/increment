@@ -429,7 +429,7 @@ class Request:
 # The three questions
 
 
-def sample_size(
+def sample_size(  # noqa: PLR0913
     baseline: Baseline,
     spec: Spec | None = None,
     *,
@@ -443,6 +443,7 @@ def sample_size(
     units: int | None = None,
     cycles: int | None = None,
     traffic: Traffic | None = None,
+    weeks: int | None = None,
 ) -> Plan:
     """The units needed to find a lift with the power asked for.
 
@@ -456,7 +457,9 @@ def sample_size(
     With `traffic`, the plan also says how many days the experiment takes.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
-    _check_traffic(asked, traffic)
+    if weeks is not None and _undated(asked) is None:
+        _refuse_weeks(weeks)
+    _check_traffic(asked, traffic, weeks)  # a plan without days is told to drop both
     power = check_fraction("power", power, 0.8)
     sizes = _periods(baseline, allocation, units=units, cycles=cycles)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
@@ -767,6 +770,14 @@ def _check_most(given: Mapping[str, int]) -> None:
             refuse("out_of_range", field=name, value=n, route=f"{name}=<at most {MOST_UNITS}>")
 
 
+def _refuse_weeks(weeks: object) -> NoReturn:
+    """A size is what says how long, so `sample_size` takes no length."""
+    route = f"incr.mde(..., weeks={weeks!r}) for the smallest effect, or "
+    route += f"incr.power(..., weeks={weeks!r})"
+    reason = "a size is what says how long an experiment takes"
+    refuse("unsupported", field="weeks", value=weeks, route=route, reason=reason)
+
+
 def _check_traffic(
     asked: Mapping[str, object],
     traffic: object,
@@ -824,19 +835,27 @@ def _entered_in(asked: Mapping[str, object], traffic: Traffic, weeks: int) -> in
 
 def _wait(baseline: object, spec: Spec, metric: Metric | None) -> int | None:
     """The longest wait for a window of the metrics that the experiment is read for; None when no
-    metric given has a window, as the users may still be measured over days.
+    window is given, as the users may still be measured over days. Read once, a secondary is not
+    waited for. A look leaves out a user who misses any metric or uptake, so it waits for all.
     """
     pilot = getattr(baseline, "pilot", None)
     read_as = [metric, pilot and pilot.metric]
     given = [one for one in [*(spec.metrics or ()), *read_as] if one is not None]
     logged = None if pilot is None else pilot.waits
-    if logged is None and not any(map(windowed, given)):
+    looked = spec.sequential is not None
+    uptake = spec.design if looked and spec.design.kind == "encouragement" else None
+    to_take_up = uptake and uptake.uptake_days
+    if logged is None and to_take_up is None and not any(map(windowed, given)):
         return None
-    decides = [one for one in spec.metrics or () if one.role in ("primary", "guardrail")]
+    roles = ("primary", "guardrail")
+    decides = [one for one in spec.metrics or () if looked or one.role in roles]
     decides = [one for one in [*decides, *read_as] if one is not None]
     waits = [wait_of(one) for one in decides]
     measures = dict(logged or ())  # whose windows are the log's, not the metric's
-    waits += [measures.get(name, 0) for one in decides for name in one.measured]
+    names = [name for one in decides for name in one.measured]
+    names += [uptake.uptake] if uptake else []
+    waits += [measures.get(name, 0) for name in names]
+    waits += [to_take_up - 1] if to_take_up else []
     return max(waits, default=0)
 
 

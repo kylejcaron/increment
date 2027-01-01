@@ -164,6 +164,7 @@ START = datetime(2025, 3, 3).date()
 
 
 WEEK = incr.Traffic.weekly(35_000)  # 5,000 new users a day
+HALVES = {"control": 0.5, "treatment": 0.5}
 CURVE = (10_000, 8_000, 6_000, 4_000, 2_000, 1_000, 500, 400, 300, 200)
 BENT = incr.Traffic(new=CURVE)  # 31,500 in by day 7, 32,400 by day 10, the last day read
 SPENT = incr.mean("spent", days=7, role="primary", better="higher")  # waits 6 days
@@ -329,6 +330,67 @@ def test_under_looks_the_last_look_reads_the_units_planned_and_a_day_earlier_few
     assert counted(table, spec, plan.days) >= plan.n_total > counted(table, spec, plan.days - 1)
 
 
+def test_each_look_and_the_last_day_read_their_units_though_a_secondary_waits_longer():
+    table = days_log()
+    late = incr.retention("active", (21, 28), role="secondary")
+    looked = incr.Spec(
+        metrics=[SPENT, late],
+        sequential=incr.Sequential(method="asymptotic", looks=4),
+        design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
+        **LOGGED,
+    )
+    traffic = incr.Traffic.from_data(table, unit="user_id", date="day")
+    plan = incr.sample_size(
+        Baseline.mean(10.0, 10.0), looked, metric="spent", lift=0.45, traffic=traffic
+    )
+    spec = looked.replace(sequential=plan.sequential)
+    entered = np.cumsum(NEW_USERS)
+    for look in (1, 2, 3, 4):
+        units = look / 4 * plan.n_total
+        day = int(np.argmax(entered >= units)) + 1 + 27  # in, and the secondary's window over
+        assert counted(table, spec, day) >= units > counted(table, spec, day - 7)
+    assert plan.days == day
+
+
+@pytest.mark.parametrize(
+    ("design", "looks", "days"),
+    [
+        (None, None, 14),  # read once, a secondary is not waited for: 8 + 6, in whole weeks
+        (None, 4, 35),  # a look leaves out a user who misses any metric: 8 + 27
+        # and one whose days to take up are not over: 8 + 20
+        (incr.Encouragement(uptake="took", uptake_days=21, allocation=HALVES), 4, 28),
+    ],
+    ids=["read once", "a secondary's window", "uptake_days="],
+)
+def test_a_plan_with_looks_waits_for_everything_a_look_needs(design, looks, days):
+    later = incr.retention("active", (21, 28) if design is None else (0, 1), role="secondary")
+    spec = incr.Spec(
+        metrics=[SPENT, later],
+        design=design or incr.Randomized(allocation=HALVES),
+        sequential=incr.Sequential(method="asymptotic", looks=looks) if looks else None,
+        control="control",
+        arm="variant",
+        unit="user",
+        exposed="on",
+    )
+    baseline = Baseline.mean(20.0, 20.0, **({} if design is None else {"uptake": 0.3}))
+    plan = incr.power(baseline, spec, metric="spent", lift=0.05, n_total=40_000, traffic=WEEK)
+    assert plan.days == days
+
+
+@pytest.mark.parametrize(
+    ("baseline", "field", "route"),
+    [(SPEND, "weeks", "incr.mde("), (CLUSTERS, "traffic", "without traffic= and weeks=")],
+    ids=["days", "clusters"],
+)
+def test_a_size_takes_no_weeks_and_says_what_does(baseline, field, route):
+    with pytest.raises(IncrementError) as refused:
+        incr.sample_size(baseline, lift=0.05, traffic=WEEK, weeks=3)
+    assert (refused.value.field, route in refused.value.route) == (field, True)
+    assert incr.mde(SPEND, traffic=WEEK, weeks=3).n_total
+    assert incr.sample_size(baseline, lift=0.05).n_total
+
+
 @pytest.mark.integration
 def test_a_measure_with_days_in_a_warehouse_counts_its_wait():
     entered = np.repeat(np.arange(len(NEW_USERS)), NEW_USERS)
@@ -428,6 +490,7 @@ LONG = incr.Spec(metrics=[FORTNIGHT])
         # Past the days read: a size, the weeks, and the fewest weeks that hold the wait.
         ({"n_total": 32_401, "traffic": BENT}, OutOfRange, "traffic", "10 days", {"traffic": FULL}),
         ({"weeks": 2, "traffic": BENT}, OutOfRange, "traffic", "10 days", {"traffic": FULL}),
+        ({"weeks": 2, "traffic": BENT}, OutOfRange, "traffic", WAYS, {"traffic": WEEK}),
         (
             {"spec": WEEKLONG, "weeks": 1, "traffic": FEW},
             OutOfRange,

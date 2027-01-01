@@ -15,7 +15,7 @@ import numpy as np
 from increment import _units
 from increment.columns import absent, numbered, open_table
 from increment.days import MOST_DAYS, entry_line
-from increment.errors import check_number, keep, refuse
+from increment.errors import check_number, keep, refuse, to_float
 from increment.reading import source_of
 from increment.summary import Summary
 from increment.tables import as_call
@@ -170,16 +170,19 @@ def _beyond(traffic: Traffic, needed: str) -> NoReturn:
     brought = math.floor(round(traffic._entered(traffic.days), 6))
     read, verb = _days(traffic.days), "brings" if traffic.days == 1 else "bring"
     reason = f"the {read} read {verb} {brought:,} units, and {needed}"
-    route = f"incr.Traffic.from_data(<the entry events of more than {read}>, ...)"
+    route = f"incr.Traffic.from_data(<the entry events of more than {read}>, ...) or "
+    route += "incr.Traffic.weekly(<new users a week>)"
     refuse("out_of_range", field="traffic", value=traffic, route=route, reason=reason)
 
 
 def _share(field: str, value: object) -> float:
     """The value as a float; anything but a number above 0 and at most 1 is refused."""
-    route = f"{field}=<a share above 0 and at most 1>"
-    share = check_number(field, value, above=0.0, route=route)
-    if share > 1:
-        refuse("out_of_range", field=field, value=value, route=route)
+    allowed, route = "a number above 0 and at most 1", f"{field}=<a share above 0 and at most 1>"
+    if isinstance(value, bool) or not isinstance(value, Real):
+        refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
+    share = to_float(value)
+    if not 0 < share <= 1:
+        refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
     return share
 
 
