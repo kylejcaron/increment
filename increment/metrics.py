@@ -64,7 +64,9 @@ class Indexed(Kinded, Protocol):
 
     def extras(self, control: "Moments | None") -> dict[str, float | str | None]: ...
 
-    def notes(self, metric: str, *, calibrated: bool) -> "list[Note]": ...
+    def notes(
+        self, metric: str, *, calibrated: bool, settles: float | None = None
+    ) -> "list[Note]": ...
 
     def calibrated(
         self,
@@ -73,8 +75,6 @@ class Indexed(Kinded, Protocol):
         variance: "tuple[Fraction, Fraction, Fraction]",
         level: float,
     ) -> "tuple[Fraction, tuple[Fraction, ...], dict[str, float | bool]] | None": ...
-
-    def unsettled(self, metric: str, settles: float) -> "Note | None": ...
 
     def past(self, scale: str, gap: float) -> str: ...
 

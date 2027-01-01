@@ -341,18 +341,13 @@ def _index_notes(
     """What the long-term metrics' rows rest on, and whether any look can settle them."""
     notes, expected = [], spec.sequential.expected_units
     for metric in metrics:
-        if (index := metric.index) is None:
-            continue
-        used = any(cell.today for cell in cells if cell.key.metric == metric.name)
-        notes += index.notes(metric.name, calibrated=used)
-        test = tests[metric.name]
-        if test.null:
-            continue
-        level = smallest if test.use == "member" else test.level
-        spent = test.spent() if test.use == "alone" else level  # as `JointArms.spent`
-        settles = math.sqrt(Boundary.tuned(level, expected, expected).square(spent))
-        if note := index.unsettled(metric.name, settles):
-            notes.append(note)
+        if metric.index is not None:
+            used, test = [c.today for c in cells if c.key.metric == metric.name], tests[metric.name]
+            level = smallest if test.use == "member" else test.level
+            spent = test.spent() if test.use == "alone" else level  # as `JointArms.spent`
+            settles = math.sqrt(Boundary.tuned(level, expected, expected).square(spent))
+            settles = None if test.null else settles
+            notes += metric.index.notes(metric.name, calibrated=any(used), settles=settles)
     return notes
 
 

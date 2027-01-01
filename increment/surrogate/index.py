@@ -174,26 +174,6 @@ class Index(Printed):
         columns = {"slope": fit.slope, "beyond_checked": fit.beyond(done.effect)}
         return Fraction(done.treatment), widened, columns
 
-    def unsettled(self, metric: str, settles: float) -> Note | None:
-        """A note where the slope is too poorly known for any look to give a finding: no more
-        than `settles` of its standard errors from 0.
-        """
-        fit = self.learned()
-        if fit is None or not fit.se or abs(fit.slope) / fit.se > settles:
-            return None
-        one_readout = not fit.lower <= 0.0 <= fit.upper
-        way_out = (
-            "one readout at the end, without sequential=, can: the slope's own interval leaves out 0"
-            if one_readout
-            else "only more past experiments can"
-        )
-        message = (
-            "no look of this plan can give a finding, however many users arrive, as past "
-            f"experiments pin the slope down too poorly for a look's wider interval; {way_out}"
-        )
-        details = {"settles": settles, "ratio": abs(fit.slope) / fit.se, "one_readout": one_readout}
-        return Note("look_cannot_settle", message, metric, details=details)
-
     def extras(self, control: Moments | None) -> dict[str, float | str | None]:
         """The words on the inputs of a row: the column whose mean in control lies furthest from the
         past users', how far in their standard deviations, and the joint shift. The columns of
@@ -227,8 +207,12 @@ class Index(Printed):
         chance = np.trace(solved[:, 1:]) / control.n + len(at) / self.units
         return math.sqrt(max(delta @ solved[:, 0] - chance, 0.0))
 
-    def notes(self, metric: str, *, calibrated: bool) -> list[Note]:
-        """What a row of this index rests on; `calibrated`, whether any of them uses the slope."""
+    def notes(self, metric: str, *, calibrated: bool, settles: float | None = None) -> list[Note]:
+        """What a row of this index rests on; `calibrated`, whether any of them uses the slope.
+
+        With `settles`, no look gives a finding by a slope within so many standard errors of 0.
+        """
+        learned = self.learned()
         conditions = (
             f"the interval holds only if the change reaches {self.outcome!r} through these columns "
             "alone, the weights are what moving a column does, the outcome is a straight line in "
@@ -239,7 +223,7 @@ class Index(Printed):
             notes = [Note("not_checked", message, metric)]
         else:
             pooled = self.check.pooled("lift")
-            fit = self.learned() if calibrated else None
+            fit = learned if calibrated else None
             if fit is not None:
                 message = (
                     f"calibrated on {fit.experiments} past experiments, in which {times_said(fit)}; "
@@ -270,6 +254,21 @@ class Index(Printed):
         if self.units is None:
             message = "the error of the model that scored the column is not in the interval"
             notes.append(Note("own_model_error_not_counted", message, metric))
+        if settles and learned and abs(learned.slope) <= settles * learned.se:
+            one_readout = not learned.lower <= 0.0 <= learned.upper
+            message = (
+                "no look of this plan can give a finding, however many users arrive, as past "
+                "experiments pin the slope down too poorly for a look's wider interval; "
+            )
+            message += (
+                "one readout at the end, without sequential=, can: the slope's own interval leaves "
+                "out 0"
+                if one_readout
+                else "only more past experiments can"
+            )
+            details = {"settles": settles, "ratio": abs(learned.slope) / learned.se}
+            details |= {"one_readout": one_readout}
+            notes.append(Note("look_cannot_settle", message, metric, details=details))
         return notes
 
     def past(self, scale: str, gap: float) -> str:
