@@ -111,6 +111,8 @@ SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.0
 
 **Few stores.** A switchback's p-value and interval come from the schedules its law could have drawn. With four stores of one cycle there are 16, and none rules out an effect at 95%: the row says `too_few_schedules`, and its columns `next_units` and `next_cycles`, and its note, say how many would do. Drawn at 0.8, the schedule may be so likely that nothing is ruled out either (`common_schedule`); the note then says to draw at 0.5. Ratios are still tested by Student's t, and the note under the result names them. Where the law cannot reach the level, a ratio row shows its estimate alone, with no p-value and no interval, because the t could read a p-value no schedule of the law can give. A p-value from drawn schedules comes with its standard error, `p_se`; when the level lies within twice that of the p-value, the note `draws_near_level` says to treat the row as borderline. Coins and forecast-adjusted means are tested by Student's t too.
 
+A p-value below 0.05 can still stand beside an interval that holds 0: the effects not ruled out need not be one stretch, and the interval runs to the outermost of them. The row then finds no direction, and the note `direction_not_settled` says so. Where there are more than 4,096 schedules, 9,999 are drawn from a fixed start and given to the stores in the order of their names, so renaming stores moves a p-value a little, within its `p_se`.
+
 ```python
 log = pl.DataFrame(
     {
@@ -148,23 +150,26 @@ note: treatment: to get an interval for orders, run 2 cycles for each unit next 
 - for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 to 0.89 and had 0.80. No note says so.
 - for pairs drawn at 0.5 up to 7 stores times cycles or with fewer than 6 stores, an order other than 0.5 at every size, a shared schedule below 20 blocks, a fixed count of one arm below 20 stores, or of several arms at every size, the formula's power was measured away from the test's; such a plan carries the note `power_off_test`:
 
-| Design | Planned | The test found |
-|---|---|---|
-| own orders at 0.8: 4 / 8 / 20 stores, 6 cycles | 0.14 / 0.32 / 0.73 | 0.18 / 0.32 / 0.66 |
-| shared order at 0.5: 6 / 12 / 20 cycles | 0.19 / 0.56 / 0.81 | 0.10 / 0.51 / 0.78 |
-| shared order at 0.8: 6 / 12 / 20 cycles | 0.30 / 0.72 / 0.94 | 0.00 / 0.52 / 0.85 |
-| a fixed count of one arm, own orders: 4 / 8 / 20 stores | 0.47 / 0.65 / 0.73 | 0.41 / 0.61 / 0.71 |
+Found is the share of simulated experiments whose row, which asks the schedules and Student's t together, has a p-value below 0.05; 1,000 experiments each.
 
-Where every schedule is as likely as any other (pairs drawn at 0.5, fixed counts), p-values come in steps: six stores of one cycle have 64 schedules, so a 5% test runs at 2/64, and the plan is made at that level. It can still promise too much with very few draws. Found for plans of 60% power, 1,000 simulated experiments each:
+| Design | Planned | Found |
+|---|---|---|
+| own orders at 0.8: 4 / 8 / 20 stores, 6 cycles | 0.13 / 0.27 / 0.65 | 0.19 / 0.31 / 0.66 |
+| shared order at 0.5: 6 / 12 / 20 cycles | 0.19 / 0.55 / 0.80 | 0.10 / 0.48 / 0.78 |
+| shared order at 0.8: 6 / 12 / 20 cycles | 0.29 / 0.71 / 0.94 | 0.00 / 0.47 / 0.86 |
+| a fixed count of one arm, own orders: 4 / 8 / 20 stores, 6 cycles | 0.10 / 0.18 / 0.44 | 0.10 / 0.16 / 0.43 |
+
+Where every schedule is as likely as any other (pairs drawn at 0.5, fixed counts), p-values come in steps: six stores of one cycle have 64 schedules, so a 5% test runs at 2/64, and the plan is made at that level. It can still promise too much with very few draws. Found for plans of 60% power:
 
 | Design | Found |
 |---|---|
-| pairs at 0.5: 4 stores × 2 cycles / **6 × 1** / 8 × 1 / 8 × 4 | 0.61 / **0.50** / 0.57 / 0.61 |
-| pairs at 0.8: 4 × 2 / **6 × 1** / 8 × 1 | 0.50 / **0.30** / 0.53 |
-| a fixed count, 1 of 3 periods: 5 × 2 / 20 × 2; 2 of 4: 8 × 2 | 0.62 / 0.61; 0.61 |
-| a fixed count of two arms, 1 of 3 periods each: 6 × 3 | 0.58 |
-| shared order at 0.5: 7 / 20 cycles; at 0.8: 12 | 0.59 / 0.61; 0.71 |
-| a shared fixed count, 1 of 3 periods: 8 cycles | 0.61 |
+| pairs at 0.5: 4 stores × 2 / 3 / 4 cycles | 0.52 / 0.56 / 0.60 |
+| pairs at 0.5: 5 × 2 / **6 × 1** / 8 × 1 / 8 × 4 | 0.57 / **0.49** / 0.56 / 0.60 |
+| pairs at 0.8: 4 × 2 / **6 × 1** / 8 × 1 | **0.41** / **0.25** / 0.52 |
+| a fixed count, 1 of 3 periods: 5 × 2 / 20 × 2; 2 of 4: 8 × 2 | 0.60 / 0.61; 0.60 |
+| a fixed count of two arms, 1 of 3 periods each: 6 × 3 | 0.56 |
+| shared order at 0.5: 7 / 20 cycles; at 0.8: 12 | 0.57 / 0.61; 0.70 |
+| a shared fixed count, 1 of 3 periods: 8 cycles | 0.59 |
 
 A size too small for any schedule to reach the level has power 0.
 

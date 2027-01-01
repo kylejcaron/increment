@@ -442,6 +442,9 @@ def test_a_cycle_of_64_periods_treats_every_position_in_some_schedule():
     data = panel_of(panel(schedule), schedule, METRICS[:1])
     draws = redraw.draw(data, "b")
     assert (np.bitwise_or.reduce(draws.picks) == 2**64 - 1).all()
+    # Read back as the exact recheck reads a schedule, the last position is treated too.
+    last = [redraw._schedule(data.law, "b", draws, i)[:, 63] for i in range(20)]
+    assert (np.array(last) != 0).any(axis=0).all()
 
 
 def test_a_null_ruled_out_inside_the_interval_settles_no_direction():

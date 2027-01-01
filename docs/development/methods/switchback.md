@@ -279,23 +279,23 @@ A reference is given per metric name in a mapping. Its value is a t-approximatio
 
 ### 4.7 Does it hold
 
-No effect, at least 1,000 experiments a case; coverage of the 95% interval unless said. "Test" is the schedule test, "t" is Student t.
+No effect, at least 1,000 experiments a case; coverage of the 95% interval unless said. "Row" is what a row shows, the schedule test and Student t together (a row without an interval counts as holding 0); "t" is Student t alone.
 
-| Design | t | Test |
+| Design | t | Row |
 |---|---|---|
-| own orders, 4 units × 1 cycle at 0.5 / 0.8 | 87.3% / 58.5% | 100% (no interval in 100% / 82.5%) |
-| 4 × 6 at 0.5 / 0.8 | 95.6% / 94.4% | 95.3% / 95.1% |
-| 8 × 1 at 0.5 / 0.8 | 93.6% / 82.1% | 95.5% / 100% |
-| 20 × 1 at 0.8 | 92.0% | 95.8% |
-| 20 × 6 at 0.5 / 0.8 | 94.5% / 94.9% | 94.8% / 95.4% |
-| shared, 3 units, 6 blocks at 0.5 / 6 blocks at 0.8 | 99.6% / 99.9% | 96.4% / 96.5% |
-| shared, 20 blocks at 0.5 / 0.8 | 94.3% / 93.8% | 94.3% / 95.3% |
-| share with p below 0.05: 4 × 2 at 0.5 / 6 × 1 | 4.5% / 4.9% | 4.4% / 2.9% |
-| share with p below 0.05: 4 × 2 / 8 × 1 at 0.8 | 13.9% / 18.0% | 3.6% / 1.5% |
+| own orders, 4 units × 1 cycle at 0.5 / 0.8 | 87.3% / 58.5% | 100% (no interval in 100% / 81.9%) |
+| 4 × 6 at 0.5 / 0.8 | 95.6% / 94.4% | 94.3% / 95.2% |
+| 8 × 1 at 0.5 / 0.8 | 93.6% / 82.1% | 94.3% / 100% |
+| 20 × 1 at 0.8 | 92.0% | 94.8% |
+| 20 × 6 at 0.5 / 0.8 | 94.5% / 94.9% | 95.4% / 95.0% |
+| shared, 3 units, 6 blocks at 0.5 / 6 blocks at 0.8 | 99.6% / 99.9% | 99.6% / 100% |
+| shared, 20 blocks at 0.5 / 0.8 | 94.3% / 93.8% | 95.4% / 95.8% |
+| share with p below 0.05: 4 × 2 at 0.5 / 6 × 1 | 4.5% / 4.9% | 5.1% / 3.8% |
+| share with p below 0.05: 4 × 2 / 8 × 1 at 0.8 | 13.9% / 18.0% | 0.1% / 0.0% |
 | coin 0.2, 92% zeros (t only) | 90.3% | 94.6% (a redraw test not shipped) |
 | forecast-adjusted mean, 8 × 1 at 0.8 (t only) | 84.9% | 98.7% (a redraw test not shipped) |
-| fixed count of control, A and B, 8 × 1 / 20 × 6 | 99.1% / 95.2% | 96.9% / 95.3% |
-| the busy period: false difference, fixed count 4 of 5, 48 shared cycles | 7.1% | 3.4% |
+| fixed count of control, A and B, 8 × 1 / 20 × 6 | 99.1% / 95.2% | 99.0% / 93.8% |
+| the busy period: false difference, fixed count 4 of 5, 48 shared cycles | 7.1% | 3.1% |
 
 **With an effect**, the same runs through the package's own pieces at the true effect, 1,000 to 2,000 experiments a case (coverage se 0.6 to 0.7 points): the schedules alone, Student t, and both (the row).
 
@@ -311,7 +311,9 @@ No effect, at least 1,000 experiments a case; coverage of the 95% interval unles
 
 Where both fail, windows with an event are rare and the arms hold uneven shares; for a conversion the note `few_events` says so by the coins' rule, under every law: the arm with under two thirds of the other's windows has fewer than 10 with an event, or without one. Spend that is mostly zero under paired orders holds even shares and gets no note. The larger p-value costs power at 0: at 0.5, 26.1 → 20.7% and 52.0 → 44.1% at 4 × 2, 39.5 → 38.0% at 6 × 1, 40.8 → 40.0% at 8 × 4; at 0.8, 15.4 → 7.6% at 4 × 2.
 
-**The lift** (effect 3): the difference's interval mapped through control's level covers 95.5% at 20 × 1 at 0.8 and 94.2 / 93.4% at 4 × 6 / 20 × 6 at 0.5; Fieller at the redraws' critical value covered 1.3% to 95.8% there and was rejected. At lifts of 0 and 20% it covers 94.2 to 98.0% at 4 × 2 and 8 × 4, 0.5 and 0.8. Relative to control's level over all stores that could have been drawn, 92 to 94% at 8 × 4.
+**The lift** (effect 3): the difference's interval mapped through control's level covers 95.3% at 20 × 1 at 0.8 and 95.5 / 95.0% at 4 × 6 / 20 × 6 at 0.5 (2,000 each); Fieller at the redraws' critical value covered 1.3% to 95.8% there and was rejected. At lifts of 0 and 20% it covers 94.4 to 99.9% at 4 × 2 and 8 × 4, 0.5 and 0.8. Relative to control's level over all stores that could have been drawn, 94.5 to 95.3% at 8 × 4.
+
+**Effects that differ between units** (normal around 3 a window, sd 2; 1,000 each). The difference's 95% interval held the average over the units that ran in 95.5 to 98.8% of runs and the average over all units that could have run in 94.0 to 98.5% (4 × 6, 8 × 1, 8 × 6 and 20 × 6 at 0.5 and 0.8).
 
 **The weighted lift point** of an uneven order lay outside the mapped interval in up to 6.6% of experiments (20 × 1 at 0.8), so the point is divided by the same all-windows level.
 

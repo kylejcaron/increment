@@ -35,7 +35,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
-Conversions with few events are not on this list: they are tested exactly and hold at every size.
+Outside switchbacks, conversions with few events are not on this list: they are tested exactly and hold at every size.
 
 [Small samples](guides/small-samples.md) says what to do in each case. Equal arms and more users help everywhere.
 
@@ -93,13 +93,14 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - It assumes that a lift multiplies every value.
 - It cannot size a guardrail with `margin_diff=`.
 - For switchbacks it promises too much from small pilots, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
-- A switchback's lift is relative to control's level in these stores and cycles. Against all stores that could have been drawn, its 95% interval holds 92 to 94% with 8 stores of 4 cycles.
-- A switchback cycle with more than 64 periods for control and an arm is tested by Student's t, not over its schedules.
 
 ### Switchbacks
 
 - What one period leaves behind for the next is assumed to be gone after `washout`. Nothing in the result can check that.
 - The number of independent stores, cycles or windows counts, not the number of orders. One store with a schedule of pairs has nothing to be compared with.
+- A switchback's lift is relative to control's level in these stores and cycles. Against all stores that could have been drawn, its 95% interval held 94 to 95% with 8 stores of 4 cycles.
+- Where the effect differs between stores, a switchback's difference is the average over these stores: its 95% interval held that average in 96 to 99% of runs, and the average over all stores that could have run in 94 to 99% (4 to 20 stores).
+- A switchback cycle with more than 64 periods for control and an arm is tested by Student's t, not over its schedules.
 - There are no segments, looks or secondaries. Only a coin can `pass`, as the arm sizes of the other schedules cannot be checked.
 - With few windows that have an event and uneven shares of the windows, a guardrail whose margin is the true effect can pass it: in 26.0% of runs with the arm in 1 of 4 periods (6 stores of 6 cycles, 2% against 3%), and in 12.3% with a shared fixed count of 2 of 3 periods (6 stores, 12 blocks), where 5% is promised. Spend that is mostly zero does so in 7.8 to 9.6% with pairs of 6 stores. Student's t alone did the same before; the note `few_events` names the conversions.
 
