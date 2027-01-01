@@ -181,7 +181,8 @@ class Definitions:
             route = "upper_value: <a number, such as that percentile before the experiment>"
             refuse("unsupported", field="cap", value=given["metric"], route=route, reason=reason)
         options: dict[str, object] = {"role": role, "better": better(held)}
-        if kind != "quantile":
+        # A quantile is tested against its margin only where it guards.
+        if kind != "quantile" or role == "guardrail":
             margins = given if given["margin"] or given["margin_abs"] else held
             options |= {"margin_lift": margins["margin"], "margin_diff": margins["margin_abs"]}
         if kind == "mean":

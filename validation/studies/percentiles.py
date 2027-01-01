@@ -63,6 +63,59 @@ def one_sided_shares(runs: int, rng: np.random.Generator) -> dict[str, Measured]
     }
 
 
+def _at_margin(
+    n_control: int,
+    n_treatment: int,
+    reading: str,
+    shown: str,
+    verdict: str,
+    *,
+    limits: bool = False,
+) -> Figure:
+    users = f"{n_control:,} and {n_treatment:,} users"
+    return Figure(
+        PAGE,
+        f"a guard at its margin, {users}: {reading}",
+        shown,
+        also=((LIMITS, "As a guardrail"),) if limits else (),
+        tried=f"Exactly 5% slower, {users}: how often does the guard {reading}?",
+        right="5%",
+        verdict=verdict,
+    )
+
+
+@study(
+    runs=10_000,
+    figures={
+        "even": _at_margin(2_500, 2_500, "pass", "4.5%", "a little low"),
+        "few treated": _at_margin(49_500, 500, "pass", "6.3%", "a little high", limits=True),
+        "few in control": _at_margin(
+            500, 4_500, "read worse", "6.1%", "a little high", limits=True
+        ),
+    },
+)
+def guard_at_its_margin(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    # Log-normal page loads, and every treated one 5% longer: the truth is the margin.
+    guard = incr.quantile("latency_ms", 0.95, role="guardrail", better="lower", margin_lift=0.05)
+    cells = {
+        "even": (2_500, 2_500, "no_worse"),
+        "few treated": (49_500, 500, "no_worse"),
+        "few in control": (500, 4_500, "worse"),
+    }
+    measured = {}
+    for cell, (n_control, n_treatment, wrong) in cells.items():
+        arm = pl.Series("variant", np.repeat(["control", "treatment"], [n_control, n_treatment]))
+        found = 0
+        for _ in range(runs):
+            values = rng.lognormal(5.5, 0.6, len(arm))
+            values[n_control:] *= 1.05
+            data = pl.DataFrame([arm, pl.Series("latency_ms", values)])
+            result = incr.analyze(data, arm="variant", control="control", metrics=[guard])
+            found += result.rows[0].finding == wrong
+        measured[cell] = share(found, runs)
+    return measured
+
+
 SECTIONS = (
     Section(
         "Percentiles: when the arms differ in size, how often is an effect reported that "
@@ -73,5 +126,13 @@ SECTIONS = (
         (one_sided_shares,),
         "So read the result as one test of any difference. Do not read it as a test of "
         "higher alone, or of lower alone.",
+    ),
+    Section(
+        "Percentiles as guardrails: how often does one give a wrong verdict at its margin?",
+        "We made up {runs} experiments of long-tailed page load times for each figure. The "
+        "slowest 5% were exactly as much slower as the guard allows, 5%, and the guard was read "
+        "at alpha=0.05 (incr.quantile with margin_lift=0.05).",
+        (guard_at_its_margin,),
+        "With arms of very different size, read a close verdict with care.",
     ),
 )

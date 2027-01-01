@@ -276,12 +276,16 @@ def test_an_effect_on_takers_has_its_own_posterior():
 def test_a_margin_has_a_chance_of_its_own(better, side):
     prior, bad = Normal(0.0, 0.1), Normal(0.0, 2.0, on="diff")
     spend = {"better": better, "name": "own"}
+    guard = {"role": "guardrail", "better": better, "margin_lift": 0.05}
     result = analyze(
         incr.mean("spend", prior=prior, margin_lift=0.05, **spend),
         incr.mean("again", prior=bad, margin_diff=0.4, better=better),
         incr.mean("spend", name="other", prior=prior, margin_diff=0.4, better=better),
+        incr.quantile("spend", 0.5, name="median", prior=prior, **guard),
     )
-    for name, null in (("own", 0.05), ("again", 0.4)):
+    plain = analyze(incr.quantile("spend", 0.5, name="median", **guard)).rows[0]
+    assert result.row(metric="median").finding == plain.finding  # a prior adds, and decides nothing
+    for name, null in (("own", 0.05), ("again", 0.4), ("median", 0.05)):
         found = bayes.posterior(result, metric=name)
         chance = found.above(-null) if side > 0 else found.below(null)
         assert result.row(metric=name).chance_no_worse == chance > 0.0

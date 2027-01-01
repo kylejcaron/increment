@@ -150,7 +150,7 @@ Then every formula of §2 applies, with whole analysed counts and no guard. A sm
 
 ### 3.4 A quantile
 
-Unit `quantile` owns the readout; this is what sizing adds. `y` is the pilot's sorted control sample of size `m`, `α` the undivided level of §4.1, `z = z(α/2)`.
+Unit `quantile` owns the readout; this is what sizing adds. `y` is the pilot's sorted control sample of size `m`, `α` the undivided level of §4.1, or twice it for a guardrail, `z = z(α/2)`.
 
 **Ranks at size n** (`quant:308-339`): `a - 1` is the largest `k` with `P(Bin(n, quantile) <= k) <= α/2`; `b = n - a' + 1` with `a'` the same for `1 - quantile`. None when `a < 1`, `b > n` or `b <= a`. **Facts of a sample** (`quant:375-423`): `point` the interpolated quantile; `floor` the log gap to the nearest other positive value; `cell` the smallest step between repeated values around the point times the share of units whose value repeats; `rep` the repeated values the 95% ranks span. **Half-width** (`quant:426-439`): `(ln hi - ln lo)/2` when the ranks at the pilot's size hold no tie or `rep >= 12`; else push both ends out by `min(cell, hi - lo)/4` and take the largest of the two log distances from the point and `floor`. The error is half-width / `z`.
 
@@ -165,6 +165,8 @@ Unit `quantile` owns the readout; this is what sizing adds. `y` is the pilot's s
 `f`, `⌊m/q⌋`, `⌈m/q⌉`, `⌈2^40/q⌉`, the last size at which each arm still has `rep_n >= 12` and the one after, and `⌈f·2^(k/4)⌉` for `k = 0, 1, ...`: **four per doubling**.
 
 A size with no positive interval is passed over. At the first grid size that passes power and guard: bisect between it and the grid size before; go to the start of the run of sizes with the same analysed counts; then walk down, run by run, until `⌈1/(min(quantile, 1-quantile)·min(1, (1-a)/a)·q)⌉` sizes in a row fail; the smallest passing size met is the answer. When one unit fewer has the power but not the guard, warn (§10). None passes: §7.3.
+
+A guardrail on a quantile is planned as it is read: ranks at `2α` and `z = Z(α)` for a test at `α`, and the distance `log(1 + lift) - log(1 + margin)`. A size asked with no lift is that at which it reads `no_worse` when nothing changes, and a lift on the far side of the margin is refused. Limits: [quantile.md](quantile.md) §4.6.
 
 ### 3.5 Cochran's Q (belongs to `heterogeneity`)
 
@@ -291,7 +293,7 @@ Refusals while binding the pilot belong to plain §7.1 and the warehouse unit. S
 | `readout.metric.percentile_winsorization` (C) | percentile caps outside a two-sided, plain, unsegmented plan | U | V | `refusals.winsorization` |
 | `arm.baseline.iid_cluster_knobs`, `.cluster_size_required`, `.compliance_undeclared` (C) | cluster fields without a clustered plan; a clustered plan with size 1; uptake under an "observational" label | A | V | `options.clustered`, `refusals.procedure_fields` |
 | `arm.baseline.absorption_undeclared`, `.triggering_undeclared`, `.cuped_undeclared` (C) | the same for the other fields | A | V | **read, not run**: §4.2 fills them in first |
-| `arm.inference.cluster`, `arm.adjustment.cluster_cuped`, `arm.adjustment.cluster_prior`, `arm.metric.quantile_cluster` (C); `arm.adjustment.sequential_prior`; `arm.metric.quantile_cuped`, `arm.metric.quantile_sequential`, `readout.metric.quantile_alternative` (X) | unsupported pairs; a quantile is planned two-sided against 0 only | U | V | `refusals.unsupported_combinations` |
+| `arm.inference.cluster`, `arm.adjustment.cluster_cuped`, `arm.adjustment.cluster_prior`, `arm.metric.quantile_cluster` (C); `arm.adjustment.sequential_prior`; `arm.metric.quantile_cuped`, `arm.metric.quantile_sequential`, `readout.metric.quantile_alternative` (X) | unsupported pairs; a quantile is planned two-sided against 0, or one side against its margin as a guardrail | U | V | `refusals.unsupported_combinations` |
 
 From other units' solvers, saved here once: `power.binomial_arm_ceiling_exceeded`, `power.binomial_arm_ceiling_below_smallest_design`, `power.binomial_tail_level_unrepresentable`, `power.boundary_crossing_quadrature`, `readout.metric.quantile_breakout`, `power.binomial_enclosure_requires_counts`.
 

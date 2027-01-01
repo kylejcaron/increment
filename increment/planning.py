@@ -828,10 +828,8 @@ def _shift(model: PlannedTest, request: Request) -> Shift:
     return shift
 
 
-def _size(
-    model: PlannedTest, request: Request, shift: Shift
-) -> tuple[SizedPlan, object, str | None]:
-    """The smallest arms with the power, that power, and `Plan.set_by` (§2.2)."""
+def refuse_no_way(model: PlannedTest, request: Request, shift: Shift) -> None:
+    """Refuse an effect that no size of the test can find: at its null, or on the other side."""
     lift = request.lift
     toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
     if not shift.distance * toward > 0.0:
@@ -843,6 +841,14 @@ def _size(
             reason = f"the test looks for a lift {way} {null}"
             route = f"lift=<a number {way} {null}>"
         refuse("conflicting_option", field="lift", value=lift, route=route, reason=reason)
+
+
+def _size(
+    model: PlannedTest, request: Request, shift: Shift
+) -> tuple[SizedPlan, object, str | None]:
+    """The smallest arms with the power, that power, and `Plan.set_by` (§2.2)."""
+    lift = request.lift
+    refuse_no_way(model, request, shift)
     if model.counted and model.average * (1.0 + lift * model.uptake) <= 0.0:
         found = None
     elif model.counted:

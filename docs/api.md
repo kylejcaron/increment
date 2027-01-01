@@ -439,7 +439,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `description` | what it measures, in your words. The dashboard shows it when a reader clicks the metric | the dashboard says it from the options |
 | `role` | `"primary"` and `"guardrail"` decide, `"secondary"` informs | reported as it is, and decides nothing |
 | `better` | `"higher"` or `"lower"`; required for a guardrail, and for a primary to `pass` | findings read `higher` or `lower` |
-| `margin_lift`, `margin_diff` | the loss you accept, as a fraction of control or in the metric's units. A guardrail needs one of them; any other metric with one is tested for being no worse, too, instead of for a change | |
+| `margin_lift`, `margin_diff` | the loss you accept, as a fraction of control or in the metric's units. A guardrail needs one of them; any other metric with one is tested for being no worse, too, instead of for a change; `incr.quantile` takes `margin_lift` alone, as a guardrail | |
 | `covariate` | a column known before the experiment, or a list | |
 | `missing` | an empty value `"refuse"`s the call, counts as `"zero"`, or the unit is left out: `"skip"`, and a note counts them | `"refuse"` |
 | `covariate_missing` | an empty covariate `"refuse"`s the call, or is filled: `"indicator"`, `"mean"`, `"zero"` ([which one](guides/covariates.md)) | `"refuse"` |
@@ -470,7 +470,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 |---|---|---|---|---|---|---|---|
 | `covariate=` | yes | yes | yes | yes | no | no | yes |
 | `role="primary"` or `"secondary"` | yes | yes | yes | yes | yes | no | yes |
-| `role="guardrail"` | yes | yes | yes | yes | no | no | yes |
+| `role="guardrail"` | yes | yes | yes | yes | yes | no | yes |
 | `alternative="greater"` | yes | yes | yes | yes | no | yes | yes |
 | `cap=` | yes | no | no | no | no | no | no |
 | `days=` | yes | yes | yes | no | no | yes | yes |

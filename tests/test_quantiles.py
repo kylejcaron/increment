@@ -18,6 +18,7 @@ SIX = [8.0, 9.0, 10.0, 12.0, 13.0, 14.0]
 Z = 1.959963984540054
 MEDIAN, SPEND = incr.quantile("y", 0.5, name="median"), incr.mean("spend")
 DRAWN = {"allocation": {"a": 0.5, "b": 0.5}, "scheme": "independent"}
+GUARD = {"role": "guardrail", "better": "lower", "margin_lift": 0.05}  # declared in each test
 
 
 def table(a, b, library=pl.DataFrame, **arms):
@@ -72,9 +73,19 @@ def test_a_row_by_hand():
     assert got == pytest.approx(want, rel=1e-9)
 
 
-def test_two_arms_that_do_not_overlap_give_twice_the_smallest_tail():
-    row = analyze(table(waits(20), waits(20, 2, scale=1e6))).rows[0]
-    assert row.p_value == pytest.approx(2.0**-19, rel=1e-9)
+@pytest.mark.parametrize(
+    ("declared", "scale", "finding", "p"),
+    [
+        ({}, 1e6, "higher", 2.0**-19),  # 20 units have ranks from a tail of 2^-20 on each side
+        (GUARD, 1e-6, "no_worse", 2.0**-20),  # one side: one tail
+        (GUARD, 1e6, "worse", 2.0**-20),  # beyond the margin: the test turned round
+    ],
+)
+def test_two_arms_that_do_not_overlap_give_the_smallest_tail(declared, scale, finding, p):
+    metric = incr.quantile("y", 0.5, **declared)
+    row = analyze(table(waits(20), waits(20, 2, scale=scale)), metric).rows[0]
+    assert row.finding == finding
+    assert row.p_value == pytest.approx(p, rel=1e-9)
 
 
 def test_tied_values_widen_the_interval():
@@ -107,15 +118,24 @@ def test_many_repeated_values_around_the_quantile_need_no_allowance():
 # What must not change it
 
 
-def test_the_p_value_is_the_level_from_which_the_interval_leaves_out_no_change():
+@pytest.mark.parametrize(
+    ("declared", "found"), [({}, "higher"), (GUARD | {"margin_lift": 0.5}, "no_worse")]
+)
+def test_the_p_value_is_the_level_from_which_the_interval_leaves_out_its_null(declared, found):
+    metric = incr.quantile("y", 0.5, **declared)
     data = table(waits(80), waits(120, 2, scale=1.25))
-    p = analyze(data).rows[0].p_value
-    assert 1e-6 < p < 0.5
-    seen = [analyze(data, alpha=p * by).rows[0] for by in (0.5, 0.999, 1.001, 1.5)]
-    assert [row.finding for row in seen] == ["inconclusive"] * 2 + ["higher"] * 2
+    p = analyze(data, metric).rows[0].p_value
+    assert 1e-6 < p < 0.3
+    seen = [analyze(data, metric, alpha=p * by).rows[0] for by in (0.5, 0.999, 1.001, 1.5)]
+    assert [row.finding for row in seen] == ["inconclusive"] * 2 + [found] * 2
     assert {row.p_value for row in seen} == {p}
     widths = [math.log1p(row.lift_upper) - math.log1p(row.lift_lower) for row in seen]
     assert widths == sorted(widths, reverse=True)
+
+
+def test_a_guard_takes_its_side_from_its_margin_not_from_the_specs_alternative():
+    data, guard = table(waits(80), waits(80, 2)), incr.quantile("y", 0.5, **GUARD)
+    assert analyze(data, guard, alternative="greater").rows == analyze(data, guard).rows
 
 
 def test_order_library_scale_and_other_arms_do_not_change_a_row():
@@ -174,12 +194,14 @@ def test_a_bad_arm_costs_its_own_row(reason, role):
     assert all(row.p_value is not None for row in means)
 
 
-def test_an_arm_that_is_too_small_says_how_many_units_would_do():
-    slow = incr.quantile("y", 0.9)
+# The fewest n with 0.9^n at most the tail beyond an end: 0.025 for a change, 0.05 for a guard.
+@pytest.mark.parametrize(("declared", "least"), [({}, 36), (GUARD, 29)])
+def test_an_arm_that_is_too_small_says_how_many_units_would_do(declared, least):
+    slow = incr.quantile("y", 0.9, **declared)
     row = analyze(table(waits(60), waits(20, 2)), slow).rows[0]
-    assert (row.n_treatment, row.reason, row.least_units) == (20, "too_few_for_quantile", 36)
-    assert analyze(table(waits(60), waits(35, 2)), slow).rows[0].least_units == 36
-    assert analyze(table(waits(60), waits(36, 2)), slow).rows[0].reason != "too_few_for_quantile"
+    assert (row.n_treatment, row.reason, row.least_units) == (20, "too_few_for_quantile", least)
+    assert analyze(table(waits(60), waits(least - 1, 2)), slow).rows[0].least_units == least
+    assert analyze(table(waits(60), waits(least, 2)), slow).rows[0].reason != "too_few_for_quantile"
 
 
 def test_an_arm_without_a_value_or_a_unit_says_so():
@@ -269,6 +291,26 @@ def test_a_plan_at_the_pilots_size_has_the_error_of_a_readout_there(column, q):
     assert plan.power == pytest.approx(stats.norm.cdf(away - Z) + stats.norm.cdf(-away - Z))
 
 
+def test_a_guards_plan_at_the_pilots_size_has_the_error_of_its_readout():
+    values = PILOT["rounded"].to_list()
+    row = analyze(table(values, values), incr.quantile("y", 0.9, **GUARD)).rows[0]
+    spec = incr.Spec(metrics=[incr.quantile("rounded", 0.9, **GUARD)])
+    plan = incr.power(pilot("rounded", 0.9), spec, n_control=2000)
+    away = math.log(1.05) / row.se  # no change lies 5% from the margin
+    assert plan.power == pytest.approx(stats.norm.cdf(away - stats.norm.isf(0.05)))
+
+
+def test_a_guard_is_sized_to_pass_when_nothing_changes():
+    guard = incr.Spec(metrics=[incr.quantile("y", 0.5, **GUARD)])
+    plan = incr.sample_size(pilot(), guard)
+    assert (plan.lift, plan.margin_lift, plan.alternative) == (0.0, 0.05, "less")
+    assert 0.8 <= plan.power < 0.82
+    sizes = {"n_control": plan.n_control, "n_treatment": plan.n_treatment}
+    assert incr.power(pilot(), guard, **sizes).power == plan.power
+    least = incr.mde(pilot(), guard, **sizes)
+    assert 0.0 <= least.lift < 0.001 and least.power == pytest.approx(0.8)
+
+
 @pytest.mark.parametrize("column", ["y", "rounded"])
 def test_a_size_has_its_power_and_its_effect_is_the_smallest_found(column):
     shares = {"control": 0.4, "treatment": 0.6}
@@ -341,6 +383,12 @@ UNPLANNED = [
     ("unsupported", "alternative", lambda: incr.sample_size(pilot(), lift=1, alternative="less")),
     ("unsupported", "diff", lambda: incr.sample_size(pilot(), diff=2.0)),
     ("conflicting_option", "lift", lambda: incr.sample_size(pilot(), lift=0.0)),
+    (
+        *("conflicting_option", "lift"),  # beyond the margin: no size shows it no worse
+        lambda: incr.sample_size(
+            pilot(), incr.Spec(metrics=[incr.quantile("y", 0.5, **GUARD)]), lift=0.06
+        ),
+    ),
     ("out_of_range", "n_control", lambda: incr.power(pilot(), lift=0.1, n_control=19)),
     ("out_of_range", "n_control", lambda: incr.power(pilot(q=0.9), lift=0.1, n_control=35)),
     ("out_of_range", "power", lambda: incr.mde(pilot(), n_control=20, power=0.02)),

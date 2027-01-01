@@ -290,7 +290,7 @@ class Held:
 
     def _check_plan(self, one: dict, faults: Faults) -> None:
         plan, names = one["plan"], []
-        for _, given in roles(plan):
+        for role, given in roles(plan):
             name = given["metric"]
             names.append(name)
             metric = self.metrics.get(name)
@@ -314,6 +314,15 @@ class Held:
                 if ref["fact"] in self.facts:
                     self._check_unit(one, self.facts[ref["fact"]][0], faults)
             self._check_margin({**given, "item": one["item"]}, metric, faults)
+            if metric["type"] == "quantile":
+                asked = given["margin"] or given["margin_abs"]
+                used = given if asked else metric  # the plan's margin wins over the metric's
+                if asked and role != "guardrail":
+                    reason = "a quantile takes a margin only under guardrails:"
+                    blame(faults, one, f"{name!r}: {reason}")
+                elif role == "guardrail" and used["margin_abs"]:
+                    reason = "a quantile's margin is a share of it: margin, not margin_abs"
+                    blame(faults, one, f"{name!r}: {reason}")
             for method in methods(given):
                 self._check_method(one, metric, method, faults)
         if len({*names}) < len(names):
