@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 from increment.errors import check_choice, refuse
 from increment.spec import Spec
 from increment.stored import EXPOSED_DAY, TAKEN_DAY, check_table, name_of
-from increment.warehouse.measure import Measure, earlier, plain_occurred
+from increment.warehouse.measure import Measure, earlier, plain_occurred, same
 from increment.warehouse.statement import check_column, check_spelling
 
 LATEST = "latest_event"
@@ -168,8 +168,19 @@ class Exposures:
             if not plain:
                 route = "trigger=incr.measure.occurred(<events>) without days=, band= and after="
                 refuse("invalid_option", field="trigger", value=one, route=route)
+            for name, step in given.items():
+                if any(same(part, one) for part in (step, *earlier(step))):
+                    route = "leave that step out of measures=, and the next step has no after="
+                    reason = f"{name!r} starts at the trigger, so it counts no rows after it"
+                    refuse(
+                        "invalid_option", field="measures", value=name, route=route, reason=reason
+                    )
         for name, one in given.items():
-            lacking = tuple(step for step in earlier(one) if step not in given.values())
+            lacking = tuple(
+                step
+                for step in earlier(one)
+                if not any(same(step, other) for other in given.values())
+            )
             if lacking:
                 route = f"measures={{'<a name>': <each step of details['missing']>, {name!r}: ...}}"
                 reason = f"each step that {name!r} follows is a measure of its own"

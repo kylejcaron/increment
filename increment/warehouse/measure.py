@@ -219,9 +219,9 @@ def followed(named: Mapping[str, Measure], known: Mapping[str, Measure]) -> dict
     found = dict(named)
     for one in named.values():
         for step in earlier(one):
-            if any(step is other for other in found.values()):
+            if any(same(step, other) for other in found.values()):
                 continue
-            name = next(name for name, other in known.items() if other is step)
+            name = next(name for name, other in known.items() if same(other, step))
             found.setdefault(name, step)
     return found
 

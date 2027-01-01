@@ -24,6 +24,7 @@ from increment.warehouse.measure import (
     earlier,
     followed,
     plain_occurred,
+    same,
 )
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day
 
@@ -66,7 +67,7 @@ class UnitSteps:
         if took_up in self.measures:
             took = self.measures[took_up]
             _check_uptake(took_up, took)
-            if any(step is took for one in self.measures.values() for step in earlier(one)):
+            if any(same(step, took) for one in self.measures.values() for step in earlier(one)):
                 route = "a measure of its own, without after= naming the uptake measure"
                 reason = "a step cannot follow the uptake measure"
                 refuse("invalid_option", field="uptake", value=took_up, route=route, reason=reason)
@@ -346,7 +347,7 @@ class UnitSteps:
         if id(measure) in self.reach:
             return self.reach[id(measure)]
         at = self.source(measure)
-        name = next(name for name, one in self.measures.items() if one is measure)
+        name = next(name for name, one in self.measures.items() if same(one, measure))
         rows = self._table_rows(at)
         if measure.follows is not None:
             before = self._reached(measure.follows)

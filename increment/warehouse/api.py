@@ -881,9 +881,16 @@ class _Exposed(_UnitStatement):
                 continue
             if any(same(step, under) for step in earlier(top)):
                 continue
-            message = f"{metric.name!r}: nothing in these measures says that {numerator!r} comes "
-            message += f"after {denominator!r}: if it is a later step, give it after=; else check "
-            message += "that the ratio cannot pass 1"
+            if any(same(step, top) for step in earlier(under)):
+                message = (
+                    f"{denominator!r} comes after {numerator!r}: name the steps in that order, "
+                )
+                message += f"with incr.ratio({denominator!r}, {numerator!r}); the role went to the "
+                message += "last step named"
+            else:
+                message = f"nothing in these measures says that {numerator!r} comes after "
+                message += f"{denominator!r}: if it is a later step, give it after=; else check "
+                message += "that the ratio cannot pass 1"
             details = {"numerator": numerator, "denominator": denominator}
             found.append(Note("steps_unordered", message, metric.name, details=details))
         return found

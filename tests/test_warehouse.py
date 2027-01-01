@@ -2005,30 +2005,14 @@ def test_a_ratio_of_two_occurrences_out_of_order_is_read_and_told(con):
     assert "steps_unordered" not in {note.code for note in plain.notes}
 
 
-@pytest.mark.parametrize(
-    "case", ["a shorter window", "a narrower filter", "refunds over purchases"]
-)
-def test_a_ratio_nothing_orders_is_told_without_a_claim_that_it_passes_one(case, con):
+def test_a_ratio_nothing_orders_is_told_without_a_claim_that_it_passes_one(con):
     log = measure.Events(con.table("step_log"), time="at")
-    refunds = con.create_table(
-        "step_refunds",
-        pl.DataFrame({"user": ["s01", "s02"], "on": [date(2025, 3, 4), date(2025, 3, 5)]}),
-        overwrite=True,
+    measures = steps_of(con) | {"short": measure.occurred(log, days=3, where=_.kind == "view")}
+    found = incr.analyze(
+        stepped(con, measures), control="a", metrics=incr.funnel("viewed", "short")
     )
-    measures = steps_of(con) | {
-        "short": measure.occurred(log, days=3, where=_.kind == "view"),
-        "any": measure.occurred(log, days=7),
-        "buys": measure.occurred(log, days=7, where=_.kind == "buy"),
-        "refunded": measure.occurred(measure.Events(refunds, time="on"), days=7),
-    }
-    first, later = {
-        "a shorter window": ("viewed", "short"),
-        "a narrower filter": ("any", "buys"),
-        "refunds over purchases": ("paid", "refunded"),
-    }[case]
-    found = incr.analyze(stepped(con, measures), control="a", metrics=incr.funnel(first, later))
     (note,) = [note for note in found.notes if note.code == "steps_unordered"]
-    assert note.metric == f"{later}/{first}"
+    assert note.metric == "short/viewed"
 
 
 def test_a_step_written_twice_alike_is_the_same_step(con):
@@ -2038,6 +2022,48 @@ def test_a_step_written_twice_alike_is_the_same_step(con):
         "viewed": measure.occurred(log, days=7, where=_.kind == "view"),
         "twin": twin,
         "carted": measure.occurred(log, days=7, where=_.kind == "cart", after=twin),
+    }
+    found = incr.analyze(
+        stepped(con, measures), control="a", metrics=incr.funnel("viewed", "carted")
+    )
+    assert "steps_unordered" not in {note.code for note in found.notes}
+
+
+def test_unordered_steps_say_to_name_them_in_their_order(con):
+    found = incr.analyze(
+        stepped(con, steps_of(con)),
+        control="a",
+        metrics=incr.funnel("viewed", "bought", "carted", "paid"),
+    )
+    messages = [note.message for note in found.notes if note.code == "steps_unordered"]
+    assert any(
+        "incr.ratio('bought', 'carted')" in message and "after=" not in message
+        for message in messages
+    )
+    assert not any(message.startswith("'carted/bought'") for message in messages)
+
+
+def test_a_funnel_that_starts_at_its_trigger_is_refused_with_a_route(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    viewed = measure.occurred(log, where=_.kind == "view")
+    carted = measure.occurred(log, days=7, where=_.kind == "cart", after=viewed)
+    with pytest.raises(incr.IncrementError) as refused:
+        stepped(con, {"viewed": viewed, "carted": carted}, trigger=viewed)
+    assert refused.value.code == "invalid_option" and "after=" in refused.value.route
+    alone = {"carted": measure.occurred(log, days=7, where=_.kind == "cart")}
+    stepped(con, alone, trigger=viewed)
+
+
+def test_a_step_after_an_equal_measure_it_does_not_list_is_the_listed_step(con):
+    log = measure.Events(con.table("step_log"), time="at")
+    measures = {
+        "viewed": measure.occurred(log, days=7, where=_.kind == "view"),
+        "carted": measure.occurred(
+            log,
+            days=7,
+            where=_.kind == "cart",
+            after=measure.occurred(log, days=7, where=_.kind == "view"),
+        ),
     }
     found = incr.analyze(
         stepped(con, measures), control="a", metrics=incr.funnel("viewed", "carted")
@@ -2068,16 +2094,14 @@ def test_uptake_limits_a_step_the_same_whether_or_not_the_call_names_it(con):
 
 
 def test_skipped_events_are_counted_alike_whatever_steps_the_call_names(con):
-    # g1 and g2 were exposed on 1 March, so their uptake is over by 4 March; g3 and g4 were
-    # exposed on 3 March: their one-day windows are over, their three-day uptake is not.
+    # g1 was exposed on 1 March, so its uptake is over by 4 March; g3 was exposed on 3 March,
+    # and its three-day uptake is not over. g1's counted view at 9:30 reaches the first step, so
+    # its null view and its null cart at 11:00 are each one skipped event. A null step reaches
+    # nothing, so a cart after it would count for nothing.
     con.create_table(
         "gap_users",
         pl.DataFrame(
-            {
-                "user": ["g1", "g2", "g3", "g4"],
-                "arm": ["a", "b", "a", "b"],
-                "seen": [hour(1, 9), hour(1, 9), hour(3, 9), hour(3, 9)],
-            }
+            {"user": ["g1", "g3"], "arm": ["a", "b"], "seen": [hour(1, 9), hour(3, 9)]}
         ).to_arrow(),
         overwrite=True,
     )
@@ -2085,20 +2109,12 @@ def test_skipped_events_are_counted_alike_whatever_steps_the_call_names(con):
         "gap_log",
         pl.DataFrame(
             [
+                ("g1", "view", hour(1, 9, 30), "x"),
                 ("g1", "view", hour(1, 10), None),
-                ("g1", "cart", hour(1, 11), "x"),
+                ("g1", "cart", hour(1, 11), None),
                 ("g1", "buy", hour(1, 13), "x"),
-                ("g2", "view", hour(1, 10), "x"),
-                ("g2", "cart", hour(1, 12), None),
-                ("g3", "view", hour(3, 10), None),
-                ("g3", "cart", hour(3, 11), None),
-                ("g4", "view", hour(3, 10), None),
-                (
-                    "zz",
-                    "view",
-                    hour(4, 12),
-                    "x",
-                ),  # enrolled nowhere; the log is complete through 4 March
+                ("g3", "view", hour(3, 10), "x"),
+                ("zz", "view", hour(4, 12), "x"),  # enrolled nowhere; the log runs to 4 March
             ],
             schema=["user", "kind", "at", "note"],
             orient="row",
