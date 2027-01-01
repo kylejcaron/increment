@@ -143,10 +143,10 @@ incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=typed)
 ```
 ```text
 Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
-     alternative='two-sided', days=14, entry_days=14)
+     alternative='two-sided', days=14)
 ```
 
-`days` is the whole experiment in whole weeks, and `entry_days` are the days on which users enter. `weeks=` on `incr.power` and `incr.mde` gives the users who enter in that many weeks instead of a size.
+`days` is the whole experiment in whole weeks: from the first user to the end of the last user's window. `weeks=` on `incr.power` and `incr.mde` gives the users who enter in that many weeks instead of a size.
 
 A table of visits gives the same traffic. Each user counts on the first day they came, so one who comes back is not new again:
 
@@ -168,7 +168,7 @@ incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=traffic)
 ```
 ```text
 Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
-     alternative='two-sided', days=14, entry_days=14)
+     alternative='two-sided', days=14)
 ```
 
 A plan that needs more days than the table holds is refused, and the refusal says how many days there are. Read a longer table, or type a rate.
@@ -183,7 +183,7 @@ incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=ramp)
 ```
 ```text
 Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
-     alternative='two-sided', days=35, entry_days=35)
+     alternative='two-sided', days=35)
 ```
 
 With looks, `days_expected` is the number of days the experiment takes on average, and `days` the most it takes.

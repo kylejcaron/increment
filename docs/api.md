@@ -209,7 +209,7 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.0411 (+4.11%), po
 Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0.6349, alpha=0.05,
      alternative='two-sided')
 Plan(n_total=29534, n_control=14767, n_treatment=14767, lift=0.1 (+10%), power=0.8, alpha=0.05,
-     alternative='two-sided', days=42, entry_days=42)
+     alternative='two-sided', days=42)
 ```
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.

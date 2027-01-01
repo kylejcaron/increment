@@ -16,7 +16,7 @@ import numpy as np
 from scipy import special
 
 from increment.cells import Note, Test
-from increment.closed_form import PlannedTest, Shift, SizedPlan
+from increment.closed_form import Shift, SizedPlan
 from increment.errors import refuse
 from increment.numerics import LOG_LARGEST
 from increment.planning import Plan, Request, answer, model_for
@@ -32,9 +32,6 @@ class Stop(NamedTuple):
 
     chance: float  # to reject at some look
     share: float  # of the planned units, how many have come on average when it stops
-    # At each look that can stop: the share of the planned units come, and the chance to stop
-    # there. The last also holds the chance that none stops.
-    looks: tuple[tuple[float, float], ...]
 
 
 class Limits(NamedTuple):
@@ -56,30 +53,6 @@ def solve(request: Request) -> Plan:
         route = f"sequential=incr.Sequential(..., looks={MOST_LOOKS})"
         reason = "more looks change the size by about 1%"
         refuse("out_of_range", field="looks", value=declared.looks, route=route, reason=reason)
-    model, stop, exact, skewness = _planned(request)
-    plan = answer(request, model)
-    arms, shift = SizedPlan(model, plan.n_control, plan.n_treatment), model.shift(plan.lift)
-    if declared.method == "asymptotic":  # the boundary is narrowest at the units planned (§2)
-        units = arms.analysed if exact else _compared(arms, shift, skewness or 0.0, 1.0)
-        declared = replace(declared, expected_units=round(sum(units)))
-    notes = plan.notes
-    if not (exact or model.rate) and skewness is None and plan.n_control != plan.n_treatment:
-        message = (
-            "the plan takes the values to be symmetric, as its baseline does not say how skewed "
-            "they are. With skewed values and unequal arms a look leaves a part of the larger arm "
-            "out, and more units are needed: read the baseline from a table of units, or give it "
-            "skewness="
-        )
-        notes += (Note("skewness_unknown", message, request.metric.name),)
-    expected = round(stop(arms, shift).share * plan.n_total)
-    return replace(plan, sequential=declared, n_expected=expected, notes=notes)
-
-
-def _planned(
-    request: Request,
-) -> tuple[PlannedTest, Callable[[SizedPlan, Shift], Stop], bool, float | None]:
-    """The model of the plan and its stop, with whether the exact method and the skewness serve."""
-    declared = request.spec.sequential
     exact = "exact" in (declared.method, request.metric.method)
     skewness = None if exact else request.baseline.skewness
     stop: Callable[[SizedPlan, Shift], Stop]
@@ -98,16 +71,22 @@ def _planned(
         fewest=1 if exact else least(request.test.level),
         rising=True,
     )
-    return model, stop, exact, skewness
-
-
-def stops(request: Request, plan: Plan) -> tuple[tuple[float, float], ...]:
-    """Of a plan of looks, the share of its units that come at each look and the chance to stop
-    there; they add to 1 with the chance that none stops.
-    """
-    model, stop, _, _ = _planned(request)
-    arms = SizedPlan(model, plan.n_control, plan.n_treatment)
-    return stop(arms, model.shift(plan.lift)).looks
+    plan = answer(request, model)
+    arms, shift = SizedPlan(model, plan.n_control, plan.n_treatment), model.shift(plan.lift)
+    if declared.method == "asymptotic":  # the boundary is narrowest at the units planned (§2)
+        units = arms.analysed if exact else _compared(arms, shift, skewness or 0.0, 1.0)
+        declared = replace(declared, expected_units=round(sum(units)))
+    notes = plan.notes
+    if not (exact or model.rate) and skewness is None and plan.n_control != plan.n_treatment:
+        message = (
+            "the plan takes the values to be symmetric, as its baseline does not say how skewed "
+            "they are. With skewed values and unequal arms a look leaves a part of the larger arm "
+            "out, and more units are needed: read the baseline from a table of units, or give it "
+            "skewness="
+        )
+        notes += (Note("skewness_unknown", message, request.metric.name),)
+    expected = round(stop(arms, shift).share * plan.n_total)
+    return replace(plan, sequential=declared, n_expected=expected, notes=notes)
 
 
 # The two methods: the boundary at each look, and how far the estimate drifts (§2, §3)
@@ -119,7 +98,7 @@ def _stop_by_estimate(
     """The asymptotic method: a boundary for the estimate over its standard error (§2)."""
     first = math.ceil(least(arms.model.test.level) * looks / min(arms.analysed) - 1e-9)
     if first > looks:
-        return Stop(0.0, 1.0, ((1.0, 1.0),))
+        return Stop(0.0, 1.0)
     test, came = arms.model.test, [look / looks for look in range(max(first, 1), looks + 1)]
     units = [_compared(arms, shift, skewness, share) for share in came]
     last, error = sum(units[-1]), _error(arms, shift, units[-1])
@@ -224,7 +203,6 @@ def _stop(limits: Limits, away: float, test: Test) -> Stop:
     """How looks end when the estimate lies `away` standard errors from the null at the last one."""
     away = min(max(away, -FAR), FAR)
     above = below = spent = then = 0.0
-    looks = []
     for (at, mass), share, end, came in zip(_walk(limits), *limits, strict=True):
         step = share - then
         # The likelihood ratio of a path with this drift to one without rests on its end alone.
@@ -233,11 +211,8 @@ def _stop(limits: Limits, away: float, test: Test) -> Stop:
         up = float(held @ special.ndtr((moved - end) / root))
         down = float(held @ special.ndtr((-end - moved) / root))
         above, below, spent, then = above + up, below + down, spent + (up + down) * came, share
-        looks.append((came, up + down))
     chance = {"two-sided": above + below, "greater": above, "less": below}[test.side]
-    rest = max(1.0 - above - below, 0.0)
-    looks[-1] = (came, looks[-1][1] + rest)
-    return Stop(min(chance, 1.0), min(spent + rest * came, 1.0), tuple(looks))
+    return Stop(min(chance, 1.0), min(spent + max(1.0 - above - below, 0.0) * came, 1.0))
 
 
 @lru_cache(maxsize=64)

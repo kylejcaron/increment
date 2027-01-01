@@ -77,12 +77,10 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
 
 
 def traffic(data: object, unit: str, date: str) -> pa.Table:
-    """The units first seen on each day of a table of entry events, and its last day, with 0."""
+    """The units first seen on each day of a table of visits, and its last day, with 0."""
     if isinstance(data, Exposures):
-        end = data.end or "its last day"
-        rows = f"<the rows of its table from {data.start} to {end}>"
-        route = f"incr.Traffic.from_data({rows}, unit={data.unit!r}, date={data.exposed!r})"
-        reason = "its start, end and trigger choose units, and traffic is every unit that came"
+        route = f"data=<its table>, unit={data.unit!r}, date={data.exposed!r}"
+        reason = "traffic is every unit that came, and an experiment holds those it enrolled"
         refuse("unsupported", field="data", value=repr(data), route=route, reason=reason)
     check_column("unit", unit, data)
     check_column("date", date, data, "time")
@@ -95,8 +93,8 @@ def traffic(data: object, unit: str, date: str) -> pa.Table:
     rows = data.select(unit=without_nan(data[unit]), day=day)
     rows = query.step("entries", rows.filter(rows.unit.notnull(), rows.day.notnull()))
     firsts = query.step("first_days", rows.group_by("unit").aggregate(day=rows.day.min()))
-    counts = firsts.group_by("day").aggregate(new=firsts.count())
     last = rows.aggregate(day=rows.day.max(), new=ibis.literal(0, "int64"))
+    counts = firsts.group_by("day").aggregate(new=firsts.count())
     query.step("traffic", counts.union(last.filter(last.day.notnull())))
     found = query.run()
     if {NO_DAY_BEFORE, NO_DAY_AFTER} & set(found["day"].to_pylist()):

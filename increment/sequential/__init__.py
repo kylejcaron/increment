@@ -35,7 +35,6 @@ from increment.sequential.boundary import (
 from increment.sequential.counts import SeenCounts
 from increment.sequential.seen import Seen
 from increment.sequential.sizing import solve as solve
-from increment.sequential.sizing import stops as stops
 from increment.spec import Spec
 from increment.unit_table import group_moments, group_rows
 

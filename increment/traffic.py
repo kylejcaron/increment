@@ -1,51 +1,36 @@
-"""Units new to an experiment each day, typed as a weekly rate or counted from a table of entries."""
+"""The units that would enter an experiment, day by day, and the days a plan takes (§14 of
+docs/development/methods/planning.md)."""
 
 import math
-from bisect import bisect_left
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import NoReturn
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 import narwhals.stable.v1 as nw
 import numpy as np
 
 from increment import _units
 from increment.columns import absent, numbered, open_table
-from increment.days import MOST_DAYS, entry_line
+from increment.days import entry_line
 from increment.errors import check_number, refuse
 from increment.reading import source_of
-from increment.summary import Summary
 
-WEEK = 7  # the days a typed rate is a week of
+WEEK = 7
+TYPED = 3650  # days that a typed rate is followed
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class Traffic:
-    """The units new to an experiment: a number a week, or the units new on each day of a table."""
+    """The units new on each day, and the share of them that the experiment enrolls."""
 
-    new: tuple[float, ...] = ()  # new units on each day of the table, the first day first
-    per_week: float | None = None  # new units in a week, when typed
-    # From each day on, the share of the new units that the experiment enrolls.
-    enrolled: Mapping[int, float] = field(default_factory=lambda: {1: 1.0}, hash=False)
-    holds: float = 1.0  # the share of the traffic that the table holds
-
-    def __post_init__(self) -> None:
-        if (self.per_week is None) == (not self.new):
-            route = "incr.Traffic.weekly(<new units a week>) or incr.Traffic.from_data(<the table>)"
-            if self.new:
-                refuse("conflicting_option", field="traffic", value=self, route=route)
-            refuse("missing_option", field="traffic", value=self, route=route)
+    new: tuple[float, ...]  # by day, the first day first, were all enrolled
+    enrolled: Mapping[int, float]  # from each day on
+    made: str  # the call that made it
 
     @classmethod
     def weekly(cls, units: float, *, enrolled: float | Mapping[int, float] = 1.0) -> "Traffic":
-        """`units` new to the experiment in a week, before the share it enrolls."""
-        shares = _shares(enrolled)
-        rate = check_number("units", units, above=0.0)
-        if rate * max(shares.values()) * MOST_DAYS < WEEK:
-            allowed = "a rate that brings one unit in 100,000 days or fewer"
-            route = "units=<a rate of more new units a week>"
-            refuse("out_of_range", field="units", value=units, allowed=allowed, route=route)
-        return cls(per_week=rate, enrolled=shares)
+        """`units` is of users new to the experiment in a week, not of its visitors."""
+        each, shares = check_number("units", units, above=0.0), _shares(enrolled)
+        return cls((each / WEEK,) * TYPED, shares, f"Traffic.weekly({each:.15g}{_said(shares)})")
 
     @classmethod
     def from_data(
@@ -57,197 +42,110 @@ class Traffic:
         enrolled: float | Mapping[int, float] = 1.0,
         holds: float = 1.0,
     ) -> "Traffic":
-        """The units new to the experiment each day, from a table with a row per entry.
+        """`data` has a row each time a unit came, in memory or in a warehouse; a unit counts on the
+        first day it has a row. A table that holds a share of the traffic says so with `holds`. Its
+        last day counts as a whole one, so end it with yesterday."""
+        shares, held = _shares(enrolled), check_number("holds", holds, above=0.0)
+        if held > 1.0:
+            refuse("out_of_range", field="holds", value=holds, route="holds=<a share up to 1>")
+        read = _stored if source_of(data) else _in_memory
+        days, units = read(data, unit, date)
+        if not len(days):
+            route = "data=<a table with a row each time a unit came>"
+            reason = "no row has both a unit and a day"
+            refuse("out_of_range", field="data", value=0, route=route, reason=reason)
+        new = np.bincount(days - days.min(), units) / held
+        said = f"Traffic(days={len(new)}, units={round(new.sum())}{_said(shares)})"
+        return cls(tuple(new.tolist()), shares, said)
 
-        A unit counts on the first day it has a row. The table's last day counts in full. A table
-        that holds a share of the traffic says so with `holds`; `enrolled` is the share that the
-        experiment enrolls from each day on.
-        """
-        if isinstance(data, Summary):
-            route = "incr.Traffic.weekly(<new units a week>)"
-            reason = "a summary holds no days"
-            refuse("unsupported", field="data", value=data, route=route, reason=reason)
-        # Both before any row is read, or any query sent.
-        holds, shares = _share("holds", holds), _shares(enrolled)
-        read = _stored if source_of(data) is not None else _in_memory
-        days, weights = read(data, unit, date)
-        every = np.bincount(days - days.min(), weights) / holds
-        return cls(new=tuple(every.tolist()), enrolled=shares, holds=holds)
+    def __repr__(self) -> str:
+        return self.made
 
-    @property
-    def days(self) -> int | None:
-        """The days a table has; None for a typed rate, which has no end."""
-        return None if self.per_week is not None else len(self.new)
-
-    def _line(self) -> np.ndarray:
-        """`entered` of every day of the table, at once."""
-        days = len(self.new)
-        total, line, below = np.cumsum(self.new), np.zeros(days), 0.0
-        for start, share in self.enrolled.items():
-            line[start - 1 :] += (share - below) * total[: max(days - start + 1, 0)]
+    def entered(self) -> np.ndarray:
+        """The units in the experiment by the end of each day. A raise of `enrolled` counts as if
+        the share it adds had started on its own day: it enrolls no one who came before."""
+        total, found, below = np.cumsum(self.new), np.zeros(len(self.new)), 0.0
+        for day, share in self.enrolled.items():
+            found[day - 1 :] += (share - below) * total[: max(len(total) - day + 1, 0)]
             below = share
-        return line
+        return np.round(found, 6)
 
-    def entered(self, day: int) -> float:
-        """The units new to the experiment by the end of `day`, the first day being 1."""
-        if self.per_week is None:
-            return float(self._line()[day - 1])
-        entered, below = 0.0, 0.0
-        for start, share in self.enrolled.items():
-            entered += (share - below) * max(day - start + 1, 0) * self.per_week / WEEK
-            below = share
-        return entered
-
-    def day_of(self, units: float) -> int | None:
-        """The first day by whose end `units` are new; None past the days a table has."""
-        if self.per_week is None:
-            reached = np.flatnonzero(np.round(self._line(), 6) >= units)
-            return int(reached[0]) + 1 if reached.size else None
-        # The largest share alone brings them this long after its first day; shares never fall, so
-        # the units in never do.
-        start, share = max(self.enrolled.items())
-        last = start + math.ceil(WEEK * units / (self.per_week * share))
-        return 1 + bisect_left(range(1, last), units, key=lambda day: round(self.entered(day), 6))
+    def day_of(self, units: float) -> int:
+        """The first day by whose end so many are in."""
+        entered = self.entered()
+        day = int(np.searchsorted(entered, units)) + 1
+        if day > len(entered):
+            reason = f"{len(entered)} days bring {math.floor(entered[-1]):,} units, and the plan "
+            route = "a table of more days, a larger share enrolled, or a larger effect"
+            reason += f"needs {math.ceil(units):,}"
+            refuse("out_of_range", field="traffic", value=self, route=route, reason=reason)
+        return day
 
 
-def days_for(
-    traffic: Traffic,
-    units: int,
-    *,
-    wait: int,
-    stops: Sequence[tuple[float, float]] | None = None,
-) -> dict[str, int | None]:
-    """The days to bring `units` in and then wait `wait` days, in whole weeks. With `stops`, the
-    looks as (share of the units, chance to stop there), `days` is the most they take, not
-    rounded, and `days_expected` the average over the looks.
-    """
-    entered = traffic.day_of(units)
-    if entered is None:
-        _beyond(traffic, units)
-    if stops is None:
-        days = WEEK * math.ceil((entered + wait) / WEEK)
-        return {"days": days, "entry_days": days - wait, "days_expected": None}
-    on_average = (
-        chance * (traffic.day_of(round(share * units, 6)) + wait) for share, chance in stops
-    )
-    expected = round(sum(on_average))
-    return {"days": entered + wait, "entry_days": entered, "days_expected": expected}
+def days_for(traffic: Traffic, units: int, expected: float | None, wait: int) -> dict[str, int]:
+    """A plan's days by its fields' names: until `units` are in and, `wait` days later, their last
+    window is over, in whole weeks; with looks the most days, and those of the units `expected`."""
+    days = traffic.day_of(units) + wait
+    if expected is None:
+        return {"days": WEEK * math.ceil(days / WEEK)}
+    return {"days": days, "days_expected": traffic.day_of(expected) + wait}
 
 
-def units_in(traffic: Traffic, *, weeks: int, wait: int, least: int) -> int:
-    """The units new to the experiment in `weeks` weeks, leaving `wait` days for the last window."""
-    reached = traffic.day_of(least)
-    if reached is None:
-        _beyond(traffic, least)
-    fewest = math.ceil((reached + wait) / WEEK)
-    if traffic.days is not None and (traffic.days + wait) // WEEK < fewest:
-        # Every week count from `fewest` on runs past the table, so no routed `weeks=` can work.
-        allowed = f"a table of at least {WEEK * fewest - wait} days"
-        reason = f"{least} units with a {wait}-day wait need {fewest} weeks, "
-        reason += f"the table has {traffic.days} days"
-        route = "a smaller plan, or a table with more days"
-        refuse(
-            "out_of_range",
-            field="traffic",
-            value=traffic.days,
-            allowed=allowed,
-            route=route,
-            reason=reason,
-        )
-    if weeks < fewest:
-        reason = f"{least} units need {fewest} weeks with a {wait}-day wait"
-        refuse(
-            "out_of_range",
-            field="weeks",
-            value=weeks,
-            allowed=f"at least {fewest}",
-            route=f"weeks={fewest}",
-            reason=reason,
-        )
-    entry = WEEK * weeks - wait
-    if traffic.days is not None and entry > traffic.days:
-        most = (traffic.days + wait) // WEEK
-        brought = math.floor(round(traffic.entered(traffic.days), 6))
-        reason = f"the table has {traffic.days} days, which bring {brought} units"
-        refuse(
-            "out_of_range",
-            field="weeks",
-            value=weeks,
-            allowed=f"at most {most}",
-            route=f"weeks={most}",
-            reason=reason,
-        )
-    return math.floor(round(traffic.entered(entry), 6))
+def units_in(traffic: Traffic, weeks: int, least: int, wait: int) -> int:
+    """The units that are in, and their last window over, by the end of so many weeks."""
+    shortest = math.ceil((traffic.day_of(least) + wait) / WEEK)
+    longest = (len(traffic.new) + wait) // WEEK
+    if not shortest <= weeks <= longest:
+        reason = f"the units of {shortest} to {longest} weeks are known, with {wait} days to wait"
+        route = f"weeks={min(max(weeks, shortest), longest)}"
+        if longest < shortest:
+            route = "a table of more days"
+        refuse("out_of_range", field="weeks", value=weeks, route=route, reason=reason)
+    return math.floor(traffic.entered()[WEEK * weeks - wait - 1])
 
 
-def _beyond(traffic: Traffic, units: int) -> NoReturn:
-    """A plan past the days a table has: the units of those days are the most it can have."""
-    brought = math.floor(round(traffic.entered(traffic.days or 0), 6))
-    allowed = f"at most {brought} units in the {traffic.days} days read"
-    route = "a smaller plan, or a table with more days"
-    refuse("out_of_range", field="traffic", value=units, allowed=allowed, route=route)
-
-
-def _share(field: str, value: object) -> float:
-    """The value as a float; anything but a number above 0 and at most 1 is refused."""
-    route = f"{field}=<a share above 0 and at most 1>"
-    share = check_number(field, value, above=0.0, route=route)
-    if share > 1.0:
-        refuse("out_of_range", field=field, value=value, route=route)
-    return share
-
-
-def _shares(value: object) -> dict[int, float]:
-    """`enrolled` as the share from each day on, sorted by day; a number is the share from day 1."""
-    if not isinstance(value, Mapping):
-        return {1: _share("enrolled", value)}
-    route = "enrolled=<shares by day, such as {1: 0.05, 8: 0.5}>"
-    if not value or not all(isinstance(day, int) and day >= 1 for day in value):
-        refuse("invalid_option", field="enrolled", value=value, route=route)
-    shares = dict(sorted((day, _share("enrolled", share)) for day, share in value.items()))
-    if min(shares) != 1:
-        route = "enrolled=<a share from day 1, such as {1: 0.05, 8: 0.5}>"
-        refuse("out_of_range", field="enrolled", value=value, route=route)
+def _shares(enrolled: object) -> dict[int, float]:
+    """One share, or a share from each day on: from day 1, above 0, at most 1 and never falling."""
+    given = enrolled if isinstance(enrolled, Mapping) else {1: enrolled}
+    try:
+        shares = {int(day): float(given[day]) for day in sorted(given)}
+    except (TypeError, ValueError):
+        shares = {}
     held = list(shares.values())
-    if held != sorted(held):
-        route = "enrolled=<shares that never fall, such as {1: 0.05, 8: 0.5}>"
-        reason = "units that were in would leave"
-        refuse("out_of_range", field="enrolled", value=value, route=route, reason=reason)
+    if min(shares, default=0) != 1 or held != sorted(held) or not 0.0 < held[0] <= held[-1] <= 1.0:
+        allowed = "a share above 0 and at most 1, or shares from day 1 on that never fall"
+        route = "enrolled=0.2 or enrolled={1: 0.05, 8: 0.5}"
+        refuse("invalid_option", field="enrolled", value=enrolled, allowed=allowed, route=route)
     return shares
 
 
-def _refuse_empty() -> NoReturn:
-    route = "data=<a table with a row each time a unit came>"
-    reason = "no row has both a unit and a day"
-    refuse("out_of_range", field="data", value=0, route=route, reason=reason)
+def _said(shares: Mapping[int, float]) -> str:
+    return "" if shares == {1: 1.0} else f", enrolled={shares[1] if len(shares) == 1 else shares}"
 
 
 def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray]:
-    """Each unit's first day, then the table's last day with no new units: the days and the
-    weight of each, 1 for a unit that came.
-    """
+    """Each unit's first day with 1, and the table's last day with 0."""
     frame = open_table(data)
     for role, name in (("unit", unit), ("date", date)):
-        if not isinstance(name, str) or name not in frame.columns:
+        if name not in frame.columns:
             allowed, route = tuple(frame.columns), f"{role}=<one of the table's columns>"
             refuse("unknown_column", field=role, value=name, allowed=allowed, route=route)
     frame = frame.filter(~absent(frame[unit]) & ~absent(frame[date]))
     if not len(frame):
-        _refuse_empty()
+        return np.empty(0, int), np.empty(0)
     column = frame[date]
     if getattr(column.dtype, "time_zone", None):  # on its day in UTC, as a warehouse counts it
         column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
-    day = entry_line(column).number.astype(np.int64)
-    unit_of = numbered(frame[unit])
-    first = np.full(unit_of.max() + 1, np.iinfo(np.int64).max)
+    day, unit_of = entry_line(column).number.astype(np.int64), numbered(frame[unit])
+    first = np.full(unit_of.max() + 1, day.max())
     np.minimum.at(first, unit_of, day)
     return np.append(first, day.max()), np.append(np.ones(len(first)), 0.0)
 
 
 def _stored(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray]:
-    """The same from a warehouse, which counts the new units of each day."""
+    """The same from a warehouse, whose unit counts the new units of each day."""
     found = _units.require(source_of(data), "traffic")(data, unit, date)
     if not len(found):
-        _refuse_empty()
+        return np.empty(0, int), np.empty(0)
     column = nw.from_native(found["day"], series_only=True)
     return entry_line(column).number.astype(np.int64), found["new"].to_numpy()
