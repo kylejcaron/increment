@@ -493,8 +493,13 @@ RELEASE = "docs/reference/release-history.md"
     },
 )
 def few_units(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    """A lift of 30% on values with mean 20 and sd 2."""
-    return {f"{n} an arm": _hits(STEADY, n, 0.3, runs, rng) for n in (3, 4)}
+    """A lift of 30% on values with mean 20 and sd 2, by the arms now planned and by 3 units, which
+    the Normal took to be enough.
+    """
+    planned = incr.sample_size(incr.Baseline.mean(20.0, 2.0), lift=0.3).n_control
+    return {
+        key: _hits(STEADY, n, 0.3, runs, rng) for key, n in (("3 an arm", 3), ("4 an arm", planned))
+    }
 
 
 @study(
@@ -510,7 +515,8 @@ def few_units(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 )
 def large_lift(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     """10 units an arm, values with sd = mean, the lift for which they are planned."""
-    return {"found": _hits(_scaled(_normal(1.0, 1.0)), 10, 2.93, runs, rng)}
+    lift = incr.mde(incr.Baseline.mean(1.0, 1.0), n_control=10, n_treatment=10).lift
+    return {"found": _hits(_scaled(_normal(1.0, 1.0)), 10, lift, runs, rng)}
 
 
 def _in_stores(rng: np.random.Generator, n: int, lift: float) -> dict[str, np.ndarray]:

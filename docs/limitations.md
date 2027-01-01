@@ -112,7 +112,7 @@ Outside switchbacks, conversions with few events are tested exactly, so the verd
 - The number of looks does not follow the days: declare `looks=` as you will look.
 - It takes values to be close to normal. With skewed values, such as revenue that is zero for half the users, the test finds a lift more often than planned when arms are small or unequal. It rarely finds less, and then by little.
 - A lift so large that its planned error on the log scale is above a quarter, about +100% at 80% power, is found less often than planned: 0.67 where 0.80 was planned with 10 users an arm and a spread as large as the average.
-- With few whole clusters a plan promises too much: where clusters' totals vary as much as their average, 0.75 is found where 0.80 is planned with 8 clusters an arm (+87%), and 0.78 with 20 (+43%). Where totals vary less, the shortfall is smaller.
+- With few whole clusters a plan promises too much: where users' values vary as much as their average, in clusters of 10 that are a little alike (intraclass correlation 0.05), 0.75 is found where 0.80 is planned with 8 clusters an arm (+87%), and 0.78 with 20 (+43%).
 - With several covariates or a category, the plan counts Welch's t, while the analysis's regression uses fewer degrees of freedom. How far apart the two are has not been measured.
 - With `margin_diff=` and two covariates in small arms a plan promises a little too much.
 - An average of zero or below cannot be planned. Where a metric's average is small against its `margin_diff=`, as profit for each user can be, only the size and the power for no effect can be relied on: a plan for a gain asks for too many users, and `incr.mde` is refused.
