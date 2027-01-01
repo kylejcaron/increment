@@ -103,7 +103,7 @@ The row's interval holds the true long-term effect if all four hold.
 
 ## Check the index on past experiments
 
-Only experiments that ran until the 180 days were over can check an index. Give every one of them that ran, launched or not, and none the index was fitted on. An experiment kept because it won teaches a slope nearer to 1 than the truth.
+Only experiments that ran until the 180 days were over can check an index. Give every one like those you mean to read (same product, same kind of change, recent), launched or not: experiments kept because they won teach a slope nearer to 1 than the truth. Give none the index was fitted on.
 
 No 180-day outcome yet? Try the method on a nearer one: `incr.surrogate.fit` with `outcome="revenue_28d"` and `short_term=["revenue_7d", "bought_7d"]`, then `incr.surrogate.check` on experiments that ran 28 days. It shows how the method does at day 28, not 180.
 

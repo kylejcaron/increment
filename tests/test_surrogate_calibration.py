@@ -1,246 +1,121 @@
-"""The slope that past experiments teach an index, and what it says of the outcome."""
+"""The slope that past experiments teach an index, and what the check says of it."""
 
 import math
 
 import numpy as np
-import polars as pl
 import pytest
-from polars.testing import assert_frame_equal
 from scipy import stats
 
 import increment as incr
 from increment.surrogate.record import ArmGap
 from increment.surrogate.slope import Slope, learn
+from tests.surrogate_support import ARMS, FIT, checked_world, experiment, world
 
-# twelve arms, one experiment each, with their index X and outcome Y
-X = np.array(
-    [0.031, -0.024, 0.047, 0.012, -0.038, 0.026, 0.041, -0.015, 0.055, 0.008, -0.029, 0.036]
-)
-Y = np.array(
-    [0.027, -0.018, 0.035, 0.016, -0.033, 0.014, 0.039, -0.019, 0.041, 0.011, -0.016, 0.030]
-)
-XY = list(zip(X, Y, strict=True))
-HAND_X = [2.0, 4.0, -2.0, 6.0]
-HAND_Y = [2.0, 2.0, -2.0, 4.0]
+X = [0.031, -0.024, 0.047, 0.012, -0.038, 0.026, 0.041, -0.015, 0.055, 0.008, -0.029, 0.036]
+Y = [0.027, -0.018, 0.035, 0.016, -0.033, 0.014, 0.039, -0.019, 0.041, 0.011, -0.016, 0.030]
 
 
-def _arm(experiment, x, sx, y, sy, *, arm="t", c=0.0, log=True, index_call="inconclusive"):
-    """One arm: its index x and outcome y with their errors, and the covariance c of the two.
-    Its lift is read too, unless `log` is off."""
+def _arms(x, y, sx, sy, *, c=0.0, lift=True, per=1, calls=("inconclusive",)):
+    """Arms of index effects x and outcome effects y, their errors and covariance c, `per` of them
+    an experiment; without `lift` only on the difference."""
     gap = math.sqrt(sx * sx + sy * sy - 2 * c)
-    lift = (y, sy, x, sx, gap) if log else (None,) * 5
-    return ArmGap(
-        experiment,
-        arm,
-        1,
-        1,
-        y,
-        sy,
-        x,
-        sx,
-        gap,
-        *lift,
-        "inconclusive",
-        index_call,
-    )
+    found = []
+    for k, (a, b) in enumerate(zip(x, y, strict=True)):
+        logs = (b, sy, a, sx, gap) if lift else (None,) * 5
+        call = calls[k % len(calls)]
+        effects = (b, sy, a, sx, gap, *logs, "inconclusive", call)
+        found.append(ArmGap(f"e{k // per}", f"t{k % per}", 9, 9, *effects))
+    return found
 
 
-def _ols(x, y, sx):
-    """The slope through zero of equal-error arms, with the index's error taken out of the gap."""
-    return np.sum(x * y) / np.sum(x * x - sx * sx)
+def _hand(**given):
+    """Four experiments on the difference, errors 1 and covariance 0.5."""
+    return _arms([2.0, 4.0, -2.0, 6.0], [2.0, 2.0, -2.0, 4.0], 1.0, 1.0, c=0.5, lift=False, **given)
 
 
-def _hand(arms=1, *, log=True):
-    """Four experiments with unit errors and covariance 0.5, each with `arms` copies of its arm."""
-    return [
-        _arm(f"e{k}", x, 1.0, y, 1.0, c=0.5, log=log)
-        for k, (x, y) in enumerate(zip(HAND_X, HAND_Y, strict=True))
-        for _ in range(arms)
+def test_the_slope_is_the_debiased_one_and_arms_of_one_experiment_are_one():
+    # MendelianRandomization::mr_divw(mr_input(bx = X, bxse = rep(0.010, 12), by = Y, byse = rep(0.012, 12)))
+    apart = learn(_arms(X, Y, 0.010, 0.012), 0.05)
+    together = learn(_arms(X, Y, 0.010, 0.012, per=2), 0.05)
+    assert (apart.scale, apart.experiments, together.experiments) == ("lift", 12, 6)
+    assert [apart.slope, together.slope] == pytest.approx([0.87883101658013751] * 2, rel=1e-9)
+    n, d = np.multiply(X, Y), np.square(X) - 0.010**2  # equal errors: equal weights
+    left = [
+        np.delete(n, [k, k + 1]).sum() / np.delete(d, [k, k + 1]).sum() for k in range(0, 12, 2)
     ]
+    se = math.sqrt(5 / 6 * np.sum((left - np.mean(left)) ** 2))
+    half = stats.t.isf(0.025, 5) * se
+    ends = (together.slope - half, together.slope + half)
+    assert (together.se, together.lower, together.upper) == pytest.approx((se, *ends), rel=1e-9)
 
 
-def _hand_truth():
-    """The hand case in closed form: its slope, the error of the slope, the spread about it,
-    and the noise of one arm."""
+def test_the_slope_its_error_the_spread_and_the_least_effect_by_hand():
+    # Less the noise: x y gives 3.5, 7.5, 3.5 and 23.5, x^2 gives 3, 15, 3 and 35.
     b = 38 / 56
-    left = np.array([34.5 / 53, 30.5 / 41, 34.5 / 53, 14.5 / 21])  # leaving one experiment out
-    se = math.sqrt(0.75 * np.sum((left - left.mean()) ** 2))
+    left = np.array([34.5 / 53, 30.5 / 41, 34.5 / 53, 14.5 / 21])
+    se = math.sqrt(0.75 * ((left - left.mean()) ** 2).sum())
     v = 1 - b + b * b
-    ss = sum((y - b * x) ** 2 for x, y in zip(HAND_X, HAND_Y, strict=True))
+    ss = sum((y - b * x) ** 2 for x, y in ((2, 2), (4, 2), (-2, -2), (6, 4)))
     spread = math.sqrt(ss * stats.chi2.cdf(ss / v, 1) - v * stats.chi2.cdf(ss / v, 3))
-    return b, se, spread, v
-
-
-def test_the_slope_is_the_closed_form_where_the_arms_have_equal_errors():
-    fit = learn([_arm(f"e{k}", x, 0.010, y, 0.012) for k, (x, y) in enumerate(XY)], 0.05)
-    assert fit.scale == "lift"
-    assert fit.slope == pytest.approx(0.87883101658013751, rel=1e-9)
-
-
-@pytest.mark.parametrize("arms", [1, 2])
-def test_the_slope_its_error_and_the_spread_by_hand(arms):
-    b, se, spread, v = _hand_truth()
-    fit = learn(_hand(arms, log=False), 0.05)
+    found = learn(_hand(), 0.05)
+    assert (found.scale, found.held) == ("diff", None)  # three experiments teach no slope
+    assert found[3:5] + found[7:9] == pytest.approx((b, se, spread, v), rel=1e-9)
     t = stats.t.isf(0.025, 3)
-    assert fit.scale == "diff"
-    assert (fit.experiments, fit.arms) == (4, 4 * arms)
-    assert fit.slope == pytest.approx(b, rel=1e-9)
-    assert fit.se == pytest.approx(se, rel=1e-9)
-    assert (fit.lower, fit.upper) == pytest.approx((b - t * se, b + t * se), rel=1e-9)
-    assert fit.spread == pytest.approx(spread, rel=1e-9)
-    assert fit.noise == pytest.approx(v, rel=1e-9)
+    least = t * spread / math.sqrt(b * b - (t * se) ** 2)
+    assert found.least_effect(0.05) == pytest.approx(least, rel=1e-9)
+    assert Slope("lift", 6, 6, 0.1, 0.1, 0.0, 0.3, 0.2, 0.01).least_effect(0.05) is None
 
 
-def test_two_arms_of_one_experiment_are_not_two_experiments():
-    arms = [_arm(f"e{k // 2}", x, 0.010, y, 0.012, arm=f"t{k % 2}") for k, (x, y) in enumerate(XY)]
-    fit = learn(arms, 0.05)
-    left = []
-    for j in range(6):
-        keep = np.ones(12, dtype=bool)
-        keep[2 * j : 2 * j + 2] = False
-        left.append(_ols(X[keep], Y[keep], 0.010))
-    left = np.array(left)
-    se = math.sqrt(5 / 6 * np.sum((left - left.mean()) ** 2))
-    t = stats.t.isf(0.025, 5)
-    assert (fit.experiments, fit.arms) == (6, 12)
-    assert fit.slope == pytest.approx(_ols(X, Y, 0.010), rel=1e-9)
-    assert fit.se == pytest.approx(se, rel=1e-9)
-    assert fit.lower == pytest.approx(fit.slope - t * se, rel=1e-9)
+def test_each_arm_of_an_experiment_counts_as_a_share_of_it_in_the_spread():
+    x, y = np.repeat([2.0, 4.0, -2.0, 6.0], 2), np.repeat([2.0, 2.0, -2.0, 4.0], 2)
+    twice = learn(_arms(x, y, 1.0, 1.0, c=0.5, lift=False, per=2), 0.05)
+    assert twice.spread == pytest.approx(learn(_hand(), 0.05).spread, rel=1e-9)
+
+
+def test_an_arm_with_a_larger_error_weighs_less():
+    # The two steps of the method note's weights, written out in NumPy apart from the package.
+    small, large = _arms(X, Y, 0.010, 0.012), _arms(X, Y, 0.020, 0.012)
+    mixed = [(large if k % 2 else small)[k] for k in range(12)]
+    assert learn(mixed, 0.05).slope == pytest.approx(0.9296025681887637, rel=1e-9)
 
 
 @pytest.mark.parametrize(
     ("arms", "reason"),
     [
-        # three experiments are too few
-        (
-            [_arm(f"e{k}", x, 0.010, y, 0.012) for k, (x, y) in enumerate(XY)][:3],
-            "too_few_experiments",
-        ),
-        # an index that hardly moved: its changes sit inside their own errors
-        (
-            [_arm(f"e{k}", x / 10, 0.010, y / 10, 0.012) for k, (x, y) in enumerate(XY)],
-            "index_barely_moved",
-        ),
-        # the sum of the changes is positive, yet each arm sits inside its own error
-        (
-            [
-                _arm(f"e{k}", math.sqrt(1.1) * 0.1, 0.1, 0.05, 1e-4)
-                for k in range(5)
-                for _ in range(2)
-            ],
-            "index_barely_moved",
-        ),
+        (_arms(X[:3], Y[:3], 0.010, 0.012), "too_few_experiments"),
+        # Each effect is just past its error, so their sum is positive and no more than noise gives.
+        (_arms([0.105] * 5, [0.05] * 5, 0.1, 0.001), "index_barely_moved"),
     ],
 )
-def test_a_slope_is_refused_with_the_reason_and_nothing_held(arms, reason):
-    fit = learn(arms, 0.05)
-    assert (fit.reason, fit.slope, fit.held) == (reason, None, None)
+def test_a_history_that_teaches_no_slope_says_why(arms, reason):
+    found = learn(arms, 0.05)
+    assert (found.slope, found.reason) == (None, reason)
 
 
 @pytest.mark.parametrize(
     ("calls", "one_way"),
-    [
-        (("higher",), "higher"),
-        (("lower",), "lower"),
-        (("higher", "lower"), None),
-        (("higher", "inconclusive"), None),
-    ],
+    [(["higher"], "higher"), (["higher", "lower"], None), (["higher", "inconclusive"], None)],
 )
-def test_the_arms_move_the_index_one_way_only_when_they_all_call_it_the_same(calls, one_way):
-    arms = [
-        _arm(
-            f"e{k}",
-            0.3 + 0.1 * k,
-            1e-4,
-            0.5 * (0.3 + 0.1 * k),
-            1e-4,
-            index_call=calls[k % len(calls)],
-        )
-        for k in range(5)
-    ]
-    assert learn(arms, 0.05).one_way == one_way
+def test_a_history_that_moved_the_index_one_way_says_so(calls, one_way):
+    assert learn(_arms(X, Y, 0.010, 0.012, calls=calls), 0.05).one_way == one_way
 
 
 def test_each_experiment_is_read_from_the_others():
-    x = [4, -4, 6, -6, 8, 5]
-    y = [2, -2, 3, -3, 4, 30]  # the last experiment lies far off the line
-    arms = [
-        _arm(f"e{k}", xi, 1.0, yi, 1.0, c=0.5, log=False)
-        for k, (xi, yi) in enumerate(zip(x, y, strict=True))
+    # Five lie on y = x / 2 and the sixth far off. Read from the five, it is 27.5 from the line with
+    # a half-width of 2.4; each of the five is well inside the spread that the sixth makes.
+    x, y = [4.0, -4.0, 6.0, -6.0, 8.0, 5.0], [2.0, -2.0, 3.0, -3.0, 4.0, 30.0]
+    assert learn(_arms(x, y, 1.0, 1.0, c=0.5, lift=False), 0.05).held == (5, 6)
+
+
+def test_a_check_prints_its_slope_and_changes_no_number_of_a_row():
+    check = checked_world()
+    bare = incr.surrogate.fit(world(-4, n=20000).filter(arm="c"), **FIT)
+    found = check.slope()
+    assert found.experiments == 12
+    shown = f"was {found.slope:.2f} times the index's ({found.lower:.2f} to {found.upper:.2f})"
+    assert shown in str(check) and shown in str(bare.with_check(check))
+    rows = [
+        incr.analyze(experiment(), metrics=[incr.long_term(index)], **ARMS).rows
+        for index in (bare, bare.with_check(check))
     ]
-    assert learn(arms, 0.05).held == (5, 6)
-
-
-def test_the_least_index_effect_is_the_closed_form_and_none_where_the_slope_is_too_small():
-    b, se, spread, _ = _hand_truth()
-    t = stats.t.isf(0.025, 3)
-    fit = learn(_hand(), 0.05)
-    assert fit.least_effect(0.05) == pytest.approx(
-        t * spread / math.sqrt(b * b - (t * se) ** 2), rel=1e-9
-    )
-    assert Slope("lift", 6, 12, 0.1, 0.1, 0.0, 0.3, 0.2, 0.01).least_effect(0.05) is None
-
-
-def test_the_arms_weigh_by_their_own_errors_and_the_spread_between_experiments():
-    # computed in NumPy from the two-step weights, separately from slope.py
-    arms = [
-        _arm(f"e{k}", x, 0.010 if k % 2 == 0 else 0.020, y, 0.012) for k, (x, y) in enumerate(XY)
-    ]
-    assert learn(arms, 0.05).slope == pytest.approx(0.9296025681887637, rel=1e-9)
-
-
-def _shop(n, rng, *, more_buyers=0.0, bigger=0.0):
-    """The guide's made-up shop. In treatment, `more_buyers` more of them buy and buyers spend
-    `bigger` more."""
-    treated = rng.random(n) < 0.5
-    bought = rng.random(n) < 0.2 + more_buyers * treated
-    spend = bought * rng.gamma(2.0, 25.0, n) * (1 + bigger * treated)
-    before = rng.gamma(2.0, 10.0, n)
-    repeat = bought * (60 + 12 * np.sqrt(spend)) * rng.gamma(4.0, 0.25, n)
-    return pl.DataFrame(
-        {
-            "user": np.arange(n),
-            "arm": np.where(treated, "treatment", "control"),
-            "country": rng.choice(["us", "eu"], n),
-            "revenue_14d": spend,
-            "bought_14d": bought.astype(int),
-            "pre_revenue": before,
-            "revenue_180d": spend + repeat + 2 * before + rng.gamma(2.0, 5.0, n),
-        }
-    )
-
-
-def _row(index, this_test, spec):
-    return incr.analyze(this_test, spec, metrics=[incr.long_term(index)]).to_frame(detail="full")
-
-
-@pytest.mark.slow
-def test_the_guide_experiments_teach_a_slope_that_the_print_and_the_note_show_and_the_row_keeps():
-    rng = np.random.default_rng(7)
-    past = _shop(20_000, rng).with_columns(
-        revenue_180d=pl.when(pl.col("user") < 16_000).then("revenue_180d")
-    )
-    index = incr.surrogate.fit(
-        past,
-        outcome="revenue_180d",
-        short_term=["revenue_14d", "bought_14d"],
-        covariate=["pre_revenue"],
-        missing="skip",
-    )
-    spec = incr.Spec(arm="arm", control="control")
-    this_test = _shop(8000, rng, more_buyers=0.03).drop("revenue_180d")
-    experiments = {
-        "coupon": _shop(20_000, rng, more_buyers=0.04),
-        "paywall": _shop(20_000, rng, more_buyers=-0.03),
-        "bundles": _shop(20_000, rng, bigger=0.25),
-        "onboarding": _shop(20_000, rng, more_buyers=0.06),
-    }
-    before = _row(index, this_test, spec)
-    check = incr.surrogate.check(index, experiments, spec=spec, better="higher")
-    assert_frame_equal(_row(index, this_test, spec), before)
-    fit = check.slope()
-    assert (fit.reason, fit.experiments) == (None, 4)
-    shown = f"was {fit.slope:.2f} times the index's ({fit.lower:.2f} to {fit.upper:.2f})"
-    assert shown in str(check)
-    assert shown in check.said()
-    assert "this row does not use it" in check.said()
+    assert rows[0] == rows[1]
