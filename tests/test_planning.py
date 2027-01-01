@@ -316,7 +316,7 @@ def counted(table, spec, days):
     return int(frame["n_control"][0] + frame["n_treatment"][0])
 
 
-DAYS = {
+LOGGED = {
     "arm": "variant",
     "control": "control",
     "unit": "user_id",
@@ -336,7 +336,7 @@ DAYS = {
 )
 def test_the_analysis_reads_the_units_planned_on_the_plans_last_day(metric, baseline, lift):
     table = days_log()
-    spec = incr.Spec(metrics=[metric], **DAYS)
+    spec = incr.Spec(metrics=[metric], **LOGGED)
     traffic = incr.Traffic.from_data(table, unit="user_id", date="day")
     plan = incr.sample_size(baseline, spec, lift=lift, traffic=traffic)
     # The days of entry are the fewest whole weeks with the wait that bring the units planned.
@@ -349,7 +349,7 @@ def test_under_looks_the_last_look_reads_the_units_planned_and_a_day_earlier_few
         metrics=[SPENT],
         sequential=incr.Sequential(method="asymptotic", looks=14),
         design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
-        **DAYS,
+        **LOGGED,
     )
     traffic = incr.Traffic.from_data(table, unit="user_id", date="day")
     plan = incr.sample_size(Baseline.mean(10.0, 10.0), looked, lift=0.45, traffic=traffic)
@@ -438,7 +438,7 @@ def test_a_measure_with_days_in_a_warehouse_counts_its_wait():
 
 def test_a_baseline_read_with_a_window_counts_its_wait_without_a_spec():
     table, spent = days_log(), incr.mean("spent", days=7)
-    summed = incr.summarize(table, incr.Spec(metrics=[spent], **DAYS))
+    summed = incr.summarize(table, incr.Spec(metrics=[spent], **LOGGED))
     baseline = Baseline.from_data(summed, spent, arm="variant", control="control")
     traffic = incr.Traffic.from_data(table, unit="user_id", date="day")
     plan = incr.sample_size(baseline, lift=0.3, traffic=traffic)

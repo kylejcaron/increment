@@ -139,7 +139,7 @@ Its mean is control's `spent_in_week_1` above.
 incr.sample_size(baseline, people.replace(metrics=[incr.mean("spent", days=7)]), lift=0.05)
 ```
 ```text
-Plan(n_total=5716, n_control=2858, n_treatment=2858, lift=0.05 (+5%), power=0.8, alpha=0.05,
+Plan(n_total=5718, n_control=2859, n_treatment=2859, lift=0.05 (+5%), power=0.8, alpha=0.05,
      alternative='two-sided', pilot_units=1987)
 ```
 
