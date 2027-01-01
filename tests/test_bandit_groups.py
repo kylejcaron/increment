@@ -1586,7 +1586,7 @@ def test_arms_spread_alike_over_a_property_have_no_weighed_note():
 
 
 # (plan, size, arm, units, mean, constant?) cells of a number goal split on size. A leads on s
-# (1.0 to 0.8) and B on l (0.65 to 0.5), so the sides do not join again. Each plan's values
+# (1.0 to 0.8) and B on l (0.5 to 0.8), so the sides do not join again. Each plan's values
 # alternate one up and one down. On each size A and B hold 160 units (A 120 on pro, B 120 on
 # free), so raking gives both plans equal weight. Each arm's mean is the same on pro and free.
 VARIANCE_SPLIT = [
@@ -1596,8 +1596,8 @@ VARIANCE_SPLIT = [
     ("free", "s", "B", 120, 0.8, False),
     ("pro", "l", "A", 120, 0.5, False),
     ("free", "l", "A", 40, 0.5, False),
-    ("pro", "l", "B", 40, 0.65, False),
-    ("free", "l", "B", 120, 0.65, False),
+    ("pro", "l", "B", 40, 0.8, False),
+    ("free", "l", "B", 120, 0.8, False),
 ]
 
 # Every cell is constant, so no arm has any spread and only the floor gives a variance. A leads
@@ -1629,11 +1629,12 @@ def side_cells(cells, size):
 
 
 def test_a_number_split_is_not_found_at_its_weighed_variance():
-    """A's difference over size is 1.0 - 0.5 = 0.5 and B's is 0.8 - 0.65 = 0.15: their gap is 0.35.
+    """A's difference over size is 1.0 - 0.5 = 0.5 and B's is 0.8 - 0.8 = 0: their gap is 0.5.
     Each weighed mean has variance 1/120 on a side (a spread of 1 over an effective count of 120),
-    so the difference has variance 1/60 for each arm. Cochran's Q is 0.35^2 / (2/60) = 3.675, with
-    chance 0.055 on one degree of freedom: above the limit of 0.01, so no group. At a quarter of
-    the variance Q is 14.7, with chance 0.00013: below it, so a group would be found.
+    so the difference has variance 1/60 for each arm. Cochran's Q is 0.5^2 / (2/60) = 7.5, with
+    chance 0.0062 on one degree of freedom. Two splits are tested, so the limit is 0.01 / 2 = 0.005:
+    7.5 stays above it, so no group. Unweighed, over 160 units a side, Q is 10 with chance 0.0016,
+    below it: a group would be found.
     """
     small, large = side_cells(VARIANCE_SPLIT, "s"), side_cells(VARIANCE_SPLIT, "l")
     diff, var = {}, {}
@@ -1643,11 +1644,12 @@ def test_a_number_split_is_not_found_at_its_weighed_variance():
         diff[arm] = mean_s - mean_l
         var[arm] = var_s + var_l
     assert diff["A"] == pytest.approx(0.5, abs=1e-9)
-    assert diff["B"] == pytest.approx(0.15, abs=1e-9)
+    assert diff["B"] == pytest.approx(0.0, abs=1e-9)
     assert var["A"] == pytest.approx(1 / 60, abs=1e-12)
     q = (diff["A"] - diff["B"]) ** 2 / (var["A"] + var["B"])
-    assert chi2.sf(q, 1) == pytest.approx(0.0552, abs=1e-3)
-    assert chi2.sf(4 * q, 1) < 1e-3
+    assert q == pytest.approx(7.5, abs=1e-9)
+    assert chi2.sf(q, 1) == pytest.approx(0.0062, abs=1e-4)
+    assert chi2.sf(10, 1) == pytest.approx(0.0016, abs=1e-4)
 
     w = bandit_weights(number_split_table(VARIANCE_SPLIT), **NUMBER, vary_by=["plan", "size"])
 
