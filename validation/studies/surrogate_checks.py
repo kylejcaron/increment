@@ -233,7 +233,8 @@ SECTIONS = (
     Section(
         "Long-term index: does the range of the slope hold the true one?",
         "We made up {runs} histories of each length, whose outcomes followed the index's effect by "
-        "a slope of 0, 0.5 or 1, and asked incr.surrogate.check for the slope and its 95% range.",
+        "a slope of 0, 0.5 or 1, and learned the slope and its 95% range as incr.surrogate.check "
+        "does.",
         (slope_interval,),
         "Where a slope was learned, its range held the true one in {4 held} of cases with 4 past "
         "experiments and {30 held} with 30. Where the experiments differed tenfold in precision, "

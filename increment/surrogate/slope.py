@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     from increment.surrogate.record import ArmGap
 
-FEWEST = 4  # past experiments needed before a slope is learned
+FEWEST = 4  # past experiments below which `spread_mean` has no end
 
 REASONS = {
     "too_few_experiments": "fewer than four past experiments can be compared; give more",
@@ -108,7 +108,7 @@ def _fit(names, t, scale: str, alpha: float) -> Slope:
     sx2 = sx * sx
     if K < FEWEST:
         return Slope(scale, K, len(x), *(None,) * 5, "too_few_experiments")
-    if np.any(c * c >= (1 - 1e-9) * (sx * sy) ** 2):  # an arm's noise about its line is then 0
+    if np.all(c * c >= (1 - 1e-9) * (sx * sy) ** 2):  # no arm has noise about its line
         return Slope(scale, K, len(x), *(None,) * 5, "outcome_follows_the_index")
     b, ratio = _estimate(t, idx)
     if ratio <= stats.norm.isf(alpha / 2):

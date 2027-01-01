@@ -13,8 +13,8 @@ from increment.errors import check_choice
 from increment.metrics import conflict
 from increment.numerics import critical
 from increment.result import as_plain
+from increment.surrogate.slope import FEWEST, Slope, held, learn, spread_mean
 from increment.surrogate.slope import REASONS as SLOPE_REASONS
-from increment.surrogate.slope import Slope, held, learn, spread_mean
 from increment.tables import Piece, Printed, as_frame
 
 CALLS = ("higher", "lower", "inconclusive")
@@ -95,7 +95,6 @@ class Pooled(NamedTuple):
 
 
 # Fewer experiments cannot say how much the gaps vary, so no allowance is given.
-_NEW_FEWEST = 4
 # Fewer users in an arm estimate a tenth's error too poorly to weigh it by.
 _TENTH_FEWEST = 50
 
@@ -178,12 +177,12 @@ class IndexCheck(Printed):
         """An allowance for where a new experiment's gap may fall: the ratio less one for a lift,
         the difference for a diff. The pooled mean, widened by the spread between experiments.
 
-        Not a 95% interval. None below `_NEW_FEWEST` experiments, which cannot say how much the
+        Not a 95% interval. None below `FEWEST` experiments, which cannot say how much the
         gaps vary.
         """
         check_choice("scale", scale, ("lift", "diff"))
         gaps = self._experiment_gaps(scale)
-        if len(gaps) < _NEW_FEWEST:
+        if len(gaps) < FEWEST:
             return None
         _, mean, lower, upper, *_ = _pooled(gaps, self.alpha, None)
         y, se = np.array(gaps).T

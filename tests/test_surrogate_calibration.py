@@ -71,6 +71,11 @@ def test_each_arm_of_an_experiment_counts_as_a_share_of_it_in_the_spread():
     assert twice.spread == pytest.approx(learn(_hand(), 0.05, "diff").spread, rel=1e-9)
 
 
+def test_one_exact_arm_does_not_cost_the_others_their_slope():
+    exact = _arms(X, Y, 0.010, 0.012, c=0.010 * 0.012)[:1]
+    assert learn(exact + _arms(X, Y, 0.010, 0.012)[1:], 0.05).reason is None
+
+
 def test_an_arm_with_a_larger_error_weighs_less():
     # The two steps of the method note's weights, written out in NumPy apart from the package.
     small, large = _arms(X, Y, 0.010, 0.012), _arms(X, Y, 0.020, 0.012)
