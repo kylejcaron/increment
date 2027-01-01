@@ -198,7 +198,9 @@ class UnitTable:
         if metric.covariate_missing != "mean" or not gone.any() or gone.all():
             return column
         seen = column[~gone]
-        return _filled(column, gone, exact_sum(seen.tolist()) / len(seen))
+        # One value everywhere is that value: the sum over the count may miss its last digit.
+        mean = seen[0] if seen.min() == seen.max() else exact_sum(seen.tolist()) / len(seen)
+        return _filled(column, gone, float(mean))
 
     def takers(self, place: int | None = None) -> np.ndarray:
         """Which units took up an encouragement, 1 or 0: by a day's place, or so far.
