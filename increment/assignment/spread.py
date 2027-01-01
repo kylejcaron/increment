@@ -90,21 +90,20 @@ def kept_cells(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) 
 
 
 def weights_of(
-    n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray
+    n: np.ndarray,
+    bins: Sequence[np.ndarray],
+    compared: np.ndarray,
+    keep: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The cells a set keeps, and each kept cell's weight for each compared arm.
 
-    `n` holds the set's units by cell and arm. The cells `kept_cells` keeps, then each compared
-    arm's weights spread them over each property's bins as the set's units are spread, in rounds
-    that stop once settled or after SWEEPS. The rows of the weights follow the cells kept.
+    `n` holds the set's units by cell and arm. The cells are those `kept_cells` keeps, unless the
+    caller has found them and passes them as `keep`. Then each compared arm's weights spread them
+    over each property's bins as the set's units are spread, in rounds that stop once settled or
+    after SWEEPS. The rows of the weights follow the cells kept.
     """
-    return weights_kept(n, bins, compared, kept_cells(n, bins, compared))
-
-
-def weights_kept(
-    n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray, keep: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """`weights_of` over the cells `keep`, as `kept_cells` found them; a caller finds them once."""
+    if keep is None:
+        keep = kept_cells(n, bins, compared)
     nc = n[:, compared]
     if not keep.any():
         return keep, np.empty((0, compared.size))
@@ -138,25 +137,17 @@ def weigh(
     q: np.ndarray,
     bins: Sequence[np.ndarray],
     compared: np.ndarray,
+    keep: np.ndarray | None = None,
 ) -> Weighed | None:
     """Each compared arm's results over a set of units, weighted by `weights_of`; None if no cell is left.
 
     `n`, `s` and `q` hold by cell and arm the set's units, the sums of their outcomes and the sums
-    of the squares of their outcomes. `bins` gives each property's bin of each cell.
+    of the squares of their outcomes. `bins` gives each property's bin of each cell. `keep` is the
+    cells to weigh, as `kept_cells` found them, when the caller has them already.
     """
-    return weigh_kept(n, s, q, bins, compared, kept_cells(n, bins, compared))
-
-
-def weigh_kept(
-    n: np.ndarray,
-    s: np.ndarray,
-    q: np.ndarray,
-    bins: Sequence[np.ndarray],
-    compared: np.ndarray,
-    keep: np.ndarray,
-) -> Weighed | None:
-    """`weigh` over the cells `keep`, as `kept_cells` found them; a caller finds them once."""
-    _, w = weights_kept(n, bins, compared, keep)
+    if keep is None:
+        keep = kept_cells(n, bins, compared)
+    _, w = weights_of(n, bins, compared, keep)
     if not keep.any():
         return None
     counts = n[keep][:, compared]

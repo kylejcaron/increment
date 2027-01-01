@@ -15,7 +15,7 @@ from increment.assignment.spread import (
     cells_of,
     handed_out_by,
     kept_cells,
-    weigh_kept,
+    weigh,
 )
 from increment.pool import spread_of
 
@@ -318,7 +318,7 @@ def weighed_over(
             _holds(n, keep) for (n, _, _, _), keep in zip(tallies, kept, strict=True)
         ):
             got = [
-                weigh_kept(n, s, q, within.cells.bins, compared, keep)
+                weigh(n, s, q, within.cells.bins, compared, keep)
                 for (n, s, q, _), keep in zip(tallies, kept, strict=True)
             ]
             if all(one is not None for one in got):
@@ -378,8 +378,8 @@ def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -
                 if compared.size > 2 and not _holds(table, keep)
             ]
             if not under:
-                near = weigh_kept(*side, within.cells.bins, compared, kept[0])
-                far = weigh_kept(*rest, within.cells.bins, compared, kept[1])
+                near = weigh(*side, within.cells.bins, compared, kept[0])
+                far = weigh(*rest, within.cells.bins, compared, kept[1])
                 if near is not None and far is not None:
                     break
                 leaving = int(np.argmin(np.minimum(ns, nr)[compared]))
