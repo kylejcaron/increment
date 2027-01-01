@@ -52,9 +52,9 @@ class Pilot:
     units: int  # of control, with a value
     df: float  # as many degrees of freedom of a Normal sample tell a size as well; at least 1
     clusters: int | None = None
-    # of the measures behind the metric in a warehouse log: the last day after exposure they wait
-    # for; None when not read from a log
-    wait: int | None = None
+    # of each measure of a warehouse log, by name: the last day after exposure it waits for; None
+    # when not read from a log
+    waits: tuple[tuple[str, int], ...] | None = None
 
 
 def refuse_other(
@@ -119,16 +119,14 @@ def fields_of(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     """The fields of a `Baseline`, of the control arm."""
     found = _read(data, metric, spec)
     # As declared: the rows of a log are read with a rule for gaps that is not the metric's.
-    wait = measured_wait(data, metric)
-    return found | {"pilot": replace(found["pilot"], metric=metric, wait=wait)}
+    return found | {"pilot": replace(found["pilot"], metric=metric, waits=measured_waits(data))}
 
 
-def measured_wait(data: object, metric: Metric) -> int | None:
-    """`Pilot.wait` of a metric read from this data."""
+def measured_waits(data: object) -> tuple[tuple[str, int], ...] | None:
+    """`Pilot.waits` of this data."""
     if not _is_log(data):
         return None  # a table or a summary keeps no measure: planning cannot know a window there
-    measures = data.measures
-    return max((measures[name].last for name in metric.measured if name in measures), default=0)
+    return tuple((name, measure.last) for name, measure in data.measures.items())
 
 
 def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:

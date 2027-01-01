@@ -818,11 +818,14 @@ def _wait(baseline: object, spec: Spec, metric: Metric | None) -> int | None:
     pilot = getattr(baseline, "pilot", None)
     read_as = [metric, pilot and pilot.metric]
     given = [one for one in [*(spec.metrics or ()), *read_as] if one is not None]
-    if (pilot is None or pilot.wait is None) and not any(map(windowed, given)):
+    logged = None if pilot is None else pilot.waits
+    if logged is None and not any(map(windowed, given)):
         return None
     decides = [one for one in spec.metrics or () if one.role in ("primary", "guardrail")]
-    waits = [wait_of(one) for one in [*decides, *read_as] if one is not None]
-    waits += [pilot.wait] if pilot and pilot.wait else []  # of its measures in a warehouse
+    decides = [one for one in [*decides, *read_as] if one is not None]
+    waits = [wait_of(one) for one in decides]
+    measures = dict(logged or ())  # whose windows are the log's, not the metric's
+    waits += [measures.get(name, 0) for one in decides for name in one.measured]
     return max(waits, default=0)
 
 

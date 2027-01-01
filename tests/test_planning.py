@@ -417,6 +417,15 @@ def test_a_measure_with_days_in_a_warehouse_counts_its_wait():
     ever = Baseline.from_data(read_all, incr.mean("ever"), control="control")
     plain = incr.sample_size(ever, lift=0.3, traffic=traffic)
     assert (plain.days == plain.entry_days, "window_not_counted" in codes(plain)) == (True, False)
+    # A guardrail's measure waits too, whichever metric the baseline was read for.
+    guarded = [
+        incr.mean("ever", role="primary", better="higher"),
+        incr.mean("spent", role="guardrail", better="higher", margin_lift=0.1),
+    ]
+    held = incr.sample_size(
+        ever, incr.Spec(metrics=guarded), metric="ever", lift=0.3, traffic=traffic
+    )
+    assert (held.days - held.entry_days, "window_not_counted" in codes(held)) == (6, False)
     # The same metric typed: nothing given shows a window, which may sit on its measure.
     typed = incr.sample_size(
         Baseline.mean(10.0, 10.0),
