@@ -298,19 +298,28 @@ def weighed_over(
     tallies = []
     for y, rate in zip(outcomes, rates, strict=True):
         seen = units[~np.isnan(y[units])]
+        # a number's sums are made from its deviations from the set's mean: a large level would
+        # otherwise cancel the squares' spread, and the mean is added back to the weighed results
+        centre = y[seen].mean() if not rate and seen.size else 0.0
+        dev = y[seen] - centre
         idx = within.cells.of[seen] * arms + arm[seen]
         n = np.bincount(idx, minlength=size).reshape(cells, arms).astype(float)
-        s = np.bincount(idx, weights=y[seen], minlength=size).reshape(cells, arms)
+        s = np.bincount(idx, weights=dev, minlength=size).reshape(cells, arms)
         q = s
         if not rate:
-            q = np.bincount(idx, weights=y[seen] ** 2, minlength=size).reshape(cells, arms)
-        tallies.append((n, s, q))
+            q = np.bincount(idx, weights=dev * dev, minlength=size).reshape(cells, arms)
+        tallies.append((n, s, q, centre))
     while compared.size:
-        if compared.size <= 2 or all(_holds(n, within.cells.bins, compared) for n, _, _ in tallies):
-            got = [weigh(n, s, q, within.cells.bins, compared) for n, s, q in tallies]
+        if compared.size <= 2 or all(
+            _holds(n, within.cells.bins, compared) for n, _, _, _ in tallies
+        ):
+            got = [weigh(n, s, q, within.cells.bins, compared) for n, s, q, _ in tallies]
             if all(one is not None for one in got):
-                return compared, got
-        raw = np.min([n[:, compared].sum(axis=0) for n, _, _ in tallies], axis=0)
+                return compared, [
+                    Weighed(one.mean + centre, one.variance, one.count)
+                    for one, (*_, centre) in zip(got, tallies, strict=True)
+                ]
+        raw = np.min([n[:, compared].sum(axis=0) for n, _, _, _ in tallies], axis=0)
         compared = np.delete(compared, int(np.argmin(raw)))
     return compared, []
 

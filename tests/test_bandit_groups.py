@@ -21,6 +21,7 @@ from increment.assignment.conditions import meets
 ABSENT = object()
 
 PRO = ["pro"]
+NUMBER = {"arm": "arm", "unit": "id", "metrics": [incr.mean("c")], "maximize": "c"}
 TRUE = ["true"]
 FROM_6 = {"at_least": 6.0}
 FROM_1 = {"at_least": 1.0}
@@ -1219,6 +1220,45 @@ def test_a_text_property_that_hands_out_the_arms_is_weighed_out():
     assert abs(w.expected["B"] - 0.5825) <= 0.02
     assert w.segments == ()
     assert weighed_notes(w) == [("compared_within_property", {"properties": ["plan"]})]
+
+
+def number_table(level):
+    """Plan by arm, 400 to 700 units a cell, each value the level, the cell's shift, and one more
+    or less in turn: a spread of exactly 1 in every cell. Pro: A 300 units at shift 1.0, B 100 at
+    0.5; free: A 100 at 0.5, B 300 at 1.5. The plan hands out the arms, so it is flagged.
+    """
+    shifts = {("pro", "A"): 1.0, ("pro", "B"): 0.5, ("free", "A"): 0.5, ("free", "B"): 1.5}
+    sizes = {("pro", "A"): 300, ("pro", "B"): 100, ("free", "A"): 100, ("free", "B"): 300}
+    cells = [
+        (
+            plan,
+            arm,
+            [level + shifts[plan, arm] + (1.0 if k % 2 == 0 else -1.0) for k in range(size)],
+        )
+        for (plan, arm), size in sizes.items()
+    ]
+    return dealt(cells, "plan", goal="c")
+
+
+def test_a_number_with_a_large_level_gives_the_chances_it_gives_at_a_small_level():
+    """The same table as `number_table` at level 0 and at level 1e8.
+
+    Adding 1e8 to every value moves each arm's mean by 1e8 and leaves its spread at 1, so the
+    chance that each arm is the best, and the chance in each group, must be the same to 1e-6;
+    each expected value must move by 1e8 to a relative 1e-12. Squares of values near 1e8 carry
+    an error of about 1 per unit, larger than the spread's sums, which is why the weights must
+    be made from values centred on the set's mean.
+    """
+    small = bandit_weights(number_table(0.0), **NUMBER, vary_by=["plan"])
+    large = bandit_weights(number_table(1e8), **NUMBER, vary_by=["plan"])
+
+    for arm in ("A", "B"):
+        assert abs(large.chance_right_pick[arm] - small.chance_right_pick[arm]) <= 1e-6
+        assert abs(large.expected[arm] - small.expected[arm] - 1e8) <= 1e8 * 1e-12
+    assert len(large.segments) == len(small.segments)
+    for big, little in zip(large.segments, small.segments, strict=True):
+        for arm in ("A", "B"):
+            assert abs(big.chance_right_pick[arm] - little.chance_right_pick[arm]) <= 1e-6
 
 
 def test_a_bar_on_a_number_goal_is_weighed_too():
