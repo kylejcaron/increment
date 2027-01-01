@@ -171,24 +171,18 @@ def notes_on(
 
 
 def had_by_all(rows: Iterable[Row], sizes: SampleRatio, spec: "Spec") -> list[Note]:
-    """A note for each conversion that every triggered unit has in both arms: the event that
-    triggered them may be it. Read from the counts, so an estimate that was not made does not
-    hide it, and every row of the metric must be all successes. Needs the trigger, so a plain
-    table of units or an untriggered log gives none."""
-    if sizes.picked is None:
-        return []
-    conversions = {metric.name for metric in spec.metrics if metric.kind == "conversion"}
-    every: dict[str, bool] = {}
-    for row in rows:
-        if row.key.metric in conversions:
-            every[row.key.metric] = every.get(row.key.metric, True) and (
-                row.successes == (row.n_control, row.n_treatment)
-            )
-    return [
-        Note("own_event_counts", NOTES["own_event_counts"], metric)
-        for metric, yes in every.items()
-        if yes
-    ]
+    """A note per yes or no that every unit a trigger picked has, in each arm, whatever table or view
+    it is read from: what triggered them may be that very event. `incr.analyze` alone gives it.
+    """
+    found: dict[str | None, bool] = {}
+    others = {metric.name for metric in spec.metrics if metric.kind != "conversion"}
+    for row in rows if sizes.picked is not None else ():
+        units = row.n_control, row.n_treatment
+        if row.key.metric not in others and None not in units and 0 not in units:
+            every = row.successes == units or row.control == row.treatment == 1.0
+            found[row.key.metric] = every and found.get(row.key.metric, True)
+    code = "own_event_counts"
+    return [Note(code, NOTES[code], metric) for metric, every in found.items() if every]
 
 
 def _off_plan(sizes: SampleRatio, *, looks: bool) -> Note:

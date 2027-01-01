@@ -1112,15 +1112,29 @@ def test_a_copy_of_triggered_units_holds_no_others(logs):
     assert len(copy) < sum(found.sample_ratio.counts.values())
 
 
-def test_a_conversion_every_triggered_unit_has_is_noted(logs):
-    seen = measure.occurred(logs[1], where=_.kind == "seen")
-    data = exposures(logs, {"seen": seen}, trigger=seen)
-    found = incr.analyze(data, control="a", metrics=[incr.conversion("seen")])
-    assert "own_event_counts" in {note.code for note in found.notes}
-    spend = exposures(logs, {"spend": measure.total(logs[1], days=4, **AMOUNT)}, trigger=seen)
-    assert "own_event_counts" not in {
-        note.code for note in incr.analyze(spend, control="a", metrics=[incr.mean("spend")]).notes
-    }
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {},
+        {"design": incr.Randomized(cluster="shop")},
+        {
+            "design": incr.Randomized(allocation={"a": 0.5, "b": 0.5}),
+            "sequential": incr.Sequential(method="exact"),
+        },
+    ],
+)
+def test_a_yes_or_no_that_every_triggered_user_has_is_told(asked, logs):
+    seen = measure.occurred(logs[1], where=_.kind == "seen", days=4)
+    fired = measure.occurred(logs[1], where=_.kind == "seen")
+    told = {}
+    for name, one in (
+        ("seen", seen),
+        ("often", measure.occurred(logs[1], days=4, where=_.amount > 9.0)),
+    ):
+        data = exposures(logs, {name: one}, trigger=fired)
+        found = incr.analyze(data, control="a", metrics=[incr.conversion(name)], **asked)
+        told[name] = "own_event_counts" in {note.code for note in found.notes}
+    assert told == {"seen": True, "often": False}
 
 
 @pytest.mark.parametrize(
