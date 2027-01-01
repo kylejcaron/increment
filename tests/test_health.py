@@ -850,3 +850,28 @@ def test_a_merged_list_is_checked_in_pairs_and_not_users(picks, said):
     design = incr.Interleaved(first_picks=picks)
     found = health.check(table, unit="user", arm="ranker", control="old", design=design)
     assert said in repr(found) and "units" not in repr(found.rows[0])
+
+
+@pytest.mark.integration
+def test_a_log_under_a_plan_of_looks_is_checked_as_without_looks():
+    con = connect()
+    log = RAMP.with_columns(day=pl.col("day").cast(pl.Datetime))
+    con.create_table("log", log.to_arrow())
+    events = incr.measure.Events(con.table("log"), time="day")
+    exposures = incr.Exposures(
+        con.table("log"),
+        unit="unit",
+        arm="arm",
+        exposed="day",
+        start=DAY - dt.timedelta(days=1),
+        observed_through=DAY + dt.timedelta(days=20),
+        measures={"rows": incr.measure.count(events)},
+    )
+    plan = incr.Spec(
+        control="control",
+        metrics=[incr.mean("rows")],
+        design=incr.Randomized(allocation=HALF),
+        sequential=incr.Sequential(method="asymptotic", expected_units=1000),
+    )
+    looked = incr.health.check(exposures, plan)
+    assert looked.rows == incr.health.check(exposures, plan.replace(sequential=None)).rows

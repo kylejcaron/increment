@@ -162,7 +162,8 @@ def check(data: object, spec: Spec | None = None, **given: Unpack[Given]) -> Hea
     """
     spec = (spec or Spec()).adding(**given)
     if spec.metrics is None or getattr(data, "trigger", None) is None:
-        spec = unmeasured(spec)
+        # Looks are of outcomes: counting arms needs none, and a log would be read a unit a row.
+        spec = unmeasured(spec.replace(sequential=None))
     data, armless = _armed(data, spec)
     own_read = _units.find(spec.design.kind, "read")
     needs = {metric.name: Needs(moments=False) for metric in spec.metrics or ()}
