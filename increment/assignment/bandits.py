@@ -653,6 +653,12 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
             route = one_of("vary_by", columns)
             refuse("unknown_column", field="vary_by", value=name, allowed=columns, route=route)
         kind = kinds.get(name) if frame is None else holds(frame[name])
+        if kind == "category" and frame is not None and _mixes(frame[name]):
+            route = f"arms=<the table with {name!r} as text>"
+            reason = (
+                "its cells mix text with numbers or truth values, and a group splits on one kind"
+            )
+            refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
         if kind in ("category", "number", "boolean"):
             continue
         if kind == "time":
@@ -662,6 +668,14 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
             route = "a text, number or truth column, or without vary_by="
             reason = "groups are split on the values of text, numbers and truth values"
         refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
+
+
+def _mixes(column: nw.Series) -> bool:
+    """Whether a column of objects holds text beside something else, a missing cell aside."""
+    if column.dtype != nw.Object:
+        return False
+    texts = {isinstance(cell, str) for cell in as_values(column) if cell is not None}
+    return texts == {True, False}
 
 
 def _table(

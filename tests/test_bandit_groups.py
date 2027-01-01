@@ -129,6 +129,23 @@ def test_vary_by_refuses_a_date():
     assert caught.value.route
 
 
+def test_vary_by_refuses_a_column_that_mixes_numbers_and_text():
+    table = frame(
+        [
+            ("free", "a", 200, 40),
+            ("free", "b", 200, 120),
+            ("pro", "a", 200, 120),
+            ("pro", "b", 200, 40),
+        ]
+    ).to_pandas()
+    table["mix"] = pd.Series([7 if k % 2 else "b" for k in range(table.shape[0])], dtype=object)
+
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(table, **SAID, vary_by=["mix"])
+    assert (caught.value.code, caught.value.field) == ("unsupported", "vary_by")
+    assert caught.value.route
+
+
 def priced(low, high, scale):
     """A table of two prices as decimals: arm a leads at the low one, arm b at the high one."""
     rows = {"arm": [], "price": [], "y": []}
@@ -783,6 +800,29 @@ def test_a_truth_column_is_met_by_a_truth_value(library):
 
     assert len(w.segments) == 2
     assert w.for_unit({"paid": True}).segment != w.for_unit({"paid": False}).segment
+
+
+def test_a_truth_column_of_objects_beside_a_missing_value_is_met_by_truth_values():
+    table = flagged(
+        [
+            (False, "a", 1900, 380),
+            (False, "b", 1900, 570),
+            (True, "a", 100, 60),
+            (True, "b", 100, 20),
+        ]
+    ).to_pandas()
+    held = table["paid"].astype(object).tolist()
+    held[0] = None
+    table["paid"] = pd.Series(held, dtype=object)
+
+    w = bandit_weights(table, **SAID, vary_by=["paid"])
+
+    assert len(w.segments) == 2
+    true, false = w.for_unit({"paid": True}), w.for_unit({"paid": False})
+    assert true.segment != false.segment
+    assert true.units == 200
+    assert leader(true) == "a"
+    assert leader(false) == "b"
 
 
 def test_groups_stop_at_the_most(monkeypatch):
