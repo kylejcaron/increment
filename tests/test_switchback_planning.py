@@ -263,6 +263,39 @@ def test_the_power_of_several_arms_leaves_out_the_schedules_that_cannot_reject()
     assert plan.power == pytest.approx(rejected / 100, abs=0.15) and plan.power < 0.8
 
 
+@pytest.mark.parametrize(
+    ("units", "cycles", "rate", "diff", "few"),
+    [
+        (6, 6, 0.01, 0.15, True),  # 0.36 and 5.8 windows with an event expected
+        (10, 1, 0.2, 0.6, True),  # 2 with one in control, 2 without one under treatment
+        (12, 7, 0.05, 0.10, False),  # 12.6 with an event under treatment
+    ],
+)
+def test_a_conversion_of_few_expected_events_says_the_test_finds_less(
+    units, cycles, rate, diff, few
+):
+    base = Baseline.conversion(Paired(probability=0.5, **OWN), rate)
+    plans = [
+        incr.power(base, diff=diff, units=units, cycles=cycles),
+        incr.mde(
+            base,
+            units=units,
+            cycles=cycles,
+            power=incr.power(base, diff=diff, units=units, cycles=cycles).power,
+        ),
+        incr.sample_size(
+            base,
+            diff=diff,
+            cycles=cycles,
+            power=incr.power(base, diff=diff, units=units, cycles=cycles).power,
+        ),
+    ]
+    for plan in plans:
+        said = ["so few expected events" in note.message for note in plan.notes]
+        assert any(said) is few, plan
+        assert [note.code for note in plan.notes].count("power_off_test") <= 1
+
+
 # The searches
 
 SEARCHES = [(COIN, {"cycles": 24}), (COIN, {"units": 9}), (ROSTER, {}), (UNITS, {"cycles": 6})]
