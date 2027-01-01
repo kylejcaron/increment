@@ -93,31 +93,43 @@ class Orders:
         if not se:
             return Point(None, unusable, reason="flat_baseline")
         df = self._repeats(design) - 1
-        test = self._reached(design, test)
-        if not test.level:
+        test, lost = self._reached(design, test)
+        if usable - lost < ROUNDING:
             return Point(0.0, unusable, se, df, reason="too_few_schedules")
-        return Point(usable * chance((diff - test.null) / se, test, df), unusable, se, df)
+        return Point((usable - lost) * chance((diff - test.null) / se, test, df), unusable, se, df)
 
     def _repeats(self, design: Design) -> int:
         return design.cycles if self.shared else design.units
 
-    def _reached(self, design: Design, test: Test) -> Test:
-        """The test at the level that p-values over the schedules can reach (§2.6): they come in
-        steps of the chance of a typical schedule, with its mirror where that is as far out.
+    def _reached(self, design: Design, test: Test) -> tuple[Test, float]:
+        """The test at the level that p-values over the schedules reach, and the chance of a usable
+        schedule with which none can be below the level asked for (§2.6).
 
-        The level is 0 where the smallest p-value is not below the one asked for.
+        P-values come in steps of the chance of a typical schedule, with its mirror where that is
+        as far out, and none is smaller than the chance of the schedule that ran.
         """
-        draws = design.cycles * (1 if self.shared else design.units)
+        draws, two = design.cycles * (1 if self.shared else design.units), test.side == "two-sided"
+        if draws > LARGE:
+            return test, 0.0
         if self.periods is None:
-            p, even = self.chance, True
-            each = p**p * (1.0 - p) ** (1.0 - p)
+            p = max(self.chance, 1.0 - self.chance)
+            q, lost, other = 1.0 - p, 0.0, int(self.shared)  # cycles in the less likely order
+            step = (1.0 + two) * (p**p * q**q) ** draws
+            mirrored = 1.0 + (two and p == 0.5)
+            while other <= draws - self.shared:
+                one = p ** (draws - other) * q**other
+                if mirrored * one < test.level:
+                    break
+                lost += math.comb(draws, other) * one
+                other += 1
         else:
             controls, on, _ = self.periods
-            each, even = 1.0 / math.comb(controls + on, on), controls == on
-        step = (2.0 if even and test.side == "two-sided" else 1.0) * each**draws
-        if draws > LARGE or step < test.level / 1000.0:
-            return test
-        return replace(test, level=step * (math.ceil(test.level / step) - 1))
+            each = 1.0 / math.comb(controls + on, on)
+            step = (1.0 + (two and controls == on)) * each**draws
+            lost = float(step >= test.level)
+        if test.level / 1000.0 < step < test.level:
+            test = replace(test, level=step * (math.ceil(test.level / step) - 1))
+        return test, lost
 
     def _se(self, design: Design, diff: float) -> float:
         """The standard error of an effect: other cycles than the pilot's change a unit's part."""
@@ -181,10 +193,8 @@ class Orders:
         def promised(n: int) -> bool:
             """Whether it has the power when every schedule is usable, or all but the simplest."""
             design = sized(n)
-            reached = self._reached(design, test)
-            if not reached.level:
-                return False
-            both = 1.0
+            reached, lost = self._reached(design, test)
+            both = 1.0 - lost
             if self.shared and self.chance is not None:
                 both -= self.chance**n + (1.0 - self.chance) ** n
             away = (diff - test.null) / self._se(design, diff)

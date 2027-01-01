@@ -90,7 +90,7 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 - It assumes that a lift multiplies every value.
 - It cannot size a guardrail with `margin_diff=`.
 - For switchbacks it promises too much from small pilots, for six stores of one cycle or fewer, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
-- In a switchback a ratio and a mean adjusted by a forecast are tested by Student's t alone. So are pairs and fixed counts of more than 1,000 draws (stores times cycles), where testing over the schedules would take long.
+- In a switchback a ratio and a mean adjusted by a forecast are tested by Student's t alone. So are pairs and fixed counts of more than 1,000 draws (cycles of a shared schedule, else stores times cycles), where testing over the schedules would take long.
 
 ### Switchbacks
 

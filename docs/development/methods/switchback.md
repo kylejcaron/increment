@@ -124,13 +124,13 @@ It serves means and conversions without a covariate, under paired orders or a fi
 - **Beside Student's t.** The p-value is the larger of `p(null)` and that of §4.2. Each end is the effect farthest from the estimate, from Student's end (§4.1) outward, that the schedules do not rule out. `p(d)` need not fall steadily, so it is read on a grid of steps of 13%, and at the effects where one of the 50 likeliest schedules is exactly as far out as the one that ran. A finding needs the null outside the interval.
 - **Too few schedules.** Where no effect is ruled out on a side that the test looks at, the row has no interval and the reason `too_few_schedules`.
 - **The lift.** Under an effect `d`, control's level is `level + s (D - d)`, with `D` the estimate and `s` the arm's share of the windows compared. The ends of the lift are those of the difference over that level. A level at or below zero at an end leaves the lift without ends.
-- **Plans.** P-values come in steps of about `m q^draws`: `q` is `p^p (1-p)^(1-p)` for an order drawn at `p`, and one over the number of ways to place the treated periods for a fixed count; `m` is 2 for a two-sided test whose schedules have mirrors, else 1. A plan is made at the largest step below the level. Where there is none its power is 0. With very few draws a plan still promises too much ([guide](../../guides/switchbacks.md)).
+- **Plans.** P-values come in steps of about `m q^draws`: `q` is `p^p (1-p)^(1-p)` for an order drawn at `p`, and one over the number of ways to place the treated periods for a fixed count; `m` is 2 for a two-sided test whose schedules have mirrors, else 1. A plan is made at the largest step below the level. No p-value is below the chance of the schedule that ran, so the power is multiplied by the chance of a schedule rarer than the level: 0.83 for eight stores of one cycle drawn at 0.8. Where that is 0 the plan says `too_few_schedules`. For uneven orders and six to ten draws the power is up to 16 points too low; for even orders and six draws it is 9 points too high ([guide](../../guides/switchbacks.md)).
 
 ## 3. Metric kinds
 
 | Kind | Period value | Estimator | Method label | Cite |
 |---|---|---|---|---|
-| mean | retained total | §2 | `switchback_unit_t_approximation` / `switchback_block_t` | `con:1363-1364` |
+| mean | retained total | §2 | `switchback_unit_t` / `switchback_block_t` | `con:1363-1364` |
 | conversion | any-event indicator | §2 on the 0/1 values (a difference of proportions of periods) | same | `sb:1718` |
 | ratio | numerator and denominator totals | §3.1, or §3.3 under a window law | `switchback_ratio_delta_t` | `cres:107-112` |
 | forecast-adjusted mean | retained total, plus one forecast per period | §3.2, or §3.4 under a window law | `switchback_cuped_jackknife_t` | `cres:113-118` |

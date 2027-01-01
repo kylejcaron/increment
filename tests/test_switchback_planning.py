@@ -213,7 +213,6 @@ FIXED_HALF = Baseline.conversion(FixedCount(periods=4, treated={"t": 2}, **SHARE
     ("base", "diff", "alternative", "cycles"),
     [
         (PAIRED_HALF, 0.9, "two-sided", 5),  # 2/32 = 0.0625, above 0.05
-        (BLOCKS, 0.9, "two-sided", 6),  # 2 * 0.606**6 = 0.099
         (FIXED_HALF, 0.2, "two-sided", 2),  # 2/36 = 0.056
         (PAIRED_HALF, 0.9, "greater", 4),  # 1/16 = 0.0625
     ],
@@ -228,7 +227,6 @@ def test_a_design_with_too_few_schedules_has_no_power(base, diff, alternative, c
     ("base", "diff", "alternative", "cycles"),
     [
         (PAIRED_HALF, 0.9, "two-sided", 6),  # 2/64 = 0.031, below 0.05
-        (BLOCKS, 0.9, "two-sided", 8),  # 2 * 0.606**8 = 0.036
         (FIXED_HALF, 0.2, "two-sided", 3),  # 2/216
         (PAIRED_HALF, 0.9, "greater", 5),  # 1/32
     ],
@@ -239,10 +237,21 @@ def test_a_design_with_enough_schedules_can_reject(base, diff, alternative, cycl
     assert plan.reason is None
 
 
-def test_a_design_that_cannot_reject_gets_a_size_that_can():
-    size = incr.sample_size(BLOCKS, diff=0.9)
-    assert size.cycles >= 8
-    assert incr.power(BLOCKS, diff=0.9, cycles=size.cycles).power >= 0.8
+def test_a_plan_is_made_at_the_level_that_the_schedules_reach():
+    """Six stores have 64 orders, so a p-value is a multiple of 2/64: the largest below 5% is one."""
+    plan = incr.power(
+        Baseline.orders(Paired(probability=0.5, **OWN), 1.0, cycles=1), diff=1.0, units=6, cycles=1
+    )
+    away, beyond = math.sqrt(6), stats.t.isf(1 / 64, 5)
+    by_hand = stats.nct.sf(beyond, 5, away) + stats.nct.sf(beyond, 5, -away)
+    assert plan.power == pytest.approx(by_hand, rel=1e-6)
+
+
+@pytest.mark.parametrize(("stores", "most"), [(6, 1 - 0.8**6 - 6 * 0.8**5 * 0.2), (8, 1 - 0.8**8)])
+def test_no_effect_is_found_more_often_than_a_rare_enough_order_is_drawn(stores, most):
+    """Where every store, or all but one of six, runs the likely order, that is over 5% by itself."""
+    base = Baseline.orders(Paired(probability=0.8, **OWN), 1.0, cycles=1)
+    assert 0.0 < incr.power(base, diff=100.0, units=stores, cycles=1).power <= most
 
 
 def test_several_arms_share_the_level_and_the_hardest_sets_the_size():
