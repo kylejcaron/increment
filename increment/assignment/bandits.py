@@ -168,12 +168,22 @@ class BanditWeights:
             if memo not in found:
                 found[memo] = self.for_unit(dict(zip(self.vary_by, key, strict=True)))
             picked.append(found[memo])
-        columns = {name: frame[name].to_list() for name in kept}
-        columns["segment"] = [one.segment or "" for one in picked]
-        columns.update({arm: [cells[id(one)][arm] for one in picked] for arm in arms})
-        dtypes = {name: frame.schema[name] for name in kept}
-        dtypes.update({"segment": nw.String, **dict.fromkeys(arms, nw.Float64)})
-        lib = str(frame.implementation) if backend is None else library(backend)
+        source = frame.implementation
+        new = [
+            nw.new_series(
+                "segment", [one.segment or "" for one in picked], nw.String, backend=source
+            )
+        ]
+        new += [
+            nw.new_series(arm, [cells[id(one)][arm] for one in picked], nw.Float64, backend=source)
+            for arm in arms
+        ]
+        table = frame.with_columns(new).select([*kept, "segment", *arms])
+        lib = library(backend) if backend is not None else str(source)
+        if lib == str(source):
+            return table.to_native()
+        columns = {name: table[name].to_list() for name in table.columns}
+        dtypes = {name: table.schema[name] for name in table.columns}
         return _as_table(columns, dtypes, lib)
 
 
