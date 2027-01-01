@@ -150,7 +150,7 @@ note: treatment: to get an interval for orders, run 2 cycles for each unit next 
 - from a small pilot of pairs: with 4 stores and 6 cycles it said 0.82 and the true power was 0.67 on average; with 12 stores 0.75, with 20 stores 0.79. Below 10 stores the plan carries the note `small_pilot`, which says how far off the size can be;
 - for a coin when a store has few windows: with 20 windows, 30% treated, 0.815 was claimed and 0.754 found; the plan then carries the note `few_windows`;
 - for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 to 0.89 and had 0.80. No note says so.
-- for pairs drawn at 0.5 up to 8 stores times cycles or with fewer than 6 stores, an order other than 0.5 at every size, a shared schedule below 20 blocks, a fixed count of one arm below 20 stores, or of several arms at every size, the formula's power was measured away from the test's; such a plan carries the note `power_off_test`:
+- for pairs drawn at 0.5 up to 8 stores times cycles or with fewer than 6 stores, an order other than 0.5 at every size, a shared schedule below 20 blocks, a fixed count of one arm below 20 stores, or of several arms at every size, and for a conversion where each arm expects fewer than 10 windows with an event, or fewer than 10 without one, at the effect planned, the formula's power was measured away from the test's; such a plan carries the note `power_off_test`:
 
 Found is the share of simulated experiments whose row, which asks the schedules and Student's t together, has a p-value below 0.05; 1,000 experiments each.
 
@@ -160,6 +160,8 @@ Found is the share of simulated experiments whose row, which asks the schedules 
 | shared order at 0.5: 6 / 12 / 20 cycles | 0.19 / 0.55 / 0.80 | 0.10 / 0.48 / 0.78 |
 | shared order at 0.8: 6 / 12 / 20 cycles | 0.29 / 0.71 / 0.94 | 0.00 / 0.47 / 0.86 |
 | a fixed count of one arm, own orders: 4 / 8 / 20 stores, 6 cycles | 0.10 / 0.18 / 0.44 | 0.10 / 0.16 / 0.43 |
+| pairs at 0.5, a conversion of 20% raised to 80%: 10 stores × 1 cycle | 0.84 | 0.56 |
+| pairs at 0.5, a conversion of 1% raised to 11%: 12 stores × 4 cycles | 0.49 | 0.29 |
 
 Where every schedule is as likely as any other (pairs drawn at 0.5, fixed counts), p-values come in steps: six stores of one cycle have 64 schedules, so a 5% test runs at 2/64, and the plan is made at that level. It can still promise too much with very few draws. Found for plans of 60% power:
 

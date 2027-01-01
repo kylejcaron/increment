@@ -25,7 +25,7 @@ from increment.switchback.planning.unusable import (
     least_size,
     unusable_chance,
 )
-from increment.switchback.row import FEW_WINDOWS
+from increment.switchback.row import FEW_EVENTS, FEW_WINDOWS
 
 FEW_REPEATS = 10  # units or cycles of a pilot, below which a plan says how far off it can be
 FEW_DRAWS = 8  # of paired orders, up to which the formula was measured well above the test
@@ -246,11 +246,13 @@ def _plan(
         lasts=_time(request.baseline.cycle_length, design[1]),
         pilot_units=request.baseline.pilot_units,
         pilot_cycles=request.baseline.pilot_cycles,
-        notes=_notes(request, arm, design, point),
+        notes=_notes(request, arm, design, diff, point),
     )
 
 
-def _notes(request: Request, arm: str, design: tuple, point: Point) -> tuple[Note, ...]:
+def _notes(
+    request: Request, arm: str, design: tuple, diff: float | None, point: Point
+) -> tuple[Note, ...]:
     """What the next experiment needs for its test, then cautions about a power that stands: what
     the formula or its baseline leaves out."""
     base, spread = request.baseline, request.baseline.spreads[arm]
@@ -265,7 +267,7 @@ def _notes(request: Request, arm: str, design: tuple, point: Point) -> tuple[Not
         return few
     if base.law.coin:
         return _few_windows(point.windows)
-    off = () if unreachable else _off_test(spread, Design(*design))
+    off = () if unreachable else _off_test(spread, Design(*design), diff)
     return few + off + _small_pilot(base)
 
 
@@ -287,7 +289,22 @@ def _few_schedules(
     return (Note("too_few_schedules", f"{why}: run {what}", arm=arm, details=plan),)
 
 
-def _off_test(spread: Orders, design: Design) -> tuple[Note, ...]:
+def _rare(spread: Orders, design: Design, diff: float) -> float | None:
+    """Where a conversion's arm and control each expect few windows with an event, or few without
+    one, at their rates under the effect planned: the fewest so expected. None otherwise."""
+    law, rate = spread.law, -spread.effects[0]
+    if not math.isfinite(rate):  # only a rate has bounds on its effect
+        return None
+    draws = design.units * design.cycles
+    held = (1, 1) if law.paired else (law.controls, law.treated_periods[spread.arm])
+    expected = [
+        draws * periods * min(one, 1.0 - one)
+        for periods, one in zip(held, (rate, rate + diff), strict=True)
+    ]
+    return min(expected) if max(expected) < FEW_EVENTS else None
+
+
+def _off_test(spread: Orders, design: Design, diff: float) -> tuple[Note, ...]:
     """Where the formula's power was measured more than 0.03 away from the schedule test's."""
     law = spread.law
     if redraw.wide(law, spread.arm):
@@ -299,7 +316,8 @@ def _off_test(spread: Orders, design: Design) -> tuple[Note, ...]:
         off = law.uneven or draws <= FEW_DRAWS or design.units < FEW_UNITS
     else:  # of several arms each schedule has its own smallest p-value, and the plan a summary
         off = len(law.treatments) > 1 or design.units < 20
-    if not off:
+    rare = _rare(spread, design, diff)
+    if not (off or rare is not None):
         return ()
     details = {"probability": 0.5 if law.uneven else None}
     few = "at so few draws the test can find far less than this plan says: see the guide's table"
@@ -308,7 +326,13 @@ def _off_test(spread: Orders, design: Design) -> tuple[Note, ...]:
         "with fewer than six units the test finds less than this plan says: see the guide's table"
     )
     message = NOTES["power_off_test"]
-    if law.paired and draws <= FEW_DRAWS:
+    if rare is not None:
+        details["events"] = rare
+        message = (
+            "with so few expected events the test can find far less than this plan says: "
+            "see the guide's table"
+        )
+    elif law.paired and draws <= FEW_DRAWS:
         message = few
     elif law.paired and not law.shared and design.units < FEW_UNITS:
         message = fewer

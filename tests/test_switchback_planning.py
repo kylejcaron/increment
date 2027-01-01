@@ -182,8 +182,8 @@ def test_a_plan_says_where_its_power_was_measured_away_from_the_tests(base, size
     plan = incr.power(base, diff=0.1 if base in (RATE, ARMS) else 1.0, **size)
     assert plan.power > 0
     notes = [n for n in plan.notes if n.code == "power_off_test"]
-    assert [n.details for n in notes] == (
-        [] if probability == "none" else [{"probability": probability}]
+    assert [n.details["probability"] for n in notes] == (
+        [] if probability == "none" else [probability]
     )
 
 
@@ -261,6 +261,31 @@ def test_the_power_of_several_arms_leaves_out_the_schedules_that_cannot_reject()
         rows = incr.analyze(table.drop("arm"), design=run, metrics=metrics, alpha=0.032).rows
         rejected += next(row.p_value for row in rows if row.arm == "b") < 0.016
     assert plan.power == pytest.approx(rejected / 100, abs=0.15) and plan.power < 0.8
+
+
+@pytest.mark.parametrize(
+    ("units", "cycles", "rate", "diff", "events"),
+    [
+        (6, 6, 0.01, 0.15, 0.36),  # 36 x 0.01 with an event in control, 5.8 under treatment
+        (10, 1, 0.2, 0.6, 2.0),  # 2 with one in control, 2 without one under treatment
+        (12, 7, 0.05, 0.10, None),  # 12.6 with an event under treatment
+    ],
+)
+def test_a_conversion_of_few_expected_events_says_the_test_finds_less(
+    units, cycles, rate, diff, events
+):
+    base = Baseline.conversion(Paired(probability=0.5, **OWN), rate)
+    asked = incr.power(base, diff=diff, units=units, cycles=cycles)
+    found = [
+        incr.mde(base, units=units, cycles=cycles, power=asked.power),
+        incr.sample_size(base, diff=diff, cycles=cycles, power=asked.power),
+    ]
+    for plan in (asked, *found):
+        off = [note for note in plan.notes if note.code == "power_off_test"]
+        assert len(off) <= 1 and any("events" in n.details for n in off) is (events is not None)
+    if events is not None:  # of the effect typed; the searches find their own
+        (note,) = [note for note in asked.notes if note.code == "power_off_test"]
+        assert note.details["events"] == pytest.approx(events)
 
 
 # The searches
