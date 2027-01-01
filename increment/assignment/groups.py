@@ -102,7 +102,7 @@ def find_groups(
         leaves = _leaves(root)
         for leaf in leaves:
             if leaf not in known:
-                known[leaf] = _cheapest([leaf], props, arm, arms, values, rates, enough, within)
+                known[leaf] = _cheapest(leaf, props, arm, arms, values, rates, enough, within)
         best, tested = None, 0
         for leaf in leaves:
             leaf_best, leaf_tested = known[leaf]
@@ -170,7 +170,7 @@ def _leaves(node: _Node) -> list[_Node]:
 
 
 def _cheapest(
-    leaves: list[_Node],
+    node: _Node,
     props: dict[str, _Labels | _Cuts],
     arm: np.ndarray,
     arms: int,
@@ -179,54 +179,54 @@ def _cheapest(
     enough: Sequence[int],
     within: Within | None,
 ) -> tuple[_Chosen | None, int]:
-    """The split with the smallest chance, and how many splits were tested in all. With `within`,
-    a split's sides are weighed over the cells of the flagged properties (§2.5)."""
+    """The split of one leaf with the smallest chance, and how many splits were tested in that
+    leaf. With `within`, a split's sides are weighed over the cells of the flagged properties
+    (§2.5)."""
     best, tested = None, 0
     log_twice = math.log(2) if len(values) == 2 else 0.0  # with a bar, a split's chance doubles
     cells = 1 if within is None else within.cells.bins[0].size
     cell_arm = arm if within is None else within.cells.of * arms + arm
-    for node in leaves:
-        rows = np.flatnonzero(node.rows)
-        for name, prop in props.items():
-            code = prop.codes[rows]
-            if isinstance(prop, _Labels):
-                present = np.unique(code[code >= 0])
-                if present.size < 2:
-                    continue
-                width = len(prop.labels)
-                # with two values, one split: the first value's side against the other
-                places = present[:1] if present.size == 2 else present
-            else:
-                width = prop.cuts.size + 1
-                places = range(prop.cuts.size)
-            tests = [
-                tally
-                for goal, need, rate in zip(values, enough, rates, strict=True)
-                if (
-                    tally := _counts(
-                        code,
-                        cell_arm[rows],
-                        goal[rows],
-                        (width, cells * arms),
-                        need,
-                        rate=rate,
-                        running=isinstance(prop, _Cuts),  # a cut's sides are totals of the bins
-                    )
+    rows = np.flatnonzero(node.rows)
+    for name, prop in props.items():
+        code = prop.codes[rows]
+        if isinstance(prop, _Labels):
+            present = np.unique(code[code >= 0])
+            if present.size < 2:
+                continue
+            width = len(prop.labels)
+            # with two values, one split: the first value's side against the other
+            places = present[:1] if present.size == 2 else present
+        else:
+            width = prop.cuts.size + 1
+            places = range(prop.cuts.size)
+        tests = [
+            tally
+            for goal, need, rate in zip(values, enough, rates, strict=True)
+            if (
+                tally := _counts(
+                    code,
+                    cell_arm[rows],
+                    goal[rows],
+                    (width, cells * arms),
+                    need,
+                    rate=rate,
+                    running=isinstance(prop, _Cuts),  # a cut's sides are totals of the bins
                 )
-                is not None
-            ]
-            for place in places:
-                log_chance = (
-                    _chance_of(tests, place)
-                    if within is None
-                    else _chance_within(tests, place, within, arms)
-                )
-                if log_chance is None:
-                    continue
-                log_chance = min(0.0, log_twice + log_chance)  # a chance is at most 1
-                tested += 1
-                if best is None or log_chance < best.log_chance:
-                    best = _Chosen(log_chance, node, name, prop, int(place))
+            )
+            is not None
+        ]
+        for place in places:
+            log_chance = (
+                _chance_of(tests, place)
+                if within is None
+                else _chance_within(tests, place, within, arms)
+            )
+            if log_chance is None:
+                continue
+            log_chance = min(0.0, log_twice + log_chance)  # a chance is at most 1
+            tested += 1
+            if best is None or log_chance < best.log_chance:
+                best = _Chosen(log_chance, node, name, prop, int(place))
     return best, tested
 
 
