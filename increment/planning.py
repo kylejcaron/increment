@@ -268,6 +268,8 @@ class Baseline:
         control: str | float | None = None,
         unit: str | None = None,
         design: Kinded | None = None,
+        date: str | None = None,
+        exposed: str | None = None,
     ) -> "Baseline":
         """The baseline of past units, or of the control arm of an earlier experiment.
 
@@ -278,11 +280,20 @@ class Baseline:
         by 6% for 400 and by half for 13. That of a switchback with paired orders or a fixed count
         is taken as measured.
         A design with a `cluster` or an `uptake` column gives the clusters or the uptake too.
+        `date` and `exposed` read a table with a row per unit and day, as in `incr.Spec`.
         """
         if not isinstance(metric, Metric):
             route = "metric=incr.mean('<column>')"
             refuse("invalid_option", field="metric", value=metric, route=route)
-        spec = Spec(metrics=(metric,), arm=arm, control=control, unit=unit, design=design)
+        spec = Spec(
+            metrics=(metric,),
+            arm=arm,
+            control=control,
+            unit=unit,
+            design=design,
+            date=date,
+            exposed=exposed,
+        )
         found = _unit((spec.design.kind, metric.kind), "baseline")
         return found(data, metric, spec) if found else cls(**fields_of(data, metric, spec))
 
