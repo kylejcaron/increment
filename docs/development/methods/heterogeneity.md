@@ -81,7 +81,7 @@ For each group and scale with `K ≥ 2` segments taking part (`meta:160-203`), `
 |---|---|
 | fixed-effect mean | `m = Σ w y / Σ w` |
 | `Q` | `Σ w (y − m)²` |
-| p-value | `P(χ²_{K−1} > Q)`. Under equal effects, with known variances and Normal estimates |
+| p-value | `P(χ²_{K−1} > Q)` under equal effects, with known variances. Where a segment's error is estimated, Welch's F: `F = Q / ((K−1) + 2(K−2)Λ/(K+1))` on `(K−1, f)` degrees of freedom, `Λ = Σ(1−w_k/W)²/ν_k`, `f = (K²−1)/(3Λ)`, `ν_k` the degrees of freedom of that error, `W = Σw_k`; chi-square when `Λ = 0` or `f > 10^100` |
 | `τ²` (DerSimonian and Laird) | `max(0, (Q − (K−1)) / (Σw − Σw²/Σw))` |
 | `I²` | `max(0, (Q − (K−1))/Q)`, 0 when `Q = 0`. Only for `K ≥ 5`: with equal effects it exceeds 25% in 21 to 26 of 100 experiments |
 | ends of `I²` (Higgins and Thompson 2002) | none for `K = 2`. `H = max(1, √(Q/(K−1)))`; `e = ½(ln Q − ln(K−1))/(√(2Q) − √(2K−3))` if `Q > K`, else `e = √( (1/(2(K−2))) (1 − 1/(3(K−2)²)) )`. Ends of `H`: `max(1, exp(ln H − z e))` and `exp(ln H + z e)`, `z = z(alpha/2)`; each becomes `max(0, 1 − 1/H²)` |
@@ -119,7 +119,7 @@ A segment that does not take part has neither its own effect here nor a shrunken
 
 ## 5. Two segments against each other
 
-`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.
+`y_a − y_b ± t(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. `t` has the Welch–Satterthwaite degrees of freedom of the two errors, `ν = (v_a+v_b)² / (v_a²/ν_a + v_b²/ν_b)`; a Normal value where both are known. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one.
 
 It is refused where the exact test decided a row: its set of lifts comes with no error, and counts that small are not Normal. The test of §2 does use the approximate error of §1 there, because it is an approximation throughout.
 
@@ -169,7 +169,7 @@ Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigne
 
 ### 7.3 The three questions
 
-- **Power:** Normal at `θ/√var` standard errors, both tails when two-sided.
+- **Power:** Student's t at `θ/√var` standard errors, noncentral, with `ν = (Σc)²/Σ(c²/(m−1))` over the four cells: `c` each cell's variance `v/n`, `m` its units or clusters; both tails when two-sided.
 - **Size:** the smallest `n_t` with the power, searched up or down in doubling steps, then by halving, from the closed form `(z(tail) + z(1−power))² (V_a/q_a + V_b/q_b)(1 + p/(1−p))/θ²` (both tails counted, when two-sided). Because cells are whole units the power is not quite monotone in `n_t`, so another start can end a few units away.
 - **Smallest effect:** the first float `r` with `ln(1+r)` found with the power; an increase, or a decrease when the test looks for one. None when the power asked for is at most the power at no difference, or when no float is large enough.
 
