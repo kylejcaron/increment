@@ -489,6 +489,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
 
+A funnel (`incr.funnel`) is conversions and the ratios between them. Its rates are refused under `Sequential(method="exact")`, `Encouragement(...)`, `Observational(...)` and `Interleaved(...)`, as ratios are. It takes no `cap=`.
+
 ## The words in a result
 
 What all rows share is printed once, under the table: the `scale` and the `confidence`. `reason` is printed when a row has one. `result.to_frame()` always has these columns.

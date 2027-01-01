@@ -56,7 +56,7 @@ A unit is **complete** for a metric when `S + m <= min(H, L_f)`, with `m` the la
 - No row at all: no `Q_g`, so no window is over and nobody has a value. 0.1 gives zeros and a warning.
 - Rows of a day later than tomorrow on the user's clock, and than `O`, are mistakes: they are left out before `l_g` is read, with their number in the note `events_in_future`.
 
-A measure reads rows with `T <= Q_g` of its own table, and its window is over when `S + m <= Q_g`. A ratio needs both.
+A measure reads rows with `T <= Q_g` of its own table, and its window is over when `S + m <= Q_g`. A ratio needs both. A step (§2.9) is over when `S + m <= Q` of the earliest of `Q_g` among its own table and the tables of the steps before it.
 
 ### 2.4 Values
 
@@ -109,6 +109,10 @@ For each unit and each local day `d` from `S` to `H` (`bld:1261-1344`), with `i 
 (`bld:2573-2884`, `bld:2994-3192`.) A daily retention is served by exposure day instead (`bld:2886-2964`): in 0.2 a segment, `by="exposed_day"`. Uptake by day is whether it had happened by the end of `d`; completed also asks `d - E >= u`.
 
 Numbers of different values by day do not add up. As of a day, `count_distinct` is the sum over days of the rows that are the first of their value in the unit's window (`row_number() = 1` by unit and value, in order of days).
+
+### 2.9 A funnel step
+
+A measure made with `after='<name>'` is a step. A unit counts for it only from its first counting row for the measure named `<name>`, and that row is gated by the step before it in turn. A step's rows count from that moment on, so a row at the same instant counts as after it (`>=`). When either table is dated by day, the comparison is by day instead: a row of the day the unit reached the earlier step counts. A unit that never reached the step before it has 0. A step keeps its own `days=` window from exposure.
 
 ## 3. From values to sums
 

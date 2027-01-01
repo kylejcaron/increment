@@ -297,7 +297,7 @@ class UnitSteps:
 
     def _first(self, name: str) -> object:
         """Each unit's first row that counts for a step, with its moment and day: the step's own rows
-        as gated by the step before it, in the window (§2.6). Reused for the steps after it.
+        as gated by the step before it, in the window (§2.9). Reused for the steps after it.
         """
         if name not in self.firsts:
             one, tag = self.measures[name], f"first_{name}"

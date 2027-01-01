@@ -2784,9 +2784,10 @@ def test_a_funnel_is_the_units_of_its_steps_with_the_rates_between_them(funnel_c
             "carted": measure.occurred(_ev(con), days=7, after="viewed"),
         },
         lambda con: {
-            "viewed": measure.total(_ev(con), "ts", days=7),
+            "viewed": measure.count(_ev(con), days=7),
             "carted": measure.occurred(_ev(con), days=7, after="viewed"),
         },
+        lambda con: {"carted": measure.occurred(_ev(con), pre_days=7, after="viewed")},
         lambda con: {
             "viewed": measure.occurred(_ev(con), days=7, where=_.kind == "view"),
             "carted": measure.occurred(_ev(con), days=7, after="viewed"),

@@ -141,8 +141,8 @@ def occurred(
     day 7 or any later day. `after='<name>'` makes it a step of `incr.funnel`: it counts from the
     first row of the measure named `<name>` in `measures=`, and only after that.
     """
-    if after is not None and band is not None:
-        route = "without band= or without after="
+    if after is not None and (band is not None or pre_days is not None):
+        route = "without band= and pre_days=, or without after="
         refuse("conflicting_option", field="after", value=after, route=route)
     if band is None:
         made = _measure("occurred", events, column, days, pre_days, where, missing, "zero")
