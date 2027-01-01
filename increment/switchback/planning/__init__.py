@@ -289,18 +289,19 @@ def _few_schedules(
     return (Note("too_few_schedules", f"{why}: run {what}", arm=arm, details=plan),)
 
 
-def _rare(spread: Orders, design: Design, diff: float) -> bool:
-    """Whether a conversion's arm and control each expect few windows with an event, or few
-    without one, at their rates under the effect planned."""
+def _rare(spread: Orders, design: Design, diff: float) -> float | None:
+    """Where a conversion's arm and control each expect few windows with an event, or few without
+    one, at their rates under the effect planned: the fewest so expected. None otherwise."""
     law, rate = spread.law, -spread.effects[0]
     if not math.isfinite(rate):  # only a rate has bounds on its effect
-        return False
+        return None
     draws = design.units * design.cycles
     held = (1, 1) if law.paired else (law.controls, law.treated_periods[spread.arm])
-    return all(
-        draws * periods * min(one, 1.0 - one) < FEW_EVENTS
+    expected = [
+        draws * periods * min(one, 1.0 - one)
         for periods, one in zip(held, (rate, rate + diff), strict=True)
-    )
+    ]
+    return min(expected) if max(expected) < FEW_EVENTS else None
 
 
 def _off_test(spread: Orders, design: Design, diff: float) -> tuple[Note, ...]:
@@ -316,7 +317,7 @@ def _off_test(spread: Orders, design: Design, diff: float) -> tuple[Note, ...]:
     else:  # of several arms each schedule has its own smallest p-value, and the plan a summary
         off = len(law.treatments) > 1 or design.units < 20
     rare = _rare(spread, design, diff)
-    if not (off or rare):
+    if not (off or rare is not None):
         return ()
     details = {"probability": 0.5 if law.uneven else None}
     few = "at so few draws the test can find far less than this plan says: see the guide's table"
@@ -325,7 +326,8 @@ def _off_test(spread: Orders, design: Design, diff: float) -> tuple[Note, ...]:
         "with fewer than six units the test finds less than this plan says: see the guide's table"
     )
     message = NOTES["power_off_test"]
-    if rare:
+    if rare is not None:
+        details["events"] = rare
         message = (
             "with so few expected events the test can find far less than this plan says: "
             "see the guide's table"

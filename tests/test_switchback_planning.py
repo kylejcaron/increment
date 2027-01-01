@@ -182,8 +182,8 @@ def test_a_plan_says_where_its_power_was_measured_away_from_the_tests(base, size
     plan = incr.power(base, diff=0.1 if base in (RATE, ARMS) else 1.0, **size)
     assert plan.power > 0
     notes = [n for n in plan.notes if n.code == "power_off_test"]
-    assert [n.details for n in notes] == (
-        [] if probability == "none" else [{"probability": probability}]
+    assert [n.details["probability"] for n in notes] == (
+        [] if probability == "none" else [probability]
     )
 
 
@@ -291,9 +291,8 @@ def test_a_conversion_of_few_expected_events_says_the_test_finds_less(
         ),
     ]
     for plan in plans:
-        said = ["so few expected events" in note.message for note in plan.notes]
-        assert any(said) is few, plan
-        assert [note.code for note in plan.notes].count("power_off_test") <= 1
+        off = [note for note in plan.notes if note.code == "power_off_test"]
+        assert len(off) <= 1 and any("events" in note.details for note in off) is few, plan
 
 
 # The searches
