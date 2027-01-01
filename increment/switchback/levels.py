@@ -35,7 +35,7 @@ def levels(
         return treated.sum(axis=axis) * law.controls, control.sum(axis=axis) * periods, unit
     # A cycle is weighted by one over twice the chance of its order: n/d is the chance of control
     # first, so over the common unit d / (2n(d - n)) the weights are d - n and n.
-    chance = Fraction(law.probability_ct)
+    chance = law.chance
     first, second = chance.numerator, chance.denominator - chance.numerator
     # Whole numbers keep whole weights; the redraws' floats take float ones, or every sum is slow.
     kind = object if values.dtype == object else float

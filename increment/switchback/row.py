@@ -76,7 +76,10 @@ def _cut(
             p = p_value(math.inf if off > 0 else -math.inf, found.df, test.side)
         decisive = (lower, upper)
     else:
-        p = redraw.p_value(found.pieces, found.se, off, test.side)
+        try:
+            p = redraw.p_value(found.pieces, found.se, off, test.side)
+        except OverflowError:  # the null lies past every float: the p-value at its limit
+            p = redraw.limit_p(found.pieces, found.se, test.side, -1 if off > 0 else 1)
         lower, upper = redraw.ends(found.pieces, found.se, test.side, test.level)
         decisive = {"two-sided": (lower, upper), "greater": (lower,), "less": (upper,)}[test.side]
     if None in decisive:  # the interval is open where the test needs it

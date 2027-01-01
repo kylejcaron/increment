@@ -291,8 +291,8 @@ def _unsettled(rows: Sequence[Row]) -> list[Note]:
         if one.method in SCHEDULED and one.rejected and one.direction is None:
             unsettled.setdefault(one.key.arm, []).append(one.key.metric)
     message = (
-        "the test of {} rules out the null itself, but not every effect on either side of it, "
-        "so which way the effect goes is not settled"
+        "for {}, the test rules out the effect it tests against, but not every effect above and "
+        "below it, so the data do not settle which way the effect goes"
     )
     return [
         Note(

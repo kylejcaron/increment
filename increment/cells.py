@@ -193,8 +193,8 @@ NOTES = {
     "weighted_effect": "the effect is not the average over all units",
     "chances_taken_as_known": "the error leaves out that the weights were estimated",
     "approximate_t": "tests rest on few independent repeats",
-    "direction_not_settled": "the test rules out the null itself, but not every effect on either "
-    "side of it, so which way the effect goes is not settled",
+    "direction_not_settled": "the test rules out the effect it tests against, but not every effect "
+    "above and below it, so the data do not settle which way the effect goes",
     "few_windows": "an arm has few windows",
     "few_events": "the arm with fewer windows has few with an event, or few without one",
     "small_pilot": "a plan rests on the noise of few units, clusters or cycles",

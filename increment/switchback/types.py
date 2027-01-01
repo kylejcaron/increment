@@ -33,6 +33,11 @@ class Law:
         return self.probability_ct is not None
 
     @property
+    def chance(self) -> Fraction:
+        """The order chance as the user typed it: 0.2 is 1/5, not the float nearest to it."""
+        return Fraction(str(self.probability_ct))
+
+    @property
     def coin(self) -> bool:
         """Whether every window draws its own arm."""
         return self.probability_treated is not None

@@ -129,7 +129,7 @@ def _enumerated(law: Law, arm: str, rows: np.ndarray, pairs: np.ndarray):
     if not law.paired:  # every arrangement is equally likely
         return picks, np.zeros(len(picks), int), (Fraction(1, len(picks)),)
     first = (picks == 0).sum(axis=1)  # a schedule's chance depends on its control-first count
-    p = Fraction(law.probability_ct)
+    p = law.chance
     each = [p**k * (1 - p) ** (draws - k) for k in range(draws + 1)]
     total = sum(int(n) * each[k] for k, n in enumerate(np.bincount(first, minlength=draws + 1)))
     return picks, first, tuple(one / total for one in each)
@@ -380,7 +380,7 @@ def _terms(law: Law, arm: str, draws: Redraws, values: np.ndarray):
     at = code(law, arm)
     if law.paired:
         orders = np.array([[0, at], [at, 0]])
-        chance = Fraction(law.probability_ct)
+        chance = law.chance
         first, second = chance.numerator, chance.denominator - chance.numerator
         weight = np.array([second, first], object)
         contrast = [(values * np.where(one == at, 1, -1)).sum(axis=1) for one in orders]
@@ -456,7 +456,7 @@ def _q(panel: Panel, arm: str, rows: np.ndarray, pairs: np.ndarray, keys: tuple,
     ones = _per_draw(law, np.ones(panel.arms.shape, object))
     held = _per_draw(law, panel.holds(arm).astype(object))
     if law.paired:  # each order weighs a draw's treated period by its own weight
-        chance = Fraction(law.probability_ct)
+        chance = law.chance
         weight = np.array([chance.denominator - chance.numerator, chance.numerator], object)
         top = ones[:, :1] * weight  # one period of each draw is treated, under either order
         rise = unit * _summed(law, top.astype(float), np.zeros(len(top)), stub) - 1
@@ -492,11 +492,9 @@ def p_value(pieces: Pieces, se: float, off: Fraction, side: str) -> float:
     own = pieces.p * pieces.p + (pieces.pp + delta * delta * pieces.qq) / n
     for i in np.flatnonzero(spread / (n - 1) <= EPS * own):
         if pieces.recheck(i, tau):
-            t[i] = (
-                0.0
-                if abs(mean[i]) <= TOL * math.sqrt(mean_square[i])
-                else math.copysign(math.inf, mean[i])
-            )
+            # The rounding in the mean scales with the pieces it is summed from, not with itself.
+            size = math.sqrt(max(mean_square[i], own[i]))
+            t[i] = 0.0 if abs(mean[i]) <= TOL * size else math.copysign(math.inf, mean[i])
     observed = float(off / Fraction(se))
     # Ties within TOL of t, and within TOL of 0 however small t is: rounding leaves a t of 1e-16.
     slack = TOL * max(1.0, abs(observed))

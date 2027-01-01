@@ -46,7 +46,7 @@ def plain(law, arms=("b",)):
 def _options(law, row, code):
     """One draw's choices for the pair of `code` and control, with their exact chances."""
     if law["probability"] is not None:
-        p = Fraction(law["probability"])
+        p = Fraction(str(law["probability"]))  # the chance as typed: 0.2 is 1/5
         return [((0, code), p), ((code, 0), 1 - p)]
     pair = [k for k, c in enumerate(row) if c in (0, code)]
     made = []
@@ -373,6 +373,44 @@ def test_a_null_ruled_out_inside_the_interval_settles_no_direction():
     assert row.diff_lower <= 0.0 <= row.diff_upper
     notes = [note.details for note in result.notes if note.code == "direction_not_settled"]
     assert notes == [{"metrics": "y"}]
+
+
+def test_a_sparse_conversion_is_not_pushed_out_by_rounding_in_flat_redraws():
+    """Found by search with the enumerator: some redraws have no contrast at all, and rounding
+    leaves their mean a hair from 0. Such a redraw is not infinitely far out, so it is not counted
+    as more extreme. The exact p-value is 7/32; without the fix the row read 11/32."""
+    values = [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1]
+    design, table = four_by_two([float(v) for v in values])
+    row = incr.analyze(table, design=design, metrics=[incr.conversion("y")]).rows[0]
+    y, seen = coded(table, design)
+    assert row.p_value == 7 / 32
+    assert row.p_value == p_of(plain(Paired(shared=False, **ONE), ["b"]), seen, "b", y, 0.0)
+
+
+def test_an_order_chance_of_four_fifths_is_taken_as_typed():
+    """With the chance read as a float, 0.8 is a hair above 4/5, and the exact p-value of 21/25
+    reads 0.8400000000000001. Read as typed, the row gives 21/25 exactly."""
+    values = [0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]
+    law = Paired(probability=0.8, shared=False, **ONE)
+    design = Schedule(law, FOUR_BY_TWO, units=list("nsew"), cycles=2, control="a")
+    table = FOUR_BY_TWO.with_columns(step=0, y=pl.Series(values, dtype=pl.Float64))
+    row = incr.analyze(table, design=design, metrics=[incr.conversion("y")]).rows[0]
+    y, seen = coded(table, design)
+    assert row.p_value == 21 / 25
+    assert row.p_value == p_of(plain(law, ["b"]), seen, "b", y, 0.0)
+
+
+def test_a_margin_far_beyond_tiny_values_gives_the_limit_not_an_overflow():
+    """A margin of 1e20 over values near 1e-300 puts the null past every float from the
+    estimate. The p-value is the same as at unit scale: the limit, not a crash."""
+    base = [3.0, 4, 0, 4, 2, 2, 3, 1, 8, 4, 1, 6, 5, 4, 3, 1]
+
+    def analyze(scale):
+        design, table = four_by_two([v * scale for v in base])
+        metric = incr.mean("y", margin_diff=1e20, better="higher")
+        return incr.analyze(table, design=design, metrics=[metric]).rows[0]
+
+    assert analyze(1e-300).p_value == analyze(1.0).p_value == 1 / 256
 
 
 @pytest.mark.parametrize("name", ["paired", "fixed shared"])
