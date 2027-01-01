@@ -4,6 +4,7 @@ import hashlib
 import json
 import warnings
 from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 import polars as pl
@@ -149,6 +150,15 @@ def test_a_decimal_property_is_read_as_the_nearest_float(library, low, cut, scal
     for value in (Decimal(cut), float(cut)):
         group = found.for_unit({"price": value})
         assert group.segment == f"price>={cut}" and leader(group) == "b"
+
+
+def test_a_fraction_among_decimals_is_refused_as_no_number():
+    values = [Fraction(1, 3)] + [Decimal("0.57")] * (TABLE.height - 1)
+    table = TABLE.to_pandas().assign(price=values)
+
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(table, **SAID, vary_by=["price"])
+    assert (caught.value.code, caught.value.field) == ("not_numeric", "metrics")
 
 
 def alternating(low, high, n):

@@ -18,7 +18,7 @@ from scipy import special
 
 from increment import _units
 from increment.cells import Arms, Needs, Note, Reading, Slice, Trigger
-from increment.columns import holds, open_table, spelling_route
+from increment.columns import as_values, holds, open_table, spelling_route
 from increment.design import in_order
 from increment.errors import SHOWN, listed, refuse
 from increment.metrics import Metric, written
@@ -189,7 +189,9 @@ def _decimals_as_floats(data: object, spec: Spec, needs: Mapping[str, Needs]) ->
 def _is_decimal(column: nw.Series) -> bool:
     if column.dtype != nw.Object:
         return column.dtype == nw.Decimal
-    return holds(column) == "number" and any(isinstance(x, Decimal) for x in column.to_list())
+    # Decimals alone: any other mix is the reader's to read or refuse.
+    values = [x for x in as_values(column) if x is not None]
+    return bool(values) and all(isinstance(x, Decimal) for x in values)
 
 
 def _summed(table: UnitTable, needs: Mapping[str, Needs]) -> list[Metric]:
