@@ -884,6 +884,8 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("--only", choices=TABLES, help="run one table alone")
     parser.add_argument("--save", type=Path, help="append each finished run to this file")
     args = parser.parse_args(arguments)
+    held = os.environ.get("AGENT_SLOTS_HELD")  # the cores a shared budget granted this run
+    workers = min(args.jobs, int(held)) if held else args.jobs
     tables = (args.only,) if args.only else TABLES
     configs = plan(tables, smoke_units if args.smoke else full_units)
     jobs = [(c, run) for c in configs for run in range(runs_for(c, args))]
@@ -895,7 +897,8 @@ def main(arguments: list[str]) -> int:
             file=sys.stderr,
         )
     print(
-        f"{len(configs)} configurations, {len(jobs)} runs, {sum(counts.values())} bandits in all",
+        f"{len(configs)} configurations, {len(jobs)} runs, {sum(counts.values())} bandits in all, "
+        f"on {workers} processes",
         file=sys.stderr,
     )
 
@@ -918,7 +921,7 @@ def main(arguments: list[str]) -> int:
             write_line(handle, encode_run(config, run, runs, elapsed))
 
     try:
-        run_jobs(todo, args.jobs, finish, len(jobs) - len(todo), len(jobs))
+        run_jobs(todo, workers, finish, len(jobs) - len(todo), len(jobs))
         print(f"refusals met: {dict(refusals_met(results)) or 'none'}", file=sys.stderr)
         record = None
         if "time" in tables:
