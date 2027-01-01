@@ -9,7 +9,7 @@ import numpy as np
 
 from increment import compare
 from increment.cells import SIZE, Cell, Key, Reading, note_on
-from increment.cuped.regression import hotelling
+from increment.cuped.regression import hotelling, imbalance_note
 from increment.least_squares import independent
 from increment.metrics import Metric
 from increment.moments import Moments
@@ -71,16 +71,10 @@ def _cell(key: Key, metric: Metric, control: Moments | None, treatment: Moments 
     if fit.df < 1.0:
         return compare.unavailable(key, "too_many_covariates", notes)
     cell = compare.cluster_cell(key, metric.kind, control, treatment, fit, notes)
-    chance = _imbalance(columns, treated)
-    if chance is None or chance >= compare.UNBALANCED:
-        return cell
-    names = [name for name in means if name not in constant]
-    message = f"{', '.join(map(repr, names))}: at least one {compare.DIFFERS}"
-    # One test of all of them together, so no one difference.
-    details = {"covariates": names, "difference": None, "se": None, "p_value": chance}
-    return replace(
-        cell, notes=(*cell.notes, note_on(key, "covariate_imbalance", message, **details))
+    note = imbalance_note(
+        key, [name for name in means if name not in constant], _imbalance(columns, treated)
     )
+    return cell if note is None else replace(cell, notes=(*cell.notes, note))
 
 
 def _imbalance(columns: np.ndarray, treated: np.ndarray) -> float | None:

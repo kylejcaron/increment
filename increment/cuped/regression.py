@@ -13,7 +13,8 @@ from fractions import Fraction
 import numpy as np
 from scipy import linalg, special
 
-from increment.compare import Estimate, as_float
+from increment.cells import Key, Note, note_on
+from increment.compare import DIFFERS, UNBALANCED, Estimate, as_float
 from increment.cuped.columns import Columns, Unfit
 from increment.moments import Moments, exact_mean
 from increment.numerics import ALIKE, LOST
@@ -133,6 +134,16 @@ def hotelling(scatter: np.ndarray, gap: np.ndarray, sizes: Sequence[int]) -> flo
     distance = float(scaled @ np.linalg.solve(correlation, scaled))
     statistic = sizes[0] * sizes[1] / sum(sizes) * distance * below / (p * (sum(sizes) - 2))
     return float(special.fdtrc(p, below, statistic))
+
+
+def imbalance_note(key: Key, names: Sequence[str], chance: float | None) -> Note | None:
+    """The note that the arms' covariates differ, when their one joint test is below the threshold."""
+    if chance is None or chance >= UNBALANCED:
+        return None
+    message = f"{', '.join(map(repr, names))}: at least one {DIFFERS}"
+    # One test of all of them together, so no one difference.
+    details = {"covariates": list(names), "difference": None, "se": None, "p_value": chance}
+    return note_on(key, "covariate_imbalance", message, **details)
 
 
 def _norm(values: np.ndarray) -> float:

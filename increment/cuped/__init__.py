@@ -29,7 +29,7 @@ from increment.cells import (
 from increment.columns import among
 from increment.cuped import clusters
 from increment.cuped.columns import Columns, Unfit, columns
-from increment.cuped.regression import Regression, fit
+from increment.cuped.regression import Regression, fit, imbalance_note
 from increment.errors import OutOfRange, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, exact_mean
@@ -283,15 +283,8 @@ def _cell(key: Key, metric: Metric, model: Regression, sums: list[Moments], at: 
         extra={"covariate_columns": model.q.shape[1], "max_leverage": float(model.leverage.max())},
     )
     cell = Cell(key, partial(_row, known, log, diff))
-    chance = model.imbalance(0, at)
-    if chance is None or chance >= compare.UNBALANCED:
-        return cell
-    names = list(metric.covariates)
-    message = f"{', '.join(map(repr, names))}: at least one {compare.DIFFERS}"
-    # One test of all of them together, so no one difference.
-    details = {"covariates": names, "difference": None, "se": None, "p_value": chance}
-    note = note_on(key, "covariate_imbalance", message, **details)
-    return replace(cell, notes=(note,))
+    note = imbalance_note(key, metric.covariates, model.imbalance(0, at))
+    return cell if note is None else replace(cell, notes=(note,))
 
 
 def _row(known: Row, log: compare.Estimate | None, diff: compare.Estimate, test: Test) -> Row:
