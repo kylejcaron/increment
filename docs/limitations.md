@@ -93,6 +93,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - With few whole clusters a plan promises too much: 0.73 is found where 0.80 is planned with 8 clusters an arm, and 0.76 with 20.
 - With several covariates or a category, the plan counts Welch's t, while the analysis's regression uses fewer degrees of freedom. How far apart the two are has not been measured.
 - With `margin_diff=` and covariates in small arms a plan can promise a little too much: 80% planned, 79% read at 27 units an arm with two covariates.
+- An average of zero or below cannot be planned. Where a metric's average is small against its `margin_diff=`, as profit for each user can be, only the size and the power for no effect can be relied on: a plan for a gain asks for too many users, and `incr.mde` is refused.
 - For switchbacks it promises too much from small pilots, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
 
 ### Switchbacks

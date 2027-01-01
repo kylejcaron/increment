@@ -1755,6 +1755,45 @@ def test_a_margin_on_the_difference_is_sized_for_the_test_of_the_difference(
     assert smallest.lift == pytest.approx(plan.lift, abs=1e-6)
 
 
+@pytest.mark.parametrize("better", ["higher", "lower"])
+def test_the_smallest_effect_of_a_mean_is_refused_where_its_margin_exceeds_its_average(better):
+    guard = incr.mean("cost", role="guardrail", better=better, margin_diff=25.0)
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[guard])
+    sizes = {"n_control": 40, "n_treatment": 40}
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.mde(Baseline.mean(20, 20), plan_of, metric="cost", **sizes, power=0.8)
+    assert refused.value.field == "margin_diff"
+    side, null = ("less", 25.0) if better == "lower" else ("greater", -25.0)
+    power = incr.power(Baseline.mean(20, 20), plan_of, metric="cost", **sizes).power
+    assert power == pytest.approx(
+        by_hand_on_the_difference(0.0, null, 400.0, 400.0, 40, 40, side), abs=1e-6
+    )
+
+
+def test_the_smallest_effect_of_a_ratio_is_refused_where_its_margin_exceeds_its_average():
+    guard = incr.ratio(
+        "paid", "orders", name="cost", role="guardrail", better="higher", margin_diff=3.0
+    )
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[guard])
+    sizes = {"n_control": 40, "n_treatment": 40}
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.mde(RATIO, plan_of, metric="cost", **sizes, power=0.8)
+    assert refused.value.field == "margin_diff"
+    v, n = RATIO.effective_variance, 40 * RATIO.eligible
+    expected = by_hand_on_the_difference(0.0, -3.0, v, v, n, n, "greater")
+    power = incr.power(RATIO, plan_of, metric="cost", **sizes).power
+    assert power == pytest.approx(expected, abs=1e-6)
+
+
+def test_the_model_refuses_a_prior_before_a_margin_above_the_average():
+    guard = incr.mean("cost", role="guardrail", better="higher", margin_diff=25.0, prior=GUESS)
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[guard])
+    sizes = {"n_control": 40, "n_treatment": 40}
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.mde(Baseline.mean(20, 20), plan_of, metric="cost", **sizes, power=0.8)
+    assert refused.value.field == "prior"
+
+
 def test_three_units_an_arm_are_planned_as_welchs_test_does():
     """4,000,000 simulated tests rejected in 0.7436. One Student's t says 0.805, the Normal 0.922."""
     plan_of = incr.Spec(control="control", arm="variant", metrics=[COST])
@@ -1779,9 +1818,6 @@ def test_whole_clusters_give_a_margin_on_the_difference_welchs_degrees_of_freedo
     ("better", "margin", "side", "null", "sizes", "target"),
     [
         ("lower", 5.0, "less", 5.0, (40, 40), 0.8),
-        ("higher", 25.0, "greater", -25.0, (40, 40), 0.8),  # a margin above control's average
-        # The same, where no effect is found in 0.734 and an increase of any size in less.
-        ("higher", 25.0, "greater", -25.0, (50, 5), 0.7),
     ],
 )
 def test_on_the_difference_the_smallest_effect_of_small_arms_has_the_power(

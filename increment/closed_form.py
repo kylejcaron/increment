@@ -30,6 +30,7 @@ SMALL_ARM = 30  # below this many units, what an arm's sample variance can be mo
 # Why no effect is the answer: the words of `NoEffect.reason`.
 NO_EFFECT = {
     "at_or_below_null_power": "the test rejects this often when nothing changed",
+    "at_or_below_margin_power": "the test rejects this often when the truth lies at the margin",
     "unattainable": "no effect in this direction is found that often by arms this small",
     "unreliable_lift": "the lift would be too noisy for the analysis to report",
 }
@@ -494,7 +495,10 @@ class Effects:
     def check_null(self, reached: float) -> None:
         """Refuse when the null itself is rejected as often as asked."""
         if self.nearest == self.model.null_lift / self.model.uptake:
-            self.refuse("at_or_below_null_power", reached=reached)
+            reason = (
+                "at_or_below_margin_power" if self.model.test.null else "at_or_below_null_power"
+            )
+            self.refuse(reason, reached=reached)
 
     def farthest(self) -> float:
         """The last lift that is tried."""
@@ -535,33 +539,9 @@ class Effects:
             # past the peak a larger decrease is harder to find
             at_peak = math.expm1(math.log1p(model.null_lift) - peak) / model.uptake
             best = max(best, at_peak)
-        elif model.test.scale == "diff" and not model.rate and model.null_lift < -1.0:
-            # An increase multiplies treatment's spread: past 1 + L = (b / a) / (-null_lift - 1),
-            # with a and b the two terms at no effect, a larger one is harder to find.
-            control, treatment = self.arms.analysed
-            turn = treatment / control / (-model.null_lift - 1.0) - 1.0
-            best = min(best, max(turn, 0.0))
-            # A look leaves skewed units out, more as the spread changes: its peak is then not there.
-            if model.chance is not None and self.power(best) < model.target:
-                best = self._highest()
         if (most := self.power(best)) < self.model.target:
             self.refuse("unattainable", reached=most)
         return best
-
-    def _highest(self) -> float:
-        """An increase with the power asked for, else the one found with the most."""
-        low, high = 0.0, math.log1p(self.farthest())
-        # Whole units left out make small steps in the power: a coarse grid finds its one hump, and
-        # finer ones around the best point climb it to within such a step.
-        for _ in range(4):
-            tried = np.expm1(np.linspace(low, high, 17)).tolist()
-            powers = [self.power(lift) for lift in tried]
-            passing = (at for at, power in enumerate(powers) if power >= self.model.target)
-            at = next(passing, int(np.argmax(powers)))
-            if powers[at] >= self.model.target:
-                break
-            low, high = math.log1p(tried[max(at - 1, 0)]), math.log1p(tried[min(at + 1, 16)])
-        return tried[at]
 
     def refuse(self, reason: str, **details: object) -> NoReturn:
         """Say that no effect is the answer."""
