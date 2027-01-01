@@ -195,6 +195,7 @@ arm sizes: consistent with each unit drawn on its own at these shares
 | `incr.Encouragement` | looks (`sequential=`), `incr.Observational` with adjustment or clusters, and a table with a row per user and day (`date=`) |
 
 - **How much.** With three million users in DuckDB a median took 0.4 GB of memory, a mean with two covariates 1.9 GB, a mean with one covariate no more than any total. With 14 million users and twelve covariates it was 15 GB and 14 seconds.
+- **Whole clusters.** With `cluster=`, a covariate, one or several, fetches a row per cluster, not per user; a summary keeps those rows.
 - **One such metric makes the whole call fetch.** The row then holds the columns of every metric in the call. Ask for it in a call of its own; metrics that are judged together need one call.
 - **To stay with totals,** use one covariate, such as a model's prediction made from the others, or a conversion over a limit in place of a percentile.
 - [Sizing](planning.md) from a warehouse fetches at most 100,000 users; beyond that it asks for totals, but for a percentile, several covariates, clusters and uptake.

@@ -1544,3 +1544,42 @@ def test_a_baseline_prints_what_a_user_would_type():
     assert "icc=0.1, cluster_size_cv=0.5" in repr(CLUSTERS)
     past = Baseline.from_data(pl.DataFrame({"won": [0, 1, 0, 0] * 5}), incr.conversion("won"))
     assert repr(past) == "Baseline(rate=0.25, pilot_units=20)"  # a rate is planned as it is
+
+
+@pytest.mark.parametrize("saved", [False, True])
+@pytest.mark.parametrize(
+    ("metric", "field"),
+    [(incr.mean("y"), "data"), (incr.mean("y", covariate="x"), "covariate")],
+)
+def test_a_summary_of_whole_stores_is_refused_as_a_pilot_not_read_as_users(
+    metric, field, saved, tmp_path
+):
+    rng = np.random.default_rng(8)
+    store = np.repeat(np.arange(40), 50)
+    x = rng.normal(10.0, 2.0, store.size)
+    pilot = pl.DataFrame(
+        {
+            "store": store,
+            "arm": np.where(store % 2 == 0, "t", "c"),
+            "x": x,
+            "y": 10.0 + 0.5 * x + rng.normal(0.0, 1.0, store.size),
+        }
+    )
+    summary = incr.summarize(
+        pilot,
+        metrics=[incr.mean("y")],
+        arm="arm",
+        control="c",
+        design=incr.Randomized(cluster="store"),
+    )
+    if saved:
+        summary.save(tmp_path / "s.json")
+        summary = incr.load(tmp_path / "s.json")
+    with pytest.raises(Unsupported) as caught:
+        Baseline.from_data(summary, metric, control="c")
+    assert (caught.value.code, caught.value.field) == ("unsupported", field)
+    if field == "data":  # the table alone would be planned as if its users were assigned
+        stores = incr.Randomized(cluster="store")
+        assert f"design={stores!r}" in caught.value.route
+        by_store = Baseline.from_data(pilot, metric, arm="arm", control="c", design=stores)
+        assert "icc=" in repr(by_store)

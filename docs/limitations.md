@@ -25,7 +25,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | the same with half zeros, 60 an arm | 76% | yes |
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
-| a covariate with 10 stores an arm of very different sizes | 93% | no |
+| a covariate with 10 stores an arm of very different sizes | 93% | yes, below 40 stores |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
 | a switchback in four stores | 87% | yes, below 20 stores |
 | the same, with the order drawn at 0.8 and not 0.5 | 59% | the same note |

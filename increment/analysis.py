@@ -1,7 +1,6 @@
 """The one entry: what was declared and the data go in, a result comes out, or first a summary."""
 
 from collections.abc import Iterable, Sequence
-from dataclasses import replace
 from typing import Never, Unpack
 
 from increment import __version__, _units, compare
@@ -16,7 +15,7 @@ from increment.result import Result, result_row
 from increment.sample_ratio import check_all, notes_on
 from increment.segments import many_segments, skewed_segments, small_groups
 from increment.spec import Spec, Unsplit, check_names, now
-from increment.summary import Summary
+from increment.summary import Summary, with_clusters
 
 PLAIN = ("randomized", "mean", "ratio", "conversion")  # the words the core itself serves
 
@@ -177,11 +176,7 @@ def _declared(data: object, spec: Spec | None, **given: object) -> Spec:
         return spec
     if spec.metrics is None:
         spec = spec.adding(metrics=data.metrics)
-    column, design = data.columns.get("cluster"), spec.design
-    # The clusters the summary was made of, whatever the metrics: every rule reads them.
-    if column and design.kind == "randomized" and design.cluster is None:
-        spec = spec.replace(design=replace(design, cluster=column))
-    return spec
+    return with_clusters(spec, data)
 
 
 def _planned(previous: Result, spec: Spec | None, **given: object) -> Spec:

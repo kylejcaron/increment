@@ -278,6 +278,14 @@ def units_of(sums: Moments) -> int:
     return sums.n if sums.units is None else sums.units
 
 
+def with_clusters(spec: Spec, summary: Summary) -> Spec:
+    """The spec with the clusters a summary was made of, whatever the metrics: every rule reads them."""
+    column, design = summary.columns.get("cluster"), spec.design
+    if column and design.kind == "randomized" and design.cluster is None:
+        return spec.replace(design=replace(design, cluster=column))
+    return spec
+
+
 def uptake_of(spec: Spec) -> tuple[str, int | None] | None:
     """The column of who took up an encouragement, and the days in which it counts."""
     column = getattr(spec.design, "uptake", None)

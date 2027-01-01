@@ -3,6 +3,7 @@ costs a row, and the notes. The numbers are R's, as in tests/test_compare.py."""
 
 import json
 import math
+import warnings
 
 import numpy as np
 import polars as pl
@@ -10,6 +11,7 @@ import pytest
 from scipy import stats
 
 import increment as incr
+from increment import least_squares
 
 from .test_compare import STORE, USER_S, USER_X, USER_Y
 
@@ -284,13 +286,15 @@ def test_more_gaps_in_treated_stores_are_noted():
     assert note.details["p_value"] == pytest.approx(expected, rel=1e-9)
 
 
-def test_every_treated_store_lacking_a_covariate_is_noted_at_its_exact_chance():
-    data = drawn(7, users=4).with_columns(
+@pytest.mark.parametrize(("stores", "chance"), [((7, 7), 2 / 3432), ((10, 4), 1 / 1001)])
+def test_every_treated_store_lacking_a_covariate_is_noted_at_its_exact_chance(stores, chance):
+    """Arms of one size have a mirror that is as far apart."""
+    data = drawn(stores, users=4).with_columns(
         gappy=pl.when(pl.col("arm") == "t").then(None).otherwise("x")
     )
     result = analyze(incr.mean("y", covariate="gappy", covariate_missing="mean"), data=data)
     (note,) = [one for one in result.notes if one.code == "covariate_gaps_differ_by_arm"]
-    assert note.details["p_value"] == pytest.approx(2 / math.comb(14, 7), rel=1e-9)
+    assert note.details["p_value"] == pytest.approx(chance, rel=1e-9)
 
 
 def test_a_gap_note_counts_every_unit_of_a_store_whatever_its_outcome_from_a_table_and_a_summary():
@@ -441,3 +445,27 @@ def test_a_file_whose_cluster_rows_do_not_add_up_is_refused(tmp_path, edit):
     path.write_text(json.dumps(text))
     with pytest.raises(incr.IncrementError):
         incr.load(path)
+
+
+def test_a_file_from_before_clusters_kept_their_rows_is_refused_when_a_covariate_needs_them(
+    tmp_path,
+):
+    path = tmp_path / "summary.json"
+    _saved_summary(STORES, path)
+    text = json.loads(
+        path.read_text(),
+        object_hook=lambda one: {name: of for name, of in one.items() if name != "by_cluster"},
+    )
+    path.write_text(json.dumps(text))
+    with pytest.raises(incr.Unsupported):
+        incr.analyze(incr.load(path), control="c")
+
+
+def test_a_store_alone_in_a_direction_gives_no_error_and_no_warning():
+    # The third store is the only one with a value in the second direction, so it fits alone.
+    z = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    totals, weights = np.array([1.0, 5.0, 2.0]), np.array([1.0, 2.0, 1.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fit = least_squares.in_totals(z, totals, weights, np.array([0.0, 1.0]))
+    assert fit.alone and math.isnan(fit.df)

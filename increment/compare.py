@@ -451,8 +451,7 @@ def over_cluster_rows(
     positive = weights > 0
     top = float(np.abs(numerators[positive] / weights[positive]).max()) if positive.any() else 1.0
     power = math.frexp(top or 1.0)[1]  # by a power of two, which rounds nothing
-    scaled = [np.ldexp(column, -np.frexp(np.abs(column).max())[1]) for column in columns.T]
-    z = np.column_stack([~treated, treated, *scaled]).astype(float)
+    z = np.column_stack([~treated, treated, *columns.T]).astype(float)
     contrast = np.zeros(z.shape[1])
     contrast[:2] = -1.0, 1.0
     fit = least_squares.in_totals(z, np.ldexp(numerators, -power), weights, contrast)
