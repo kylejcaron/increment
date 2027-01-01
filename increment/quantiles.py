@@ -637,7 +637,7 @@ def _refuse_lift(
         if pilot.tied:
             reason = "for values recorded this coarsely the plan cannot tell what size would do"
             if request.test.null:  # a guard: its lift was not the user's to move
-                route = "margin_lift=<a larger one>"
+                route = written(request.metric, "margin_lift=<a larger one>") + " in the spec"
     refuse(
         "out_of_range",
         field="lift",
