@@ -41,7 +41,7 @@ A text column is a category; a number or true/false is a number. Cast a store nu
 
 `"indicator"` is safe with few gaps, too. If only one or two users have a gap, or one user of a small arm, "was missing" would be about that user alone. They then keep the average, or the most common level of a category, and a note says so.
 
-In a warehouse one number as covariate needs only totals. Several, a category or `"indicator"` [fetch a row per user](warehouse.md).
+In a warehouse one number as covariate needs only totals. Several, a category, `"indicator"` or any covariate with `cluster=` [fetch a row per user](warehouse.md).
 
 `trend=`, percentiles, and `method="exact"` take no covariate.
 
