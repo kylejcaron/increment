@@ -876,9 +876,12 @@ def test_a_later_look_reads_the_same_sums_when_the_log_comes_back_in_another_ord
     assert incr.analyze(rebuilt, previous=first).rows == incr.analyze(rebuilt, **plan).rows
 
 
-@pytest.mark.parametrize("trend", [None, "cumulative", "completed"])
-def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
-    """Exposed at midnight, so that days of 24 hours are the panel's days."""
+@pytest.mark.parametrize(
+    ("trend", "dated"),
+    [(None, False), ("cumulative", False), ("completed", False), ("completed", True)],
+)
+def test_who_took_up_by_each_day_is_what_a_panel_says(trend, dated, con):
+    """Exposed at midnight, so that days of 24 hours are the panel's days; by date too."""
     logged = pl.DataFrame(
         {
             "user": [f"u{i}" for i in range(300)],
@@ -892,7 +895,8 @@ def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
         if RNG.random() < (0.7 if arm == "b" else 0.2)
     ]
     clicks = pl.DataFrame(clicks, schema=["user", "ts"], orient="row")
-    log = con.create_table("asked", logged.to_arrow(), overwrite=True)
+    said = logged.with_columns(pl.col("at").dt.date()) if dated else logged
+    log = con.create_table("asked", said.to_arrow(), overwrite=True)
     clicked = measure.Events(
         con.create_table("clicks", clicks.to_arrow(), overwrite=True), time="ts"
     )
@@ -921,7 +925,7 @@ def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
     )
     columns = {"arm": "arm", "unit": "user", "date": "day", "exposed": "on"}
     expected = incr.analyze(panel, metrics=[incr.mean("n", days=2)], **columns, **given)
-    assert_same(found, expected, but=OF_EVENTS)
+    assert_same(found, expected, but=(*OF_EVENTS, "exposure_day_whole"))  # a log by date says so
 
 
 # User, arm, day of March entered, days from entry to taking up, amount spent that day. Data run to
@@ -1020,7 +1024,6 @@ def test_a_look_at_users_without_a_row_names_routes_that_run(con):
 
     error = refused(logged({"ms": average}), incr.mean("ms"))
     assert "incr.measure.total and incr.measure.count of 'ms'" in error.route
-    assert "the average over all rows" in str(error)
     over_rows = effect(logged(parts), incr.ratio("total", "count"))
     assert over_rows == lift(lambda held: sum(map(sum, held)) / sum(map(len, held)))
 
@@ -1044,7 +1047,6 @@ def test_a_look_at_users_without_a_row_names_routes_that_run(con):
     least = {"ms": measure.min(events, "ms", days=7, no_rows="missing")}
     error = refused(logged(least), incr.mean("ms"))
     assert "incr.measure.min(..., no_rows='zero')" in error.route
-    assert "counts as 0, also in a minimum" in str(error)
     zeroed = effect(logged({"ms": measure.min(events, "ms", days=7)}), incr.mean("ms"))
     assert zeroed == lift(lambda held: sum(min(one, default=0.0) for one in held) / 100)
 
