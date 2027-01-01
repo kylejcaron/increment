@@ -97,6 +97,7 @@ class Metric:
     fn: Callable | None = None  # custom only
     takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
     index: Indexed | None = None  # long_term only
+    follows: str | None = None  # funnel only: the step before this one, which it counts after
     # The author's words on what it measures, shown beside it; no number depends on them.
     description: str | None = field(default=None, compare=False)
 
@@ -299,9 +300,13 @@ def funnel(
     """
     if others:
         option, value = next(iter(others.items()))
-        route = "the window on the step's measure: incr.measure.occurred(<events>, days=7)"
-        reason = "a funnel takes no such option"
-        refuse("unsupported", field=option, value=value, route=route, reason=reason)
+        if option == "days":
+            route = "the window on the step's measure: incr.measure.occurred(<events>, days=7)"
+            reason = "a funnel takes no window"
+            refuse("unsupported", field=option, value=value, route=route, reason=reason)
+        allowed = tuple(signature(funnel).parameters)[:-1]
+        route = f"without {option}="
+        refuse("invalid_option", field=option, value=value, allowed=allowed, route=route)
     if len(steps) < 2 or len(set(steps)) != len(steps):
         route = "funnel('<step>', '<later step>', ...) with two or more different steps"
         refuse("invalid_option", field="steps", value=steps, route=route)
@@ -309,6 +314,7 @@ def funnel(
     shares = [conversion(name, **options) for name in steps[:-1]]
     last = {"role": role, "better": better, "margin_lift": margin_lift, "margin_diff": margin_diff}
     shares.append(conversion(steps[-1], **last, **options))
+    shares = [replace(one, follows=steps[at - 1]) if at else one for at, one in enumerate(shares)]
     pairs = zip(steps, steps[1:], strict=False)
     rates = [ratio(later, earlier, **options) for earlier, later in pairs]
     return (*shares, *rates)
@@ -521,7 +527,7 @@ def as_call(metric: Metric) -> dict[str, object]:
     found |= dict(zip(own, metric.columns, strict=False)) | {"name": metric.name}
     if metric.adjusted:
         found["covariate"] = list(metric.covariates)
-    options = [one for one in fields(metric) if one.kw_only]
+    options = [one for one in fields(metric) if one.kw_only and one.name != "follows"]
     if metric.index is not None:  # `long_term` sets it itself
         options = [one for one in options if one.name != "covariate_missing"]
     held = {one.name: getattr(metric, one.name) for one in options}

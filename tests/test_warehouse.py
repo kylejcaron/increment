@@ -2801,5 +2801,14 @@ def test_a_step_that_cannot_be_read_in_order_is_refused(funnel_con, build):
         _funnel_data(funnel_con, build(funnel_con))
 
 
+@pytest.mark.integration
+def test_a_funnel_whose_later_step_does_not_follow_the_one_before_is_refused(funnel_con):
+    measures = _steps(funnel_con)
+    measures["carted"] = measure.occurred(_ev(funnel_con), days=7, where=_.kind == "cart")
+    funnel = incr.funnel("viewed", "carted", "bought")
+    with pytest.raises(IncrementError):
+        incr.analyze(_funnel_data(funnel_con, measures), control="a", metrics=funnel)
+
+
 def _ev(con: object) -> measure.Events:
     return measure.Events(con.table("funnel_events"), time="ts")

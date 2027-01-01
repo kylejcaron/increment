@@ -13,6 +13,7 @@ import ibis
 from increment.analysis import needs_of
 from increment.cells import TAKEN, UPTAKE
 from increment.errors import refuse
+from increment.metrics import Metric
 from increment.segments import split_by
 from increment.spec import Spec
 from increment.stored import TAKEN_DAY, connection
@@ -714,11 +715,24 @@ def refuse_relabelled(cluster: str, units: int) -> None:
         refuse("varying_unit", field="cluster", value=cluster, route=route, details=details)
 
 
+def check_chain(said: Exposures, metric: Metric) -> None:
+    """A funnel's later step is a measure made after the step before it, or it is refused."""
+    if metric.follows is None:
+        return
+    name, earlier = metric.columns[0], metric.follows
+    if name not in said.measures or said.measures[name].follows != earlier:
+        route = f"measures={{{name!r}: incr.measure.occurred(<events>, after={earlier!r})}}"
+        reason = "a funnel's later step must be a measure made after the step before it"
+        refuse("invalid_option", field="metrics", value=name, route=route, reason=reason)
+
+
 def unit_table(said: Exposures, spec: Spec | None, keep: Iterable[str]) -> object:
     """The table behind `Exposures.units`, its columns under the user's names."""
     cluster = uptake = None
     names = [*said.measures, *keep]
     if spec is not None:
+        for metric in spec.metrics or ():
+            check_chain(said, metric)
         needs = needs_of(said, spec).values()
         cluster, uptake = (getattr(spec.design, name, None) for name in ("cluster", "uptake"))
         names = [name for metric in spec.metrics or () for name in metric.columns]
