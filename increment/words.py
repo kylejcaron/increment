@@ -220,8 +220,7 @@ ADVICE = {
     "no_units": "Wait for units, or leave out this arm, segment or day.",
     "too_few_units": "Wait for more units, or merge small segments.",
     "unknown_spread": "Give the arm's sd, the sample's standard deviation of its units.",
-    "weak_denominator": "Wait for more units, or split into fewer segments; or check the "
-    "denominator's column.",
+    "weak_denominator": "Wait for more units or windows; or check the denominator's column.",
     "zero_denominator": _NUMERATOR,
     "nonpositive_denominator": _NUMERATOR,
     "too_few_for_quantile": "Wait for more units, or take a quantile nearer the median.",

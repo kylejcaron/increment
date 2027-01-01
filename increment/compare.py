@@ -776,6 +776,8 @@ def adjusted_notes(reading: Reading, rows: Iterable[Row]) -> list[Note]:
         # A switchback has no moments of units, and notes of its own.
         if metric is None or not (reading.moments and (row.lift or row.diff)):
             continue
+        if row.reason == "weak_denominator":  # it shows no interval to be narrow
+            continue
         arms = [
             reading.moments[Slice(key.metric, arm, key.segment, key.date)]
             for arm in (reading.control, key.arm)

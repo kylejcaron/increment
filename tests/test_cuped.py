@@ -785,6 +785,18 @@ def test_one_covariate_beside_a_small_arm_is_noted():
         analyze(incr.mean("y", covariate="x"), data=data, design=design), "adjusted_small_arm"
     )
     assert note.details["rows"] == 2  # of assignment, and on takers
+    # Each denominator lies 2.6 errors above zero: at 1% the row shows no interval to be narrow.
+    shaky = pl.DataFrame(
+        {
+            "arm": ["c"] * 10 + ["a"] * 10,
+            "y": [2, 4, 6, 8, 10, 0, 0, 0, 0, 0] + [15, 20] + [0] * 8,
+            "w": [2] * 5 + [0] * 5 + [5, 5] + [0] * 8,
+            "x": [2] * 5 + [0] * 4 + [1] + [5, 5] + [0] * 7 + [1],
+        }
+    )
+    for alpha, noted in ((0.05, ["a"]), (0.01, [])):
+        result = analyze(incr.ratio("y", "w", covariate="x"), data=shaky, alpha=alpha)
+        assert [note.arm for note in small(result, "adjusted_small_arm")] == noted
 
 
 def converted(control, treatment, units):
