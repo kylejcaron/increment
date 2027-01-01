@@ -65,7 +65,7 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 ### Segments
 
 - About 10% of the segments reported as changed are false alarms, if values are close to normal. With revenue-like values and 900 against 100 users in each of ten segments, some segment is reported in 34% of experiments without any effect; with 180 against 20, in 50%.
-- The test for a difference between segments takes a segment's error as known where it is shared with other segments, as with a long-term effect from a surrogate index, and where a table gives no `log_lift_df` or `diff_df`.
+- The test for a difference between segments takes a segment's error as known where it is shared with other segments, as with a long-term effect from a surrogate index, and where a table or a result saved before this release gives no `log_lift_df` or `diff_df`.
 - With ten segments of 5 users an arm and no effect, the test for a difference finds one in 4.6% of experiments.
 - A segment must be known before the experiment. A split by something the treatment changed compares unlike users.
 - Few segments hide real differences.
