@@ -262,15 +262,14 @@ incr.analyze(
 )
 ```
 ```text
-metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding   reason
-revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.0347    better    null
-bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        null          4.53e-06  no_worse  one_sided
-effects are lifts, relative to control; 95% intervals
+metric                    arm        control  treatment  effect  effect_lower  effect_upper  confidence  p_value   finding
+revenue_180d (predicted)  treatment  86.9728  91.0302    0.0467  0.0033        0.0919        0.95        0.0347    better
+bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        0.2392        0.9         4.53e-06  no_worse
+effects are lifts, relative to control
 decision: pass
 The verdict rests on a prediction of a long-term outcome, so it holds only under the conditions that the note on that metric's row states. Predicted: revenue_180d (predicted).
 revenue_180d (predicted) stays better unless the outcome's treatment-to-control ratio is more than 0.33% lower than the predicted one; for a change like those checked, allowing for what 5 past experiments cannot rule out, a new experiment's ratio lies between 0.43% lower and 1.4% higher than it; that is enough to flip it.
 arm sizes: consistent with each unit drawn on its own at these shares
-one_sided: the test looks one way, and the interval has only the end that it needs
 ...
 ```
 

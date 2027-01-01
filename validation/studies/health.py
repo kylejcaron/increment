@@ -7,7 +7,7 @@ import numpy as np
 from scipy import optimize, special, stats
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, Section, share, study
 
 LEVEL = 0.001  # the level of `arm_sizes`
 BLOCK = 200  # experiments drawn together
@@ -75,6 +75,9 @@ def _check_bound(counts: np.ndarray, bound: np.ndarray, plan: dict[str, float]) 
                 ("docs/differences.md", "1 false alarm in 1,000"),
             ),
             value=LEVEL,
+            tried="Nothing is wrong, tested over and over: how often is the split ever called wrong?",
+            right="0.1% or less",
+            verdict="right",
         ),
     },
 )
@@ -124,7 +127,12 @@ def _bad_splits(
     runs=4_000,
     figures={
         "one look": Figure(
-            "docs/guides/health.md", "bad splits found by chi-square, looked at once", "99 of 100"
+            "docs/guides/health.md",
+            "bad splits found by chi-square, looked at once",
+            "99 of 100",
+            tried="A broken split, tested a single time with once=True: how often is it found?",
+            right="99%",
+            verdict="right",
         ),
         "any time": Figure(
             "docs/guides/health.md",
@@ -157,3 +165,24 @@ def _pooled(cases: list[np.ndarray], runs: int) -> Measured:
         left[: len(hits)] = hits - value
         spread += runs * left.var(ddof=1)
     return Measured(value, math.sqrt(spread) / drawn)
+
+
+SECTIONS = (
+    Section(
+        "Health: how often is a good split of users between arms called broken?",
+        "We made up {runs} experiments with nothing wrong for each of six planned splits, from "
+        "50/50 to 15 equal arms. We tested the split again and again, up to 10 million users, "
+        "and show the worst of the six.",
+        (false_alarms,),
+    ),
+    Section(
+        "Health: how often is a broken split of users found?",
+        "We made up {runs} experiments of each kind with a broken split: 2 to 15 arms, 100 to "
+        "10 million users. Each is broken just enough that one standard test, run a single "
+        "time, finds it 99 times in 100.",
+        (power,),
+        "The default test lets you look as often as you like, and that has a price: the share "
+        "of the same broken splits it found was {any time}. So "
+        '"consistent" means that no fault is shown, not that there is none.',
+    ),
+)

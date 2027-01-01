@@ -8,7 +8,7 @@ import polars as pl
 from scipy.special import lambertw
 
 import increment as incr
-from validation._report import Figure, Measured, share, study
+from validation._report import Figure, Measured, Section, share, study
 
 PAGE = "docs/guides/looks.md"
 LIMITS = "docs/limitations.md"
@@ -265,6 +265,11 @@ _FALSE_ALARMS = {
     "exponential": "exponential values, 10% treated (a tenth of the runs)",
     "revenue": "90% zeros, 5% treated (a tenth of the runs)",
 }
+_TRIED = {
+    "normal": "No effect, 35% treated, bell-shaped values: how often is one ever reported?",
+    "exponential": "No effect, 10% treated, skewed values: how often is one ever reported?",
+    "revenue": "No effect, 5% treated, 9 users in 10 at zero: how often is one ever reported?",
+}
 
 
 @study(
@@ -277,6 +282,10 @@ _FALSE_ALARMS = {
             kind="at most",
             value=0.05,
             also=also,
+            # The row is the looks page's; the limitations print the same measurement.
+            tried=_TRIED[case] if page == "looks" else None,
+            right="5% or less" if page == "looks" else None,
+            verdict="right" if page == "looks" else None,
         )
         for case, values in _FALSE_ALARMS.items()
         for page, path, shown, also in (
@@ -317,6 +326,9 @@ def false_alarms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
                 (DIFFERENCES, "false alarms of 5 to 45%"),
                 (LATER, "where the arms lie otherwise"),
             ),
+            tried="No effect, 30% treated where half was planned: how often is one reported?",
+            right="5% or less",
+            verdict="a little high",
         ),
     },
 )
@@ -346,6 +358,9 @@ def other_shares(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "every one was called",
             value=1.0,
             also=((LIMITS, "2% to 25% treated"),),
+            tried="Share treated raised 2% to 25% as the metric grew, no effect: how often is one reported?",
+            right="5% or less",
+            verdict="far too high",
         ),
     },
 )
@@ -434,6 +449,9 @@ def small_change(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "sound experiments blocked where one arm's weekend users are dated Monday",
             "97 of 100",
             near="rests at the weekend",
+            tried="One arm's weekend users dated Monday: how often is a sound experiment blocked?",
+            right="0.1% or less",
+            verdict="far too high",
         ),
     },
 )
@@ -449,3 +467,48 @@ def weekend_job(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         data = _users(treated, rng.normal(10.0, 5.0, len(day)), np.where(late, monday, day))
         blocked += _mismatch(data, plan)
     return {"weekend": share(blocked, runs)}
+
+
+SECTIONS = (
+    Section(
+        "Looks: if you check again and again, do you see effects that aren't there?",
+        "We made up {runs} experiments without any effect (a tenth as many for rows 2 and 3), "
+        "planned for 200 users, and looked again and again while 5,000 arrived. The last row "
+        "has 3,000 users, planned for 500, with skewed values that rise by half, and looks "
+        "only for a fall.",
+        (false_alarms, other_shares),
+    ),
+    Section(
+        "Looks: how soon does a look tell you that a change did harm?",
+        "We made up {runs} canaries, where a small share of users gets the change, for each "
+        "case below: 5,000 users, 200 a day, and a look after every few users.",
+        (told,),
+        "Skewed values, like order sizes, cut in half: half of the canaries were reported worse "
+        "by user {exponential halved, 10%} with 10% treated, and by user "
+        "{exponential halved, 5%} with 5%. If those values all drop to zero, 10% treated: by "
+        "user {exponential dead}. Where 9 users in 10 buy nothing and all revenue is gone, 10% "
+        "treated: by user {revenue dead}. Where half of the buyers stop buying, 5% treated, "
+        "only {revenue halved, 5%} canaries were reported within the 5,000 users.",
+    ),
+    Section(
+        "Looks: may you change the share of users treated while the experiment runs?",
+        "We made up {runs} experiments or more without any effect, where the share treated "
+        "changed on the way. In the row below, 20,000 users came in four equal stages while "
+        "the metric grew by half, with 40 looks.",
+        (rollouts, late_change, small_change),
+        "So keep the share fixed. The share is also checked at the end of every day, and a "
+        "clear change blocks the result. Late or small changes mostly pass that check: it "
+        "noticed only {late} experiments where 10% treated for 3,000 users became 2% and then "
+        "18% for 500 each, and {seen} experiments of 5,000 users where 8% became 12%.",
+    ),
+    Section(
+        "Looks: what if one arm's users are written down a day or two late?",
+        "We made up {runs} sound experiments: two equal arms, four weeks, about 2,000 users a "
+        "day. A job that rests at the weekend dated one arm's Saturday and Sunday users on "
+        "Monday.",
+        (weekend_job,),
+        "Record the day a user entered, not the day the row was written. The block stays at "
+        "every later look: fix the dates, then start again with the same plan and without "
+        "previous=, which names the look before.",
+    ),
+)

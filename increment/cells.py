@@ -36,7 +36,8 @@ TAKEN = "(outcome of takers)"  # the metric's outcome where the unit took it up,
 
 # Why a number of a row is missing: the words of `Row.reason`, beside a custom statistic's own.
 REASONS = {
-    "nonpositive_mean": "an arm's mean is zero or below, so there is no lift",
+    "nonpositive_mean": "there is no estimate of the lift, because an arm's mean is zero or below "
+    "or nobody in control converted",
     "zero_variance": "an arm's values are all the same, so the lift has no error",
     "unreliable_lift": "an arm's value is too close to zero for its noise",
     "zero_relative_variance": "the lift has no error",
