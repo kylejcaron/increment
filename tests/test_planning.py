@@ -1644,6 +1644,18 @@ def test_a_pilot_shorter_than_the_plan_and_traffic_from_another_day_are_said():
     assert ("different_start" in codes[0], "different_start" in codes[1]) == (False, True)
 
 
+def test_one_table_of_midnights_in_a_zone_begins_on_one_day_as_traffic_and_as_baseline():
+    midnight = pl.col("day", "exposed_on").cast(pl.Datetime).dt.replace_time_zone("Europe/Berlin")
+    table = bought_log().with_columns(midnight)
+    plan = incr.power(
+        Baseline.from_data(table, BOUGHT, **DAILY_PLAN),
+        lift=0.06,
+        traffic=incr.Traffic.from_data(table, unit="user_id", date="day"),
+        weeks=2,
+    )
+    assert "different_start" not in [note.code for note in plan.notes]
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("picked", [1.0, 0.5])
 def test_clusters_still_waiting_are_not_clusters_without_a_value(picked):

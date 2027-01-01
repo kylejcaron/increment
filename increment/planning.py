@@ -43,6 +43,7 @@ from increment.errors import (
 from increment.metrics import Kinded, Metric, has_kind, written
 from increment.numerics import UNIT
 from increment.pilot import (
+    MOST_WEEKS,
     Entries,
     Pilot,
     entry_cut,
@@ -992,9 +993,12 @@ def _rested(
     notes = []
     if reason is not None or week != asked:
         if reason is None:
+            longer = f"read a past table of {asked} weeks"
+            if asked > MOST_WEEKS:
+                longer = f"a baseline holds at most {MOST_WEEKS} weeks"
             message = (
                 f"the baseline covers {week} of the plan's {asked} weeks, so its power may differ: "
-                f"read a past table of {asked} weeks"
+                f"{longer}"
             )
         else:
             used = "the whole past table" if week is None else f"week {week}"

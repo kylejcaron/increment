@@ -14,7 +14,7 @@ import numpy as np
 
 from increment import _units
 from increment.columns import absent, numbered, open_table
-from increment.days import MOST_DAYS, entry_line
+from increment.days import MOST_DAYS, _at_midnight, entry_line
 from increment.errors import check_number, keep, refuse, to_float
 from increment.reading import source_of
 from increment.summary import Summary
@@ -241,8 +241,11 @@ def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarr
     if not len(frame):
         _refuse_empty()
     column = frame[date]
-    if getattr(column.dtype, "time_zone", None):  # on its day in UTC, as a warehouse counts it
-        column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
+    if getattr(column.dtype, "time_zone", None):
+        if _at_midnight(column):  # days as written, as a baseline reads them; no count changes
+            column = column.dt.replace_time_zone(None)
+        else:  # on its day in UTC, as a warehouse counts it
+            column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
     line = entry_line(column, "date")
     day = line.number.astype(np.int64)
     unit_of = numbered(frame[unit])
