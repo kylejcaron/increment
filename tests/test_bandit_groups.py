@@ -1585,36 +1585,32 @@ def test_arms_spread_alike_over_a_property_have_no_weighed_note():
     assert weighed_notes(w) == []
 
 
-# (plan, size, arm, units, mean, constant?) cells: a constant cell has every value at its mean, an
-# alternating one has its values one up and one down in turn. Two arms, two plans, three sizes.
-NUMBER_SPLIT_25 = [
-    ("x", 1.0, "A", 70, 0.0, True),
-    ("x", 1.0, "B", 36, 1.1, True),
-    ("x", 2.0, "A", 79, 3.0, False),
-    ("x", 2.0, "B", 39, 0.4, True),
-    ("x", 3.0, "A", 29, 2.8, True),
-    ("x", 3.0, "B", 96, 2.4, True),
-    ("y", 1.0, "A", 89, 1.8, False),
-    ("y", 1.0, "B", 74, 0.8, True),
-    ("y", 2.0, "A", 49, 0.4, False),
-    ("y", 2.0, "B", 57, 1.7, False),
-    ("y", 3.0, "A", 49, 1.8, True),
-    ("y", 3.0, "B", 82, 0.9, True),
+# (plan, size, arm, units, mean, constant?) cells of a number goal split on size. A leads on s
+# (1.0 to 0.8) and B on l (0.65 to 0.5), so the sides do not join again. Each plan's values
+# alternate one up and one down. On each size A and B hold 160 units (A 120 on pro, B 120 on
+# free), so raking gives both plans equal weight. Each arm's mean is the same on pro and free.
+VARIANCE_SPLIT = [
+    ("pro", "s", "A", 120, 1.0, False),
+    ("free", "s", "A", 40, 1.0, False),
+    ("pro", "s", "B", 40, 0.8, False),
+    ("free", "s", "B", 120, 0.8, False),
+    ("pro", "l", "A", 120, 0.5, False),
+    ("free", "l", "A", 40, 0.5, False),
+    ("pro", "l", "B", 40, 0.65, False),
+    ("free", "l", "B", 120, 0.65, False),
 ]
 
-NUMBER_SPLIT_10 = [
-    ("x", 1.0, "A", 97, 0.6, False),
-    ("x", 1.0, "B", 115, 0.4, False),
-    ("x", 2.0, "A", 35, 2.1, False),
-    ("x", 2.0, "B", 33, 1.3, False),
-    ("x", 3.0, "A", 43, 1.0, False),
-    ("x", 3.0, "B", 102, 2.3, False),
-    ("y", 1.0, "A", 33, 0.4, False),
-    ("y", 1.0, "B", 113, 0.4, False),
-    ("y", 2.0, "A", 98, 2.6, True),
-    ("y", 2.0, "B", 42, 2.9, False),
-    ("y", 3.0, "A", 89, 0.8, False),
-    ("y", 3.0, "B", 52, 1.0, False),
+# Every cell is constant, so no arm has any spread and only the floor gives a variance. A leads
+# on s (1.0 to 0.5) and B on l (0.65 to 0.85).
+FLOOR_SPLIT = [
+    ("pro", "s", "A", 120, 1.0, True),
+    ("free", "s", "A", 40, 1.0, True),
+    ("pro", "s", "B", 40, 0.5, True),
+    ("free", "s", "B", 120, 0.5, True),
+    ("pro", "l", "A", 120, 0.65, True),
+    ("free", "l", "A", 40, 0.65, True),
+    ("pro", "l", "B", 40, 0.85, True),
+    ("free", "l", "B", 120, 0.85, True),
 ]
 
 
@@ -1627,24 +1623,56 @@ def number_split_table(cells):
     return dealt(rows, "plan", "size", goal="c")
 
 
-def test_a_number_split_keeps_the_groups_the_weighed_sides_support():
-    """Each plan splits on size, with different cut points, where the weighed sides support it."""
-    w = bandit_weights(number_split_table(NUMBER_SPLIT_25), **NUMBER, vary_by=["plan", "size"])
-
-    assert {one.segment for one in w.segments} == {
-        "plan=x & size<2",
-        "plan=x & size>=2",
-        "plan=y & 2<=size<3",
-        "plan=y & size<2",
-        "plan=y & size>=3",
-    }
+def side_cells(cells, size):
+    """(plan, arm, units, mean) cells of one size, as `number_moments` takes them."""
+    return [(plan, arm, n, mean) for plan, one, arm, n, mean, _ in cells if one == size]
 
 
-def test_a_number_split_with_the_weighed_variance_does_not_add_a_plan_split():
-    """Size alone splits the arms; plan's split is not accepted on these weighed sides."""
-    w = bandit_weights(number_split_table(NUMBER_SPLIT_10), **NUMBER, vary_by=["plan", "size"])
+def test_a_number_split_is_not_found_at_its_weighed_variance():
+    """A's difference over size is 1.0 - 0.5 = 0.5 and B's is 0.8 - 0.65 = 0.15: their gap is 0.35.
+    Each weighed mean has variance 1/120 on a side (a spread of 1 over an effective count of 120),
+    so the difference has variance 1/60 for each arm. Cochran's Q is 0.35^2 / (2/60) = 3.675, with
+    chance 0.055 on one degree of freedom: above the limit of 0.01, so no group. At a quarter of
+    the variance Q is 14.7, with chance 0.00013: below it, so a group would be found.
+    """
+    small, large = side_cells(VARIANCE_SPLIT, "s"), side_cells(VARIANCE_SPLIT, "l")
+    diff, var = {}, {}
+    for arm in ("A", "B"):
+        mean_s, var_s = number_moments(small, arm)
+        mean_l, var_l = number_moments(large, arm)
+        diff[arm] = mean_s - mean_l
+        var[arm] = var_s + var_l
+    assert diff["A"] == pytest.approx(0.5, abs=1e-9)
+    assert diff["B"] == pytest.approx(0.15, abs=1e-9)
+    assert var["A"] == pytest.approx(1 / 60, abs=1e-12)
+    q = (diff["A"] - diff["B"]) ** 2 / (var["A"] + var["B"])
+    assert chi2.sf(q, 1) == pytest.approx(0.0552, abs=1e-3)
+    assert chi2.sf(4 * q, 1) < 1e-3
 
-    assert {one.segment for one in w.segments} == {"size<3", "size>=3"}
+    w = bandit_weights(number_split_table(VARIANCE_SPLIT), **NUMBER, vary_by=["plan", "size"])
+
+    assert w.segments == ()
+
+
+def test_a_number_split_with_no_spread_is_found_at_the_floor():
+    """Every value is constant, so each weighed variance is 0 and the floor stands in for it: 1e-12
+    times the variance of all values, over an effective count of 120 on each side. A's difference
+    is 1.0 - 0.65 = 0.35 and B's is 0.5 - 0.85 = -0.35. Each arm's variance is two sides of
+    floor / 120, so Q = 0.7^2 / (4 floor / 120) = 14.7 / floor, with chance 0 on one degree of
+    freedom: the split on size is found, and no chance is NaN.
+    """
+    table = number_split_table(FLOOR_SPLIT)
+    floor = 1e-12 * np.var(table["c"].to_numpy())
+    diff_a, diff_b = 1.0 - 0.65, 0.5 - 0.85
+    var_a = var_b = 2 * floor / 120
+    q = (diff_a - diff_b) ** 2 / (var_a + var_b)
+    assert q == pytest.approx(14.7 / floor, rel=1e-9)
+    assert chi2.sf(q, 1) < 1e-12
+
+    w = bandit_weights(table, **NUMBER, vary_by=["plan", "size"])
+
+    assert {one.segment for one in w.segments} == {"size=l", "size=s"}
+    assert all(np.isfinite(chance) for chance in w.chance_right_pick.values())
 
 
 NO_SHARED_CELL = [
