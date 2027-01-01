@@ -165,7 +165,7 @@ shape: (3, 4)
 
 `w.arms` holds everybody's weights, as before. `w.to_frame()` puts them beside each group: its `segment`, its `units`, and each arm's weight. The row with an empty `segment` is everybody. The bandit found `plan=free` and `plan=pro`, and no split on `visits`, because each visit count buys alike within a plan.
 
-**Each user's weights.** `w.to_frame(users)` gives one row per unit: its columns, its `segment`, and each arm's weight. The example passes the first three users. `values="expected"` gives each group's expected value instead, which as above is a belief for steering, not an effect. `backend=` picks the library; by default it is the first installed of polars, pandas and pyarrow.
+**Each user's weights.** `w.to_frame(users)` gives one row per unit: its columns, its `segment`, and each arm's weight. The example passes the first three users. `values="expected"` gives each group's expected value instead, which as above is a belief for steering, not an effect. `backend=` picks the library. With no table passed, the default is the first installed of polars, pandas and pyarrow; with a table passed, it is that table's library.
 
 ```python
 import increment as incr
@@ -224,4 +224,4 @@ A plan of `gold` is in no group, so that unit gets everybody's weights.
 
 **Which call.** `incr.targeting.rule` is for a finished two-arm experiment: it fits one regression of the effect on the columns and checks it on users the fit never saw. `vary_by=` on a bandit is for one still running: it cuts the units by the values of each column and gives each cut its own weights. One fits a model; the other cuts values. [Targeting](targeting.md) has the same choice.
 
-**Limit.** What a group's chances are worth is in [limitations](../limitations.md#assignment-and-bandits).
+**Limit.** The limits of a bandit's weights are in [limitations](../limitations.md#assignment-and-bandits).
