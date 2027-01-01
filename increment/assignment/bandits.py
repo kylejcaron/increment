@@ -28,7 +28,6 @@ from increment.assignment.groups import (
     weighed_over,
     within_of,
 )
-from increment.assignment.spread import Weighed
 from increment.cells import Arms, Needs, Note, Slice
 from increment.columns import as_values, holds, open_table, spelling_route
 from increment.design import Sequential
@@ -234,27 +233,6 @@ class _Number(NamedTuple):
     sd: float
 
 
-class _Bandit(NamedTuple):
-    """The groups of `vary_by` with their weights and notes, the properties arms were handed out
-    by (none when none), and everybody's results weighed over those (None when none)."""
-
-    segments: tuple[BanditWeights, ...]
-    lacking: tuple[Note, ...]
-    flagged: tuple[str, ...]
-    on_goal: list[_Rate | _Number] | None
-    on_bar: list[_Rate | _Number] | None
-    raw: tuple[str, ...]  # the arms with results that everybody's weighing leaves raw
-
-
-def _weighed(w: Weighed, position: int, *, rate: bool) -> _Rate | _Number:
-    """An arm's weighed results as the weights read them: its effective count, then its mean."""
-    count = float(w.count[position])
-    mean = float(w.mean[position])
-    if rate:
-        return _Rate(count, mean * count)
-    return _Number(count, mean, float(np.sqrt(float(w.variance[position]) * count)))
-
-
 class _Averages(NamedTuple):
     """What is believed of every arm's true average on one metric; the arms are independent."""
 
@@ -309,18 +287,10 @@ def bandit_weights(
         keys, on_goal, on_bar = _results(arms, named)
     else:
         table = _table(arms, spec, given, named, bar, vary_by)
+        if vary_by is not None:
+            segments, table = _groups_of(table, lower=lower, bar=bar, vary_by=vary_by)
         keys, on_goal, on_bar = table.keys, table.on_goal, table.on_bar
         units, notes, unit = table.units, table.notes, table.unit
-        if vary_by is not None:
-            groups = _groups_of(table, lower=lower, bar=bar, vary_by=vary_by)
-            segments, notes = groups.segments, notes + groups.lacking
-            if groups.flagged:
-                on_goal, on_bar = groups.on_goal, groups.on_bar
-                message = WITHIN.format(properties=", ".join(groups.flagged))
-                if groups.raw:
-                    message += WITHIN_RAW.format(arms=", ".join(groups.raw))
-                details = {"properties": list(groups.flagged), "raw": list(groups.raw)}
-                notes += (Note("compared_within_property", message, details=details),)
     if on_bar and isinstance(on_bar[0], _Rate):
         _check_share(bar)
     return _weights_of(
@@ -399,10 +369,10 @@ def _groups_of(
     lower: bool,
     bar: tuple[str, str, float] | None,
     vary_by: Sequence[str],
-) -> _Bandit:
-    """The groups `find_groups` splits off by `vary_by`, each with the weights of its results,
-    a note for each property that some unit lacks, and everybody's results weighed over the
-    properties that arms were handed out by (§2.5).
+) -> tuple[tuple[BanditWeights, ...], "_TableResults"]:
+    """The groups `find_groups` splits off by `vary_by`, each with the weights of its results; and
+    the table with a note for each property that some unit lacks, and with its results weighed over
+    the properties that arms were handed out by, which a note names (§2.5).
     """
     rows, needs = table.rows, table.needs
     if rows is None or needs is None:
@@ -444,23 +414,14 @@ def _groups_of(
         left raw. Without a flagged property, `raw` itself and no arm."""
         if within is None:
             return raw, []
-        compared, got = weighed_over(
-            units,
-            arm,
-            outcomes,
-            rates,
-            np.array(compared_of(raw), dtype=np.intp),
-            within,
-            len(keys),
-        )
-        kept = set(compared.tolist())
-        left = [k for k in range(len(keys)) if k not in kept and any(one[k].n for one in raw)]
-        if not got:
-            return raw, left
+        have = np.array(compared_of(raw), dtype=np.intp)
+        compared, got = weighed_over(units, arm, outcomes, rates, have, within, len(keys))
         out = [list(one) for one in raw]
-        for metric_results, w, rate in zip(out, got, rates, strict=True):
-            for position, k in enumerate(compared):
-                metric_results[k] = _weighed(w, position, rate=rate)
+        for results, rate, one in zip(out, rates, got, strict=bool(got)):
+            by_arm = zip(compared, *(part.tolist() for part in one), strict=True)
+            for k, mean, var, n in by_arm:
+                results[k] = _Rate(n, mean * n) if rate else _Number(n, mean, math.sqrt(var * n))
+        left = [k for k in range(len(keys)) if k not in compared and any(one[k].n for one in raw)]
         return out, left
 
     def leading(units: np.ndarray) -> int:
@@ -481,12 +442,17 @@ def _groups_of(
     within = within_of(arm, props)
     outcomes = [found[metric.name][metric.outcome] for metric in metrics]
     rates = [metric.kind == "conversion" for metric in metrics]
-    everybody = None
-    left: list[int] = []
+    notes = table.notes + _lacking(properties)
     if within is not None:
         every = np.arange(arm.size)
         each, left = weighed(every, sums(every))
-        everybody = (each[0], None if bar_metric is None else each[1])
+        flagged, raw = list(within.names), [keys[k] for k in left]
+        message = WITHIN.format(properties=", ".join(flagged))
+        if raw:
+            message += WITHIN_RAW.format(arms=", ".join(raw))
+        details = {"properties": flagged, "raw": raw}
+        notes += (Note("compared_within_property", message, details=details),)
+        table = table._replace(on_goal=each[0], on_bar=each[1] if bar else None)
     groups = find_groups(arm, outcomes, rates, enough, props, leading, within)
     weights = []
     for when, mask in groups:
@@ -510,10 +476,7 @@ def _groups_of(
             if name in when
         }
         weights.append(replace(group, segment=key_of(ordered), when=ordered))
-    on_goal, on_bar = (None, None) if everybody is None else everybody
-    flagged = () if within is None else within.names
-    raw = tuple(keys[k] for k in left)
-    return _Bandit(tuple(weights), _lacking(properties), flagged, on_goal, on_bar, raw)
+    return tuple(weights), table._replace(notes=notes)
 
 
 def _truth_labels(values: np.ndarray) -> np.ndarray:

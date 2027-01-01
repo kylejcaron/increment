@@ -21,13 +21,6 @@ class Weighed(NamedTuple):
     count: np.ndarray
 
 
-class UnitCells(NamedTuple):
-    """The combinations of bins that occur: each unit's cell, and each property's bin per cell."""
-
-    of: np.ndarray
-    bins: list[np.ndarray]
-
-
 def handed_out_by(code: np.ndarray, arm: np.ndarray, arms: int) -> bool:
     """Whether arm and bin are dependent in the table of units, by Pearson's chi-square under FLAG.
 
@@ -36,39 +29,23 @@ def handed_out_by(code: np.ndarray, arm: np.ndarray, arms: int) -> bool:
     units leave the test and it is tested again; a flag at any round stands, so that an arm with a
     few units cannot hide a dependence the other arms show.
     """
-    while True:
-        counts = np.bincount(arm, minlength=arms)
-        live = np.flatnonzero(counts)
-        table, kept = _flag_table(code, arm, arms)
-        if _dependent(table):
-            return True
-        if live.size <= 2 or kept == 1:
-            return False
-        leaving = arm != live[np.argmin(counts[live])]
-        code, arm = code[leaving], arm[leaving]
-
-
-def _dependent(table: np.ndarray) -> bool:
-    """Whether the table's arms and bins are dependent: Pearson's chi-square under FLAG."""
-    # an arm left with no unit has no expected count: the table does not show the dependence
-    if table.shape[0] < 2 or table.shape[1] < 2 or (table.sum(axis=0) == 0).any():
-        return False
-    expected = np.outer(table.sum(axis=1), table.sum(axis=0)) / table.sum()
-    chi = ((table - expected) ** 2 / expected).sum()
-    return bool(special.chdtrc((table.shape[0] - 1) * (table.shape[1] - 1), chi) < FLAG)
-
-
-def _flag_table(code: np.ndarray, arm: np.ndarray, arms: int) -> tuple[np.ndarray, float]:
-    """The bins and arms the flag is tested on, and the share of units in the bins that stay."""
     width = int(code.max()) + 1
     table = np.bincount(code * arms + arm, minlength=width * arms).reshape(width, arms)
-    table = table[:, table.sum(axis=0) > 0].astype(float)
-    table = table[table.sum(axis=1) > 0]
-    if table.size == 0:
-        return table, 0.0
-    share = table.sum(axis=0) / table.sum()
-    table = table[table.sum(axis=1) * share.min() >= MIN_EXPECTED]
-    return table, table.sum() / code.size
+    table = table[:, table.any(axis=0)].astype(float)
+    while True:
+        table = table[table.any(axis=1)]
+        share = table.sum(axis=0) / table.sum()
+        tested = table[table.sum(axis=1) * share.min() >= MIN_EXPECTED]
+        by_bin, by_arm = tested.sum(axis=1), tested.sum(axis=0)
+        # an arm left with no unit has no expected count: the table does not show the dependence
+        if min(tested.shape) > 1 and by_arm.all():
+            expected = np.outer(by_bin, by_arm) / tested.sum()
+            chi = ((tested - expected) ** 2 / expected).sum()
+            if special.chdtrc((tested.shape[0] - 1) * (tested.shape[1] - 1), chi) < FLAG:
+                return True
+        if table.shape[1] <= 2 or len(tested) == len(table):
+            return False
+        table = np.delete(table, np.argmin(table.sum(axis=0)), axis=1)
 
 
 def kept_cells(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) -> np.ndarray:
@@ -77,37 +54,24 @@ def kept_cells(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) 
     """
     nc = n[:, compared]
     keep = n.sum(axis=1) > 0
-    changed = True
-    while changed:
-        changed = False
+    before = None
+    while before != (before := keep.sum()):
         for b in bins:
             per = _by_place(_places(b[keep], nc.shape[1]), nc[keep], int(b.max()) + 1)
-            gone = keep & (per == 0).any(axis=1)[b]
-            if gone.any():
-                keep &= ~gone
-                changed = True
+            keep &= ~(per == 0).any(axis=1)[b]
     return keep
 
 
 def weights_of(
-    n: np.ndarray,
-    bins: Sequence[np.ndarray],
-    compared: np.ndarray,
-    keep: np.ndarray | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """The cells a set keeps, and each kept cell's weight for each compared arm.
+    n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray, keep: np.ndarray
+) -> np.ndarray:
+    """The weight of each cell of `keep` (`kept_cells`) for each compared arm.
 
-    `n` holds the set's units by cell and arm. The cells are those `kept_cells` keeps, unless the
-    caller has found them and passes them as `keep`. Then each compared arm's weights spread them
-    over each property's bins as the set's units are spread, in rounds that stop once settled or
-    after SWEEPS. The rows of the weights follow the cells kept.
+    `n` holds the set's units by cell and arm. Each compared arm's weights spread it over each
+    property's bins as the set's units are spread, in rounds that stop once settled or after
+    SWEEPS.
     """
-    if keep is None:
-        keep = kept_cells(n, bins, compared)
-    nc = n[:, compared]
-    if not keep.any():
-        return keep, np.empty((0, compared.size))
-    cells = nc[keep]
+    cells = n[keep][:, compared]
     target = n[keep].sum(axis=1)
     kept = [b[keep] for b in bins]
     shares = []
@@ -123,22 +87,18 @@ def weights_of(
         return mass / mass.sum(axis=0)
 
     w = np.ones(cells.shape)
-    first = None  # property 0's share at the last check's w, which the next sweep reuses
     for _ in range(SWEEPS):
         for i, t in enumerate(shares):
-            current = first if i == 0 and first is not None else share(i, cells * w)
+            current = share(i, cells * w)
             factor = np.divide(t[:, None], current, out=np.zeros_like(current), where=current > 0)
             w *= factor[kept[i]]
-        first = None
         if len(kept) == 1:
             break
         x = cells * w
-        now = [share(i, x) for i in range(len(kept))]
-        first = now[0]
-        worst = max(float(np.abs(s - t[:, None]).max()) for s, t in zip(now, shares, strict=True))
+        worst = max(np.abs(share(i, x) - t[:, None]).max() for i, t in enumerate(shares))
         if worst < SETTLED:
             break
-    return keep, w
+    return w
 
 
 def weigh(
@@ -152,14 +112,14 @@ def weigh(
     """Each compared arm's results over a set of units, weighted by `weights_of`; None if no cell is left.
 
     `n`, `s` and `q` hold by cell and arm the set's units, the sums of their outcomes and the sums
-    of the squares of their outcomes. `bins` gives each property's bin of each cell. `keep` is the
-    cells to weigh, as `kept_cells` found them, when the caller has them already.
+    of the squares of their outcomes. `bins` gives each property's bin of each cell. `keep` is what
+    `kept_cells` gives, where the caller has it.
     """
     if keep is None:
         keep = kept_cells(n, bins, compared)
-    _, w = weights_of(n, bins, compared, keep)
     if not keep.any():
         return None
+    w = weights_of(n, bins, compared, keep)
     counts = n[keep][:, compared]
     s, q = s[keep][:, compared], q[keep][:, compared]
     sw = (counts * w).sum(axis=0)
@@ -169,22 +129,15 @@ def weigh(
     return Weighed(mean, np.maximum(squares / sw**2, 0), sw**2 / sw2)
 
 
-def cells_of(codes: Sequence[np.ndarray]) -> UnitCells:
-    """The combinations of the properties' bins that occur among the units.
-
-    `codes` holds each property's bin of each unit, from 0. Cells are numbered in order of their
-    combined code.
+def cells_of(codes: Sequence[np.ndarray]) -> tuple[np.ndarray, list[np.ndarray]]:
+    """The combinations of the properties' bins that occur: each unit's, and each property's bin
+    in each. `codes` holds each property's bin of each unit, from 0.
     """
-    widths = [int(code.max()) + 1 for code in codes]
     cross = np.zeros(codes[0].shape, dtype=np.int64)
-    for code, width in zip(codes, widths, strict=True):
-        cross = cross * width + code
-    uniq, of = np.unique(cross, return_inverse=True)
-    bins, rest = [], uniq.copy()
-    for width in reversed(widths):
-        bins.append(rest % width)
-        rest //= width
-    return UnitCells(of, bins[::-1])
+    for code in codes:
+        cross = cross * (int(code.max()) + 1) + code
+    _, first, of = np.unique(cross, return_index=True, return_inverse=True)
+    return of, [code[first] for code in codes]
 
 
 def _places(bin_: np.ndarray, k: int) -> np.ndarray:
