@@ -197,12 +197,7 @@ def same(one: Measure, other: Measure) -> bool:
     return _key(one) == _key(other)
 
 
-def same_event(one: Measure, other: Measure) -> bool:
-    """Whether two measures read the same rows, whatever window and steps each one counts."""
-    return _event(one) == _event(other)
-
-
-def _event(one: Measure) -> tuple:
+def _key(one: Measure) -> tuple:
     return (
         one.kind,
         one.events.table.op(),
@@ -210,14 +205,12 @@ def _event(one: Measure) -> tuple:
         one.column,
         None if one.where is None else one.events.table.bind(one.where)[0].op(),
         one.missing,
-        one.no_rows,
         repr(one.promises),
+        one.first,
+        one.after,
+        one.pre_days,
+        None if one.follows is None else _key(one.follows),
     )
-
-
-def _key(one: Measure) -> tuple:
-    follows = None if one.follows is None else _key(one.follows)
-    return (*_event(one), one.first, one.after, one.pre_days, follows)
 
 
 def followed(named: Mapping[str, Measure], known: Mapping[str, Measure]) -> dict[str, Measure]:
@@ -225,10 +218,8 @@ def followed(named: Mapping[str, Measure], known: Mapping[str, Measure]) -> dict
     found = dict(named)
     for one in named.values():
         for step in earlier(one):
-            if any(same(step, other) for other in found.values()):
-                continue
-            name = next(name for name, other in known.items() if same(other, step))
-            found.setdefault(name, step)
+            if not any(same(step, other) for other in found.values()):
+                found[next(name for name, other in known.items() if same(other, step))] = step
     return found
 
 
