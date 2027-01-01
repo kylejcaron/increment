@@ -238,6 +238,18 @@ def test_a_bin_missing_an_arm_not_compared_stays():
     assert_weighed(got, expected_of(cell, arm, y, w, compared))
 
 
+def test_a_bin_with_no_unit_of_a_compared_arm_leaves_as_if_its_units_were_absent():
+    # the first property's value 2 is held by cell 3 alone, and only arm 2, not compared, is there
+    counts = np.array([[30, 10, 5], [10, 40, 5], [20, 5, 10], [0, 0, 8]], dtype=float)
+    bins = [np.array([0, 0, 1, 2]), np.array([0, 1, 0, 1])]
+    compared = np.array([0, 1])
+    keep, w = spread.weights_of(counts, bins, compared)
+    ref_keep, ref_w = spread.weights_of(counts[:3], [b[:3] for b in bins], compared)
+    assert keep.tolist() == [True, True, True, False]
+    assert ref_keep.all()
+    np.testing.assert_allclose(w, ref_w, rtol=1e-9)
+
+
 def test_no_cell_left_gives_none():
     # each bin holds one compared arm and not the other, so both bins leave
     cell, arm, y = per_unit([(0, 0, yes(3, 10)), (1, 1, yes(4, 10))])

@@ -82,9 +82,9 @@ def kept_cells(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) 
         changed = False
         for b in bins:
             per = _by_bin(b[keep], nc[keep], int(b.max()) + 1)
-            bad = (per.sum(axis=1) > 0) & (per == 0).any(axis=1)
-            if bad.any():
-                keep &= ~bad[b]
+            gone = keep & (per == 0).any(axis=1)[b]
+            if gone.any():
+                keep &= ~gone
                 changed = True
     return keep
 
