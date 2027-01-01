@@ -66,6 +66,7 @@ SECOND = ROW == 1  # the second row of the first unit, on its second day
 DAY_BY_DAY = [
     ("daily", {}, [(2, 1, 2, 2), (4, 3.5, 2, 4), (4, 4.5, 4, 7), (4, 5.5, 4, 5)]),
     ("daily", {"days": 2}, [(2, 1, 2, 2), (4, 3.5, 2, 4), (2, 6, 2, 8), (0, None, 2, 10)]),
+    ("daily", {"band": (0, 2)}, [(2, 1, 2, 2), (4, 3.5, 2, 4), (2, 6, 2, 8), (0, None, 2, 10)]),
     ("cumulative", {}, [(2, 1, 2, 2), (4, 4, 2, 6), (4, 8.5, 4, 10), (4, 14, 4, 15)]),
     ("cumulative", {"days": 2}, [(2, 1, 2, 2), (4, 4, 2, 6), (4, 7, 4, 7), (4, 7, 4, 12)]),
     # Days 1 and 2 after entry: a unit counts from its first.
