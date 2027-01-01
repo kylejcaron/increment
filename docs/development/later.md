@@ -9,7 +9,7 @@ The numbers come from simulated experiments with a known truth, a few hundred to
 | # | What | Why, measured | Where |
 |---|---|---|---|
 | 2 | Ratios with a noisy denominator: withhold the interval, or use one that holds | Coverage 0.93 to 0.94 at 400 per arm with 30% zeros in the denominator, 0.76 at 60 per arm with half zeros; the row carries a note but looks like any other | `compare.py` |
-| 3 | Switchbacks with coins and forecasts: the randomization test of means and conversions | A coin at 0.2 with 92% zeros covers 90.3%; a forecast at 8 units of one cycle at 0.8 covers 84.9% (2,000 experiments each) | switchback unit |
+| 3 | Switchbacks with coins, forecasts and ratios: the randomization test of means and conversions | A coin at 0.2 with 92% zeros covers 90.3%; a forecast at 8 units of one cycle at 0.8 covers 84.9% (2,000 experiments each); a ratio under paired orders at 8 units of one cycle at 0.8 covers 91.4% (993) | switchback unit |
 | 7 | Degrees of freedom of a ratio with several covariates | They depend on the unit the numerator is measured in | CUPED unit |
 | 8 | Propensity model solved to its optimum | 0.1 stops about 1e-6 short; the guide's first p-value moves by 2e-4 | observational unit |
 | 9 | Decisions under an observational design, and for paired or fixed-count switchbacks | They can never read `pass`, because arm sizes have no plan to be checked against | `plan.py` |

@@ -148,7 +148,7 @@ note: treatment: to get an interval for orders, run 2 cycles for each unit next 
 - from a small pilot of pairs: with 4 stores and 6 cycles it said 0.82 and the true power was 0.67 on average; with 12 stores 0.75, with 20 stores 0.79. Below 10 stores the plan carries the note `small_pilot`, which says how far off the size can be;
 - for a coin when a store has few windows: with 20 windows, 30% treated, 0.815 was claimed and 0.754 found; the plan then carries the note `few_windows`;
 - for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 to 0.89 and had 0.80. No note says so.
-- for a shared schedule, an order other than 0.5, or a fixed count, the formula's power was measured away from the test's; such a plan carries the note `power_off_test`:
+- for an order other than 0.5 at every size, a shared schedule below 20 blocks, a fixed count of one arm below 20 stores, or of several arms at every size, the formula's power was measured away from the test's; such a plan carries the note `power_off_test`:
 
 | Design | Planned | The test found |
 |---|---|---|
