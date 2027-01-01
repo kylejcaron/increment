@@ -63,8 +63,10 @@ def cut(
             diff = Effect(found.point, found.se, found.df)
             return Row(diff=diff, p_value=p, rejected=False, **{**known, "reason": TOO_FEW})
         lower, upper = ends
-        lift, unlifted = _redrawn_lift(found, redraws, ends, test)
-        known |= {"lift": lift, "extra": {**extra, "lift_reason": unlifted}}
+        if lift is not None:
+            base = float(found.control.level)
+            lift, unlifted = _redrawn_lift(lift.point, base, redraws, ends, test)
+            known |= {"lift": lift, "extra": {**extra, "lift_reason": unlifted}}
     sure = test.confidence(lower, upper, spent)
     diff = Effect(found.point, found.se, found.df, lower, upper, sure)
     rejected = p < test.level if redraws is None else _outside(test, lower, upper)
@@ -92,26 +94,22 @@ def _outside(test: Test, lower: float | None, upper: float | None) -> bool:
 
 
 def _redrawn_lift(
-    found: SwitchbackEstimate,
+    point: float,
+    level: float,
     redraws: Redraws,
     ends: tuple[float | None, float | None],
     test: Test,
-) -> tuple[Effect | None, str | None]:
-    """The lift with the ends of a redrawn test. Under an effect d, control's level is the pair's
-    average less the arm's share of it, so level + share·(centre − d) (§4.5)."""
-    level = found.control.level
-    if level <= 0:
-        return None, "nonpositive_mean"
-    point = float(found.centre / level)
-    share, centre = redraws.share, redraws.centre
-    low_end, high_end = ends
-    base = None if high_end is None else float(level) + share * (centre - high_end)
-    if base is not None and base <= 0:
-        return Effect(point), "nonpositive_mean"
-    low = None if low_end is None else low_end / (float(level) + share * (centre - low_end))
-    shown = test.shown(low, None if high_end is None else high_end / base)
-    sure = test.confidence(*shown, test.spent())
-    lift = Effect(point, None, found.control.df, *shown, sure)
+) -> tuple[Effect, str | None]:
+    """The lift with the ends of the difference (§2.6): under an effect d control's level is the
+    one measured, and the arm's share of what d falls short of the estimate."""
+    lifts = []
+    for end in ends:
+        base = level if end is None else level + redraws.share * (redraws.centre - end)
+        if base <= 0:
+            return Effect(point), "nonpositive_mean"
+        lifts.append(None if end is None else end / base)
+    shown = test.shown(*lifts)
+    lift = Effect(point, None, redraws.n - 1, *shown, test.confidence(*shown, test.spent()))
     return lift, "one_sided" if test.opens else None
 
 

@@ -1,5 +1,8 @@
 """A switchback's test over the schedules its design could have drawn, beside Student's t."""
 
+import itertools
+import math
+
 import numpy as np
 import polars as pl
 import pytest
@@ -36,6 +39,36 @@ def test_an_effect_is_ruled_out_where_every_order_and_students_t_rule_it_out():
     assert p_value(0.0) > stats.ttest_1samp(less, 0.0).pvalue
     for end, away in ((row.diff_lower, -1e-6), (row.diff_upper, 1e-6)):
         assert p_value(end + away) < 0.05 <= p_value(end - away)
+
+
+def test_uneven_orders_are_weighed_by_their_chance():
+    """Every schedule of five stores worked out by itself, with the order drawn at 0.7."""
+    law = Paired(shared=False, washout=0, observe=1, probability=0.7)
+    schedule = draw(law, units=list("abcde"), cycles=1, seed=9, control="control")
+    table = schedule.to_frame("polars").with_columns(step=0)
+    table = table.with_columns(y=pl.Series([3.0, 7.0, 1.0, 9.0, 4.0, 2.0, 6.0, 8.5, 2.5, 5.0]))
+    values = table["y"].to_numpy().reshape(5, 2)
+    ran = (table["arm"] != "control").to_numpy().reshape(5, 2)[:, 1]  # whether control came first
+
+    def statistic(y: np.ndarray, first: np.ndarray, effect: float) -> float:
+        less = np.where(first, (y[:, 1] - y[:, 0]) / 1.4, (y[:, 0] - y[:, 1]) / 0.6)
+        return (less.mean() - effect) / (less.std(ddof=1) / math.sqrt(5))
+
+    def p_value(effect: float) -> float:
+        treats = np.column_stack([~ran, ran])
+        seen, found, every = statistic(values, ran, effect), 0.0, 0.0
+        for order in itertools.product([True, False], repeat=5):
+            first = np.array(order)
+            y = values - effect * treats + effect * np.column_stack([~first, first])
+            chance = math.prod(0.7 if one else 0.3 for one in order)
+            every += chance
+            found += chance * (statistic(y, first, effect) >= seen - 1e-9)
+        return max(found / every, stats.t.sf(seen, 4))
+
+    for effect in (-4.0, -1.0, 0.0):
+        guard = incr.mean("y", role="guardrail", better="higher", margin_diff=max(-effect, 1e-12))
+        row = incr.analyze(table, design=schedule, metrics=[guard]).row()
+        assert row.p_value == pytest.approx(p_value(effect), rel=1e-6)
 
 
 def test_effects_that_one_likely_order_keeps_lie_in_the_interval():

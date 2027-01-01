@@ -26,7 +26,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
-| a ratio in a switchback of four stores | 86% | yes, below 20 stores |
+| a ratio in a switchback of four stores | 87% | yes, below 20 stores |
 | a ratio in a switchback of eight stores, with the order drawn at 0.8 and not 0.5 | 80% | the same note |
 | a coin at 0.2 with an event in 1 of 20 windows | 92% | yes, below 10 windows with an event |
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
