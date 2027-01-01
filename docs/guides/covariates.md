@@ -41,6 +41,49 @@ A text column is a category; a number or true/false is a number. Cast a store nu
 
 `"indicator"` is safe with few gaps, too. If only one or two users have a gap, or one user of a small arm, "was missing" would be about that user alone. They then keep the average, or the most common level of a category, and a note says so.
 
-In a warehouse one number as covariate needs only totals. Several, a category or `"indicator"` [fetch a row per user](warehouse.md).
+In a warehouse one number as covariate needs only totals. Several, a category, `"indicator"` or any covariate with `cluster=` [fetch a row per user](warehouse.md).
 
-Whole clusters, `trend=`, percentiles, and `method="exact"` take no covariate.
+`trend=`, percentiles, and `method="exact"` take no covariate.
+
+## Whole stores
+
+When whole stores are assigned, name them with `cluster=`. Each store's mean per user of the covariate then adjusts the estimate.
+
+```python
+import polars as pl
+
+import increment as incr
+
+shops = pl.DataFrame(
+    {
+        "variant": ["control"] * 12 + ["new"] * 12,
+        "store": [0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 7],
+        "spend": [12.0, 11.6, 8.1, 8.9, 10.2, 9.5, 8.6, 14.0, 11.2, 9.5, 10.0, 10.8]
+        + [10.3, 7.9, 10.4, 13.8, 14.8, 9.5, 10.2, 9.7, 13.6, 11.6, 11.7, 9.3],
+        "spend_before": [5.4, 4.6, 4.0, 4.4, 5.0, 4.9, 5.5, 7.2, 4.7, 3.3, 4.2, 5.2]
+        + [3.8, 2.1, 4.8, 6.1, 5.5, 3.3, 4.4, 4.2, 7.1, 5.3, 4.1, 3.6],
+    }
+)
+result = incr.analyze(
+    shops,
+    metrics=[incr.mean("spend", covariate="spend_before")],
+    arm="variant",
+    control="control",
+    design=incr.Randomized(cluster="store"),
+)
+print(result)
+```
+
+```text
+metric  arm  control  treatment  effect  effect_lower  effect_upper  p_value  finding
+spend   new  10.3667  11.0667    0.1124  -0.0156       0.2587        0.0731   inconclusive
+effects are lifts, relative to control; 95% intervals
+decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
+note: spend new: with 8 clusters in both arms, intervals can be too narrow
+```
+
+`control` and `treatment` are the plain averages, 6.8% apart; the effect of 11.2% is adjusted for what each store's users spent before.
+
+- Each arm needs 3 stores, and both arms together need 4 more than the number of covariates.
+- A covariate is a number: a category and `"indicator"` are refused. No note says that one arm has more gaps than the other, so check that yourself before you fill them with `"mean"` or `"zero"`.
+- `incr.summarize` and [sizing](planning.md) do not take a covariate with whole stores.

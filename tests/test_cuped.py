@@ -857,9 +857,8 @@ LOOKS = {"sequential": incr.Sequential(method="asymptotic"), "design": HALVES}
         (SEVERAL, LOOKS),
         (MARKED, LOOKS),
         (SEVERAL, {"design": incr.Encouragement(uptake="clicked")}),
-        (SEVERAL, {"design": incr.Randomized(cluster="where")}),
     ],
-    ids=["looks", "looks, marked", "encouragement", "clusters"],
+    ids=["looks", "looks, marked", "encouragement"],
 )
 def test_several_beside_what_they_do_not_serve_are_refused_before_any_data(metric, given):
     with pytest.raises(incr.Unsupported) as raised:

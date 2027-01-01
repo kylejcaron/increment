@@ -191,7 +191,7 @@ arm sizes: consistent with each unit drawn on its own at these shares
 | Only totals, whatever the number of users | A row per user, to the memory of your machine |
 |---|---|
 | means, conversions and ratios, also with a cap, `by=`, `cluster=` or a prior | `incr.quantile` and `incr.custom` |
-| one number as covariate, a gap filled with `"mean"` or `"zero"` | several covariates, a category, or `covariate_missing="indicator"` |
+| one number as covariate, a gap filled with `"mean"` or `"zero"` | several covariates, a category, `covariate_missing="indicator"`, or any covariate with `cluster=` |
 | `incr.Encouragement` | looks (`sequential=`), `incr.Observational` with adjustment or clusters, and a table with a row per user and day (`date=`) |
 
 - **How much.** With three million users in DuckDB a median took 0.4 GB of memory, a mean with two covariates 1.9 GB, a mean with one covariate no more than any total. With 14 million users and twelve covariates it was 15 GB and 14 seconds.

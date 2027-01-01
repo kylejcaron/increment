@@ -1,8 +1,9 @@
 """Rows adjusted for what was known of a unit before the experiment: `covariate=` on a metric.
 
 One number is the core's (`compare.py`): sums per arm serve it. Several, a category, and gaps that
-are marked are fitted here, all arms in one regression of the units. Section numbers are those of
-docs/development/methods/cuped.md.
+are marked are fitted here, all arms in one regression of the units. Where whole clusters were
+assigned, any covariate is fitted here, to the clusters' totals (`clusters.py`). Section numbers are
+those of docs/development/methods/cuped.md.
 """
 
 from collections.abc import Mapping, Sequence
@@ -27,8 +28,9 @@ from increment.cells import (
     note_on,
 )
 from increment.columns import among
+from increment.cuped import clusters
 from increment.cuped.columns import Columns, Unfit, columns
-from increment.cuped.regression import Regression, fit
+from increment.cuped.regression import Regression, fit, imbalance_note
 from increment.errors import OutOfRange, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, exact_mean
@@ -49,9 +51,19 @@ def check(spec: Spec) -> None:
 
 def needs(metric: Metric, spec: Spec, schema: Schema) -> Needs:
     """Sums for one number, and beside them the values of every unit for anything else."""
-    category = any(schema.get(name) == "category" for name in metric.covariates)
+    categories = [name for name in metric.covariates if schema.get(name) == "category"]
+    if getattr(spec.design, "cluster", None) is not None:
+        if categories:
+            route = f"{written(metric, 'covariate=<a column of numbers>')} or {written(metric)}"
+            route += " without covariate="
+            if metric.covariate_missing != "refuse":  # a rule needs a covariate
+                route += " and covariate_missing="
+            reason = "with whole clusters a covariate is a number, of which each cluster has a mean"
+            value = categories[0]
+            refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
+        return Needs(values=True)
     several = len(metric.covariates) > 1 or metric.covariate_missing == "indicator"
-    return Needs(values=category or several)
+    return Needs(values=bool(categories) or several)
 
 
 def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
@@ -72,7 +84,14 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
         rows = dict(zip(arms, places[at * len(arms) :], strict=False))
         sums = {arm: reading.moments.get(Slice(metric.name, arm, segment)) for arm in arms}
         keys = [Key(metric.name, arm, segment) for arm in arms if arm != reading.control]
-        found += _fitted(metric, keys, reading.control, sums, rows, values)
+        if getattr(spec.design, "cluster", None) is None:
+            found += _fitted(metric, keys, reading.control, sums, rows, values)
+            continue
+        for key in keys:
+            pair = reading.control, key.arm
+            held, own = (sums[pair[0]], sums[pair[1]]), (rows[pair[0]], rows[pair[1]])
+            one = partial(clusters.cell, key, metric, held, own, reading.units.cluster, values)
+            found.append(compare.apart(key, one))
     return _filled_once(found)
 
 
@@ -269,15 +288,8 @@ def _cell(key: Key, metric: Metric, model: Regression, sums: list[Moments], at: 
         extra={"covariate_columns": model.q.shape[1], "max_leverage": float(model.leverage.max())},
     )
     cell = Cell(key, partial(_row, known, log, diff))
-    chance = model.imbalance(0, at)
-    if chance is None or chance >= compare.UNBALANCED:
-        return cell
-    names = list(metric.covariates)
-    message = f"{', '.join(map(repr, names))}: at least one {compare.DIFFERS}"
-    # One test of all of them together, so no one difference.
-    details = {"covariates": names, "difference": None, "se": None, "p_value": chance}
-    note = note_on(key, "covariate_imbalance", message, **details)
-    return replace(cell, notes=(note,))
+    note = imbalance_note(key, metric.covariates, model.imbalance(0, at))
+    return cell if note is None else replace(cell, notes=(note,))
 
 
 def _row(known: Row, log: compare.Estimate | None, diff: compare.Estimate, test: Test) -> Row:

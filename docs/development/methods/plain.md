@@ -174,7 +174,7 @@ Before the counts are used they are compared with the stored moments (`arm:1680-
 
 ### 4.2 Clustered
 
-`K` clusters per arm; at least 2 in each, else the whole run refuses (`eng:2348-2408`). With the per-arm additive ratio form of §3.2: `R_c, R_t` exact, `se_c, se_t` floats.
+`K` clusters per arm; at least 2 in each, else the whole run refuses (`eng:2348-2408`). With the per-arm additive ratio form of §3.2: `R_c, R_t` exact, `se_c, se_t` floats. A clustered row with a covariate has its own fit (cuped, "Whole clusters") and shares the rows' checks (`compare.over_clusters`).
 
 1. Working reference (`eng:1906-1921`): `a = R_t - R_c`, `c = R_c`, `Va = F(se_t)² + F(se_c)²`, `Vc = F(se_c)²`, `Cov = -Vc`, `df = min(K_c, K_t) - 1`.
 2. If `Va·Vc = Cov²`, `c != 0` and `Va·c² + Vc·a² = 2·Cov·a·c`, the relative effect has no variance: `relative_unavailable_reason = zero_relative_variance`, the lift is `rnd(a/c)`, no set (`res:3599-3609`).
