@@ -703,20 +703,24 @@ class _Exposed(_UnitStatement):
         return replace(metric, days=None) if metric.days is not None else metric
 
     def _check_window(self, metric: Metric) -> None:
-        """Refuse a window the metric asks that an outcome's measure does not have."""
+        """Refuse a window the metric asks that a measured column does not have: a column of the
+        log has none, and a measure has its own.
+        """
         field = "days" if metric.days is not None else "band"
         asked = (0, metric.days) if field == "days" else tuple(metric.band)
-        for name in metric.columns:
-            one = self.data.measures.get(name)
-            if one is None or name in (*metric.covariates, *metric.before):
+        spelled, value = _spelled(*asked), getattr(metric, field)
+        for name in metric.measured:
+            if name in metric.before:
                 continue
+            one = self.data.measures.get(name)
+            if one is None:
+                route = f"{written(metric)} without {field}=, or a measure made with {spelled}"
+                reason = f"{name!r} is a column of the log, which has no window"
+                refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
             if (one.first, one.after) != asked:
-                route = f"{written(metric)} of a measure made with {_spelled(*asked)}"
-                reason = (
-                    f"the metric asks {_spelled(*asked)}, "
-                    f"and {name!r} counts {_spelled(one.first, one.after)}"
-                )
-                value = getattr(metric, field)
+                route = f"{written(metric)} of a measure made with {spelled}"
+                counts = _spelled(one.first, one.after)
+                reason = f"the metric asks {spelled}, and {name!r} counts {counts}"
                 refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
 
     def _facts(self) -> object:

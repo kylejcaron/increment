@@ -625,6 +625,21 @@ def test_a_band_the_metric_asks_that_the_measure_has_reads_as_a_mean_of_it(logs)
     )
 
 
+@pytest.mark.parametrize(
+    ("metric", "field"),
+    [(incr.mean("spent", days=7), "days"), (incr.retention("spent", band=(7, 14)), "band")],
+    ids=["days", "band"],
+)
+def test_a_window_on_a_column_of_the_log_is_refused_not_dropped(metric, field, con, logs):
+    """A log column has no window, so the metric's window on it is refused, with the way to fix it."""
+    spent = LOG.with_columns(spent=pl.int_range(pl.len()).cast(pl.Float64))
+    log = con.create_table("log_spent", spent.to_arrow(), overwrite=True)
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(exposures((log, logs[1]), {}), control="a", metrics=[metric])
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", field)
+    assert "spent" in caught.value.route
+
+
 def test_a_band_the_metric_asks_that_the_measure_does_not_have_is_refused(logs):
     """The refusal names both bands."""
     measures = {"r": measure.occurred(logs[1], band=(7, 14))}
