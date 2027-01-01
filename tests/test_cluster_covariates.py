@@ -447,6 +447,20 @@ def test_a_file_whose_cluster_rows_do_not_add_up_is_refused(tmp_path, edit):
         incr.load(path)
 
 
+def test_a_file_from_before_clusters_kept_their_rows_is_refused_when_a_covariate_needs_them(
+    tmp_path,
+):
+    path = tmp_path / "summary.json"
+    _saved_summary(STORES, path)
+    text = json.loads(
+        path.read_text(),
+        object_hook=lambda one: {name: of for name, of in one.items() if name != "by_cluster"},
+    )
+    path.write_text(json.dumps(text))
+    with pytest.raises(incr.Unsupported):
+        incr.analyze(incr.load(path), control="c")
+
+
 def test_a_store_alone_in_a_direction_gives_no_error_and_no_warning():
     # The third store is the only one with a value in the second direction, so it fits alone.
     z = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
