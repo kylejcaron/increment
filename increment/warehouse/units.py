@@ -461,7 +461,10 @@ class UnitSteps:
         )
         if self.uptake:  # a unit whose time to take up is not over is in no estimate
             known = columns[f"in_{self.uptake[0]}"]
-            columns |= {f"in_{name}": columns[f"in_{name}"] & known for name in self.names}
+            columns |= {
+                f"in_{name}": columns[f"in_{name}"] & known
+                for name in {**dict.fromkeys(self.names), **self.windows}
+            }
         kept = ["unit", "arm", "exposed", "exposed_day", "start_day", "counted", "horizon"]
         kept += [] if self.cluster is None else ["cluster", "labels"]
         kept += [name for name in units.columns if name.startswith(("edge_", "gaps_", "skipped_"))]

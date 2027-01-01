@@ -2067,6 +2067,79 @@ def test_uptake_limits_a_step_the_same_whether_or_not_the_call_names_it(con):
     assert near(ordered(incr.conversion("ordered")), ordered(*every))
 
 
+def test_skipped_events_are_counted_alike_whatever_steps_the_call_names(con):
+    # g1 and g2 were exposed on 1 March, so their uptake is over by 4 March; g3 and g4 were
+    # exposed on 3 March: their one-day windows are over, their three-day uptake is not.
+    con.create_table(
+        "gap_users",
+        pl.DataFrame(
+            {
+                "user": ["g1", "g2", "g3", "g4"],
+                "arm": ["a", "b", "a", "b"],
+                "seen": [hour(1, 9), hour(1, 9), hour(3, 9), hour(3, 9)],
+            }
+        ).to_arrow(),
+        overwrite=True,
+    )
+    con.create_table(
+        "gap_log",
+        pl.DataFrame(
+            [
+                ("g1", "view", hour(1, 10), None),
+                ("g1", "cart", hour(1, 11), "x"),
+                ("g1", "buy", hour(1, 13), "x"),
+                ("g2", "view", hour(1, 10), "x"),
+                ("g2", "cart", hour(1, 12), None),
+                ("g3", "view", hour(3, 10), None),
+                ("g3", "cart", hour(3, 11), None),
+                ("g4", "view", hour(3, 10), None),
+                (
+                    "zz",
+                    "view",
+                    hour(4, 12),
+                    "x",
+                ),  # enrolled nowhere; the log is complete through 4 March
+            ],
+            schema=["user", "kind", "at", "note"],
+            orient="row",
+        ).to_arrow(),
+        overwrite=True,
+    )
+    log = measure.Events(con.table("gap_log"), time="at")
+    viewed = measure.occurred(log, days=1, where=_.kind == "view", column="note", missing="skip")
+    carted = measure.occurred(
+        log, days=1, where=_.kind == "cart", after=viewed, column="note", missing="skip"
+    )
+    measures = {
+        "viewed": viewed,
+        "carted": carted,
+        "took": measure.occurred(log, where=_.kind == "buy"),
+    }
+    data = incr.Exposures(
+        con.table("gap_users"),
+        unit="user",
+        arm="arm",
+        exposed="seen",
+        measures=measures,
+        start=date(2025, 3, 1),
+        end=date(2025, 3, 3),
+        observed_through=date(2025, 3, 4),
+    )
+    design = incr.Encouragement(uptake="took", exclusion="none", uptake_days=3)
+
+    def skipped(*names):
+        spec = incr.Spec(control="a", metrics=[incr.conversion(n) for n in names], design=design)
+        notes = incr.analyze(data, spec).notes
+        return {
+            note.details["measure"]: note.details["events"]
+            for note in notes
+            if note.code == "events_skipped"
+        }
+
+    assert skipped("viewed", "carted") == {"viewed": 1, "carted": 1}
+    assert skipped("carted") == {"viewed": 1, "carted": 1}
+
+
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_a_quantile_of_very_large_totals_is_read_without_a_warning(con):
     users = LOG.unique("user", keep="first", maintain_order=True)
