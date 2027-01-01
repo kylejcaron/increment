@@ -105,16 +105,16 @@ Outside switchbacks, conversions with few events are tested exactly, so the verd
 - It assumes that a lift multiplies every value.
 - A plan's days rest on past entry events, never projected past them, or on one number a week, and count only the windows the plan is given: [how many days](guides/planning.md#how-many-days).
 - If a trigger can fire days after assignment, those days are not counted, as a window starts at the trigger: run the experiment longer by the longest delay you expect.
-- A plan without `traffic=`, or from a baseline with no weeks, reads its baseline as given. Users of a short run can differ from those of a long one: in a made-up log, a plan read over one week and run over eight had 0.70 power where 0.80 was planned; for a metric without a window, read over eight and run over one, 0.41.
-- The weeks of a past table say nothing of a season or of growth between the past and the run: where buying was 10% lower in the run, a plan for 0.80 had 0.761.
+- A plan without `traffic=`, or from a baseline with no weeks, reads its baseline as given. Users of a short run can differ from those of a long one: in a made-up log, a plan read over one week and run over eight had 0.70 power where 0.80 was planned; for a metric without a window, read over eight and run over one, far less still.
+- The weeks of a past table say nothing of a season or of growth between the past and the run: where buying is lower in the run than it was in the past, a plan finds its effect less often than asked.
 - At most 12 weeks of a past table are read, so a longer run rests on the 12th.
-- Where a rate rises with the length of the run, a plan with `traffic=` finds its effect about 2 points less often than asked: 78% for 80%.
+- Where a rate rises with the length of the run, a plan with `traffic=` finds its effect a little less often than asked.
 - The number of looks does not follow the days: declare `looks=` as you will look.
-- It takes values to be close to normal. With skewed values, such as revenue that is zero for half the users, the test finds a lift more often than planned when arms are small or unequal: 0.90 where 0.80 was planned with 120 against 30 users and a spread as large as the average. It rarely finds less: 0.098 where 0.108 was planned with 40 against 10 users at +30%.
+- It takes values to be close to normal. With skewed values, such as revenue that is zero for half the users, the test finds a lift more often than planned when arms are small or unequal. It rarely finds less, and then by little.
 - A lift so large that its planned error on the log scale is above a quarter, about +100% at 80% power, is found less often than planned: 0.67 where 0.80 was planned with 10 users an arm and a spread as large as the average.
-- With few whole clusters a plan promises too much: where clusters' totals vary as much as their average, 0.73 is found where 0.80 is planned with 8 clusters an arm (+87%), and 0.76 with 20 (+43%). With a spread of half the average it is 0.78 with 8 (+37%) and 0.81 with 20 (+19%).
+- With few whole clusters a plan promises too much: where clusters' totals vary as much as their average, 0.75 is found where 0.80 is planned with 8 clusters an arm (+87%), and 0.78 with 20 (+43%). Where totals vary less, the shortfall is smaller.
 - With several covariates or a category, the plan counts Welch's t, while the analysis's regression uses fewer degrees of freedom. How far apart the two are has not been measured.
-- With `margin_diff=` and two covariates in small arms a plan promises a little too much: at 27 units an arm it was 1.5 to 1.9 points short of the 80% asked.
+- With `margin_diff=` and two covariates in small arms a plan promises a little too much.
 - An average of zero or below cannot be planned. Where a metric's average is small against its `margin_diff=`, as profit for each user can be, only the size and the power for no effect can be relied on: a plan for a gain asks for too many users, and `incr.mde` is refused.
 - For switchbacks it promises too much from small pilots, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
 

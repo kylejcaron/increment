@@ -450,3 +450,155 @@ def _power_of_plan(
                 hits += 1
                 break
     return share(hits, runs)
+
+
+def _found(spec_of: dict, frames: list[pl.DataFrame]) -> bool:
+    """Whether one reading at the end says that treatment is higher."""
+    data = pl.concat(frames)
+    return incr.analyze(data, arm="v", control="control", **spec_of).rows[0].finding == "higher"
+
+
+def _hits(
+    draw: Draw, n: int, lift: float, runs: int, rng: np.random.Generator, **spec_of: object
+) -> Measured:
+    """The share of experiments of `n` units an arm that find the lift."""
+    spec_of = spec_of or {"metrics": [incr.mean("y")]}
+    hits = sum(_found(spec_of, _frames((n, n), lift, draw, rng)) for _ in range(runs))
+    return share(hits, runs)
+
+
+# A steady metric, whose lift multiplies every value.
+STEADY = _scaled(_normal(20.0, 2.0))
+STEADY_LINE = "on a steady metric"
+RELEASE = "docs/reference/release-history.md"
+
+
+@study(
+    runs=10_000,
+    figures={
+        "3 an arm": Figure(
+            "docs/differences.md",
+            "a lift of 30% on a steady metric found by 3 units an arm",
+            "57%",
+            near=STEADY_LINE,
+            also=((RELEASE, STEADY_LINE),),
+        ),
+        "4 an arm": Figure(
+            "docs/differences.md",
+            "the same by the 4 an arm that are planned",
+            "83%",
+            near=STEADY_LINE,
+            also=((RELEASE, STEADY_LINE),),
+        ),
+    },
+)
+def few_units(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """A lift of 30% on values with mean 20 and sd 2."""
+    return {f"{n} an arm": _hits(STEADY, n, 0.3, runs, rng) for n in (3, 4)}
+
+
+@study(
+    runs=20_000,
+    figures={
+        "found": Figure(
+            "docs/limitations.md",
+            "power found where a lift of 293% was planned for 80%",
+            "0.67",
+            near="planned error on the log scale",
+        ),
+    },
+)
+def large_lift(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """10 units an arm, values with sd = mean, the lift for which they are planned."""
+    return {"found": _hits(_scaled(_normal(1.0, 1.0)), 10, 2.93, runs, rng)}
+
+
+def _in_stores(rng: np.random.Generator, n: int, lift: float) -> dict[str, np.ndarray]:
+    """Whole stores of 10 units, intraclass correlation 0.05, mean 10 and sd 10."""
+    stores = n // 10
+    effect = np.repeat(rng.normal(size=stores), 10) * math.sqrt(0.05)
+    y = 10 * (1 + effect + rng.normal(size=n) * math.sqrt(0.95))
+    return {"y": y * (1 + lift), "store": np.repeat(np.arange(stores), 10)}
+
+
+@study(
+    runs=30_000,
+    figures={
+        "8": Figure(
+            "docs/limitations.md",
+            "power found with 8 whole clusters an arm where 80% was planned",
+            "0.75",
+            near="whole clusters",
+        ),
+        "20": Figure(
+            "docs/limitations.md",
+            "the same with 20 clusters an arm",
+            "0.78",
+            near="whole clusters",
+        ),
+    },
+)
+def few_clusters(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """Each count of clusters at the lift for which the plan gives it 80% power."""
+
+    def drawn(treated: float) -> Draw:
+        # `_frames` numbers each arm's stores from 0; the two arms' stores are others.
+        def draw(rng: np.random.Generator, n: int, lift: float) -> dict[str, np.ndarray]:
+            values = _in_stores(rng, n, lift)
+            return values | {"store": values["store"] + n * (lift == treated)}
+
+        return draw
+
+    found = {}
+    for stores in (8, 20):
+        units = 10 * stores
+        planned = incr.Baseline.mean(10.0, 10.0, cluster_size=10, icc=0.05)
+        lift = incr.mde(planned, n_control=units, n_treatment=units).lift
+        found[str(stores)] = _hits(
+            drawn(lift),
+            units,
+            lift,
+            runs,
+            rng,
+            metrics=[incr.mean("y")],
+            design=incr.Randomized(cluster="store"),
+        )
+    return found
+
+
+def _bought_within(days: int) -> float:
+    """The 7-day rate of the users who enter within `days` days of a made-up log: 300,000 known
+    users, who come at rates of a gamma with shape 0.3 and mean 0.05 a day, and 800 new ones a day.
+    Each visit buys with a chance of 0.08; those who come often enter first.
+    """
+
+    def lasting(day: float) -> float:
+        return (1 + day / 6) ** -0.3
+
+    known, new = 300_000, 800
+    came = 1 - lasting(days)
+    bought = known * (came - 0.92 * (lasting(0.56) - lasting(days + 0.56)))
+    bought += new * days * (1 - 0.92 * lasting(0.56))
+    return bought / (known * came + new * days)
+
+
+@study(
+    runs=4_000,
+    figures={
+        "found": Figure(
+            "docs/limitations.md",
+            "power of a plan read over one week of entry and run over eight, 80% asked",
+            "0.70",
+            near="made-up log",
+        ),
+    },
+)
+def another_length(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """A plan for +6% on the rate of one week's users, run on those of eight."""
+    read, ran = _bought_within(7), _bought_within(56)
+    users = incr.sample_size(incr.Baseline.conversion(read), lift=0.06).n_control
+
+    def buyers(rng: np.random.Generator, n: int, lift: float) -> dict[str, np.ndarray]:
+        return {"y": (rng.random(n) < ran * (1 + lift)).astype(float)}
+
+    return {"found": _hits(buyers, users, 0.06, runs, rng, metrics=[incr.conversion("y")])}
