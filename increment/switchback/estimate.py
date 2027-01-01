@@ -26,6 +26,8 @@ METHODS = {
     "windows": "switchback_window_welch_t",
     "ratio": "switchback_ratio_t",
     "forecast": "switchback_forecast_t",
+    "units_t": "switchback_unit_t_approximation",
+    "blocks_t": "switchback_block_t",
 }
 
 
@@ -35,7 +37,8 @@ def estimate(
     """The effect of one arm on one metric, or the reason there is none (§5). `draws` is None
     exactly for a coin; otherwise it is called only once the estimate passes its checks."""
     law, adjusts = panel.law, measure.kind == "ratio" or measure.covariate is not None
-    known = SwitchbackEstimate(method_of(panel, measure), adjusts=adjusts)
+    wide = redraw.wide(law, arm)
+    known = SwitchbackEstimate(method_of(panel, measure, wide=wide), adjusts=adjusts)
     if not measure.reads(arm, law.control):
         return _without(known, "unobserved_response")
     if law.coin and not kept(panel, arm).any():
@@ -65,14 +68,16 @@ def estimate(
         refuse("not_representable", field="metrics", value=measure.name, route=route, reason=reason)
     if draws is None or found.reason is not None:
         return found
-    if measure.kind == "ratio" or measure.covariate:  # still Student's t: no schedules are drawn
+    if (
+        measure.kind == "ratio" or measure.covariate or wide
+    ):  # still Student's t: no schedules drawn
         return replace(found, least=redraw.least(panel, arm))
     schedules = draws()
     pieces = redraw.pieces(panel, measure, arm, schedules, found.centre)
     return replace(found, least=schedules.least, pieces=pieces)
 
 
-def method_of(panel: Panel, measure: PeriodValues) -> str:
+def method_of(panel: Panel, measure: PeriodValues, *, wide: bool = False) -> str:
     """The word for how a metric is estimated under the law."""
     if panel.law.coin:
         return METHODS["windows"]
@@ -80,6 +85,8 @@ def method_of(panel: Panel, measure: PeriodValues) -> str:
         return METHODS["ratio"]
     if measure.covariate:
         return METHODS["forecast"]
+    if wide:
+        return METHODS["blocks_t" if panel.law.shared else "units_t"]
     return METHODS["blocks" if panel.law.shared else "units"]
 
 

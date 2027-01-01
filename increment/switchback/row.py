@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from fractions import Fraction
 
 from increment.cells import Effect, Key, Note, Row, Test
@@ -9,7 +10,15 @@ from increment.metrics import Metric
 from increment.numerics import fieller_set, interval, p_value, t_quantile
 from increment.switchback import redraw
 from increment.switchback.schedule import counts, kept
-from increment.switchback.types import Control, Gap, Panel, PeriodValues, Pieces, SwitchbackEstimate
+from increment.switchback.types import (
+    Control,
+    Gap,
+    Law,
+    Panel,
+    PeriodValues,
+    Pieces,
+    SwitchbackEstimate,
+)
 
 FEW_WINDOWS = 40  # an arm with fewer windows than this is warned about
 FEW_REPEATS = 20  # and so is a test on fewer units or blocks
@@ -18,13 +27,34 @@ WITHOUT_POINT = "unsupported_construction"
 
 
 def cut(
-    key: Key, found: SwitchbackEstimate, level: float | None, extra: Mapping[str, int], test: Test
+    key: Key,
+    found: SwitchbackEstimate,
+    level: float | None,
+    extra: Mapping[str, int],
+    law: Law,
+    size: tuple[int | None, int],
+    test: Test,
 ) -> Row:
-    """The row of an estimate under a test: always of the difference, with the lift beside it.
+    """The row of an estimate under a test: always of the difference, with the lift beside it, and
+    its columns of the schedules (§5).
 
-    `level` is control's average, where the design gives one.
+    `level` is control's average, where the design gives one; `size` is the units (None for a
+    shared schedule) and the cycles.
     """
-    reason = untested(found, test)
+    row = _cut(key, found, level, extra, law, test)
+    return replace(row, extra={**row.extra, **_columns(row, found, key, law, size, test)})
+
+
+def _cut(
+    key: Key,
+    found: SwitchbackEstimate,
+    level: float | None,
+    extra: Mapping[str, int],
+    law: Law,
+    test: Test,
+) -> Row:
+    """The row without its columns of the schedules."""
+    reason = untested(found, test, law)
     lift, unlifted = _lift(found, test, tested=reason is None)
     known = {"key": key, "method": found.method, "scale": "diff", "control": level, "lift": lift}
     if reason is None and found.adjusts:
@@ -63,6 +93,31 @@ def cut(
     return Row(diff=diff, p_value=p, rejected=rejected, direction=direction, **known)
 
 
+def _columns(
+    row: Row,
+    found: SwitchbackEstimate,
+    key: Key,
+    law: Law,
+    size: tuple[int | None, int],
+    test: Test,
+) -> dict[str, float | int | None]:
+    """How exactly a drawn p-value is known (§5), and what the next experiment needs where a row
+    has no interval end."""
+    p_se = None
+    if found.pieces is not None and found.pieces.classes is None and row.p_value is not None:
+        p_se = math.sqrt(row.p_value * (1 - row.p_value) / len(found.pieces.p))
+    plan: dict[str, float | int | None] = {"probability": None, "units": None, "cycles": None}
+    short = row.reason in ("too_few_schedules", "common_schedule")
+    if short and not law.coin and key.arm is not None:
+        plan = redraw.advice(law, key.arm, size[0], size[1], test.side, test.level)
+    return {
+        "p_se": p_se,
+        "next_probability": plan["probability"],
+        "next_units": plan["units"],
+        "next_cycles": plan["cycles"],
+    }
+
+
 def _holds(lower: float | None, upper: float | None, test: Test) -> bool:
     """Whether the ends the test shows hold its null; a missing end is open."""
     low = lower is None or lower <= test.null or test.side == "less"
@@ -80,12 +135,16 @@ def _without_end(pieces: Pieces | None, least: Mapping[str, float] | None, test:
     return "common_schedule"
 
 
-def untested(found: SwitchbackEstimate, test: Test) -> str | None:
+def untested(found: SwitchbackEstimate, test: Test, law: Law) -> str | None:
     """Why the estimate has no test; at this level an arm's mean denominator may be too close to
-    zero for its own error (§3.1)."""
+    zero for its own error (§3.1). A t row whose smallest p-value is above the level has too few
+    schedules to reach it (§5)."""
     for _, relative, df in found.denominators:
         if relative and Fraction(t_quantile(test.level / 2.0, df)) ** 2 * relative >= 1:
             return "weak_denominator"
+    if found.reason is None and found.pieces is None and not law.coin:
+        if found.least is not None and found.least[test.side] >= test.level:
+            return "too_few_schedules"
     return found.reason
 
 
@@ -133,10 +192,10 @@ def _singular(point: Fraction, control: Control) -> str | None:
 # Cautions
 
 
-def notes(panel: Panel, tested: Mapping[str, Iterable[str]]) -> tuple[Note, ...]:
+def notes(panel: Panel, tested: Mapping[str, Mapping[str, Iterable[str]]]) -> tuple[Note, ...]:
     """What a reader must know beside every row of the call (§11.1).
 
-    `tested` has, for each treatment arm with a test, the methods of its tests.
+    `tested` has, for each treatment arm with a test, the metrics tested there and their methods.
     """
     rests = {arm: counts(panel, arm) for arm in panel.law.treatments}
     control = panel.law.control
@@ -146,20 +205,21 @@ def notes(panel: Panel, tested: Mapping[str, Iterable[str]]) -> tuple[Note, ...]
 
 
 def _approximate(
-    panel: Panel, tested: Mapping[str, Iterable[str]], rests: Mapping
+    panel: Panel, tested: Mapping[str, Mapping[str, Iterable[str]]], rests: Mapping
 ) -> Iterable[Note]:
     """Every test here is a t approximation: on how many independent repeats the thinnest rests."""
     law = panel.law
     what = "windows" if law.coin else "blocks" if law.shared else "units"
     if tested:
         repeats = min(_repeats(rests[arm], what) for arm in tested)
-        message = f"tests are t approximations on {repeats} independent {what}"
+        names = ", ".join(sorted({name for by_metric in tested.values() for name in by_metric}))
+        message = f"tests of {names} are t approximations on {repeats} independent {what}"
         if repeats < FEW_REPEATS and not law.coin:
             message += ": so few that intervals can be too narrow and false alarms too frequent"
-        methods = ", ".join(sorted(set().union(*tested.values())))
-        yield Note(
-            "approximate_t", message, details={"methods": methods, "repeats": repeats, "of": what}
-        )
+        every = {one for by_metric in tested.values() for ms in by_metric.values() for one in ms}
+        methods = ", ".join(sorted(every))
+        details = {"methods": methods, "repeats": repeats, "of": what, "metrics": names}
+        yield Note("approximate_t", message, details=details)
 
 
 def _repeats(rests: Mapping[str, int], what: str) -> int:

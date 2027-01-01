@@ -5,7 +5,7 @@ docs/development/methods/switchback.md.
 
 import itertools
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from fractions import Fraction
 from typing import NamedTuple
 
@@ -68,6 +68,12 @@ def draw(panel: Panel, arm: str) -> Redraws:
     least = _least(panel, arm, None if classes is None else len(picks))
     rise, q = _q(panel, arm, rows, pairs, keys, picks)
     return Redraws(rows, pairs, keys, picks, classes, chances, least, rise, q)
+
+
+def wide(law: Law, arm: str) -> bool:
+    """Whether a fixed count holds more than 64 periods for control and the arm in a cycle: no
+    mask holds its positions, so its schedules are not drawn and its row keeps Student's t."""
+    return not law.paired and not law.coin and law.controls + law.treated_periods[arm] > 64
 
 
 def least(panel: Panel, arm: str) -> Mapping[str, float]:
@@ -196,10 +202,58 @@ def smallest_p(law: Law, arm: str, units: int | None, cycles: int, side: str) ->
     It is the chance of the rarest group of schedules whose statistics tie, over the chance of the
     admitted ones, and never below FLOOR. `units` is None for a shared schedule.
     """
-    draws = cycles if law.shared else units * cycles
+    draws = _draws(law, units, cycles)
     if law.paired:
         return _paired_least(law.probability_ct, draws, side, shared=law.shared)
     return _fixed_least(law.controls, law.treated_periods[arm], draws, side)
+
+
+def _draws(law: Law, units: int | None, cycles: int) -> int:
+    """The schedules' draws: one per cycle for a shared schedule, one per unit cycle otherwise."""
+    return cycles if law.shared else units * cycles
+
+
+def _fewest(reaches: Callable[[int], bool], cycles: int) -> int:
+    """The fewest cycles above `cycles` at which `reaches` holds; the smallest p-value falls as they grow."""
+    more = cycles + 1
+    while not reaches(more):
+        more += 1
+    return more
+
+
+def advice(
+    law: Law, arm: str, units: int | None, cycles: int, side: str, level: float
+) -> dict[str, float | int | None]:
+    """What the next experiment needs for an interval with an end (§5), by the first rule that applies.
+
+    Own orders with fewer than three units get three. An uneven paired order whose even law cannot
+    reach the level gets probability 0.5 and the cycles that let it. A law that cannot reach the
+    level gets the cycles that let it. Otherwise the draws were too few: one more cycle, or one
+    more unit for an own order. Unset parts are None.
+    """
+    plan: dict[str, float | int | None] = {"probability": None, "units": None, "cycles": None}
+    if not law.shared and units is not None and units < 3:
+        reached = smallest_p(law, arm, 3, cycles, side) < level
+        fewest = (
+            None if reached else _fewest(lambda c: smallest_p(law, arm, 3, c, side) < level, cycles)
+        )
+        return plan | {"units": 3, "cycles": fewest}
+    if law.paired and law.probability_ct != 0.5:
+        even = _paired_least(0.5, _draws(law, units, cycles), side, shared=law.shared)
+        if even >= level:
+            fewest = _fewest(
+                lambda c: (
+                    _paired_least(0.5, _draws(law, units, c), side, shared=law.shared) < level
+                ),
+                cycles,
+            )
+            return plan | {"probability": 0.5, "cycles": fewest}
+    if smallest_p(law, arm, units, cycles, side) >= level:
+        fewest = _fewest(lambda c: smallest_p(law, arm, units, c, side) < level, cycles)
+        return plan | {"cycles": fewest}
+    if law.shared or units is None:  # a shared schedule has no units
+        return plan | {"cycles": cycles + 1}
+    return plan | {"units": units + 1}
 
 
 def _paired_least(p: float, draws: int, side: str, *, shared: bool) -> float:

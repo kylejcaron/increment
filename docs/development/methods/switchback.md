@@ -127,6 +127,8 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 
 A ratio or a conversion with a forecast does not exist: it is refused (`adm:77-83`).
 
+A cycle with more than 64 periods for control and the arm keeps the t: a fixed-count mean in that case draws no schedule, since no 64-bit mask holds its positions, and is labelled `switchback_unit_t_approximation` (units) or `switchback_block_t` (shared blocks).
+
 **Arm levels.** Ratios, forecast adjustment and percent lift all use the exact per-replicate arm level of a column `V` (`fmet:239-275`): paired laws `L_a,i = (1/C) Σ_c ω_c V_a[i,c]` (unit) or `(1/U) Σ_u ω_b V_a[u,b]` (block); fixed count `L_T,i = S_T/(m·N)`, `L_C,i = S_C/((K−m)·N)`, `N = C` (unit) or `U` (block). `x_i = L_T,i − L_C,i`.
 
 ### 3.1 Ratio (`met:150-188`)

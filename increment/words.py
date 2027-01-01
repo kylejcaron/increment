@@ -10,6 +10,9 @@ _TABLE = {
     ("metric",): "what was measured, by the name the metric has in the call",
     ("segment",): "the units the row is about: those with this value in the column of by=",
     ("date",): "the day the row is about, when trend= asks for one a day",
+    ("p_se",): "how exactly the p-value is known: its standard error over the drawn schedules",
+    ("next_probability", "next_units", "next_cycles"): "what the next experiment needs for this "
+    "row's interval to have an end",
     ("arm",): "the treatment arm that the row compares with control",
     ("control_arm",): "the arm that the others are compared with",
     ("control", "treatment"): "each arm's plain average, ratio or rate; where people chose for "
@@ -180,6 +183,8 @@ _CYCLES = "Run more cycles, or more units."
 
 # What to do, for the codes where something can be done.
 ADVICE = {
+    "draws_near_level": "Read the p-value as borderline: draw more schedules or run longer before "
+    "calling the effect settled.",
     # Reasons
     "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
     "chance.",
