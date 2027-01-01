@@ -202,7 +202,15 @@ TAUGHT |= {12: ("93%", "94%", "93%"), 30: ("100%", "95%", "95%")}
 @study(
     runs=5000,
     figures={
-        f"{past} {what}": Figure(NOTE, f"slope {what}, {past} past", shown, near=f"| {past} | ")
+        f"{past} {what}": Figure(
+            NOTE,
+            f"slope {what}, {past} past",
+            shown,
+            near=f"| {past} | ",
+            also=((LIMITS, "held the true slope"),)
+            if (past, what) in ((4, "held"), (6, "held unlike"))
+            else (),
+        )
         for past, row in TAUGHT.items()
         for what, shown in zip(("learned", "held", "held unlike"), row, strict=True)
     },
