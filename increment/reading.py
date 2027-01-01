@@ -209,6 +209,12 @@ def read_summary(
         route, reason = "control='<the control arm>'", "it is the arm others are compared with"
         refuse("missing_option", field="control", value=None, route=route, reason=reason)
     metrics = check_summary(summary, spec)
+    if asked := [one for one in metrics if needs.get(one.name, Needs()).clusters]:
+        # A summary saved before clusters kept their rows has none.
+        lacking = {key.metric for key, one in summary.moments.items() if one.by_cluster is None}
+        for metric in asked:
+            if metric.name in lacking:
+                refuse_summed(metric)
     arms, control = _arms(summary.arms, spec, control)
     for metric in metrics:
         # Rows always give an arm its sums; a table of your own may lack control's.
