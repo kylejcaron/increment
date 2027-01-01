@@ -185,6 +185,8 @@ def test_a_plan_says_where_its_power_was_measured_away_from_the_tests(base, size
     assert [n.details["probability"] for n in notes] == (
         [] if probability == "none" else [probability]
     )
+    # The guide has a section of this name.
+    assert all('"A plan promises too much"' in note.message for note in notes)
 
 
 @pytest.mark.parametrize(
@@ -812,3 +814,25 @@ def test_a_baseline_of_the_same_measure_under_another_name_sizes():
     base = incr.Baseline.from_data(frame, named, design=schedule)
     plan = incr.sample_size(base, incr.Spec(metrics=[incr.mean("y")]), diff=1.0, cycles=6)
     assert plan.units is not None
+
+
+def test_a_size_too_small_to_plan_offers_the_effect_found_at_that_size():
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.sample_size(UNITS, diff=2.0, units=8)
+    assert "incr.mde(<the baseline>, units=8, cycles=6)" in refused.value.route
+    assert incr.mde(UNITS, units=8, cycles=6).diff > 0.0
+
+
+def test_a_plan_whose_schedules_are_nearly_all_refused_says_so_and_is_no_size_to_run():
+    law = FixedCount(periods=20, treated={"t": 1}, **OWN)
+    base, stores = Baseline.conversion(law, 0.1), [f"s{i}" for i in range(8)]
+    run = {"units": stores, "seed": 1, "control": "c"}
+    plan = incr.power(base, diff=0.4, units=8, cycles=1)
+    (note,) = [n for n in plan.notes if n.code == "unsupported_schedule"]
+    assert "nearly every schedule of this size is refused: run more cycles" in note.message
+    with pytest.raises(incr.InvalidData) as refused:
+        draw(law, cycles=1, **run)
+    assert refused.value.code == note.code
+    sized = incr.sample_size(base, diff=0.4, units=8)
+    assert note.code not in [n.code for n in sized.notes]
+    assert draw(law, cycles=sized.cycles, **run)

@@ -24,6 +24,7 @@ WALK = 256  # sizes tried in turn on a shared schedule, whose power can fall as 
 STEP = 1.25  # between the effects tried one after the other
 DRAWS = 64  # a law that reaches a level within these many draws reaches it with more
 FINE = 1e-6  # of a level: p-values in finer steps than this do not move a power
+NEARLY_ALL = 0.95  # of the schedules refused, from which a size is none to run
 
 
 class Design(NamedTuple):
@@ -205,7 +206,8 @@ class Orders:
             """Whether it would have the power at the whole level, when every schedule is usable or
             all but the simplest: no size before the first that does can have it."""
             design = sized(n)
-            if not self.level_run(design, test):
+            # Independent units' power leaves refused schedules out, so a size must too.
+            if self._usable(design)[1] >= NEARLY_ALL or not self.level_run(design, test):
                 return False
             both = 1.0
             if self.shared and self.chance is not None:
@@ -214,7 +216,8 @@ class Orders:
             return _reaches(both * chance(away, test, self._repeats(design) - 1), power)
 
         def enough(n: int) -> bool:
-            return _reaches(self.at_design(sized(n), diff, test).power, power)
+            found = self.at_design(sized(n), diff, test)
+            return found.unusable < NEARLY_ALL and _reaches(found.power, power)
 
         n = first_whole(promised, least, least, most)
         if n is None:

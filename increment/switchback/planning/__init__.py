@@ -15,7 +15,14 @@ from increment.plan import first_test
 from increment.planning import Request
 from increment.switchback import redraw
 from increment.switchback.api import check_judged, check_levels, next_run
-from increment.switchback.planning.closed import DRAWS, Design, Orders, Point, Sizes
+from increment.switchback.planning.closed import (
+    DRAWS,
+    NEARLY_ALL,
+    Design,
+    Orders,
+    Point,
+    Sizes,
+)
 from increment.switchback.planning.plan import SwitchbackPlan
 from increment.switchback.planning.spread import Baseline, baseline
 from increment.switchback.planning.unusable import (
@@ -54,7 +61,7 @@ def _check_request(request: Request) -> None:
         _check_metric(request)
     if spec.sequential is not None:
         reason, route = "a switchback is analysed once, as a whole", "without sequential="
-        value = spec.sequential.kind
+        value = repr(spec.sequential)
         refuse("unsupported", field="sequential", value=value, route=route, reason=reason)
     if "design" in spec.declared and spec.design.kind != base.kind:
         reason, route = "the baseline is a switchback's", "spec.replace(design=<the schedule>)"
@@ -133,7 +140,8 @@ def _sought(base: Baseline, units: object, cycles: object) -> tuple[int | None, 
         return check_size(base.law, "units", units), None
     if units is not None:
         reason = f"how much units differ is known for {base.cycles} cycles each"
-        route = f"cycles={base.cycles} without units="
+        route = f"cycles={base.cycles} without units=, or incr.mde(<the baseline>, "
+        route += f"units={units}, cycles={base.cycles}) for the smallest effect found at that size"
         refuse("unsupported", field="units", value=units, route=route, reason=reason)
     return None, _pilot_cycles(base, check_size(base.law, "cycles", cycles))
 
@@ -263,6 +271,10 @@ def _notes(
     if isinstance(spread, Orders) and known:
         unreachable = not spread.level_run(Design(*design), request.test)
         few = _few_schedules(spread, Design(*design), request.test, unreachable=unreachable)
+    if point.unusable is not None and point.unusable >= NEARLY_ALL:
+        message = "nearly every schedule of this size is refused: run more cycles"
+        details = {"unusable": point.unusable}
+        few += (Note("unsupported_schedule", message, arm=arm, details=details),)
     if point.power is None:
         return few
     if base.law.coin:
@@ -320,17 +332,15 @@ def _off_test(spread: Orders, design: Design, diff: float) -> tuple[Note, ...]:
     if not (off or rare is not None):
         return ()
     details = {"probability": 0.5 if law.uneven else None}
-    few = "at so few draws the test can find far less than this plan says: see the guide's table"
+    guide = 'see "A plan promises too much" in the switchbacks guide'
+    few = f"at so few draws the test can find far less than this plan says: {guide}"
     # The schedules and Student's t must both reject: with few units they agree less often.
-    fewer = (
-        "with fewer than six units the test finds less than this plan says: see the guide's table"
-    )
-    message = NOTES["power_off_test"]
+    fewer = f"with fewer than six units the test finds less than this plan says: {guide}"
+    message = f"{NOTES['power_off_test']}: {guide}"
     if rare is not None:
         details["events"] = rare
         message = (
-            "with so few expected events the test can find far less than this plan says: "
-            "see the guide's table"
+            f"with so few expected events the test can find far less than this plan says: {guide}"
         )
     elif law.paired and draws <= FEW_DRAWS:
         message = few
