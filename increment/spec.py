@@ -554,6 +554,8 @@ def _check_sequential(spec: Spec) -> None:
     design, reason = spec.design, "looks need each unit drawn on its own, at planned shares"
     value = getattr(design, "scheme", design.kind)
     if value != "independent":
+        # A design without a scheme, as a switchback: show the looks that were asked for.
+        value = value if hasattr(design, "scheme") else repr(spec.sequential)
         route = "without sequential="
         refuse("unsupported", field="sequential", value=value, route=route, reason=reason)
     if design.allocation is None:

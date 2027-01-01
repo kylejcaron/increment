@@ -622,3 +622,13 @@ def test_the_package_has_the_names_of_the_page_and_no_others():
     pytest.importorskip("ibis")  # `Exposures` and `measure` need it
     assert sorted(incr.__all__) == sorted(f"{PROMISED} {EXPERIMENTAL}".split())
     assert all(hasattr(incr, name) for name in incr.__all__)
+
+
+def test_a_note_that_several_metrics_share_is_printed_once():
+    gaps = [None if i % 10 == 0 else float(i % 7) for i in range(200)]
+    data = pl.DataFrame({"arm": ["a", "b"] * 100, "y": gaps, "z": gaps})
+    metrics = [incr.mean(name, missing="skip") for name in ("y", "z")]
+    result = incr.analyze(data, arm="arm", control="a", metrics=metrics)
+    assert {note.metric for note in result.notes} == {"y", "z"}
+    lines = [line for line in repr(result).splitlines() if line.startswith("note: ")]
+    assert [line.split(": ")[1] for line in lines] == ["y, z"] * len({n.code for n in result.notes})

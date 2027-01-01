@@ -1445,3 +1445,26 @@ def test_a_look_at_a_day_half_loaded_blocks_and_the_look_before_it_goes_on() -> 
     assert incr.analyze(df, previous=early).sample_ratio.finding == "mismatch"
     assert "previous=" in next(note.message for note in early.notes if note.code == "arms_off_plan")
     assert incr.analyze(df, previous=sound).sample_ratio.finding == "consistent"
+
+
+def test_exact_looks_on_a_funnel_are_mended_by_its_shares_alone():
+    at = np.arange(len(TABLE))
+    table = TABLE.with_columns(viewed=pl.Series(at % 3 > 0), bought=pl.Series(at % 6 == 1))
+    steps = incr.funnel("viewed", "bought", role="primary", better="higher")
+    looks = incr.Sequential(method="exact")
+    with pytest.raises(incr.Unsupported) as refused:
+        look(table, metrics=steps, sequential=looks)
+    route = "metrics=[m for m in incr.funnel(...) if m.kind == 'conversion']"
+    assert route in refused.value.route
+    shares = [m for m in steps if m.kind == "conversion"]
+    assert len(look(table, metrics=shares, sequential=looks).rows) == 2
+
+
+def test_looks_on_a_switchback_show_the_looks_that_were_asked_for():
+    law = incr.switchback.Paired(shared=False, washout=0, observe=1)
+    schedule = incr.switchback.draw(
+        law, units=["a", "b", "c", "d"], cycles=2, seed=1, control="control"
+    )
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.Spec(design=schedule, sequential=incr.Sequential(method="asymptotic"))
+    assert refused.value.value.startswith("incr.Sequential(method='asymptotic'")
