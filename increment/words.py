@@ -180,6 +180,9 @@ _CYCLES = "Run more cycles, or more units."
 
 # What to do, for the codes where something can be done.
 ADVICE = {
+    "steps_unordered": "For the share of one step's users who went on to the next, name the steps "
+    "in the order they happen, each after=<the step before it>; if they are not steps, check that "
+    "the ratio cannot pass 1.",
     # Reasons
     "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
     "chance.",

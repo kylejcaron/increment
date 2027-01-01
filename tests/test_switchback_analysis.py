@@ -787,6 +787,7 @@ REFUSED = [
     ("unsupported_schedule", "seed", lambda: scheduled(Paired(shared=True, **ONE), cycles=1)),
     # The metrics and the plan
     ("unsupported", "metrics", lambda: analyzed(metric=incr.quantile("y", 0.5))),
+    ("unsupported", "band", lambda: analyzed(metric=incr.mean("y", band=(1, 4)))),
     ("unsupported", "cap", lambda: analyzed(metric=incr.mean("y", cap=9.0))),
     ("unsupported", "role", lambda: analyzed(metric=incr.mean("y", role="secondary"))),
     (

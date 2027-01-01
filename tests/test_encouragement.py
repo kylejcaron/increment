@@ -147,6 +147,13 @@ def test_the_effect_of_assignment_is_the_plain_comparison(cluster):
         assert (mine.lift, mine.lift_lower, mine.p_value) == (row.lift, row.lift_lower, row.p_value)
 
 
+def test_a_later_window_beside_encouragement_is_refused_by_its_band():
+    with pytest.raises(incr.Unsupported) as raised:
+        analyze(metric=incr.mean("spend", band=(7, 14)))
+    assert (raised.value.field, raised.value.value) == ("band", 7)
+    assert "without band=" in raised.value.route
+
+
 def test_a_covariate_adjusts_the_outcome_and_not_uptake():
     y, d, x = split("spend"), split("clicked"), split("before")
     cov = [np.cov(a, b) / len(a) for a, b in zip(y, x, strict=True)]

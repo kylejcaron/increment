@@ -126,6 +126,12 @@ REFUSALS = [
     ("conflicting_option", "floor", 5, mean, {"column": "y", "cap": 5, "floor": 5}),
     ("out_of_range", "cap", math.inf, mean, {"column": "y", "cap": math.inf}),
     ("out_of_range", "days", 0, mean, {"column": "y", "days": 0}),
+    ("conflicting_option", "band", (7, 14), mean, {"column": "y", "days": 7, "band": (7, 14)}),
+    ("unsupported", "band", (7, 14), conversion, {"column": "y", "band": (7, 14)}),
+    ("unsupported", "band", (0, 7), conversion, {"column": "y", "band": (0, 7)}),
+    ("unsupported", "band", 0, conversion, {"column": "y", "band": 0}),
+    ("unsupported", "band", (7, 7), conversion, {"column": "y", "band": (7, 7)}),
+    ("unsupported", "band", None, conversion, {"column": "y", "band": None}),
     ("invalid_option", "band", 7, retention, {"column": "y", "band": (7, 7)}),
     ("invalid_option", "band", None, retention, {"column": "y", "band": None}),
     ("out_of_range", "q", 1, quantile, {"column": "y", "q": 1}),
@@ -239,6 +245,13 @@ REFUSALS = [
     ("unsupported", "days", 7, Spec, {"design": CLUSTERS, "metrics": [mean("y", days=7)]}),
     (
         "unsupported",
+        "band",
+        7,
+        names,
+        {"arm": "a", "control": "c", "design": CLUSTERS, "metrics": [mean("y", band=7)]},
+    ),
+    (
+        "unsupported",
         "method",
         "exact",
         Spec,
@@ -259,6 +272,14 @@ REFUSALS = [
         *(Spec, {"trend": "cumulative", "metrics": [mean("y", cap=5, floor=1)]}),
     ),
     ("unsupported", "band", 7, Spec, {"trend": "daily", "metrics": [Y, retention("r", 7)]}, "14"),
+    (
+        "unsupported",
+        "band",
+        21,
+        Spec,
+        {"trend": "completed", "metrics": [mean("y", band=21)]},
+        "28",
+    ),
     ("unsupported", "segment_correction", "fdr", Spec, {"trend": "daily", **FDR}),
     ("conflicting_option", "metrics", "a", Spec, {"arm": "a", "metrics": [mean("a")]}),
     ("conflicting_option", "metrics", "d", Spec, {"date": "d", "metrics": [ratio("y", "d")]}),
@@ -322,6 +343,13 @@ REFUSALS = [
         *(to_dict, {"metrics": [Y, custom("y", max, name="own")]}),
     ),
 ]
+
+
+def test_a_conversion_is_sent_to_the_window_its_band_names():
+    for band, way in ((7, "incr.retention('y', band=7)"), ((0, 7), "days=7")):
+        with pytest.raises(incr.Unsupported) as raised:
+            conversion("y", band=band)
+        assert way in raised.value.route
 
 
 class Said(NamedTuple):
@@ -503,6 +531,7 @@ SPECS = [
     spec(design=Encouragement(uptake="clicked", exclusion="only by the click", scheme="quota")),
     spec(design=Observational(adjust=["age"], method="dml", folds=3, trim=True, max_imbalance=0)),
     spec(mean("y", days=7), trend="completed", by="c", segment_correction="bonferroni"),
+    spec(mean("y", band=(21, 28)), ratio("y", "w", band=7)),
     spec(
         design=DRAWN,
         by="country",
@@ -685,6 +714,50 @@ def test_a_metric_knows_its_columns_and_its_days():
     assert (metric.outcome, metric.denominator, metric.covariates) == ("y", "w", ("x", "plan"))
     assert (Y.denominator, Y.covariates, X.covariates) == (None, (), ("x",))
     assert (retention("y", 7).band, retention("y", (7, 14)).band) == ((7, None), (7, 14))
+
+
+@pytest.mark.parametrize(
+    ("steps", "options", "field"),
+    [
+        (("viewed",), {}, "steps"),
+        (("viewed", "carted", "viewed"), {}, "steps"),
+        ((pl.Series(["viewed", "paid"]), "carted"), {}, "column"),
+        (("viewed", "carted"), {"days": 7}, "days"),
+        (("viewed", "carted"), {"name": "x"}, "name"),
+    ],
+    ids=["one step", "a step twice", "a step that is no name", "days", "a name"],
+)
+def test_a_funnel_refuses_what_it_cannot_read(steps, options, field):
+    with pytest.raises(incr.InvalidArgument) as refused:
+        incr.funnel(*steps, **options)
+    assert refused.value.field == field
+
+
+def test_a_funnel_is_the_share_of_each_step_and_the_rate_between_steps():
+    rows = incr.funnel(
+        "viewed",
+        "carted",
+        "bought",
+        role="primary",
+        better="higher",
+        covariate="visits",
+        covariate_missing="indicator",
+        missing="skip",
+    )
+    assert [row.name for row in rows] == [
+        "viewed",
+        "carted",
+        "bought",
+        "carted/viewed",
+        "bought/carted",
+    ]
+    assert [row.kind for row in rows] == ["conversion"] * 3 + ["ratio"] * 2
+    assert [row.role for row in rows] == [None, None, "primary", None, None]
+    assert {(row.better, row.covariate_missing, row.missing, row.covariates) for row in rows} == {
+        ("higher", "indicator", "skip", ("visits",))
+    }
+    _, last, _ = incr.funnel("viewed", "carted", method="exact")
+    assert last.method == "exact"
 
 
 # Moments

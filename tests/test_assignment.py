@@ -679,6 +679,7 @@ BAD_TABLE_CALLS = [
     (goal_of(incr.mean("cost", covariate="past")), "unsupported", "covariate"),
     (goal_of(incr.mean("cost", prior=incr.bayes.Normal(0, 0.05))), "unsupported", "prior"),
     (goal_of(incr.mean("cost", days=7)), "unsupported", "days"),
+    (goal_of(incr.mean("cost", band=(1, 4))), "unsupported", "band"),
     (bar_of(incr.conversion("clean", method="exact")), "unsupported", "method"),
     (goal_of(incr.mean("cost", better="lower", margin_lift=0.1)), "unsupported", "margin_lift"),
     (goal_of(incr.mean("cost", better="lower", margin_diff=0.1)), "unsupported", "margin_diff"),

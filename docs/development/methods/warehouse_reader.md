@@ -57,6 +57,7 @@ A unit is **complete** for a metric when `S + m <= min(H, L_f)`, with `m` the la
 - Rows of a day later than tomorrow on the user's clock, and than `O`, are mistakes: they are left out before `l_g` is read, with their number in the note `events_in_future`.
 
 A measure reads rows with `T <= Q_g` of its own table, and its window is over when `S + m <= Q_g`. A ratio needs both.
+A step that follows others (`after=`) is over when `S + m <= min Q_g` over every table of its chain, the step's own and those it follows. It is never over while any of those tables has no `Q_g`.
 
 ### 2.4 Values
 
@@ -68,7 +69,7 @@ A row belongs to an outcome when `t > s`, strictly, and `T <= H` and `k` is insi
 | `count` | rows whose value is not null; rows, for a fact without a column | 0 |
 | conversion, retention | 1 if there is any row, else 0 | 0 |
 | `avg_event` | `Σ v / rows` | none: the unit is left out |
-| `avg_calendar_day` | `Σ v / D`, `D = min(H - S + 1, w)` days | 0 |
+| `avg_calendar_day` | `Σ v / D`, `D = min(H - S + 1, b) - a` days, with the window `[a, b)` (`[0, w)` for `days=w`) | 0 |
 | `min`, `max` | of `v` | 0 |
 | `count_distinct` | 0.1: number of different daily totals `Σ_{T=d} v`; new: number of different values `v` in the window | 0 |
 
@@ -77,6 +78,8 @@ A row belongs to an outcome when `t > s`, strictly, and `T <= H` and `k` is insi
 A row at the instant of exposure itself is neither before nor after it: not an outcome, not a covariate.
 
 **Times that are dates.** Without an hour no row says whether it came before or after an exposure of the same day. If the events, the exposures or the trigger are by date, the two are compared by day: the day of exposure counts whole as after it, and only earlier days are before it (note `exposure_day_whole`). A date is a day already, so `utc_offset` does not move it. 0.1 refuses a column of dates.
+
+**A step.** A step counts the rows its table counts for any measure: those after the start, up to `Q_g`, inside its window and with a value. Of these, the earliest of the step before gives that step's day and, from a table of times, its instant. A step on a table of dates passes on the instant of the step before. A row of the next step counts when its day is at or after that day and, where its table holds times and an instant is known, its instant at or after that instant. Repeated rows need no rule, as the earliest match decides whether any order exists.
 
 ### 2.5 What came before
 
@@ -94,7 +97,7 @@ All are anchored at `e`, also with a trigger (`nat:2953-2966`).
 
 With an encouragement, `d = 1` if a row of the uptake fact has `t >= e` and `t < e + 24h·u` for an uptake window of `u` days, else 0 (`bld:2066-2104`). Hours, not local days, and the instant of exposure counts. A null value does not matter. Uptake is not limited by `H` unless a snapshot certifies a day.
 
-In 0.2 a row counts up to the table's last whole day, and a unit whose time to take up is not over (`E + u > Q_g`) is in no estimate: that it has not taken up yet says nothing. It is counted like other open windows. By date, the time is days `0 <= T - E < u`.
+In 0.2 a row counts up to the table's last whole day, and a unit whose time to take up is not over is in no estimate: that it has not taken up yet says nothing. It is counted like other open windows. Where the exposures or the events of uptake are dates, the time is the days `0 <= T - E < u`, over when `E + u - 1 <= Q_g`, as a window of outcomes is. Where both are times it is `24h·u` from `e`, over when `E + u <= Q_g`.
 
 ### 2.8 By day
 
@@ -180,6 +183,7 @@ With two faults: assignment first, then nulls, then arms.
 | units exposed before `start` | any | none |
 | rows of the exposures without a unit or a time (`exposures_torn`) | any; they are left out | none |
 | no event in any unit's days | a measure | none |
+| a ratio of two occurrences whose numerator need not follow its denominator (`steps_unordered`) | its measures say so | none |
 
 When a table has rows and none belongs to an enrolled unit, `no_events` says so for the table, with the number of its events: a wrong id column, a filter, or an experiment too young to have events. It is no refusal, since a daily job on the first day must not fail. Ids of types that cannot be compared are refused.
 

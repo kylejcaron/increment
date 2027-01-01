@@ -210,7 +210,7 @@ def measures(buys: measure.Events, views: measure.Events) -> dict[str, measure.M
         make = getattr(measure, kind)
         found |= {f"{kind}_all": make(buys, **SKIP), f"{kind}_three": make(buys, days=3, **SKIP)}
         found[f"{kind}_past"] = make(buys, pre_days=4, **SKIP)
-    found["occurred_band"] = measure.occurred(buys, band=(2, 5), **SKIP)
+        found |= {f"{kind}_band": make(buys, band=(2, 5), **SKIP)}
     found["some"] = measure.total(views, "value", days=2, missing="zero", where=_.kind == "x")
     found["trait"] = measure.latest(views, "value")
     return found
@@ -223,11 +223,9 @@ def expected(world: World) -> dict[int, dict]:
         mine = found[unit] = {}
         for kind, rule in KINDS.items():
             for span, (first, after) in SPANS.items():
-                if span == "band" and kind != "occurred":
-                    continue
                 rows = world.rows("buys", unit, times, first, after)
                 gone = (world.edge("buys") - world.day("log", times[1])).days + 1
-                days = 4 if span == "past" else gone if after is None else after
+                days = 4 if span == "past" else gone if after is None else after - first
                 mine[f"{kind}_{span}"] = None if rows is None else rule(rows, days)
         some = world.rows("views", unit, times, 0, 2)
         mine["some"] = None if some is None else math.fsum(held([r for r in some if r[3] == "x"]))
@@ -293,7 +291,8 @@ def test_a_day_of_a_series_is_an_analysis_that_ends_there(seed, con):
 
 @pytest.mark.parametrize("seed", seeds(*range(4), cloud=(1,)))
 def test_who_took_up_in_time_is_what_plain_python_reads(seed, con):
-    """From the instant of exposure, in days of 24 hours; only units whose time to do so is over."""
+    """From the instant of exposure, in days of 24 hours, or in whole dates where either log has
+    dates; only units whose time to do so is over: dates are over with the last of them."""
     world, days = World(200 + seed), [None, 2][seed % 2]
     data = world.exposures(
         con, lambda buys, views: {"took": measure.occurred(views), "n": measure.count(buys)}
@@ -301,16 +300,18 @@ def test_who_took_up_in_time_is_what_plain_python_reads(seed, con):
     design = incr.Encouragement(uptake="took", uptake_days=days)
     rows = data.units(incr.Spec(control="a", design=design)).to_polars()
     edge, want = world.edge("views"), {}
+    dated = world.dated["views"] or world.dated["log"]
+    last = (days or dated) - dated
     for unit, (at, _start, _whole) in world.enrolled().items():
         exposed = world.day("log", at)
-        if exposed + DAY * (days or 0) > edge:
+        if exposed + DAY * last > edge:
             continue
         times = [ts for who, ts, *_rest in world.events["views"] if who == unit and ts is not None]
         times = [ts for ts in times if not world.before("views", ts, at)]
         shown = [world.day("views", ts) for ts in times]
         if days is None:
             within = [day <= edge for day in shown]
-        elif world.dated["views"] or world.dated["log"]:
+        elif dated:
             within = [(day - exposed).days < days for day in shown]
         else:
             within = [ts < at + DAY * days for ts in times]

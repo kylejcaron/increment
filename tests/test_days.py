@@ -64,35 +64,50 @@ ROW = pl.int_range(pl.len())
 SECOND = ROW == 1  # the second row of the first unit, on its second day
 
 DAY_BY_DAY = [
-    ("daily", None, [(2, 1, 2, 2), (4, 3.5, 2, 4), (4, 4.5, 4, 7), (4, 5.5, 4, 5)]),
-    ("daily", 2, [(2, 1, 2, 2), (4, 3.5, 2, 4), (2, 6, 2, 8), (0, None, 2, 10)]),
-    ("cumulative", None, [(2, 1, 2, 2), (4, 4, 2, 6), (4, 8.5, 4, 10), (4, 14, 4, 15)]),
-    ("cumulative", 2, [(2, 1, 2, 2), (4, 4, 2, 6), (4, 7, 4, 7), (4, 7, 4, 12)]),
-    ("completed", 2, [(0, None, 0, None), (0, None, 0, None), (2, 3, 2, 6), (4, 7, 2, 6)]),
-]
+    ("daily", {}, [(2, 1, 2, 2), (4, 3.5, 2, 4), (4, 4.5, 4, 7), (4, 5.5, 4, 5)]),
+    ("daily", {"days": 2}, [(2, 1, 2, 2), (4, 3.5, 2, 4), (2, 6, 2, 8), (0, None, 2, 10)]),
+    ("daily", {"band": (0, 2)}, [(2, 1, 2, 2), (4, 3.5, 2, 4), (2, 6, 2, 8), (0, None, 2, 10)]),
+    ("cumulative", {}, [(2, 1, 2, 2), (4, 4, 2, 6), (4, 8.5, 4, 10), (4, 14, 4, 15)]),
+    ("cumulative", {"days": 2}, [(2, 1, 2, 2), (4, 4, 2, 6), (4, 7, 4, 7), (4, 7, 4, 12)]),
+    # Days 1 and 2 after entry: a unit counts from its first.
+    ("cumulative", {"band": (1, 3)}, [(0, None, 0, None), (2, 2, 2, 4), (4, 5.5, 2, 10), (4, 9, 4, 10)]),
+    ("completed", {"days": 2}, [(0, None, 0, None), (0, None, 0, None), (2, 3, 2, 6), (4, 7, 2, 6)]),
+    ("completed", {"band": (1, 3)}, [(0, None, 0, None), (0, None, 0, None), (0, None, 0, None), (2, 5, 2, 10)]),
+]  # fmt: skip
 
 
-@pytest.mark.parametrize(("trend", "days", "expected"), DAY_BY_DAY)
-def test_each_day_counts_the_units_and_days_by_hand(trend, days, expected):
-    result = incr.analyze(table(), metrics=[incr.mean("y", days=days)], trend=trend, **KEYS)
+@pytest.mark.parametrize(("trend", "window", "expected"), DAY_BY_DAY)
+def test_each_day_counts_the_units_and_days_by_hand(trend, window, expected):
+    result = incr.analyze(table(), metrics=[incr.mean("y", **window)], trend=trend, **KEYS)
     assert [row.date for row in result.rows] == [day(n) for n in (1, 2, 3, 4)]
     assert arms(result) == expected
+
+
+def levels(treatment, control) -> dict:
+    """A custom metric's arms: each arm's mean."""
+    means = {"control": control.mean(), "treatment": treatment.mean()}
+    return {"estimate": means["treatment"] - means["control"], **means}
 
 
 WHOLE = [
     (incr.mean("y"), (4, 14, 4, 15)),
     (incr.mean("y", days=2), (4, 7, 4, 12)),
     (incr.mean("y", days=3), (4, 12, 2, 12)),  # the last arrival would need a day 5
+    (incr.mean("y", band=(1, 3)), (4, 9, 2, 10)),  # days 1 and 2 after entry
+    (incr.ratio("y", "one", band=(1, 3)), (4, 4.5, 2, 5)),  # the same over its 2 days
+    (incr.custom("y", levels, band=(1, 3)), (4, 9, 2, 10)),
     (incr.retention("back", (1, 3)), (4, 0.5, 2, 1)),  # the one or two days after exposure
     (incr.retention("back", 2), (4, 1, 2, 1)),  # any day from the second after it on
 ]
 
 
 @pytest.mark.parametrize(
-    ("metric", "expected"), WHOLE, ids=["all", "two days", "three", "band", "ever"]
+    ("metric", "expected"),
+    WHOLE,
+    ids=["all", "two days", "three", "later", "ratio", "custom", "band", "ever"],
 )
 def test_a_window_counts_units_whose_days_are_over(metric, expected):
-    data = table().with_columns(back=pl.col("y") >= 4)
+    data = table().with_columns(back=pl.col("y") >= 4, one=pl.lit(1.0))
     assert arms(incr.analyze(data, metrics=[metric], **KEYS)) == [expected]
 
 
@@ -647,6 +662,7 @@ REFUSED = [
         None,
         {"metrics": [incr.retention("y", (1, 2))], "trend": "daily"},
     ),
+    ("unsupported", "trend", None, {"metrics": [incr.mean("y", band=(1, 3))], "trend": "daily"}),
     (
         "unsupported",
         "covariate",

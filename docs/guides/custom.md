@@ -1,6 +1,6 @@
 # A statistic of your own
 
-Increment picks the users and applies `missing=` and `days=`. Your function gets the values of two arms and returns what it knows.
+Increment picks the users and applies `missing=` and `days=` or `band=`. Your function gets the values of two arms and returns what it knows.
 
 ```python
 from scipy.stats import mannwhitneyu

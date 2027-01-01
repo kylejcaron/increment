@@ -82,7 +82,7 @@ def check_table(
     if control is not None:
         known_control(control, known_arms(labels, spec), names["arm"])
     for metric in metrics:
-        _check_missing(metric, numbers, frame.columns, words)
+        _check_missing(metric, numbers, frame.columns, words, looks=spec.sequential is not None)
     for metric in metrics:
         if metric.kind == "conversion" and metric.band is None:
             _check_binary(metric, numbers[metric.outcome])
@@ -268,13 +268,22 @@ def as_spelled(name: str, arms: Iterable[str]) -> str:
 
 
 def value_routes(
-    metric: Metric, columns: Collection[str], words: tuple[str, ...] = ("zero", "skip")
+    metric: Metric,
+    columns: Collection[str],
+    words: tuple[str, ...] = ("zero", "skip"),
+    *,
+    looks: bool = False,
 ) -> tuple[str, str | None]:
     """The ways to say what a missing outcome means, and what it is in a table of units."""
     reason = None
     if EXPOSED_DAY in columns:  # `Exposures.units` made it
         words = words[::-1]
         reason = "an empty value there is a unit whose window is not over, or that has no value"
+        if looks:
+            return "data=<the incr.Exposures that made the table>", reason
+    if looks:  # a look refuses missing="skip", as who is left out may depend on the outcome
+        later = " at the first look, or data=<the table with 0 for each missing value> later"
+        return written(metric, "missing='zero'") + later, reason
     return " or ".join(written(metric, f"missing={word!r}") for word in words), reason
 
 
@@ -283,12 +292,15 @@ def _check_missing(
     numbers: Mapping[str, np.ndarray],
     columns: Collection[str],
     words: tuple[str, ...],
+    *,
+    looks: bool,
 ) -> None:
     """Refuse a missing outcome that the metric has no rule for."""
     for name in metric.measured if metric.missing == "refuse" else ():
         gone = np.isnan(numbers[name])
         if gone.any():
-            _refuse_missing("metrics", name, gone, *value_routes(metric, columns, words))
+            routes = value_routes(metric, columns, words, looks=looks)
+            _refuse_missing("metrics", name, gone, *routes)
 
 
 def _check_gaps(table: UnitTable, metric: Metric, spec: Spec, *, summed: bool) -> None:

@@ -380,6 +380,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | **About a metric** | | |
 | Did the slow requests get faster? | `incr.quantile("latency_ms", 0.9)` | [percentiles](guides/percentiles.md) |
 | Did people come back in week two? | `incr.retention("active", band=(7, 14))` | [days](guides/days.md) |
+| What did they spend in their fourth week? | `incr.mean("spent", band=(21, 28))`; in a warehouse `incr.measure.total(payments, "amount", band=(21, 28))` | [days](guides/days.md) |
 | Do a few huge orders drown the rest? | `incr.mean("revenue", cap=500)`, a cap fixed beforehand | [caps](guides/caps.md) |
 | What does an empty value mean? | `missing="zero"` or `missing="skip"` on the metric; without it, a gap refuses the call | [options](api.md#the-options) |
 | Can I use several covariates, a category, a model's prediction? | `incr.mean("revenue", covariate=["pre_revenue", "country"])` | [covariates](guides/covariates.md) |
@@ -388,6 +389,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | **About the experiment** | | |
 | Whole stores were assigned, not users | `design=incr.Randomized(cluster="store_id")`; nothing in the data tells that it is missing, and without it chance looks like an effect | [small samples](guides/small-samples.md) |
 | Only users who saw the page can react | `incr.Exposures(..., trigger=incr.measure.occurred(views))` | [warehouse](guides/warehouse.md) |
+| Where do users drop off on the way to buying? | `incr.funnel("viewed", "carted", "bought")` over measures that follow each other: `incr.measure.occurred(log, days=7, after=viewed)` | [warehouse](guides/warehouse.md) |
 | We could only encourage people | `design=incr.Encouragement(uptake="clicked", exclusion="...")` | [encouragement](guides/encouragement.md) |
 | People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
 | Which of two rankers do users choose from? | `incr.analyze(df, unit="user", arm="ranker", control="current", design=incr.Interleaved(first_picks={"current": 5012, "new": 4988}), metrics=[...])` | [interleaving](guides/interleaving.md) |
@@ -424,8 +426,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `alternative` | `"two-sided"`; `"greater"` or `"less"` looks for a change in that direction only, in every metric without a margin | `"two-sided"` | |
 | `fdr` | the share of false alarms allowed among selected secondaries | `0.10` | |
 | `segment_correction`, `segment_fdr` | how segments are selected: `"fdr"`, `"bonferroni"`, `"none"`; the share for `"fdr"` | `"fdr"`, `0.10` or with looks what `fdr` is; with `trend=` or an encouragement `"none"`; with `"asymptotic"` looks `"bonferroni"` | |
-| `exposed` | the column of when a unit entered | | with `sequential=`, `trend=`, `days=`, `incr.retention` |
-| `date` | the column of each row's day, when rows are per user and day. A user without any row [is not counted](guides/days.md) | | with `trend=`, `days=`, `incr.retention` |
+| `exposed` | the column of when a unit entered | | with `sequential=`, `trend=`, `days=`, `band=`, `incr.retention` |
+| `date` | the column of each row's day, when rows are per user and day. A user without any row [is not counted](guides/days.md) | | with `trend=`, `days=`, `band=`, `incr.retention` |
 | `trend` | `"cumulative"`, `"daily"` or `"completed"`: a row per day, to watch | one row | |
 | `sequential` | `incr.Sequential(...)`: a plan of several looks | one look | |
 | `previous`, `freeze` | the look before; metrics that keep to its units from now on. Only for `analyze` | | `previous` from the second look on |
@@ -444,9 +446,12 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `covariate_missing` | an empty covariate `"refuse"`s the call, or is filled: `"indicator"`, `"mean"`, `"zero"` ([which one](guides/covariates.md)) | `"refuse"` |
 | `cap`, `floor` | limits on a unit's value, for a mean | |
 | `days` | count only so many days, the day of exposure first. In a warehouse the measure has this option | every day |
+| `band` | count from one day up to another: `band=(21, 28)` is days 21 to 27, the day of exposure being 0; the second number is the first day left out, and `band=21` day 21 and every later one. For a mean, a ratio, a custom metric and retention; a conversion from a later day on is retention. In a warehouse the measure has this option | every day |
 | `method` | `"exact"`: a conversion is always tested exactly | exact below about 2,100 conversions per arm |
 | `prior` | `incr.bayes.Normal(mean, sd)`, `incr.bayes.StudentT(df, scale)`, `incr.bayes.Mixture(weights, means, sds)` | |
 | `takes` | for `incr.custom`: `"arms"`, or `"units"` for a function that needs everyone at once | `"arms"` |
+
+`incr.funnel(*steps)` takes measures that follow each other and gives, for each step, its share of all users, then the rate from each step to the next. `role`, the margins, `method` and `prior` reach the last share only; `better`, `covariate`, `covariate_missing` and `missing` reach every row. It takes no `name`, `description`, `cap`, `floor`, `days` or `band`: the measures set their days; the rest is not taken.
 
 **`incr.Randomized(...)` and `incr.Sequential(...)`**
 
@@ -473,6 +478,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `alternative="greater"` | yes | yes | yes | yes | no | yes | yes |
 | `cap=` | yes | no | no | no | no | no | no |
 | `days=` | yes | yes | yes | no | no | yes | yes |
+| `band=` | yes | yes | no | yes | no | yes | no |
 | `prior=` | yes | yes | yes | yes | yes | no | no |
 | `by=` | yes | yes | yes | yes | no | yes | yes |
 | `trend=` | yes | yes | yes | yes | no | yes | no |
@@ -490,7 +496,9 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 
 Looks take no `prior=`: drop it, or analyze once at the end. Looks take one covariate at most: keep one column, or analyze once at the end. At looks with `Sequential(method="exact")` a guardrail takes `margin_lift=`, not `margin_diff=`; with two arms, `method="asymptotic"` keeps a margin in points. `incr.heterogeneity` takes no result with looks: run `incr.analyze(..., by=...)` without `sequential=`, then compare the segments of that result, once, at the end fixed beforehand.
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=`, `trend=` or looks, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse. Whole clusters are read once, at an end fixed beforehand.
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `trend=` or looks, and a window (`days=`, `band=`) or retention only from a warehouse; an encouragement read once takes `band=` only on a warehouse measure; `trend=` takes no cap, and a covariate only from a warehouse. Whole clusters are read once, at an end fixed beforehand.
+
+A step of `incr.funnel` is a conversion and the rate between two steps a ratio, so they combine as those columns say. A rate that refuses refuses the call: with exact looks, or an encouragement with `exclusion=`, then name the shares alone, with `incr.conversion`.
 
 ## The words in a result
 

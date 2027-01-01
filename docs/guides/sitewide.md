@@ -33,7 +33,7 @@ the intervals are not corrected for other metrics, arms or looks
 **What to know**
 
 - It is about the days measured. It says nothing about next year, and nothing about users outside the experiment, who are counted as unchanged.
-- A metric with `days=`, `cap=` or `floor=` is refused, because no total of the site has that limit. For a conversion, count the events and take their mean.
+- A metric with `days=`, `band=`, `cap=` or `floor=` is refused, because no total of the site has that limit. For a conversion, count the events and take their mean.
 - If whole shops were treated, everyone in them must be enrolled; otherwise the lift comes out too small, and a ratio can be wrong either way.
 - With `trigger=` the gain is that of the triggered users only.
 - An experiment with looks (`sequential=`) is refused: this interval is for one reading, at an end fixed beforehand.

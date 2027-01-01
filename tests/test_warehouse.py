@@ -5,6 +5,7 @@ gives what the per-unit values worked out here, row by row in Python, give as a 
 definitions in YAML give what the same `Exposures` and `Spec` give when written by hand.
 """
 
+import itertools
 import json
 import math
 from collections import defaultdict
@@ -72,6 +73,123 @@ DAYS = pl.concat(
 )
 
 
+def hour(day: int, at: int, minute: int = 0) -> datetime:
+    return datetime(2025, 3, day, at, minute)
+
+
+# Each user is exposed on 3 March at 09:00 and is one case of a step; `zz` is enrolled nowhere.
+STEP_USERS = pl.DataFrame(
+    {"user": [f"s{i:02d}" for i in range(1, 17)], "arm": ["a", "b"] * 8, "seen": [hour(3, 9)] * 16}
+)
+STEP_LOG = pl.DataFrame(
+    [
+        ("s01", "view", hour(3, 10), "x"),
+        ("s01", "cart", hour(4, 14), "x"),
+        ("s01", "buy", hour(4, 13, 59), "x"),
+        ("s02", "view", hour(3, 10), "x"),
+        ("s02", "cart", hour(4, 14), "x"),
+        ("s02", "buy", hour(4, 14), "x"),
+        ("s03", "cart", hour(3, 8), "x"),
+        ("s03", "view", hour(3, 10), "x"),
+        ("s03", "buy", hour(3, 11), "x"),
+        ("s04", "view", hour(3, 9), "x"),
+        ("s04", "cart", hour(3, 10), "x"),
+        ("s05", "view", hour(3, 10), "x"),
+        ("s05", "cart", hour(3, 9, 30), "x"),
+        ("s05", "cart", hour(5, 12), "x"),
+        ("s05", "buy", hour(5, 11), "x"),
+        ("s05", "buy", hour(6, 8), "x"),
+        ("s06", "view", hour(3, 10), "x"),
+        ("s06", "cart", hour(10, 10), "x"),
+        ("s07", "view", hour(4, 12), "x"),
+        ("s07", "cart", hour(4, 12), "x"),
+        ("s07", "buy", hour(4, 12), "x"),
+        ("s08", "buy", hour(4, 10), "x"),
+        ("s09", "view", hour(3, 10), "x"),
+        ("s09", "cart", hour(3, 11), None),
+        ("s09", "buy", hour(3, 12), "x"),
+        ("s11", "review", hour(4, 8), "x"),
+        ("s12", "review", hour(3, 23), "x"),
+        ("s13", "view", hour(4, 10), "x"),
+        ("s13", "review", hour(4, 9), "x"),
+        ("s14", "view", hour(4, 10), "x"),
+        ("s14", "review", hour(4, 11), "x"),
+        ("s15", "view", hour(3, 10), "x"),
+        ("s15", "cart", hour(5, 2), "x"),
+        ("s16", "view", hour(3, 10), "x"),
+        ("s16", "enter", hour(4, 10), "x"),
+        ("s16", "cart", hour(4, 11), "x"),
+        ("zz", "view", hour(12, 0), "x"),  # the log is complete through 12 March
+    ],
+    schema=["user", "kind", "at", "note"],
+    orient="row",
+)
+STEP_ORDERS = pl.DataFrame(  # dates without a time
+    {
+        "user": ["s01", "s02", "s05", "s08", "s11", "s12", "s13", "s14", "s15", "zz"],
+        "on": [date(2025, 3, d) for d in (4, 3, 5, 4, 4, 4, 4, 4, 4, 12)],
+    }
+)
+STEP_DAYS = {
+    "start": date(2025, 3, 3),
+    "end": date(2025, 3, 3),
+    "observed_through": date(2025, 3, 12),
+}
+EDGE_USERS = pl.DataFrame(
+    {
+        "user": ["e1", "e2", "e3", "e4"],
+        "arm": ["a", "b", "a", "b"],
+        "seen": [hour(14, 9)] * 2 + [hour(15, 9)] * 2,
+    }
+)
+EDGE_LOG = pl.DataFrame(  # its last day, 21 March, may be a part of one: whole through the 20th
+    [
+        ("e1", "view", hour(14, 10)),
+        ("e1", "cart", hour(15, 10)),
+        ("e2", "view", hour(14, 10)),
+        ("e3", "view", hour(15, 10)),
+        ("e3", "cart", hour(16, 10)),
+        ("e4", "view", hour(15, 10)),
+        ("zz", "view", hour(21, 10)),
+    ],
+    schema=["user", "kind", "at"],
+    orient="row",
+)
+EDGE_ORDERS = pl.DataFrame(
+    {"user": ["e1", "e3", "zz"], "on": [date(2025, 3, 16), date(2025, 3, 21), date(2025, 3, 23)]}
+)
+# Every row after exposure and inside its window, so that the order alone decides.
+STEP_RNG = np.random.default_rng(11)
+RANDOM_USERS = pl.DataFrame(
+    {
+        "user": [f"r{i:02d}" for i in range(60)],
+        "arm": ["a", "b"] * 30,
+        "seen": [hour(3, 9)] * 60,
+    }
+)
+RANDOM_LOG = pl.DataFrame(
+    [
+        (
+            f"r{u:02d}",
+            str(STEP_RNG.choice(["view", "cart", "buy"])),
+            hour(3, 10) + timedelta(hours=int(STEP_RNG.integers(0, 100))),
+        )
+        for u in range(60)
+        for _row in range(STEP_RNG.integers(0, 7))
+    ]
+    + [("zz", "view", hour(12, 0))],
+    schema=["user", "kind", "at"],
+    orient="row",
+)
+RANDOM_ORDERS = pl.DataFrame(
+    {
+        "user": [f"r{u:02d}" for u in STEP_RNG.integers(0, 60, 40)] + ["zz"],
+        "on": [date(2025, 3, 3) + timedelta(days=int(d)) for d in STEP_RNG.integers(0, 5, 40)]
+        + [date(2025, 3, 12)],
+    }
+)
+
+
 @pytest.fixture(scope="module")
 def con():
     con = connect()
@@ -79,6 +197,16 @@ def con():
     con.create_table("days", DAYS.to_arrow())
     con.create_table("log", LOG.to_arrow())
     con.create_table("events", EVENTS.to_arrow())
+    con.create_table("step_users", STEP_USERS.to_arrow())
+    con.create_table("step_log", STEP_LOG.to_arrow())
+    con.create_table("step_orders", STEP_ORDERS.to_arrow())
+    con.create_table("step_none", STEP_LOG.head(0).to_arrow())
+    con.create_table("edge_users", EDGE_USERS.to_arrow())
+    con.create_table("edge_log", EDGE_LOG.to_arrow())
+    con.create_table("edge_orders", EDGE_ORDERS.to_arrow())
+    con.create_table("random_users", RANDOM_USERS.to_arrow())
+    con.create_table("random_log", RANDOM_LOG.to_arrow())
+    con.create_table("random_orders", RANDOM_ORDERS.to_arrow())
     return con
 
 
@@ -510,8 +638,17 @@ def test_a_log_of_a_past_experiment_is_checked_as_its_units_are(logs):
 
 
 @pytest.mark.cloud
-@pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
-def test_days_since_exposure_are_those_of_a_panel(trend, logs):
+@pytest.mark.parametrize(
+    ("trend", "window"),
+    [
+        ("daily", {"days": 4}),
+        ("cumulative", {"days": 4}),
+        ("completed", {"days": 4}),
+        ("cumulative", {"band": (1, 4)}),
+        ("daily", {"band": 0}),  # from the day of entry on: no window, on both ways in
+    ],
+)
+def test_days_since_exposure_are_those_of_a_panel(trend, window, logs):
     """The same log as a table of units and days that a user could have made."""
     users, rows = enrolled(), []
     arm = dict(LOG.select("user", "arm").iter_rows())
@@ -525,7 +662,7 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
             rows.append((user, arm[user], at.date(), day, totals[user, day]))
     panel = pl.DataFrame(rows, schema=["user", "arm", "on", "day", "x"], orient="row")
     found = incr.analyze(
-        exposures(logs, {"x": measure.total(logs[1], days=4, column="amount", missing="zero")}),
+        exposures(logs, {"x": measure.total(logs[1], column="amount", missing="zero", **window)}),
         control="a",
         metrics=[incr.mean("x")],
         trend=trend,
@@ -537,7 +674,7 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
         unit="user",
         date="day",
         exposed="on",
-        metrics=[incr.mean("x", days=4)],
+        metrics=[incr.mean("x", **window)],
         trend=trend,
     )
     assert_same(found, expected, but=OF_EVENTS)
@@ -842,9 +979,12 @@ def test_a_later_look_reads_the_same_sums_when_the_log_comes_back_in_another_ord
     assert incr.analyze(rebuilt, previous=first).rows == incr.analyze(rebuilt, **plan).rows
 
 
-@pytest.mark.parametrize("trend", [None, "cumulative", "completed"])
-def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
-    """Exposed at midnight, so that days of 24 hours are the panel's days."""
+@pytest.mark.parametrize(
+    ("trend", "dated"),
+    [(None, False), ("cumulative", False), ("completed", False), ("completed", True)],
+)
+def test_who_took_up_by_each_day_is_what_a_panel_says(trend, dated, con):
+    """Exposed at midnight, so that days of 24 hours are the panel's days; by date too."""
     logged = pl.DataFrame(
         {
             "user": [f"u{i}" for i in range(300)],
@@ -858,7 +998,8 @@ def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
         if RNG.random() < (0.7 if arm == "b" else 0.2)
     ]
     clicks = pl.DataFrame(clicks, schema=["user", "ts"], orient="row")
-    log = con.create_table("asked", logged.to_arrow(), overwrite=True)
+    said = logged.with_columns(pl.col("at").dt.date()) if dated else logged
+    log = con.create_table("asked", said.to_arrow(), overwrite=True)
     clicked = measure.Events(
         con.create_table("clicks", clicks.to_arrow(), overwrite=True), time="ts"
     )
@@ -887,7 +1028,145 @@ def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
     )
     columns = {"arm": "arm", "unit": "user", "date": "day", "exposed": "on"}
     expected = incr.analyze(panel, metrics=[incr.mean("n", days=2)], **columns, **given)
-    assert_same(found, expected, but=OF_EVENTS)
+    assert_same(found, expected, but=(*OF_EVENTS, "exposure_day_whole"))  # a log by date says so
+
+
+# User, arm, day of March entered, days from entry to taking up, amount spent that day. Data run to
+# 30 March: who entered on the 24th has had all of seven dates; u1 takes up on the 7th, u2 a date on.
+WEEK_USERS = [
+    ("u1", "a", 20, 6, 2.0), ("u2", "a", 20, 7, 4.0), ("u3", "a", 24, 6, 6.0),
+    ("u4", "a", 25, 0, 100.0), ("v1", "b", 20, 0, 5.0), ("v2", "b", 21, 2, 7.0),
+    ("v3", "b", 24, None, 9.0), ("v4", "b", 24, 0, 11.0), ("v5", "b", 25, 1, 100.0),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("exposed_by_date", "events_by_date"), [*itertools.product([True, False], repeat=2)]
+)
+def test_uptake_days_of_a_log_count_whole_dates(exposed_by_date, events_by_date, con):
+    def moment(day, hour, dated):
+        return date(2025, 3, day) if dated else datetime(2025, 3, day, hour)
+
+    def table(name, rows, *columns):
+        frame = pl.DataFrame(rows, schema=["user", *columns], orient="row")
+        return con.create_table(name, frame.to_arrow(), overwrite=True)
+
+    users = [(user, arm, moment(day, 15, exposed_by_date)) for user, arm, day, *_ in WEEK_USERS]
+    last = ("zz", moment(30, 16, events_by_date))  # both tables reach the last day
+    took = [
+        (u, moment(day + k, 16, events_by_date)) for u, _, day, k, _ in WEEK_USERS if k is not None
+    ]
+    paid = [(user, moment(day, 16, events_by_date), y) for user, _, day, _, y in WEEK_USERS]
+    log = table("week_log", users, "arm", "at")
+    clicked = table("week_took", [*took, last], "at")
+    spent = table("week_paid", [*paid, (*last, 0.0)], "at", "amount")
+    data = incr.Exposures(
+        log,
+        unit="user",
+        arm="arm",
+        exposed="at",
+        start=date(2025, 3, 20),
+        end=date(2025, 3, 25),
+        observed_through=date(2025, 3, 30),
+        measures={
+            "spend": measure.total(measure.Events(spent, time="at"), "amount", days=3),
+            "took": measure.occurred(measure.Events(clicked, time="at")),
+        },
+    )
+    design = incr.Encouragement(uptake="took", uptake_days=7, exclusion="it says nothing else")
+    given = {"control": "a", "design": design}
+    found = incr.analyze(data, metrics=[incr.mean("spend")], **given)
+
+    # units of a and b, share of a that took up, its gain in b, and a's mean spend, which b doubles;
+    # with times, 24 hours times 7 are over from the 23rd back
+    whole = exposed_by_date or events_by_date
+    units, share, gain, spend = ((3, 4), 2 / 3, 1 / 12, 4.0) if whole else ((2, 2), 0.5, 0.5, 3.0)
+    uptake, itt = found.row(estimand="uptake"), found.row(estimand="itt")
+    assert (uptake.n_control, uptake.n_treatment) == units
+    assert (uptake.control, uptake.effect) == pytest.approx((share, gain))
+    assert (itt.control, itt.effect) == pytest.approx((spend, 1.0))
+
+
+def test_a_look_at_users_without_a_row_names_routes_that_run(con):
+    """Of 200 users every fifth has no event, every third of the others two."""
+    loads = [
+        [10.0 + u % 7 + 5.0 * (u % 2), 30.0][: 1 + (u % 3 == 0)] * (u % 5 > 0) for u in range(200)
+    ]
+    entered = datetime(2025, 3, 3, 9)
+    users = pl.DataFrame({"user": range(200), "arm": ["a", "b"] * 100, "at": [entered] * 200})
+    rows = [(u, entered + DAY, ms) for u, values in enumerate(loads) for ms in values]
+    rows.append((-1, datetime(2025, 3, 20), 0.0))  # the table reaches the last day
+    rows = pl.DataFrame(rows, schema=["user", "ts", "ms"], orient="row")
+    log = con.create_table("slow_users", users.to_arrow(), overwrite=True)
+    events = measure.Events(con.create_table("loads", rows.to_arrow(), overwrite=True), time="ts")
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    looks = incr.Sequential(method="asymptotic", expected_units=500)
+    given = {"control": "a", "design": design, "sequential": looks}
+    own = {"arm": "arm", "unit": "user", "exposed": "at"}
+    average = measure.average(events, "ms", days=7)
+    parts = {kind: getattr(measure, kind)(events, "ms", days=7) for kind in ("total", "count")}
+
+    def logged(measures):
+        window = {"start": date(2025, 3, 3), "end": date(2025, 3, 3)}
+        window["observed_through"] = date(2025, 3, 20)
+        return incr.Exposures(log, measures=measures, **own, **window)
+
+    def refused(data, metric, **other):
+        with pytest.raises(IncrementError) as caught:
+            incr.analyze(data, metrics=[metric], **(given | other))
+        assert caught.value.code == "missing_values"
+        return caught.value
+
+    def effect(data, metric, **other):
+        (row,) = incr.analyze(data, metrics=[metric], **(given | other)).rows
+        return row.effect
+
+    def lift(value):
+        control, treatment = (value(loads[start::2]) for start in (0, 1))
+        return pytest.approx(treatment / control - 1)
+
+    error = refused(logged({"ms": average}), incr.mean("ms"))
+    assert "incr.measure.total and incr.measure.count of 'ms'" in error.route
+    over_rows = effect(logged(parts), incr.ratio("total", "count"))
+    assert over_rows == lift(lambda held: sum(map(sum, held)) / sum(map(len, held)))
+
+    # where no ratio can stand in its place
+    past = pl.DataFrame({"y": [1.0, 2.0, 4.0, 5.0], "ms": [1.0, 2.0, 3.0, 4.0]})
+    index = incr.surrogate.fit(past, outcome="y", short_term=["ms"])
+    measures = {"ms": average, "n": parts["count"], "old": measure.latest(events, "ms")}
+    older = past.with_columns(old=pl.Series([1.0, 0.0, 0.0, 1.0]))
+    adjusted = incr.surrogate.fit(older, outcome="y", short_term=["ms"], covariate=["old"])
+    only = (incr.long_term(index), incr.long_term(adjusted))  # no input left to fit without it
+    for metric in (incr.ratio("ms", "n"), incr.mean("ms", cap=20.0), *only):
+        route = refused(logged(measures), metric).route
+        assert route == "without this metric, or read it once without sequential="
+    assert effect(logged(measures), incr.ratio("ms", "n"), sequential=None) is not None
+
+    # an index whose input from before exposure nobody has, fitted without it
+    past = past.rename({"ms": "total"}).with_columns(old=pl.Series([1.0, 0.0, 0.0, 1.0]))
+    fit = {"outcome": "y", "short_term": ["total"]}
+    data = logged(parts | {"old": measure.latest(events, "ms")})
+    both = incr.long_term(incr.surrogate.fit(past, covariate=["old"], **fit))
+    assert "an index of 'y' without 'old'" in refused(data, both).route
+    assert effect(data, incr.long_term(incr.surrogate.fit(past, **fit))) is not None
+
+    least = {"ms": measure.min(events, "ms", days=7, no_rows="missing")}
+    error = refused(logged(least), incr.mean("ms"))
+    assert "incr.measure.min(..., no_rows='zero')" in error.route
+    zeroed = effect(logged({"ms": measure.min(events, "ms", days=7)}), incr.mean("ms"))
+    assert zeroed == lift(lambda held: sum(min(one, default=0.0) for one in held) / 100)
+
+    # a copy kept in the warehouse is sent back to the log: an empty value may be an open window
+    spec = incr.Spec(metrics=[incr.mean("ms")], control="a", design=design)
+    copy = logged({"ms": average}).units(spec)
+    route = refused(copy, incr.mean("ms"), **own).route
+    assert route == "data=<the incr.Exposures that made the table>"
+
+    # a dataframe is told nothing that a look refuses
+    frame = users.with_columns(ms=pl.Series([min(one, default=None) for one in loads]))
+    route = refused(frame, incr.mean("ms"), **own).route
+    assert "incr.mean('ms', ..., missing='zero')" in route and "skip" not in route
+    assert effect(frame, incr.mean("ms", missing="zero"), **own) == pytest.approx(zeroed)
 
 
 def test_a_look_reads_only_units_whose_window_is_over(logs):
@@ -1577,6 +1856,165 @@ def test_names_keep_their_capitals_and_their_signs(con, logs):
     assert near(replace(signed.rows[0], metric="plain"), plain.rows[0])
 
 
+@pytest.mark.parametrize(
+    ("made", "code", "field"),
+    [
+        (lambda events: measure.total(events, "amount", dayz=7), "invalid_option", "dayz"),
+        (lambda events: measure.count(events, days=7, band=(7, 14)), "conflicting_option", "band"),
+        (lambda events: measure.latest(events, "amount", band=(7, 14)), "unsupported", "band"),
+        (
+            lambda events: measure.total(events, "amount", days=7, after=measure.occurred(events)),
+            "unsupported",
+            "after",
+        ),
+        (
+            lambda events: measure.occurred(
+                events, days=7, after=measure.occurred(events, pre_days=7)
+            ),
+            "invalid_option",
+            "after",
+        ),
+        (lambda events: measure.occurred(events, after=7), "invalid_option", "after"),
+        (
+            lambda events: measure.occurred(events, pre_days=7, after=measure.occurred(events)),
+            "conflicting_option",
+            "pre_days",
+        ),
+    ],
+    ids=[
+        "a word of no measure",
+        "two windows",
+        "a window on a trait",
+        "a step of another kind",
+        "a step before exposure",
+        "a step that is no measure",
+        "a step that reads before exposure",
+    ],
+)
+def test_a_measure_refuses_what_it_does_not_take_as_a_metric_does(made, code, field, logs):
+    with pytest.raises(IncrementError) as caught:
+        made(logs[1])
+    assert (caught.value.code, caught.value.field) == (code, field) and caught.value.route
+
+
+def steps_of(con: object, **options: object) -> dict[str, measure.Measure]:
+    log = measure.Events(con.table("step_log"), time="at")
+    orders = measure.Events(con.table("step_orders"), time="on")
+    viewed = measure.occurred(log, days=7, where=_.kind == "view")
+    carted = measure.occurred(log, days=7, where=_.kind == "cart", after=viewed, **options)
+    paid = measure.occurred(orders, days=7)
+    seen_paid = measure.occurred(orders, days=7, after=viewed)
+    return {
+        "viewed": viewed,
+        "carted": carted,
+        "bought": measure.occurred(log, days=7, where=_.kind == "buy", after=carted),
+        "ordered": measure.occurred(orders, days=7, after=carted),
+        "late": measure.occurred(log, band=(1, 7), where=_.kind == "buy", after=carted),
+        "paid": paid,
+        "reviewed": measure.occurred(log, days=7, where=_.kind == "review", after=paid),
+        "seen_paid": seen_paid,
+        "seen_paid_reviewed": measure.occurred(
+            log, days=7, where=_.kind == "review", after=seen_paid
+        ),
+    }
+
+
+def stepped(
+    con: object, measures: dict, users: str = "step_users", **given: object
+) -> incr.Exposures:
+    log = con.table(users)
+    return incr.Exposures(
+        log, unit="user", arm="arm", exposed="seen", measures=measures, **(STEP_DAYS | given)
+    )
+
+
+def step_values(con: object, measures: dict, names: list[str], **given: object) -> dict[str, list]:
+    """Each step's value of the users counted, in order, from the copy of the users."""
+    spec = incr.Spec(control="a", metrics=[incr.conversion(name) for name in names])
+    table = stepped(con, measures, **given).units(spec).to_polars().sort("user")
+    return {name: table[name].to_list() for name in names}
+
+
+STEPS_BY_HAND = {  # s01 to s16
+    "viewed": [1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 1],
+    "carted": [1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1],
+    "bought": [0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+    "ordered": [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "late": [0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "paid": [1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0],
+    "reviewed": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0],
+    "seen_paid": [1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0],
+    "seen_paid_reviewed": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0],
+}
+
+
+def test_a_step_counts_from_where_the_step_before_was_reached(con):
+    names = ["ordered", *(name for name in STEPS_BY_HAND if name != "ordered")]  # orders first
+    assert step_values(con, steps_of(con), names) == STEPS_BY_HAND
+
+
+def test_a_step_counts_from_the_trigger(con):
+    entered = measure.occurred(
+        measure.Events(con.table("step_log"), time="at"), where=_.kind == "enter"
+    )
+    found = step_values(con, steps_of(con), ["viewed", "carted"], trigger=entered)
+    assert found == {"viewed": [0], "carted": [0]}  # s16 alone fired; its view came before
+
+
+def test_a_step_named_alone_reads_its_chain(con):
+    found = incr.analyze(
+        stepped(con, steps_of(con)),
+        control="a",
+        metrics=[incr.conversion("ordered")],
+        trend="completed",
+    )
+    (first,) = [
+        row for row in found.rows if row.date == date(2025, 3, 10)
+    ]  # the first day after the window
+    assert (first.n_control, first.n_treatment, first.control, first.treatment) == (8, 8, 0.25, 0.0)
+
+
+def test_every_step_that_another_follows_is_a_measure(con):
+    measures = steps_of(con)
+    with pytest.raises(IncrementError) as caught:
+        stepped(con, {"ordered": measures["ordered"]})
+    assert (caught.value.code, caught.value.field, caught.value.value) == (
+        "invalid_option",
+        "measures",
+        "ordered",
+    )
+    assert caught.value.details["missing"] == (repr(measures["viewed"]), repr(measures["carted"]))
+    named = {
+        "a": measures["viewed"],
+        "b": measures["carted"],
+        "ordered": measures["ordered"],
+    }  # the route
+    assert step_values(con, named, ["ordered"]) == {"ordered": STEPS_BY_HAND["ordered"]}
+
+
+def test_days_are_read_on_the_clock_given(con):
+    found = [step_values(con, steps_of(con), ["ordered"], utc_offset=offset) for offset in (0, -5)]
+    assert [one["ordered"][14] for one in found] == [0, 1]  # s15
+
+
+@pytest.mark.parametrize("band", [(1, 4), 7])
+def test_a_later_window_has_no_row_of_a_single_day_in_a_warehouse_either(band, logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=band, **AMOUNT)})
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], trend="daily")
+    assert (caught.value.code, caught.value.field) == ("unsupported", "trend")
+    assert "band with an end" not in caught.value.route
+
+
+def test_a_look_of_a_window_that_starts_later_names_the_band_that_ends_it(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=7, **AMOUNT)})
+    looks = incr.Sequential(method="asymptotic", expected_units=500)
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], sequential=looks, design=design)
+    assert "band=(7, <the first day left out>)" in caught.value.route
+
+
 def test_different_words_have_no_zero(logs):
     with pytest.raises(IncrementError) as caught:
         measure.distinct(logs[1], "kind", missing="zero")
@@ -1627,12 +2065,15 @@ def test_a_column_without_a_type_is_an_empty_one(con):
         lambda events: measure.occurred(events, days=3),
         lambda events: measure.occurred(events, band=(1, 3)),
         lambda events: measure.occurred(events, pre_days=3),
+        lambda events: measure.occurred(events, after=measure.occurred(events)),
     ],
-    ids=["total", "count", "latest", "days", "band", "before"],
+    ids=["total", "count", "latest", "days", "band", "before", "a step"],
 )
 def test_uptake_is_measured_as_whether_it_ever_occurred(made, logs):
     """No other measure says when, and the days are the design's."""
-    data = exposures(logs, {"n": measure.count(logs[1]), "took": made(logs[1])})
+    took = made(logs[1])
+    steps = {f"step {i}": one for i, one in enumerate(measure.earlier(took))}
+    data = exposures(logs, {"n": measure.count(logs[1]), **steps, "took": took})
     spec = incr.Spec(
         control="a", metrics=[incr.mean("n")], design=incr.Encouragement(uptake="took")
     )
@@ -1640,6 +2081,226 @@ def test_uptake_is_measured_as_whether_it_ever_occurred(made, logs):
         with pytest.raises(IncrementError) as caught:
             ask(data, spec)
         assert (caught.value.code, caught.value.field) == ("invalid_option", "uptake")
+
+
+def test_a_step_cannot_follow_the_uptake_measure(logs):
+    """The uptake measure's rows are not kept for a step to read, so the step is refused."""
+    took = measure.occurred(logs[1])
+    bought = measure.occurred(logs[1], days=7, after=took)
+    data = exposures(logs, {"n": measure.count(logs[1]), "took": took, "bought": bought})
+    spec = incr.Spec(
+        control="a",
+        metrics=[incr.mean("n"), incr.mean("bought")],
+        design=incr.Encouragement(uptake="took"),
+    )
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, spec)
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "uptake")
+
+
+def ordered_choice(rows: list[list[tuple]]) -> float:
+    """1 if one row of each step can be picked so that days never fall, and times never fall
+    between rows of tables with times; `rows` holds, by step, its rows as (day, instant, by date).
+    """
+    for pick in itertools.product(*rows):
+        if all(
+            b[0] >= a[0] and (a[2] or b[2] or b[1] >= a[1])
+            for i, a in enumerate(pick)
+            for b in pick[i + 1 :]
+        ):
+            return 1.0
+    return 0.0
+
+
+def test_steps_on_a_random_log_are_what_a_search_of_every_ordered_choice_finds(con):
+    log = measure.Events(con.table("random_log"), time="at")
+    viewed = measure.occurred(log, days=7, where=_.kind == "view")
+    ordered = measure.occurred(
+        measure.Events(con.table("random_orders"), time="on"), days=7, after=viewed
+    )
+    bought = measure.occurred(log, days=7, where=_.kind == "buy", after=ordered)
+    measures = {"viewed": viewed, "ordered": ordered, "bought": bought}
+    data = stepped(con, measures, "random_users")
+    spec = incr.Spec(control="a", metrics=[incr.conversion("bought")])
+    copy = data.units(spec).to_polars()
+    found = dict(copy.select("user", "bought").iter_rows())
+    rows = defaultdict(list)
+    for user, kind, at in RANDOM_LOG.iter_rows():
+        rows[user, kind].append((at.date(), at, False))
+    for user, on in RANDOM_ORDERS.iter_rows():
+        rows[user, "order"].append((on, datetime.combine(on, datetime.min.time()), True))
+    expected = {
+        user: ordered_choice([rows[user, kind] for kind in ("view", "order", "buy")])
+        for user in found
+    }
+    assert found == expected and 0 < sum(expected.values()) < len(expected)
+    baseline = incr.Baseline.from_data(data, incr.conversion("bought"), control="a")
+    control = [
+        expected[user] for user, arm in RANDOM_USERS.select("user", "arm").iter_rows() if arm == "a"
+    ]
+    assert baseline.average == pytest.approx(sum(control) / len(control), rel=1e-12)
+
+
+def test_a_step_that_the_call_does_not_name_is_checked(con):
+    with_gap = stepped(con, steps_of(con, column="note"))  # s09's cart has no note
+    with pytest.raises(IncrementError) as analysed:
+        incr.analyze(with_gap, control="a", metrics=[incr.conversion("ordered")])
+    with pytest.raises(IncrementError) as planned:
+        incr.Baseline.from_data(with_gap, incr.conversion("ordered"), control="a")
+    for caught in (analysed, planned):
+        assert (caught.value.code, caught.value.value) == ("missing_values", "carted")
+    skipped = stepped(con, steps_of(con, column="note", missing="skip"))
+    result = incr.analyze(skipped, control="a", metrics=[incr.conversion("ordered")])
+    (note,) = [note for note in result.notes if note.code == "events_skipped"]
+    assert (note.details["measure"], note.details["events"]) == ("carted", 1)
+
+
+def test_a_step_after_a_table_without_rows_is_never_over(con):
+    nothing = measure.occurred(measure.Events(con.table("step_none"), time="at"), days=7)
+    paid = measure.occurred(
+        measure.Events(con.table("step_orders"), time="on"), days=7, after=nothing
+    )
+    measures = {"nothing": nothing, "paid": paid}
+    assert step_values(con, measures, ["paid"]) == {"paid": [None] * 16}
+    result = incr.analyze(stepped(con, measures), control="a", metrics=[incr.conversion("paid")])
+    told = {
+        (note.details["table"], note.details["measure"])
+        for note in result.notes
+        if note.code == "no_events"
+    }
+    assert ("step_none", "nothing") in told
+
+
+def test_a_step_is_over_when_every_table_of_its_chain_is(con):
+    log = measure.Events(con.table("edge_log"), time="at")
+    viewed = measure.occurred(log, days=7, where=_.kind == "view")
+    carted = measure.occurred(log, days=7, where=_.kind == "cart", after=viewed)
+    bought = measure.occurred(
+        measure.Events(con.table("edge_orders"), time="on"), days=7, after=carted
+    )
+    days = {
+        "start": date(2025, 3, 14),
+        "end": date(2025, 3, 15),
+        "observed_through": date(2025, 3, 23),
+    }
+    measures = {"viewed": viewed, "carted": carted, "bought": bought}
+    data = stepped(con, measures, "edge_users", **days)
+    spec = incr.Spec(control="a", metrics=[incr.conversion("bought")])
+    copy = data.units(spec).to_polars().sort("user")
+    assert copy["bought"].to_list() == [1.0, 0.0, None, None]
+    # By the orders alone, e1 and e2 would count from 21 March on, e3 and e4 from the 22nd.
+    counted = {}
+    for trend in ("completed", "cumulative"):
+        rows = incr.analyze(
+            data, control="a", metrics=[incr.conversion("bought")], trend=trend
+        ).rows
+        counted[trend] = {
+            row.date: row.n_control + row.n_treatment
+            for row in rows
+            if row.n_control + row.n_treatment
+        }
+    assert counted["completed"] == {}
+    assert max(counted["cumulative"]) == date(2025, 3, 20)
+    assert counted["cumulative"][date(2025, 3, 20)] == 4
+
+
+def test_a_funnel_from_the_log_is_the_funnel_of_its_users_copy(con):
+    funnel = incr.funnel("viewed", "carted", "bought")
+    data = stepped(con, steps_of(con))
+    copy = data.units(incr.Spec(control="a", metrics=funnel)).to_polars()
+    found = incr.analyze(data, control="a", metrics=funnel)
+    assert_same(found, incr.analyze(copy, arm="arm", control="a", metrics=funnel), but=OF_EVENTS)
+
+
+def test_a_ratio_of_two_occurrences_out_of_order_is_read_and_told(con):
+    funnel = incr.funnel(
+        "viewed", "bought", "carted", "paid"
+    )  # out of order, and paid follows nothing
+    result = incr.analyze(stepped(con, steps_of(con)), control="a", metrics=funnel)
+    assert [note.metric for note in result.notes if note.code == "steps_unordered"] == [
+        "carted/bought",
+        "paid/carted",
+    ]
+    copy = stepped(con, steps_of(con)).units(incr.Spec(control="a", metrics=funnel)).to_polars()
+    plain = incr.analyze(copy, arm="arm", control="a", metrics=funnel)
+    assert "steps_unordered" not in {note.code for note in plain.notes}
+
+
+def kind_of(con: object, kind: str, **given: object) -> measure.Measure:
+    return measure.occurred(
+        measure.Events(con.table("step_log"), time="at"), where=_.kind == kind, **given
+    )
+
+
+def test_a_step_after_the_trigger_s_own_event_is_refused_with_a_route(con):
+    viewed = kind_of(con, "view")
+    for first in (viewed, kind_of(con, "view", days=4)):
+        carted = {"carted": kind_of(con, "cart", days=7, after=first)}
+        for measures in (carted, carted | {"viewed": first}, {"viewed": first} | carted):
+            with pytest.raises(incr.InvalidArgument) as refused:
+                stepped(con, measures, trigger=viewed)
+            assert (refused.value.field, refused.value.value) == ("measures", "carted")
+            assert ("leave 'viewed' out" in refused.value.route) == ("viewed" in measures)
+    paying = kind_of(con, "pay", days=7, after=viewed)
+    with pytest.raises(incr.InvalidArgument) as refused:
+        stepped(con, {"carted": kind_of(con, "cart", days=7, after=paying)}, trigger=viewed)
+    assert refused.value.details["missing"] == (repr(paying),)
+
+
+def test_a_step_may_follow_a_later_visit_than_the_trigger(con):
+    carted = kind_of(con, "cart", days=7)
+    measures = {
+        "came_back": kind_of(con, "view", days=4),
+        "late": kind_of(con, "view", band=(1, 4)),
+        "carted": carted,
+        "again": kind_of(con, "view", days=7, after=carted),
+    }
+    for name in ("late", "again"):
+        measures[f"bought_{name}"] = kind_of(con, "buy", days=7, after=measures[name])
+    stepped(con, measures, trigger=kind_of(con, "view"))
+
+
+def test_the_steps_after_the_trigger_count_from_it(con):
+    carted = kind_of(con, "cart", days=7)
+    measures = {"carted": carted, "bought": kind_of(con, "buy", days=7, after=carted)}
+    found = step_values(con, measures, ["carted", "bought"], trigger=kind_of(con, "view"))
+    # s01 to s07, s09 and s13 to s16 viewed. The cart of s07 came at the instant of its view.
+    assert found == {
+        "carted": [1, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1],
+        "bought": [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0],
+    }
+
+
+def test_a_step_after_an_equal_measure_it_does_not_list_is_the_listed_step(con):
+    viewed, again = (kind_of(con, "view", days=7) for _written in range(2))
+    measures = {"viewed": viewed, "carted": kind_of(con, "cart", days=7, after=again)}
+    funnel = incr.funnel("viewed", "carted")
+    found = incr.analyze(stepped(con, measures), control="a", metrics=funnel)
+    assert "steps_unordered" not in {note.code for note in found.notes}
+
+
+def test_a_step_under_two_names_keeps_the_name_the_call_used(con):
+    measures = steps_of(con) | {"watched": steps_of(con)["viewed"]}
+    metrics = [incr.conversion("watched"), incr.conversion("carted")]
+    columns = stepped(con, measures).units(incr.Spec(control="a", metrics=metrics)).to_polars()
+    assert {"watched", "carted"} <= set(columns.columns) and "viewed" not in columns.columns
+
+
+def test_uptake_limits_a_step_the_same_whether_or_not_the_call_names_it(con):
+    took = measure.occurred(measure.Events(con.table("step_log"), time="at"), where=_.kind == "buy")
+    data = stepped(con, steps_of(con, column="note", missing="skip") | {"took": took})
+
+    def ordered(days, *names):
+        design = incr.Encouragement(uptake="took", exclusion="none", uptake_days=days)
+        metrics = [incr.conversion(name) for name in names]
+        found = incr.analyze(data, control="a", design=design, metrics=metrics)
+        skipped = [note.details for note in found.notes if note.code == "events_skipped"]
+        return [row for row in found.rows if row.metric == "ordered"], skipped
+
+    for days, events in ((2, [1]), (30, [])):  # the time to take up is over for all, and for none
+        alone = ordered(days, "ordered")
+        assert near(alone, ordered(days, "viewed", "carted", "ordered"))
+        assert [one["events"] for one in alone[1]] == events
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
@@ -1715,8 +2376,8 @@ metrics:
     type: ratio
     preferred_direction: increase
     entity: user
-    numerator: {fact: paid, aggregation: sum, window_days: 4}
-    denominator: {fact: seen, window_days: 4}
+    numerator: {fact: paid, aggregation: sum, window_days: [1, 4]}
+    denominator: {fact: seen, window_days: [1, 4]}
 experiments:
   - name: checkout
     description: Whether the new checkout changes spend
@@ -1768,7 +2429,8 @@ def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs
             "before": measure.total(paid, pre_days=5, **AMOUNT),
             "bought": measure.occurred(paid, days=2, **AMOUNT),
             "back": measure.occurred(seen, band=(2, 4)),
-            "visits": measure.count(seen, days=4),
+            "spend_later": measure.total(paid, band=(1, 4), **AMOUNT),
+            "visits": measure.count(seen, band=(1, 4)),
         },
         utc_offset=-5.5,
         observed_through="latest_event",
@@ -1791,7 +2453,7 @@ def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs
             incr.conversion("bought", role="secondary", better="lower"),
             incr.conversion("back", role="secondary"),
             incr.ratio(
-                "spend",
+                "spend_later",
                 "visits",
                 name="per_visit",
                 role="guardrail",
@@ -1938,6 +2600,7 @@ metrics:
   - {name: a, entity: user, fact: seen}
   - {name: b, type: mean, entity: user, fact: seen, filters: [{property: kind, op: like, values: [x]}]}
   - {name: c, type: mean, entity: user, fact: seen, window_days: 0}
+  - {name: j, type: mean, entity: user, fact: seen, window_days: [7]}
 fact_sources:
   - {name: d, sql: " ", timestamp_column: ts, entities: user, facts: []}
   - {name: e, sql: SELECT 1, timestamp_column: ts, entities: user, facts: []}
@@ -1951,6 +2614,7 @@ OF_SHAPE = {
     "metrics[0] (a).type": "'type' is missing",
     "metrics[1] (b).filters[0].op": "none of equals",
     "metrics[2] (c).window_days": "below 1",
+    "metrics[3] (j).window_days": "a pair such as [21, 28]",
     "fact_sources[0] (d).sql": "empty",
     "fact_sources[1] (e).entities": "not a list",
     "experiments[0] (f).start": "not a day",
@@ -1982,6 +2646,10 @@ metrics:
   - {name: m5, type: retention, entity: user, fact: seen, threshold_days: [4, 2]}
   - {name: m6, type: active, entity: user, fact: seen, window_days: 3}
   - {name: m7, type: total, fact: seen}
+  - {name: m8, type: conversion, entity: user, fact: seen, window_days: [7, 14]}
+  - {name: m9, type: mean, entity: user, fact: paid, aggregation: sum, window_days: [14, 7]}
+  - {name: m10, type: conversion, entity: user, fact: seen, window_days: [7, 7]}
+  - {name: m11, type: conversion, entity: user, fact: seen, window_days: [0, 7]}
 experiments:
   - &e {name: e, exposure: log, unit: user, start: 2025-03-03, control_group: a, plan: {primary: m}}
   - {<<: *e, name: e0, trigger: nope}
@@ -2011,6 +2679,10 @@ OF_MEANING = {
     "(m4)": "no property 'age'",
     "(m5)": "such as [7, 14]",
     "(m6)": "does not go with type: active",
+    "(m8)": "type: retention with threshold_days: [7, 14]",
+    "(m9)": "such as [21, 28]",
+    "(m10)": "such as [21, 28]",
+    "(m11)": "window_days: 7",
     "(e0)": "no exposure 'nope'",
     "(e1)": "ends before it starts",
     "(e2)": "needs an end",

@@ -32,7 +32,7 @@ from increment.cells import (
 from increment.compare import Estimate
 from increment.design import Encouragement
 from increment.errors import refuse
-from increment.metrics import Metric, written
+from increment.metrics import Metric, made_by, written
 from increment.moments import Moments, exact_mean, mean
 from increment.numerics import welch_df
 from increment.spec import Spec
@@ -63,7 +63,11 @@ def check(spec: Spec) -> None:
     for metric in spec.metrics or ():
         if metric.band is not None:
             reason = "it leaves out units by a rule of its own, and uptake is counted on them too"
-            faults.append(("metrics", metric.name, f"without {written(metric)}", reason))
+            if made_by(metric) == "retention":
+                faults.append(("metrics", metric.name, f"without {written(metric)}", reason))
+            else:
+                route = f"{written(metric)} without band="
+                faults.append(("band", metric.band[0], route, reason))
         elif metric.kind == "ratio" and design.exclusion is not None:
             reason = "the effect on takers divides a difference of means, and a ratio has none"
             route = f"metrics=[incr.mean({metric.outcome!r})] or "

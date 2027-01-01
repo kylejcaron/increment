@@ -6,6 +6,7 @@ from inspect import signature
 from typing import TYPE_CHECKING, Never, NoReturn, Protocol, cast
 
 from increment.errors import (
+    IncrementError,
     check_choice,
     check_count,
     check_fraction,
@@ -89,8 +90,8 @@ class Metric:
     floor: float | None = None  # values below are raised to it; mean only
     method: str | None = None  # "exact": always the finite-sample test; conversion only
     prior: Kinded | None = None  # a unit's value with a `kind`, on the scale its `on` names
+    # The first day counted and the first left out (None: ever); on a conversion, it is retention.
     band: tuple[int, int | None] | None = None
-    # retention: first day, and first day after (None: ever)
     q: float | None = None  # quantile only: which one, strictly between 0 and 1
     fn: Callable | None = None  # custom only
     takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
@@ -169,10 +170,14 @@ def mean(  # noqa: PLR0913
     floor: float | None = None,
     prior: Kinded | None = None,
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     description: str | None = None,
     **others: Never,
 ) -> Metric:
     """The mean of a column per unit.
+
+    `days=7` counts each unit's first 7 days, the day of entry being 0; `band=(21, 28)` days 21 to
+    27, and `band=21` day 21 and every later one.
 
     `role=`, `better=` and a margin (`margin_lift=`, `margin_diff=`) make it decide: see
     "Can we ship it?" on the API page.
@@ -193,6 +198,7 @@ def mean(  # noqa: PLR0913
         floor=floor,
         prior=prior,
         days=days,
+        band=band,
         description=description,
     )
 
@@ -211,6 +217,7 @@ def ratio(  # noqa: PLR0913
     covariate_missing: str = "refuse",
     prior: Kinded | None = None,
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     description: str | None = None,
     **others: Never,
 ) -> Metric:
@@ -233,6 +240,7 @@ def ratio(  # noqa: PLR0913
         covariate_missing=covariate_missing,
         prior=prior,
         days=days,
+        band=band,
         description=description,
     )
 
@@ -360,6 +368,7 @@ def custom(
     takes: str = "arms",
     missing: str = "refuse",
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     description: str | None = None,
     **others: Never,
 ) -> Metric:
@@ -379,6 +388,7 @@ def custom(
         name=name,
         missing=missing,
         days=days,
+        band=band,
         description=description,
     )
 
@@ -427,6 +437,60 @@ def long_term(
     )
 
 
+def funnel(
+    *steps: str,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
+    covariate: str | Sequence[str] | None = None,
+    covariate_missing: str = "refuse",
+    method: str | None = None,
+    prior: Kinded | None = None,
+    missing: str = "refuse",
+    **others: Never,
+) -> tuple[Metric, ...]:
+    """The share of units that reached each step, and the rate from each step to the next.
+
+    The steps are measures named in the order they happen, as `after=` makes them. `role=`,
+    the margins, `method=` and `prior=` go to the last share only.
+    """
+    if others:
+        option, value = next(iter(others.items()))
+        route = f"{option}= on each measure" if option == "days" else f"without {option}="
+        reason = "incr.funnel does not take it"
+        refuse("invalid_option", field=option, value=value, route=route, reason=reason)
+    if len(steps) < 2:
+        route = "incr.funnel('<first step>', '<second step>', ...)"
+        reason = "a funnel has two steps or more"
+        refuse("invalid_option", field="steps", value=len(steps), route=route, reason=reason)
+    both = {
+        "covariate": covariate,
+        "better": better,
+        "missing": missing,
+        "covariate_missing": covariate_missing,
+    }
+    *before, last = steps
+    decides = conversion(
+        last,
+        role=role,
+        margin_lift=margin_lift,
+        margin_diff=margin_diff,
+        method=method,
+        prior=prior,
+        **both,
+    )
+    shares = [*(conversion(name, **both) for name in before), decides]
+    repeated = [name for name in steps if steps.count(name) > 1]
+    if repeated:
+        route = "each step once, in the order of their after="
+        refuse("invalid_option", field="steps", value=repeated[0], route=route)
+    rates = [
+        ratio(later, earlier, **both) for earlier, later in zip(steps, steps[1:], strict=False)
+    ]
+    return (*shares, *rates)
+
+
 def _predicted(index: Indexed) -> str:
     """What the long-term metric is called unless it is given a name."""
     return f"{index.outcome} (predicted)"
@@ -462,8 +526,9 @@ def _metric(
         refuse("invalid_option", field="covariate", value=covariate, route=route)
     if name is None:
         name = "/".join(columns)
-    if made_by == "retention" and not isinstance(options["band"], list | tuple):
-        options["band"] = (options["band"], None)
+    band = options.get("band")
+    if (band is not None or made_by == "retention") and not isinstance(band, list | tuple):
+        options["band"] = (band, None)
     kind = "conversion" if made_by == "retention" else made_by
     metric = Metric(name, kind, (*columns, *covariate), **options)
     _check_words(metric)
@@ -477,11 +542,16 @@ KINDS = {
 }
 
 
+def made_by(metric: Metric) -> str:
+    """The name of the function that makes the metric."""
+    return "retention" if metric.kind == "conversion" and metric.band is not None else metric.kind
+
+
 def as_call(metric: Metric) -> dict[str, object]:
     """The metric as the function that makes it, under `kind`, and the keywords to give it."""
     own = ("numerator", "denominator") if metric.kind == "ratio" else ("column",)
     own = () if metric.index is not None else own  # the index names its columns itself
-    found = {"kind": metric.kind if metric.band is None else "retention"}
+    found = {"kind": made_by(metric)}
     found |= dict(zip(own, metric.columns, strict=False)) | {"name": metric.name}
     if metric.adjusted:
         found["covariate"] = list(metric.covariates)
@@ -504,10 +574,9 @@ def written(metric: Metric, change: str = "", *, other: str | None = None) -> st
     """The metric's call for a route, with a change to it and a column to replace by another."""
     if metric.index is not None:
         return _written_index(metric, change, other)
-    kind = metric.kind if metric.band is None else "retention"
     columns = metric.measured
     own = ["'<another column>'" if column == other else repr(column) for column in columns]
-    return f"incr.{kind}({', '.join([*own, '...', *filter(None, [change])])})"
+    return f"incr.{made_by(metric)}({', '.join([*own, '...', *filter(None, [change])])})"
 
 
 def _written_index(metric: Metric, change: str, other: str | None) -> str:
@@ -574,13 +643,13 @@ def _check_limits(metric: Metric) -> dict[str, object]:
     if metric.days is not None:
         found["days"] = check_count("days", metric.days)
     if metric.band is not None:
-        first, after = metric.band if len(metric.band) == 2 else (None, None)
-        first = check_count("band", first, least=0)
-        after = None if after is None else check_count("band", after, least=0)
-        if after is not None and after <= first:
-            route, reason = f"band=({first}, {first + 1})", "the second day is the first left out"
-            refuse("invalid_option", field="band", value=after, route=route, reason=reason)
+        if metric.days is not None:
+            conflict("band", metric.band, "without days= or without band=")
+        first, after = check_band(metric.band)
         found["band"] = (first, after)
+        # One window, one form: what `days=`, or no window at all, says already.
+        if first == 0 and metric.kind != "conversion":
+            found |= {"band": None, "days": after}
     return found
 
 
@@ -659,6 +728,25 @@ def conflict(field: str, value: object, route: str, reason: str | None = None) -
     refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
 
 
+def check_band(band: object) -> tuple[int, int | None]:
+    """A band as its first day and the first day after it, None without an end, in whole days."""
+    first, after = band if isinstance(band, list | tuple) and len(band) == 2 else (band, None)
+    first = check_count("band", first, least=0)
+    after = None if after is None else check_count("band", after, least=0)
+    if after is not None and after <= first:
+        route, reason = f"band=({first}, {first + 1})", "the second day is the first left out"
+        refuse("invalid_option", field="band", value=after, route=route, reason=reason)
+    return first, after
+
+
+def band_days(value: object) -> tuple[int, int | None] | None:
+    """A band as its first day and its end, when it holds a day: `a`, or `a` and a later `b`."""
+    try:
+        return check_band(value)
+    except IncrementError:
+        return None
+
+
 def _refuse_option(made_by: str, column: object, option: str, value: object) -> NoReturn:
     """Refuse an option its function does not take: one of another kind, or no option at all."""
     allowed = tuple(signature(KINDS[made_by]).parameters)[:-1]
@@ -673,14 +761,22 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
             "invalid_option", field=option, value=value, allowed=allowed, route=route, reason=reason
         )
     route, reason = f"without {option}=", f"incr.{made_by} does not take it"
-    if made_by == "quantile" and option in ("role", *_MARGINS):
+    window = band_days(value) if made_by == "conversion" and option == "band" else None
+    if window is not None:
+        first, after = window
+        if first > 0:
+            reason = "a conversion from a later day on is retention"
+            route = f"incr.retention({column!r}, band={value!r}) or {route}"
+        elif after is not None:  # a window from the day of entry on
+            route = f"days={after!r} {route}"
+    elif made_by == "quantile" and option in ("role", *_MARGINS):
         reason = "a quantile has no test against a margin; count the units over a limit instead"
         limit = f"<a 0/1 column: {column} over your limit>"
         route = (
             f"incr.conversion('{limit}', role='guardrail', better='lower', margin_diff=<a loss>)"
         )
         route += " or without role=" + ("" if option == "role" else f" and {option}=")
-    elif made_by == "quantile" and option == "days":
+    elif made_by == "quantile" and option in ("days", "band"):
         reason = (
             "a percentile over a window of days is not built yet; instead, give data= the rows of "
             "those days alone, for the units that have had them all"

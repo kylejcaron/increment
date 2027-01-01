@@ -18,7 +18,7 @@ import pyarrow as pa
 
 from increment.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from increment.columns import RESERVED
-from increment.days import MOST_DAYS, entry_days, not_over
+from increment.days import LATER, MOST_DAYS, entry_days, not_over
 from increment.design import label
 from increment.errors import SHOWN, hidden, refuse
 from increment.metrics import Metric, written
@@ -39,7 +39,7 @@ from increment.table_checks import (
     value_routes,
 )
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import UNDEFINED, Measure
+from increment.warehouse.measure import UNDEFINED, Measure, earlier, same
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
 from increment.warehouse.sums import SumRequest, Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
@@ -179,6 +179,7 @@ class _UnitStatement:
     piloted = False  # whether it is for the size of an experiment, which asks how clusters stand
     cubed = False  # whether products of three columns are summed too, and by arm what they came to
     cubes: Mapping[str, dict[tuple[int, int, int], float]] = MappingProxyType({})
+    steps: Sequence[str] = ()  # those no metric names, whose gaps and events are still summed
     kept = False  # whether the sums are for `incr.summarize`, which keeps nothing else
 
     def __init__(
@@ -230,7 +231,13 @@ class _UnitStatement:
     def ask(self) -> None:
         """Add the last steps and send the statement."""
         units, clustered = self.units, self.cluster is not None
-        found = account(units, self.asked, clustered=clustered, by_day=bool(self.trends))
+        found = account(
+            units,
+            self.asked,
+            clustered=clustered,
+            by_day=bool(self.trends),
+            steps=self.steps,
+        )
         if self.piloted and clustered:
             (metric,) = self.metrics
             over = reduce(and_, [units[f"in_{name}"] for name in metric.measured], units.counted)
@@ -567,9 +574,10 @@ class _LazyTable(_UnitStatement):
     def fetching(self) -> Statement:
         """The statement for the rows of the columns that an analysis needs."""
         query = Statement(connection([self.data]))
-        query.step(
-            "rows", self.data.select(*dict.fromkeys([*self.columns.values(), *self.named()]))
-        )
+        # The day of exposure marks a copy of a log, which the checks of its rows must know.
+        day = [EXPOSED_DAY] if EXPOSED_DAY in self.data.columns else []
+        names = dict.fromkeys([*self.columns.values(), *self.named(), *day])
+        query.step("rows", self.data.select(*names))
         return query
 
     def reading(self) -> Reading:
@@ -638,6 +646,7 @@ class _Exposed(_UnitStatement):
             uptake=self.uptake and (self.uptake, getattr(spec.design, "uptake_days", None)),
             fetched=self.fetched,
         )
+        self.steps = [name for name in self.found.windows if name not in self.found.names]
         read = (*self.found.sources, *self.found.promises)
         self.tables = [said.table, *(one.table for one in read)]
         own = {*self.found.names} - {*said.measures, DAY}
@@ -681,22 +690,21 @@ class _Exposed(_UnitStatement):
                 )
             if self.spec.sequential is not None and is_outcome(one) and one.after is None:
                 route = f"incr.measure.{one.kind}(..., days=<days after exposure>)"
+                field, value = "days", None
+                if one.first > 0:
+                    route = f"incr.measure.{one.kind}(..., band=({one.first}, <the first day left out>))"
+                    field, value = "band", one.first
                 reason = "a total that never ends is never final"
-                refuse("unsupported", field="days", value=None, route=route, reason=reason)
-            open_band = one.first > 0 and one.after is None
-            if self.spec.trend and (open_band and self.spec.trend != "cumulative"):
-                route = "trend='cumulative' or a band with an end"
-                refuse("unsupported", field="trend", value=self.spec.trend, route=route)
+                refuse("unsupported", field=field, value=value, route=route, reason=reason)
             if self.spec.trend == "daily" and one.first > 0:
                 route = f"trend='cumulative' or by={DAY!r} without trend="
-                reason = "coming back within a band of days has no value on a single day"
                 refuse(
-                    "unsupported",
-                    field="trend",
-                    value=self.spec.trend,
-                    route=route,
-                    reason=reason,
+                    "unsupported", field="trend", value=self.spec.trend, route=route, reason=LATER
                 )
+            open_band = one.first > 0 and one.after is None
+            if self.spec.trend and open_band and self.spec.trend != "cumulative":
+                route = "trend='cumulative' or a band with an end"
+                refuse("unsupported", field="trend", value=self.spec.trend, route=route)
 
     def _check_window(self, metric: Metric) -> None:
         """Refuse a window the metric asks that a measured column does not have: a column of the
@@ -810,9 +818,7 @@ class _Exposed(_UnitStatement):
     def edge(self, metric: Metric) -> date | None:
         """The last day a metric's windows are judged on."""
         own = [self.data.measures.get(name) for name in metric.columns]
-        edges = [
-            self.fact[f"edge_{self.found.source(one)}"] for one in own if one and is_outcome(one)
-        ]
+        edges = [self.found.edge(one, self.fact) for one in own if one and is_outcome(one)]
         return min(filter(None, edges), default=None)
 
     def trigger(self) -> Trigger | None:
@@ -900,7 +906,31 @@ class _Exposed(_UnitStatement):
                 message = f"{events:,} events without {measure.column!r} are left out of {name!r}"
                 details = {"measure": name, "column": measure.column, "events": events}
                 found.append(Note("events_skipped", message, details=details))
+        found.extend(self._unordered_steps())
         return (*found, *self._ending())
+
+    def _unordered_steps(self) -> list[Note]:
+        """Ratios whose numerator may come before its denominator, so they can pass 1."""
+        found: list[Note] = []
+        for metric in self.metrics:
+            pair = [self.data.measures.get(name) for name in metric.measured]
+            if metric.kind != "ratio" or any(one is None or one.kind != "occurred" for one in pair):
+                continue
+            (top, under), (numerator, denominator) = pair, metric.measured
+            if any(same(step, under) for step in earlier(top)):
+                continue
+            if any(same(step, top) for step in earlier(under)):
+                message = (
+                    f"{denominator!r} comes after {numerator!r}: name the steps in the order they "
+                    "happen"
+                )
+            else:
+                message = f"nothing in these measures says that {numerator!r} comes after "
+                message += f"{denominator!r}: if it is a later step, give it after=; else check "
+                message += "that the ratio cannot pass 1"
+            details = {"numerator": numerator, "denominator": denominator}
+            found.append(Note("steps_unordered", message, metric.name, details=details))
+        return found
 
     def _ending(self) -> list[Note]:
         """What each table's days do to the units: where it stops, and dates without a time."""
@@ -910,7 +940,7 @@ class _Exposed(_UnitStatement):
             outcomes = [
                 one
                 for one in self.found.measures.values()
-                if self.found.source(one) == at and is_outcome(one)
+                if at in self.found.tables(one) and is_outcome(one)
             ]
             last, edge = fact[f"last_{at}"], fact[f"edge_{at}"]
             if later := int(fact[f"future_{at}"] or 0):
@@ -951,6 +981,8 @@ class _Exposed(_UnitStatement):
     def rows(self) -> tuple[pa.Table, Spec]:
         self.ask()
         rows = self.answer()["units"]
+        if self.spec.sequential is not None:
+            self.check_rowless(rows)
         said = self.data
         names = {said.unit: "unit", said.arm: "arm", said.exposed: "exposed"}
         names |= {} if self.cluster is None else {self.cluster: "cluster"}
@@ -979,6 +1011,26 @@ class _Exposed(_UnitStatement):
             spec = spec.replace(design=replace(spec.design, uptake_days=None))
         return frame, spec
 
+    def check_rowless(self, rows: pa.Table) -> None:
+        """Refuse an empty value at a look, naming what runs: `missing=` is no way out of it here."""
+        for metric in self.metrics:
+            for name in metric.measured if metric.missing == "refuse" else ():
+                one = self.data.measures.get(name)
+                if one is None or not (gone := rows[f"value_{name}"].null_count):
+                    continue
+                route, changes = _rowless_route(metric, name, one)
+                reason = "a unit without a row has no value here, and a look may not leave out "
+                reason += "a user whose days are over" + changes
+                details = {"rows": gone}
+                refuse(
+                    "missing_values",
+                    field="metrics",
+                    value=name,
+                    route=route,
+                    reason=reason,
+                    details=details,
+                )
+
     def reading(self) -> Reading:
         """The analysis of a row per unit, fetched."""
         found = read_table(*self.rows(), self.needs)
@@ -995,6 +1047,23 @@ class _Exposed(_UnitStatement):
             trigger=triggered(self.trigger(), arms),
             segment_arms=split_arms(self.segment_arms, self.spec.by),
         )
+
+
+def _rowless_route(metric: Metric, name: str, one: Measure) -> tuple[str, str]:
+    """A route that gives every user a value, and what it changes."""
+    first = ", from the first look on"
+    if one.kind not in UNDEFINED:
+        zero = "; with no_rows='zero' a user without a row counts as 0, also in a minimum"
+        return f"incr.measure.{one.kind}(..., no_rows='zero') on the measure {name!r}{first}", zero
+    kept = {*metric.measured} - {*metric.before}  # a fit needs one of these
+    if metric.index is not None and (name in metric.before or len(kept) > 1):
+        return written(metric, other=name) + first, ""
+    if metric.kind == "mean" and metric.cap is None and metric.floor is None:
+        route = f"incr.ratio of incr.measure.total and incr.measure.count of {one.column!r} "
+        changes = "; the ratio is the average over all rows, so a user with more rows counts "
+        changes += "more, and the average per user cannot be read at a look"
+        return f"{route}with the options of {name!r}{first}", changes
+    return "without this metric, or read it once without sequential=", ""
 
 
 def _shortened(values: pa.ChunkedArray) -> np.ndarray:

@@ -280,6 +280,42 @@ REFUSED = {  # what is changed, the code, and a word of the place or the reason
         "invalid_definition",
         "revenue_per_customer.margins",
     ),
+    "a window from a later day": (
+        swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [1, 2],"),
+        "unsupported",
+        "window_days: [1, 2]",
+    ),
+    "a window from day 0 on a mean": (
+        swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [0, 7],"),
+        "unsupported",
+        "window_days: 7",
+    ),
+    "a pair that is no window": (
+        swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [5, 3],"),
+        "unsupported",
+        "with window_days: [21, 28]",
+    ),
+    "a conversion with a pair that is no window": (
+        swap(
+            "purchase_conversion: {entity: customer, window_days: 1,",
+            "purchase_conversion: {entity: customer, window_days: [5, 3],",
+        ),
+        "unsupported",
+        "metric under metrics:, as type: retention with threshold_days: [21, 28]",
+    ),
+    "a conversion from a later day": (
+        swap(
+            "purchase_conversion: {entity: customer, window_days: 1,",
+            "purchase_conversion: {entity: customer, window_days: [7, 14],",
+        ),
+        "unsupported",
+        "metric under metrics:, as type: retention with threshold_days: [7, 14]",
+    ),
+    "a window of three numbers": (
+        swap("{entity: customer, window_days: 1,", "{entity: customer, window_days: [1, 2, 3],"),
+        "invalid_definition",
+        "a pair such as [21, 28]",
+    ),
     "a window left out": (
         swap("{entity: customer, window_days: 1,", "{entity: customer,"),
         "invalid_definition",

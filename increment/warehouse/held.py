@@ -3,13 +3,13 @@
 Section numbers are those of docs/development/methods/warehouse_defs.md.
 """
 
-import math
 import re
 from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta, timezone
 
 from increment.errors import refuse
-from increment.warehouse.files import SECTIONS, Faults, Item
+from increment.metrics import band_days
+from increment.warehouse.files import SECTIONS, WINDOW_WORDS, Faults, Item
 
 RESERVED = ("ts", "unit_id", "event", "experiment_id")
 VALIDITY = ("valid_from", "valid_to")
@@ -186,15 +186,17 @@ class Held:
                 blame(faults, metric, "its numerator and denominator need the same window_days")
         elif kind in (*REPORTS, "retention") and metric["window_days"] is not None:
             blame(faults, metric, f"window_days does not go with type: {kind}")
-        if kind == "retention":
-            band = metric["threshold_days"]
-            days = band if isinstance(band, tuple) else (band, math.inf)
-            if len(days) != 2 or not 0 <= days[0] < days[1]:
-                blame(
-                    faults,
-                    metric,
-                    "threshold_days must be a day, such as 7, or a day and a later one, such as [7, 14]",
-                )
+        if kind == "retention" and band_days(metric["threshold_days"]) is None:
+            blame(
+                faults,
+                metric,
+                "threshold_days must be a day, such as 7, or a day and a later one, such as [7, 14]",
+            )
+        later = [one["window_days"] for one in parts if isinstance(one.get("window_days"), tuple)]
+        if kind == "conversion" and later:
+            blame(faults, metric, _conversion_window(later[0]))
+        elif any(band_days(days) is None for days in later):
+            blame(faults, metric, WINDOW_WORDS)
         if kind not in REPORTS:
             self._check_margin(metric, metric, faults)
             if metric["rollout_cost"] is not None and better(metric) != "higher":
@@ -499,6 +501,16 @@ def better(metric: Mapping) -> str | None:
     """The good side, only where a file says it."""
     said = "preferred_direction" in metric["given"]
     return BETTER[metric["preferred_direction"]] if said else None
+
+
+def _conversion_window(pair: tuple) -> str:
+    """The route for a conversion's pair: window_days from day 0, retention from a later day."""
+    window = band_days(pair)
+    if window is None:
+        return WINDOW_WORDS
+    if window[0] == 0:
+        return f"a conversion's window from the day of entry is window_days: {window[1]}"
+    return f"a conversion from a later day on is type: retention with threshold_days: {list(pair)}"
 
 
 def in_order(low: object, high: object) -> bool:
