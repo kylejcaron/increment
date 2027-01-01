@@ -26,9 +26,9 @@ def _(mo):
     # What does a year of experiments say together?
 
     Reading saved experiments together is a meta-analysis. It answers four things that a single
-    experiment cannot: how often we win, what the launches really added up to, what to expect of
-    the next experiment, and which kinds of change work best. The data is simulated, so the truth
-    is known. The package never sees it.
+    experiment cannot: our win rate, the total programme effect corrected for the winner's curse,
+    priors for the next experiment, and which kinds of change work best. The data is simulated,
+    so the truth is known. The package never sees it.
 
     The year has eight experiments of each of four `kind`s, on revenue per user. A change
     launched where its finding was `better`, and one experiment in the table was never saved.
@@ -102,7 +102,7 @@ def _(kinds, pl, store):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 1. How often do we win?
+    ## 1. What's our win rate?
 
     `incr.program.record` reads the saved results. Each line counts the `wins` among the
     experiments `judged`.
@@ -129,7 +129,7 @@ def _(mo, np, record, true_lift):
     A win needs an effect large enough to be found, so the win rate is lower than the share of
     changes that help.
 
-    ## 2. What did the launches add up to?
+    ## 2. What was the total programme effect?
 
     `record.shipped` multiplies each launch's difference by its `units` and adds them up.
     """)
@@ -170,7 +170,7 @@ def _(launches, line, mo, np, pl, record, true_lift):
     {_compare} the truth. The model pulls each launch back towards what is usual (`corrected`,
     above), and its total is the one to report.
 
-    ## 3. What should we expect of the next experiment?
+    ## 3. What priors should we set for the next experiment?
 
     The record forecasts a true lift between {line.next_lower:+.1%} and {line.next_upper:+.1%},
     with a chance of 95%, and above zero with a chance of {line.chance_above_zero:.0%}. Of the

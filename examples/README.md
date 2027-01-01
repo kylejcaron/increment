@@ -37,7 +37,7 @@ To read them with their results and run nothing, see the examples on [the websit
 
 **Many experiments together**
 
-- `meta_analysis.py`: how often you win, what the launches really added up to, what to expect of the next experiment, and which kinds of change work best.
+- `meta_analysis.py`: your win rate, the total programme effect corrected for the winner's curse, priors for the next experiment, and which kinds of change work best.
 
 The folders: `realistic_demo/` makes the shop's tables and holds its definitions, and
 `assignment/` shows how a web page and a server give each user an arm. `_seed.py` makes a table of events.

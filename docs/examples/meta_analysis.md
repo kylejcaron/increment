@@ -1,6 +1,6 @@
 # What does a year of experiments say together?
 
-How often you win, what the launches really added up to, a prior for the next experiment, and which kinds of change work best.
+Your win rate, the total programme effect corrected for the winner's curse, priors for the next experiment, and which kinds of change work best.
 
 [Open the notebook in a full browser tab](meta_analysis.html)
 
