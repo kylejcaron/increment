@@ -61,6 +61,8 @@ Everything is the **control arm** of the analysed population: the assigned units
 6. **Encouragement** (`pb:518-561`): `compliance` = treatment's uptake share minus control's, over units (also when clustered). With several treatment arms the exact shares must agree, else it refuses.
 7. **Quantile** (`pb:328-353`): the control values, sorted; `mean` is the sample quantile; `var = m·(mean·se)²` with §3.4's `se` at the pilot's own size `m` and level 0.05. Not raised; the solvers never read it.
 
+`Baseline.eligible` is the share of control units a trigger picks, times the share of those with a value among those whose window of the metric is over; a unit still waiting (in a table of days, its summary or a log) is not lost. From a table of days, uptake is likewise read over the units whose `uptake_days` are over.
+
 A frame, a panel and a moments file carry no trigger: they plan the assigned units at `trigger_rate = 1`. The entry points give the same baseline to about 1e-15 (ran: `ingress.*`), not bit for bit.
 
 ### 1.4 What a baseline must satisfy, in this order (`core:558-629`)
