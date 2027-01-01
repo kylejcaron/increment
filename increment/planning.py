@@ -855,9 +855,10 @@ def _size(
     lift = request.lift
     toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
     if not shift.distance * toward > 0.0:
-        field, value = ("lift", lift) if request.diff is None else ("diff", request.diff)
+        on_difference = model.test.scale == "diff"
+        field, value = ("diff", lift * model.average) if on_difference else ("lift", lift)
         null = f"{model.test.null:g}"
-        word = "lift" if field == "lift" else "difference"
+        word = "difference" if on_difference else "lift"
         reason = f"the test asks whether the {word} is away from {null}, and this one is not"
         route = f"{field}=<a number other than {null}>"
         if model.test.side != "two-sided":
