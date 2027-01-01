@@ -699,6 +699,7 @@ def _check_events(
     if within is not None and not unlisted:
         refuse("conflicting_option", field="within", value=within, route="without within=")
     named, orders, clock = {}, {}, None
+    fixed = _fixed(first, shown_roles)
     for name, frame in tables.items():
         schema = schemas[name]
         roles = {one: ids[one] for one in ids if one != "request" or name not in unlisted}
@@ -720,12 +721,12 @@ def _check_events(
                 refuse("unknown_column", field="time", **given)
             clock = _check_time(name, schema, time, clock)
             roles["time"] = time
-        (orders if name in unlisted else named)[name] = _fixed(frame, roles, first)
+        (orders if name in unlisted else named)[name] = _fixed(frame, roles, fixed)
     for role, column in ids.items():
         if _size(first.filter(nw.col(column).is_null())):
             route = f"shown=<the table without the rows where {column!r} is empty>"
             refuse("missing_values", field="shown", value=role, route=route)
-    return _fixed(first, shown_roles), named, orders
+    return fixed, named, orders
 
 
 def _check_time(name: str, schema: nw.Schema, time: str, clock: str | None) -> str:
@@ -752,8 +753,7 @@ def _fixed(frame: Any, columns: Mapping[str, str], shown: Any = None) -> Any:
     casts |= {one: nw.Int64 for one, kind in frame.collect_schema().items() if kind in small}
     if isinstance(shown, nw.LazyFrame):  # a warehouse stacks two tables only where types agree
         kinds = shown.collect_schema()
-        numbers = (one for one in columns if one != "time" and kinds[columns[one]].is_numeric())
-        casts |= {one: kinds[columns[one]] for one in numbers}
+        casts |= {one: kinds[one] for one in columns if one != "time" and kinds[one].is_numeric()}
     if "time" in columns:
         zone = getattr(frame.collect_schema()["time"], "time_zone", None)
         casts["time"] = nw.Datetime("us", zone)

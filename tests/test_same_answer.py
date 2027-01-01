@@ -370,7 +370,9 @@ def test_logs_in_a_warehouse_are_credited_as_dataframes_are(con):
 def test_a_warehouse_joins_ids_of_two_number_types(con):
     ids = pl.col("user", "request", "item").str.slice(-1).str.to_integer(base=16)
     shown, clicks = (table.with_columns(ids) for table in (SHOWN, CLICKS))
-    tables = {"ids_shown": shown, "ids_saves": clicks}
+    shown = shown.with_columns(pl.col("user", "request", "item").cast(pl.Int32))
+    never = clicks.head(1).with_columns(item=pl.lit(2**40))  # shown to nobody
+    tables = {"ids_shown": shown, "ids_saves": pl.concat([clicks, never])}
     tables["ids_clicks"] = clicks.with_columns(pl.col("request", "item").cast(pl.Decimal(20, 0)))
     stored = {name: con.create_table(name, one.to_arrow()) for name, one in tables.items()}
     events = {"clicks": stored["ids_clicks"], "saves": stored["ids_saves"]}
