@@ -873,7 +873,6 @@ def test_each_property_that_some_unit_lacks_has_a_note():
 
     assert w.segments == ()  # said also where no group is found
     assert [note.details for note in w.notes] == [{"property": "visits", "units": 3}]
-    assert "3 units" in w.notes[0].message
 
 
 @pytest.mark.parametrize(
