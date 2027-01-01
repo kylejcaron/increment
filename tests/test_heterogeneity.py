@@ -164,6 +164,10 @@ def test_the_pooled_effect_weighs_by_units_only_where_counts_say_the_arms_are_un
     even, said = asked_of(diff=lifts, diff_se=errors, n_control=control, n_treatment=control)
     assert (even, said) == (typed, [])
 
+    # Two rows are uneven, opposite ways, and the sums are even: the sums decide.
+    mixed = {"n_control": [9000, 1000, 5000, 5000], "n_treatment": [1000, 9000, 5000, 5000]}
+    assert asked_of(diff=lifts, diff_se=errors, **mixed) == (typed, [])
+
     by_units, said = asked_of(
         "lift", lift=lifts, log_lift_se=errors, n_control=control, n_treatment=treated
     )
