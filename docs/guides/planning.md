@@ -146,44 +146,30 @@ Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8
      alternative='two-sided', days=14)
 ```
 
-`days` is the whole experiment in whole weeks: from the first user to the end of the last user's window. `weeks=` on `incr.power` and `incr.mde` gives the users who enter in that many weeks instead of a size.
+`days` is the whole experiment in whole weeks, from the first user to the end of the last user's window. With the days fixed, ask `incr.power` or `incr.mde` with `weeks=2`.
 
-A table of visits gives the same traffic. Each user counts on the first day they came, so one who comes back is not new again:
+A table of past visits gives the same. Each user counts on the first day they came, and `enrolled=` says how the experiment starts: here 5% of new users for a week, then half.
 
 ```python
 import increment as incr
 import polars as pl
 from datetime import date
 
-visits = pl.DataFrame(
-    {
-        "user_id": range(21_000),
-        "visited_on": pl.date_range(date(2025, 3, 1), date(2025, 3, 21), eager=True)
-        .repeat_by(1000)
-        .explode(),
-    }
+days = pl.date_range(date(2025, 3, 1), date(2025, 4, 25), eager=True)
+visits = pl.DataFrame({"visited_on": days.repeat_by(1000).explode()}).with_row_index("user_id")
+traffic = incr.Traffic.from_data(
+    visits, unit="user_id", date="visited_on", enrolled={1: 0.05, 8: 0.5}
 )
-traffic = incr.Traffic.from_data(visits, unit="user_id", date="visited_on")
 incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=traffic)
-```
-```text
-Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
-     alternative='two-sided', days=14)
-```
-
-A plan that needs more days than the table holds is refused, and the refusal says how many days there are. Read a longer table, or type a rate.
-
-Part of the traffic: `enrolled=` is the share of users enrolled, from day 1, or a share for each day from a day on. `holds=` says that the table holds only a part of the traffic.
-
-```python
-import increment as incr
-
-ramp = incr.Traffic.weekly(7_000, enrolled={1: 0.05, 8: 0.5})  # 5% for a week, half from day 8
-incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=ramp)
 ```
 ```text
 Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
      alternative='two-sided', days=35)
 ```
+
+- **Give the table of those your experiment would take.** From visits it counts everyone who came, as an experiment that starts on the table's first day would, so most enter in the first days, when regular users come by. If only new accounts enter yours, give the table of sign-ups.
+- **A part of the traffic.** If the table holds a tenth of all users, say `holds=0.1`.
+- **A table too short** for the plan is refused, with the days it has: nothing is projected.
+- **A trigger that fires later** than entry is not counted: add the longest delay you expect.
 
 With looks, `days_expected` is the number of days the experiment takes on average, and `days` the most it takes.

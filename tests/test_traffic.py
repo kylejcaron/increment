@@ -3,7 +3,6 @@
 import math
 from datetime import date, datetime
 
-import ibis
 import polars as pl
 import pytest
 
@@ -230,20 +229,6 @@ def test_a_refusal_names_its_code_field_and_a_route_that_answers(call, code, fie
         call()
     assert (refused.value.code, refused.value.field) == (code, field)
     assert route in refused.value.route
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("beyond", ["infinity", "-infinity"])
-def test_a_warehouse_refuses_a_time_that_is_on_no_day(beyond):
-    rows = connect().create_table("visits", visits("times")[:2].to_arrow())
-    endless = ibis.literal(beyond).cast("timestamp")
-    table = rows.mutate(at=ibis.ifelse(rows.user == 1, endless, rows.at))
-    with pytest.raises(IncrementError) as refused:
-        Traffic.from_data(table, unit="user", date="at")
-    assert refused.value.field == "date"
-    assert "'at'" in refused.value.route
-    finite = table.filter(table.user != 1)
-    assert Traffic.from_data(finite, unit="user", date="at").new == (1,)
 
 
 @pytest.mark.integration

@@ -52,7 +52,6 @@ from increment.warehouse.units import (
 )
 
 MOST_COUNTED = 1_000_000  # rows of units by day and arm: with more, the days are none
-NO_DAY_BEFORE, NO_DAY_AFTER = date(1000, 1, 1), date(9999, 1, 1)
 
 
 def schema(data: object) -> dict[str, str]:
@@ -85,23 +84,14 @@ def traffic(data: object, unit: str, date: str) -> pa.Table:
     check_column("unit", unit, data)
     check_column("date", date, data, "time")
     query = Statement(connection([data]))
-    # In UTC, as `_LazyTable.entry_day` takes it: a session has a clock of its own.
-    day = local_day(query.instant(data[date]), timedelta(0))
-    # An infinite time is on no day and no library holds it: the ends of the calendar stand for it.
-    day = ibis.ifelse(day > ibis.literal(NO_DAY_AFTER), ibis.literal(NO_DAY_AFTER), day)
-    day = ibis.ifelse(day < ibis.literal(NO_DAY_BEFORE), ibis.literal(NO_DAY_BEFORE), day)
+    day = local_day(query.instant(data[date]), timedelta(0))  # in UTC: a session has its own clock
     rows = data.select(unit=without_nan(data[unit]), day=day)
     rows = query.step("entries", rows.filter(rows.unit.notnull(), rows.day.notnull()))
     firsts = query.step("first_days", rows.group_by("unit").aggregate(day=rows.day.min()))
     last = rows.aggregate(day=rows.day.max(), new=ibis.literal(0, "int64"))
     counts = firsts.group_by("day").aggregate(new=firsts.count())
     query.step("traffic", counts.union(last.filter(last.day.notnull())))
-    found = query.run()
-    if {NO_DAY_BEFORE, NO_DAY_AFTER} & set(found["day"].to_pylist()):
-        route = f"data=<the table without the rows whose {date!r} is infinite or beyond any year>"
-        reason = "a time in it is on no day of the calendar"
-        refuse("invalid_option", field="date", value=date, route=route, reason=reason)
-    return found
+    return query.run()
 
 
 def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) -> Summary:
