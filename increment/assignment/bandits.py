@@ -809,7 +809,7 @@ def _check_refused(set_: Mapping[str, object], data: object, out: str = "without
         if (value := set_.get(name)) is not None:
             value = value.method if isinstance(value, Sequential) else value
             reason = "a bandit reads one total per arm"
-            route = _without_days(data) if name == "date" else f"without {name}="
+            route = _without_days(data) if name == "date" else out.format(name)
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
     for name in OF_A_TEST:
         if name in set_:
