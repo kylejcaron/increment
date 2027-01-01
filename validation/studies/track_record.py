@@ -21,7 +21,7 @@ UNITS = 20_000.0  # units each launched experiment gets
 MEAN = 10.0  # control's average revenue
 SD = 30.0  # control's spread; precise experiments use 3
 LOOKS = 5  # planned looks; each reads one more fifth of the units
-MONITORED = 0.3  # chance that an experiment in a setting with looks is looked at five times
+MONITORED = 0.3  # chance that an experiment in a setting with looks is looked at up to five times
 METRIC = "revenue"
 Range = tuple[float, float, float] | None  # lower and upper end of a range, and its truth
 

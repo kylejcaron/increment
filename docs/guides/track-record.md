@@ -303,6 +303,6 @@ Simulated over 200 programmes for each setting (a total counts only the programm
 - Precise experiments (control's spread a tenth as large): the next difference's range held 99.5% and the total's 96.0%.
 - A few very large effects (100 experiments, arms of 9,000 to 1,000): the total's range held 86.5%, short of 95%; the truth was above the range in 13.5% of programmes and below it in 0%.
 - Uneven arms (100 alike experiments, arms of 9,000 to 1,000): the next difference's range held 94.5% and the average lift's 93.0%.
-- Experiments with looks (30 of them, 30% looked at five times, even arms): the average difference's range held 95.0%.
+- Experiments with looks (30 of them, 30% looked at up to five times, even arms): the average difference's range held 95.0%.
 
 The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured) says what was measured. [The limitations](../limitations.md#track-record) list the record's other limits. Measure again with `uv run python -m validation track_record`.

@@ -157,7 +157,7 @@ A range held when it contained its truth: for the average difference, the mean t
 - Traffic scaling of units. The caller says how many units each experiment had.
 - Counts by team.
 - An avoided loss for experiments that were not launched.
-- A correction for an experiment stopped at a look. Its estimate enters as measured; in the track record's one setting of 30 experiments, 30% looked at five times, the average difference held 95.0%.
+- A correction for an experiment stopped at a look. Its estimate enters as measured; in the track record's one setting of 30 experiments, 30% looked at up to five times, the average difference held 95.0%.
 - A widening of an average lift's error for skew, and a note for skewed arms.
 - A check that results measured a metric the same way before they are pooled.
 - An exact distribution for the total's sum. Given the hyperparameters, its ends are Normal, as in section 4.
