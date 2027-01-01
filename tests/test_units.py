@@ -45,15 +45,18 @@ MANY = pl.DataFrame(  # so many that no level below calls for the exact test
         "often": np.tile(np.arange(20_000), 2) < np.repeat([10_000, 10_185], 20_000),
     }
 )
-# Eighty shops that run "a" and "b" in one of the two orders, for one cycle of two periods.
+# Six shops, two cycles of two periods: 2^12 schedules, all listed, so the two tests agree.
 SHOPS = [
-    (f"{shop:02d}", period, "ab"[(shop % 2) ^ period]) for shop in range(80) for period in (0, 1)
+    (f"{shop:02d}", cycle, period, "ab"[(shop + cycle + period) % 2])
+    for shop in range(6)
+    for cycle in (0, 1)
+    for period in (0, 1)
 ]
-ORDERS = pl.DataFrame(SHOPS, schema=["unit", "period", "arm"], orient="row").with_columns(
-    cycle=0, step=0, y=pl.Series(Y[:160]) + 0.6 * pl.col("arm").eq("b")
+ORDERS = pl.DataFrame(SHOPS, schema=["unit", "cycle", "period", "arm"], orient="row").with_columns(
+    step=0, y=pl.Series(Y[:24]) + 5.0 * pl.col("arm").eq("b")
 )
 SCHEDULE = incr.switchback.Schedule(
-    incr.switchback.Paired(shared=False, washout=0, observe=1), control="a"
+    incr.switchback.Paired(probability=0.5, shared=False, washout=0, observe=1), control="a"
 )
 
 # A row per user and ranker: what a user clicks whoever ranks, and a little more from "b".
@@ -256,12 +259,19 @@ def test_what_no_unit_does_yet_is_refused_as_the_user_wrote_it(word):
     assert "incr." in raised.value.route
 
 
-def test_a_one_sided_end_is_a_bound_at_the_whole_level(cell, made_of, ends):
-    lower, upper = ends(cell.cut(Test(0.08)))
-    if "greater" in made_of.sides:
-        assert ends(cell.cut(Test(0.04, "greater")))[0] == pytest.approx(lower, rel=1e-9)
-    if "less" in made_of.sides:
-        assert ends(cell.cut(Test(0.04, "less")))[1] == pytest.approx(upper, rel=1e-9)
+def test_a_one_sided_end_is_a_bound_at_the_whole_level(cell, made_of):
+    """On the difference as well: a lift's ends are the difference's, mapped through control."""
+    whole = cell.cut(Test(0.08))
+    for scale in ("diff", made_of.scale):
+        if getattr(whole, scale) is None:  # a quantile shows its lift alone
+            continue
+        lower, upper = getattr(whole, scale).lower, getattr(whole, scale).upper
+        if "greater" in made_of.sides:
+            one = getattr(cell.cut(Test(0.04, "greater")), scale).lower
+            assert one == pytest.approx(lower, rel=1e-9)
+        if "less" in made_of.sides:
+            one = getattr(cell.cut(Test(0.04, "less")), scale).upper
+            assert one == pytest.approx(upper, rel=1e-9)
 
 
 def test_a_selected_row_opens_the_end_it_was_not_tested_at(cell, made_of, ends):

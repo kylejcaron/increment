@@ -109,6 +109,13 @@ class Control(NamedTuple):
     covariance: Fraction
 
 
+class PairedLevel(NamedTuple):
+    """Control's mean over every window of an arm and control, and the arm's share of them (§10)."""
+
+    mean: Fraction
+    share: Fraction  # the windows of the arm over all of them: 1/2 for paired orders
+
+
 class Pieces(NamedTuple):
     """Per-schedule pieces of the adjusted statistic of one estimate, for the redraws (§5)."""
 
@@ -146,3 +153,4 @@ class SwitchbackEstimate:
     adjusts: bool = False  # a ratio or a forecast-adjusted mean: neither gives a lift
     pieces: Pieces | None = None  # for the redraws of a mean or a conversion without a covariate
     least: Mapping[str, float] | None = None  # the smallest p-value by side, from the redraws
+    paired: PairedLevel | None = None  # paired orders or a fixed count: the lift's level (§10)

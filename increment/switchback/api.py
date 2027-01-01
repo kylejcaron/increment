@@ -13,7 +13,7 @@ from increment.metrics import Metric, written
 from increment.numerics import nearest
 from increment.plan import first_test
 from increment.spec import Spec
-from increment.switchback import redraw, row, schedule
+from increment.switchback import levels, redraw, row, schedule
 from increment.switchback.estimate import METHODS, estimate
 from increment.switchback.panel import read_panel, with_forecasts
 from increment.switchback.schedule import Schedule, admit, counts, windows
@@ -307,8 +307,13 @@ def _unsettled(rows: Sequence[Row]) -> list[Note]:
 
 
 def _level(found: SwitchbackEstimate) -> float | None:
-    """Control's average, where the estimate comes with one that a float holds."""
-    return None if found.control is None or found.point is None else nearest(found.control.level)
+    """Control's average, where the estimate comes with one that a float holds: over all windows
+    for a paired or fixed-count lift, which is what the lift divides by (§10)."""
+    if found.point is None:
+        return None
+    if found.paired is not None:
+        return nearest(levels.control_level(found.paired, found.centre))
+    return None if found.control is None else nearest(found.control.level)
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> object:

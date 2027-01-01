@@ -241,6 +241,17 @@ def test_units_or_blocks_are_compared_with_every_schedule_their_law_can_draw(nam
             step = 1e-6 * row.se
             assert p_of(want, seen, row.arm, y, end - outward * step) >= 0.05
             assert p_of(want, seen, row.arm, y, end + outward * step) < 0.05
+        code = arms.index(row.arm) + 1
+        pair = (seen == 0) | (seen == code)
+        mean_all, share = y[pair].mean(), (seen == code)[pair].mean()
+
+        def level(effect, mean_all=mean_all, share=share):
+            return mean_all - effect * share
+
+        assert row.control == pytest.approx(level(row.diff), rel=1e-12)
+        assert row.lift == pytest.approx(row.diff / level(row.diff), rel=1e-12)
+        assert row.lift_lower == pytest.approx(row.diff_lower / level(row.diff_lower), rel=1e-12)
+        assert row.lift_upper == pytest.approx(row.diff_upper / level(row.diff_upper), rel=1e-12)
 
 
 NO_END = {("fixed, two arms", "b")}  # 24 admitted schedules, each tied with its mirror: 2/24
@@ -579,19 +590,6 @@ def test_a_p_value_at_the_level_does_not_reject():
     row = incr.analyze(table, design=design, metrics=[incr.mean("y")], alpha=0.0625).rows[0]
     assert (row.p_value, row.finding) == (0.0625, "inconclusive")
     assert row.diff_lower <= 0.0 <= row.diff_upper
-
-
-@pytest.mark.parametrize("units", [2, 5])
-def test_the_ends_of_a_lift_are_the_lifts_a_t_test_just_rejects(units):
-    """With two units the effect and the level vary together exactly: nothing may round before."""
-    schedule = scheduled(LAWS["fixed"], units="nsewm"[:units])
-    table = panel(schedule)
-    row = incr.analyze(table, design=schedule, metrics=METRICS[:1], alpha=0.2).rows[0]
-    treated, control = levels(table, schedule, "y", "b")
-    assert row.lift_lower < row.lift < row.lift_upper
-    for lift in (row.lift_lower, row.lift_upper):
-        p = stats.ttest_1samp(treated - (1 + lift) * control, 0.0).pvalue
-        assert p == pytest.approx(0.2, rel=1e-6)
 
 
 @pytest.mark.parametrize("name", ["paired", "fixed shared"])
@@ -986,6 +984,10 @@ def test_a_sound_row_says_in_full_detail_only_why_its_lift_lacks_a_number(change
     (row,) = result.rows
     assert (row.reason, row.lift_reason) == (None, reason) and row.p_value is not None
     assert reason not in repr(result) and reason in result.to_frame(detail="full")["lift_reason"]
+    if reason == "disconnected_interval":
+        y, seen = coded(table, schedule)
+        mean_all, share = y.mean(), (seen == 1).mean()
+        assert min(mean_all - share * row.diff_lower, mean_all - share * row.diff_upper) <= 0
 
 
 NOISE = np.random.default_rng(7).normal(size=16)

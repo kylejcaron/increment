@@ -426,6 +426,22 @@ def test_a_pilot_gives_the_error_it_would_have_at_any_effect(law, further):
         assert plan.lift == pytest.approx(row.lift * (row.diff + further) / row.diff, rel=1e-9)
 
 
+def test_a_lift_at_an_uneven_order_is_of_controls_level_in_all_windows():
+    law = Paired(probability=0.7, **OWN)
+    schedule, frame = _pilot(law, 12, 14)
+    base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
+    arms = schedule.to_frame("polars").sort("unit", "cycle", "period")["arm"].to_numpy()
+    y = frame.sort("unit", "cycle", "period")["y"].to_numpy().reshape(12, 14, 2)
+    first = arms.reshape(12, 14, 2)[..., 0] == "control"
+    w = np.where(first, 1 / 1.4, 1 / 0.6)
+    treated = np.where(first, y[..., 1], y[..., 0])
+    control = np.where(first, y[..., 0], y[..., 1])
+    effect = (w * (treated - control)).mean()
+    level = y.mean() - effect / 2
+    plan = incr.power(base, lift=0.1, units=12, cycles=14)
+    assert plan.diff == pytest.approx(0.1 * level, rel=1e-12)
+
+
 @pytest.mark.parametrize("law", LAWS)
 def test_a_pilots_conversions_get_the_noise_of_the_rate_an_effect_leads_to(law):
     schedule, frame = _pilot(law, 40, 40)

@@ -62,6 +62,7 @@ def estimate(
             found = _jackknife(known, (top, bottom), forecast[:2], unit, measure.outcome)
         else:
             found = _difference(known, top, bottom, unit, measure.outcome)
+            found = replace(found, paired=levels.pair_level(law, panel.arms, arm, measure.outcome))
     except OverflowError:
         reason = "a total, an effect or its spread is past what a floating-point number can hold"
         route = f"data with {measure.name!r} divided by a power of ten"
@@ -141,30 +142,12 @@ def _difference(
     # Without spread no test is made: values all equal, a conversion without events among them,
     # would otherwise read p = 1 and an interval of 0 to 0, which looks like proof of no effect.
     reason = None if variance else "zero_variance"
-    control = _control(contrasts, bottom, unit, held)
-    if not variance:
-        control = control._replace(var_effect=ZERO, covariance=ZERO)
-    return SwitchbackEstimate(known.method, point, centre, se, float(n - 1), reason, control)
+    return SwitchbackEstimate(known.method, point, centre, se, float(n - 1), reason)
 
 
 def _near(y: Exact, d: Exact) -> Exact:
     """A ratio's numerators, rounded as the coarser of its columns was."""
     return replace(y, coarse=max(y.coarse, d.coarse))
-
-
-def _control(contrasts: np.ndarray, bottoms: np.ndarray, unit: Fraction, held: Exact) -> Control:
-    """Control's level and its moments with the effect, exact: with two replicates the lift's set
-    is singular, and rounding would decide what it reads (§4.5)."""
-    n, total, below = len(bottoms), int(contrasts.sum()), int(bottoms.sum())
-    each = unit * unit / (n * n * (n - 1))
-    effect = n * int((contrasts * contrasts).sum()) - total * total
-    level = n * int((bottoms * bottoms).sum()) - below * below
-    both = n * int((contrasts * bottoms).sum()) - total * below
-    if each * level <= held.least(unit**2 * levels.square(bottoms)) / n:
-        level = both = 0
-    return Control(
-        unit * Fraction(below, n), float(n - 1), *(each * m for m in (effect, level, both))
-    )
 
 
 Arms = tuple[np.ndarray, np.ndarray]

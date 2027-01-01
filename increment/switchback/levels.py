@@ -7,7 +7,7 @@ from fractions import Fraction
 import numpy as np
 
 from increment.switchback.numeric import Exact
-from increment.switchback.types import Law
+from increment.switchback.types import Law, PairedLevel
 
 
 def code(law: Law, arm: str) -> int:
@@ -42,6 +42,25 @@ def levels(
     weights = np.array([second, first], kind)[arms[..., 0]]
     unit = grid.unit * chance.denominator / (2 * first * second * count)
     return (treated * weights).sum(axis=axis), (control * weights).sum(axis=axis), unit
+
+
+def pair_level(law: Law, arms: np.ndarray, arm: str, grid: Exact) -> PairedLevel:
+    """The mean of every window of the arm and of control, unweighted, and the arm's share of them.
+
+    A lift divides by control's level, and the level is the mean of the windows the design holds,
+    so the weights of the replicates do not enter it.
+    """
+    at, values = code(law, arm), grid.values
+    held = (arms == at) | (arms == 0)
+    total = int(np.where(held, values, 0).sum())
+    count = int(held.sum())
+    return PairedLevel(grid.unit * Fraction(total, count), Fraction(int((arms == at).sum()), count))
+
+
+def control_level(paired: PairedLevel, effect: Fraction) -> Fraction:
+    """Control's level when the arm's windows sit one `effect` above it: the mean is the level plus
+    the arm's share of the effect, so the level is the mean less that share of the effect (§10)."""
+    return paired.mean - paired.share * effect
 
 
 def square(values: np.ndarray) -> Fraction:

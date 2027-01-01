@@ -8,7 +8,7 @@ from fractions import Fraction
 from increment.cells import Effect, Key, Note, Row, Test
 from increment.metrics import Metric
 from increment.numerics import fieller_set, interval, p_value, t_quantile
-from increment.switchback import redraw
+from increment.switchback import levels, redraw
 from increment.switchback.schedule import counts, kept
 from increment.switchback.types import (
     Control,
@@ -55,16 +55,14 @@ def _cut(
 ) -> Row:
     """The row without its columns of the schedules."""
     reason = untested(found, test, law)
-    lift, unlifted = _lift(found, test, tested=reason is None)
-    known = {"key": key, "method": found.method, "scale": "diff", "control": level, "lift": lift}
     if reason is None and found.adjusts:
-        reason, unlifted = WITHOUT_POINT, None  # it explains control's average too, which is shown
-    elif reason is not None:
-        unlifted = None
-    # Why a sound row's lift lacks a number stands beside the lift, in full detail only.
-    known |= {"reason": reason, "extra": {**extra, "lift_reason": unlifted}}
+        reason = WITHOUT_POINT  # it explains control's average too, which is shown
+    known = {"key": key, "method": found.method, "scale": "diff", "control": level}
     if found.point is None or reason not in (None, WITHOUT_POINT):
-        return Row(diff=None if found.point is None else Effect(found.point), **known)
+        diff = None if found.point is None else Effect(found.point)
+        lift = _lift(found, test, None)[0]
+        extra = {**extra, "lift_reason": None}
+        return Row(diff=diff, lift=lift, reason=reason, extra=extra, **known)
     spent = test.spent(tested=True)
     # The null is subtracted before anything is rounded: a margin may lie next to the estimate.
     off = found.centre - Fraction(test.null)
@@ -83,17 +81,28 @@ def _cut(
         lower, upper = redraw.ends(found.pieces, found.se, test.side, test.level)
         decisive = {"two-sided": (lower, upper), "greater": (lower,), "less": (upper,)}[test.side]
     if None in decisive:  # the interval is open where the test needs it
-        known["reason"] = _without_end(found.pieces, found.least, test)
+        reason = _without_end(found.pieces, found.least, test)
         diff = Effect(found.point, found.se, found.df)
     else:
         diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
+    # Why a sound row's lift lacks a number stands beside the lift, in full detail only.
+    lift, unlifted = _lift(found, test, diff)
     rejected = p < test.level
     direction = ("higher" if off > 0 else "lower") if rejected else None
     if found.pieces is not None and rejected and _holds(lower, upper, test):
         # The test rules out the null itself, but not every effect on either side of it: the
         # interval runs to the outermost effects not ruled out, so the direction is not settled.
         direction = None
-    return Row(diff=diff, p_value=p, rejected=rejected, direction=direction, **known)
+    return Row(
+        diff=diff,
+        p_value=p,
+        rejected=rejected,
+        direction=direction,
+        lift=lift,
+        reason=reason,
+        extra={**extra, "lift_reason": unlifted},
+        **known,
+    )
 
 
 def _columns(
@@ -152,13 +161,19 @@ def untested(found: SwitchbackEstimate, test: Test, law: Law) -> str | None:
 
 
 def _lift(
-    found: SwitchbackEstimate, test: Test, *, tested: bool
+    found: SwitchbackEstimate, test: Test, diff: Effect | None
 ) -> tuple[Effect | None, str | None]:
-    """The effect over control's level, with the values of it that are not ruled out (§4.5)."""
+    """The effect over control's level, with the values of it that are not ruled out (§4.5, §10).
+
+    `diff` is None for a row without a test. A coin keeps its Fieller set: its windows are not
+    paired, so the lift has no single level to map the difference through.
+    """
     if found.adjusts:
-        return None, WITHOUT_POINT
-    if found.point is None or found.control is None:
-        return None, found.reason
+        return None, None
+    if found.point is None or (found.control is None and found.paired is None):
+        return None, None
+    if found.paired is not None:
+        return _mapped(found, test, diff)
     level = found.control.level
     if level <= 0:
         return None, "nonpositive_mean"
@@ -166,8 +181,8 @@ def _lift(
         point = float(found.centre / level)
     except OverflowError:
         return None, "not_representable"
-    if not tested:
-        return Effect(point), found.reason
+    if diff is None:
+        return Effect(point), None
     if reason := _singular(found.centre, found.control):
         return Effect(point), reason
     _, df, effect, base, both = found.control
@@ -179,6 +194,34 @@ def _lift(
     if len(pieces) != 1 or None in pieces[0]:
         return Effect(point), "disconnected_interval"
     lift = Effect(point, None, df, *test.shown(*pieces[0]), 1.0 - test.spent())
+    return lift, "one_sided" if test.opens else None
+
+
+def _mapped(
+    found: SwitchbackEstimate, test: Test, diff: Effect | None
+) -> tuple[Effect | None, str | None]:
+    """Each shown end of the difference, through control's level at that end, so the lift agrees
+    with the difference; the level uses every window, as the design holds all of them (§10)."""
+    paired = found.paired
+    level = levels.control_level(paired, found.centre)
+    if level <= 0:
+        return None, "nonpositive_mean"
+    try:
+        point = float(found.centre / level)
+        if diff is None:
+            return Effect(point), None
+        ends = []
+        for end in test.shown(diff.lower, diff.upper):
+            if end is None:
+                ends.append(None)
+                continue
+            over = levels.control_level(paired, Fraction(end))
+            if over <= 0:  # the level is gone by this end: the lift runs to infinity there
+                return Effect(point), "disconnected_interval"
+            ends.append(float(Fraction(end) / over))
+    except OverflowError:
+        return None, "not_representable"
+    lift = Effect(point, None, found.df, *ends, 1.0 - test.spent())
     return lift, "one_sided" if test.opens else None
 
 

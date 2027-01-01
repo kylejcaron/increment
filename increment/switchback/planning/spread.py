@@ -14,6 +14,7 @@ from increment.metrics import Metric
 from increment.numerics import rounded, scaled_root
 from increment.pilot import raised, size_of
 from increment.spec import Spec
+from increment.switchback import levels
 from increment.switchback.api import reduced
 from increment.switchback.declare import Declared, check_law, named
 from increment.switchback.estimate import estimate, replicates, window_spreads
@@ -296,7 +297,9 @@ def _orders(panel: Panel, measure: PeriodValues, arm: str) -> Orders:
         noise = _noise(contrasts, weights, least)
         if not law.shared and panel.cycles > 1:
             by_cycle = _noise(*_cycles_apart(panel, measure, arm), least, groups=repeats)
-        at, level = float(sum(contrasts) / repeats), float(sum(controls) / repeats)
+        centre = sum(contrasts) / repeats
+        paired = levels.pair_level(law, panel.arms, arm, measure.outcome)
+        at, level = float(centre), float(levels.control_level(paired, centre))
         scaled_root(noise.still or Fraction(1))
     except OverflowError:
         name, route = measure.name, f"data with {measure.name!r} divided by a power of ten"

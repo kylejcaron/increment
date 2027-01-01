@@ -211,7 +211,7 @@ A primary is tested at `alpha / (primaries × treatment arms)`: the largest floa
 
 ### 4.5 Lift as a percent of the control level (`con:1480-1539`)
 
-`lift = Δ̂ / μ̂_C`, with a Fieller set on `(Δ̂, μ̂_C)`.
+`lift = Δ̂ / μ̂_C`, with a Fieller set on `(Δ̂, μ̂_C)`. **Paired orders and fixed counts** differ: the level is the mean of every window of the pair, `μ̂_C(Δ) = Ȳ − s·Δ`, with `Ȳ` the unweighted mean of all windows and `s` the arm's share of them (½ for paired orders). The lift is `Δ̂ / μ̂_C(Δ̂)`; its interval is the difference's interval, each end mapped through `μ̂_C(·)`, and an end whose level is at most 0 is missing. The level moves with the difference because a lift must agree with it; the Fieller set on a redrawn interval would not. Coins, ratios and forecasts keep the Fieller set.
 
 | Law | `μ̂_C` and moments | Cite |
 |---|---|---|
