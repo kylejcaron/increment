@@ -107,7 +107,7 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
 
 
 def test_a_few_users_are_planned_by_the_t_their_analysis_has():
-    """A Normal plans 3 an arm and says 89%, where 57% of such experiments find the lift."""
+    """A Normal plans 3 an arm and says 89%."""
     assert incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3).n_control == 4
 
 

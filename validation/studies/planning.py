@@ -510,9 +510,9 @@ def _found_higher(n: int, runs: int, rng: np.random.Generator) -> int:
             GUIDE,
             "a lift of 30% on a steady mean, found by the 4 users an arm planned",
             "83%",
-            tried="4 users an arm, +30% on a steady mean: how often is it found?",
-            right="80%",
-            verdict="about right",
+            tried="4 users an arm, +30% on a steady mean, plan claims 87%: how often is it found?",
+            right="87%",
+            verdict="a little low",
         ),
     },
 )
