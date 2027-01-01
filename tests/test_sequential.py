@@ -1264,7 +1264,7 @@ def test_a_look_with_a_covariate_keeps_each_arms_plain_error():
 def predicted(fitted):
     """The index 5 + 2 * y, given, or as if fitted on past users."""
     index = replace(incr.surrogate.scored("y", outcome="y_180d"), constant=5.0, weights=(2.0,))
-    return replace(index, units=5, means=(10.0,), spreads=(1.0,)) if fitted else index
+    return replace(index, units=5, means=(10.0,), scatter=((1.0,),)) if fitted else index
 
 
 @pytest.mark.parametrize("fitted", [False, True], ids=["scored", "fitted"])
