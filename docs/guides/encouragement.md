@@ -54,4 +54,6 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 | `min_first_stage_z` | how clearly the email must move clicking before `late` is given | `4.0` |
 | `allocation`, `scheme`, `cluster` | as for `incr.Randomized` | |
 
+Users whose days for taking up are not over are left out of a look, of `trend='completed'`, and of a warehouse log read without a trend. Elsewhere they count as they stand.
+
 When the email hardly moves clicking, `late` reads `weak_first_stage` and has no number: read `itt`. A look during the experiment gives no `late` either.

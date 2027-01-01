@@ -39,7 +39,7 @@ from increment.table_checks import (
     value_routes,
 )
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import UNDEFINED, earlier, same
+from increment.warehouse.measure import UNDEFINED, Measure, earlier, same
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
 from increment.warehouse.sums import Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
@@ -561,9 +561,10 @@ class _LazyTable(_UnitStatement):
     def fetching(self) -> Statement:
         """The statement for the rows of the columns that an analysis needs."""
         query = Statement(connection([self.data]))
-        query.step(
-            "rows", self.data.select(*dict.fromkeys([*self.columns.values(), *self.named()]))
-        )
+        # The day of exposure marks a copy of a log, which the checks of its rows must know.
+        day = [EXPOSED_DAY] if EXPOSED_DAY in self.data.columns else []
+        names = dict.fromkeys([*self.columns.values(), *self.named(), *day])
+        query.step("rows", self.data.select(*names))
         return query
 
     def reading(self) -> Reading:
@@ -943,6 +944,8 @@ class _Exposed(_UnitStatement):
     def rows(self) -> tuple[pa.Table, Spec]:
         self.ask()
         rows = self.answer()["units"]
+        if self.spec.sequential is not None:
+            self.check_rowless(rows)
         said = self.data
         names = {said.unit: "unit", said.arm: "arm", said.exposed: "exposed"}
         names |= {} if self.cluster is None else {self.cluster: "cluster"}
@@ -968,6 +971,26 @@ class _Exposed(_UnitStatement):
             spec = spec.replace(design=replace(spec.design, uptake_days=None))
         return frame, spec
 
+    def check_rowless(self, rows: pa.Table) -> None:
+        """Refuse an empty value at a look, naming what runs: `missing=` is no way out of it here."""
+        for metric in self.metrics:
+            for name in metric.measured if metric.missing == "refuse" else ():
+                one = self.data.measures.get(name)
+                if one is None or not (gone := rows[f"value_{name}"].null_count):
+                    continue
+                route, changes = _rowless_route(metric, name, one)
+                reason = "a unit without a row has no value here, and a look may not leave out "
+                reason += "a user whose days are over" + changes
+                details = {"rows": gone}
+                refuse(
+                    "missing_values",
+                    field="metrics",
+                    value=name,
+                    route=route,
+                    reason=reason,
+                    details=details,
+                )
+
     def reading(self) -> Reading:
         """The analysis of a row per unit, fetched."""
         found = read_table(*self.rows(), self.needs)
@@ -984,6 +1007,23 @@ class _Exposed(_UnitStatement):
             trigger=triggered(self.trigger(), arms),
             segment_arms=split_arms(self.segment_arms, self.spec.by),
         )
+
+
+def _rowless_route(metric: Metric, name: str, one: Measure) -> tuple[str, str]:
+    """A route that gives every user a value, and what it changes."""
+    first = ", from the first look on"
+    if one.kind not in UNDEFINED:
+        zero = "; with no_rows='zero' a user without a row counts as 0, also in a minimum"
+        return f"incr.measure.{one.kind}(..., no_rows='zero') on the measure {name!r}{first}", zero
+    kept = {*metric.measured} - {*metric.before}  # a fit needs one of these
+    if metric.index is not None and (name in metric.before or len(kept) > 1):
+        return written(metric, other=name) + first, ""
+    if metric.kind == "mean" and metric.cap is None and metric.floor is None:
+        route = f"incr.ratio of incr.measure.total and incr.measure.count of {one.column!r} "
+        changes = "; the ratio is the average over all rows, so a user with more rows counts "
+        changes += "more, and the average per user cannot be read at a look"
+        return f"{route}with the options of {name!r}{first}", changes
+    return "without this metric, or read it once without sequential=", ""
 
 
 def _shortened(values: pa.ChunkedArray) -> np.ndarray:
