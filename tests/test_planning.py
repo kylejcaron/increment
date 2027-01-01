@@ -1664,6 +1664,49 @@ def test_one_table_of_midnights_in_a_zone_begins_on_one_day_as_traffic_and_as_ba
     assert "different_start" not in [note.code for note in plan.notes]
 
 
+def entrants(days, known=300_000, new=800):
+    """Users who enter within `days` days of a site that knows `known` and meets `new` a day, and
+    their 7-day rate: those who come often enter first."""
+
+    def lasting(s):
+        return (1 + s / 6) ** -0.3
+
+    came = known * (1 - lasting(days)) + new * days
+    rate = known * ((1 - lasting(days)) - 0.92 * (lasting(0.56) - lasting(days + 0.56)))
+    return came, (rate + new * days * (1 - 0.92 * lasting(0.56))) / came if days else 0.0
+
+
+@cache
+def closed_form_log():
+    """A user a row on its day of entry, the counts and buyers of each day those of `entrants`."""
+    counts = [round(entrants(d)[0]) for d in range(71)]
+    buyers = [round(entrants(d)[0] * entrants(d)[1]) for d in range(71)]
+    day = np.repeat(np.arange(70), np.diff(counts))
+    bought = np.concatenate(
+        [np.arange(m) < b for m, b in zip(np.diff(counts), np.diff(buyers), strict=True)]
+    )
+    table = pl.DataFrame({"user_id": np.arange(len(day)), "bought": bought.astype(float)})
+    table = table.with_columns(day=pl.lit(START) + pl.duration(days=pl.Series(day)))
+    table = table.with_columns(exposed_on=pl.col("day"))
+    return table, counts, Baseline.from_data(table, BOUGHT, **DAILY_PLAN)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("lift", "share", "weeks"), [(0.06, 1.0, 2), (0.06, 0.33, 10), (0.05, 0.5, 8)]
+)
+def test_the_plans_of_a_closed_form_have_their_weeks_and_their_power(lift, share, weeks):
+    table, counts, baseline = closed_form_log()
+    traffic = incr.Traffic.from_data(table, unit="user_id", date="day", enrolled=share)
+    plan = incr.sample_size(baseline, lift=lift, traffic=traffic)
+    assert (plan.days, plan.pilot_units) == (7 * weeks, counts[7 * weeks - 6])
+    entered = next(d for d in range(1, 71) if share * counts[d] >= plan.n_total)
+    p = entrants(entered)[1]
+    p1, z = p * (1 + lift), stats.norm.isf(0.025)
+    shift = math.log1p(lift) / math.sqrt(((1 - p) / p + (1 - p1) / p1) / (plan.n_total / 2))
+    assert 0.78 <= special.ndtr(shift - z) + special.ndtr(-z - shift) <= 0.83
+
+
 THREE = incr.Spec(
     metrics=[incr.conversion("bought", days=7)],
     design=incr.Randomized(allocation={"control": 0.5, "a": 0.25, "b": 0.25}),
