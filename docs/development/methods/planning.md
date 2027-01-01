@@ -118,6 +118,8 @@ The answer `m` is relative to the null. **Its absolute lift** is `A(m) = (L0 + (
 
 The reported power is the power at the answer, not the target.
 
+**With Welch's t** in tiny arms the power can peak away from the distance of §2.3.1, as the degrees of freedom move with the effect. Where the power at that distance misses the target, a grid of 17 effects from the null to the farthest is narrowed four times around its best, and the higher of the two powers counts.
+
 **2.3.1 The peak of a decrease** (`core:2270-2302`, `core:2598-2626`). Along `θ = θ0 - d`, `S² = A·e^{r·d} + B`. The most detectable distance is `d = y/r` with `e^y·(2 - y) + 2B/A = 0`. Mean or ratio: `r = 2`, `B/A = (N_t/N_c)·e^{2θ0}`. Rate: `r = 1`, `B/A = p0·((1 - m0)·N_t/(m0·N_c) - 1)`, `p0 = m0·e^{θ0}`. The root is in (1, 2) for `B < 0`, 2 at `B = 0`, above 2 otherwise (solve `y + ln(y - 2) = ln(2B/A)`).
 
 ### 2.4 The guard on the log scale (`core:2148-2253`)
@@ -132,9 +134,9 @@ The analysis refuses a lift whose combined log-scale error is 0.5 or more (plain
 
 ### 2.5 Does it hold (0.2)
 
-Simulated at the plan's size, 40,000 tests a cell (SE 0.002), with the formula of §2.1 and the edge of §2.1 step 6. Each row is planned at 80%. Sizes are the smaller arm; "4 to 1" means control has four times treatment.
+Simulated at the plan's size, 60,000 to 120,000 tests a cell (SE 0.002 at most), with the formula of §2.1 and the edge of §2.1 step 6. Each row is planned at 80%. Sizes are the smaller arm; "4 to 1" means control has four times treatment.
 
-| Coefficient of variation, arms | Smallest size within 0.02 | Found |
+| Coefficient of variation, arms | Smallest size within about 0.02 | Found |
 |---|---|---|
 | 0.1, equal | 2 | within 0.02 at every size from 2 |
 | 0.1, 4 to 1 | 3 | 0.808 |
@@ -145,7 +147,7 @@ Simulated at the plan's size, 40,000 tests a cell (SE 0.002), with the formula o
 | 2, equal | 150 | 0.787 |
 | 2, 4 to 1 | 100 | 0.782 |
 
-At 80% power the formula is within 0.02 wherever the planned error is 0.25 or less, about +100%. Above that it falls short: at coefficient of variation 1, with 10 against 10 and +293%, it planned 0.80 and found 0.668.
+At 80% power the formula is within about 0.02 wherever the planned error is 0.25 or less, about +100%. Above that it falls short: at coefficient of variation 1, with 10 against 10 and +293%, it planned 0.80 and found 0.668.
 
 ## 3. The metric kinds
 

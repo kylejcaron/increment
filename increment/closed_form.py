@@ -541,7 +541,7 @@ class Effects:
             best = max(best, at_peak)
             if self.power(best) < model.target:
                 # with Welch's t in tiny arms the power peaks elsewhere
-                best = self._highest()
+                best = max(best, self._highest(), key=self.power)
         if (most := self.power(best)) < self.model.target:
             self.refuse("unattainable", reached=most)
         return best
