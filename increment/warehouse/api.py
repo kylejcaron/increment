@@ -21,7 +21,7 @@ from increment.columns import RESERVED
 from increment.days import LATER, MOST_DAYS, entry_days, not_over
 from increment.design import label
 from increment.errors import SHOWN, hidden, refuse
-from increment.metrics import Metric, written
+from increment.metrics import Metric, made_by, written
 from increment.reading import read as read_table
 from increment.reading import read_summary, split_arms, told_once, triggered
 from increment.segments import split_by
@@ -721,7 +721,7 @@ class _Exposed(_UnitStatement):
                 if name not in (*self.data.table.columns, DAY):
                     continue  # no such name: the reader refuses it with the names there are
                 route = f"{written(metric)} without {field}=, or a measure made with {spelled}"
-                if field == "band":  # a retention takes no call without it
+                if made_by(metric) == "retention":  # it takes no call without band=
                     route = f"a measure made with {spelled}, or incr.mean({name!r}, ...) "
                     route += "for the column as it is"
                 reason = f"{name!r} is a column of the log, which has no window"

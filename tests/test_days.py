@@ -439,7 +439,8 @@ def test_notes_say_what_is_thin_and_what_is_left_out():
     ]
 
 
-def test_a_look_counts_the_units_waiting_for_any_metric_once():
+@pytest.mark.parametrize("window", [{"days": 6}, {"band": (4, 6)}], ids=["days", "band"])
+def test_a_look_counts_the_units_waiting_for_any_metric_once(window):
     # 200 units, 20 entering on each of days 1 to 10, half of each day in each arm; data to day 11.
     rows = [
         (f"u{at}", "ct"[at // 10 % 2], day(1 + at % 10), day(number), 1.0 + number)
@@ -447,7 +448,7 @@ def test_a_look_counts_the_units_waiting_for_any_metric_once():
         for number in range(1 + at % 10, 12)
     ]
     data = pl.DataFrame(rows, schema=["unit", "arm", "seen", "day", "y"], orient="row")
-    metrics = [incr.mean("y", days=4, name="short"), incr.mean("y", days=6, name="long")]
+    metrics = [incr.mean("y", days=4, name="short"), incr.mean("y", name="long", **window)]
     design = incr.Randomized(allocation={"c": 1, "t": 1})
     sequential = incr.Sequential(method="asymptotic", expected_units=200)
     found = incr.analyze(data, metrics=metrics, design=design, sequential=sequential, **KEYS).notes

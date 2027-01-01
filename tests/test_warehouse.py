@@ -753,13 +753,15 @@ def test_who_took_up_is_read_without_days_of_its_own(logs):
     [
         (incr.mean("n"), incr.mean("n", days=3)),
         (incr.conversion("r"), incr.retention("r", band=(2, 4), name="r")),
+        (incr.mean("later"), incr.mean("later", band=(2, 4))),
     ],
-    ids=["days", "band"],
+    ids=["days", "band", "band of a mean"],
 )
 def test_a_spec_with_its_measures_window_is_read_on_every_way_in(plain, windowed, logs, tmp_path):
     measures = {
         "n": measure.count(logs[1], days=3),
         "r": measure.occurred(logs[1], band=(2, 4)),
+        "later": measure.count(logs[1], band=(2, 4)),
     }
     data = exposures(logs, measures)
     design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
@@ -789,8 +791,12 @@ def test_a_spec_with_its_measures_window_is_read_on_every_way_in(plain, windowed
 
 @pytest.mark.parametrize(
     ("metric", "field"),
-    [(incr.mean("spent", days=7), "days"), (incr.retention("spent", band=(7, 14)), "band")],
-    ids=["days", "band"],
+    [
+        (incr.mean("spent", days=7), "days"),
+        (incr.retention("spent", band=(7, 14)), "band"),
+        (incr.mean("spent", band=(7, 14)), "band"),
+    ],
+    ids=["days", "band", "band of a mean"],
 )
 def test_a_window_on_a_column_of_the_log_is_refused_not_dropped(metric, field, con, logs):
     """A log column has no window, so the metric's window on it is refused, with the way to fix it."""
@@ -800,7 +806,9 @@ def test_a_window_on_a_column_of_the_log_is_refused_not_dropped(metric, field, c
         incr.analyze(exposures((log, logs[1]), {}), control="a", metrics=[metric])
     assert (caught.value.code, caught.value.field) == ("conflicting_option", field)
     assert "spent" in caught.value.route
-    if field == "band":  # a retention takes no call without band=
+    if metric.kind == "mean":
+        assert f"incr.mean('spent', ...) without {field}=" in caught.value.route
+    else:  # a retention takes no call without band=
         assert "incr.mean('spent', ...)" in caught.value.route
         incr.analyze(exposures((log, logs[1]), {}), control="a", metrics=[incr.mean("spent")])
 
