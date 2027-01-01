@@ -25,7 +25,7 @@ from increment.metrics import Metric, written
 from increment.reading import read as read_table
 from increment.reading import read_summary, split_arms, told_once, triggered
 from increment.segments import split_by
-from increment.spec import Spec
+from increment.spec import Spec, refuse_open_band
 from increment.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
 from increment.summary import PER_UNIT, Summary, refuse_summed, single_precision, uptake_of
 from increment.table_checks import (
@@ -693,17 +693,8 @@ class _Exposed(_UnitStatement):
                 )
             open_band = one.first > 0 and one.after is None
             if self.spec.trend and open_band and self.spec.trend != "cumulative":
-                route = "trend='cumulative'"
-                if self.spec.trend == "completed":
-                    end = f"incr.measure.{one.kind}(..., band=({one.first}, <the first day left out>))"
-                    route = f"{end} or {route}"
-                refuse(
-                    "unsupported",
-                    field="band",
-                    value=one.first,
-                    route=route,
-                    reason="a band without an end is never over",
-                )
+                end = f"incr.measure.{one.kind}(..., band=({one.first}, <the first day left out>))"
+                refuse_open_band(self.spec.trend, one.first, end)
 
     def _facts(self) -> object:
         """One row: how far the tables are loaded, and the units that no arm can have."""

@@ -1498,6 +1498,18 @@ def test_a_look_of_a_window_that_starts_later_names_the_band_that_ends_it(logs):
     assert "band=(7, <the first day left out>)" in caught.value.route
 
 
+@pytest.mark.parametrize(("trend", "names_the_end"), [("daily", False), ("completed", True)])
+def test_a_measure_of_a_window_with_no_end_is_refused_on_the_band(logs, trend, names_the_end):
+    data = exposures(logs, {"x": measure.total(logs[1], band=7, **AMOUNT)})
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], trend=trend, design=design)
+    error = caught.value
+    assert (error.code, error.field) == ("unsupported", "band")
+    assert ("band=(7, <the first day left out>)" in error.route) == names_the_end
+    assert "trend='cumulative'" in error.route
+
+
 def test_different_words_have_no_zero(logs):
     with pytest.raises(IncrementError) as caught:
         measure.distinct(logs[1], "kind", missing="zero")

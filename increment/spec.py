@@ -466,6 +466,20 @@ def _check_combinations(spec: Spec) -> None:
         _check_sequential(spec)
 
 
+def refuse_open_band(trend: str | None, first: int, with_end: str) -> None:
+    """Refuse a band with no end: only cumulative reads it."""
+    route = "trend='cumulative'"
+    if trend == "completed":  # a window with an end is only over under this trend
+        route = f"{with_end} or {route}"
+    refuse(
+        "unsupported",
+        field="band",
+        value=first,
+        route=route,
+        reason="a band without an end is never over",
+    )
+
+
 def _check_days(spec: Spec, metric: Metric) -> None:
     """What a metric with rows by day cannot have, whatever the source."""
     limits = [name for name in ("cap", "floor") if getattr(metric, name) is not None]
@@ -476,11 +490,8 @@ def _check_days(spec: Spec, metric: Metric) -> None:
         refuse("unsupported", field=limits[0], value=value, route=route, reason=reason)
     if metric.band is not None and metric.band[1] is None and spec.trend != "cumulative":
         first = metric.band[0]
-        route = "trend='cumulative'"
-        if spec.trend == "completed":  # a window with an end is only over under this trend
-            route = written(metric, f"band=({first}, <the first day left out>)") + " or " + route
-        reason = "a band without an end is never over"
-        refuse("unsupported", field="band", value=first, route=route, reason=reason)
+        with_end = written(metric, f"band=({first}, <the first day left out>)")
+        refuse_open_band(spec.trend, first, with_end)
 
 
 def _check_columns(spec: Spec, names: Mapping[str, str | None]) -> None:
