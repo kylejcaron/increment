@@ -1424,10 +1424,10 @@ def test_a_split_only_the_weighed_test_finds_is_kept_and_its_groups_are_weighed(
     assert leader(segs["device=w"]) == "A"
 
 
-# Both properties hand out the arms. The set holds half its units in each plan and in each device.
-# Raking each arm to those margins gives each plan-device cell a quarter: each arm's counts factor
-# as plan times device, so its cells come out even. A 0.40, B 0.44. Pooled, A is ahead: 0.525 to
-# 0.315.
+# Both properties hand out the arms. The set holds half its units in each plan and device, but its
+# plan-device cells are 500, 700, 700, 500 of 2,400: the weights match each property's share, not
+# those cells. Each arm's counts factor (A: 300 x 200 = 600 x 100), so raking makes its four cells a
+# quarter each, since its counts were chosen so. A 0.40, B 0.44; pooled, A leads 0.525 to 0.315.
 BOTH_HAND_OUT = [
     ("pro", "m", "A", 300, 120),
     ("pro", "w", "A", 600, 420),
