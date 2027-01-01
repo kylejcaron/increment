@@ -686,7 +686,7 @@ class _Exposed(_UnitStatement):
                     field, value = "band", one.first
                 reason = "a total that never ends is never final"
                 refuse("unsupported", field=field, value=value, route=route, reason=reason)
-            if self.spec.trend == "daily" and one.first > 0:
+            if self.spec.trend == "daily" and one.first > 0 and one.after is not None:
                 route = f"trend='cumulative' or by={DAY!r} without trend="
                 refuse(
                     "unsupported", field="trend", value=self.spec.trend, route=route, reason=LATER
@@ -694,7 +694,13 @@ class _Exposed(_UnitStatement):
             open_band = one.first > 0 and one.after is None
             if self.spec.trend and open_band and self.spec.trend != "cumulative":
                 route = "trend='cumulative' or a band with an end"
-                refuse("unsupported", field="trend", value=self.spec.trend, route=route)
+                refuse(
+                    "unsupported",
+                    field="band",
+                    value=one.first,
+                    route=route,
+                    reason="a band without an end is never over",
+                )
 
     def _facts(self) -> object:
         """One row: how far the tables are loaded, and the units that no arm can have."""
