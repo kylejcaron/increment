@@ -12,6 +12,9 @@ import increment as incr
 from validation._report import Figure, Measured, share, study
 
 PAGE = "docs/guides/track-record.md"
+LIMITS = "docs/limitations.md"
+LATER = "docs/development/later.md"
+METHOD = "docs/development/methods/program.md"
 N = 10_000  # units per experiment
 UNITS = 20_000.0  # units each launched experiment gets
 MEAN = 10.0  # control's average revenue
@@ -205,6 +208,7 @@ def ordinary(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "next difference, precise experiments",
             "99.5%",
             near="Precise experiments",
+            also=((METHOD, "held the next difference 99.5%"),),
         ),
         "total": Figure(PAGE, "total, precise experiments", "96.0%", near="Precise experiments"),
     },
@@ -217,7 +221,11 @@ def precise(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     runs=200,
     figures={
         "total": Figure(
-            PAGE, "total, a few very large effects", "86.5%", near="A few very large effects"
+            PAGE,
+            "total, a few very large effects",
+            "86.5%",
+            near="A few very large effects",
+            also=((LIMITS, "held 86.5%"), (LATER, "held 86.5%")),
         ),
     },
 )
@@ -228,8 +236,20 @@ def large_winners(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
 @study(
     runs=200,
     figures={
-        "next diff": Figure(PAGE, "next difference, uneven arms", "94.5%", near="Uneven arms"),
-        "average lift": Figure(PAGE, "average lift, uneven arms", "93.0%", near="Uneven arms"),
+        "next diff": Figure(
+            PAGE,
+            "next difference, uneven arms",
+            "94.5%",
+            near="Uneven arms",
+            also=((LIMITS, "the next difference held 94.5%"),),
+        ),
+        "average lift": Figure(
+            PAGE,
+            "average lift, uneven arms",
+            "93.0%",
+            near="Uneven arms",
+            also=((LIMITS, "the average lift held 93.0%"),),
+        ),
     },
 )
 def uneven_arms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
@@ -244,6 +264,7 @@ def uneven_arms(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "average difference, experiments with looks",
             "95.0%",
             near="Experiments with looks",
+            also=((LIMITS, "averages with looks held 95.0%"), (METHOD, "the averages held 95.0%")),
         ),
     },
 )

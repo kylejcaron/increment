@@ -68,12 +68,11 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [switchbacks](guides/switchbacks.md) with few stores
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 - [long-term effects](guides/long-term.md): a surrogate index checked on past experiments, and how often its interval holds
+- [track record](guides/track-record.md): the averages, forecasts and totals of a programme of experiments
 
 To get a simulated number again, run `uv run python -m validation <topic>` in a copy of the repository, for example `uv run python -m validation small_samples`. Some topics take hours. The command prints the page's number beside the new one, and says `yes` in its Match column if they agree within five of the simulation's errors and the page's rounding, or `NO`. `uv run python -m validation --list` names every number it covers, and its page. Some simulated numbers on our pages are not among them. A fast test, which draws nothing, fails when a page no longer shows a number on that list. More in [validation/README.md](https://github.com/kylejcaron/increment/blob/main/validation/README.md).
 
 Adjusting for a number and a category together was simulated with equal arms, an outcome linear in the number and a fixed shift per category, in 4,000 experiments per figure: the 95% intervals of the lift held the true lift in 95.2% (normal noise) and 95.6% (skewed noise) with 50 users per arm, and in 94.9% and 95.1% with 500. Where treatment did nothing, false alarms at a level of 5% came up in 4.3% and 5.0% with 50 users per arm, and in 5.3% and 5.0% with 500, in the same order of noise.
-
-The track record was simulated on 200 programmes at each of 19 settings, each through `incr.analyze` and `incr.program.record` ([what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured)). Over all 19 settings, the averages held 91.0% to 97.5% of the time and the forecasts 90.5% to 100%, against 95% stated. Where effects were alike, the total held 94.3% to 100%. With a few very large effects, the total held 85.3% to 97.8%; [the limitations](limitations.md#track-record) say where each range falls short.
 
 ## With every change
 
