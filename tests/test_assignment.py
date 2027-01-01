@@ -692,6 +692,7 @@ BAD_TABLE_CALLS = [
         "sequential",
     ),
     (said(date="day"), "unsupported", "date"),
+    (said(sequential="exact"), "unsupported", "sequential"),
     (said(design=incr.Encouragement(uptake="took", exclusion="none")), "unsupported", "design"),
     (said(design=incr.Randomized(cluster="team")), "unsupported", "cluster"),
     (said(minimize="price"), "unknown_metric", "minimize"),

@@ -25,6 +25,7 @@ from increment.assignment.conditions import key_of, kind_of, meets
 from increment.assignment.groups import find_groups, rounding_tolerance
 from increment.cells import Arms, Needs, Note, Slice
 from increment.columns import as_values, holds, open_table, spelling_route
+from increment.design import Sequential
 from increment.errors import IncrementError, InternalError, check_choice, one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
@@ -785,7 +786,7 @@ def _check_refused(set_: Mapping[str, object], data: object) -> None:
     """
     for name in ("by", "trend", "sequential", "date"):
         if (value := set_.get(name)) is not None:
-            value = value.method if name == "sequential" else value
+            value = value.method if isinstance(value, Sequential) else value
             reason = "a bandit reads one total per arm"
             route = _without_days(data) if name == "date" else f"without {name}="
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
