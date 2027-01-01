@@ -726,3 +726,17 @@ def test_a_warehouse_table_of_days_under_clusters_is_not_offered_date():
         incr.analyze(table, metrics=[incr.mean("y")], **given)
     assert refused.value.code == "duplicate_units"
     assert "date=" not in refused.value.route
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [incr.mean("y", band=(1, 4)), incr.retention("y", band=(1, 4))],
+    ids=["mean", "retention"],
+)
+def test_whole_clusters_with_a_band_are_told_to_add_up_the_days_of_the_window(metric):
+    days = random_table().with_columns(shop=pl.col("unit"))
+    design = incr.Randomized(cluster="shop", allocation={"c": 0.5, "t": 0.5})
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.analyze(days, design=design, metrics=[metric], **KEYS)
+    assert "without date= and band=" in refused.value.route
+    assert "in the window added up" in refused.value.route

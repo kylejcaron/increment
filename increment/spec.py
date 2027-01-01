@@ -520,12 +520,18 @@ def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -
     faults = []
     if spec.date or spec.trend:
         # A table of days has more rows than units: dropping date= alone does not mend it.
-        windowed = any(metric.days is not None for metric in spec.metrics or ())
-        given = {"date": spec.date, "trend": spec.trend, "days": windowed}
+        windows = {
+            name: any(getattr(metric, name) is not None for metric in spec.metrics or ())
+            for name in ("days", "band")
+        }
+        windowed = any(windows.values())
+        given = {"date": spec.date, "trend": spec.trend} | windows
         without = " and ".join(f"{name}=" for name, value in given.items() if value)
         route = f"without {without}, on a table with one row per unit"
         route += ", its days in the window added up" if windowed else ""
         name = "date" if spec.date else "trend"
+        if any(metric.band and made_by(metric) == "retention" for metric in spec.metrics or ()):
+            route += ", and incr.conversion in place of incr.retention"
         faults.append((name, given[name], route))
     for metric in spec.metrics or ():
         if metric.adjusted and spec.design.kind != "randomized":
