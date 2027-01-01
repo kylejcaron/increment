@@ -629,9 +629,8 @@ class _Exposed(_UnitStatement):
         super().__init__(*given)
         said, spec = self.data, self.spec
         spec.names(said.declares)
-        self.metrics = [self._check_metric(metric) for metric in self.metrics]
-        if spec.metrics:
-            self.spec = spec.replace(metrics=self.metrics)
+        for metric in self.metrics:
+            self._check_metric(metric)
         self.found = self.reader(
             said,
             self.named(),
@@ -652,10 +651,8 @@ class _Exposed(_UnitStatement):
             refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
         self.facts = self._facts()
 
-    def _check_metric(self, metric: Metric) -> Metric:
-        """Refuse what a measure says already, and a covariate or outcome of the wrong time.
-        Returns the metric as read: a `days=` that is the measure's own window is dropped.
-        """
+    def _check_metric(self, metric: Metric) -> None:
+        """Refuse what a measure says already, and a covariate or outcome of the wrong time."""
         refuse_itself(metric)
         if metric.days is not None or metric.band is not None:
             self._check_window(metric)
@@ -700,7 +697,6 @@ class _Exposed(_UnitStatement):
                     route=route,
                     reason=reason,
                 )
-        return replace(metric, days=None) if metric.days is not None else metric
 
     def _check_window(self, metric: Metric) -> None:
         """Refuse a window the metric asks that a measured column does not have: a column of the
@@ -969,8 +965,11 @@ class _Exposed(_UnitStatement):
         # A unit whose window is not over, or without a value, is left out of that metric alone; the
         # days of uptake have been counted.
         spec = self.spec.replace(arm=said.arm, unit=said.unit, exposed=said.exposed)
+        # The measures have counted their windows, and a row per unit has no day to count one by.
+        metrics = [replace(one, days=None, band=None) for one in self.metrics]
         if spec.sequential is None:
-            spec = spec.replace(metrics=[replace(one, missing="skip") for one in self.metrics])
+            metrics = [replace(one, missing="skip") for one in metrics]
+        spec = spec.replace(metrics=metrics)
         if self.uptake is not None:
             spec = spec.replace(design=replace(spec.design, uptake_days=None))
         return frame, spec

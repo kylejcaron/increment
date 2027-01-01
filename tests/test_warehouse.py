@@ -594,15 +594,6 @@ def test_how_far_tables_are_loaded_can_be_read_from_them(logs):
     )
 
 
-def test_a_window_the_metric_asks_that_the_measure_has_reads_as_without_it(logs):
-    """A metric's `days=` that equals its measure's window is the same analysis."""
-    measures = {"n": measure.count(logs[1], days=7)}
-    said = incr.analyze(exposures(logs, measures), control="a", metrics=[incr.mean("n", days=7)])
-    assert_same(
-        said, incr.analyze(exposures(logs, measures), control="a", metrics=[incr.mean("n")])
-    )
-
-
 def test_a_window_the_metric_asks_that_the_measure_does_not_have_is_refused(logs):
     """The refusal names both windows, so the analyst sees which one to change."""
     measures = {"n": measure.count(logs[1], days=7)}
@@ -611,18 +602,42 @@ def test_a_window_the_metric_asks_that_the_measure_does_not_have_is_refused(logs
     assert "days=5" in str(caught.value) and "days=7" in str(caught.value)
 
 
-def test_a_band_the_metric_asks_that_the_measure_has_reads_as_a_mean_of_it(logs):
-    """A retention metric whose `band=` is its measure's band is the share active in that band."""
-    measures = {"r": measure.occurred(logs[1], band=(7, 14))}
-    kept = incr.analyze(
-        exposures(logs, measures),
-        control="a",
-        metrics=[incr.retention("r", band=(7, 14), name="r")],
-    )
-    assert_same(
-        kept,
-        incr.analyze(exposures(logs, measures), control="a", metrics=[incr.mean("r", name="r")]),
-    )
+@pytest.mark.parametrize(
+    ("plain", "windowed"),
+    [
+        (incr.mean("n"), incr.mean("n", days=3)),
+        (incr.conversion("r"), incr.retention("r", band=(2, 4), name="r")),
+    ],
+    ids=["days", "band"],
+)
+def test_a_spec_with_its_measures_window_is_read_on_every_way_in(plain, windowed, logs, tmp_path):
+    measures = {
+        "n": measure.count(logs[1], days=3),
+        "r": measure.occurred(logs[1], band=(2, 4)),
+    }
+    data = exposures(logs, measures)
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    looks = incr.Sequential(method="asymptotic", expected_units=500)
+
+    def read(metric):
+        spec = incr.Spec(control="a", metrics=[metric], design=design)
+        saved = incr.summarize(data, spec)
+        saved.save(tmp_path / "s.json")
+        beside = spec.replace(metrics=[metric, incr.quantile("n", 0.5, name="median")])
+        found = [
+            incr.analyze(data, spec),
+            incr.analyze(saved, spec),
+            incr.analyze(incr.load(tmp_path / "s.json"), spec),
+            incr.analyze(data, spec, sequential=looks),
+            incr.analyze(data, beside),
+        ]
+        incr.dashboard.html(data, spec)
+        baseline = incr.Baseline.from_data(data, metric, control="a")
+        return [row for one in found for row in one.rows], replace(baseline, pilot=None)
+
+    (rows, baseline), (expected, said) = read(windowed), read(plain)
+    assert all(near(*pair) for pair in zip(rows, expected, strict=True))
+    assert baseline == said
 
 
 @pytest.mark.parametrize(
