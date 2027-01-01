@@ -1188,6 +1188,12 @@ def test_missing_data_leaves_the_other_metrics_and_arms_standing():
         ({"w": pl.col("cycle") % 2 * 20 - 6.4}, METRICS[2], "weak_denominator"),
         ({"y": pl.lit(3.0)}, METRICS[0], "zero_variance"),
         ({"forecast": pl.lit(1.0)}, METRICS[3], "constant_covariate"),
+        # Each block's two arms differ by 0.7 in their forecasts, and by rounding.
+        (
+            {"forecast": pl.col("cycle") * 11.1 + 0.7 * pl.col("arm").ne("a").cast(pl.Float64)},
+            METRICS[3],
+            "constant_covariate",
+        ),
     ],
 )
 def test_a_row_says_why_a_number_is_missing(change, metric, reason):
