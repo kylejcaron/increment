@@ -1003,8 +1003,10 @@ class _Exposed(_UnitStatement):
 
 def _rowless_route(metric: Metric, name: str, one: Measure) -> str:
     """What gives every unit a value: `no_rows=`, or for an average its total over its count."""
-    if one.kind != "average":
+    if one.kind not in UNDEFINED:
         return f"incr.measure.{one.kind}(..., no_rows='zero') on the measure {name!r}"
+    if metric.index is not None:  # neither way out is the input the index was fitted with
+        return written(metric, other=name)
     end = one.after
     window = f"days={end}" if one.first == 0 else f"band=({one.first}, {end})"
     said = ["<events>", repr(one.column), window]

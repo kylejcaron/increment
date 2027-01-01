@@ -1115,6 +1115,46 @@ def test_a_look_at_users_without_a_row_names_routes_that_run(con):
     assert same.effect == pytest.approx(row.effect)
 
 
+@pytest.mark.parametrize("latest", [True, False], ids=["latest", "average"])
+def test_a_look_through_an_index_leaves_out_an_input_some_users_lack(latest, con):
+    """An input from before exposure that every fourth of 200 users has no row for."""
+    entered = datetime(2025, 3, 3, 9)
+    users = pl.DataFrame({"user": range(200), "arm": ["a", "b"] * 100, "at": [entered] * 200})
+    rows = [(u, entered + DAY, 10.0 + u % 7 + 5.0 * (u % 2)) for u in range(200)]
+    rows += [(u, entered - DAY, 1.0 + u % 3) for u in range(200) if u % 4]
+    rows.append((-1, datetime(2025, 3, 20), 0.0))
+    rows = pl.DataFrame(rows, schema=["user", "ts", "ms"], orient="row")
+    log = con.create_table("indexed_users", users.to_arrow(), overwrite=True)
+    events = measure.Events(con.create_table("indexed", rows.to_arrow(), overwrite=True), time="ts")
+    old = measure.latest(events, "ms") if latest else measure.average(events, "ms", pre_days=5)
+    spread = np.arange(40.0)
+    past = pl.DataFrame({"y": 2.0 * spread + spread % 3, "ms": spread, "old": spread % 5})
+    data = incr.Exposures(
+        log,
+        unit="user",
+        arm="arm",
+        exposed="at",
+        start=date(2025, 3, 3),
+        end=date(2025, 3, 3),
+        observed_through=date(2025, 3, 20),
+        measures={"ms": measure.total(events, "ms", days=7), "old": old},
+    )
+    given = {
+        "control": "a",
+        "design": incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent"),
+        "sequential": incr.Sequential(method="asymptotic", expected_units=500),
+    }
+    fit = {"outcome": "y", "short_term": ["ms"]}
+    both = incr.long_term(incr.surrogate.fit(past, covariate=["old"], **fit))
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, metrics=[both], **given)
+    assert (caught.value.code, caught.value.value) == ("missing_values", "old")
+    assert "incr.long_term(<an index of 'y' without 'old'>" in caught.value.route
+    without = incr.long_term(incr.surrogate.fit(past, **fit))
+    (row,) = incr.analyze(data, metrics=[without], **given).rows
+    assert row.reason is None
+
+
 def test_a_look_reads_only_units_whose_window_is_over(logs):
     data = exposures(logs, {"x": measure.total(logs[1], days=4, **AMOUNT)})
     frame = by_hand({"x": worked_out(lambda r, _days: math.fsum(amounts(r)), 0, 3)}).drop_nulls()
