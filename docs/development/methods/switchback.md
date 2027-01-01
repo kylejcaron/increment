@@ -209,6 +209,8 @@ A redrawn p-value is the share of schedules at least as far out as the estimate 
 
 **The smallest p-value** of a law at a size is the chance of the rarest group of schedules that tie, over the admitted chance, with `D` the number of draws (`UC`, or `C` when shared). Own paired orders at 0.5: `2^{1−D}`; shared at 0.5: `2/(2^D − 2)`; at `p ≠ 0.5`, that of the next-rarest schedule, as the schedules of one order throughout tie. A fixed count: `1/N` (`2/N` two-sided with as many periods of each arm), `N` counted by inclusion and exclusion. Several arms under a fixed count count their listed schedules.
 
+**Planning** reads the same smallest p-value, and plans at the level the steps leave (`sbplan.md` §2.1.1).
+
 **Why a row has no interval.** `too_few_schedules`: the smallest p-value is not below `α`, or the effects at a far limit are not ruled out because too few other schedules exist (also: own orders of fewer than three units). `common_schedule`: an uneven order whose law could reach `α`, where the schedule drawn is so likely that it is not ruled out. The row then shows its estimate and p-value, and says what to run next (§4.4).
 
 A ratio and a forecast-adjusted mean keep Student t. Where the law's smallest p-value is not below `α` they show no p-value and no interval (`too_few_schedules`): the t could read below a level that no schedule of the law can reach, and would then contradict an interval that cannot end.

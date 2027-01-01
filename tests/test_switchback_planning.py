@@ -194,6 +194,34 @@ def test_a_plan_says_where_its_power_was_measured_away_from_the_tests(base, size
     )
 
 
+@pytest.mark.parametrize(
+    ("units", "side", "runs_at", "noted"),
+    [
+        (6, "two-sided", 2 / 64, True),  # p-values come in steps of 2 / 2**6
+        (5, "greater", 1 / 32, True),  # one side, steps of 1 / 2**5
+        (8, "two-sided", 12 / 256, False),  # 6 steps of 2 / 2**8; past 7 draws the gap is small
+    ],
+)
+def test_a_plan_of_few_draws_is_at_the_level_its_schedules_can_give(units, side, runs_at, noted):
+    base = Baseline.orders(Paired(probability=0.5, **OWN), 4.0, cycles=1)
+    plan = incr.power(base, diff=6.0, units=units, cycles=1, alternative=side)
+    away, df = 6.0 / (4.0 / math.sqrt(units)), units - 1
+    if side == "greater":
+        by_hand = stats.nct.sf(stats.t.isf(runs_at, df), df, away)
+    else:
+        beyond = stats.t.isf(runs_at / 2, df)
+        by_hand = stats.nct.sf(beyond, df, away) + stats.nct.cdf(-beyond, df, away)
+    assert plan.power == pytest.approx(by_hand, rel=1e-9)
+    assert ("power_off_test" in [note.code for note in plan.notes]) is noted
+
+
+def test_a_size_is_not_one_that_only_the_unstepped_level_would_give():
+    """At 6 units the t test at 0.05 finds 0.83 of the time, at the 2 / 64 that 64 schedules can
+    give 0.74: the size for 0.8 is 7."""
+    base = Baseline.orders(Paired(probability=0.5, **OWN), 4.0, cycles=1)
+    assert incr.sample_size(base, diff=6.0, cycles=1).units == 7
+
+
 # The searches
 
 SEARCHES = [(COIN, {"cycles": 24}), (COIN, {"units": 9}), (ROSTER, {}), (UNITS, {"cycles": 6})]

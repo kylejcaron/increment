@@ -31,7 +31,7 @@ Plan(n_total=27980, n_control=22384, n_treatment=5596, lift=0.05 (+5%), power=0.
 
 **What a plan rests on.** An increase is planned as one that multiplies every value, so that the spread grows with it; a decrease keeps today's spread. Read from data, the spread of a mean is raised a little for what a pilot cannot know, and a rate is taken as measured. A plan prints how many users it rests on (`pilot_units=`). It carries the note `small_pilot` when they are too few, or when a few of them hold most of the value, and `plan.notes` says between which sizes the right one lies. With `missing="skip"` a plan counts everyone you enroll, and `eligible_control=` those with a value.
 
-**The metric in its plan.** With a spec, the size is for the test the metric will get there:
+**The metric in its plan.** With a spec, the size is for the test the metric will get there. Without a metric in the spec every plan uses the plain `alpha`: name the primaries and the arms, or a small test of several arms is planned too small.
 
 ```python
 half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5})

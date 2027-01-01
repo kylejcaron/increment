@@ -5,7 +5,7 @@ Section numbers in this folder's formulas are those of docs/development/methods/
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import NamedTuple
 
@@ -23,6 +23,7 @@ ROUNDING = 1e-12  # of the chance to miss an effect that a size may miss it by m
 WALK = 256  # sizes tried in turn on a shared schedule, whose power can fall as it grows
 STEP = 1.25  # between the effects tried one after the other
 DRAWS = 64  # a law that reaches a level within these many draws reaches it with more
+FINE = 1e-6  # of a level: p-values in finer steps than this do not move a power
 
 
 class Design(NamedTuple):
@@ -103,19 +104,30 @@ class Orders:
         count = law.treated_periods[self.arm]
         return law.controls, count, law.periods - law.controls - count
 
-    def unreachable(self, design: Design, test: Test) -> bool:
-        """Whether no schedule of this size gives a p-value below the level, so its test cannot
-        reject. Without the floor of the redraws: a level at or below it is refused where schedules
-        are drawn, and a row of Student's t has none."""
+    def level_run(self, design: Design, test: Test) -> float:
+        """The level the analysis' test has at this size: 0 where it cannot reject.
 
-        def missed(units: int | None, cycles: int) -> bool:
-            p = redraw.smallest_p(self.law, self.arm, units, cycles, test.side, 0.0)
-            return p >= test.level
+        Where every schedule is as likely as any other, p-values are multiples of the smallest, so a
+        test rejects at the largest one below its level. Without the floor of the redraws: a level
+        at or below it is refused where schedules are drawn, and a row of Student's t has none.
+        """
+        law = self.law
+
+        def smallest(units: int | None, cycles: int) -> float:
+            return redraw.smallest_p(law, self.arm, units, cycles, test.side, 0.0)
 
         # The smallest p-value only falls with size, and its exact count grows with the draws.
         cycles = min(design.cycles, DRAWS)
         units = None if self.shared else min(design.units, max(1, DRAWS // cycles))
-        return missed(units, cycles) and missed(design.units, design.cycles)
+        step = smallest(units, cycles)
+        if step >= FINE * test.level and (units, cycles) != (design.units, design.cycles):
+            step = smallest(design.units, design.cycles)
+        if step >= test.level:
+            return 0.0
+        uneven = law.paired and law.probability_ct != 0.5
+        if uneven or redraw.wide(law, self.arm) or step < FINE * test.level:
+            return test.level
+        return (math.ceil(test.level / step * (1.0 - ROUNDING)) - 1) * step
 
     def at_design(self, design: Design, diff: float, test: Test) -> Point:
         """The power against an effect, which includes that a shared schedule is usable (§2.1.1)."""
@@ -126,9 +138,11 @@ class Orders:
         if not se:
             return Point(None, unusable, reason="flat_baseline")
         df = self._repeats(design) - 1
-        if self.unreachable(design, test):
+        level = self.level_run(design, test)
+        if not level:
             return Point(0.0, unusable, se, df)
-        return Point(usable * chance((diff - test.null) / se, test, df), unusable, se, df)
+        found = chance((diff - test.null) / se, replace(test, level=level), df)
+        return Point(usable * found, unusable, se, df)
 
     def _repeats(self, design: Design) -> int:
         return design.cycles if self.shared else design.units
@@ -158,7 +172,7 @@ class Orders:
 
     def smallest_effect(self, design: Design, test: Test, power: float, *, down: bool) -> Answer:
         """The effect nearest the null, on the favourable side, with the power (§2.1.3)."""
-        if self.unreachable(design, test):
+        if not self.level_run(design, test):
             return None, "too_few_schedules"
         if self._usable(design)[0] <= power:
             return None, "not_reached"
@@ -195,9 +209,10 @@ class Orders:
             return None, "unfavourable_effect"
 
         def promised(n: int) -> bool:
-            """Whether it has the power when every schedule is usable, or all but the simplest."""
+            """Whether it would have the power at the whole level, when every schedule is usable or
+            all but the simplest: no size before the first that does can have it."""
             design = sized(n)
-            if self.unreachable(design, test):
+            if not self.level_run(design, test):
                 return False
             both = 1.0
             if self.shared and self.chance is not None:
@@ -209,12 +224,15 @@ class Orders:
             return _reaches(self.at_design(sized(n), diff, test).power, power)
 
         n = first_whole(promised, least, least, most)
-        if n is not None and self.shared and self.chance is None:
-            n = first_whole(enough, n, n, most)
-        elif n is not None and self.shared:
-            # Which splits are plausible changes in steps, so one more cycle can lower the power.
-            n = next(filter(enough, range(n, min(most, n + WALK) + 1)), None)
-        return n, "search_limit" if n is None else None
+        if n is None:
+            return None, "search_limit"
+        # The level a test can run at, and which splits are plausible, change in steps, so one more
+        # draw can lower the power: the sizes are tried in turn.
+        end = min(most, n + WALK)
+        found = next(filter(enough, range(n, end + 1)), None)
+        if found is None and self.shared and self.chance is None:
+            found = first_whole(enough, end, end, most)  # usable schedules can take far longer
+        return found, "search_limit" if found is None else None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

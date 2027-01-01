@@ -28,6 +28,7 @@ from increment.switchback.planning.unusable import (
 from increment.switchback.row import FEW_WINDOWS
 
 FEW_REPEATS = 10  # units or cycles of a pilot, below which a plan says how far off it can be
+FEW_DRAWS = 7  # of own orders at 0.5, up to which the formula was measured over 0.03 too high
 
 __all__ = ["Baseline", "SwitchbackPlan", "baseline", "solve", "unusable_chance"]
 
@@ -257,7 +258,7 @@ def _notes(request: Request, arm: str, design: tuple, point: Point) -> tuple[Not
     # A row that keeps Student's t, and a size that no search found, have neither.
     known = design[1] is not None and (base.law.shared or design[0] is not None)
     if isinstance(spread, Orders) and known:
-        unreachable = spread.unreachable(Design(*design), request.test)
+        unreachable = not spread.level_run(Design(*design), request.test)
         few = _few_schedules(spread, Design(*design), request.test, unreachable=unreachable)
     if point.power is None:
         return few
@@ -292,16 +293,19 @@ def _off_test(spread: Orders, design: Design) -> tuple[Note, ...]:
     if redraw.wide(law, spread.arm):
         return ()
     uneven = law.paired and law.probability_ct != 0.5
+    draws = design.cycles * (1 if law.shared else design.units)
     if law.shared:
         off = uneven or design.cycles < 20
     elif law.paired:
-        off = uneven
+        off = uneven or draws <= FEW_DRAWS
     else:  # of several arms the smallest p-value is that of one arm beside control alone
         off = len(law.treatments) > 1 or design.units < 20
     if not off:
         return ()
     details = {"probability": 0.5 if uneven else None}
-    return (Note("power_off_test", NOTES["power_off_test"], details=details),)
+    few = "at so few draws the test can find far less than this plan says: see the guide's table"
+    message = few if draws <= FEW_DRAWS else NOTES["power_off_test"]
+    return (Note("power_off_test", message, details=details),)
 
 
 def _small_pilot(base: Baseline) -> tuple[Note, ...]:
