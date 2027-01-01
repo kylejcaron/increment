@@ -42,12 +42,14 @@ def by_hand(baseline, lift, n_control, n_treatment, alpha=0.05, alternative="two
     The test rejects once the effect seen is `beyond` of its own errors; that error is the one at the
     means seen there, where an effect smaller than the truth comes with a noisier small arm.
     """
-    sides = 2 if alternative == "two-sided" else 1
-    beyond, full = stats.norm.isf(alpha / sides), abs(math.log1p(lift))
+    sides, full = 2 if alternative == "two-sided" else 1, abs(math.log1p(lift))
     unit = baseline.variance / baseline.average**2
     treatment = unit / n_treatment / min(1.0 + lift, 1.0) ** 2
     control, sign = unit / n_control, 1.0 if lift > 0 else -1.0
     whole = treatment + control
+    # Welch's degrees of freedom
+    df = whole**2 / (treatment**2 / (n_treatment - 1) + control**2 / (n_control - 1))
+    beyond = stats.t.isf(alpha / sides, df)
 
     def left(short):
         seen = treatment * math.exp(2.0 * sign * short * treatment / whole)
@@ -57,7 +59,8 @@ def by_hand(baseline, lift, n_control, n_treatment, alpha=0.05, alternative="two
     away = full / math.sqrt(whole)
     if left(0.0) > 0.0:
         away = min(away, beyond + optimize.brentq(left, 0.0, full, xtol=1e-15) / math.sqrt(whole))
-    return stats.norm.cdf(away - beyond) + (sides - 1) * stats.norm.cdf(-away - beyond)
+    both = (away, -away)[:sides]
+    return sum(stats.nct.sf(beyond, df, one) for one in both)
 
 
 def by_the_verdicts(test, rate, lift, n, m):
@@ -103,17 +106,25 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
         assert smallest.lift == pytest.approx(plan.lift, rel=1e-6)
 
 
-# Values worked out in R at fifty digits (cases of the first pilot)
-@pytest.mark.parametrize(
-    ("baseline", "options", "power"),
-    [
-        (SPEND, {"lift": -0.05, "n_control": 6289}, 0.8),
-        (Baseline.conversion(0.3), {"lift": 0.05, "n_control": 20_000}, 0.9014485651148488),
-    ],
-)
-def test_powers(baseline, options, power):
-    plan = incr.power(baseline, **options)
-    assert plan.power == pytest.approx(power, rel=1e-4 if power == 0.8 else 1e-9)
+def test_a_few_users_are_planned_by_the_t_their_analysis_has():
+    """A Normal plans 3 an arm and says 89%."""
+    assert incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3).n_control == 4
+
+
+def test_a_conversion_planned_by_formula_has_the_t_of_its_analysis():
+    rate, lift, n, left = 0.2, 0.3, 40, 1.0 - 0.5**2
+    treatment = left * (1.0 / (1.0 + lift) - rate) / (1.0 - rate) * (1.0 - rate) / rate / n
+    control = left * (1.0 - rate) / rate / n
+    df = (treatment + control) ** 2 / ((treatment**2 + control**2) / (n - 1))
+    away, beyond = math.log1p(lift) / math.sqrt(treatment + control), stats.t.isf(0.025, df)
+    plan = incr.power(Baseline.conversion(rate, rho=0.5), lift=lift, n_control=n)
+    both = stats.nct.sf(beyond, df, away) + stats.nct.sf(beyond, df, -away)
+    assert plan.power == pytest.approx(both, rel=1e-6)
+
+
+def test_the_power_of_a_conversion():
+    plan = incr.power(Baseline.conversion(0.3), lift=0.05, n_control=20_000)
+    assert plan.power == pytest.approx(0.9014485651148488, rel=1e-9)  # from R at fifty digits
     assert plan.n_total == plan.n_control + plan.n_treatment
 
 
@@ -975,7 +986,8 @@ def test_a_baseline_gains_what_the_regression_of_an_analysis_does(options, arms)
     assert found.rho**2 == pytest.approx(1.0 - left, abs=1e-3)  # arms are weighed otherwise there
     plan = incr.sample_size(found, incr.Spec(metrics=[metric]), lift=0.05)
     plain = incr.sample_size(Baseline.from_data(past, incr.mean("y"), **arms), lift=0.05)
-    assert plan.n_control == pytest.approx(plain.n_control * left, rel=0.02)
+    # Student's t adds about two users, whatever the spread.
+    assert plan.n_control == pytest.approx(plain.n_control * left, rel=0.02, abs=2)
     ratio = incr.ratio("y", "w", **options)
     assert (
         incr.power(

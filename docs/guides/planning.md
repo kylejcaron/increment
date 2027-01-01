@@ -19,15 +19,17 @@ incr.sample_size(
 )
 ```
 ```text
-Plan(n_total=37140, n_control=18570, n_treatment=18570, lift=0.03 (+3%), power=0.8, alpha=0.05,
+Plan(n_total=37142, n_control=18571, n_treatment=18571, lift=0.03 (+3%), power=0.8, alpha=0.05,
      alternative='two-sided', pilot_units=20000)
-Plan(n_total=27798, n_control=13899, n_treatment=13899, lift=0.03 (+3%), power=0.8, alpha=0.05,
+Plan(n_total=27800, n_control=13900, n_treatment=13900, lift=0.03 (+3%), power=0.8, alpha=0.05,
      alternative='two-sided', pilot_units=20000)
-Plan(n_total=27980, n_control=22384, n_treatment=5596, lift=0.05 (+5%), power=0.9, alpha=0.05,
+Plan(n_total=27985, n_control=22388, n_treatment=5597, lift=0.05 (+5%), power=0.9, alpha=0.05,
      alternative='two-sided')
 ```
 
 `n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse.
+
+**Few users.** Plans count Student's t, as the analysis does. Under about 5 users an arm they still promise a little too much: a lift of 30% on a mean of 20 with sd 2 is planned at 4 users an arm with a power of 0.87, and 83% of such experiments find it.
 
 **What a plan rests on.** An increase is planned as one that multiplies every value, so that the spread grows with it; a decrease keeps today's spread. Read from data, the spread of a mean is raised a little for what a pilot cannot know, and a rate is taken as measured. A plan prints how many users it rests on (`pilot_units=`). It carries the note `small_pilot` when they are too few, or when a few of them hold most of the value, and `plan.notes` says between which sizes the right one lies. With `missing="skip"` a plan counts everyone you enroll, and `eligible_control=` those with a value.
 
@@ -51,7 +53,7 @@ incr.sample_size(
 incr.sample_size(incr.Baseline.conversion(0.031), spec, metric="refunded")  # to show it is no worse
 ```
 ```text
-Plan(n_total=44976, n_control=22488, n_treatment=22488, lift=0.03 (+3%), power=0.8, alpha=0.025,
+Plan(n_total=44980, n_control=22490, n_treatment=22490, lift=0.03 (+3%), power=0.8, alpha=0.025,
      alternative='two-sided', pilot_units=20000)
 Plan(n_total=7432, n_control=3716, n_treatment=3716, lift=0.0 (no true effect), diff=0.0,
      margin_diff=0.01, power=0.8001, alpha=0.05, alternative='less')
@@ -83,7 +85,7 @@ Plan(n_total=138854, n_control=69427, n_treatment=69427, lift=0.05 (+5%), power=
 
 `icc` says how alike the users of one store are; what counts is the number of stores, more than of users. With few stores in the pilot the answer is rough. It more often asks for too many than for too few, because the spread is raised for what a small pilot cannot know. A plan from fewer than 30 stores carries the note `small_pilot`, and `plan.notes` says how far off it can be.
 
-The refund guardrail is sized for the test of the difference; the same loss written as a `margin_lift=` is another test with another size. With an effect to find, the plan shows it as a `lift` and, as `diff`, in the metric's units.
+The refund guardrail is sized for the test of the difference; the same loss written as a `margin_lift=` is another test with another size. The plan shows the effect as a `lift` and, as `diff`, in the metric's units.
 
 **A monitored experiment.** With looks in the spec you get two sizes: the most you may need, and what you will need on average because you may stop early.
 
