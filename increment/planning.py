@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from decimal import ROUND_FLOOR, Context
 from fractions import Fraction
+from numbers import Integral
 from typing import Any, NoReturn, TypedDict, Unpack
 
 from increment import _units, exact_power
@@ -52,6 +53,9 @@ from increment.traffic import Traffic, days_for, units_in
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
 ARM_SIZES = ("n_control", "n_treatment")
+TRIGGER_DELAY = (
+    "the days between assignment and the trigger are not counted; add the longest you expect"
+)
 NO_WINDOW = (
     "the days end when the last user enters; if each user is measured for k days from entry, type "
     "the baseline and give a spec whose metric has days=k"
@@ -783,6 +787,9 @@ def _check_traffic(
     if weeks is not None:
         if traffic is None:
             refuse("missing_option", field="traffic", value=None, route=route)
+        if not isinstance(weeks, Integral):  # the route of a count would ask about one week
+            whole = "weeks=<a whole number>"
+            refuse("invalid_option", field="weeks", value=weeks, route=whole)
         check_count("weeks", weeks)
         if given := [name for name, n in (sizes or {}).items() if n is not None]:
             reason = "weeks= gives the units of the whole experiment"
@@ -809,9 +816,8 @@ def _entered_in(asked: Mapping[str, object], traffic: Traffic, weeks: int) -> in
     wait = _wait(asked["baseline"], asked["spec"], asked["metric"]) or 0
     units = units_in(traffic, weeks, wait, _fewest_total(asked))
     if units > MOST_UNITS:
-        reason = (
-            f"the units that enter in {weeks} weeks are more than the {MOST_UNITS} a plan holds"
-        )
+        entered = "1 week are" if weeks == 1 else f"{weeks} weeks are"
+        reason = f"the units that enter in {entered} more than the {MOST_UNITS} a plan holds"
         refuse("out_of_range", field="weeks", value=weeks, route="weeks=<fewer>", reason=reason)
     return units
 
@@ -842,11 +848,13 @@ def _dated(request: Request, plan: Plan, traffic: Traffic | None) -> Plan:
     stops = None
     if plan.sequential is not None:
         stops = _units.require("sequential", "stops")(request, plan)
-    plan = replace(plan, **days_for(traffic, plan.n_total, wait or 0, stops))
+    notes = plan.notes
     if wait is None:
-        note = Note("window_not_counted", NO_WINDOW)
-        plan = replace(plan, notes=(*plan.notes, note))
-    return plan
+        notes += (Note("window_not_counted", NO_WINDOW),)
+    pilot = getattr(request.baseline, "pilot", None)
+    if pilot is not None and pilot.triggered:
+        notes += (Note("trigger_delay_not_counted", TRIGGER_DELAY),)
+    return replace(plan, **days_for(traffic, plan.n_total, wait or 0, stops), notes=notes)
 
 
 def _unit(words: Sequence[str], function: str) -> object:

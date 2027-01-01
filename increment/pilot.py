@@ -55,6 +55,7 @@ class Pilot:
     # of each measure of a warehouse log, by name: the last day after exposure it waits for; None
     # when not read from a log
     waits: tuple[tuple[str, int], ...] | None = None
+    triggered: bool = False  # only the units a trigger picks were read
 
 
 def refuse_other(
@@ -119,7 +120,13 @@ def fields_of(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     """The fields of a `Baseline`, of the control arm."""
     found = _read(data, metric, spec)
     # As declared: the rows of a log are read with a rule for gaps that is not the metric's.
-    return found | {"pilot": replace(found["pilot"], metric=metric, waits=measured_waits(data))}
+    read = {"waits": measured_waits(data), "triggered": read_triggered(data)}
+    return found | {"pilot": replace(found["pilot"], metric=metric, **read)}
+
+
+def read_triggered(data: object) -> bool:
+    """`Pilot.triggered` of this data: a log, or its summary, says what trigger it has."""
+    return (isinstance(data, Summary) or _is_log(data)) and data.trigger is not None
 
 
 def measured_waits(data: object) -> tuple[tuple[str, int], ...] | None:

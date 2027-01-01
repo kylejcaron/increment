@@ -575,6 +575,20 @@ def test_a_refusal_under_weeks_keeps_what_it_says_by_machine():
             "incr.Traffic.from_data(",
             lambda: size(traffic=read([40_000])),
         ),
+        (
+            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=2.5),
+            InvalidArgument,
+            "weeks",
+            "weeks=<a whole number>",
+            lambda: incr.power(SPEND, lift=0.05, traffic=WEEK, weeks=2),
+        ),
+        (
+            lambda: incr.power(SPEND, lift=0.05, n_total=40_000, traffic=read([2_000])),
+            OutOfRange,
+            "traffic",
+            "more than 1 day>",
+            lambda: incr.power(SPEND, lift=0.05, n_total=40_000, traffic=read([2_000, 40_000])),
+        ),
     ],
 )
 def test_a_refusal_of_days_names_its_field_and_a_route_that_answers(
@@ -1295,6 +1309,17 @@ def test_a_log_with_a_trigger_gives_the_baseline_of_the_units_it_picks(pilot):
     from_sums, from_log = (Baseline.from_data(one, mean, **given) for one in (summary, data))
     assert from_sums.eligible == pytest.approx(share)
     assert from_sums.variance == pytest.approx(from_log.variance)
+
+    def noted(base, **given):
+        notes = incr.sample_size(base, lift=0.5, **given).notes
+        return "trigger_delay_not_counted" in [note.code for note in notes]
+
+    traffic = incr.Traffic.weekly(7_000)
+    for base in (from_log, from_sums, Baseline.from_data(data, median, control="control")):
+        assert noted(base, traffic=traffic)
+    assert not noted(from_log)  # a plan without days has none to miss
+    for base in (Baseline.from_data(some, mean, arm="arm", control="control"), SPEND):
+        assert not noted(base, traffic=traffic)
 
 
 def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):

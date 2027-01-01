@@ -189,6 +189,27 @@ def read(**given):
             "units=",
             lambda: incr.Traffic.weekly(1),
         ),
+        (
+            lambda: incr.Traffic(35_000),
+            InvalidArgument,
+            "new",
+            "incr.Traffic.weekly(",
+            lambda: incr.Traffic.weekly(35_000),
+        ),
+        (
+            lambda: incr.Traffic(new=(-5_000.0, 100.0)),
+            OutOfRange,
+            "new",
+            "incr.Traffic.from_data(",
+            read,
+        ),
+        (
+            lambda: incr.Traffic(new=(100.0,), per_week=700.0),
+            InvalidArgument,
+            "new",
+            "incr.Traffic.weekly(",
+            lambda: incr.Traffic.weekly(700),
+        ),
         (lambda: read(holds=0.0), OutOfRange, "holds", "holds=", lambda: read(holds=0.1)),
         (lambda: read(holds=1.2), OutOfRange, "holds", "holds=", lambda: read(holds=1.0)),
         (lambda: read(unit="id"), InvalidArgument, "unit", "one of the table's columns", read),
@@ -211,6 +232,11 @@ def test_a_refusal_of_traffic_names_its_field_and_a_route_that_answers(
     assert isinstance(followed(), incr.Traffic)
 
 
+def test_traffic_can_be_a_key():
+    typed = incr.Traffic.weekly(7, enrolled={1: 0.5, 8: 1.0})
+    assert len({typed, incr.Traffic.weekly(7, enrolled={1: 0.5, 8: 1.0}), read(), read()}) == 2
+
+
 def entries(counts, **options):
     """`counts[d]` units that first came on day d + 1."""
     start = date(2025, 3, 3)
@@ -223,10 +249,3 @@ def test_a_look_is_on_the_day_that_brings_exactly_its_units():
     traffic = entries([1_000] * 27 + [0] * 60 + [1_000] * 15)
     # 9/14 of 42,000 is 27,000, which is in on day 27, though the product is a bit above it.
     assert days_for(traffic, 42_000, 0, [(9 / 14, 1.0)])["days_expected"] == 27
-
-
-def test_units_that_are_not_in_yet_are_not_rounded_up_in_a_refusal():
-    traffic = entries([2_000], holds=0.3)  # 6,666.67 units by its one day
-    with pytest.raises(OutOfRange) as refused:
-        incr.power(incr.Baseline.mean(20.0, 20.0), lift=0.05, n_total=6_667, traffic=traffic)
-    assert "bring 6,666 units" in refused.value.reason

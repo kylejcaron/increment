@@ -30,17 +30,14 @@ class Traffic:
     new: tuple[float, ...] = ()  # of each day read, the first day first, divided by `holds`
     per_week: float | None = None  # units new to the experiment in a week, when typed
     # From each day on, the share of the traffic in the experiment.
-    enrolled: Mapping[int, float] = field(default_factory=lambda: {1: 1.0})
+    enrolled: Mapping[int, float] = field(default_factory=lambda: {1: 1.0}, hash=False)
     holds: float = 1.0  # the share of the traffic that the table read held
 
     def __post_init__(self) -> None:
         keep(self, enrolled=_shares(self.enrolled), holds=_share("holds", self.holds, HOLDS))
+        _check_made(self.new, self.per_week)
         if self.per_week is not None:
             keep(self, per_week=_rate(self.per_week, max(self.enrolled.values())))
-        elif not self.new:
-            route = "incr.Traffic.weekly(<units new to the experiment a week>) or "
-            route += "incr.Traffic.from_data(<the entry events>, unit=<a column>, date=<a column>)"
-            refuse("missing_option", field="per_week", value=None, route=route)
 
     @property
     def days(self) -> int | None:
@@ -158,22 +155,23 @@ def units_in(traffic: Traffic, weeks: int, wait: int, least: int) -> int:
     if weeks < fewest:
         shortest = WEEK * fewest - wait
         if traffic.days is not None and shortest > traffic.days:  # nor would they answer
-            _beyond(traffic, f"the {shortest} days to enter of {fewest} weeks go past them")
+            _beyond(traffic, f"the {_days(shortest)} to enter of {fewest} weeks go past them")
         reason = f"{WEEK * weeks} days, less {wait} for the last window, are too few for {least} "
         reason += "units to enter"
         route = f"weeks={fewest}"
         refuse("out_of_range", field="weeks", value=weeks, route=route, reason=reason)
     entry = WEEK * weeks - wait
     if traffic.days is not None and entry > traffic.days:
-        _beyond(traffic, f"the {entry} days to enter go past them")
+        _beyond(traffic, f"the {_days(entry)} to enter go past them")
     return math.floor(round(traffic._entered(entry), 6))
 
 
 def _beyond(traffic: Traffic, needed: str) -> NoReturn:
     """Refuse a plan that the days read do not reach: nothing is projected."""
     brought = math.floor(round(traffic._entered(traffic.days), 6))
-    reason = f"the {traffic.days} days read bring {brought:,} units, and {needed}"
-    route = f"incr.Traffic.from_data(<the entry events of more than {traffic.days} days>, ...)"
+    read, verb = _days(traffic.days), "brings" if traffic.days == 1 else "bring"
+    reason = f"the {read} read {verb} {brought:,} units, and {needed}"
+    route = f"incr.Traffic.from_data(<the entry events of more than {read}>, ...)"
     refuse("out_of_range", field="traffic", value=traffic, route=route, reason=reason)
 
 
@@ -186,6 +184,27 @@ def _share(field: str, value: object, route: str) -> float:
     if not 0 < found <= 1:
         refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
     return found
+
+
+def _check_made(new: object, per_week: object) -> None:
+    """Refuse what neither `weekly` nor `from_data` makes."""
+    route = "incr.Traffic.weekly(<units new to the experiment a week>) or "
+    route += "incr.Traffic.from_data(<the entry events>, unit=<a column>, date=<a column>)"
+    counts = isinstance(new, tuple)
+    counts = counts and all(isinstance(n, Real) and not isinstance(n, bool) for n in new)
+    if not counts:
+        refuse("invalid_option", field="new", value=new, route=route)
+    if not all(0 <= n < math.inf for n in new):
+        refuse("out_of_range", field="new", value=new, route=route)
+    if new and per_week is not None:
+        reason = "traffic is read from a table or typed, not both"
+        refuse("conflicting_option", field="new", value=new, route=route, reason=reason)
+    if not new and per_week is None:
+        refuse("missing_option", field="per_week", value=None, route=route)
+
+
+def _days(count: int) -> str:
+    return f"{count} day" if count == 1 else f"{count} days"
 
 
 def _rate(per_week: object, share: float) -> float:
