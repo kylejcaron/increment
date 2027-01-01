@@ -120,7 +120,7 @@ The reported power is the power at the answer, not the target.
 
 ### 2.4 The guard on the log scale (`core:2148-2253`)
 
-The analysis refuses a lift whose combined log-scale error is 0.5 or more (plain §6.1). Where it will use that test, a plan must stay **strictly below 0.5**: a fixed-horizon, unclustered, randomised plan without an absorbed factor and not decided from counts. Uptake, clusters, an absorbed factor, an "observational" label and sequential plans have no guard.
+The analysis refuses a lift whose combined log-scale error is 0.5 or more (plain §6.1). Where it will use that test, a plan must stay **strictly below 0.5**: a fixed-horizon, unclustered, randomised plan without an absorbed factor, not decided from counts and not on the difference (§3.3.1). Uptake, clusters, an absorbed factor, an "observational" label and sequential plans have no guard.
 
 `se = hypot(s_t, s_c)`, `s = exp((ln V - ln N - 2 ln μ)/2)`, with control `V = v`, `μ = m0`; treatment `μ = m0·(1 + L·c)`, and `V = v` for a mean, `v·μ(1-μ)/(m0(1-m0))` with `μ <= 1` for a rate (0 variance gives 0). For an effect search `μ = m0·(1+L0)(1+m·c)` at `m = 0` or `L0 = 0`, else `m0·(1 + A(m)·c)`.
 
@@ -147,6 +147,19 @@ A plan decided from counts is enumerated by `conversion-exact`, unless, under `c
 - the lattice is too large: the product over arms of `F⁻¹(1 - 5e-13) - F⁻¹(5e-13) + 1` binomial counts exceeds 100,000 (`bin:173`, `bin:206`, `bin:1424-1431`).
 
 Then every formula of §2 applies, with whole analysed counts and no guard. A smallest effect is closed-form only when every effect from the null to the answer is; a size only when the answer is. `finite_sample` always enumerates. All closed-form rate rows of the saved calls reproduce with this rule.
+
+### 3.3.1 A margin on the difference
+
+A metric with `margin_diff=` is tested on the difference of the arms, so it is planned on it. §2 applies with these changes.
+
+- **Effect.** `D = m0·L` is the difference, the null is the margin `δ` signed by the side, and `g = D - δ`.
+- **Error.** `a = V_t/N_t`, `b = V_c/N_c`. For a mean or a ratio `V_t = V_c·max(1, 1 + L)²` (an increase multiplies every value, a decrease keeps the spread); for a rate `V_t = V_c·p_t(1 - p_t)/(m0(1 - m0))` at `p_t = m0(1 + L)`.
+- **Reference.** Welch's one-sided test at level `p` rejects with chance `P(T'(ν, g/√(a+b)) > T(p, ν))`, `ν` its degrees of freedom over `u - 1` units an arm, with `u` the represented clusters (§2.1 step 5) or else `N`. The variance is taken as planned, so with few events a size from a margin in units is approximate (see [limitations](../../limitations.md)).
+- **Smallest size** rises from the first size that passes, as in §2.2. **Smallest effect**: with a margin in units a decrease keeps the spread, so the chance to find it only grows and the farthest lift is taken, with no peak; an increase is searched over the increases the power reaches. A mean or ratio whose margin is above its average is refused by `incr.mde` (`unsupported`): when the average is small against the margin, the spread model does not say how the spread moves. `incr.power` still answers at no effect.
+- **A rate** is refused when `m0 + δ` is outside 0 to 1 (`out_of_range`).
+- **A conversion** with `margin_diff=` is planned by Welch's test, not by its counts (§3.3); with few events the analysis tests its counts exactly, so the size is approximate.
+- **Looks** take the same scale (sequential sizing note). The exact method of looks takes no `margin_diff=`.
+- **No guard** (§2.4). A `prior=` or an `uptake` below 1 is refused (`unsupported`).
 
 ### 3.4 A quantile
 
@@ -284,6 +297,7 @@ Refusals while binding the pilot belong to plain §7.1 and the warehouse unit. S
 | `arm_planning.guardrail_requires_one_sided`, `.guardrail_neutral_requires_direction`, `.guardrail_preferred_direction_conflict` | a guardrail without a side, or with two | A | V | `options.role_guardrail` |
 | `arm_planning.sequential_secondary_one_arm`, `.inference_spec_segments_unplannable`, `.inference_spec_registration_unplannable`, `.inference_spec_expected_n_unplannable`, `.inference_spec_adjustments_unplannable`; `sequential.registration.invalid` | declarations planning cannot use | U | V | `options.inference`, `directed.registered_inference`, `options.compliance_policy` |
 | `sequential.route.unsupported` (C) | a null at or below -1; `always_valid`; a trigger under a sequential plan; a registered runtime policy; a signed ratio | U | V | `options.null_lift`, `refusals.unsupported_combinations` |
+| `unsupported` on `margin_diff` | a margin on the difference above a mean's or ratio's average, for `incr.mde` | U | V | `tests/test_planning.py` |
 | `decision.relative_decision.one_sided_nominal`, `allocation.alpha.underflow` | §4.1 | R | V | `options.alpha` |
 | `decision.family.axes_contain_unknown`, `.axes_contain_duplicates`, `.axes_use_canonical`, `.uncorrected_policy_empty`, `.policy_least_one`; `decision.arm_planning.scalar_power_unsupported_family`, `.uncorrected_family_size` | the full constructor's family | A/U | H | `refusals.procedure_fields` |
 | `conversion_inference.finite_sample.metric_type`, `.cuped`; `estimation.binomial.finite_sample_unavailable` | `finite_sample` on a non-rate; with CUPED; clustered, with a prior, sequential or adjusted | U | V | `options.conversion_inference`, `directed.finite_sample_declared_by_hand` |

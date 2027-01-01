@@ -1378,7 +1378,13 @@ TABLE = pl.DataFrame(
         "x": [2.0, 4.0, 8.0] * 4,
     }
 )
-SPEC = incr.Spec(metrics=[incr.mean("y"), incr.mean("z", margin_diff=1.0, better="higher")])
+SPEC = incr.Spec(
+    metrics=[
+        incr.mean("y"),
+        incr.mean("z", margin_diff=1.0, better="higher"),
+        incr.mean("p", margin_diff=25.0, better="higher", prior=incr.bayes.Normal(0, 0.05)),
+    ]
+)
 STORES = incr.Randomized(cluster="g")
 
 
@@ -1415,7 +1421,8 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
         (lambda: size(allocation={"a": 1, "b": 1}), InvalidArgument, "allocation", "'control'"),
         (lambda: size(SPEND, SPEC), InvalidArgument, "metric", "'y'"),
         (lambda: size(SPEND, SPEC, metric="q"), InvalidArgument, "metric", "'y'"),
-        (lambda: size(SPEND, SPEC, metric="z"), Unsupported, "margin_diff", "margin_lift=0.05"),
+        # Its margin is above the average too, and `incr.power` would refuse the prior.
+        (lambda: incr.mde(SPEND, SPEC, metric="p", n_total=80), Unsupported, "prior", "without"),
         (lambda: size(replace(SPEND, rho=0.5), SPEC, metric="y"), InvalidArgument, "rho", "covar"),
         (lambda: size(CLUSTERS, SPEC, metric="y"), InvalidArgument, "cluster_size", "Randomized"),
         (lambda: size(SPEND, SPEC.replace(by="k"), metric="y"), Unsupported, "by", "replace(by="),
@@ -1495,6 +1502,25 @@ def test_refusals_name_the_field_and_a_way_on(call, error, field, route):
     assert route in copy.route
 
 
+@pytest.mark.parametrize(
+    ("rate", "better", "field", "limit"),
+    [
+        (0.0123, "higher", "margin_diff", 0.0123),
+        (0.8123, "lower", "margin_diff", 0.1877),
+        (0.8, "lower", "margin_lift", 0.25),
+    ],
+)
+def test_a_rate_margin_past_its_limit_is_refused(rate, better, field, limit):
+    def plan(margin):
+        metric = incr.conversion("y", better=better, **{field: margin})
+        return incr.sample_size(Baseline.conversion(rate), incr.Spec(metrics=[metric]))
+
+    with pytest.raises(OutOfRange) as raised_:
+        plan(limit + 0.05)
+    assert raised_.value.field == field
+    assert plan(limit * 0.99).n_control > 0
+
+
 def test_a_metric_with_a_margin_is_planned_for_no_effect_unless_one_is_given():
     guard = incr.mean("a", better="higher", margin_lift=0.05)
     spec, sizes = incr.Spec(metrics=[guard, incr.mean("b")]), {"n_control": 900}
@@ -1505,6 +1531,49 @@ def test_a_metric_with_a_margin_is_planned_for_no_effect_unless_one_is_given():
         with pytest.raises(incr.InvalidArgument) as raised_:
             solve(SPEND, spec, metric="b", **given)
         assert (raised_.value.code, raised_.value.field) == ("missing_option", "lift")
+
+
+COST = incr.mean("cost", role="guardrail", better="lower", margin_diff=5.0)
+KEPT = incr.mean("cost", role="guardrail", better="higher", margin_diff=5.0)
+PER_ORDER = incr.ratio(
+    "paid", "orders", name="cost", role="guardrail", better="lower", margin_diff=0.5
+)
+
+
+@pytest.mark.parametrize(
+    ("metric", "diff", "spread", "clusters"),
+    [
+        (COST, 0.0, 1.0, {}),
+        (COST, 2.5, 22.5 / 20, {}),  # an increase multiplies the spread
+        (KEPT, -2.5, 1.0, {}),  # a decrease keeps it
+        (COST, 0.0, 1.0, {"cluster_size": 40, "icc": 0.1}),
+    ],
+)
+def test_a_margin_on_the_difference_is_planned_by_welchs_test(metric, diff, spread, clusters):
+    baseline, n = Baseline.mean(20, 20, **clusters), 1200
+    design = incr.Randomized(cluster="shop") if clusters else incr.Randomized()
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[metric], design=design)
+    plan = incr.power(baseline, plan_of, diff=diff, n_control=n, n_treatment=n)
+    one, other = (baseline.effective_variance / n * times for times in (1.0, spread**2))
+    free = (n / 40 if clusters else n) - 1
+    df = (one + other) ** 2 / (one**2 / free + other**2 / free)
+    away = (metric.margin_diff - abs(diff)) / math.sqrt(one + other)
+    assert plan.power == pytest.approx(stats.nct.sf(stats.t.isf(0.05, df), df, away), rel=1e-9)
+    assert plan.diff == pytest.approx(diff)
+
+
+@pytest.mark.parametrize(
+    ("baseline", "metric"),
+    [
+        (SPEND, replace(COST, margin_diff=25.0)),
+        (RATIO, replace(PER_ORDER, better="higher", margin_diff=3.0)),
+    ],
+)
+def test_a_margin_above_the_average_has_no_smallest_effect(baseline, metric):
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[metric])
+    with pytest.raises(Unsupported) as refused:
+        incr.mde(baseline, plan_of, n_control=40)
+    assert refused.value.field == "margin_diff"
 
 
 def test_a_plan_prints_its_units_first_and_no_line_too_long_to_read():
@@ -1520,6 +1589,40 @@ def test_a_plan_prints_its_units_first_and_no_line_too_long_to_read():
     assert max(map(len, lines)) <= 100 and len(lines) > 2
     said = " ".join(line.strip() for line in lines)
     assert f"other_arms={plan.other_arms}" in said and said.endswith("alternative='two-sided')")
+
+
+def test_a_difference_refusal_names_the_difference_and_a_route_that_works():
+    spec = incr.Spec(
+        control="control",
+        arm="variant",
+        metrics=[incr.mean("cost", role="guardrail", better="lower", margin_diff=5.0)],
+    )
+    with pytest.raises(InvalidArgument) as refused:
+        incr.sample_size(Baseline.mean(20, 20), spec, metric="cost", diff=6.0)
+    assert refused.value.field == "diff"
+    assert incr.sample_size(
+        Baseline.mean(20, 20), spec, metric="cost", diff=4.0
+    ).lift == pytest.approx(0.2)
+
+
+def test_a_margin_mde_is_the_smallest_lift_the_power_reaches():
+    baseline = Baseline.mean(20, 20)
+    spec = incr.Spec(
+        control="control",
+        arm="variant",
+        metrics=[incr.mean("cost", role="guardrail", better="lower", margin_diff=5.0)],
+    )
+    for n_total in (40, 400, 4000):
+        smallest = incr.mde(baseline, spec, n_total=n_total)
+        at = incr.power(
+            baseline,
+            spec,
+            metric="cost",
+            lift=smallest.lift,
+            n_control=smallest.n_control,
+            n_treatment=smallest.n_treatment,
+        )
+        assert at.power == pytest.approx(0.8, abs=1e-3)
 
 
 def test_a_rate_may_reach_one_and_a_plan_prints_what_it_is_for():

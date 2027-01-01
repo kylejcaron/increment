@@ -1,10 +1,10 @@
 """Power by formula: how likely the analysis is to reject, and the smallest size or effect for which
 that is likely enough.
 
-A plan compares the logarithms of two arms' means. The estimate is Normal around the true log ratio,
-or Student over clusters. An increase multiplies the spread of a mean too, and a decrease leaves it,
-whichever needs more units; a rate has the variance of its own value. Section numbers are those of
-docs/development/methods/planning.md.
+A plan compares two arms' means by their logarithms, or for a margin on the difference by Welch's
+test of it. The estimate is Normal around the true log ratio, or Student over clusters. An increase
+multiplies the spread of a mean too, and a decrease leaves it, whichever needs more units; a rate
+has the variance of its own value. Section numbers are those of docs/development/methods/planning.md.
 """
 
 import math
@@ -21,7 +21,7 @@ from scipy import special
 from increment.cells import Test
 from increment.compare import UNRELIABLE
 from increment.metrics import MOST_LIFT
-from increment.numerics import LOG_LARGEST, critical
+from increment.numerics import LOG_LARGEST, critical, welch_df
 
 MOST_UNITS = 10**12  # in an arm: nothing larger is planned
 
@@ -63,7 +63,7 @@ class PlannedTest:
     counted: str | None = None
     # How a rate is decided from its counts: "auto" by the count rule, "exact" always by the exact
     # test; None: by the estimate and its error, as everything else
-    test: Test  # its null is a lift over all assigned units
+    test: Test  # its null is a lift over all assigned units, or a difference; see `null_lift`
     target: float = 0.8  # the power asked for
     share: float = 0.5  # treatment's, of the two arms
     fewest: int = 2  # analysed units an arm needs
@@ -76,6 +76,13 @@ class PlannedTest:
     moves: bool = (
         False  # whether an arm's error follows its observed mean, as a mean's and ratio's do
     )
+
+    @property
+    def null_lift(self) -> float:
+        """The null as a lift over all assigned units."""
+        if self.test.scale == "diff":
+            return lift_of(self.test.null, self.average)
+        return self.test.null
 
     @property
     def least(self) -> int:
@@ -93,12 +100,16 @@ class PlannedTest:
     def shift(self, lift: float) -> Shift | None:
         """Where a lift among the units that take up puts treatment; None for a rate above 1."""
         effect = lift * self.uptake
-        # One logarithm, because the difference of two loses an effect right beside the null (§2.1).
-        beyond = (effect - self.test.null) / (1.0 + self.test.null)
-        if math.isfinite(beyond) and beyond > -1.0:
-            distance = math.log1p(beyond)
+        null = self.null_lift
+        if self.test.scale == "diff":
+            distance = effect - null
         else:
-            distance = math.log1p(effect) - math.log1p(self.test.null)
+            # One logarithm: the difference of two loses an effect right beside the null (§2.1).
+            beyond = (effect - null) / (1.0 + null)
+            if math.isfinite(beyond) and beyond > -1.0:
+                distance = math.log1p(beyond)
+            else:
+                distance = math.log1p(effect) - math.log1p(null)
         return self.bounded(Shift(math.log1p(effect), distance), self.treated_rate(lift))
 
     def treated_rate(self, lift: float, null: float = 0.0) -> Fraction:
@@ -168,11 +179,19 @@ class SizedPlan:
         return math.ceil(self.n_control / size), math.ceil(self.n_treatment / size)
 
     @property
+    def units(self) -> tuple[float, float]:
+        """The independent units of control and treatment: analysed clusters, or else units."""
+        if self.clusters is None:
+            return self.analysed
+        control, treatment = (_whole(count, self.model.taking_part) for count in self.clusters)
+        return control, treatment
+
+    @property
     def df(self) -> int | None:
         """The degrees of freedom of the test: one less than the smaller arm's clusters."""
         if self.clusters is None:
             return None
-        return min(_whole(count, self.model.taking_part) for count in self.clusters) - 1
+        return int(min(self.units)) - 1
 
     def away(self, shift: Shift) -> float:
         """How many standard errors the effect lies from the null, with its side as the sign."""
@@ -185,10 +204,19 @@ class SizedPlan:
         """The chance that the test rejects."""
         if self.model.chance is not None:
             return self.model.chance(self, shift)
+        if self.model.test.scale == "diff":
+            return self._welch(shift)
         away = self.away(shift)
         if self.model.moves:
             away = self._at_the_edge(shift, away)
         return chance(away, self.model.test, self.df) if away else self.model.test.level
+
+    def _welch(self, shift: Shift) -> float:
+        """The chance of Welch's test of the difference, on its own scale (§12.2)."""
+        control, treatment = (math.exp(one) for one in self.log_variances(shift.log_ratio))
+        units_c, units_t = self.units
+        df = welch_df(math.sqrt(treatment), units_t - 1, math.sqrt(control), units_c - 1)
+        return chance(shift.distance / math.sqrt(control + treatment), self.model.test, df)
 
     def _at_the_edge(self, shift: Shift, away: float) -> float:
         """`away` where it is less by the error that the analysis has when it just rejects.
@@ -229,6 +257,8 @@ class SizedPlan:
             spread = _log_complement(log_rate) - log_ratio - math.log1p(-model.average)
         else:
             spread = _spread(log_ratio)
+        if model.test.scale == "diff":  # treatment's own spread, not that over its own mean
+            spread += 2.0 * log_ratio
         return unit - control, unit + spread - treatment
 
     def reported(self, shift: Shift) -> bool:
@@ -236,7 +266,7 @@ class SizedPlan:
         return not self.model.guarded or self.error(shift) < UNRELIABLE
 
     def error(self, shift: Shift) -> float:
-        """The standard error of the log ratio."""
+        """The standard error of the estimate over control's mean: of the log ratio by logarithms."""
         half = self.log_variance(shift.log_ratio) / 2.0
         return math.exp(half) if half < LOG_LARGEST else math.inf
 
@@ -378,11 +408,10 @@ class Effects:
         self.arms, self.model = arms, arms.model
         model = arms.model
         self.sign = -1 if model.test.side == "less" else 1
-        self.log_null = math.log1p(model.test.null)
         # The null as a lift among the units that take up; a decrease of all there is comes nearest
         # to a null below everything that so little uptake can reach.
-        self.nearest = max(model.test.null / model.uptake, math.nextafter(-1.0, 0.0))
-        if self.nearest > MOST_LIFT or (self.sign < 0 and model.test.null <= -model.uptake):
+        self.nearest = max(model.null_lift / model.uptake, math.nextafter(-1.0, 0.0))
+        if self.nearest > MOST_LIFT or (self.sign < 0 and model.null_lift <= -model.uptake):
             self.refuse("unattainable")
 
     def power(self, lift: float) -> float:
@@ -403,7 +432,7 @@ class Effects:
 
     def check_null(self, reached: float) -> None:
         """Refuse when the null itself is rejected as often as asked."""
-        if self.nearest == self.model.test.null / self.model.uptake:
+        if self.nearest == self.model.null_lift / self.model.uptake:
             self.refuse("at_or_below_null_power", reached=reached)
 
     def farthest(self) -> float:
@@ -421,16 +450,15 @@ class Effects:
         e^(rd) (rd - 2) = 2 B / A (§2.3.1), by Lambert's W. Above control's own mean the variance of
         a mean is constant, so the peak is not there.
         """
-        if self.model.rising:
-            return math.inf
         control, treatment = map(math.log, self.arms.analysed)
+        log_null = math.log1p(self.model.null_lift)
         if not self.model.rate:
-            log_ratio = treatment - control + 2.0 * self.log_null
+            log_ratio = treatment - control + 2.0 * log_null
             found = (2.0 + float(special.wrightomega(log_ratio + math.log(2.0) - 2.0))) / 2.0
-            return max(found, self.log_null)
+            return max(found, log_null)
         log_average = math.log(self.model.average)
         gap = math.log1p(-self.model.average) + treatment - log_average - control
-        log_rate = log_average + self.log_null
+        log_rate = log_average + log_null
         if gap > 0.0:
             log_ratio = log_rate + gap + _log_complement(-gap)
             return 2.0 + float(special.wrightomega(log_ratio + math.log(2.0) - 2.0))
@@ -439,8 +467,10 @@ class Effects:
     def _best(self) -> float:
         """The lift found most often, refused when that is not often enough (§2.3 step 3)."""
         best = self.farthest()
-        if self.sign < 0:  # past the peak a larger decrease is harder to find
-            at_peak = math.expm1(self.log_null - self.peak()) / self.model.uptake
+        model = self.model
+        if self.sign < 0 and not model.rising:
+            # past the peak a larger decrease is harder to find
+            at_peak = math.expm1(math.log1p(model.null_lift) - self.peak()) / model.uptake
             best = max(best, at_peak)
         if (most := self.power(best)) < self.model.target:
             self.refuse("unattainable", reached=most)

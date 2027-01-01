@@ -42,7 +42,7 @@ spec = incr.Spec(
     metrics=[
         incr.mean("revenue", role="primary", better="higher"),
         incr.conversion("purchased", role="primary", better="higher"),
-        incr.conversion("refunded", role="guardrail", better="lower", margin_lift=0.30),
+        incr.conversion("refunded", role="guardrail", better="lower", margin_diff=0.01),
     ],
 )
 incr.sample_size(
@@ -53,8 +53,8 @@ incr.sample_size(incr.Baseline.conversion(0.031), spec, metric="refunded")  # to
 ```text
 Plan(n_total=44976, n_control=22488, n_treatment=22488, lift=0.03 (+3%), power=0.8, alpha=0.025,
      alternative='two-sided', pilot_units=20000)
-Plan(n_total=11346, n_control=5673, n_treatment=5673, lift=0.0 (no true effect), margin_lift=0.3,
-     power=0.8001, alpha=0.05, alternative='less')
+Plan(n_total=7432, n_control=3716, n_treatment=3716, lift=0.0 (no true effect), diff=0.0,
+     margin_diff=0.01, power=0.8001, alpha=0.05, alternative='less')
 ```
 
 **Whole stores.** When stores are assigned, name the arms and the cluster, so that the pilot shows how much stores differ:
@@ -83,7 +83,7 @@ Plan(n_total=138854, n_control=69427, n_treatment=69427, lift=0.05 (+5%), power=
 
 `icc` says how alike the users of one store are; what counts is the number of stores, more than of users. With few stores in the pilot the answer is rough. It more often asks for too many than for too few, because the spread is raised for what a small pilot cannot know. A plan from fewer than 30 stores carries the note `small_pilot`, and `plan.notes` says how far off it can be.
 
-A guardrail with `margin_diff=` cannot be sized yet. The analysis tests it at any size; only the planning is missing. Do not size it as the `margin_lift=` that equals it: that is another test, and for refunds of 3.1% with one point to spare it asks for nearly twice the users needed.
+The refund guardrail is sized for the test of the difference; the same loss written as a `margin_lift=` is another test with another size. With an effect to find, the plan shows it as a `lift` and, as `diff`, in the metric's units.
 
 **A monitored experiment.** With looks in the spec you get two sizes: the most you may need, and what you will need on average because you may stop early.
 
