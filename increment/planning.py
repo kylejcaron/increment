@@ -747,6 +747,7 @@ def answer(request: Request, model: PlannedTest) -> Plan:
     margin = request.metric and request.metric.margin_diff
     if margin and not model.rate and margin > model.average:
         # Treatment's spread then moves with the effect in a way that the search does not follow.
+        # The refusal also covers the lower side, where it is conservative.
         route = "incr.power with the same baseline, spec and arm sizes and no lift="
         reason = "an average this small against the margin does not say how the spread moves"
         refuse("unsupported", field="margin_diff", value=margin, route=route, reason=reason)
