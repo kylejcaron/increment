@@ -92,6 +92,7 @@ nav:
       - Two rankers in one list: examples/interleaving.md
       - Not randomized: examples/observational.md
       - Whom to treat: examples/hte.md
+      - Many experiments together: examples/meta_analysis.md
       - Two experiments at once: examples/overlapping_experiments.md
   - API: api.md
   - Trust:
