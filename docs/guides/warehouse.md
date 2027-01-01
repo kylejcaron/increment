@@ -144,27 +144,24 @@ incr.analyze(
     shop,
     control="old",
     design=incr.Randomized(allocation={"old": 0.5, "new": 0.5}),
-    metrics=[
-        *incr.funnel("viewed", "carted", "paying", "bought", role="primary", better="higher"),
-        incr.conversion(
-            "carted", name="carted guard", role="guardrail", better="higher", margin_diff=0.02
-        ),
-    ],
+    metrics=incr.funnel("viewed", "carted", "paying", "bought", role="primary", better="higher"),
 )
 ```
 ```text
-metric         arm  control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding
-viewed         new  0.4900   0.4985     0.0173   -0.0446       0.0834        lift   0.95        0.604     inconclusive
-carted         new  0.1840   0.2235     0.2147   0.0737        0.3750        lift   0.95        0.00193   better
-paying         new  0.1055   0.1390     0.3175   0.1140        0.5602        lift   0.95        0.00122   better
-bought         new  0.0775   0.0955     0.2323   0.0062        0.5114        lift   0.95        0.0432    better
-carted/viewed  new  0.3755   0.4483     0.1940   0.0737        0.3277        lift   0.95        0.00107   better
-paying/carted  new  0.5734   0.6219     0.0847   -0.0322       0.2157        lift   0.95        0.162     inconclusive
-bought/paying  new  0.7346   0.6871     -0.0647  -0.1651       0.0477        lift   0.95        0.248     inconclusive
-carted guard   new  0.1840   0.2235     0.0395   0.0185        0.0605        diff   0.9         1.53e-06  no_worse
+metric         arm  control  treatment  effect   effect_lower  effect_upper  p_value  finding
+viewed         new  0.4900   0.4985     0.0173   -0.0446       0.0834        0.604    inconclusive
+carted         new  0.1840   0.2235     0.2147   0.0737        0.3750        0.00193  better
+paying         new  0.1055   0.1390     0.3175   0.1140        0.5602        0.00122  better
+bought         new  0.0775   0.0955     0.2323   0.0062        0.5114        0.0432   better
+carted/viewed  new  0.3755   0.4483     0.1940   0.0737        0.3277        0.00107  better
+paying/carted  new  0.5734   0.6219     0.0847   -0.0322       0.2157        0.162    inconclusive
+bought/paying  new  0.7346   0.6871     -0.0647  -0.1651       0.0477        0.248    inconclusive
+effects are lifts, relative to control; 95% intervals
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
+
+Add a guardrail by passing `incr.conversion("carted", name="carted guard", role="guardrail", better="higher", margin_diff=0.02)` to `metrics=`: its row joins the decision.
 
 - `role=` goes to the last share, and the decision rests on it. Here only carting changed: more users carted, so more checked out and bought. The rates after the cart differ by chance.
 - A rate between steps describes and does not decide: it moves when other users reach a step, though nothing at that step changed. With 1,000 users an arm, 200 and 400 carting and 100 and 140 buying, buying per user rises from 10% to 14%, while the share of carters who buy falls from 0.50 to 0.35.

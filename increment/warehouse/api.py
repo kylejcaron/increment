@@ -39,7 +39,7 @@ from increment.table_checks import (
     value_routes,
 )
 from increment.warehouse.exposures import DAY, LATEST, Exposures
-from increment.warehouse.measure import UNDEFINED, earlier, same
+from increment.warehouse.measure import UNDEFINED, earlier, same, same_event
 from increment.warehouse.statement import Statement, check_column, check_spelling, local_day, word
 from increment.warehouse.sums import Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
@@ -879,12 +879,14 @@ class _Exposed(_UnitStatement):
             top, under = self.data.measures.get(numerator), self.data.measures.get(denominator)
             if top is None or under is None or top.kind != "occurred" or under.kind != "occurred":
                 continue
+            if same_event(top, under):
+                continue
             if any(same(step, under) for step in earlier(top)):
                 continue
             if any(same(step, top) for step in earlier(under)):
                 message = (
                     f"{denominator!r} comes after {numerator!r}: name the steps in the order they "
-                    "happen, or check that the ratio cannot pass 1"
+                    "happen"
                 )
             else:
                 message = f"nothing in these measures says that {numerator!r} comes after "

@@ -196,22 +196,27 @@ def same(one: Measure, other: Measure) -> bool:
     return _key(one) == _key(other)
 
 
-def _key(one: Measure) -> tuple:
-    follows = None if one.follows is None else _key(one.follows)
+def same_event(one: Measure, other: Measure) -> bool:
+    """Whether two measures read the same rows, whatever window and steps each one counts."""
+    return _event(one) == _event(other)
+
+
+def _event(one: Measure) -> tuple:
     return (
         one.kind,
         one.events.table.op(),
         one.events.time,
         one.column,
-        one.first,
-        one.after,
-        one.pre_days,
         None if one.where is None else one.events.table.bind(one.where)[0].op(),
         one.missing,
         one.no_rows,
         repr(one.promises),
-        follows,
     )
+
+
+def _key(one: Measure) -> tuple:
+    follows = None if one.follows is None else _key(one.follows)
+    return (*_event(one), one.first, one.after, one.pre_days, follows)
 
 
 def followed(named: Mapping[str, Measure], known: Mapping[str, Measure]) -> dict[str, Measure]:

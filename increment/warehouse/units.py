@@ -68,7 +68,7 @@ class UnitSteps:
             took = self.measures[took_up]
             _check_uptake(took_up, took)
             if any(same(step, took) for one in self.measures.values() for step in earlier(one)):
-                route = "a measure of its own, without after= naming the uptake measure"
+                route = "a measure of its own with days=, without after= naming the uptake measure"
                 reason = "a step cannot follow the uptake measure"
                 refuse("invalid_option", field="uptake", value=took_up, route=route, reason=reason)
         # The measures that add up the rows of a window: after the unit's start, or before exposure.

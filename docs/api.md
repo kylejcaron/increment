@@ -451,7 +451,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `prior` | `incr.bayes.Normal(mean, sd)`, `incr.bayes.StudentT(df, scale)`, `incr.bayes.Mixture(weights, means, sds)` | |
 | `takes` | for `incr.custom`: `"arms"`, or `"units"` for a function that needs everyone at once | `"arms"` |
 
-`incr.funnel(*steps)` takes measures that follow each other and gives, for each step, its share of all users, then the rate from each step to the next. `role`, the margins, `method` and `prior` reach the last share only; `better`, `covariate`, `covariate_missing` and `missing` reach every row. It takes no `name`, `description`, `cap`, `floor`, `days` or `band`: the measures set those.
+`incr.funnel(*steps)` takes measures that follow each other and gives, for each step, its share of all users, then the rate from each step to the next. `role`, the margins, `method` and `prior` reach the last share only; `better`, `covariate`, `covariate_missing` and `missing` reach every row. It takes no `name`, `description`, `cap`, `floor`, `days` or `band`: the measures set their days; the rest is not taken.
 
 **`incr.Randomized(...)` and `incr.Sequential(...)`**
 
