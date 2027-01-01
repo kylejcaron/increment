@@ -4,7 +4,7 @@
 """
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import partial
@@ -12,6 +12,7 @@ from typing import Any, ClassVar, NoReturn
 
 import narwhals as nw
 import numpy as np
+from narwhals.dependencies import is_ibis_table
 
 from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row, Test
 from increment.closed_form import (
@@ -46,7 +47,7 @@ from increment.table_checks import (
     check_table,
     known_control,
 )
-from increment.tables import as_call
+from increment.tables import Printed, as_call
 from increment.unit_table import UnitTable
 
 FEW_USERS = 20  # below this many, a t test is noted as an approximation
@@ -564,3 +565,174 @@ def _tested(cut: Callable[[Test], Row], test: Test, *, spread_in_change: bool) -
     if row.p_value is None or row.reason == "disconnected_interval":
         return replace(on_diff, reason=row.reason)
     return replace(row, p_value=on_diff.p_value)
+
+
+__all__ = ["Credit", "credit"]
+SHOWN_ROLES = ("request", "item", "position", "ranker", "pair")
+NOTES = (
+    ("nobody", "on an item of no ranker"),
+    ("no_list", "name no shown list"),
+    ("no_click", "with no click behind them"),
+)
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
+@dataclass(frozen=True)
+class Credit(Printed):
+    """Each user's events under each of the two rankers, with what no ranker earned."""
+
+    frame: Any
+    counts: Mapping[str, Mapping[str, int]]
+    users: int
+    lists_left_out: int
+    first_picks: Mapping[str, int]
+
+    def to_frame(self) -> Any:
+        """One row per user and ranker, in the library of `shown`."""
+        return self.frame
+
+    def _parts(self) -> Iterable[str]:
+        picks = ", ".join(f"{name} {n}" for name, n in self.first_picks.items()) or "none"
+        yield f"{self.users} users with a competing pair; first picks: {picks}"
+        if self.lists_left_out:
+            yield (
+                f"{self.lists_left_out} lists left out: an item in them has two rankers,"
+                " pairs or positions"
+            )
+        for name, tally in self.counts.items():
+            notes = [f"{tally[key]} {text}" for key, text in NOTES if tally[key]]
+            yield "; ".join([f"{name}: {tally['credited']} credited", *notes])
+
+
+def credit(shown: object, events: Mapping[str, object], *, unit: str) -> Credit:
+    """Each event credited to the ranker that placed its item in the list its request names."""
+    if not isinstance(events, Mapping) or not events:
+        route = 'events={"clicks": clicks}'
+        refuse("invalid_option", field="events", value=events, route=route)
+    for name in events:
+        if name in (unit, "ranker"):
+            route = f"events={{'clicks': clicks}} named other than {name!r}"
+            reason = f"{name!r} is an output column"
+            refuse("invalid_option", field="events", value=name, route=route, reason=reason)
+    first = _lazy(shown, "shown")
+    tables = {name: _lazy(data, "events") for name, data in events.items()}
+    libraries = {str(frame.implementation) for frame in (first, *tables.values())}
+    if len(libraries) > 1:
+        route = f"events=<tables in the library of shown, {first.implementation}>"
+        refuse("conflicting_option", field="events", value=sorted(libraries), route=route)
+    check_present_columns(
+        first.collect_schema().names(),
+        {"unit": unit, **{role: role for role in SHOWN_ROLES}},
+        (),
+        (),
+    )
+    for name, frame in tables.items():
+        if "request" not in frame.collect_schema().names():
+            route = "events=<tables that name their lists with a request column>"
+            refuse("unsupported", field="events", value=name, route=route)
+        check_present_columns(
+            frame.collect_schema().names(),
+            {"unit": unit, "request": "request", "item": "item"},
+            (),
+            (),
+        )
+        for role in (unit, "request", "item"):
+            if _kind(frame, role) != _kind(first, role):
+                route = f"events[{name!r}]=<a table with {role!r} of the type in shown>"
+                refuse("conflicting_option", field="events", value=role, route=route)
+    for role in (unit, "request", "item"):
+        if not _collected(first.filter(nw.col(role).is_null()).head(1)).is_empty():
+            route = f"shown=<the table with a {role!r} in every row>"
+            refuse("missing_values", field="shown", value=role, route=route)
+    rows = first.select(unit, *SHOWN_ROLES).unique()
+    clashes = (
+        rows.group_by(unit, "request", "item")
+        .agg(nw.len().alias("n"))
+        .filter(nw.col("n") > 1)
+        .select(unit, "request")
+        .unique()
+    )
+    lists_left_out = len(_collected(clashes))
+    kept = rows.join(clashes, on=[unit, "request"], how="anti")
+    rankers = sorted(_collected(kept.select("ranker").drop_nulls().unique()).get_column("ranker"))
+    if len(rankers) > 2:
+        route = "shown=<a table with two rankers>"
+        refuse("unsupported", field="shown", value=rankers, route=route, reason="a user sees two")
+    paired = kept.filter(~nw.col("pair").is_null())
+    lowest = paired.group_by(unit, "request", "pair").agg(nw.col("position").min())
+    picked = paired.join(lowest, on=[unit, "request", "pair", "position"], how="inner")
+    picks = _tally(picked.filter(~nw.col("ranker").is_null()), "ranker")
+    units = paired.select(unit).unique()
+    first_picks = {name: picks.get(name, 0) for name in rankers}
+    parts = [units.with_columns(nw.lit(name).alias("ranker")) for name in rankers]
+    if not parts:
+        parts = [units.with_columns(nw.lit(None, dtype=nw.String).alias("ranker")).head(0)]
+    frame = nw.concat(parts, how="vertical")
+    kept_events = kept.select(unit, "request", "item", "ranker").with_columns(
+        nw.lit(True).alias(LISTED)
+    )
+    counts = {}
+    for name, data in tables.items():
+        key = [unit, "request", "item"]
+        joined = data.select(*key).join(kept_events, on=key, how="left")
+        tagged = joined.with_columns(_status().alias("status"))
+        tally = _tally(tagged, "status")
+        counts[name] = {
+            "credited": tally.get("credited", 0),
+            "nobody": tally.get("nobody", 0),
+            "no_list": tally.get("no_list", 0),
+            "no_click": 0,
+            "too_late": 0,
+        }
+        credited = tagged.filter(nw.col("status") == "credited")
+        per = credited.group_by(unit, "ranker").agg(nw.len().alias(name))
+        frame = frame.join(per, on=[unit, "ranker"], how="left")
+        frame = frame.with_columns(nw.col(name).fill_null(0))
+    found = _collected(frame.sort(unit, "ranker"))
+    return Credit(
+        frame=found.to_native(),
+        counts=counts,
+        users=len(_collected(units)),
+        lists_left_out=lists_left_out,
+        first_picks=first_picks,
+    )
+
+
+LISTED = "_listed"  # marks an event whose request names a list that is kept
+
+
+def _lazy(data: object, field: str) -> Any:
+    """The table as narwhals: lazy for a warehouse table, eager otherwise."""
+    return nw.from_native(data) if is_ibis_table(data) else open_table(data, field)
+
+
+def _collected(frame: Any) -> nw.DataFrame:
+    """The frame in memory, also of a warehouse table."""
+    return frame.collect() if isinstance(frame, nw.LazyFrame) else frame
+
+
+def _kind(frame: Any, column: str) -> str:
+    """The type of a column as a reader sees it: text, a number, or the type's name."""
+    dtype = frame.collect_schema()[column]
+    return "text" if dtype == nw.String else "number" if dtype.is_numeric() else str(dtype)
+
+
+def _tally(frame: Any, key: str) -> dict[object, int]:
+    """Each value of a key column with the count of its rows, as a dict."""
+    found = _collected(frame.group_by(key).agg(nw.len().alias("n")))
+    return dict(zip(found.get_column(key).to_list(), found.get_column("n").to_list(), strict=True))
+
+
+def _status() -> nw.Expr:
+    """Whether an event is credited, credited to nobody, or names no kept list."""
+    return (
+        nw.when(nw.col(LISTED).is_null())
+        .then(nw.lit("no_list"))
+        .when(nw.col("ranker").is_null())
+        .then(nw.lit("nobody"))
+        .otherwise(nw.lit("credited"))
+    )
