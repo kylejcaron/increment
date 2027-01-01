@@ -1,5 +1,6 @@
 """Days from traffic: how many days a plan takes to enter its units, and how many units weeks bring."""
 
+import math
 from datetime import date, datetime
 
 import ibis
@@ -312,3 +313,17 @@ def test_looks_expect_the_days_their_stops_take_weighted_by_chance():
     # on day 20. 0.2 * (10 + 5) + 0.8 * (20 + 5) = 23.
     expected = days_for(Traffic.weekly(70), 200, wait=5, stops=[(0.5, 0.2), (1.0, 0.8)])
     assert expected["days_expected"] == 23
+
+
+def test_a_plan_with_looks_takes_its_days_from_the_traffic():
+    spec = incr.Spec(
+        control="control",
+        metrics=[incr.mean("spend", role="primary", better="higher")],
+        sequential=incr.Sequential(method="asymptotic", looks=4),
+        design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
+    )
+    plan = incr.sample_size(SPEND, spec, metric="spend", lift=0.1, traffic=Traffic.weekly(70))
+    # 10 new users a day and no wait: the days are the users over 10, rounded up, and the average
+    # is the expected users over 10, within a day of each look's rounding.
+    assert plan.days == math.ceil(plan.n_total / 10)
+    assert plan.days_expected == pytest.approx(plan.n_expected / 10, abs=1)

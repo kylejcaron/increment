@@ -117,9 +117,9 @@ def days_for(
     wait: int,
     stops: Sequence[tuple[float, float]] | None = None,
 ) -> dict[str, int | None]:
-    """The days to bring `units` in and then wait `wait` days, in whole weeks. `stops` holds, for
-    looks, the share of the units come and the chance to stop there at each: the days are then
-    those on average, read at the look where the experiment stops.
+    """The days to bring `units` in and then wait `wait` days, in whole weeks. With `stops`, the
+    looks as (share of the units, chance to stop there), `days` is the most they take, not
+    rounded, and `days_expected` the average over the looks.
     """
     entered = traffic.day_of(units)
     if entered is None:
