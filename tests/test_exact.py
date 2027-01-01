@@ -352,6 +352,22 @@ def test_a_margin_of_the_lift_is_shown_on_the_lift_where_control_converts_no_one
     assert row.effect_lower > -0.5 and row.p_value < 0.05
 
 
+@pytest.mark.slow
+def test_the_interval_a_guardrail_shows_holds_the_truth_as_often_as_it_says():
+    """Every table's interval covers the truth at least as often as the least confidence it reads."""
+    guard = incr.conversion("y", role="guardrail", better="higher", margin_lift=0.5)
+    truth, covered, confidences = 0.2 / 0.5 - 1, 0.0, []
+    for x_c, x_t in itertools.product(range(13), range(13)):
+        row = incr.analyze(held(x_c, 12, x_t, 12), arm="arm", control="a", metrics=[guard]).rows[0]
+        assert row.scale == "lift"
+        lower = -math.inf if row.effect_lower is None else row.effect_lower
+        upper = math.inf if row.effect_upper is None else row.effect_upper
+        if lower <= truth <= upper:
+            covered += stats.binom.pmf(x_c, 12, 0.5) * stats.binom.pmf(x_t, 12, 0.2)
+        confidences.append(row.confidence)
+    assert covered >= min(confidences), (covered, min(confidences))
+
+
 @pytest.mark.parametrize(
     ("margin", "largest", "beyond"),
     [("margin_lift", 1e6, 1e16), ("margin_diff", math.nextafter(1.0, 0.0), 1e160)],
