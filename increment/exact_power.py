@@ -176,7 +176,7 @@ class _Edge:
         self.j = exact.likely(m, exact.treated(self.rates, side.scale, side.null))
         # On the difference with few units, one table is much of the power and its chance can turn
         # at an end of its allowed rates: the grid holds those ends, as the analysis tries them.
-        # Elsewhere nearest-rate rounding can pass an end: later.md row 32.
+        # Elsewhere nearest-rate rounding can pass an end (later.md, rates on the grid).
         self.with_ends = side.scale == "diff" and n * m <= exact.WHOLE
         if self.with_ends:
             of_j = (side.of_first(end) for end in exact.allowed(self.j.astype(int), m))
