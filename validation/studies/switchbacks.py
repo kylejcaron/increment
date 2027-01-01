@@ -691,10 +691,10 @@ def plans_said(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
         plan = incr.power(
             cast(incr.Baseline, base), diff=treatment - control, units=units, cycles=cycles
         )
-        result[str(units)] = Measured(cast(float, plan.power))
+        result[str(units)] = Measured(plan.power)
     base = incr.switchback.Baseline.orders(_pairs(0.8, shared=True), math.sqrt(2 / 3))
     plan = incr.power(cast(incr.Baseline, base), diff=3.0, cycles=6)
-    result["shared"] = Measured(cast(float, plan.power))
+    result["shared"] = Measured(plan.power)
     return result
 
 
