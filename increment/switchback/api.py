@@ -1,23 +1,26 @@
 """What the core calls of a switchback: its rules on a spec, reader, cells, sizing and loader."""
 
-from collections.abc import Mapping, Sequence
+import math
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from functools import partial
+from fractions import Fraction
+from functools import cache, partial
 
 from narwhals.dependencies import is_ibis_table
 
-from increment.cells import Arms, Cell, Key, Needs, Reading
+from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row, Test
 from increment.columns import open_table
 from increment.errors import refuse
 from increment.metrics import Metric, made_by, written
 from increment.numerics import nearest
 from increment.plan import first_test
 from increment.spec import Spec
-from increment.switchback import row, schedule
+from increment.switchback import levels, redraw, row, schedule
+from increment.switchback.declare import named
 from increment.switchback.estimate import estimate
 from increment.switchback.panel import read_panel, with_forecasts
 from increment.switchback.schedule import Schedule, admit, counts, windows
-from increment.switchback.types import Panel, SwitchbackEstimate
+from increment.switchback.types import Law, Panel, SwitchbackEstimate
 
 # Columns of a default frame that no switchback ever fills (docs/api.md journey 6).
 unfilled = ("treatment",)
@@ -38,6 +41,45 @@ def check(spec: Spec) -> None:
             refuse("unsupported", field=name, value=shown, route=f"without {name}=", reason=reason)
     for metric in spec.metrics or ():
         _check_metric(metric, spec.design)
+    _check_levels(spec)
+
+
+def _check_levels(spec: Spec) -> None:
+    """Refuse an alpha that no drawn schedule can reach: a metric read by redrawing has the least
+    p-value FLOOR, so its level must lie above it (§5). A ratio, a covariate, a coin and a wide
+    fixed count keep Student's t, which has no such floor."""
+    law = named(spec.design.law, spec.design.control)
+    metrics = spec.metrics or ()
+    check_levels(spec, law, ((m, first_test(m, spec, len(law.treatments)).level) for m in metrics))
+
+
+def check_levels(spec: Spec, law: Law, tests: Iterable[tuple[Metric | None, float]]) -> None:
+    """Refuse where a metric read by redrawing has its level at the floor. The route's alpha is
+    large enough for the lowest of those levels, so that it is not refused again."""
+    if law.coin or all(redraw.wide(law, arm) for arm in law.treatments):
+        return
+    level = min(
+        (
+            level
+            for metric, level in tests
+            if metric is None or not (metric.kind == "ratio" or metric.adjusted)
+        ),
+        default=math.inf,
+    )
+    if level > redraw.FLOOR:
+        return
+    reason = "no schedule gives a p-value this small, so a test at this level cannot reject"
+    alpha = _smallest_alpha(round(spec.alpha / level))
+    route = f"alpha={alpha:g} or more, for the primary metrics and for each arm"
+    refuse("out_of_range", field="alpha", value=spec.alpha, route=route, reason=reason)
+
+
+def _smallest_alpha(count: int) -> float:
+    """The least two-digit alpha whose level, split `count` ways, lies above the floor."""
+    floor = Fraction(str(redraw.FLOOR)) * count
+    top = math.floor(math.log10(float(floor)))
+    sizes = (digits * Fraction(10) ** (k - 1) for k in (top, top + 1) for digits in range(10, 100))
+    return float(next(size for size in sizes if size > floor))
 
 
 def _check_metric(metric: Metric, design: Schedule) -> None:
@@ -127,15 +169,23 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     spec.names()  # refuses a column declared twice, or a call without a metric
     panel = panel_of(data, spec.design, spec.metrics)
     law = panel.law
-    found = {
-        (m.name, arm): estimate(panel, m, arm) for m in panel.measures for arm in law.treatments
+    # Each arm's schedules are drawn once, at the first metric whose estimate needs them.
+    draws = {
+        arm: None if law.coin else cache(partial(redraw.draw, panel, arm)) for arm in law.treatments
     }
-    tested: dict[str, set[str]] = {}
+    found = {
+        (m.name, arm): estimate(panel, m, arm, draws[arm])
+        for m in panel.measures
+        for arm in law.treatments
+    }
+    tested: dict[str, dict[str, set[str]]] = {}
     for metric in spec.metrics:
         test = first_test(metric, spec, len(law.treatments))
         for arm in law.treatments:
-            if row.untested(found[metric.name, arm], test) is None:
-                tested.setdefault(arm, set()).add(found[metric.name, arm].method)
+            one = found[metric.name, arm]
+            # Only the t-tests are named as approximations; a schedule's test is exact.
+            if one.pieces is None and row.untested(one, test, law) is None:
+                tested.setdefault(arm, {}).setdefault(metric.name, set()).add(one.method)
     remote = is_ibis_table(data)
     return Reading(
         metrics=spec.metrics,
@@ -184,14 +234,92 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
         notes = [row.gap_note(metric, name, measure.unobserved[name], panel) for name in lacks]
         if one.reason is None:
             notes += row.few_events(panel, measure, arm)
-        cut = partial(row.cut, Key(metric.name, arm), one, _level(one), counts(panel, arm))
-        found.append(Cell(Key(metric.name, arm), cut, notes=tuple(notes)))
+        size = (None if panel.law.shared else len(panel.units), panel.cycles)
+        key = Key(metric.name, arm)
+        cut = partial(row.cut, key, one, _level(one), counts(panel, arm), panel.law, size)
+        test = first_test(metric, spec, len(panel.law.treatments))
+        if one.pieces is not None:
+            notes += _borderline(cut(test), len(one.pieces.p), test)
+        found.append(Cell(key, cut, notes=tuple(notes)))
     return found
 
 
+def _borderline(one: Row, schedules: int, test: Test) -> list[Note]:
+    """What a schedule test leaves open (§5): a p-value within twice its standard error of the
+    level, and a null ruled out while the interval holds it, so that no direction is settled."""
+    (metric, arm), notes, se = one.key[:2], [], one.extra["p_se"]
+    if se is not None and abs(one.p_value - test.level) < 2 * se:
+        message = (
+            f"the p-value, {one.p_value:.4f}, comes from {schedules:,} drawn schedules, and "
+            f"the level lies within twice its standard error, {se:.4f}, of it: borderline"
+        )
+        details = {"p_value": one.p_value, "p_se": se}
+        notes.append(Note("draws_near_level", message, metric, arm, details=details))
+    if one.rejected and one.direction is None:
+        message = (
+            f"for {metric}, the test rules out an effect of exactly {test.null:g}, but not every "
+            "effect above and below it, so the data do not settle which way the effect goes"
+        )
+        details = {"metrics": metric, "null": test.null}
+        notes.append(Note("direction_not_settled", message, metric, arm, details=details))
+    return notes
+
+
+def remarks(rows: Sequence[Row]) -> list[Note]:
+    """Notes on the finished rows: the next experiment that a row without an interval end needs, for
+    each arm and reason, with the metrics that share the advice."""
+    groups: dict[tuple[str | None, str, bool, bool, tuple[object, ...]], list[str]] = {}
+    for one in rows:
+        if one.reason not in row.NOT_ENDED:
+            continue
+        keys = ("next_probability", "next_units", "next_cycles")
+        plan = tuple(one.extra.get(name) for name in keys)
+        # Only a shared schedule counts blocks, and only paired orders which arm came first.
+        shared, paired = (one.extra.get(name) is not None for name in ("blocks", "control_first"))
+        names = groups.setdefault((one.key.arm, str(one.reason), shared, paired, plan), [])
+        if one.key.metric not in names:
+            names.append(one.key.metric)
+    notes = []
+    for (arm, reason, shared, paired, plan), names in groups.items():
+        parts = zip(("probability", "units", "cycles"), plan, strict=True)
+        details = {"metrics": ", ".join(names), **dict(parts)}
+        message = _plan_message(" or ".join(names), plan, shared=shared, paired=paired)
+        notes.append(Note(reason, message, None, arm, details=details))
+    return notes
+
+
+def _plan_message(listed: str, plan: tuple[object, ...], *, shared: bool, paired: bool) -> str:
+    """The note's advice for the next experiment, leading with what to run, of the parts set."""
+    what = f"{next_run(plan, shared=shared, paired=paired)} next time"
+    if plan[1] == 3:  # what two units are told (`redraw.advice`)
+        return f"two units are too few for an interval for {listed} here: run {what}"
+    message = f"to get an interval for {listed}, run {what}"
+    if paired:
+        return message
+    return f"{message}; the fewest is not always enough, as that depends on the schedule drawn"
+
+
+def next_run(plan: tuple[object, ...], *, shared: bool, paired: bool) -> str:
+    """The parts of an advice that are set, as what to run: probability, units, cycles. A fixed
+    count's sizes are the least that can do."""
+    parts, least = [], "" if paired else "at least "
+    if plan[0] is not None:
+        parts.append(f"control first with probability {plan[0]}")
+    if plan[1] is not None:
+        parts.append(f"{least}{plan[1]} units")
+    if plan[2] is not None:
+        parts.append(f"{least}{plan[2]} {'shared blocks' if shared else 'cycles for each unit'}")
+    return " and ".join(parts)
+
+
 def _level(found: SwitchbackEstimate) -> float | None:
-    """Control's average, where the estimate comes with one that a float holds."""
-    return None if found.control is None or found.point is None else nearest(found.control.level)
+    """Control's average, where the estimate comes with one that a float holds: over all windows
+    for a paired or fixed-count lift, which is what the lift divides by (§4.5)."""
+    if found.point is None:
+        return None
+    if found.paired is not None:
+        return nearest(levels.control_level(found.paired, found.centre))
+    return None if found.control is None else nearest(found.control.level)
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> object:

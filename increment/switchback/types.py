@@ -4,7 +4,7 @@ A table becomes a Panel, one metric and arm of it a SwitchbackEstimate, a test o
 Section numbers in this folder are those of docs/development/methods/switchback.md.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import NamedTuple
@@ -31,6 +31,16 @@ class Law:
     def paired(self) -> bool:
         """Whether a cycle is control then treatment, or the reverse."""
         return self.probability_ct is not None
+
+    @property
+    def uneven(self) -> bool:
+        """Whether one order of a cycle is likelier than the other."""
+        return self.paired and self.probability_ct != 0.5
+
+    @property
+    def chance(self) -> Fraction:
+        """The order chance as the user typed it: 0.2 is 1/5, not the float nearest to it."""
+        return Fraction(str(self.probability_ct))
 
     @property
     def coin(self) -> bool:
@@ -104,6 +114,32 @@ class Control(NamedTuple):
     covariance: Fraction
 
 
+class PairedLevel(NamedTuple):
+    """Control's mean over every window of an arm and control, and the arm's share of them (§4.5)."""
+
+    mean: Fraction
+    share: Fraction  # the windows of the arm over all of them: 1/2 for paired orders
+
+
+class Pieces(NamedTuple):
+    """Per-schedule pieces of the adjusted statistic of one estimate, for the redraws (§5)."""
+
+    p: np.ndarray  # per schedule: mean of P over replicates, in units of `scale`, shape (S,)
+    q: np.ndarray  # per schedule: mean of Q
+    pp: np.ndarray  # centred cross sums of P with itself, shape (S,)
+    pq: np.ndarray  # centred cross sums of P with Q
+    qq: np.ndarray  # centred cross sums of Q with itself
+    classes: np.ndarray | None  # per schedule: its class of equal chance; None when drawn
+    chances: tuple[Fraction, ...]  # the exact chance of one schedule of each class
+    scale: Fraction  # what P is measured in: no float holds every metric's own unit
+    n: int  # replicates
+    centre: Fraction  # the estimate the pieces are taken at
+    recheck: Callable[
+        [int, Fraction], bool
+    ]  # whether schedule i has no spread at effect tau, exactly
+    ends: dict  # the ends already found, by side, level and standard error
+
+
 @dataclass(frozen=True, slots=True)
 class SwitchbackEstimate:
     """One metric and arm against control, before it is known at which level it is tested."""
@@ -118,3 +154,6 @@ class SwitchbackEstimate:
     denominators: tuple[tuple[str, Fraction, float], ...] = ()
     # of a ratio, by arm: the relative variance of the mean denominator and its df
     adjusts: bool = False  # a ratio or a forecast-adjusted mean: neither gives a lift
+    pieces: Pieces | None = None  # for the redraws of a mean or a conversion without a covariate
+    least: Mapping[str, float] | None = None  # the smallest p-value by side, from the redraws
+    paired: PairedLevel | None = None  # paired orders or a fixed count: the lift's level (§4.5)

@@ -5,7 +5,7 @@ rounded before that: a spread that this explains is none (`Exact.least`).
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from typing import NamedTuple
@@ -14,24 +14,31 @@ import numpy as np
 
 from increment.errors import refuse
 from increment.numerics import nearest, root
+from increment.switchback import levels, redraw
 from increment.switchback.numeric import Exact
 from increment.switchback.schedule import kept, unsupported_positions
 from increment.switchback.types import Control, Panel, PeriodValues, SwitchbackEstimate
 
 ZERO = Fraction(0)
 METHODS = {
-    "units": "switchback_unit_t",
-    "blocks": "switchback_block_t",
+    "units": "switchback_unit_schedule",
+    "blocks": "switchback_block_schedule",
     "windows": "switchback_window_welch_t",
     "ratio": "switchback_ratio_t",
     "forecast": "switchback_forecast_t",
+    "units_t": "switchback_unit_t",
+    "blocks_t": "switchback_block_t",
 }
 
 
-def estimate(panel: Panel, measure: PeriodValues, arm: str) -> SwitchbackEstimate:
-    """The effect of one arm on one metric, or the reason there is none (§5)."""
+def estimate(
+    panel: Panel, measure: PeriodValues, arm: str, draws: Callable[[], redraw.Redraws] | None
+) -> SwitchbackEstimate:
+    """The effect of one arm on one metric, or the reason there is none (§5). `draws` is None
+    exactly for a coin; otherwise it is called only once the estimate passes its checks."""
     law, adjusts = panel.law, measure.kind == "ratio" or measure.covariate is not None
-    known = SwitchbackEstimate(method_of(panel, measure), adjusts=adjusts)
+    wide = redraw.wide(law, arm)
+    known = SwitchbackEstimate(method_of(panel, measure, wide=wide), adjusts=adjusts)
     if not measure.reads(arm, law.control):
         return _without(known, "unobserved_response")
     if law.coin and not kept(panel, arm).any():
@@ -44,23 +51,32 @@ def estimate(panel: Panel, measure: PeriodValues, arm: str) -> SwitchbackEstimat
     try:
         if law.coin:
             return _windows(known, panel, measure, arm)
-        top, bottom, unit = _levels(panel, arm, measure.outcome)
+        top, bottom, unit = levels.levels(law, panel.arms, arm, measure.outcome)
         if measure.kind == "ratio":
-            below = _levels(panel, arm, measure.denominator)
-            return _ratio(
+            below = levels.levels(law, panel.arms, arm, measure.denominator)
+            found = _ratio(
                 known, (top, bottom), below, unit, _near(measure.outcome, measure.denominator)
             )
-        if measure.covariate:
-            forecast = _levels(panel, arm, measure.forecast)
-            return _jackknife(known, (top, bottom), forecast[:2], unit, measure.outcome)
-        return _difference(known, top, bottom, unit, measure.outcome)
+        elif measure.covariate:
+            forecast = levels.levels(law, panel.arms, arm, measure.forecast)
+            found = _jackknife(known, (top, bottom), forecast[:2], unit, measure.outcome)
+        else:
+            found = _difference(known, top, bottom, unit, measure.outcome)
+            found = replace(found, paired=levels.pair_level(law, panel.arms, arm, measure.outcome))
     except OverflowError:
         reason = "a total, an effect or its spread is past what a floating-point number can hold"
         route = f"data with {measure.name!r} divided by a power of ten"
         refuse("not_representable", field="metrics", value=measure.name, route=route, reason=reason)
+    if draws is None or found.reason is not None:
+        return found
+    if adjusts or wide:  # still Student's t: no schedules drawn
+        return replace(found, least=redraw.least(panel, arm))
+    schedules = draws()
+    pieces = redraw.pieces(panel, measure, arm, schedules, found.centre)
+    return replace(found, least=schedules.least, pieces=pieces)
 
 
-def method_of(panel: Panel, measure: PeriodValues) -> str:
+def method_of(panel: Panel, measure: PeriodValues, *, wide: bool) -> str:
     """The word for how a metric is estimated under the law."""
     if panel.law.coin:
         return METHODS["windows"]
@@ -68,6 +84,8 @@ def method_of(panel: Panel, measure: PeriodValues) -> str:
         return METHODS["ratio"]
     if measure.covariate:
         return METHODS["forecast"]
+    if wide:
+        return METHODS["blocks_t" if panel.law.shared else "units_t"]
     return METHODS["blocks" if panel.law.shared else "units"]
 
 
@@ -81,26 +99,6 @@ def _without(
 # Independent units, or blocks of a shared schedule
 
 
-def _levels(panel: Panel, arm: str, grid: Exact) -> tuple[np.ndarray, np.ndarray, Fraction]:
-    """The treated and the control level of each replicate, as whole numbers of one unit (§3)."""
-    law, axis = panel.law, 0 if panel.law.shared else 1
-    count = grid.values.shape[axis]
-    treated, control = (
-        np.where(panel.holds(name), grid.values, 0).sum(axis=2) for name in (arm, law.control)
-    )
-    if not law.paired:
-        periods = law.treated_periods[arm]
-        unit = grid.unit / (periods * law.controls * count)
-        return treated.sum(axis=axis) * law.controls, control.sum(axis=axis) * periods, unit
-    # A cycle is weighted by one over twice the chance of its order: n/d is the chance of control
-    # first, so over the common unit d / (2n(d - n)) the weights are d - n and n.
-    chance = Fraction(law.probability_ct)
-    first, second = chance.numerator, chance.denominator - chance.numerator
-    weights = np.array([second, first], object)[panel.arms[:, :, 0]]
-    unit = grid.unit * chance.denominator / (2 * first * second * count)
-    return (treated * weights).sum(axis=axis), (control * weights).sum(axis=axis), unit
-
-
 class Replicates(NamedTuple):
     """What a pilot shows of one arm against control, one entry per independent unit or block."""
 
@@ -111,7 +109,7 @@ class Replicates(NamedTuple):
 
 def replicates(panel: Panel, measure: PeriodValues, arm: str) -> Replicates:
     """The replicates of paired orders or of a fixed count: what sizing plans from (§2.1)."""
-    top, bottom, unit = _levels(panel, arm, measure.outcome)
+    top, bottom, unit = levels.levels(panel.law, panel.arms, arm, measure.outcome)
     weights = [1.0] * len(top)
     if panel.law.paired:
         chance, axis = panel.law.probability_ct, 0 if panel.law.shared else 1
@@ -127,49 +125,23 @@ def _difference(
 ) -> SwitchbackEstimate:
     """The mean contrast of the replicates and its Student-t error (§2.1)."""
     contrasts, n = top - bottom, len(top)
-    total = int(contrasts.sum())
-    spread = n * int((contrasts * contrasts).sum()) - total * total
-    centre = unit * Fraction(total, n)
+    centre = unit * Fraction(int(contrasts.sum()), n)
     point = float(centre)
     if n < 2:
         return _without(known, "too_few_repeats", point)
-    variance = unit * unit * Fraction(spread, n * n * (n - 1))
-    if variance <= held.least(unit**2 * (_square(top) + _square(bottom))) / n:
-        variance = ZERO
+    variance = levels.variance(top, bottom, unit, held)
     se = root(variance) if variance else 0.0
     if se is None:
         raise OverflowError
+    # Without spread no test is made: values all equal, a conversion without events among them,
+    # would otherwise read p = 1 and an interval of 0 to 0, which looks like proof of no effect.
     reason = None if variance else "zero_variance"
-    control = _control(contrasts, bottom, unit, held)
-    if not variance:
-        control = control._replace(var_effect=ZERO, covariance=ZERO)
-    return SwitchbackEstimate(known.method, point, centre, se, float(n - 1), reason, control)
+    return SwitchbackEstimate(known.method, point, centre, se, float(n - 1), reason)
 
 
 def _near(y: Exact, d: Exact) -> Exact:
     """A ratio's numerators, rounded as the coarser of its columns was."""
     return replace(y, coarse=max(y.coarse, d.coarse))
-
-
-def _square(values: np.ndarray) -> Fraction:
-    """The mean square of whole numbers. Each is rounded in proportion to its own size, so a few
-    large ones decide how much rounding leaves."""
-    return Fraction(int((values * values).sum()), values.size)
-
-
-def _control(contrasts: np.ndarray, levels: np.ndarray, unit: Fraction, held: Exact) -> Control:
-    """Control's level and its moments with the effect, exact: with two replicates the lift's set
-    is singular, and rounding would decide what it reads (§4.5)."""
-    n, total, below = len(levels), int(contrasts.sum()), int(levels.sum())
-    each = unit * unit / (n * n * (n - 1))
-    effect = n * int((contrasts * contrasts).sum()) - total * total
-    level = n * int((levels * levels).sum()) - below * below
-    both = n * int((contrasts * levels).sum()) - total * below
-    if each * level <= held.least(unit**2 * _square(levels)) / n:
-        level = both = 0
-    return Control(
-        unit * Fraction(below, n), float(n - 1), *(each * m for m in (effect, level, both))
-    )
 
 
 Arms = tuple[np.ndarray, np.ndarray]
@@ -200,7 +172,9 @@ def _ratio(
     paired = treated - (tops[1] * d0 - y0 * bottoms[1]) * d1**2
     variance = scale**2 * Fraction(n * int((paired * paired).sum()), (n - 1) * (d1 * d0) ** 4)
     # What is left of a numerator and of the rate times its denominator, which is as large.
-    size = sum(_square(top) / Fraction(d, n) ** 2 for top, d in zip(tops, (d1, d0), strict=True))
+    size = sum(
+        levels.square(top) / Fraction(d, n) ** 2 for top, d in zip(tops, (d1, d0), strict=True)
+    )
     least = held.least(4 * scale**2 * size) / n
     return _tested(known, centre, variance, float(n - 1), least, denominators=tuple(weak))
 

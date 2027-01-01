@@ -14,6 +14,7 @@ from increment.metrics import Metric
 from increment.numerics import rounded, scaled_root
 from increment.pilot import raised, size_of
 from increment.spec import Spec
+from increment.switchback import levels
 from increment.switchback.api import reduced
 from increment.switchback.declare import Declared, check_law, named
 from increment.switchback.estimate import estimate, replicates, window_spreads
@@ -127,14 +128,11 @@ class Baseline:
         still = Fraction(_at_least("sd", sd, 0.0)) ** 2
         if mean_control is not None:
             mean_control = check_number("mean_control", mean_control, above=0.0)
-        spread = Orders(
-            shared=law.shared,
-            noise=Noise(still, curve=(_order_weight(named_law) - 1) / (cycles or 1)),
-            chance=law.probability,
-            cycles=cycles,
-            level=mean_control,
-        )
-        spreads = dict.fromkeys(named_law.treatments, spread)
+        noise = Noise(still, curve=(_order_weight(named_law) - 1) / (cycles or 1))
+        spreads = {
+            arm: Orders(law=named_law, arm=arm, noise=noise, cycles=cycles, level=mean_control)
+            for arm in named_law.treatments
+        }
         length = _cycle_length(law)
         return cls(law=named_law, spreads=spreads, cycles=cycles, cycle_length=length)
 
@@ -164,13 +162,13 @@ class Baseline:
             tilt = treated * (1 - 2 * Fraction(rate)) / (units or 1)
             noise = Noise((control + treated) * still, tilt, curve - treated / (units or 1))
             spreads[arm] = Orders(
-                shared=law.shared,
+                law=named_law,
+                arm=arm,
                 noise=noise,
                 cycles=None if law.shared else 1,
                 by_cycle=None if law.shared else noise,
                 level=rate,
                 effects=(-rate, 1.0 - rate),
-                **_schedule(named_law, arm),
             )
         length = _cycle_length(law)
         return cls(law=named_law, spreads=spreads, units=units, cycle_length=length)
@@ -242,14 +240,6 @@ def _rate_parts(law: Law, arm: str) -> tuple[Fraction, Fraction, Fraction]:
     return Fraction(1, law.controls), Fraction(1, law.treated_periods[arm]), Fraction(0)
 
 
-def _schedule(law: Law, arm: str) -> dict[str, object]:
-    """What decides whether a schedule of paired orders or of a fixed count can be analysed."""
-    if law.paired:
-        return {"chance": law.probability_ct}
-    count = law.treated_periods[arm]
-    return {"periods": (law.controls, count, law.periods - law.controls - count)}
-
-
 # From a pilot (§1.3, §1.4)
 
 
@@ -296,7 +286,9 @@ def _orders(panel: Panel, measure: PeriodValues, arm: str) -> Orders:
         noise = _noise(contrasts, weights, least)
         if not law.shared and panel.cycles > 1:
             by_cycle = _noise(*_cycles_apart(panel, measure, arm), least, groups=repeats)
-        at, level = float(sum(contrasts) / repeats), float(sum(controls) / repeats)
+        centre = sum(contrasts) / repeats
+        paired = levels.pair_level(law, panel.arms, arm, measure.outcome)
+        at, level = float(centre), float(levels.control_level(paired, centre))
         scaled_root(noise.still or Fraction(1))
     except OverflowError:
         name, route = measure.name, f"data with {measure.name!r} divided by a power of ten"
@@ -309,14 +301,14 @@ def _orders(panel: Panel, measure: PeriodValues, arm: str) -> Orders:
         noise = _with_rate(noise, law, arm, rate, len(panel.units) if law.shared else panel.cycles)
         by_cycle = by_cycle and _with_rate(by_cycle, law, arm, rate, 1)
     return Orders(
-        shared=law.shared,
+        law=law,
+        arm=arm,
         noise=noise,
         at=at,
         cycles=None if law.shared else panel.cycles,
         by_cycle=by_cycle,
         level=level if level > 0.0 else None,
         **limits,
-        **_schedule(law, arm),
     )
 
 
@@ -363,7 +355,7 @@ def _noise(
 
 def _windows(panel: Panel, measure: PeriodValues, arm: str) -> Windows:
     """The spread of the pilot's windows about their own series' mean, by arm (§1.4)."""
-    found = estimate(panel, measure, arm)
+    found = estimate(panel, measure, arm, None)
     if found.reason == "too_few_windows":
         reason = "no unit has two windows of this arm and two of control"
         route = "a pilot with more windows per unit"

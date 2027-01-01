@@ -10,6 +10,9 @@ _TABLE = {
     ("metric",): "what was measured, by the name the metric has in the call",
     ("segment",): "the units the row is about: those with this value in the column of by=",
     ("date",): "the day the row is about, when trend= asks for one a day",
+    ("p_se",): "how exactly the p-value is known: its standard error over the drawn schedules",
+    ("next_probability", "next_units", "next_cycles"): "what the next experiment needs for this "
+    "row's interval to have an end",
     ("arm",): "the treatment arm that the row compares with control",
     ("control_arm",): "the arm that the others are compared with",
     ("control", "treatment"): "each arm's plain average, ratio or rate; where people chose for "
@@ -202,6 +205,7 @@ ADVICE = {
     "steps_unordered": "For the share of one step's users who went on to the next, name the steps "
     "in the order they happen, each after=<the step before it>; if they are not steps, check that "
     "the ratio cannot pass 1.",
+    "draws_near_level": "Read the p-value as borderline: run longer before calling the effect settled.",
     # Reasons
     "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
     "chance.",
@@ -238,8 +242,14 @@ ADVICE = {
     "missing_forecast": "Give every period a forecast, or leave out covariate=.",
     "too_few_windows": _CYCLES,
     "too_few_repeats": _CYCLES,
+    "too_few_schedules": "Run more cycles, or more units: the row's columns next_units and "
+    "next_cycles say how many.",
+    "common_schedule": "Draw the order at probability=0.5 next time: the row's column next_cycles "
+    "says with how many cycles, if more are needed.",
     "high_leverage": "Look at that unit or cluster and its covariates, or leave out covariate=.",
     # Notes
+    "power_off_test": "Read the size as the formula's: the guide has the power the test was "
+    "measured to have.",
     "single_precision": "Store the column with 64 bits where it is made: a later cast mends nothing.",
     "few_clusters": "Read a result near the edge as inconclusive.",
     "imprecise_denominator": _WAIT,

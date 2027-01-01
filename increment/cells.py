@@ -77,6 +77,9 @@ REASONS = {
     "missing_position_support": "at a position of the cycle this arm or control always or never runs",
     "too_few_windows": "no unit has two windows of this arm and two of control",
     "too_few_repeats": "too few independent units, blocks or windows for an error",
+    "too_few_schedules": "this size leaves too few other schedules for a test to reach this level",
+    "common_schedule": "the schedule drawn is so likely under its law that the effects not ruled out "
+    "have no end",
     "high_leverage": "one unit, cluster, block or window carries too much of the fit for its error "
     "to be trusted",
 }
@@ -110,8 +113,12 @@ METHODS = {
     "iptw": "units weighted by their chance of the arm they chose",
     "aipw": "such weights, and a model of the outcome",
     "dml": "models of the choice and of the outcome, both taken out",
-    "switchback_unit_t": "a switchback whose units each drew their order",
-    "switchback_block_t": "a switchback whose units share one order",
+    "switchback_unit_t": "a switchback whose units each drew their order, by Student's t",
+    "switchback_block_t": "a switchback whose units share one order, by Student's t",
+    "switchback_unit_schedule": "a switchback whose units each drew their order, tested over the "
+    "schedules its law could draw",
+    "switchback_block_schedule": "a switchback whose units share one order, tested over the "
+    "schedules its law could draw",
     "switchback_window_welch_t": "a switchback with a coin per window",
     "switchback_ratio_t": "a ratio over a switchback",
     "switchback_forecast_t": "a switchback adjusted by a forecast",
@@ -122,6 +129,10 @@ METHODS = {
 NOTES = {
     "steps_unordered": "a ratio whose numerator the measures do not say comes after its "
     "denominator",
+    "power_off_test": "a plan's power from the formula was measured away from the test's for "
+    "this law",
+    "draws_near_level": "the p-value of this row is within twice its standard error of the level, "
+    "so it is borderline",
     "not_checked": "no past experiment has checked the surrogate index behind a row",
     "checked": "past experiments have checked the surrogate index behind a row, with its gap "
     "and its spread",
@@ -185,6 +196,8 @@ NOTES = {
     "weighted_effect": "the effect is not the average over all units",
     "chances_taken_as_known": "the error leaves out that the weights were estimated",
     "approximate_t": "tests rest on few independent repeats",
+    "direction_not_settled": "the test rules out the effect it tests against, but not every effect "
+    "above and below it, so the data do not settle which way the effect goes",
     "few_windows": "an arm has few windows",
     "few_events": "the arm with fewer windows has few with an event, or few without one",
     "small_pilot": "a plan rests on the noise of few units, clusters or cycles",

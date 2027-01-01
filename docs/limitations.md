@@ -28,13 +28,17 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | a covariate, 10 users against 100 | 92% | yes |
 | a covariate with 10 stores an arm of very different sizes | 93% | yes, below 40 stores |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
-| a switchback in four stores | 87% | yes, below 20 stores |
-| the same, with the order drawn at 0.8 and not 0.5 | 59% | the same note |
+| a forecast-adjusted mean in a switchback of 8 stores at 0.8 | 85% | yes, the note names it |
+| a ratio in a switchback of 8 stores of one cycle at 0.8 | 91.4% | yes, the note says intervals can be too narrow |
 | a coin at 0.2 with an event in 1 of 20 windows | 92% | yes, below 10 windows with an event |
+| a fixed count with the arm in 1 of 4 periods, 6 stores of 6 cycles, an event in 2% against 3% of windows | 94.2% | yes, below 10 windows with an event |
+| a fixed count shared by 6 stores, the arm in 2 of 3 periods, 12 blocks, 3% against 2% | 88.5% | yes, below 10 windows with an event |
+| spend that is mostly zero, pairs drawn at 0.8, 6 stores of 6 cycles | 94.2% | no |
+| the same with a long tail (log-sd 1.5), pairs at 0.5 / 0.8 | 82.8% / 80.1% | no |
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
-Conversions with few events are not on this list: they are tested exactly and hold at every size.
+Outside switchbacks, conversions with few events are not on this list: they are tested exactly and hold at every size.
 
 [Small samples](guides/small-samples.md) says what to do in each case. Equal arms and more users help everywhere.
 
@@ -116,7 +120,11 @@ Conversions with few events are not on this list: they are tested exactly and ho
 
 - What one period leaves behind for the next is assumed to be gone after `washout`. Nothing in the result can check that.
 - The number of independent stores, cycles or windows counts, not the number of orders. One store with a schedule of pairs has nothing to be compared with.
+- A switchback's lift is relative to control's level in these stores and cycles. Against all stores that could have been drawn, its 95% interval held 94 to 95% with 8 stores of 4 cycles.
+- Where the effect differs between stores, a switchback's difference is the average over these stores: its 95% interval held that average in 96 to 99% of runs, and the average over all stores that could have run in 94 to 99% (4 to 20 stores).
+- A switchback cycle with more than 64 periods for control and an arm is tested by Student's t, not over its schedules.
 - There are no segments, looks or secondaries. Only a coin can `pass`, as the arm sizes of the other schedules cannot be checked.
+- With few windows that have an event and uneven shares of the windows, a guardrail whose margin is the true effect can pass it: in 26.0% of runs with the arm in 1 of 4 periods (6 stores of 6 cycles, 2% against 3%), and in 12.3% with a shared fixed count of 2 of 3 periods (6 stores, 12 blocks), where 5% is promised. Spend that is mostly zero does so in 7.8 to 9.6% with pairs of 6 stores, and in 22 to 25% with a long tail (log-sd 1.5, 5% against 3% of windows). Pairs, which hold even shares, pass it too often as well, though their intervals hold: in 9.4% with 12 stores of 7 cycles at 0.5 (3% against 2%) and in 9.8% with 6 of 6 at 0.8 (5% against 3%). Student's t alone did the same before; the note `few_events` names the conversions with uneven shares; pairs get no note.
 
 ### Encouragement
 

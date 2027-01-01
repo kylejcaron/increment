@@ -8,12 +8,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import timedelta
 
-from increment.cells import Note
+from increment.cells import NOTES, REASONS, Note, Test
 from increment.errors import check_number, refuse
 from increment.pilot import raised, refuse_other
+from increment.plan import first_test
 from increment.planning import Request
-from increment.switchback.api import check_judged
-from increment.switchback.planning.closed import Design, Point, Sizes
+from increment.switchback import redraw
+from increment.switchback.api import check_judged, check_levels, next_run
+from increment.switchback.planning.closed import DRAWS, Design, Orders, Point, Sizes
 from increment.switchback.planning.plan import SwitchbackPlan
 from increment.switchback.planning.spread import Baseline, baseline
 from increment.switchback.planning.unusable import (
@@ -23,9 +25,11 @@ from increment.switchback.planning.unusable import (
     least_size,
     unusable_chance,
 )
-from increment.switchback.row import FEW_WINDOWS
+from increment.switchback.row import FEW_EVENTS, FEW_WINDOWS
 
 FEW_REPEATS = 10  # units or cycles of a pilot, below which a plan says how far off it can be
+FEW_DRAWS = 8  # of paired orders, up to which the formula was measured well above the test
+FEW_UNITS = 6  # of own paired orders, below which the test finds less than the formula says
 
 __all__ = ["Baseline", "SwitchbackPlan", "baseline", "solve", "unusable_chance"]
 
@@ -56,6 +60,10 @@ def _check_request(request: Request) -> None:
         reason, route = "the baseline is a switchback's", "spec.replace(design=<the schedule>)"
         value = spec.design.kind
         refuse("conflicting_option", field="design", value=value, route=route, reason=reason)
+    # The analysis of the whole spec must run too, not only the metric that is sized.
+    arms = len(base.treatments)
+    tests = [(one, first_test(one, spec, arms).level) for one in spec.metrics or ()]
+    check_levels(spec, base.law, tests or [(metric, request.test.level)])
 
 
 def _check_metric(request: Request) -> None:
@@ -238,15 +246,97 @@ def _plan(
         lasts=_time(request.baseline.cycle_length, design[1]),
         pilot_units=request.baseline.pilot_units,
         pilot_cycles=request.baseline.pilot_cycles,
-        notes=_notes(request.baseline, point),
+        notes=_notes(request, arm, design, diff, point),
     )
 
 
-def _notes(base: Baseline, point: Point) -> tuple[Note, ...]:
-    """Cautions about a power that stands: what the formula or its baseline leaves out."""
+def _notes(
+    request: Request, arm: str, design: tuple, diff: float | None, point: Point
+) -> tuple[Note, ...]:
+    """What the next experiment needs for its test, then cautions about a power that stands: what
+    the formula or its baseline leaves out."""
+    base, spread = request.baseline, request.baseline.spreads[arm]
+    few: tuple[Note, ...] = ()
+    unreachable = False
+    # A row that keeps Student's t, and a size that no search found, have neither.
+    known = design[1] is not None and (base.law.shared or design[0] is not None)
+    if isinstance(spread, Orders) and known:
+        unreachable = not spread.level_run(Design(*design), request.test)
+        few = _few_schedules(spread, Design(*design), request.test, unreachable=unreachable)
     if point.power is None:
+        return few
+    if base.law.coin:
+        return _few_windows(point.windows)
+    off = () if unreachable else _off_test(spread, Design(*design), diff)
+    return few + off + _small_pilot(base)
+
+
+def _few_schedules(
+    spread: Orders, design: Design, test: Test, *, unreachable: bool
+) -> tuple[Note, ...]:
+    """The caution of a size whose schedules can leave a test without an answer: too few to reach
+    the level, or two units with orders of their own, which often leave an interval without an end."""
+    law, arm = spread.law, spread.arm
+    two = not law.shared and design.units == 2
+    if redraw.wide(law, arm) or not (unreachable or two):
         return ()
-    return _few_windows(point.windows) if base.law.coin else _small_pilot(base)
+    # Past the draws at which every law that is not extreme reaches its level, more add nothing.
+    cycles = min(design.cycles, DRAWS)
+    plan = redraw.advice(law, arm, design.units, cycles, test.side, test.level)
+    what = next_run(tuple(plan.values()), shared=law.shared, paired=law.paired)
+    two_units = "with two units the effects not ruled out often have no end"
+    why = REASONS["too_few_schedules"] if unreachable else two_units
+    return (Note("too_few_schedules", f"{why}: run {what}", arm=arm, details=plan),)
+
+
+def _rare(spread: Orders, design: Design, diff: float) -> float | None:
+    """Where a conversion's arm and control each expect few windows with an event, or few without
+    one, at their rates under the effect planned: the fewest so expected. None otherwise."""
+    law, rate = spread.law, -spread.effects[0]
+    if not math.isfinite(rate):  # only a rate has bounds on its effect
+        return None
+    draws = design.units * design.cycles
+    held = (1, 1) if law.paired else (law.controls, law.treated_periods[spread.arm])
+    expected = [
+        draws * periods * min(one, 1.0 - one)
+        for periods, one in zip(held, (rate, rate + diff), strict=True)
+    ]
+    return min(expected) if max(expected) < FEW_EVENTS else None
+
+
+def _off_test(spread: Orders, design: Design, diff: float) -> tuple[Note, ...]:
+    """Where the formula's power was measured more than 0.03 away from the schedule test's."""
+    law = spread.law
+    if redraw.wide(law, spread.arm):
+        return ()
+    draws = design.cycles * (1 if law.shared else design.units)
+    if law.shared:
+        off = law.uneven or design.cycles < 20
+    elif law.paired:
+        off = law.uneven or draws <= FEW_DRAWS or design.units < FEW_UNITS
+    else:  # of several arms each schedule has its own smallest p-value, and the plan a summary
+        off = len(law.treatments) > 1 or design.units < 20
+    rare = _rare(spread, design, diff)
+    if not (off or rare is not None):
+        return ()
+    details = {"probability": 0.5 if law.uneven else None}
+    few = "at so few draws the test can find far less than this plan says: see the guide's table"
+    # The schedules and Student's t must both reject: with few units they agree less often.
+    fewer = (
+        "with fewer than six units the test finds less than this plan says: see the guide's table"
+    )
+    message = NOTES["power_off_test"]
+    if rare is not None:
+        details["events"] = rare
+        message = (
+            "with so few expected events the test can find far less than this plan says: "
+            "see the guide's table"
+        )
+    elif law.paired and draws <= FEW_DRAWS:
+        message = few
+    elif law.paired and not law.shared and design.units < FEW_UNITS:
+        message = fewer
+    return (Note("power_off_test", message, details=details),)
 
 
 def _small_pilot(base: Baseline) -> tuple[Note, ...]:

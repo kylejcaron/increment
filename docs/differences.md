@@ -343,6 +343,8 @@ Both answers can be defended; the new one was chosen for the reason given.
 | analyze one unit with a schedule of its own | rows without numbers, or refused | refused: two units, a shared schedule or a coin | it has nothing to vary against |
 | ask for the chance that a fixed count gives an unusable schedule | an exact sum | an estimate, good to about half a percentage point | the sum cost more than its digits are worth |
 | run an uneven coin with few events in the rarer arm | nothing is said | a note | coverage was 92% with 4 events there |
+| read a mean or conversion under paired orders or a fixed count | Student's t | the p-value and interval of the schedules the law could have drawn; where there are too few, no interval | with four stores the t's 95% interval held the truth in 87%, and in 59% with the order drawn at 0.8 |
+| read a lift under paired orders or a fixed count | Fieller's bounds on control's average | the difference's bounds over control's level in all windows; under an uneven paired order the point moves too | a lift cannot then disagree with its difference |
 | change the log after a schedule was read | it is read again | the schedule keeps what it read | a saved schedule opens anywhere |
 | plan a switchback | for an effect in the metric's units | for a `lift=` too, and the plan says how many days it takes | |
 | have several rows for one step in a warehouse table with numbered steps, such as one per order | they are added up: its guide documents it, so this is no defect | refused, as from a dataframe: add them up in a view, or give their `time=` | a copied row would move the effect without a word |
