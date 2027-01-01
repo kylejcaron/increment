@@ -990,6 +990,19 @@ def test_a_sound_row_says_in_full_detail_only_why_its_lift_lacks_a_number(change
         assert min(mean_all - share * row.diff_lower, mean_all - share * row.diff_upper) <= 0
 
 
+def test_a_lift_with_a_negative_mean_keeps_its_point_between_its_bounds():
+    schedule = scheduled(LAWS["paired"])
+    treated = pl.col("arm").ne("a").cast(pl.Float64)
+    table = panel(schedule).with_columns(
+        y=pl.when(pl.col("y") < 1e5)
+        .then(1.0 - 4.0 * treated + (pl.col("y") - pl.col("forecast") - treated))
+        .otherwise(pl.col("y"))
+    )
+    (row,) = incr.analyze(table, design=schedule, metrics=METRICS[:1]).rows
+    assert row.lift_reason is None
+    assert row.lift_lower <= row.lift <= row.lift_upper
+
+
 NOISE = np.random.default_rng(7).normal(size=16)
 
 

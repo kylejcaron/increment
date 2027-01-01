@@ -163,7 +163,7 @@ def untested(found: SwitchbackEstimate, test: Test, law: Law) -> str | None:
 def _lift(
     found: SwitchbackEstimate, test: Test, diff: Effect | None
 ) -> tuple[Effect | None, str | None]:
-    """The effect over control's level, with the values of it that are not ruled out (§4.5, §10).
+    """The effect over control's level, with the values of it that are not ruled out (§4.5).
 
     `diff` is None for a row without a test. A coin keeps its Fieller set: its windows are not
     paired, so the lift has no single level to map the difference through.
@@ -201,7 +201,7 @@ def _mapped(
     found: SwitchbackEstimate, test: Test, diff: Effect | None
 ) -> tuple[Effect | None, str | None]:
     """Each shown end of the difference, through control's level at that end, so the lift agrees
-    with the difference; the level uses every window, as the design holds all of them (§10)."""
+    with the difference; the level uses every window, as the design holds all of them (§4.5)."""
     paired = found.paired
     level = levels.control_level(paired, found.centre)
     if level <= 0:
@@ -221,7 +221,10 @@ def _mapped(
             ends.append(float(Fraction(end) / over))
     except OverflowError:
         return None, "not_representable"
-    lift = Effect(point, None, found.df, *ends, 1.0 - test.spent())
+    lower, upper = ends
+    if paired.mean < 0:  # the level falls as the effect grows, so the map runs down
+        lower, upper = upper, lower
+    lift = Effect(point, None, found.df, lower, upper, 1.0 - test.spent())
     return lift, "one_sided" if test.opens else None
 
 

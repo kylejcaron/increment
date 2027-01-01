@@ -59,7 +59,7 @@ def pair_level(law: Law, arms: np.ndarray, arm: str, grid: Exact) -> PairedLevel
 
 def control_level(paired: PairedLevel, effect: Fraction) -> Fraction:
     """Control's level when the arm's windows sit one `effect` above it: the mean is the level plus
-    the arm's share of the effect, so the level is the mean less that share of the effect (§10)."""
+    the arm's share of the effect, so the level is the mean less that share of the effect (§4.5)."""
     return paired.mean - paired.share * effect
 
 

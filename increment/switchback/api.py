@@ -308,7 +308,7 @@ def _unsettled(rows: Sequence[Row]) -> list[Note]:
 
 def _level(found: SwitchbackEstimate) -> float | None:
     """Control's average, where the estimate comes with one that a float holds: over all windows
-    for a paired or fixed-count lift, which is what the lift divides by (§10)."""
+    for a paired or fixed-count lift, which is what the lift divides by (§4.5)."""
     if found.point is None:
         return None
     if found.paired is not None:

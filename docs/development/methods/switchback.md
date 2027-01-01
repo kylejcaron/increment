@@ -129,7 +129,7 @@ A ratio or a conversion with a forecast does not exist: it is refused (`adm:77-8
 
 A cycle with more than 64 periods for control and the arm keeps the t: a fixed-count mean in that case draws no schedule, since no 64-bit mask holds its positions, and is labelled `switchback_unit_t_approximation` (units) or `switchback_block_t` (shared blocks).
 
-**Arm levels.** Ratios, forecast adjustment and percent lift all use the exact per-replicate arm level of a column `V` (`fmet:239-275`): paired laws `L_a,i = (1/C) Σ_c ω_c V_a[i,c]` (unit) or `(1/U) Σ_u ω_b V_a[u,b]` (block); fixed count `L_T,i = S_T/(m·N)`, `L_C,i = S_C/((K−m)·N)`, `N = C` (unit) or `U` (block). `x_i = L_T,i − L_C,i`.
+**Arm levels.** Ratios and forecast adjustment use the exact per-replicate arm level of a column `V` (`fmet:239-275`); a paired or fixed-count lift divides by the window level of §4.5 instead: paired laws `L_a,i = (1/C) Σ_c ω_c V_a[i,c]` (unit) or `(1/U) Σ_u ω_b V_a[u,b]` (block); fixed count `L_T,i = S_T/(m·N)`, `L_C,i = S_C/((K−m)·N)`, `N = C` (unit) or `U` (block). `x_i = L_T,i − L_C,i`.
 
 ### 3.1 Ratio (`met:150-188`)
 
@@ -215,8 +215,8 @@ A primary is tested at `alpha / (primaries × treatment arms)`: the largest floa
 
 | Law | `μ̂_C` and moments | Cite |
 |---|---|---|
-| paired | `c_i = float(L_C,i)`; with `d_i = x_i` (floats), first-replicate shifts and `fsum`: `μ̂_C = fsum(c_1, mean(c_i − c_1))`, `S_CC`, `S_DC`; `var_a = F(M2)/(n(n−1))`, `var_c = F(S_CC)/(n(n−1))`, `cov = F(S_DC)/(n(n−1))`; `df = n−1` | `con:746-763`, `con:1412-1434` |
-| fixed count | the same from `c_i = float(L_C,i)`, `d_i = float(L_T,i − L_C,i)` | `sb:2405-2419` |
+| paired | not a Fieller set: `μ̂_C(Δ) = Ȳ − ½·Δ`, `Ȳ` the mean of every window; the lift is `Δ̂ / μ̂_C(Δ̂)`, and each end of `Δ` maps through `μ̂_C` at that end | `levels.py`, `row.py` (`_mapped`) |
+| fixed count | the same with `s = m/K`, the arm's share of the windows | `levels.py`, `row.py` (`_mapped`) |
 | window difference | exact: `μ̂_C = Σ w_s ȳ_0s`, `var_c = Σ w_s² s²_0s/n_0s`, `cov = −var_c`, `var_a = V`, `df` = the Welch dof; `μ̂_C` rounded to a float | `win:302-319`, `con:1542-1549` |
 
 First condition that applies:
