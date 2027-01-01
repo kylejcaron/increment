@@ -64,13 +64,16 @@ class Pilot:
 
 @dataclass(frozen=True, slots=True)
 class Entries:
-    """The weeks of a past table, as sums of control by day of entry."""
+    """The weeks of a past table, as sums by day of entry."""
 
     first: date | None  # the first day of entry, when the table's days are dates
     entered: int  # days from the first day of entry to the last
     weeks: int  # whole weeks observed from the first day of entry
-    # by (week, day of entry): moments, cubes and units assigned; week 0 for a window that ends
+    # control's, by (week, day of entry): moments, cubes and units assigned; week 0 for a window
+    # that ends
     sums: Mapping[tuple[int, int], tuple[Moments, Cubes, int]]
+    # with a covariate, the other arms' moments by the same keys: its slope is fitted over every arm
+    others: Mapping[str, Mapping[tuple[int, int], Moments]]
 
 
 def week_edges(span: int) -> tuple[int, ...]:
@@ -165,19 +168,23 @@ def _entries(table: UnitTable, metric: Metric, control: str) -> Entries | None:
         return None
     low = panel.exposed.min()
     edges = week_edges(int(panel.line[-1] - low) + 1)
-    sums = {}
+    arms = table.arms if metric.adjusted else (control,)
+    sums = {arm: {} for arm in arms}
     if edges:
         ends = _ends(metric)
         entry, found = table.through(metric, () if ends else [low + edge for edge in edges])
         weeks = range(1, len(edges) + 1)
         cuts = [(0, len(edges))] if ends else zip(weeks, weeks, strict=True)
-        arm = table.arm == table.arms.index(control)
         for (key, last), columns in zip(cuts, found, strict=True):
-            by_day = _by_entry(metric, entry, columns, arm, entry_cut(last, 0))
-            sums |= {(key, day): one for day, one in by_day.items()}
+            for arm, held in sums.items():
+                rows = table.arm == table.arms.index(arm)
+                by_day = _by_entry(metric, entry, columns, rows, entry_cut(last, 0))
+                held |= {(key, day): one for day, one in by_day.items()}
     label = panel.labels[0]
     first = label + timedelta(days=int(low - panel.line[0])) if isinstance(label, date) else None
-    return Entries(first, int(panel.exposed.max() - low) + 1, len(edges), sums)
+    own = sums.pop(control)
+    others = {arm: {at: one[0] for at, one in held.items()} for arm, held in sums.items()}
+    return Entries(first, int(panel.exposed.max() - low) + 1, len(edges), own, others)
 
 
 def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, object] | str:
@@ -198,8 +205,12 @@ def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, 
     try:
         _check_enough(metric, sum(held.n for held, _, _ in parts), "units")
         summed = reduce(Moments.__add__, (held for held, _, _ in parts))
-        cubes = _joined(parts, summed)
-        found = _from_moments(metric, ALONE, {ALONE: summed}, {ALONE: cubes})
+        arms = {ALONE: summed}
+        for arm, by_day in entries.others.items():
+            held = [one for (at, day), one in by_day.items() if at == key and day <= cut]
+            if held:  # an arm that had not begun is not in the table cut here
+                arms[arm] = reduce(Moments.__add__, held)
+        found = _from_moments(metric, ALONE, arms, {ALONE: _joined(parts, summed)})
     except OutOfRange as refused:
         return refused.reason
     return found | {"eligible": summed.n / sum(assigned for _, _, assigned in parts)}

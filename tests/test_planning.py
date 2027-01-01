@@ -1484,6 +1484,26 @@ def test_a_week_plans_as_the_table_cut_at_its_last_day(metric, wait):
         assert {"baseline_span", "window_not_counted"}.isdisjoint(n.code for n in found.notes)
 
 
+def test_a_week_of_an_earlier_experiment_fits_the_covariates_slope_over_every_arm():
+    """As the table cut at the week's end does; control's slope is far from treatment's here."""
+    treated = pl.col("user_id") % 2 == 1
+    table = spent_log().with_columns(
+        variant=pl.when(treated).then(pl.lit("treatment")).otherwise(pl.lit("control")),
+        spent=pl.when(treated).then("spent").otherwise(pl.col("spent") + 3 * pl.col("before")),
+    )
+    metric = incr.mean("spent", days=7, covariate="before")
+    read_as = DAILY_PLAN | {"arm": "variant", "control": "control"}
+    whole = Baseline.from_data(table, metric, **read_as)
+    cut = table.filter(pl.col("day") < START + timedelta(days=21))
+    today = Baseline.from_data(cut, metric, **read_as)
+    found = incr.power(whole, lift=0.01, traffic=WEEK, weeks=3)
+    same = incr.power(today, lift=0.01, n_total=found.n_total)
+    assert (found.power, found.pilot_units) == (
+        pytest.approx(same.power, rel=1e-9),
+        same.pilot_units,
+    )
+
+
 def bought_log(first=20, buyers=(10,) + (5,) * 7 + (3,) * 7 + (2,) * 13, to_day=28):
     """20 users enter on each of 28 days, `first` on day 1; a row on each one's day of entry.
     With `to_day` past 28, user 0 has a row of nothing on that day, so the rows run on."""
