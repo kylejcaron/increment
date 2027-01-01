@@ -44,7 +44,7 @@ Each consumer runs in its own process, as does Ossie's `ost` engine. The suite f
 | Customer C without orders, with complete coverage | Undefined AOV; not zero |
 | Revenue less store refunds when no refund matches the filter | The full revenue, 120; not undefined |
 
-An event exactly at the noon anchor is a separate **unmatched** case. Terrine's `[start, end)` window counts three A orders; Increment counts only what follows the exposure, so two. The windows also end at different times: Terrine's after 24 hours, Increment's with the calendar day. No order lies between the two. When coverage ends before the requested window, Terrine retains all three customers and reports null with `incomplete_coverage`. An Increment experiment refuses `net_revenue`, which is no ratio of two sums; the other two still calculate it.
+An event exactly at the noon anchor counts for both: three A orders in Terrine's `[start, end)` window and in Increment, where it counts since the release after 0.2.0a2. The windows end at different times: Terrine's after 24 hours, Increment's with the calendar day. No order lies between the two. When coverage ends before the requested window, Terrine retains all three customers and reports null with `incomplete_coverage`. An Increment experiment refuses `net_revenue`, which is no ratio of two sums; the other two still calculate it.
 
 The shop is also written as an [Ossie model](../examples/shop/shop.ossie.yaml) in the form that Ossie's dbt converter produces. Increment, Terrine and Malloy must give the same answers from the [metrics file that imports it](../examples/shop/imported.metrics.yaml). In the other direction, `ost` must give them from the exported shop, and Ossie's `validate.py` must accept that file.
 

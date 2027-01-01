@@ -192,7 +192,7 @@ def test_shared_shop_matches_each_known_answer_before_comparing(tmp_path, expect
     assert _ratio(terrine_parts.values()) == fact_totals["average_order_value"]
 
 
-def test_noon_anchor_is_intentionally_not_a_matched_boundary(tmp_path, expected):
+def test_an_order_at_the_noon_anchor_counts_for_both(tmp_path, expected):
     database = tmp_path / "anchor.duckdb"
     experiment = _native("increment", database, "anchor")
     temporal = _native("terrine", database, "anchor")
