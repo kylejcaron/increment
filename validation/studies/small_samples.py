@@ -112,12 +112,18 @@ def noisy_ratio(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             rounding=0.05,  # "about half" is read as within five points
             near="half zeros",
         ),
+        "150 users": Figure(
+            LIMITS, "share of rows with no interval, the same ratio with 150 per arm", "22%"
+        ),
     },
 )
 def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    rows = [_ratio(rng, 60, 0.5, 2.0) for _ in range(runs)]
-    withheld = sum(getattr(row, "lift_lower", None) is None for row in rows)
-    return {"half zeros": share(withheld, runs)}
+    found = {}
+    for key, users in (("half zeros", 60), ("150 users", 150)):
+        rows = [_ratio(rng, users, 0.5, 2.0) for _ in range(runs)]
+        withheld = sum(getattr(row, "lift_lower", None) is None for row in rows)
+        found[key] = share(withheld, runs)
+    return found
 
 
 @study(
