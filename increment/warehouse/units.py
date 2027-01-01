@@ -339,9 +339,10 @@ class UnitSteps:
             elif name in self.windows:
                 found, counts = self._value(name, units)
             elif self.uptake and name == self.uptake[0] and name in self.measures:
-                edge = units[f"edge_{self.source(self.measures[name])}"]
-                left = edge.delta(units.exposed_day, unit="day")
-                counts &= (left >= (self.uptake[1] or 0)).coalesce(False)
+                at = self.source(self.measures[name])
+                whole = 1 if self.dated[at] or self.dated_log else 0  # a date's last day is one
+                left = units[f"edge_{at}"].delta(units.exposed_day, unit="day")
+                counts &= (left >= (self.uptake[1] or whole) - whole).coalesce(False)
                 found = ibis.ifelse(counts, units[value].coalesce(0.0), _NONE)
             else:
                 found = without_nan(units[value])

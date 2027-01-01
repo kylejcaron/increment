@@ -258,6 +258,79 @@ def test_uptake_that_a_dataframe_refuses_a_table_refuses_too(took, design, con):
     assert refused[0] == refused[1]
 
 
+# user, arm, day exposed, days to take up (None: never), spend
+WEEK = [
+    ("u1", "a", 20, 6, 2.0),
+    ("u2", "a", 20, 7, 4.0),
+    ("u3", "a", 24, 6, 6.0),
+    ("u4", "a", 25, 0, 100.0),
+    ("v1", "b", 20, 0, 5.0),
+    ("v2", "b", 21, 2, 7.0),
+    ("v3", "b", 24, None, 9.0),
+    ("v4", "b", 24, 0, 11.0),
+    ("v5", "b", 25, 1, 100.0),
+]
+
+
+@pytest.mark.parametrize(
+    ("exposed_by_date", "events_by_date"),
+    [(True, True), (True, False), (False, True), (False, False)],
+)
+def test_uptake_in_7_days_counts_the_last_whole_date_where_dates_are_given(
+    exposed_by_date, events_by_date, con
+):
+    """Uptake within 7 days counts the 7th date of a window of dates; with times, the hour 7 days
+    later ends it."""
+
+    def moment(day, hour, dated):
+        return date(2025, 3, day) if dated else datetime(2025, 3, day, hour)
+
+    def table(name, rows, columns):
+        frame = pl.DataFrame(rows, schema=["user", *columns], orient="row")
+        return con.create_table(name, frame.to_arrow(), overwrite=True)
+
+    users = [(user, arm, moment(day, 15, exposed_by_date)) for user, arm, day, _, _ in WEEK]
+    last = ("zz", moment(30, 16, events_by_date))
+    took = [
+        (user, moment(day + days, 16, events_by_date))
+        for user, _, day, days, _ in WEEK
+        if days is not None
+    ]
+    paid = [(user, moment(day, 16, events_by_date), spend) for user, _, day, _, spend in WEEK]
+    data = incr.Exposures(
+        table("week_log", users, ["arm", "at"]),
+        unit="user",
+        arm="arm",
+        exposed="at",
+        start=date(2025, 3, 20),
+        end=date(2025, 3, 25),
+        observed_through=date(2025, 3, 30),
+        measures={
+            "spend": measure.total(
+                measure.Events(
+                    table("week_paid", [*paid, (*last, 0.0)], ["at", "amount"]), time="at"
+                ),
+                "amount",
+                days=3,
+            ),
+            "took": measure.occurred(
+                measure.Events(table("week_took", [*took, last], ["at"]), time="at")
+            ),
+        },
+    )
+    design = incr.Encouragement(uptake="took", uptake_days=7, exclusion="it says nothing else")
+    found = incr.analyze(data, metrics=[incr.mean("spend")], control="a", design=design)
+    uptake, itt = found.row(estimand="uptake"), found.row(estimand="itt")
+    if exposed_by_date or events_by_date:
+        units, share, gain, spend = (3, 4), 2 / 3, 1 / 12, 4.0
+    else:
+        units, share, gain, spend = (2, 2), 0.5, 0.5, 3.0
+    assert (uptake.n_control, uptake.n_treatment) == units
+    assert uptake.control == pytest.approx(share)
+    assert uptake.effect == pytest.approx(gain)
+    assert itt.control == pytest.approx(spend)
+
+
 @pytest.mark.parametrize(
     ("trend", "by"),
     [
