@@ -93,7 +93,7 @@ def _check_design(spec: Spec) -> None:
     design = spec.design
     if len(design.allocation) < 2:
         shares = "allocation={'<control>': 0.5, '<a treatment arm>': 0.5}"
-        route = f"design=incr.{type(design).__name__}({shares})"
+        route = f"design=incr.{type(design).__name__}(..., allocation={shares})"
         reason = "a look compares a treatment arm with control"
         _refuse("allocation", ", ".join(map(str, design.allocation)), route, reason)
     if design.cluster is not None:
