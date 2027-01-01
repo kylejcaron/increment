@@ -119,7 +119,7 @@ def entries(data: object, spec: Spec) -> tuple | None:
     offsets = week_edges(max(days, WEEK))
     # A trigger can fire after a week's end, so its units are read week by week too.
     ends = data.trigger is None and all(one.after is not None for one in measures)
-    stacked = _stacked(source, metric, offsets, ends=ends)
+    stacked = _stacked(source, metric, measures, offsets, ends=ends)
     cubed = metric.kind != "conversion"
     sums = Sums(
         source.query,
@@ -153,7 +153,9 @@ def entries(data: object, spec: Spec) -> tuple | None:
     return _read_weeks(data, source, sums, measures, by_part, ends=ends, most=len(offsets))
 
 
-def _stacked(source: "_Exposed", metric: Metric, offsets: Sequence[int], *, ends: bool) -> object:
+def _stacked(
+    source: "_Exposed", metric: Metric, measures: Sequence, offsets: Sequence[int], *, ends: bool
+) -> object:
     """The units of every week one under another, each with its day of entry, 1 being `start`, its
     week, and the metric's values as of that week's end.
     """
@@ -169,7 +171,10 @@ def _stacked(source: "_Exposed", metric: Metric, offsets: Sequence[int], *, ends
         return rows.select("arm", "counted", "value_entered", *columns, value_week=week)
     copies = []
     for w, offset in enumerate(offsets, 1):
-        rows = units.filter(units.value_entered <= offset + 1)
+        # A week that a table is not complete for is not read.
+        end = ibis.literal(start + timedelta(offset))
+        complete = [units[f"edge_{source.found.source(one)}"] >= end for one in measures]
+        rows = units.filter(units.value_entered <= offset + 1, *complete)
         own = {
             f"{word}_{name}": rows[f"{word}_{name}_{w}"]
             for name in metric.measured

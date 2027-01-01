@@ -1889,6 +1889,44 @@ def test_a_log_whose_entry_ends_before_its_rows_reads_no_week_past_it():
 
 
 @pytest.mark.integration
+def test_a_weeks_eligible_share_counts_the_triggers_that_fired_by_its_end():
+    """20 users enter a day; ids of one parity are seen that day, the others 10 days later. By the
+    end of week 2, of the 160 of days 1 to 8, 80 are seen and measured, and 40 more are seen but
+    still waiting: 120 of 160 are picked."""
+    unit = np.arange(20 * 28)
+    users = pl.DataFrame({"user_id": unit, "entered": unit // 20}).with_columns(
+        exposed_on=pl.lit(START) + pl.duration(days="entered"), arm=pl.lit("all")
+    )
+    seen = users.with_columns(
+        ts=pl.col("exposed_on").cast(pl.Datetime)
+        + pl.duration(days=10 * (pl.col("user_id") % 2), hours=12)
+    ).select("user_id", "ts")
+    paid = seen.with_columns(spent=1.0 + pl.col("user_id") % 5)
+    con = connect()
+    data = incr.Exposures(
+        con.create_table("users", users.drop("entered").to_arrow()),
+        unit="user_id",
+        arm="arm",
+        exposed="exposed_on",
+        start=START,
+        observed_through=START + timedelta(days=41),
+        trigger=incr.measure.occurred(
+            incr.measure.Events(con.create_table("seen", seen.to_arrow()), time="ts")
+        ),
+        measures={
+            "spent": incr.measure.total(
+                incr.measure.Events(con.create_table("paid", paid.to_arrow()), time="ts"),
+                "spent",
+                days=7,
+            )
+        },
+    )
+    baseline = Baseline.from_data(data, incr.mean("spent"), control="all")
+    plan = incr.power(baseline, lift=0.1, traffic=WEEK, weeks=2)
+    assert (plan.pilot_units, plan.eligible_control) == (80, round(0.75 * plan.n_control))
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("picked", [1.0, 0.5])
 def test_clusters_still_waiting_are_not_clusters_without_a_value(picked):
     """Of 80 shops of 40 users, half of whom are triggered, the last 30 started too late."""

@@ -253,7 +253,7 @@ def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, 
     except OutOfRange as refused:
         return refused.reason
     assigned, picked, over = map(sum, zip(*(counts for _, _, counts in days), strict=True))
-    return found | {"eligible": picked / assigned * (summed.n / max(over, summed.n))}
+    return found | {"eligible": _share(assigned, picked, over, summed.n)}
 
 
 def _joined(parts: Sequence[tuple[Moments, Cubes]], summed: Moments) -> Cubes:
@@ -537,7 +537,12 @@ def _eligible(metric: Metric, control: str, valued: int, source: Summary | UnitT
     every = source.arms.units[control]
     picked = every if source.trigger is None else source.trigger.arms.units[control]
     over = picked - source.waiting.get(Slice(metric.name, control), 0)
-    return picked / every * (valued / max(over, valued))
+    return _share(every, picked, over, valued)
+
+
+def _share(assigned: int, picked: int, over: int, valued: int) -> float:
+    """The share a trigger picks, times the share with a value of those whose window is over."""
+    return picked / assigned * (valued / max(over, valued))
 
 
 def _shares(
