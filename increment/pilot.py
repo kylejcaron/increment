@@ -117,13 +117,13 @@ def _by_entry(
     metric: Metric,
     entry: np.ndarray,
     columns: Mapping[str, np.ndarray],
-    control: np.ndarray,
+    of_arm: np.ndarray,
     edge_day: int,
 ) -> dict[int, tuple[Moments, Cubes, int]]:
-    """By day of entry up to `edge_day`: the moments and cubes of control's units with a value, and
+    """By day of entry up to `edge_day`: the moments and cubes of one arm's units with a value, and
     its units assigned. These sums are added as they come, not correctly rounded.
     """
-    rows = np.flatnonzero(control & (entry <= edge_day))
+    rows = np.flatnonzero(of_arm & (entry <= edge_day))
     assigned = np.bincount(entry[rows], minlength=edge_day + 1)
     rows = rows[~np.isnan(columns[metric.outcome][rows])]
     day = entry[rows]
