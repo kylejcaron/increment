@@ -411,7 +411,7 @@ class _UnitStatement:
             for by in (None, *self.by):
                 trends[trend, by] = self.sums.moments(rows, by)
         splits = {by: self.sums.moments(whole, by) for by in self.by}
-        if self.cluster is not None:  # empty parts where no request keeps rows
+        if self.cluster is not None:
             sums |= self.sums.of_clusters(parts["clusters_0"], None)
             for at, by in enumerate(self.by, 1):
                 splits[by] |= self.sums.of_clusters(parts[f"clusters_{at}"], by)

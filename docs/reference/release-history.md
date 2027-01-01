@@ -4,6 +4,8 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- **A warehouse summary counts a cluster once in every row.** It touches you if you summarized a table in DuckDB or PostgreSQL with clusters and `by=`, and a cluster had units in more than one segment: the whole row and each `by=` row counted it once per segment, so their df and intervals were wrong. In a test with 8 clusters over 5 regions, the whole row said 19 df where 3 is right. A summary of a table now gives the rows a dataframe gives. A summary without `by=`, a summary without clusters, and `incr.analyze` of a table keep their numbers.
+
 - `covariate=` now works where whole clusters were assigned, with numbers, from a table and a warehouse; a summary keeps each cluster's row for such a metric. Nothing that answered before gives another number.
 - **A covariate of one value with gaps is constant, as from a warehouse.** It touches you if you analyzed a dataframe with `covariate_missing="mean"` or `"zero"` whose covariate had one value once its gaps were filled, and whole clusters were assigned: beside another covariate, a row that gave `zero_variance` now gives its effect, with the note `constant_covariate`. No other number changes.
 

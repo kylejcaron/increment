@@ -405,6 +405,18 @@ def test_a_summary_made_in_the_warehouse_serves_every_split(con):
         assert_same(incr.analyze(summary, by=by, **given), expected, but=("skewed_segments",))
 
 
+def test_a_clustered_summary_counts_each_cluster_once_in_every_row(con):
+    given = {
+        "metrics": [MEAN, incr.conversion("often")],
+        "control": "a",
+        "design": incr.Randomized(cluster="shop"),
+    }
+    summary = incr.summarize(con.table("users"), arm="arm", by=["plan_known", "plan"], **given)
+    for by in (None, "plan_known", "plan"):
+        expected = incr.analyze(USERS, arm="arm", by=by, **given)
+        assert_same(incr.analyze(summary, by=by, **given), expected, but=("skewed_segments",))
+
+
 @pytest.mark.parametrize("call", [incr.analyze, incr.summarize])
 @pytest.mark.parametrize(
     "metric",
