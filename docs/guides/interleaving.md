@@ -99,7 +99,7 @@ shape: (6, 3)
 `credit.to_frame()` is the table for `incr.analyze`, and `credit.first_picks` goes into `incr.Interleaved`. `cat` clicked nothing and stays in with 0, so the means are not too high.
 
 - **On an item of no ranker:** the click on `c` counts for nobody.
-- **Name no shown list:** the user's click has a request and item that are in no list you logged.
+- **In no shown list:** the click's request and item are in no list you logged, or in a list left out. For an order, this is said of its last click.
 - **Lists left out:** a list that puts one item two ways, or two items in one place, is not counted. Find the fault in your log first.
 - A list logged twice counts once. A click logged twice counts twice, so remove repeats first.
 - For other column names give `item=`, `request=` or `time=`. The tables are dataframes of one library, or all in a warehouse.

@@ -74,7 +74,7 @@ OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "method":
 OUTCOMES = ("credited", "nobody", "no_list", "no_click", "too_late")
 CREDIT_NOTES = (
     ("nobody", "on an item of no ranker"),
-    ("no_list", "name no shown list"),
+    ("no_list", "in no shown list"),
     ("no_click", "with no click of their own behind them"),
 )
 DELAYS = {
