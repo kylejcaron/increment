@@ -182,12 +182,14 @@ class BanditWeights:
         lib = library(backend) if backend is not None else str(source)
         if lib == str(source):
             return table.to_native()
-        converters = {
-            "polars": table.to_polars,
-            "pandas": table.to_pandas,
-            "pyarrow": table.to_arrow,
-        }
-        return converters[lib]()
+        columns = {name: _plain(table[name]) for name in table.columns}
+        return nw.from_dict(columns, backend=lib).to_native()
+
+
+def _plain(column: nw.Series) -> list:
+    """The column's values as Python values, each missing one as None."""
+    nulls = column.is_null().to_list()
+    return [None if null else value for value, null in zip(column.to_list(), nulls, strict=True)]
 
 
 def _values_of(group: BanditWeights, values: str) -> dict[str, float | None]:

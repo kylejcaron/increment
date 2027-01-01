@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import sys
 import warnings
 from decimal import Decimal
 from fractions import Fraction
@@ -998,6 +999,33 @@ def test_converting_units_to_pandas_keeps_missing_cells_missing():
     assert pd.isna(table["id"].tolist()[1])
     assert pd.isna(table["plan"].tolist()[1])
     assert table["a"].tolist()[1] == shares_from(160, 160, 400)["a"]
+
+
+def test_converting_pandas_units_to_polars_needs_no_pyarrow(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pyarrow", None)
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    units = pd.DataFrame(
+        {
+            "id": pd.array([7, None], dtype="Int64"),
+            "plan": pd.array(["pro", None], dtype="string"),
+        }
+    )
+
+    table = w.to_frame(units, backend="polars")
+
+    assert isinstance(table, pl.DataFrame)
+    assert table["segment"].to_list() == ["plan=pro", ""]
+    assert table["id"].to_list() == [7, None]
+    assert table["plan"].to_list() == ["pro", None]
+
+
+def test_converting_a_units_table_with_an_index_keeps_only_its_columns():
+    w = bandit_weights(FLIPPED, **SAID, vary_by=["plan"])
+    units = pd.DataFrame({"id": [7, 8], "plan": ["pro", "free"]}, index=[5, 9])
+
+    table = w.to_frame(units, backend="pyarrow")
+
+    assert table.column_names == ["id", "plan", "segment", "a", "b"]
 
 
 def test_the_table_is_in_the_library_of_units_unless_backend_names_another():
