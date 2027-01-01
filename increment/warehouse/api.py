@@ -714,6 +714,8 @@ class _Exposed(_UnitStatement):
                 continue
             one = self.data.measures.get(name)
             if one is None:
+                if name not in self.data.table.columns:
+                    continue  # no such name: the reader refuses it with the names there are
                 route = f"{written(metric)} without {field}=, or a measure made with {spelled}"
                 reason = f"{name!r} is a column of the log, which has no window"
                 refuse("conflicting_option", field=field, value=value, route=route, reason=reason)

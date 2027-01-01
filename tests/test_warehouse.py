@@ -640,6 +640,18 @@ def test_a_window_on_a_column_of_the_log_is_refused_not_dropped(metric, field, c
     assert "spent" in caught.value.route
 
 
+@pytest.mark.parametrize(
+    "metric",
+    [incr.mean("revneue", days=7), incr.retention("revneue", band=(7, 14))],
+    ids=["days", "band"],
+)
+def test_a_window_on_a_misspelled_name_is_the_unknown_column_refusal(metric, logs):
+    """A name that is neither a measure nor a column is the reader's to refuse."""
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(exposures(logs, {}), control="a", metrics=[metric])
+    assert caught.value.code == "unknown_column"
+
+
 def test_a_band_the_metric_asks_that_the_measure_does_not_have_is_refused(logs):
     """The refusal names both bands."""
     measures = {"r": measure.occurred(logs[1], band=(7, 14))}
