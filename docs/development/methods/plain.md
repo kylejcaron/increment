@@ -290,6 +290,8 @@ These codes are local to a cell; **every other refusal stops the whole run**, wh
 
 For each arm, `rel` is the standard error of the mean denominator over that mean (§10; with one covariate the adjusted one of cuped §10.1). A ratio's row is withheld when `rel · T(tail, n − 1) >= 1` in either arm, `tail` being that of the row's own lift interval: where Fieller's set for that arm's ratio has no end. The row shows the arm values and the points (no lift where §6.1 withholds it), no ends, no p-value and the reason `weak_denominator`; this comes before §6.1's failure.
 
+A withheld row carries none of the denominator notes of §10: they are about an interval that is not shown.
+
 **Limits.** It does not make every shown interval hold: at 60 units an arm, half of them zeros and the rest log-normal(0, 2), about half of rows are withheld (`validation/studies/small_samples.py`), and the rest still cover less than promised. Rows over clusters and regression-adjusted rows have rules of their own.
 
 ## 7. Refusals
