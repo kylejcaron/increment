@@ -6,7 +6,6 @@ tenth. The weights fitted again say whether the same columns still carry the out
 
 import math
 from dataclasses import dataclass
-from itertools import compress
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -18,7 +17,6 @@ from increment.surrogate.index import (
     MISSING,
     Index,
     Tenth,
-    constant_columns,
     fit_rows,
     rank_keys,
     read_rows,
@@ -29,13 +27,10 @@ from increment.tables import Piece, Printed, as_frame, as_text
 REASONS = {
     "fitted_on_these_users": "these are the users the index was fitted on, so they agree with it",
     "refit_refused": (
-        "these users cannot support the weights fitted again, so only the level and tenths show"
+        "these users cannot support the weights fitted again, as where a column is the same for all "
+        "of them, so only the level and tenths show"
     ),
     "nonpositive_index_mean": "the index's mean over these users is zero or below, so no level",
-    "constant_among_users": (
-        "a column is the same for every one of these users, so its weight and the constant "
-        "beside it are not compared"
-    ),
 }
 
 
@@ -112,10 +107,9 @@ class UsersCheck(Printed):
         ]
         lines += [REASONS[why] for why in dict.fromkeys(one.reason for one in self.weights) if why]
         if compared:
-            with_constant = "" if self.weights[0].change is None else ", the constant included"
             lines.append(
                 f"the change's {label} interval leaves out zero in {beyond} of {compared} "
-                f"numbers{with_constant}; by chance about {self.alpha:.0%} of them would"
+                f"numbers, the constant included; by chance about {self.alpha:.0%} of them would"
             )
         lines += ["", "users in tenths of the index: mean outcome beside mean index"]
         lines.append(as_text(self.tenths, ("users", "index", "outcome")))
@@ -136,19 +130,15 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
     y, x, left_out = read_rows(
         users, index.outcome, index.short_term, index.covariate, missing, "users"
     )
-    # A column the same for every user cannot be fitted again beside the constant; with fewer than
-    # two users none is judged, and the refit names the columns it cannot make.
-    free = ~constant_columns(x) if len(y) > 1 else np.ones(x.shape[1], dtype=bool)
-    columns = tuple(compress(index.columns, free))
-    short = int(free[: len(index.short_term)].sum())
     again = None
     try:
-        again = fit_rows(y, x[:, free], index.outcome, columns, short, argument="users")
+        short = len(index.short_term)
+        again = fit_rows(y, x, index.outcome, index.columns, short, argument="users")
     except IncrementError as refused:
         if refused.field == "users":  # too few of them, as `fit` refuses them
             raise
     i = index.constant + x @ np.array(index.weights)
-    if again is not None and free.all() and index.units == len(y):
+    if again is not None and index.units == len(y):
         # Compared as predictions: weights that differ only in rounding predict alike.
         if np.abs(again.constant + x @ again.weights - i).max() <= 1e-9 * np.abs(i).max():
             return UsersCheck(index.outcome, len(y), left_out, reason="fitted_on_these_users")
@@ -166,16 +156,11 @@ def check_users(index: Index, users: Any, *, missing: str = "refuse") -> UsersCh
         reason = "nonpositive_index_mean"
 
     refit = {} if again is None else {one.column: one for one in again._weighted()}
-    dropped = set(compress(index.columns, ~free))
-    if dropped and refit:  # beside fewer columns the constant is another number, not compared
-        del refit["(constant)"]
-        dropped.add("(constant)")
     weights = []
     for own in index._weighted():
         one = refit.get(own.column)
         if one is None:
-            why = "constant_among_users" if own.column in dropped else "refit_refused"
-            weights.append(WeightChange(own.column, own.weight, reason=why))
+            weights.append(WeightChange(own.column, own.weight, reason="refit_refused"))
         else:
             change, error = one.weight - own.weight, math.hypot(own.se, one.se)
             weights.append(WeightChange(own.column, own.weight, one.weight, change, error))

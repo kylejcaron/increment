@@ -161,17 +161,14 @@ The users are a table `u` with the outcome and the index's columns. Index `i = c
 As many users as it was fitted on, whose weights fitted again predict what the index does to nine
 digits, are the fitted ones: named as such, with no level.
 
-- Each column that is the same for every user, within rounding (`constant_columns`, as the index
-  judges it), is dropped from the refit. Its own weight comes back with no change and the reason
-  `constant_among_users`, and so does the constant when any column is dropped.
 - Level: `r = mean(y) / mean(i) - 1`. Its error is `sqrt(v + (1+r)² a'Va) / mean(i)`, where
   `v = var(y - (1+r) i) / n` and `a = (1, mean(x) - index means)`, `V` the index's covariance.
   A mean index of zero or below gives no level.
 - Change of a weight: `again - own`; its error `sqrt(var_again + var_index)`, each variance with
   the constant taken at zero of the columns, as the index holds them.
-- A refit the users cannot support (collinear columns, a weight one user decides, a constant
-  outcome) leaves the other weights with no change and the reason `refit_refused`. Too few users are
-  refused.
+- A refit the users cannot support (a column the same for all of them, within rounding as the
+  index judges it, collinear columns, a weight one user decides, a constant outcome) leaves every
+  weight with no change and the reason `refit_refused`. Too few users are refused.
 - Tenths: the index's, by the rank of §3.
 
 ## 5. What segments and summaries answer

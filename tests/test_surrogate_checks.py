@@ -276,20 +276,11 @@ def test_tenths_rank_users_by_the_index_and_rounding_splits_none():
 NOISY = pl.when(pl.int_range(pl.len()) % 2 == 0).then(0.1 + 0.2).otherwise(0.3)  # one value
 
 
-@pytest.mark.parametrize(
-    ("changes", "constant", "refused"),
-    [
-        ({"x": NOISY}, ["(constant)", "x"], []),
-        ({"s2": 2 * pl.col("s1"), "x": pl.lit(1.0)}, ["x"], ["(constant)", "s1", "s2"]),
-    ],
-)
-def test_weights_that_cannot_be_fitted_again_keep_level_and_tenths(changes, constant, refused):
+@pytest.mark.parametrize("changes", [{"x": NOISY}, {"s2": 2 * pl.col("s1")}])
+def test_weights_that_cannot_be_fitted_again_keep_level_and_tenths(changes):
     found = _checked(**changes)
     assert found.level is not None and sum(one.users for one in found.tenths) == 4000
-    why = dict.fromkeys(constant, "constant_among_users") | dict.fromkeys(refused, "refit_refused")
-    for one in found.weights:
-        assert one.reason == why.get(one.column)
-        assert (one.change is None) is (one.column in why)
+    assert [(one.change, one.reason) for one in found.weights] == [(None, "refit_refused")] * 4
 
 
 @pytest.mark.parametrize("by", [-1.0, 0.0])
