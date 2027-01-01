@@ -511,6 +511,7 @@ def test_a_summary_made_in_the_warehouse_serves_every_split(con):
         assert_same(incr.analyze(summary, by=by, **given), expected, but=("skewed_segments",))
 
 
+@pytest.mark.cloud
 def test_a_clustered_summary_counts_each_cluster_once_in_every_row(con):
     given = {
         "metrics": [MEAN, incr.conversion("often")],
