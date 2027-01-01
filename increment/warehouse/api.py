@@ -780,14 +780,16 @@ class _Exposed(_UnitStatement):
         return tuple(first + timedelta(days=n) for n in range(span))
 
     def edge(self, metric: Metric) -> date | None:
-        """The last day a metric's windows are judged on: the earliest edge of its steps' tables."""
-        edges = []
+        """The last day a metric's windows are judged on; none while a step's chain is unknown."""
+        days = []
         for name in metric.columns:
             one = self.data.measures.get(name)
+            chain = []
             while one is not None and is_outcome(one):
-                edges.append(self.fact[f"edge_{self.found.source(one)}"])
+                chain.append(self.fact[f"edge_{self.found.source(one)}"])
                 one = self.data.measures.get(one.follows) if one.follows else None
-        return min(filter(None, edges), default=None)
+            days.append(None if None in chain else min(chain, default=None))
+        return min(filter(None, days), default=None)
 
     def trigger(self) -> Trigger | None:
         said = self.data

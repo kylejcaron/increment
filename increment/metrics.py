@@ -104,6 +104,7 @@ class Metric:
     def __repr__(self) -> str:
         """The call that makes it."""
         call = as_call(self)
+        call.pop("follows", None)  # conversion() takes no follows=; the funnel that made it does
         if len(self.covariates) == 1:
             call["covariate"] = self.covariates[0]
         if self.band is not None and self.band[1] is None:
