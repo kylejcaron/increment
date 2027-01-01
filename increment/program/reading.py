@@ -108,11 +108,12 @@ def _one(
     notes: tuple[str, ...],
 ) -> ExperimentEstimate:
     """The estimate of one scale. A row with looks is always read plain, and gives its own reason
-    only where it has no point on either scale."""
+    only where it has no point on either scale and its arms give no estimate on this one."""
     found = pool.estimate(row, scale)
     reason = None
     if looks:
-        reason = row.reason if row.lift is None and row.diff is None else None
+        no_point = row.lift is None and row.diff is None
+        reason = row.reason if no_point and isinstance(_plain(row, scale), str) else None
     elif found is None:
         reason = _lost(row, scale, "no_error_on_scale")
     if reason is None and long_term:

@@ -47,17 +47,23 @@ def case(name, source, *, metric="y", arm=None, both=None, **scales):
     return pytest.param(source, metric, arm, scales or {"lift": both, "diff": both}, id=name)
 
 
-def no_control_conversions():
-    """200 users an arm; nobody in control converts and 9 in treatment do. Analysed once."""
+def no_control_conversions(**options):
+    """200 users an arm; nobody in control converts and 9 in treatment do. Analysed with options."""
     frame = pl.DataFrame(
         {
             "user": [f"u{i}" for i in range(400)],
+            "day": [1] * 400,
             "variant": ["a"] * 200 + ["t"] * 200,
             "bought": [False] * 200 + [i < 9 for i in range(200)],
         }
     )
     return incr.analyze(
-        frame, metrics=[incr.conversion("bought")], unit="user", arm="variant", control="a"
+        frame,
+        metrics=[incr.conversion("bought")],
+        unit="user",
+        arm="variant",
+        control="a",
+        **options,
     )
 
 
@@ -155,6 +161,24 @@ CASES = [
         metric="bought",
         lift={"y": None, "reason": "nonpositive_mean"},
         diff={"y": 9 / 200, "v": 0.045 * 0.955 / 199, "df": 199, "reason": None},
+    ),
+    case(
+        "conversion-nobody-in-control-at-a-look",
+        no_control_conversions(
+            sequential=incr.Sequential(method="exact"),
+            design=incr.Randomized(allocation={"a": 0.5, "t": 0.5}, scheme="independent"),
+            exposed="day",
+        ),
+        metric="bought",
+        lift={"y": None, "reason": "nonpositive_mean"},
+        diff={
+            "y": 9 / 200,
+            "v": 0.045 * 0.955 / 199,
+            "df": 199,
+            "plain": True,
+            "monitored": True,
+            "reason": None,
+        },
     ),
     case(
         "two-treatment-arms-without-arm",
