@@ -128,7 +128,8 @@ class Sums:
                 count = used.count(where=used[f"has{m}"])
                 for j, k in combinations_with_replacement(range(len(size)), 2):
                     centres[f"k{m}_{k}_{j}"] = anchor(count, size[j], size[k])
-        by = ["arm", *(f"value_{name}" for name in self.centred), *keys[len(self.splits) + 1 :]]
+        centred = self.centred if names is None else names
+        by = ["arm", *(f"value_{name}" for name in centred), *keys[len(splits) + 1 :]]
         centres = self.query.step(f"{part}_centres", used.group_by(by).aggregate(**centres))
         same = [used[key].identical_to(centres[key]) for key in by]
         found = used.join(centres, same, rname="{name}_right")
