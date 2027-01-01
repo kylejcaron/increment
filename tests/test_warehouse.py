@@ -351,6 +351,7 @@ IN_CLOUDS = (
     "plain",
     "segments with nulls",
     "clusters by segment",
+    "clusters with covariates",
     "one covariate by segment",
     "gaps in a covariate",
     "limits",
