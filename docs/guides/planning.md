@@ -85,7 +85,7 @@ Plan(n_total=138854, n_control=69427, n_treatment=69427, lift=0.05 (+5%), power=
 
 `icc` says how alike the users of one store are; what counts is the number of stores, more than of users. With few stores in the pilot the answer is rough. It more often asks for too many than for too few, because the spread is raised for what a small pilot cannot know. A plan from fewer than 30 stores carries the note `small_pilot`, and `plan.notes` says how far off it can be.
 
-The refund guardrail is sized for the test of the difference; the same loss written as a `margin_lift=` is another test with another size. With an effect to find, the plan shows it as a `lift` and, as `diff`, in the metric's units.
+The refund guardrail is sized for the test of the difference; the same loss written as a `margin_lift=` is another test with another size. The plan shows the effect as a `lift` and, as `diff`, in the metric's units.
 
 **A monitored experiment.** With looks in the spec you get two sizes: the most you may need, and what you will need on average because you may stop early.
 
