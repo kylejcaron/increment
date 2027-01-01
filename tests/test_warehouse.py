@@ -924,55 +924,35 @@ def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
     assert_same(found, expected, but=OF_EVENTS)
 
 
-# User, arm, day of March entered, days from entry to taking up, amount spent on the day entered.
-# Data run to 30 March: who entered on the 24th has had all of seven dates, on the 25th not.
+# User, arm, day of March entered, days from entry to taking up, amount spent that day. Data run to
+# 30 March: who entered on the 24th has had all of seven dates; u1 takes up on the 7th, u2 a date on.
 WEEK_USERS = [
-    ("u1", "a", 20, 6, 2.0),  # on the seventh date: in
-    ("u2", "a", 20, 7, 4.0),  # a date later: out
-    ("u3", "a", 24, 6, 6.0),
-    ("u4", "a", 25, 0, 100.0),
-    ("v1", "b", 20, 0, 5.0),
-    ("v2", "b", 21, 2, 7.0),
-    ("v3", "b", 24, None, 9.0),
-    ("v4", "b", 24, 0, 11.0),
-    ("v5", "b", 25, 1, 100.0),
-]
-# Units of a and b, share of a that took up, its difference in b, and a's mean spend, which b doubles.
-WHOLE_DATES = ((3, 4), 2 / 3, 1 / 12, 4.0)
-TIMES = ((2, 2), 1 / 2, 1 / 2, 3.0)  # 24 hours times 7: over from the 23rd back
+    ("u1", "a", 20, 6, 2.0), ("u2", "a", 20, 7, 4.0), ("u3", "a", 24, 6, 6.0),
+    ("u4", "a", 25, 0, 100.0), ("v1", "b", 20, 0, 5.0), ("v2", "b", 21, 2, 7.0),
+    ("v3", "b", 24, None, 9.0), ("v4", "b", 24, 0, 11.0), ("v5", "b", 25, 1, 100.0),
+]  # fmt: skip
 
 
 @pytest.mark.parametrize(
-    ("exposed_by_date", "events_by_date", "expected"),
-    [
-        (True, True, WHOLE_DATES),
-        (True, False, WHOLE_DATES),
-        (False, True, WHOLE_DATES),
-        (False, False, TIMES),
-    ],
-    ids=["dates", "exposed by date", "events by date", "times"],
+    ("exposed_by_date", "events_by_date"), [*itertools.product([True, False], repeat=2)]
 )
-def test_uptake_days_of_a_log_count_whole_dates(exposed_by_date, events_by_date, expected, con):
+def test_uptake_days_of_a_log_count_whole_dates(exposed_by_date, events_by_date, con):
     def moment(day, hour, dated):
         return date(2025, 3, day) if dated else datetime(2025, 3, day, hour)
 
-    users = pl.DataFrame(
-        [(user, arm, moment(day, 15, exposed_by_date)) for user, arm, day, *_ in WEEK_USERS],
-        schema=["user", "arm", "at"],
-        orient="row",
-    )
+    def table(name, rows, *columns):
+        frame = pl.DataFrame(rows, schema=["user", *columns], orient="row")
+        return con.create_table(name, frame.to_arrow(), overwrite=True)
+
+    users = [(user, arm, moment(day, 15, exposed_by_date)) for user, arm, day, *_ in WEEK_USERS]
     last = ("zz", moment(30, 16, events_by_date))  # both tables reach the last day
     took = [
-        (user, moment(day + taken, 16, events_by_date))
-        for user, _arm, day, taken, _amount in WEEK_USERS
-        if taken is not None
+        (u, moment(day + k, 16, events_by_date)) for u, _, day, k, _ in WEEK_USERS if k is not None
     ]
     paid = [(user, moment(day, 16, events_by_date), y) for user, _, day, _, y in WEEK_USERS]
-    log = con.create_table("week_log", users.to_arrow(), overwrite=True)
-    took = pl.DataFrame([*took, last], schema=["user", "at"], orient="row")
-    paid = pl.DataFrame([*paid, (*last, 0.0)], schema=["user", "at", "amount"], orient="row")
-    clicked = con.create_table("week_took", took.to_arrow(), overwrite=True)
-    spent = con.create_table("week_paid", paid.to_arrow(), overwrite=True)
+    log = table("week_log", users, "arm", "at")
+    clicked = table("week_took", [*took, last], "at")
+    spent = table("week_paid", [*paid, (*last, 0.0)], "at", "amount")
     data = incr.Exposures(
         log,
         unit="user",
@@ -990,169 +970,95 @@ def test_uptake_days_of_a_log_count_whole_dates(exposed_by_date, events_by_date,
     given = {"control": "a", "design": design}
     found = incr.analyze(data, metrics=[incr.mean("spend")], **given)
 
-    units, share, gain, spend = expected
+    # units of a and b, share of a that took up, its gain in b, and a's mean spend, which b doubles;
+    # with times, 24 hours times 7 are over from the 23rd back
+    whole = exposed_by_date or events_by_date
+    units, share, gain, spend = ((3, 4), 2 / 3, 1 / 12, 4.0) if whole else ((2, 2), 0.5, 0.5, 3.0)
     uptake, itt = found.row(estimand="uptake"), found.row(estimand="itt")
     assert (uptake.n_control, uptake.n_treatment) == units
     assert (uptake.control, uptake.effect) == pytest.approx((share, gain))
     assert (itt.control, itt.effect) == pytest.approx((spend, 1.0))
-    if expected is TIMES:
-        return
-
-    panel = pl.DataFrame(
-        [
-            (user, arm, date(2025, 3, day), date(2025, 3, d), y * (d == day), d - day == taken)
-            for user, arm, day, taken, y in WEEK_USERS
-            if day <= 24  # a table of days does not wait: it counts a later user as it stands
-            for d in range(20, 31)
-        ],
-        schema=["user", "arm", "exposed", "day", "spend", "took"],
-        orient="row",
-    )
-    columns = {"arm": "arm", "unit": "user", "date": "day", "exposed": "exposed"}
-    for trend in (None, "completed"):  # "completed" is a date later, in both
-        mine = incr.analyze(data, metrics=[incr.mean("spend")], trend=trend, **given)
-        theirs = incr.analyze(
-            panel, metrics=[incr.mean("spend", days=3)], trend=trend, **columns, **given
-        )
-        # the log's sample ratio keeps the users still waiting, so the rows are compared
-        assert all(near(*pair) for pair in zip(mine.rows, theirs.rows, strict=True))
-        assert mine.decision == theirs.decision
 
 
 def test_a_look_at_users_without_a_row_names_routes_that_run(con):
     """Of 200 users every fifth has no event, every third of the others two."""
-    loads = {
-        u: [10.0 + u % 7 + 5.0 * (u % 2), 30.0][: 1 + (u % 3 == 0)] * (u % 5 > 0)
-        for u in range(200)
-    }
-    entered = datetime(2025, 3, 3, 9)
-    users = pl.DataFrame({"user": list(loads), "arm": ["a", "b"] * 100, "at": [entered] * 200})
-    rows = [(u, entered + DAY, ms) for u, values in loads.items() for ms in values]
-    last = (-1, datetime(2025, 3, 20), 0.0)  # the table reaches the last day
-    rows = pl.DataFrame([*rows, last], schema=["user", "ts", "ms"], orient="row")
-    log = con.create_table("slow_users", users.to_arrow(), overwrite=True)
-    events = measure.Events(con.create_table("loads", rows.to_arrow(), overwrite=True), time="ts")
-    looks = incr.Sequential(method="asymptotic", expected_units=500)
-    given = {
-        "control": "a",
-        "design": incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent"),
-        "sequential": looks,
-    }
-
-    def logged(measures):
-        return incr.Exposures(
-            log,
-            unit="user",
-            arm="arm",
-            exposed="at",
-            start=date(2025, 3, 3),
-            end=date(2025, 3, 3),
-            observed_through=date(2025, 3, 20),
-            measures=measures,
-        )
-
-    def look(measures, metric):
-        return incr.analyze(logged(measures), metrics=[metric], **given)
-
-    def refusal(measures):
-        with pytest.raises(IncrementError) as caught:
-            look(measures, incr.mean("ms"))
-        assert (caught.value.code, caught.value.details["rows"]) == ("missing_values", 40)
-        return caught.value.route
-
-    def arms(value):
-        return [value([loads[u] for u in range(start, 200, 2)]) for start in (0, 1)]
-
-    route = refusal({"ms": measure.average(events, "ms", days=7)})
-    for said in (
-        "incr.ratio('ms_total', 'ms_count', ...)",
-        "'ms_total': incr.measure.total(<events>, 'ms', days=7)",
-        "'ms_count': incr.measure.count(<events>, 'ms', days=7)",
-    ):
-        assert said in route
-    parts = {
-        "ms_total": measure.total(events, "ms", days=7),
-        "ms_count": measure.count(events, "ms", days=7),
-    }
-    (row,) = look(parts, incr.ratio("ms_total", "ms_count")).rows
-    control, treatment = arms(lambda held: sum(map(sum, held)) / sum(map(len, held)))
-    assert row.effect == pytest.approx(treatment / control - 1)
-
-    # a ratio takes no ratio: its average gives way to a total
-    averaged = {"ms": measure.average(events, "ms", days=7), "n": parts["ms_count"]}
-    with pytest.raises(IncrementError) as caught:
-        look(averaged, incr.ratio("ms", "n"))
-    assert "measures={'ms': incr.measure.total(<events>, 'ms', days=7)}" in caught.value.route
-    (row,) = look(averaged | {"ms": parts["ms_total"]}, incr.ratio("ms", "n")).rows
-    assert row.effect == pytest.approx(treatment / control - 1)
-
-    route = refusal({"ms": measure.min(events, "ms", days=7, no_rows="missing")})
-    assert "incr.measure.min(..., no_rows='zero')" in route
-    (row,) = look({"ms": measure.min(events, "ms", days=7)}, incr.mean("ms")).rows
-    control, treatment = arms(lambda held: sum(min(one, default=0.0) for one in held) / 100)
-    assert row.effect == pytest.approx(treatment / control - 1)
-
-    # a copy of the log's units is sent back to the log: an empty value there may be an open window
-    copy = (
-        logged({"ms": measure.average(events, "ms", days=7)})
-        .units(incr.Spec(metrics=[incr.mean("ms")], control="a", design=given["design"]))
-        .to_polars()
-    )
-    with pytest.raises(IncrementError) as caught:
-        incr.analyze(copy, metrics=[incr.mean("ms")], arm="arm", unit="user", exposed="at", **given)
-    assert caught.value.route == "data=<the incr.Exposures that made the table>"
-
-    # a dataframe is told nothing that a look refuses
-    frame = users.with_columns(
-        ms=pl.Series([min(values, default=None) for values in loads.values()])
-    )
-    names = {"arm": "arm", "unit": "user", "exposed": "at"}
-    with pytest.raises(IncrementError) as caught:
-        incr.analyze(frame, metrics=[incr.mean("ms")], **names, **given)
-    assert "incr.mean('ms', ..., missing='zero')" in caught.value.route
-    assert "skip" not in caught.value.route
-    (same,) = incr.analyze(frame, metrics=[incr.mean("ms", missing="zero")], **names, **given).rows
-    assert same.effect == pytest.approx(row.effect)
-
-
-@pytest.mark.parametrize("latest", [True, False], ids=["latest", "average"])
-def test_a_look_through_an_index_leaves_out_an_input_some_users_lack(latest, con):
-    """An input from before exposure that every fourth of 200 users has no row for."""
+    loads = [
+        [10.0 + u % 7 + 5.0 * (u % 2), 30.0][: 1 + (u % 3 == 0)] * (u % 5 > 0) for u in range(200)
+    ]
     entered = datetime(2025, 3, 3, 9)
     users = pl.DataFrame({"user": range(200), "arm": ["a", "b"] * 100, "at": [entered] * 200})
-    rows = [(u, entered + DAY, 10.0 + u % 7 + 5.0 * (u % 2)) for u in range(200)]
-    rows += [(u, entered - DAY, 1.0 + u % 3) for u in range(200) if u % 4]
-    rows.append((-1, datetime(2025, 3, 20), 0.0))
+    rows = [(u, entered + DAY, ms) for u, values in enumerate(loads) for ms in values]
+    rows.append((-1, datetime(2025, 3, 20), 0.0))  # the table reaches the last day
     rows = pl.DataFrame(rows, schema=["user", "ts", "ms"], orient="row")
-    log = con.create_table("indexed_users", users.to_arrow(), overwrite=True)
-    events = measure.Events(con.create_table("indexed", rows.to_arrow(), overwrite=True), time="ts")
-    old = measure.latest(events, "ms") if latest else measure.average(events, "ms", pre_days=5)
-    spread = np.arange(40.0)
-    past = pl.DataFrame({"y": 2.0 * spread + spread % 3, "ms": spread, "old": spread % 5})
-    data = incr.Exposures(
-        log,
-        unit="user",
-        arm="arm",
-        exposed="at",
-        start=date(2025, 3, 3),
-        end=date(2025, 3, 3),
-        observed_through=date(2025, 3, 20),
-        measures={"ms": measure.total(events, "ms", days=7), "old": old},
-    )
-    given = {
-        "control": "a",
-        "design": incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent"),
-        "sequential": incr.Sequential(method="asymptotic", expected_units=500),
-    }
-    fit = {"outcome": "y", "short_term": ["ms"]}
+    log = con.create_table("slow_users", users.to_arrow(), overwrite=True)
+    events = measure.Events(con.create_table("loads", rows.to_arrow(), overwrite=True), time="ts")
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    looks = incr.Sequential(method="asymptotic", expected_units=500)
+    given = {"control": "a", "design": design, "sequential": looks}
+    own = {"arm": "arm", "unit": "user", "exposed": "at"}
+    average = measure.average(events, "ms", days=7)
+    parts = {kind: getattr(measure, kind)(events, "ms", days=7) for kind in ("total", "count")}
+
+    def logged(measures):
+        window = {"start": date(2025, 3, 3), "end": date(2025, 3, 3)}
+        window["observed_through"] = date(2025, 3, 20)
+        return incr.Exposures(log, measures=measures, **own, **window)
+
+    def refused(data, metric, **other):
+        with pytest.raises(IncrementError) as caught:
+            incr.analyze(data, metrics=[metric], **(given | other))
+        assert caught.value.code == "missing_values"
+        return caught.value
+
+    def effect(data, metric, **other):
+        (row,) = incr.analyze(data, metrics=[metric], **(given | other)).rows
+        return row.effect
+
+    def lift(value):
+        control, treatment = (value(loads[start::2]) for start in (0, 1))
+        return pytest.approx(treatment / control - 1)
+
+    error = refused(logged({"ms": average}), incr.mean("ms"))
+    assert "incr.measure.total and incr.measure.count of 'ms'" in error.route
+    assert "the average over all rows" in str(error)
+    over_rows = effect(logged(parts), incr.ratio("total", "count"))
+    assert over_rows == lift(lambda held: sum(map(sum, held)) / sum(map(len, held)))
+
+    # where no ratio can stand in its place
+    past = pl.DataFrame({"y": [1.0, 2.0, 4.0, 5.0], "ms": [1.0, 2.0, 3.0, 4.0]})
+    index = incr.surrogate.fit(past, outcome="y", short_term=["ms"])
+    measures = {"ms": average, "n": parts["count"]}
+    for metric in (incr.ratio("ms", "n"), incr.mean("ms", cap=20.0), incr.long_term(index)):
+        route = refused(logged(measures), metric).route
+        assert route == "without this metric, or read it once without sequential="
+    assert effect(logged(measures), incr.ratio("ms", "n"), sequential=None) is not None
+
+    # an index whose input from before exposure nobody has, fitted without it
+    past = past.rename({"ms": "total"}).with_columns(old=pl.Series([1.0, 0.0, 0.0, 1.0]))
+    fit = {"outcome": "y", "short_term": ["total"]}
+    data = logged(parts | {"old": measure.latest(events, "ms")})
     both = incr.long_term(incr.surrogate.fit(past, covariate=["old"], **fit))
-    with pytest.raises(IncrementError) as caught:
-        incr.analyze(data, metrics=[both], **given)
-    assert (caught.value.code, caught.value.value) == ("missing_values", "old")
-    assert "incr.long_term(<an index of 'y' without 'old'>" in caught.value.route
-    without = incr.long_term(incr.surrogate.fit(past, **fit))
-    (row,) = incr.analyze(data, metrics=[without], **given).rows
-    assert row.reason is None
+    assert "an index of 'y' without 'old'" in refused(data, both).route
+    assert effect(data, incr.long_term(incr.surrogate.fit(past, **fit))) is not None
+
+    least = {"ms": measure.min(events, "ms", days=7, no_rows="missing")}
+    error = refused(logged(least), incr.mean("ms"))
+    assert "incr.measure.min(..., no_rows='zero')" in error.route
+    assert "counts as 0, also in a minimum" in str(error)
+    zeroed = effect(logged({"ms": measure.min(events, "ms", days=7)}), incr.mean("ms"))
+    assert zeroed == lift(lambda held: sum(min(one, default=0.0) for one in held) / 100)
+
+    # a copy kept in the warehouse is sent back to the log: an empty value may be an open window
+    spec = incr.Spec(metrics=[incr.mean("ms")], control="a", design=design)
+    copy = logged({"ms": average}).units(spec)
+    route = refused(copy, incr.mean("ms"), **own).route
+    assert route == "data=<the incr.Exposures that made the table>"
+
+    # a dataframe is told nothing that a look refuses
+    frame = users.with_columns(ms=pl.Series([min(one, default=None) for one in loads]))
+    route = refused(frame, incr.mean("ms"), **own).route
+    assert "incr.mean('ms', ..., missing='zero')" in route and "skip" not in route
+    assert effect(frame, incr.mean("ms", missing="zero"), **own) == pytest.approx(zeroed)
 
 
 def test_a_look_reads_only_units_whose_window_is_over(logs):

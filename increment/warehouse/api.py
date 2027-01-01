@@ -561,9 +561,10 @@ class _LazyTable(_UnitStatement):
     def fetching(self) -> Statement:
         """The statement for the rows of the columns that an analysis needs."""
         query = Statement(connection([self.data]))
-        query.step(
-            "rows", self.data.select(*dict.fromkeys([*self.columns.values(), *self.named()]))
-        )
+        # The day of exposure marks a copy of a log, which the checks of its rows must know.
+        day = [EXPOSED_DAY] if EXPOSED_DAY in self.data.columns else []
+        names = dict.fromkeys([*self.columns.values(), *self.named(), *day])
+        query.step("rows", self.data.select(*names))
         return query
 
     def reading(self) -> Reading:
@@ -971,8 +972,9 @@ class _Exposed(_UnitStatement):
                 one = self.data.measures.get(name)
                 if one is None or not (gone := rows[f"value_{name}"].null_count):
                     continue
-                route = _rowless_route(metric, name, one) + ", from the first look on"
-                reason = "a unit without a row has no value here, and a look leaves nobody out"
+                route, changes = _rowless_route(metric, name, one)
+                reason = "a unit without a row has no value here, and a look may not leave out "
+                reason += "a user whose days are over" + changes
                 details = {"rows": gone}
                 refuse(
                     "missing_values",
@@ -1001,24 +1003,20 @@ class _Exposed(_UnitStatement):
         )
 
 
-def _rowless_route(metric: Metric, name: str, one: Measure) -> str:
-    """What gives every unit a value: `no_rows=`, or for an average its total over its count."""
+def _rowless_route(metric: Metric, name: str, one: Measure) -> tuple[str, str]:
+    """A route that gives every user a value, and what it changes."""
+    first = ", from the first look on"
     if one.kind not in UNDEFINED:
-        return f"incr.measure.{one.kind}(..., no_rows='zero') on the measure {name!r}"
-    if metric.index is not None:  # neither way out is the input the index was fitted with
-        return written(metric, other=name)
-    end = one.after
-    window = f"days={end}" if one.first == 0 else f"band=({one.first}, {end})"
-    said = ["<events>", repr(one.column), window]
-    said += [] if one.where is None else ["where=<the same condition>"]
-    said += [] if one.missing == "refuse" else [f"missing={one.missing!r}"]
-    calls = {kind: f"incr.measure.{kind}({', '.join(said)})" for kind in ("total", "count")}
-    if metric.kind == "ratio":  # a ratio takes no ratio: its average becomes a total
-        return f"measures={{{name!r}: {calls['total']}}}"
-    parts = {f"{name}_{kind}": call for kind, call in calls.items()}
-    measures = ", ".join(f"{part!r}: {call}" for part, call in parts.items())
-    top, bottom = parts
-    return f"incr.ratio({top!r}, {bottom!r}, ...) with measures={{{measures}}}"
+        zero = "; with no_rows='zero' a user without a row counts as 0, also in a minimum"
+        return f"incr.measure.{one.kind}(..., no_rows='zero') on the measure {name!r}{first}", zero
+    if metric.index is not None and len(metric.measured) > 1:
+        return written(metric, other=name) + first, ""
+    if metric.kind == "mean" and metric.cap is None and metric.floor is None:
+        route = f"incr.ratio of incr.measure.total and incr.measure.count of {one.column!r} "
+        changes = "; the ratio is the average over all rows, so a user with more rows counts "
+        changes += "more, and the average per user cannot be read at a look"
+        return f"{route}with the options of {name!r}{first}", changes
+    return "without this metric, or read it once without sequential=", ""
 
 
 def _shortened(values: pa.ChunkedArray) -> np.ndarray:

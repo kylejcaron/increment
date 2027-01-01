@@ -259,13 +259,22 @@ def as_spelled(name: str, arms: Iterable[str]) -> str:
 
 
 def value_routes(
-    metric: Metric, columns: Collection[str], words: tuple[str, ...] = ("zero", "skip")
+    metric: Metric,
+    columns: Collection[str],
+    words: tuple[str, ...] = ("zero", "skip"),
+    *,
+    looks: bool = False,
 ) -> tuple[str, str | None]:
     """The ways to say what a missing outcome means, and what it is in a table of units."""
     reason = None
     if EXPOSED_DAY in columns:  # `Exposures.units` made it
         words = words[::-1]
         reason = "an empty value there is a unit whose window is not over, or that has no value"
+        if looks:
+            return "data=<the incr.Exposures that made the table>", reason
+    if looks:  # a look refuses missing="skip", as who is left out may depend on the outcome
+        later = " at the first look, or data=<the table with 0 for each missing value> later"
+        return written(metric, "missing='zero'") + later, reason
     return " or ".join(written(metric, f"missing={word!r}") for word in words), reason
 
 
@@ -280,15 +289,9 @@ def _check_missing(
     """Refuse a missing outcome that the metric has no rule for."""
     for name in metric.measured if metric.missing == "refuse" else ():
         gone = np.isnan(numbers[name])
-        if not gone.any():
-            continue
-        route, reason = value_routes(metric, columns, words)
-        if looks:  # a look refuses missing="skip", as who is left out may depend on the outcome
-            route = written(metric, "missing='zero'")
-            route += " at the first look, or data=<the table with 0 for each missing value> later"
-            if EXPOSED_DAY in columns:
-                route = "data=<the incr.Exposures that made the table>"
-        _refuse_missing("metrics", name, gone, route, reason)
+        if gone.any():
+            routes = value_routes(metric, columns, words, looks=looks)
+            _refuse_missing("metrics", name, gone, *routes)
 
 
 def _check_gaps(table: UnitTable, metric: Metric, spec: Spec, *, summed: bool) -> None:
