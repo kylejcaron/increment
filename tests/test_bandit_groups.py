@@ -1318,6 +1318,36 @@ def test_a_yes_or_no_bar_is_read_from_its_own_metric():
     assert leader(w.for_unit({"plan": "pro"})) == "b"
 
 
+def test_the_arm_that_leaves_is_the_one_whose_leaving_brings_back_the_most_units():
+    """Ten weeks. A has 100 units and B 300 in every week; D has 2,000 units in the last week only.
+    The last week holds 2,400 of 6,000 units, under half, so one arm leaves. A's leaving keeps the
+    last week's 2,400 units, the same for B's; D's brings back all 6,000, so D leaves and A and B
+    are weighed over the ten weeks. Their rates are the same in every week (A 0.20, B 0.30).
+    """
+    table = frame(
+        [(week, "A", 100, 20) for week in range(10)]
+        + [(week, "B", 300, 90) for week in range(10)]
+        + [(9, "D", 2000, 1000)],
+        "week",
+    )
+
+    cells = [(week, "A", 100, 20) for week in range(10)] + [
+        (week, "B", 300, 90) for week in range(10)
+    ]
+    cells += [(9, "D", 2000, 1000)]
+
+    plain = bandit_weights(table, **SAID)
+    w = bandit_weights(table, **SAID, vary_by=["week"])
+
+    assert abs(w.expected["A"] - 0.20) <= 0.005
+    assert abs(w.expected["B"] - 0.30) <= 0.005
+    # A's count over the weeks is 500 when weighed, 1,000 raw: the exact value tells them apart.
+    for arm in ("A", "B"):
+        assert w.expected[arm] == pytest.approx(centre(*weighed_rate(cells, arm)), abs=1e-9)
+    for arm, share in shares(plain).items():
+        assert abs(shares(w)[arm] - share) <= 0.02
+
+
 # Per-unit closed forms: a unit weighs the units of all arms in its bin over its arm's units there,
 # and the expected value is the weighed mean of the results.
 

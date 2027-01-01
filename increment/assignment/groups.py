@@ -289,8 +289,10 @@ def weighed_over(
     arms: int,
 ) -> tuple[np.ndarray, list[Weighed]]:
     """Each metric's compared arms' results over these units, each weighed over the cells
-    (`weigh`). While a metric cannot be weighed, the compared arm with the fewest results leaves,
-    in all metrics at once. Returns the arms kept and each metric's weighed results for them, or
+    (`weigh`). While more than two arms are compared and the cells left hold under half of the
+    units, the arm whose leaving brings the most units back leaves (`_leaving`); when no cell is
+    left, the compared arm with the fewest results leaves, in all metrics at once. Returns the arms
+    kept and each metric's weighed results for them, or
     no results when none is kept.
     """
     cells = within.cells.bins[0].size
@@ -310,6 +312,7 @@ def weighed_over(
             q = np.bincount(idx, weights=dev * dev, minlength=size).reshape(cells, arms)
         tallies.append((n, s, q, centre))
     while compared.size:
+        raw = np.min([n[:, compared].sum(axis=0) for n, _, _, _ in tallies], axis=0)
         if compared.size <= 2 or all(
             _holds(n, within.cells.bins, compared) for n, _, _, _ in tallies
         ):
@@ -319,8 +322,10 @@ def weighed_over(
                     Weighed(one.mean + centre, one.variance, one.count)
                     for one, (*_, centre) in zip(got, tallies, strict=True)
                 ]
-        raw = np.min([n[:, compared].sum(axis=0) for n, _, _, _ in tallies], axis=0)
-        compared = np.delete(compared, int(np.argmin(raw)))
+            leaving = int(np.argmin(raw))
+        else:
+            leaving = _leaving([n for n, _, _, _ in tallies], within.cells.bins, compared, raw)
+        compared = np.delete(compared, leaving)
     return compared, []
 
 
@@ -334,11 +339,25 @@ def _holds(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) -> b
     return n[keep].sum() >= 0.5 * n.sum()
 
 
+def _leaving(
+    tables: Sequence[np.ndarray], bins: Sequence[np.ndarray], compared: np.ndarray, raw: np.ndarray
+) -> int:
+    """The index in `compared` of the arm whose leaving brings the most units back into the cells
+    kept, summed over `tables` (one per metric, or a side); among equals, the fewest raw results.
+    """
+    back = [
+        sum(float(t[kept_cells(t, bins, np.delete(compared, i))].sum()) for t in tables)
+        for i in range(compared.size)
+    ]
+    return int(np.lexsort((raw, -np.asarray(back)))[0])
+
+
 def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -> float | None:
     """`_chance_of` with each side weighed over the cells of the flagged properties (§2.5).
 
-    An arm that cannot be weighed on a side leaves, the one with fewest results on its thinner
-    side first. None when no metric is tested.
+    While a side is under half, the arm whose leaving brings the most units back on the thinner
+    such side leaves (`_leaving`); an arm that cannot be weighed leaves by fewest results. None
+    when no metric is tested.
     """
     found = []
     cells = within.cells.bins[0].size
@@ -349,15 +368,23 @@ def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -
         ns, nr = side[0].sum(axis=0), rest[0].sum(axis=0)
         compared = np.flatnonzero((ns >= one.need) & (nr >= one.need))
         while compared.size >= 2:
-            if compared.size <= 2 or (
-                _holds(side[0], within.cells.bins, compared)
-                and _holds(rest[0], within.cells.bins, compared)
-            ):
+            under = [
+                table
+                for table in (side[0], rest[0])
+                if compared.size > 2 and not _holds(table, within.cells.bins, compared)
+            ]
+            if not under:
                 near = weigh(*side, within.cells.bins, compared)
                 far = weigh(*rest, within.cells.bins, compared)
                 if near is not None and far is not None:
                     break
-            compared = np.delete(compared, int(np.argmin(np.minimum(ns, nr)[compared])))
+                leaving = int(np.argmin(np.minimum(ns, nr)[compared]))
+            else:
+                thinner = min(under, key=lambda table: table.sum())
+                leaving = _leaving(
+                    [thinner], within.cells.bins, compared, np.minimum(ns, nr)[compared]
+                )
+            compared = np.delete(compared, leaving)
         if compared.size < 2:
             continue
         sides = [_weighed_side(w, one.floor) for w in (near, far)]
