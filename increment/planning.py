@@ -503,7 +503,7 @@ def sample_size(
     wait = _wait(baseline, request.spec, request.metric) or 0
     request, plan, week, reason = _scanned(request, traffic, wait)
     plan = _dated(request, plan, traffic)
-    return _rested(plan, entries, traffic, week, week_of(plan.days), reason)
+    return _rested(plan, entries, traffic, week, week_of(plan.days), reason, wait)
 
 
 def power(  # noqa: PLR0913
@@ -900,7 +900,8 @@ def _planned(request: Request, traffic: Traffic | None, weeks: int | None) -> Pl
         return _dated(request, plan, traffic)
     request, plan, week, reason = _on_a_week(request, plan, traffic, weeks)
     plan = _dated(request, plan, traffic)
-    return _rested(plan, entries, traffic, week, weeks or week_of(plan.days), reason)
+    wait = _wait(request.baseline, request.spec, request.metric) or 0
+    return _rested(plan, entries, traffic, week, weeks or week_of(plan.days), reason, wait)
 
 
 def _on_a_week(
@@ -986,6 +987,7 @@ def _rested(
     week: int | None,
     asked: int,
     reason: str | None,
+    wait: int,
 ) -> Plan:
     """The dated plan with notes on a week other than the one it runs, and on traffic counted from
     another day than the baseline.
@@ -1006,8 +1008,9 @@ def _rested(
                 f"week {asked} of the baseline could not be read: {reason}; {used} is used, so its "
                 "power may differ"
             )
-            if (week is None or week < asked) and asked <= MOST_WEEKS:  # the past is too short
-                message += f": read a past table of {asked} weeks"
+            held = held_weeks(entries, wait)
+            if held.stop <= asked <= MOST_WEEKS:  # the past table ends before the week
+                message += f": read a past table of {asked} week{'s' if asked > 1 else ''}"
         notes.append(Note("baseline_span", message, details={"week": asked, "used": week}))
     first, start = traffic._first, entries.first
     if first is not None and start is not None and first != start:
