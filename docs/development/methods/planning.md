@@ -83,10 +83,11 @@ One variant, with options. Independent unit: the unit, or the cluster when `avg_
 2. **Effect.** `θ = ln(1 + L·c)`; `d = ln(1 + (L·c - L0)/(1 + L0))`, or the difference of the two logarithms when that ratio is not finite or rounds to -1 (`core:1497-1508`). Note that `L` is an effect on takers and `L0` is the null on the assigned.
 3. **Variance**, in logarithms (`core:1426-1473`): `k = v/m0²`; mean or ratio `S² = k·e^{-2θ}/N_t + k/N_c`; rate `S² = k·(e^{-θ} - m0)/(1 - m0)/N_t + k/N_c`.
 4. **Noncentrality** `λ = d/√S²`, infinite past the float range (`srch:63-71`).
-5. **Degrees of freedom** (`core:1607-1643`): none unless clustered. `K = ⌈n/size⌉` clusters per arm from **assigned** units; represented clusters `K' = ⌊K·participation⌋`, taken as the nearest whole number when the product is within `ulp(K·p) + K·ulp(p) + p·ulp(K)` of it; `ν = min(K'_t, K'_c) - 1`. Fewer than 2 represented in an arm refuses.
+5. **Degrees of freedom** (`core:1607-1643`): none unless clustered or a lift that is Welch's: a lift of a mean, a ratio, or a conversion not read from counts, which is not a margin (`welch`, `closed_form.py`). For Welch, `ν` is the planned Welch value from the arms' variances and units (`planned_df`). Clustered: `K = ⌈n/size⌉` clusters per arm from **assigned** units; represented clusters `K' = ⌊K·participation⌋`, taken as the nearest whole number when the product is within `ulp(K·p) + K·ulp(p) + p·ulp(K)` of it; `ν = min(K'_t, K'_c) - 1`. Fewer than 2 represented in an arm refuses.
 6. **Power** (`nt:706-752`), with `p` the tail level of §4.1:
    - `λ = 0`: `2p` two-sided, `p` one-sided. `λ` infinite: 1 on the test's side or two-sided, else 0.
    - Normal: two-sided `Φ(λ - z(p)) + Φ(-z(p) - λ)`; greater the first term, less the second.
+   - Welch (`welch_chance`): with both arms at least `SMALL_ARM = 30` units, the Student of `planned_df`. Below that, the chance is summed over the values an arm's sample variance can take (60 Gauss-Laguerre nodes, `_variances`), since a small arm's variance moves the test's error and its degrees of freedom.
    - Clustered: `t = T(p, ν)`, and the same with the noncentral t: greater `P(T'(ν, λ) > t)`, less `P(T'(ν, -λ) > t)`, two-sided the sum. `t` infinite refuses (`tails:87-101`).
 
 ### 2.2 Sample size

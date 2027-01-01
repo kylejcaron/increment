@@ -19,15 +19,17 @@ incr.sample_size(
 )
 ```
 ```text
-Plan(n_total=37140, n_control=18570, n_treatment=18570, lift=0.03 (+3%), power=0.8, alpha=0.05,
+Plan(n_total=37142, n_control=18571, n_treatment=18571, lift=0.03 (+3%), power=0.8, alpha=0.05,
      alternative='two-sided', pilot_units=20000)
-Plan(n_total=27798, n_control=13899, n_treatment=13899, lift=0.03 (+3%), power=0.8, alpha=0.05,
+Plan(n_total=27800, n_control=13900, n_treatment=13900, lift=0.03 (+3%), power=0.8, alpha=0.05,
      alternative='two-sided', pilot_units=20000)
-Plan(n_total=27980, n_control=22384, n_treatment=5596, lift=0.05 (+5%), power=0.9, alpha=0.05,
+Plan(n_total=27985, n_control=22388, n_treatment=5597, lift=0.05 (+5%), power=0.9, alpha=0.05,
      alternative='two-sided')
 ```
 
 `n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse.
+
+**Few users.** A mean of 20 with sd 2 and a lift of 30% is planned at 4 users an arm for 80%. With 3 an arm, 57% of experiments find the lift, and with the 4 an arm, 83%.
 
 **What a plan rests on.** An increase is planned as one that multiplies every value, so that the spread grows with it; a decrease keeps today's spread. Read from data, the spread of a mean is raised a little for what a pilot cannot know, and a rate is taken as measured. A plan prints how many users it rests on (`pilot_units=`). It carries the note `small_pilot` when they are too few, or when a few of them hold most of the value, and `plan.notes` says between which sizes the right one lies. With `missing="skip"` a plan counts everyone you enroll, and `eligible_control=` those with a value.
 
@@ -51,7 +53,7 @@ incr.sample_size(
 incr.sample_size(incr.Baseline.conversion(0.031), spec, metric="refunded")  # to show it is no worse
 ```
 ```text
-Plan(n_total=44976, n_control=22488, n_treatment=22488, lift=0.03 (+3%), power=0.8, alpha=0.025,
+Plan(n_total=44980, n_control=22490, n_treatment=22490, lift=0.03 (+3%), power=0.8, alpha=0.025,
      alternative='two-sided', pilot_units=20000)
 Plan(n_total=7432, n_control=3716, n_treatment=3716, lift=0.0 (no true effect), diff=0.0,
      margin_diff=0.01, power=0.8001, alpha=0.05, alternative='less')

@@ -489,6 +489,44 @@ def _power_of_plan(
     return share(hits, runs)
 
 
+# A steady metric, whose lift multiplies every value, as a plan assumes.
+STEADY = _scaled(_normal(20.0, 2.0))
+
+
+def _found_higher(n: int, runs: int, rng: np.random.Generator) -> int:
+    """How many experiments of `n` users an arm find a lift of 30% on a steady mean at the end."""
+    hits = 0
+    for _ in range(runs):
+        data = pl.concat(_frames((n, n), 0.3, STEADY, rng))
+        finding = incr.analyze(data, arm="v", control="control", metrics=[incr.mean("y")])
+        hits += finding.rows[0].finding == "higher"
+    return hits
+
+
+@study(
+    runs=10_000,
+    figures={
+        "3 an arm": Figure(
+            GUIDE,
+            "a lift of 30% on a steady mean found by 3 users an arm",
+            "57%",
+        ),
+        "4 an arm": Figure(
+            GUIDE,
+            "the same by the 4 users an arm planned",
+            "83%",
+            tried="4 users an arm, +30% on a steady mean: how often is it found?",
+            right="80%",
+            verdict="about right",
+        ),
+    },
+)
+def few_users(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """A lift of 30% on values with mean 20 and sd 2, by 3 users an arm and by the plan's size."""
+    planned = incr.sample_size(incr.Baseline.mean(20.0, 2.0), lift=0.3).n_control
+    return {f"{n} an arm": share(_found_higher(n, runs, rng), runs) for n in (3, planned)}
+
+
 SECTIONS = (
     Section(
         "Planning: with looks, does a plan find the effect as often as promised?",
@@ -519,5 +557,11 @@ SECTIONS = (
         "We also made up {runs} experiments for each of the 77 plans: the weakest found its "
         "change in {least} of them. At 200 experiments each, luck alone would put the lowest of "
         "77 near 73%, even if every plan had exactly 80%.",
+    ),
+    Section(
+        "Planning: how few users can a lift of a mean be planned from?",
+        "We made up at least {runs} experiments of a steady mean of 20 with sd 2, for a lift of "
+        "30%, with 3 users an arm and with the plan's users an arm, and read each at its end.",
+        (few_users,),
     ),
 )
