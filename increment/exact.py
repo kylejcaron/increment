@@ -202,7 +202,8 @@ def _likeliest(i: np.ndarray, n: int, j: np.ndarray, m: int, scale: str, null: f
     u = np.copysign(np.sqrt(np.maximum(b * b - c, 0.0)), v)
     cosine = np.divide(v, u**3, out=np.zeros(np.shape(v)), where=u != 0.0)
     third = (math.pi + np.arccos(np.clip(cosine, -1.0, 1.0))) / 3.0
-    return np.clip(2.0 * u * np.cos(third) - b - null, max(0.0, -null), min(1.0, 1.0 - null))
+    low, high = np.maximum(0.0, -null), np.minimum(1.0, 1.0 - null)
+    return np.clip(2.0 * u * np.cos(third) - b - null, low, high)
 
 
 # The largest chance of a table at least so far
