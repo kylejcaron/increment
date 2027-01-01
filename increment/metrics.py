@@ -301,12 +301,8 @@ def funnel(
     """
     if others:
         option, value = next(iter(others.items()))
-        if option == "days":
-            route = "the window on the step's measure: incr.measure.occurred(<events>, days=7)"
-            reason = "a funnel takes no window"
-            refuse("unsupported", field=option, value=value, route=route, reason=reason)
         allowed = tuple(signature(funnel).parameters)[:-1]
-        route = f"without {option}="
+        route = f"without {option}=; a step's window goes on its measure, via occurred(days=)"
         refuse("invalid_option", field=option, value=value, allowed=allowed, route=route)
     if len(steps) < 2 or len(set(steps)) != len(steps):
         route = "funnel('<step>', '<later step>', ...) with two or more different steps"
