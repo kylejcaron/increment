@@ -189,7 +189,6 @@ Cases are named by what the best arm does. Where the best arm is the same for ev
 | The best arm changes smoothly with visits | 99.3% | 93.0% | 59.2% |
 | The best arm differs only for pro users with 5 visits or more | 100.0% | 98.9% | 56.4% |
 
-- Regret falls to about half of one set's only at 20,000 units, and only where the best arm differs by plan, strongly (51.2%) or changes from 6 visits on (47.5%).
 - A group can appear by chance: where the best arm is the same for every unit, groups appear at no more than 1.3% of updates at 2,000 and 20,000 units (visits multiply every arm's rate alike, 20,000 units, 10 updates), and in 10.7% of bandits at some time in that row. With visits multiplying every arm's rate alike at 200,000 units, groups appear at 1.6% of updates and in 12.0% of bandits.
 - A confident group is not always right: where the best arm differs, 96.8% to 100% of groups that read 0.9 or more for an arm are right at 20,000 units. Where the best arm is the same for every unit, a group is a fluke, and such readings are right only 35% to 83% of the time.
 - Groups need volume to move traffic to the right arm: where a cheap arm fails a quality bar on hard work only, later traffic on the right arm is 54.1% with groups at 408 units, against 35.8% with one set of weights. The share of later traffic on the right arm (higher is better):
