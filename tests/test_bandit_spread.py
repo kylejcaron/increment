@@ -127,6 +127,18 @@ def test_a_third_arm_with_a_handful_of_units_does_not_flag_arms_spread_alike():
     assert not spread.handed_out_by(code, arm, 3)
 
 
+def test_a_flag_the_bins_show_before_the_rarest_arm_leaves_is_kept():
+    """Arms A and B are spread over two large bins; the rarest arm C has 40 units, all in the first.
+    Ten small bins expect under 5 of C and leave; then C is the rarest, and without it A and B look
+    spread alike. The two large bins alone show C's dependence (chi-square about 40, 2 df), so the
+    property stays flagged.
+    """
+    table = np.array([[1000, 1000, 40], [1000, 1000, 0]] + [[250, 250, 0]] * 10)
+    code, arm = units_of(table)
+    assert chance_of(table[:2]) < FLAG
+    assert spread.handed_out_by(code, arm, 3)
+
+
 def test_one_bin_or_one_arm_with_units_is_not_handed_out():
     code, arm = units_of(np.array([[93, 7]]))
     assert not spread.handed_out_by(code, arm, 2)
