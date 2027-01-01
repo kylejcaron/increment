@@ -32,9 +32,9 @@ def handed_out_by(code: np.ndarray, arm: np.ndarray, arms: int) -> bool:
     """Whether arm and bin are dependent in the table of units, by Pearson's chi-square under FLAG.
 
     `code` is each unit's bin of the property, from 0; `arm` each unit's arm, from 0 to arms - 1.
-    While more than two arms have units and the bins left in the test hold under half of the units,
-    the rarest arm's units leave the test and it is tested again; a flag at any round stands, so
-    that an arm with a few units cannot hide a dependence the other arms show.
+    While more than two arms have units and any bin was left out of the test, the rarest arm's
+    units leave the test and it is tested again; a flag at any round stands, so that an arm with a
+    few units cannot hide a dependence the other arms show.
     """
     while True:
         counts = np.bincount(arm, minlength=arms)
@@ -42,7 +42,7 @@ def handed_out_by(code: np.ndarray, arm: np.ndarray, arms: int) -> bool:
         table, kept = _flag_table(code, arm, arms)
         if _dependent(table):
             return True
-        if live.size <= 2 or kept >= 0.5:
+        if live.size <= 2 or kept == 1:
             return False
         leaving = arm != live[np.argmin(counts[live])]
         code, arm = code[leaving], arm[leaving]

@@ -127,6 +127,19 @@ def test_a_third_arm_with_a_handful_of_units_does_not_flag_arms_spread_alike():
     assert not spread.handed_out_by(code, arm, 3)
 
 
+# Bin `free` holds 1,006 of the 1,262 units, about 80%. Arms 0 and 1 are handed out 90/10 on free
+# and 10/90 on pro; arm 2 has 6 units in each bin. Pro expects 2.4 units of arm 2, under the 5 the
+# flag asks, so pro leaves the test and `free` alone holds most units. The two arms in the two
+# bins still show the dependence, so the property is flagged.
+MAJORITY = np.array([[900, 100, 6], [25, 225, 6]])
+
+
+def test_a_bin_left_out_beside_a_rare_arm_is_tested_again_without_that_arm():
+    code, arm = units_of(MAJORITY)
+    assert chance_of(MAJORITY[:, :2]) < FLAG
+    assert spread.handed_out_by(code, arm, 3)
+
+
 def test_a_flag_the_bins_show_before_the_rarest_arm_leaves_is_kept():
     """Arms A and B are spread over two large bins; the rarest arm C has 40 units, all in the first.
     Ten small bins expect under 5 of C and leave; then C is the rarest, and without it A and B look
