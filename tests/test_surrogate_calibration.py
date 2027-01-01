@@ -10,6 +10,7 @@ from scipy import stats
 
 import increment as incr
 from increment import words
+from increment.numerics import narrowest_df
 from increment.surrogate.record import ArmGap
 from increment.surrogate.slope import held, learn
 from tests.surrogate_support import (
@@ -20,6 +21,7 @@ from tests.surrogate_support import (
     checked_world,
     duckdb,
     experiment,
+    narrowest_half,
     note,
     world,
 )
@@ -195,15 +197,17 @@ def test_the_row_is_the_slope_times_todays_with_the_historys_errors(bare, made):
     (row,), (today,), fit = _once(index).rows, _once(bare).rows, index.check.slope()
     b, e, own = fit.slope, math.log1p(today.lift), today.log_lift_se
     history = (math.hypot(e, own) * fit.se, 11), (fit.spread, fit.spread_df)
-    error, df = _joined((b * own, today.df), *history)
-    half = stats.t.isf(0.025, df) * error
+    added, added_df = _joined(*history)
+    error = math.hypot(b * own, added)
+    half = narrowest_half(b * own, today.df, added, added_df, 0.025)
     ends = [math.expm1(b * e + side * half) for side in (-1, 0, 1)]
     assert (row.method, row.slope) == ("calibrated_index", b)
-    assert [row.lift_lower, row.lift, row.lift_upper] == pytest.approx(ends, rel=1e-9)
+    assert [row.lift_lower, row.lift, row.lift_upper] == pytest.approx(ends, rel=1e-4)
     weights = b * math.sqrt(own**2 - today.users_log_lift_se**2), today.weights_df
-    want = error, df, b * today.users_log_lift_se, _joined(weights, *history)[1]
-    found = row.log_lift_se, row.df, row.users_log_lift_se, row.weights_df
+    want = error, b * today.users_log_lift_se, _joined(weights, *history)[1]
+    found = row.log_lift_se, row.users_log_lift_se, row.weights_df
     assert found == pytest.approx(want, rel=1e-9)
+    assert (row.slope_se, row.slope_df) == (fit.se, 11)
     was = today.lift, today.lift_lower, today.lift_upper
     assert (row.uncalibrated, row.uncalibrated_lower, row.uncalibrated_upper) == was
 
@@ -279,25 +283,61 @@ def test_the_row_says_whether_the_change_went_beyond_the_checked_ones(bare, made
 def test_calibrated_segments_share_the_fewest_degrees_of_freedom(bare, made):
     index = _given(bare, made, X[:5], OFF[:5])
     frame = _once(index, given=ARMS | {"by": "place"}).to_frame(detail="full")
-    least = incr.heterogeneity.test(frame.with_columns(pl.col("weights_df").min()))
-    found = incr.heterogeneity.test(frame)
-    assert (found.rows, found.segments) == (least.rows, least.segments)
+    # The same errors widened beforehand, and no degrees of freedom: nothing left to widen by.
+    wider = stats.t.isf(0.025, frame["weights_df"].to_numpy()) / stats.norm.isf(0.025)
+    assert wider[0] != wider[1]
+    widened = frame.drop("weights_df").with_columns(
+        (pl.col(users) ** 2 + (pl.col(se) ** 2 - pl.col(users) ** 2) * wider**2).sqrt().alias(se)
+        for se, users in (("diff_se", "users_diff_se"), ("log_lift_se", "users_log_lift_se"))
+    )
+    found, want = (incr.heterogeneity.test(one).segments for one in (frame, widened))
+    ends = [[(one.shrunk_lower, one.shrunk_upper) for one in held] for held in (found, want)]
+    assert np.array(ends[0]) == pytest.approx(np.array(ends[1]), rel=1e-9)
 
 
-def test_a_look_is_as_much_wider_as_the_historys_errors_make_it(bare, made):
+def test_the_narrowest_reference_by_brute_force():
+    df = narrowest_df(0.3, 40.0, 1.0, 3.0, 0.025)
+    want = narrowest_half(0.3, 40.0, 1.0, 3.0, 0.025)
+    assert stats.t.isf(0.025, df) * math.hypot(0.3, 1.0) == pytest.approx(want, rel=1e-4)
+
+
+@pytest.mark.parametrize("level", [0.05, 0.005])
+def test_more_users_never_widen_a_calibrated_interval(bare, made, level):
+    # Four past experiments and a small change: the users' error is soon below the history's.
+    index = _given(bare, made, X[:4], OFF[:4])
+    fit, once, look = index.check.slope(), [], []
+    for users in 4.0 ** np.arange(7):
+        gap, base = 0.07 / users, 0.03 / users
+        done = fit.applied(10, 10.1, (gap, base, base))
+        df = narrowest_df(done.own, 2000 * users, done.history, done.history_df, level / 2)
+        once.append(stats.t.isf(level / 2, df) * math.sqrt(done.variance[0]))
+        three = [gap, base, base]
+        look.append(math.sqrt(index.calibrated(10, 10.1, three, level)[1][0]))
+    for widths in (once, look):
+        # Within a thousandth: `H` holds a little of the users' error itself.
+        assert np.all(np.diff(widths) <= 1e-3 * np.array(widths[:-1]))
+
+
+# The tail of a one-sided look: of both its bounds alone, of the family's level with segments.
+@pytest.mark.parametrize(("segments", "tail"), [(1, 0.05), (10, 0.0025)], ids=["alone", "ten"])
+def test_a_look_is_as_much_wider_as_the_historys_errors_make_it(bare, made, segments, tail):
     index = _given(bare, made, [10 * x for x in X[:4]], [10 * y for y in OFF[:4]], lift=False)
-    fit, names = index.check.slope(), [str(at) for at in range(10)]
-    table = arrivals(8000).with_columns(part=(pl.int_range(pl.len()) // 2 % 10).cast(pl.String))
+    fit, names = index.check.slope(), [str(at) for at in range(segments)]
+    table = arrivals(8000).with_columns(
+        part=(pl.int_range(pl.len()) // 2 % segments).cast(pl.String)
+    )
     looks = incr.Sequential(method="asymptotic", expected_units=400, segments={"part": names})
-    plan = PLAN | {"by": "part", "sequential": looks}
+    plan = PLAN if segments == 1 else PLAN | {"by": "part", "sequential": looks}
     # In units an interval is symmetric, and a look's is today's times what the error grew by.
     metric = {"role": "guardrail", "better": "higher", "margin_diff": 0.1}
     rows, before = (_once(one, table, given=plan, **metric).rows for one in (index, bare))
     for row, today in zip(rows, before, strict=True):
-        own = _once(bare, table.filter(part=row.segment)).rows[0].diff_se
+        here = table if segments == 1 else table.filter(part=row.segment)
+        own = _once(bare, here).rows[0].diff_se
         size = math.hypot(today.diff, own) * fit.se
-        error, df = _joined((fit.slope * own, math.inf), (size, 3), (fit.spread, fit.spread_df))
-        wider = error / own * stats.t.isf(0.0025, df) / stats.norm.isf(0.0025)  # of ten segments
+        added, df = _joined((size, 3), (fit.spread, fit.spread_df))
+        half = narrowest_half(fit.slope * own, math.inf, added, df, tail)
+        wider = half / (own * stats.norm.isf(tail))
         want = wider * (today.diff_upper - today.diff_lower)
         # One readout divides by a user less than a look, of 400.
         assert row.diff_upper - row.diff_lower == pytest.approx(want, rel=2e-3)
@@ -338,15 +378,16 @@ def test_a_secondary_of_five_is_selected_by_its_calibrated_interval(bare, made, 
 
 
 @pytest.mark.parametrize(
-    ("noise", "one_readout"),
-    [(1, None), (2, True), (3, False)],
+    ("k", "noise", "once", "looks"),
+    [(12, 0.5, None, None), (4, 0.5, None, True), (12, 2, False, False)],
     ids=["well known", "one readout can", "only more experiments can"],
 )
-def test_a_slope_too_poorly_known_for_looks_says_what_can_settle_it(bare, made, noise, one_readout):
-    # 6.4, 2.8 and 1.6 standard errors from 0; a look of this plan takes 3.0.
-    y = [0.6 * x + noise * (0.008 if k % 3 else -0.012) for k, x in enumerate(X)]
-    result = _look(_given(bare, made, X, y))
-    notes = {note.code: note for note in result.notes}
-    found = notes.get("look_cannot_settle")
-    assert (found and found.details["one_readout"]) is one_readout
-    assert ("holds 0" in notes["checked"].message) is (one_readout is False)
+def test_a_slope_too_poorly_known_for_any_users_says_what_can_settle_it(
+    bare, made, k, noise, once, looks
+):
+    y = [0.6 * x + noise * (0.008 if i % 3 else -0.012) for i, x in enumerate(X)]
+    index = _given(bare, made, X[:k], y[:k])
+    for ask, want in ((_once, once), (_look, looks)):
+        notes = {note.code: note for note in ask(index).notes}
+        found = notes.get("slope_cannot_settle")
+        assert (found and found.details["one_readout"]) is want

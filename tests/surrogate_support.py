@@ -2,6 +2,7 @@
 
 import numpy as np
 import polars as pl
+from scipy import stats
 
 import increment as incr
 
@@ -11,6 +12,14 @@ def past(n: int = 4000, seed: int = 1) -> pl.DataFrame:
     s1, s2, x = rng.gamma(2.0, 1.0, n), (rng.random(n) < 0.3).astype(float), rng.normal(0.0, 1.0, n)
     y = 1.0 + 2.0 * s1 + 3.0 * s2 + 0.5 * x + rng.normal(0.0, 1.0 + s1, n)
     return pl.DataFrame({"y": y, "s1": s1, "s2": s2, "x": x})
+
+
+def narrowest_half(own, own_df, more, more_df, tail):
+    """The least half-width over any error in place of `own` and no smaller, by brute force."""
+    own2 = own**2 + np.r_[0.0, np.geomspace(1e-4, 1e4, 4001)] * more**2
+    total = own2 + more**2
+    df = np.minimum(own_df, total**2 / (own2**2 / own_df + more**4 / more_df))
+    return float(np.min(stats.t.isf(tail, df) * np.sqrt(total)))
 
 
 FIT = {"outcome": "y", "short_term": ["s1", "s2"], "covariate": ["x"]}

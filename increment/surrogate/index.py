@@ -23,7 +23,7 @@ from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.metrics import conflict
 from increment.moments import Moments, covariance, exact_mean, exact_sum, mean, weighted
-from increment.numerics import critical
+from increment.numerics import critical, narrowest_df
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck
@@ -33,7 +33,15 @@ from increment.words import way
 
 HOLDS = "index"  # what a saved file says it holds
 # What a calibrated row says beside the core's columns; None on every other long-term row.
-CALIBRATED = ("slope", "uncalibrated", "uncalibrated_lower", "uncalibrated_upper", "beyond_checked")
+CALIBRATED = (
+    "slope",
+    "slope_se",
+    "slope_df",
+    "uncalibrated",
+    "uncalibrated_lower",
+    "uncalibrated_upper",
+    "beyond_checked",
+)
 MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
 TENTHS = 10
 RANK_SCALE = 10**9  # the index's rank key, in billionths of its largest size
@@ -154,12 +162,13 @@ class Index(Printed):
         if fit is None or three[0] <= 0 or (fit.scale == "lift" and min(control, treatment) <= 0):
             return None
         variance = cast(Three, tuple(map(float, three)))
-        done = fit.applied(control, treatment, variance, math.inf)
+        done = fit.applied(control, treatment, variance)
         # A look reads on the Normal scale: widened for the history's degrees of freedom.
-        rho = critical(level / 2.0, done.df) / critical(level / 2.0, None)
+        tail = level / 2.0
+        df = narrowest_df(done.own, math.inf, done.history, done.history_df, tail)
+        rho = critical(tail, df) / critical(tail, None)
         widened = tuple(Fraction(rho * rho * one) for one in done.variance)
-        columns = {"slope": fit.slope, "beyond_checked": done.beyond}
-        return control + Fraction(done.step), widened, columns
+        return control + Fraction(done.step), widened, fit.columns(beyond=done.beyond)
 
     def extras(self, control: Moments | None) -> dict[str, float | str | None]:
         """The words on the inputs of a row: the column whose mean in control lies furthest from the
@@ -195,11 +204,17 @@ class Index(Printed):
         return math.sqrt(max(delta @ solved[:, 0] - chance, 0.0))
 
     def notes(
-        self, metric: str, *, calibrated: bool = False, settles: float | None = None
+        self,
+        metric: str,
+        *,
+        calibrated: bool = False,
+        tail: float | None = None,
+        settles: float | None = None,
     ) -> list[Note]:
         """What a row of this index rests on; `calibrated`, whether any of them uses the slope.
 
-        With `settles`, no look gives a finding by a slope within so many standard errors of 0.
+        `tail` is that of a test against 0, None for any other; `settles`, given for looks, how
+        many standard errors a look's boundary lies from its estimate.
         """
         learned = self.learned()
         conditions = (
@@ -222,11 +237,6 @@ class Index(Printed):
                     "kind, those experiments were not kept for their results, and these users are "
                     f"like the past ones; {self.check.said()}"
                 )
-                if fit.lower <= 0.0 <= fit.upper:
-                    message += (
-                        "; the slope's interval holds 0, so more users would not show an effect "
-                        "through this index, and more past experiments might"
-                    )
             else:
                 message = f"{conditions}; {self.check.said()}"
                 if self.check.outliers():
@@ -245,19 +255,25 @@ class Index(Printed):
         if self.units is None:
             message = "the error of the model that scored the column is not in the interval"
             notes.append(Note("own_model_error_not_counted", message, metric))
-        if settles and learned and abs(learned.slope) <= settles * learned.se:
-            one_readout = not learned.lower <= 0.0 <= learned.upper
-            way_out = "only more past experiments can"
-            if one_readout:
-                way_out = "one readout at the end, without sequential=, can: the slope's own "
-                way_out += "interval leaves out 0"
-            message = (
-                "no look of this plan can give a finding, however many users arrive, as past "
-                f"experiments pin the slope down too poorly for a look's wider interval; {way_out}"
-            )
-            ratio = abs(learned.slope) / learned.se
-            details = {"settles": settles, "ratio": ratio, "one_readout": one_readout}
-            notes.append(Note("look_cannot_settle", message, metric, details=details))
+        if tail and learned and (settles or calibrated):
+            moved, once = learned.settled(tail)
+            half = once if settles is None else settles * once / critical(tail, None)
+            if moved <= half:
+                one_readout = settles is not None and moved > once
+                asked, way_out = "no number of users", "more past experiments may"
+                if settles is not None:
+                    asked = "no look of this plan, however many users arrive,"
+                    way_out = (
+                        "one readout at the end, without sequential=, can"
+                        if one_readout
+                        else "only more past experiments can"
+                    )
+                message = (
+                    f"for a change no larger than the checked ones, {asked} can give a finding, as "
+                    f"past experiments pin the slope down too poorly; {way_out}"
+                )
+                details = {"one_readout": one_readout}
+                notes.append(Note("slope_cannot_settle", message, metric, details=details))
         return notes
 
     def past(self, scale: str, gap: float) -> str:

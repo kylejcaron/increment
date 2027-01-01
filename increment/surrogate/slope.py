@@ -12,7 +12,7 @@ from scipy import integrate, special, stats
 
 from increment import compare
 from increment.moments import exact_sum
-from increment.numerics import welch_df
+from increment.numerics import critical, narrowest_df, welch_df
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -57,7 +57,7 @@ class Applied(NamedTuple):
     p: float
     q: float
     variance: Three
-    df: float
+    own: float  # today's error, moved by the slope, on the slope's scale
     history: float  # the error that the past experiments add, on the slope's scale
     history_df: float
     beyond: bool  # no checked arm moved the index as far in this direction
@@ -84,9 +84,31 @@ class Slope(NamedTuple):
     spread_df: float | None = None  # the spread's own degrees of freedom
     reach: tuple[float, float] | None = None  # the checked arms' index effects, with 0
 
-    def applied(
-        self, control: "Fraction", treatment: "Fraction", variance: Three, df: float
-    ) -> Applied:
+    def added(self, size: float) -> tuple[float, float]:
+        """The error that the past experiments add to an index effect of this size, its own error
+        included, on the slope's scale; and its degrees of freedom."""
+        part = size * self.se
+        error = math.hypot(part, self.spread)
+        if not error:
+            return error, math.inf
+        return error, welch_df(part, self.experiments - 1, self.spread, self.spread_df)
+
+    def settled(self, tail: float) -> tuple[float, float]:
+        """The calibrated effect of the largest index effect a checked arm had, and the half-width
+        that the past experiments alone leave around it, with no error of the users."""
+        largest = max(-self.reach[0], self.reach[1])
+        error, df = self.added(largest)
+        half = (
+            critical(tail, narrowest_df(0.0, math.inf, error, df, tail)) * error if error else 0.0
+        )
+        return abs(self.slope) * largest, half
+
+    def columns(self, *, beyond: bool) -> dict[str, float | bool]:
+        """What a calibrated row says of its slope."""
+        said = {"slope": self.slope, "slope_se": self.se, "slope_df": self.experiments - 1}
+        return said | {"beyond_checked": beyond}
+
+    def applied(self, control: "Fraction", treatment: "Fraction", variance: Three) -> Applied:
         """The comparison of two means of the index moved by the slope, with the slope's error and
         the spread of past experiments about the line added."""
         b, c, t = self.slope, float(control), float(treatment)
@@ -98,15 +120,11 @@ class Slope(NamedTuple):
         else:
             e, own = compare.as_float(treatment - control), math.sqrt(variance[0])
             step, unit, p, q = b * e, 1.0, b, 1.0 - b
-        size = math.hypot(e, own) * self.se
-        history, history_df = math.hypot(size, self.spread), math.inf
-        if history:
-            history_df = welch_df(size, self.experiments - 1, self.spread, self.spread_df)
-            df = min(df, welch_df(abs(b) * own, df, history, history_df))
+        history, history_df = self.added(math.hypot(e, own))
         beyond = not self.reach[0] <= e <= self.reach[1]
         gap, cross, base = carried(variance, p, q)
         variance = gap + (history * unit) ** 2, cross, base
-        return Applied(step, p, q, variance, df, history, history_df, beyond)
+        return Applied(step, p, q, variance, abs(b) * own, history, history_df, beyond)
 
 
 def _row(one: "ArmGap", scale: str) -> tuple | None:

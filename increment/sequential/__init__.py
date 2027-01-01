@@ -236,8 +236,8 @@ def look(
     cells, notes = [], []
     # A family's evidence and the intervals cut afterwards widen a calibrated variance alike.
     smallest = min((test.level for test in tests.values() if test.use == "member"), default=None)
-    levels = {
-        name: smallest if test.use == "member" else test.level for name, test in tests.items()
+    levels = {  # as `JointArms.spent`
+        name: smallest if test.use == "member" else test.spent() for name, test in tests.items()
     }
     for name, held in sums.items():
         estimand = ("uptake" if name is None else "itt") if encouraged else None
@@ -345,11 +345,15 @@ def _index_notes(
     for metric in metrics:
         if metric.index is not None:
             used = [cell.today for cell in cells if cell.key.metric == metric.name]
-            test, level = tests[metric.name], levels[metric.name]
-            spent = test.spent() if test.use == "alone" else level  # as `JointArms.spent`
-            square = None if test.null else Boundary.tuned(level, expected, expected).square(spent)
-            settles = square and math.sqrt(square)
-            notes += metric.index.notes(metric.name, calibrated=any(used), settles=settles)
+            test, spent = tests[metric.name], levels[metric.name]
+            level = spent if test.use == "member" else test.level
+            tail, settles = None, None
+            if not test.null:
+                tail = spent / 2.0
+                settles = math.sqrt(Boundary.tuned(level, expected, expected).square(spent))
+            notes += metric.index.notes(
+                metric.name, calibrated=any(used), tail=tail, settles=settles
+            )
     return notes
 
 

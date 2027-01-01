@@ -27,7 +27,8 @@ from increment.cells import (
 from increment.errors import refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, weighted
-from increment.numerics import welch_df
+from increment.numerics import narrowest_df, welch_df
+from increment.plan import first_test
 from increment.spec import Spec
 from increment.surrogate.index import Index
 from increment.surrogate.slope import Slope, Three, at_lift, carried
@@ -131,9 +132,14 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
         build = partial(_cell, *pair, covariate=covariate, index=index)
         found.append(_named(compare.apart(key, build), index, control))
     if found:
-        rows = (cell.cut(Test(spec.alpha)) for cell in found)
+        rows = [cell.cut(Test(spec.alpha)) for cell in found]
         calibrated = any(row.method == "calibrated_index" for row in rows)
-        notes = index.notes(metric.name, calibrated=calibrated)
+        parts = 1
+        if spec.by is not None and spec.segment_rule[0] == "bonferroni":
+            parts = len({row.key.segment for row in rows})
+        test = first_test(metric, spec, len({row.key.arm for row in rows}), parts)
+        tail = None if test.null else test.tail
+        notes = index.notes(metric.name, calibrated=calibrated, tail=tail)
         found[0] = replace(found[0], notes=(*notes, *found[0].notes))
     return found
 
@@ -159,10 +165,11 @@ def _cell(
     if not (fit and tested and tested.se):
         return Cell(key, plain, notes=notes)
     pair = cast("tuple[Moments, Moments]", (control, treatment))
-    moved = _calibrated(fit, index.weights_variance(pair, covariate), found)
+    (known, log, diff), errors = _calibrated(fit, index.weights_variance(pair, covariate), found)
 
     def cut(test: Test) -> Row:
-        row = compare.unit_row(*moved, test)
+        df = narrowest_df(*errors, test.tail)
+        row = compare.unit_row(known, log and log._replace(df=df), diff._replace(df=df), test)
         today = getattr(plain(test), row.scale)
         ends = {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}
         return replace(row, extra={**row.extra, "uncalibrated": today.point, **ends})
@@ -172,13 +179,14 @@ def _cell(
 
 def _calibrated(
     fit: Slope, weights: Three, found: compare.Compared
-) -> tuple[Row, compare.Estimate | None, compare.Estimate]:
-    """What the row is tested by once it is moved by the slope (the method note, section 3)."""
+) -> tuple[tuple[Row, compare.Estimate | None, compare.Estimate], tuple[float, ...]]:
+    """What the row is tested by once it is moved by the slope (the method note, section 3), and the
+    errors that give its degrees of freedom at a test."""
     (known, log, diff, _, (one, other)), lifted = found, fit.scale == "lift"
     alone, tested = (USERS_LOG_LIFT_SE, log) if lifted else (USERS_DIFF_SE, diff)
     own = one.se**2 + other.se**2, one.se**2, one.se**2
     total = tuple(map(math.fsum, zip(own, weights, strict=True)))
-    done = fit.applied(one.value, other.value, total, tested.df)
+    done = fit.applied(one.value, other.value, total)
     users, c = carried(own, done.p, done.q), float(one.value)
     moved, reason = c + done.step, known.reason
     extra = {USERS_DIFF_SE: math.sqrt(users[0]), USERS_LOG_LIFT_SE: None}
@@ -186,7 +194,7 @@ def _calibrated(
         log, reason = None, "nonpositive_mean"
     elif log:
         x = done.step / c
-        log = compare.Estimate(math.log1p(x), math.sqrt(at_lift(done.variance, x)) / moved, done.df)
+        log = compare.Estimate(math.log1p(x), math.sqrt(at_lift(done.variance, x)) / moved, None)
         extra[USERS_LOG_LIFT_SE] = math.sqrt(at_lift(users, x)) / moved
         if log.se >= compare.UNRELIABLE:
             log, reason = None, "unreliable_lift"
@@ -195,10 +203,11 @@ def _calibrated(
     if part or done.history:
         df = known.extra.get(WEIGHTS_DF, math.inf)
         extra[WEIGHTS_DF] = welch_df(part, df, done.history, done.history_df)
-    extra |= {"slope": fit.slope, "beyond_checked": done.beyond}
+    extra |= fit.columns(beyond=done.beyond)
     shown = known.control * moved / c if lifted else known.control + done.step
     known = replace(known, method="calibrated_index", treatment=shown, reason=reason, extra=extra)
-    return known, log, compare.Estimate(done.step, math.sqrt(done.variance[0]), done.df)
+    diff = compare.Estimate(done.step, math.sqrt(done.variance[0]), None)
+    return (known, log, diff), (done.own, tested.df, done.history, done.history_df)
 
 
 def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:

@@ -120,6 +120,8 @@ _TABLE = {
     "weights and any past experiments; present only where there is one",
     ("slope",): "how many times the index's effect the outcome's was in past experiments, by which "
     "a long-term row is calibrated",
+    ("slope_se",): "the standard error of slope",
+    ("slope_df",): "the degrees of freedom of slope_se: the past experiments less one",
     ("uncalibrated",): "a calibrated long-term row's effect without the past experiments, on the "
     "scale the row shows",
     ("uncalibrated_lower", "uncalibrated_upper"): "the ends of uncalibrated's interval",

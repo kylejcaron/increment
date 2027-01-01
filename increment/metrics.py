@@ -65,7 +65,12 @@ class Indexed(Kinded, Protocol):
     def extras(self, control: "Moments | None") -> dict[str, float | str | None]: ...
 
     def notes(
-        self, metric: str, *, calibrated: bool = False, settles: float | None = None
+        self,
+        metric: str,
+        *,
+        calibrated: bool = False,
+        tail: float | None = None,
+        settles: float | None = None,
     ) -> "list[Note]": ...
 
     def calibrated(
