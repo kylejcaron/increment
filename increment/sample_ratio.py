@@ -174,11 +174,11 @@ def had_by_all(rows: Iterable[Row], sizes: SampleRatio, spec: "Spec") -> list[No
     """A note per yes or no that every unit a trigger picked has, in each arm, whatever table or view
     it is read from: what triggered them may be that very event. `incr.analyze` alone gives it.
     """
-    found: dict[str | None, bool] = {}
-    others = {metric.name for metric in spec.metrics if metric.kind != "conversion"}
+    found: dict[str, bool] = {}
+    asked = {metric.name for metric in spec.metrics if metric.kind == "conversion"}
     for row in rows if sizes.picked is not None else ():
         units = row.n_control, row.n_treatment
-        if row.key.metric not in others and None not in units and 0 not in units:
+        if row.key.metric in asked and None not in units and 0 not in units:
             every = row.successes == units or row.control == row.treatment == 1.0
             found[row.key.metric] = every and found.get(row.key.metric, True)
     code = "own_event_counts"
