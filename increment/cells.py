@@ -48,7 +48,8 @@ REASONS = {
     "unknown_spread": "an arm's standard deviation is not given, so there is no error",
     "weak_denominator": "a ratio's denominator is too close to zero for its noise",
     "zero_denominator": "an arm's mean denominator is zero",
-    "nonpositive_denominator": "an arm's mean denominator is below zero",
+    "nonpositive_denominator": "the mean denominator of an arm, or with a covariate of a cluster, "
+    "is below zero",
     "too_few_for_quantile": "too few units to bound this quantile at this level",
     "nonpositive_quantile": "the quantile or the lower end of its bounds is zero or below",
     "beyond_exact_test": "the exact test cannot resolve a level this strict with this many units",
@@ -57,10 +58,11 @@ REASONS = {
     "one_sided": "the test looks one way, and the interval has only the end that it needs",
     "not_selected": "of rows selected together at a false discovery rate, this one was left out",
     "missing_covariate": "a unit has no value of the covariate, and covariate_missing= gives no rule",
-    "constant_covariate": "the covariate is the same for every unit of each arm",
+    "constant_covariate": "the covariate is the same for every unit of each arm, or has the same "
+    "mean in every cluster",
     "redundant_covariates": "one covariate follows from the others",
     "rare_category": "a level of a category has fewer than two units in an arm: merge rare levels",
-    "too_many_covariates": "too many covariates or levels for this many units",
+    "too_many_covariates": "too many covariates or levels for this many units or clusters",
     "interval_only": "over clusters, a margin in the metric's units is judged by the interval alone",
     "unsupported_construction": "the design gives no lift, or no arm values, for this metric",
     # A statistic of your own, which is in no family.
@@ -75,8 +77,8 @@ REASONS = {
     "missing_position_support": "at a position of the cycle this arm or control always or never runs",
     "too_few_windows": "no unit has two windows of this arm and two of control",
     "too_few_repeats": "too few independent units, blocks or windows for an error",
-    "high_leverage": "one unit, block or window carries too much of the fit for its error to be "
-    "trusted",
+    "high_leverage": "one unit, cluster, block or window carries too much of the fit for its error "
+    "to be trusted",
 }
 # A cell with one of these, known from the number of units alone, was never a hypothesis: it is in
 # no family and is not counted when a level is split. "too_few_units" is so only by segment: in rows
@@ -98,7 +100,7 @@ METHODS = {
     "welch": "each arm's own spread, and Student's t",
     "fieller": "the set of lifts that the joint error of two arms does not rule out",
     "exact": "a conversion's counts, whatever their size",
-    "regression": "a regression on several covariates or on a category",
+    "regression": "a regression on covariates: several, a category, or any over whole clusters",
     "order_statistic": "bounds on a quantile from the ordered values",
     "custom": "a statistic of your own",
     "index": "a surrogate index's arm means, with the error of its weights added",
@@ -371,6 +373,7 @@ class Needs:
     moments: bool = True  # sums of the metric's columns, then these, in that order
     # With `values` too, the metric's covariates are left out of the sums.
     values: bool = False  # one value per unit; an aggregates-only source must refuse
+    clusters: bool = False  # each cluster's row, where whole clusters were assigned
 
 
 @dataclass(frozen=True, slots=True)

@@ -40,7 +40,13 @@ from increment.errors import (
 )
 from increment.metrics import Kinded, Metric, has_kind, written
 from increment.numerics import UNIT
-from increment.pilot import Pilot, fields_of, refuse_other, small_pilot
+from increment.pilot import (
+    Pilot,
+    fields_of,
+    refuse_clustered_covariate,
+    refuse_other,
+    small_pilot,
+)
 from increment.plan import planned_test
 from increment.spec import Spec
 from increment.tables import as_call
@@ -131,7 +137,9 @@ class Baseline:
                 refuse("missing_option", field=name, value=None, route=route, reason=reason)
         if self.rho:
             route = "without rho= or without cluster_size= and icc="
-            reason = "a covariate has no estimate when whole clusters were assigned"
+            reason = (
+                "sizing does not count what a covariate removes when whole clusters were assigned"
+            )
             refuse("unsupported", field="rho", value=self.rho, route=route, reason=reason)
         route = "cluster_size=<a number above 1> or without cluster_size= and icc="
         size = check_number("cluster_size", self.cluster_size, above=1.0, route=route)
@@ -527,6 +535,8 @@ def _asked(
         route = "spec=incr.Spec(...) or without spec="
         refuse("invalid_option", field="spec", value=spec, route=route)
     metric = None if spec is None and name is None else _metric(spec, name)
+    if spec is not None and metric is not None:
+        refuse_clustered_covariate(metric, spec)
     pilot = getattr(baseline, "pilot", None)
     # No size is planned for a long-term metric; a typed pair of segments sizes a lift alone.
     if metric and metric.index and (isinstance(baseline, Baseline) or pilot is not None):

@@ -31,6 +31,45 @@ def exact_sum(values: Sequence[float]) -> float:
         return math.inf if total > 0 else -math.inf
 
 
+GAPS = "(gaps) "  # before a covariate's name: how many of a cluster's units a rule filled
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ClusterRows:
+    """Over whole clusters, a row for each: its units (`SIZE`), its totals of the moments' columns,
+    then for each covariate whose gaps a rule fills, how many of its units had one. Read by name.
+    """
+
+    names: tuple[str, ...]
+    values: np.ndarray  # a row per cluster, a column per name
+
+    def __post_init__(self) -> None:
+        held = np.asarray(self.values, dtype=float).reshape(-1, len(self.names))
+        object.__setattr__(self, "values", held)
+
+    def of(self, name: str) -> np.ndarray:
+        return self.values[:, self.names.index(name)]
+
+    def in_value_order(self) -> "ClusterRows":
+        """The same rows sorted by value, as saved, so a file never follows the clusters' order."""
+        return ClusterRows(self.names, self.values[np.lexsort(self.values.T[::-1])])
+
+    def __len__(self) -> int:
+        return len(self.values)
+
+    def __add__(self, other: "ClusterRows") -> "ClusterRows":
+        if self.names != other.names:
+            raise InternalError(f"cannot add rows of {self.names} and {other.names}")
+        return ClusterRows(self.names, np.vstack([self.values, other.values]))
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ClusterRows):
+            return NotImplemented
+        return self.names == other.names and np.array_equal(self.values, other.values)
+
+    __hash__ = None
+
+
 @dataclass(frozen=True, slots=True)
 class Moments:
     """One arm's count and centred sums of one metric's columns; two disjoint groups add up.
@@ -49,6 +88,7 @@ class Moments:
     successes: int | None = None  # ones in the first column, exact; None unless declared as 0/1
     units: int | None = None  # units inside the n clusters, exact; None when n counts units
     clipped: tuple[int, int] | None = None  # units raised to `floor`, cut to `cap`; None: no limit
+    by_cluster: ClusterRows | None = None  # over whole clusters, where a metric asks for them
 
     def __add__(self, other: "Moments") -> "Moments":
         """The moments of both groups together, centred on their joint mean."""
@@ -85,6 +125,9 @@ class Moments:
         clipped = None
         if self.clipped is not None and other.clipped is not None:
             clipped = self.clipped[0] + other.clipped[0], self.clipped[1] + other.clipped[1]
+        rows = None
+        if self.by_cluster is not None and other.by_cluster is not None:
+            rows = self.by_cluster + other.by_cluster
         return Moments(
             self.names,
             n,
@@ -95,6 +138,7 @@ class Moments:
             _total(self.successes, other.successes),
             _total(self.units, other.units),
             clipped,
+            rows,
         )
 
 
@@ -111,6 +155,7 @@ def centred(
     successes: int | None = None,
     units: int | None = None,
     clipped: tuple[int, int] | None = None,
+    by_cluster: ClusterRows | None = None,
 ) -> Moments:
     """The moments of one group's columns, in order; `third` adds the second column's c3."""
     values = [np.asarray(column, dtype=float) for column in columns.values()]
@@ -134,6 +179,7 @@ def centred(
         successes,
         units,
         clipped,
+        by_cluster,
     )
 
 
@@ -222,3 +268,15 @@ def spread(moments: Moments, weights: Sequence[tuple[int, Fraction]]) -> Fractio
     size = sum(abs(by) * each[j] for j, by in varying)
     level = sum(abs(by * exact_mean(moments, j)) for j, by in weights if by)
     return total if total > leftover(size, level) else Fraction(0)
+
+
+def cluster_rows(
+    columns: Mapping[str, np.ndarray], units: np.ndarray, gaps: Mapping[str, np.ndarray]
+) -> ClusterRows:
+    """A row per cluster from its units, its totals and the gaps a rule filled."""
+    from increment.cells import SIZE
+
+    totals = {name: column for name, column in columns.items() if name != SIZE}
+    names = (SIZE, *totals, *(GAPS + name for name in gaps))
+    rows = np.column_stack([units, *totals.values(), *gaps.values()])
+    return ClusterRows(names, rows)

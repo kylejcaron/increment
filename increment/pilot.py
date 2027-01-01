@@ -27,7 +27,7 @@ from increment.moments import Moments, mean, spread
 from increment.numerics import ALIKE
 from increment.reading import read, schema, source_of, summary_of
 from increment.spec import Spec
-from increment.summary import Summary
+from increment.summary import Summary, with_clusters
 from increment.table_checks import check_table, check_uptake_days, known_control
 from increment.unit_table import NO_NEEDS, UnitTable
 
@@ -121,12 +121,28 @@ def fields_of(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     return found | {"pilot": replace(found["pilot"], metric=metric)}
 
 
+def refuse_clustered_covariate(metric: Metric, spec: Spec) -> None:
+    """Refuse to size a covariate where whole clusters are assigned: no plan counts what it gains."""
+    if getattr(spec.design, "cluster", None) is None or not metric.adjusted:
+        return
+    route = f"{written(metric)} without covariate="
+    if metric.covariate_missing != "refuse":  # a rule needs a covariate
+        route += " and covariate_missing="
+    reason = "sizing does not count what a covariate removes when whole clusters were assigned"
+    value = ", ".join(metric.covariates)
+    refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
+
+
 def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
+    if isinstance(data, Summary):
+        spec = with_clusters(spec, data)
+    refuse_clustered_covariate(metric, spec)
     clustered = getattr(spec.design, "cluster", None) is not None
     uptake = getattr(spec.design, "uptake", None)
     if isinstance(data, Summary):
         if clustered or uptake is not None:
-            route = "data=<the table with one row per unit>"
+            # A summary knows its clusters by itself; the table has to be told.
+            route = f"data=<the table with one row per unit> and design={spec.design!r}"
             reason = "a summary does not hold how units differ within clusters, nor who took up"
             refuse("unsupported", field="data", value=data, route=route, reason=reason)
         reading = read(data, spec)

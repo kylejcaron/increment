@@ -17,7 +17,7 @@ from increment.columns import as_labels, missing
 from increment.days import DayPanel, cut_off, entry_days, not_over, read_line
 from increment.errors import InternalError, refuse
 from increment.metrics import Metric
-from increment.moments import Moments, bernoulli, centred, exact_sum
+from increment.moments import Moments, bernoulli, centred, cluster_rows, exact_sum
 from increment.segments import Split
 
 NO_NEEDS: Mapping[str, Needs] = {}  # no metric asks for more than its own sums
@@ -42,16 +42,20 @@ def group_rows(group: np.ndarray, count: int, cluster: np.ndarray | None = None)
 
 
 def group_moments(
-    metric: Metric, columns: Mapping[str, np.ndarray], groups: Groups
+    metric: Metric,
+    columns: Mapping[str, np.ndarray],
+    groups: Groups,
+    filled: Mapping[str, np.ndarray] | None = None,
 ) -> list[Moments | None]:
     """A metric's moments in each group; None for one without a row.
 
     `columns` come from `UnitTable.columns`: a unit the metric leaves out has an outcome of NaN.
+    With `filled`, from `UnitTable.filled`, those over clusters keep each cluster's row.
     """
     found, start = [], 0
     for stop in groups.stops:
         rows, start = groups.order[start:stop], stop
-        found.append(_moments(metric, columns, rows, groups.cluster) if len(rows) else None)
+        found.append(_moments(metric, columns, rows, groups.cluster, filled) if len(rows) else None)
     return found
 
 
@@ -60,6 +64,7 @@ def _moments(
     columns: Mapping[str, np.ndarray],
     rows: np.ndarray,
     cluster: np.ndarray | None,
+    filled: Mapping[str, np.ndarray] | None,
 ) -> Moments:
     """The moments of one group's rows (§1.4)."""
     gone = np.isnan(columns[metric.outcome][rows])
@@ -67,15 +72,28 @@ def _moments(
         rows = rows[~gone]
     held = {name: column[rows] for name, column in columns.items()}
     held[metric.outcome], clipped = _limited(metric, held[metric.outcome])
-    ones = units = None
+    ones = units = by_cluster = None
     if cluster is not None:
-        held, units = _totals(held, cluster[rows], sized=metric.kind != "ratio"), len(rows)
+        of_row = cluster[rows]
+        held, units = _totals(held, of_row, sized=metric.kind != "ratio"), len(rows)
+        if filled is not None:
+            sizes = _totals({SIZE: np.ones(units)}, of_row, sized=False)[SIZE]
+            marks = {name: gone[rows].astype(float) for name, gone in filled.items()}
+            gaps = _totals(marks, of_row, sized=False)
+            by_cluster = cluster_rows(held, sizes, gaps)
     elif metric.kind == "conversion":
         ones = int(np.count_nonzero(held[metric.outcome]))
     if ones is not None and len(held) == 1 and len(rows):
         return bernoulli(metric.outcome, len(rows), ones)  # what the sums would give, at once
     third = metric.kind == "ratio" or cluster is not None
-    found = centred(held, third=third, successes=ones, units=units, clipped=clipped)
+    found = centred(
+        held,
+        third=third,
+        successes=ones,
+        units=units,
+        clipped=clipped,
+        by_cluster=by_cluster,
+    )
     # Whatever passes the floats makes a column's own squares infinite; NaN is a covariate's gap.
     if any(map(math.isinf, (*found.ref, *(row[at] for at, row in enumerate(found.c2))))):
         reason = "its values are so large that no float holds the sum of their squares"
@@ -164,6 +182,41 @@ class UnitTable:
             return {}
         return self.count(~self.panel.over(metric, self._by_row(metric)))
 
+    def filled(self, metric: Metric) -> dict[str, np.ndarray]:
+        """By covariate, the units whose gap a number filled."""
+        if metric.covariate_missing not in ("mean", "zero"):
+            return {}
+        return {name: self._gone(name) for name in metric.covariates if name in self.numbers}
+
+    def gap_shares(self) -> dict[tuple[str, str], list[np.ndarray]]:
+        """Over clusters: for each metric and covariate whose gaps a rule fills, and where some unit
+        has a value, each arm's clusters' shares of the units the metric keeps that had a gap.
+
+        Units of one cluster go missing together, so each cluster counts once. `{}` without clusters.
+        """
+        if self.cluster is None:
+            return {}
+        count = int(self.cluster.max()) + 1 if len(self.cluster) else 0
+        found = {}
+        for metric in self.metrics:
+            kept = (
+                np.ones(len(self.arm), dtype=bool)
+                if metric.missing == "zero"
+                else ~self.left_out(metric)
+            )
+            for name, gone in self.filled(metric).items():
+                if not gone.any() or gone.all():
+                    continue
+                shares = []
+                for place in range(len(self.arms)):
+                    mine = kept & (self.arm == place)
+                    sizes = np.bincount(self.cluster[mine], minlength=count)
+                    gaps = np.bincount(self.cluster[mine & gone], minlength=count)
+                    have = sizes > 0
+                    shares.append(gaps[have] / sizes[have])
+                found[(metric.name, name)] = shares
+        return found
+
     def left_out(self, metric: Metric) -> np.ndarray:
         """The units without a value of a metric, a ratio's when either column lacks one."""
         return np.logical_or.reduce([np.isnan(self.numbers[name]) for name in metric.measured])
@@ -180,7 +233,9 @@ class UnitTable:
         if metric.covariate_missing != "mean" or not gone.any() or gone.all():
             return column
         seen = column[~gone]
-        return _filled(column, gone, exact_sum(seen.tolist()) / len(seen))
+        # One value everywhere is that value: the sum over the count may miss its last digit.
+        mean = seen[0] if seen.min() == seen.max() else exact_sum(seen.tolist()) / len(seen)
+        return _filled(column, gone, float(mean))
 
     def takers(self, place: int | None = None) -> np.ndarray:
         """Which units took up an encouragement, 1 or 0: by a day's place, or so far.
@@ -332,8 +387,9 @@ class UnitTable:
             need = needs.get(metric.name, Needs())
             asked = () if need.values else need.columns
             name = None if metric is self.uptake else metric.name
+            filled = self.filled(metric) if need.clusters and self.cluster is not None else None
             for day, now, columns in self._by_day(metric, asked, groups, trend):
-                sums = group_moments(metric, columns, now)
+                sums = group_moments(metric, columns, now, filled)
                 for (segment, arm), one in zip(slices, sums, strict=True):
                     if one is not None:
                         found[Slice(name, arm, segment, day)] = one

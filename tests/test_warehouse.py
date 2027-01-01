@@ -12,6 +12,7 @@ from collections import defaultdict
 from dataclasses import fields, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from itertools import combinations
 from types import SimpleNamespace
 
 import ibis
@@ -19,6 +20,7 @@ import numpy as np
 import polars as pl
 import pytest
 from ibis import _
+from scipy import stats
 
 import increment as incr
 from increment import measure
@@ -27,7 +29,7 @@ from increment.result import ResultRow
 from increment.warehouse.api import armed
 from increment.warehouse.api import pilot as sum_pilot
 from increment.warehouse.api import units as fetch_units
-from increment.warehouse.statement import Statement
+from increment.warehouse.statement import CAREFUL, Statement
 
 from .warehouse_support import POSTGRES, connect
 
@@ -313,6 +315,15 @@ SHARED = {
         "design": incr.Randomized(cluster="shop"),
         "by": "plan",
     },
+    "clusters with covariates": {
+        "metrics": [
+            incr.mean("y", covariate="before"),
+            incr.ratio("y", "w", covariate=["before", "often"]),
+            incr.mean("y", covariate="gappy", covariate_missing="mean", name="filled"),
+        ],
+        "design": incr.Randomized(cluster="shop"),
+        "by": "plan_known",
+    },
     "shares": {"metrics": [MEAN], "design": incr.Randomized(allocation=SHARES), "unit": "id"},
     "one covariate": {
         "metrics": [
@@ -388,6 +399,101 @@ def test_a_table_gives_what_the_same_dataframe_gives(given, con):
     given = {"arm": "arm", "control": "a"} | given
     found = incr.analyze(con.table("users"), **given)
     assert_same(found, incr.analyze(USERS, **given), but=("skewed_segments",))  # needs every value
+
+
+def test_clusters_with_covariates_give_one_answer_on_every_way_in(con, tmp_path):
+    given = {
+        "metrics": [
+            incr.mean("y", covariate="before"),
+            incr.ratio("y", "w", covariate=["before", "often"]),
+        ],
+        "arm": "arm",
+        "control": "a",
+        "design": incr.Randomized(cluster="shop"),
+    }
+    expected = incr.analyze(USERS, **given)
+    incr.summarize(con.table("users"), **given).save(tmp_path / "saved")
+    half = pl.col("shop").str.slice(1).cast(pl.Int64) % 2 == 0  # half of each arm's shops
+    parts = [incr.summarize(USERS.filter(one), **given) for one in (half, ~half)]
+    for found in (
+        incr.analyze(con.table("users"), **given),
+        incr.analyze(incr.load(tmp_path / "saved"), control="a"),
+        incr.analyze(parts[0] + parts[1], control="a"),
+    ):
+        assert_same(found, expected)
+
+
+def test_a_warehouse_that_loses_digits_fills_a_gap_as_the_same_value_and_adjusts_nothing(
+    con, monkeypatch
+):
+    monkeypatch.delitem(CAREFUL, "duckdb")  # a plain SUM, as most warehouses have
+    given = {"arm": "arm", "control": "a", "design": incr.Randomized(cluster="shop")}
+    metric = incr.mean("y", covariate="price", covariate_missing="mean")
+    gaps = pl.when(pl.int_range(pl.len()) % 5 == 0).then(None).otherwise(0.1)
+    priced = USERS.with_columns(price=gaps.cast(pl.Float64))
+    table = con.create_table("priced", priced.to_arrow(), overwrite=True)
+    found = incr.analyze(table, metrics=[metric], **given)
+    plain = incr.analyze(priced, metrics=[metric], **given)
+    assert "constant_covariate" in {note.code for note in found.notes}
+    shown = ("lift", "lift_lower", "lift_upper")
+    for row, other in zip(found.rows, plain.rows, strict=True):
+        assert [getattr(row, name) for name in shown] == pytest.approx(
+            [getattr(other, name) for name in shown], rel=1e-9
+        )
+
+
+def test_a_category_with_whole_clusters_is_refused_before_rows_are_read(con):
+    given = {"arm": "arm", "control": "a", "design": incr.Randomized(cluster="shop")}
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.analyze(con.table("users"), metrics=[incr.mean("y", covariate="plan")], **given)
+    assert refused.value.field == "covariate"
+
+
+def test_a_gap_under_the_default_rule_from_a_warehouse_offers_mean_and_zero(con):
+    given = {"arm": "arm", "control": "a", "design": incr.Randomized(cluster="shop")}
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(con.table("users"), metrics=[incr.mean("y", covariate="gappy")], **given)
+    assert "'indicator'" not in refused.value.route
+    for rule in ("mean", "zero"):
+        assert f"covariate_missing='{rule}'" in refused.value.route
+        metric = incr.mean("y", covariate="gappy", covariate_missing=rule)
+        assert incr.analyze(con.table("users"), metrics=[metric], **given).rows[0].lift is not None
+
+
+def test_gaps_more_common_in_treated_shops_are_noted_on_every_way_in_with_segments(con, tmp_path):
+    shop = USERS["shop"].to_numpy()
+    rng = np.random.default_rng(5)
+    share = {
+        one: rng.uniform(0.0, 0.2) if one[0] == "a" else rng.uniform(0.3, 0.5) for one in set(shop)
+    }
+    gone = rng.random(len(shop)) < np.array([share[one] for one in shop])
+    data = USERS.select("arm", "shop", "y", "plan_known", "before").with_columns(
+        lacking=pl.when(pl.Series(gone)).then(None).otherwise(pl.col("before"))
+    )
+    con.create_table("lacking", data.to_arrow(), overwrite=True)
+    given = {
+        "metrics": [incr.mean("y", covariate="lacking", covariate_missing="mean")],
+        "arm": "arm",
+        "control": "a",
+        "design": incr.Randomized(cluster="shop"),
+        "by": "plan_known",
+    }
+    whole = pl.DataFrame({"shop": shop, "gone": gone, "arm": USERS["arm"]})
+    shares = whole.group_by("shop", "arm").agg(pl.col("gone").mean())
+    by_arm = [shares.filter(pl.col("arm") == arm)["gone"].to_numpy() for arm in ("a", "b", "c")]
+    expected = min(
+        stats.ttest_ind(by_arm[j], by_arm[i], equal_var=False).pvalue
+        for i, j in combinations(range(3), 2)
+    )
+    incr.summarize(data, **given).save(tmp_path / "saved")
+    for result in (
+        incr.analyze(data, **given),
+        incr.analyze(con.table("lacking"), **given),
+        incr.analyze(incr.load(tmp_path / "saved"), control="a", by="plan_known"),
+    ):
+        (note,) = [one for one in result.notes if one.code.startswith("covariate_")]
+        assert note.code == "covariate_gaps_differ_by_arm" and "indicator" not in note.message
+        assert note.details["p_value"] == pytest.approx(expected, rel=1e-9)
 
 
 ENCOURAGED = incr.Encouragement(uptake="took", exclusion="it does nothing else")
@@ -743,6 +849,51 @@ def test_triggered_units_are_held_to_the_planned_shares(metric, logs):
     checks = incr.health.check(data, control="a", metrics=[metric], design=design)
     (sizes,) = (row for row in checks.rows if row.check == "triggered_arm_sizes")
     assert sizes.finding == "mismatch"
+
+
+def clustered_gaps(rows=400):
+    """Shops of ten users; in the treated shops the first few of each lack a covariate, and each
+    shop's tenth user lacks its outcome and its denominator's one, so a rule of kept units shows."""
+    rng = np.random.default_rng(3)
+    shop = np.arange(rows) // 10
+    pos = np.arange(rows) % 10
+    treated = shop >= 20
+    gappy = [
+        None if t and p < s % 10 else float(v)
+        for t, p, s, v in zip(treated, pos, shop, rng.normal(size=rows), strict=True)
+    ]
+    return pl.DataFrame(
+        {
+            "arm": np.where(treated, "t", "c"),
+            "shop": shop,
+            "y": [
+                None if p == 9 else float(v)
+                for p, v in zip(pos, rng.normal(size=rows), strict=True)
+            ],
+            "s": 1.0 + rng.random(rows),
+            "gappy": pl.Series(gappy, dtype=pl.Float64),
+        }
+    )
+
+
+def test_the_gap_notes_of_whole_shops_are_the_same_from_a_warehouse_as_from_a_table(con):
+    metrics = [
+        incr.mean("y", missing="zero", covariate="gappy", covariate_missing="mean"),
+        incr.ratio("y", "s", missing="skip", covariate="gappy", covariate_missing="mean"),
+    ]
+    given = {"arm": "arm", "control": "c", "design": incr.Randomized(cluster="shop")}
+    data = clustered_gaps()
+    table = con.create_table("shops", data.to_arrow(), overwrite=True)
+
+    def gap_ps(source):
+        notes = incr.analyze(source, metrics=metrics, **given).notes
+        return sorted(
+            note.details["p_value"] for note in notes if note.code == "covariate_gaps_differ_by_arm"
+        )
+
+    found, expected = gap_ps(table), gap_ps(data)
+    assert len(expected) == 2
+    assert found == pytest.approx(expected, rel=1e-9)
 
 
 def test_how_far_tables_are_loaded_can_be_read_from_them(logs):

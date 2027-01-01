@@ -16,6 +16,7 @@ from increment.cells import NUMBERED, Day, Decision, Effect, Note, Row
 from increment.design import label
 from increment.errors import ALTERNATIVES, SHOWN, check_choice, keep, one_of, refuse
 from increment.metrics import Metric
+from increment.moments import ClusterRows
 from increment.sample_ratio import SampleRatio
 from increment.spec import (
     Spec,
@@ -345,18 +346,26 @@ def text_of(result: Result, **beside: object) -> str:
 
 def as_plain(value: object) -> object:
     """A result, a summary or a part of one as plain data."""
+    if isinstance(value, ClusterRows):
+        value = value.in_value_order()
     if isinstance(value, Spec):
         return value.to_dict()
     if isinstance(value, Metric):
         return Spec(metrics=[value]).to_dict()["metrics"][0]
     if is_dataclass(value):
-        return {one.name: as_plain(getattr(value, one.name)) for one in fields(value) if one.init}
+        return {
+            one.name: as_plain(getattr(value, one.name))
+            for one in fields(value)
+            if one.init and not (one.name == "by_cluster" and getattr(value, one.name) is None)
+        }
     if isinstance(value, Mapping) and any(isinstance(name, tuple) for name in value):
         return [[as_plain(name), as_plain(item)] for name, item in value.items()]
     if isinstance(value, Mapping):
         return {name: as_plain(item) for name, item in value.items()}
     if isinstance(value, list | tuple):
         return list(map(as_plain, value))
+    if type(value).__name__ == "ndarray":
+        return value.tolist()
     return value.isoformat() if isinstance(value, Date) else value
 
 
@@ -377,9 +386,12 @@ def from_plain(saved: object, kind: type, name: str, *, gaps: bool = False) -> o
         return Spec.from_dict({"metrics": [saved]}).metrics[0]
     if is_dataclass(kind) and isinstance(saved, dict):
         types = {one.name: one.type for one in fields(kind) if one.init}
-        if wrong := sorted(types.keys() ^ saved.keys()):
+        # Moments saved before clusters kept their rows lack them, and have none.
+        if wrong := sorted((types.keys() ^ saved.keys()) - ({"by_cluster"} - saved.keys())):
             raise ValueError(f"{name} lacks a field, or has one too many: {', '.join(wrong)}")
-        return kind(**{field: made(saved[field], types[field], field) for field in types})
+        return kind(**{one: made(saved[one], types[one], one) for one in types if one in saved})
+    if isinstance(saved, list) and kind.__name__ == "ndarray":
+        return saved
     if isinstance(saved, list) and issubclass(kind, tuple):
         named = getattr(kind, "_fields", ())  # those of a NamedTuple
         parts = tuple(kind.__annotations__[one] for one in named) or parts

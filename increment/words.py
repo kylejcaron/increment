@@ -238,7 +238,7 @@ ADVICE = {
     "missing_forecast": "Give every period a forecast, or leave out covariate=.",
     "too_few_windows": _CYCLES,
     "too_few_repeats": _CYCLES,
-    "high_leverage": "Look at that unit and its covariates, or leave out covariate=.",
+    "high_leverage": "Look at that unit or cluster and its covariates, or leave out covariate=.",
     # Notes
     "single_precision": "Store the column with 64 bits where it is made: a later cast mends nothing.",
     "few_clusters": "Read a result near the edge as inconclusive.",

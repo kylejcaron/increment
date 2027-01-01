@@ -12,12 +12,14 @@ from itertools import combinations_with_replacement
 from operator import and_
 
 import ibis
+import numpy as np
+import pyarrow as pa
 
 from increment.cells import SIZE, TAKEN, UPTAKE, Needs, Slice
 from increment.design import label
 from increment.errors import refuse
 from increment.metrics import Metric
-from increment.moments import Moments, bernoulli
+from increment.moments import Moments, bernoulli, centred, cluster_rows
 from increment.segments import MISSING
 from increment.warehouse.statement import Statement, anchor
 from increment.warehouse.units import as_float, without_nan
@@ -31,6 +33,7 @@ class SumRequest:
 
     metric: Metric | None
     names: tuple[str, ...]  # as in `Moments.names`
+    clusters: bool = False  # whether each cluster's row is kept: its moments are made of the rows
 
     @property
     def own(self) -> tuple[str, ...]:
@@ -54,7 +57,8 @@ def requests(
         need = needs.get(metric.name, Needs())
         first, *others = dict.fromkeys(metric.columns if need.moments else metric.measured)
         own = (first, *(() if metric.kind == "ratio" else size), *others)
-        found.append(SumRequest(metric, (*own, *need.columns)))
+        each = clustered and need.clusters
+        found.append(SumRequest(metric, (*own, *need.columns), clusters=each))
     return found
 
 
@@ -74,6 +78,7 @@ class Sums:
     ) -> None:
         self.query, self.asked, self.splits, self.cubed = query, asked, splits, cubed
         self.clustered, self.uptake = clustered, uptake
+        self._steps: dict[tuple[str, ...], object] = {}
         self.means = self._means(units)
 
     def _means(self, units: object) -> object | None:
@@ -89,18 +94,20 @@ class Sums:
         found = {}
         for name in sorted(wanted):
             value = ibis.ifelse(units.counted, number(units, name), NONE)
-            found[f"mean_{name}"] = self.query.total(value) / value.count().nullif(0)
+            # One value everywhere is that value: a plain SUM of it may miss the last digits.
+            mean = self.query.total(value) / value.count().nullif(0)
+            found[f"mean_{name}"] = ibis.ifelse(value.min() == value.max(), value.max(), mean)
         return self.query.step("means", units.aggregate(**found))
 
     def of(self, units: object, part: str) -> object:
         """A row per group of arm, segments and day, with the sums of each request."""
         keys = [f"value_{name}" for name in self.splits]
         keys = ["arm", *keys, *(["date"] if "date" in units.columns else [])]
-        used = self.query.step(f"{part}_used", self._used(units, keys))
+        used = self._used_step(units, keys, f"{part}_used")
         if self.clustered:
             used = self.query.step(f"{part}_clusters", self._by_cluster(used, keys))
         centres = {}
-        for m, one in enumerate(self.asked):
+        for m, one in self._added():
             size = []
             for j in range(len(one.names)):  # a constant is its own centre, whatever its average is
                 held = used[f"x{m}_{j}"]
@@ -121,6 +128,31 @@ class Sums:
         found = found.group_by(keys).aggregate(**self._sums(found))
         return self.query.step(f"{part}_sums", found.mutate(part=ibis.literal(part)))
 
+    def _added(self) -> list[tuple[int, SumRequest]]:
+        """The requests whose sums are added up here, with their places."""
+        return [(m, one) for m, one in enumerate(self.asked) if not one.clusters]
+
+    def clusters(self, units: object) -> list[object]:
+        """Steps with a row per arm and cluster, and per segment of each split, for the requests
+        that keep them: a cluster with units in two segments is one in the whole rows.
+        """
+        if not any(one.clusters for one in self.asked):
+            return []
+        keys = [f"value_{name}" for name in self.splits]
+        used = self._used_step(units, ["arm", *keys], "clusters_used")
+        found = []
+        for at, split in enumerate([[], *([key] for key in keys)]):
+            part = f"clusters_{at}"
+            rows = self._by_cluster(used, ["arm", *split], kept=True)
+            found.append(self.query.step(part, rows.mutate(part=ibis.literal(part))))
+        return found
+
+    def _used_step(self, units: object, keys: Sequence[str], name: str) -> object:
+        """The per-unit step for these keys, made once for every request that reads them."""
+        if tuple(keys) not in self._steps:
+            self._steps[tuple(keys)] = self.query.step(name, self._used(units, keys))
+        return self._steps[tuple(keys)]
+
     def _used(self, units: object, keys: Sequence[str]) -> object:
         """Each request's columns, null for a unit it does not use: `x<m>_<j>` for the j-th column of
         the m-th request, `on<m>` for whether the unit counts and `has<m>` for whether it is used.
@@ -140,6 +172,8 @@ class Sums:
             for j, name in enumerate(one.names):
                 value = self._column(one, name, units)
                 columns[f"x{m}_{j}"] = ibis.ifelse(has, value, NONE)
+                if one.clusters and name in self._filled(one):
+                    columns[f"gap{m}_{j}"] = has & number(units, name).isnull()
             if one.metric is not None and (one.metric.floor, one.metric.cap) != (None, None):
                 outcome = number(units, one.own[0]).coalesce(0.0)
                 floor, cap = one.metric.floor, one.metric.cap
@@ -147,6 +181,12 @@ class Sums:
                 high = ibis.literal(False) if cap is None else outcome > cap
                 columns |= {f"low{m}": has & low, f"high{m}": has & high}
         return units.select(**columns)
+
+    def _filled(self, one: SumRequest) -> tuple[str, ...]:
+        """The covariates whose gaps a number fills."""
+        if one.metric is None or one.metric.covariate_missing not in ("mean", "zero"):
+            return ()
+        return one.metric.covariates
 
     def _known(self, one: SumRequest, name: str, units: object) -> object:
         """Whether a unit has a value of a metric's own column."""
@@ -173,26 +213,46 @@ class Sums:
             return value
         return value.coalesce(0.0 if metric.covariate_missing == "zero" else units[f"mean_{name}"])
 
-    def _by_cluster(self, used: object, keys: Sequence[str]) -> object:
-        """The same by whole cluster: a cluster's value is its units' sum (§3.4)."""
+    def _by_cluster(self, used: object, keys: Sequence[str], *, kept: bool = False) -> object:
+        """The same by whole cluster: a cluster's value is its units' sum (§3.4). With `kept`, of the
+        requests that keep those rows, with the units whose gaps were filled.
+        """
         columns = {}
         for m, one in enumerate(self.asked):
+            if one.clusters != kept:
+                continue
             has = used[f"has{m}"]
             columns |= {f"on{m}": used[f"on{m}"].any(), f"has{m}": has.any()}
-            for j in range(len(one.names)):
+            for j, name in enumerate(one.names):
                 columns[f"x{m}_{j}"] = self.query.total(used[f"x{m}_{j}"], has)
+                if kept and name in one.metric.covariates and not self.query.careful:
+                    columns[f"x{m}_{j}"] = self._exact_if_one(
+                        used[f"x{m}_{j}"], columns[f"x{m}_{j}"]
+                    )
             columns[f"units{m}"] = used.count(where=has)
             columns |= {
                 f"{word}{m}": used.count(where=used[f"{word}{m}"])
                 for word in ("low", "high")
                 if f"{word}{m}" in used.columns
             }
+            columns |= {
+                f"gap{m}_{j}": used.count(where=used[f"gap{m}_{j}"])
+                for j in range(len(one.names))
+                if f"gap{m}_{j}" in used.columns
+            }
         return used.group_by(*keys, "cluster").aggregate(**columns)
+
+    def _exact_if_one(self, values: object, total: object) -> object:
+        """The total of a cluster whose units share one value as the product, which a plain SUM
+        misses by more than the unit that reads it for constant allows.
+        """
+        high = values.max()
+        return ibis.ifelse(values.min() == high, high * values.count(), total)
 
     def _sums(self, table: object) -> dict[str, object]:
         """Counts, and the sums of residuals and of their products (§3.1)."""
         found = {}
-        for m, one in enumerate(self.asked):
+        for m, one in self._added():
             has = table[f"has{m}"]
             found |= {f"on{m}": table[f"on{m}"].any(), f"n{m}": table.count(where=has)}
             left = [table[f"x{m}_{j}"] - table[f"px{m}_{j}"] for j in range(len(one.names))]
@@ -258,13 +318,65 @@ class Sums:
             segment = None
             if by is not None:
                 segment = segment_of(row[f"value_{by}"])
-            for m, one in enumerate(self.asked):
+            for m, one in self._added():
                 if not row[f"on{m}"]:
                     continue
                 name = None if one.metric is None else one.metric.name
                 key = Slice(name, label(row["arm"]), segment, row.get("date"))
                 sums = self._made(one, m, row)
                 found[key] = found[key] + sums if key in found else sums
+        return found
+
+    def of_clusters(self, table: pa.Table, by: str | None) -> dict[Slice, Moments]:
+        """The moments, with their rows, of the requests that keep a row per cluster: by arm, and by
+        the segments of one column.
+        """
+        columns = {name: table[name].to_numpy(zero_copy_only=False) for name in table.column_names}
+        segments = [None] * table.num_rows
+        if by is not None:
+            segments = [segment_of(value) for value in table[f"value_{by}"].to_pylist()]
+        arms = [label(value) for value in table["arm"].to_pylist()]
+        groups: dict[tuple, list[int]] = {}
+        for place, key in enumerate(zip(arms, segments, strict=True)):
+            groups.setdefault(key, []).append(place)
+        found = {}
+        for m, one in enumerate(self.asked):
+            if not one.clusters:
+                continue
+            for (arm, segment), places in groups.items():
+                rows = np.array(places)
+                if not columns[f"on{m}"][rows].any():
+                    continue
+                rows = rows[columns[f"has{m}"][rows].astype(bool)]
+                found[Slice(one.metric.name, arm, segment)] = self._of_rows(one, m, columns, rows)
+        return found
+
+    def _of_rows(
+        self, one: SumRequest, m: int, columns: Mapping[str, np.ndarray], rows: np.ndarray
+    ) -> Moments:
+        """The moments of one request in one group, from the group's clusters."""
+
+        def held(name: str) -> np.ndarray:
+            return np.asarray(columns[name][rows], dtype=float)
+
+        totals = {name: held(f"x{m}_{j}") for j, name in enumerate(one.names)}
+        units = held(f"units{m}")
+        gaps = {
+            name: held(f"gap{m}_{j}")
+            for j, name in enumerate(one.names)
+            if f"gap{m}_{j}" in columns
+        }
+        clipped = None
+        if f"low{m}" in columns:
+            clipped = int(held(f"low{m}").sum()), int(held(f"high{m}").sum())
+        found = centred(
+            totals,
+            third=True,
+            units=int(units.sum()),
+            clipped=clipped,
+            by_cluster=cluster_rows(totals, units, gaps),
+        )
+        self._check_held(one, found.ref, found.c2)
         return found
 
     def _made(self, one: SumRequest, m: int, row: Mapping) -> Moments:

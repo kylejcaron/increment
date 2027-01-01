@@ -15,12 +15,14 @@ from numbers import Integral, Real
 from os import PathLike
 from typing import NoReturn
 
+import numpy as np
+
 from increment.cells import NOTES, SIZE, TAKEN, UPTAKE, Arms, Day, Note, Slice, Trigger
 from increment.columns import RESERVED, as_values, open_table
 from increment.design import in_order, label
 from increment.errors import IncrementError, listed, refuse, to_float
 from increment.metrics import Metric, as_call, written
-from increment.moments import Moments, bernoulli, covariance, exact_mean, spread
+from increment.moments import GAPS, Moments, bernoulli, covariance, exact_mean, spread
 from increment.numerics import rounded
 from increment.result import as_plain, from_plain
 from increment.sample_ratio import REASONS
@@ -180,7 +182,11 @@ class Summary:
     __hash__ = None
 
     def save(self, path: str | PathLike) -> None:
-        """Write the summary to a file that `incr.load` reads: sums and labels, and no unit's id."""
+        """Write the summary to a file that `incr.load` reads: sums and labels, and no unit's id.
+
+        Over clusters with a covariate it also holds a row of totals for each cluster, without the
+        cluster's name: a cluster of one user is that user's values. This file is what to share.
+        """
         write_file(path, "summary", _nulled(as_plain(self)))
 
     def __repr__(self) -> str:
@@ -272,6 +278,14 @@ def units_of(sums: Moments) -> int:
     return sums.n if sums.units is None else sums.units
 
 
+def with_clusters(spec: Spec, summary: Summary) -> Spec:
+    """The spec with the clusters a summary was made of, whatever the metrics: every rule reads them."""
+    column, design = summary.columns.get("cluster"), spec.design
+    if column and design.kind == "randomized" and design.cluster is None:
+        return spec.replace(design=replace(design, cluster=column))
+    return spec
+
+
 def uptake_of(spec: Spec) -> tuple[str, int | None] | None:
     """The column of who took up an encouragement, and the days in which it counts."""
     column = getattr(spec.design, "uptake", None)
@@ -286,11 +300,13 @@ def summed_as(metric: Metric) -> dict[str, object]:
     return found
 
 
-def summable(metric: Metric) -> bool:
-    """Whether sums per arm can answer for a metric: else it needs a value of every unit."""
+def summable(metric: Metric, *, clustered: bool = False) -> bool:
+    """Whether sums per arm can answer for a metric: else it needs a value of every unit. Over
+    clusters each keeps its row, which serves any number of covariates.
+    """
     return (
         metric.kind not in ("quantile", "custom")
-        and len(metric.covariates) < 2
+        and (len(metric.covariates) < 2 or clustered)
         and metric.covariate_missing != "indicator"
     )
 
@@ -336,7 +352,10 @@ def _check_whole(summary: Summary) -> None:
     metrics = {metric.name: metric for metric in summary.metrics}
     for metric in summary.metrics:
         dated = summary.source is not None or "date" in summary.columns
-        if not summable(metric) or not (dated or (metric.days, metric.band) == (None, None)):
+        clustered = summary.columns.get("cluster") is not None
+        if not summable(metric, clustered=clustered) or not (
+            dated or (metric.days, metric.band) == (None, None)
+        ):
             raise ValueError(f"no summary holds such a metric as {metric.name!r}")
     for name, covariate, _ in summary.fills:
         one = metrics.get(name)
@@ -356,6 +375,7 @@ def _check_whole(summary: Summary) -> None:
         for key, one in sums.items():
             split = (key.segment is None, key.date is None) == (by is None, trend is None)
             fits = key.metric is None or (key.metric in metrics and _fits(metrics[key.metric], one))
+            fits = fits and _rows_fit(metrics.get(key.metric), one)
             if not (split and fits and key.arm in summary.arms.units and _possible(one)):
                 raise ValueError(f"no table gives such sums of the metric {key.metric!r}")
     # In statistics of your own an arm may lack a metric; a table has every metric of every unit.
@@ -389,6 +409,39 @@ def _fits(metric: Metric, sums: Moments) -> bool:
         counted,
         limited,
     )
+
+
+def _rows_fit(metric: Metric | None, sums: Moments) -> bool:
+    """Whether the rows of clusters, where there are any, are those of the sums."""
+    rows = sums.by_cluster
+    if rows is None:
+        return True
+    if metric is None:
+        return False
+    filled = metric.covariates if metric.covariate_missing in ("mean", "zero") else ()
+    totals = (name for name in sums.names if name != SIZE)
+    names = (SIZE, *totals, *(GAPS + name for name in filled))
+    if not (len(rows) == sums.n and rows.names == names and rows.of(SIZE).sum() == sums.units):
+        return False
+    # A covariate no unit has leaves its totals NaN, as the library writes them; they are checked
+    # below against the sums, and every other column must be finite.
+    nullable = set(metric.covariates)
+    if not all(np.isfinite(rows.of(name)).all() for name in rows.names if name not in nullable):
+        return False
+    # Each column's total over the clusters is n * ref + c1, correctly rounded.
+    for name, ref, c1 in zip(sums.names, sums.ref, sums.c1, strict=True):
+        if name == SIZE:
+            continue
+        column, expected = rows.of(name), sums.n * ref + c1
+        if name in nullable and math.isnan(expected):
+            if not np.isnan(column).all():
+                return False
+        elif not (
+            np.isfinite(column).all()
+            and abs(column.sum() - expected) <= 1e-9 * (1 + np.abs(column).sum())
+        ):
+            return False
+    return True
 
 
 def _possible(sums: Moments) -> bool:
