@@ -95,12 +95,28 @@ def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
     plan = incr.sample_size(baseline, **options)
     given = {name: options[name] for name in ("alpha", "alternative") if name in options}
     sizes = {"n_control": plan.n_control, "n_treatment": plan.n_treatment}
-    assert plan.power == pytest.approx(by_hand(baseline, plan.lift, **sizes, **given), abs=1e-9)
+    # The Normal closed form; Student's t over the planned units moves a planned mean under 0.01 here.
+    assert plan.power == pytest.approx(by_hand(baseline, plan.lift, **sizes, **given), abs=0.01)
     fewer = incr.power(baseline, **options, n_treatment=plan.n_treatment - 1)
     assert plan.power >= 0.8 > fewer.power
     if options.get("alternative") == "less" or plan.lift > 0:
         smallest = incr.mde(baseline, **sizes, power=plan.power, **given)
         assert smallest.lift == pytest.approx(plan.lift, rel=1e-6)
+
+
+def test_three_users_an_arm_detect_little_of_a_small_mean():
+    """Simulated: 3 users an arm detect +30% in 58% of 3000 tests, 4 users an arm in 84%."""
+    baseline = Baseline.mean(20.0, 2.0)
+    assert incr.power(baseline, lift=0.3, n_control=3, n_treatment=3).power == pytest.approx(
+        0.58, abs=0.03
+    )
+    assert incr.power(baseline, lift=0.3, n_control=4, n_treatment=4).power == pytest.approx(
+        0.84, abs=0.03
+    )
+
+
+def test_a_small_mean_is_planned_at_four_users_an_arm():
+    assert incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3).n_control == 4
 
 
 # Values worked out in R at fifty digits (cases of the first pilot)
@@ -975,7 +991,8 @@ def test_a_baseline_gains_what_the_regression_of_an_analysis_does(options, arms)
     assert found.rho**2 == pytest.approx(1.0 - left, abs=1e-3)  # arms are weighed otherwise there
     plan = incr.sample_size(found, incr.Spec(metrics=[metric]), lift=0.05)
     plain = incr.sample_size(Baseline.from_data(past, incr.mean("y"), **arms), lift=0.05)
-    assert plan.n_control == pytest.approx(plain.n_control * left, rel=0.02)
+    # Student's t is not proportional to the variance at a few dozen users; two users is the gap.
+    assert plan.n_control == pytest.approx(plain.n_control * left, rel=0.02, abs=2)
     ratio = incr.ratio("y", "w", **options)
     assert (
         incr.power(
