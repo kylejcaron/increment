@@ -424,9 +424,11 @@ def right_share(results: Results, config: Config) -> Measured:
     if not total:
         return share(0, 0)
     value = hits.sum() / total
-    # One bandit reads a group many times over, so the error is over bandits, not readings.
-    error = np.sqrt(((hits - value * counts) ** 2).sum()) / total
-    return Measured(float(value), float(error))
+    # One bandit reads a group many times over, so the error is over bandits, not readings;
+    # it is never under that of as many separate readings, which is never zero.
+    over_bandits = float(np.sqrt(((hits - value * counts) ** 2).sum()) / total)
+    separate = share(int(hits.sum()), int(total)).error or 0.0
+    return Measured(float(value), max(over_bandits, separate))
 
 
 def lowest(rows: Iterable[Measured]) -> Measured:
