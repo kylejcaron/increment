@@ -268,6 +268,36 @@ def test_a_bandit_names_a_truth_column_in_a_warehouse_as_in_a_dataframe(con):
 
 
 @pytest.mark.integration
+def test_a_bandit_reads_a_flagged_table_in_a_warehouse_as_a_dataframe(con):
+    # Arm a gets four fifths of the paid units and half of the rest, so the arms are handed out by paid.
+    cells = [
+        (False, "a", 1000, 500),
+        (False, "b", 1000, 600),
+        (True, "a", 400, 240),
+        (True, "b", 100, 30),
+    ]
+    arms, paid, y = [], [], []
+    for truth, arm, n, yes in cells:
+        arms += [arm] * n
+        paid += [truth] * n
+        y += [1] * yes + [0] * (n - yes)
+    frame = pl.DataFrame({"user": range(len(y)), "arm": arms, "paid": paid, "y": y})
+    said = {"arm": "arm", "unit": "user", "metrics": [incr.mean("y")], "maximize": "y"}
+    wanted = incr.assignment.bandit_weights(frame, **said, vary_by=["paid"])
+    found = incr.assignment.bandit_weights(_stored(con, "flagged", frame), **said, vary_by=["paid"])
+
+    assert any(one.code == "compared_within_property" for one in wanted.notes)
+    assert found.revision == wanted.revision
+    assert [one.code for one in found.notes] == [one.code for one in wanted.notes]
+    assert found.expected == pytest.approx(wanted.expected)
+    assert [one.segment for one in found.segments] == ["paid=false", "paid=true"]
+    assert [one.segment for one in wanted.segments] == ["paid=false", "paid=true"]
+    for mine, theirs in zip(found.segments, wanted.segments, strict=True):
+        assert mine.units == theirs.units
+        assert mine.expected == pytest.approx(theirs.expected)
+
+
+@pytest.mark.integration
 def test_a_bandit_finds_in_a_warehouse_the_groups_of_a_dataframe(con):
     frame = _varied()
     # Digits without the point pass 2^53, where a direct cast to double is a last digit off.
