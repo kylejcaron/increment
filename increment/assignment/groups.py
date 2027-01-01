@@ -359,8 +359,8 @@ def _leaving(
 def _chance_within(tests: list[_Tally], place: int, within: Within, arms: int) -> float | None:
     """`_chance_of` with each side weighed over the cells of the flagged properties (§2.5).
 
-    While a side is under half, the arm whose leaving brings the most units back on the thinner
-    such side leaves (`_leaving`); an arm that cannot be weighed leaves by fewest results. None
+    While a side is under half, the arm that keeps the fewest units alone on the thinner such side
+    leaves (`_leaving`); an arm that cannot be weighed leaves by fewest results. None
     when no metric is tested.
     """
     found = []
