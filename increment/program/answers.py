@@ -506,7 +506,7 @@ def _named(details: Mapping[str, Any]) -> str:
     why = details.get("reasons", {})
     named = _capped(
         [
-            f"{name!r} ({SAID[why[name]]})" if name in why else repr(name)
+            f"{name!r} ({SAID.get(why[name], why[name])})" if name in why else repr(name)
             for name in details["experiments"]
         ]
     )
@@ -526,4 +526,7 @@ def _left_out(lines: Sequence[ExperimentLine]) -> list[str]:
     for line in lines:
         if line.reason is not None:
             by_reason.setdefault(line.reason, []).append(repr(line.experiment))
-    return [f"left out: {SAID[reason]}: {_capped(names)}" for reason, names in by_reason.items()]
+    return [
+        f"left out: {SAID.get(reason, reason)}: {_capped(names)}"
+        for reason, names in by_reason.items()
+    ]

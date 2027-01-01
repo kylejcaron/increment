@@ -326,6 +326,20 @@ def test_the_frames_come_back_in_the_library_the_table_came_in(tmp_path):
     assert isinstance(found.estimates(), pd.DataFrame)
 
 
+def test_a_reason_of_a_statistic_of_your_own_is_printed_as_it_is():
+    data = pl.DataFrame(
+        {"user": ["u0", "u1", "u2", "u3"], "arm": ["a", "b", "a", "b"], "y": [1.0, 2.0, 3.0, 4.0]}
+    )
+    windy = incr.custom(
+        "y", lambda treatment, control: {"reason": "the windows were too short"}, name="own"
+    )
+    saved = incr.analyze(data, arm="arm", control="a", unit="user", metrics=[windy])
+    found = incr.program.record(Kept({"e1": saved}), table(["e1"]), "own")
+    (left,) = [line for line in repr(found).splitlines() if line.startswith("left out")]
+    assert "'e1'" in left and "the windows were too short" in left
+    assert "the windows were too short" in found._repr_html_()
+
+
 def test_experiments_left_out_are_counted_and_named_by_reason(tmp_path):
     results = differences(DIFFS[:5], ERRORS[:5])
     results["bad"] = result([arms_row(diff=9.0)], sample_ratio=MISMATCH)
@@ -515,6 +529,19 @@ def test_a_note_names_every_experiment_though_the_print_shortens_it(tmp_path):
     found = tracked(tmp_path, results, {"experiment": list(results), "launched": [True] * 12})
     assert noted(found)["launched_without_units"] == list(results)
     assert "'e5' and 7 more" in str(found)
+
+
+class Kept:
+    """Results held in memory, as a store of results holds them."""
+
+    def __init__(self, results):
+        self.results = results
+
+    def runs(self, name):
+        return [name] if name in self.results else []
+
+    def load(self, name, *, before=None):
+        return self.results[name]
 
 
 class Untouched:
