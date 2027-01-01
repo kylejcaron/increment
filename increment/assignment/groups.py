@@ -333,14 +333,17 @@ def _grow(split: _Chosen) -> None:
 
 
 def _settle(node: _Node, leading: Callable[[np.ndarray], int]) -> list[_Node]:
-    """The groups under a node: a split's two sides join again when one arm leads on both."""
+    """The groups under a node: a split's two sides join again when one arm leads on both, and
+    that arm leads the node's units too, since pooled results can be led by another arm."""
     if node.sides is None:
         return [node]
     left = _settle(node.sides[0], leading)
     right = _settle(node.sides[1], leading)
     if len(left) == len(right) == 1:
-        arm_left = leading(np.flatnonzero(left[0].rows))
-        if arm_left >= 0 and arm_left == leading(np.flatnonzero(right[0].rows)):  # -1: no leader
-            node.sides = None
-            return [node]
+        arm = leading(np.flatnonzero(left[0].rows))
+        # -1 is no leader: a side that no arm leads never joins
+        if arm >= 0 and arm == leading(np.flatnonzero(right[0].rows)):
+            if arm == leading(np.flatnonzero(node.rows)):
+                node.sides = None
+                return [node]
     return left + right

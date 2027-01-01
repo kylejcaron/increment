@@ -478,6 +478,24 @@ def test_an_arm_with_too_few_results_on_a_side_does_not_lead_it():
     assert bandit_weights(frame(cells), **SAID, vary_by=["plan"]).segments == ()
 
 
+def test_two_sides_join_only_when_the_arm_leading_both_leads_them_together():
+    """On plan a, B has 0.90 to A's 0.70; on b, 0.13 to 0.10. Pooled, A has 0.645 and B 0.20."""
+    table = frame(
+        [
+            ("a", "A", 2000, 1400),
+            ("a", "B", 200, 180),
+            ("b", "A", 200, 20),
+            ("b", "B", 2000, 260),
+        ]
+    )
+    w = bandit_weights(table, **SAID, vary_by=["plan"])
+
+    assert [one.segment for one in w.segments] == ["plan=a", "plan=b"]
+    for one in w.segments:
+        assert shares(one)["B"] > shares(one)["A"]
+    assert w.arms == bandit_weights(table, **SAID).arms
+
+
 def test_a_group_on_one_property_is_named_by_every_value_on_its_side():
     cells = [
         ("free", "a", 200, 40),
