@@ -464,7 +464,10 @@ def test_an_arm_with_few_results_at_a_value_can_lead_everybody():
 
 
 def test_two_sides_join_only_when_the_arm_leading_both_leads_them_together():
-    """On plan a, B has 0.90 to A's 0.70; on b, 0.13 to 0.10. Pooled, A has 0.645 and B 0.20."""
+    """On plan a, B has 0.90 to A's 0.70; on b, 0.13 to 0.10. Pooled, A has 0.645 and B 0.20.
+    Spread over the plans as the compared units are (half each), A has 0.5·0.70 + 0.5·0.10 = 0.40
+    and B has 0.5·0.90 + 0.5·0.13 = 0.515: B leads both plans and the whole, so they join.
+    """
     table = frame(
         [
             ("a", "A", 2000, 1400),
@@ -475,10 +478,8 @@ def test_two_sides_join_only_when_the_arm_leading_both_leads_them_together():
     )
     w = bandit_weights(table, **SAID, vary_by=["plan"])
 
-    assert [one.segment for one in w.segments] == ["plan=a", "plan=b"]
-    for one in w.segments:
-        assert shares(one)["B"] > shares(one)["A"]
-    assert w.arms == bandit_weights(table, **SAID).arms
+    assert w.segments == ()
+    assert shares(w)["B"] > shares(w)["A"]
 
 
 def test_a_group_on_one_property_is_named_by_every_value_on_its_side():
