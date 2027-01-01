@@ -111,6 +111,17 @@ def test_a_few_users_are_planned_by_the_t_their_analysis_has():
     assert incr.sample_size(Baseline.mean(20.0, 2.0), lift=0.3).n_control == 4
 
 
+def test_a_conversion_planned_by_formula_has_the_t_of_its_analysis():
+    rate, lift, n, left = 0.2, 0.3, 40, 1.0 - 0.5**2
+    treatment = left * (1.0 / (1.0 + lift) - rate) / (1.0 - rate) * (1.0 - rate) / rate / n
+    control = left * (1.0 - rate) / rate / n
+    df = (treatment + control) ** 2 / ((treatment**2 + control**2) / (n - 1))
+    away, beyond = math.log1p(lift) / math.sqrt(treatment + control), stats.t.isf(0.025, df)
+    plan = incr.power(Baseline.conversion(rate, rho=0.5), lift=lift, n_control=n)
+    both = stats.nct.sf(beyond, df, away) + stats.nct.sf(beyond, df, -away)
+    assert plan.power == pytest.approx(both, rel=1e-6)
+
+
 def test_the_power_of_a_conversion():
     plan = incr.power(Baseline.conversion(0.3), lift=0.05, n_control=20_000)
     assert plan.power == pytest.approx(0.9014485651148488, rel=1e-9)  # from R at fifty digits
