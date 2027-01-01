@@ -391,6 +391,8 @@ def _groups_of(
         return have[int(np.argmax(right))]
 
     properties = {name: found[goal.name][name] for name in vary_by}
+    for name in table.truths.intersection(vary_by):
+        properties[name] = _truth_labels(properties[name])
     groups = find_groups(
         arm,
         [found[metric.name][metric.outcome] for metric in metrics],
@@ -417,6 +419,13 @@ def _groups_of(
         when = _in_order(when, vary_by)
         weights.append(replace(group, segment=key_of(when, vary_by), when=when))
     return tuple(weights), _lacking(properties)
+
+
+def _truth_labels(values: np.ndarray) -> np.ndarray:
+    """A truth column's values as text, `true` or `false`, and None where missing."""
+    labels = np.where(values != 0, "true", "false").astype(object)
+    labels[np.isnan(values)] = None
+    return labels
 
 
 def _lacking(properties: Mapping[str, np.ndarray]) -> tuple[Note, ...]:
@@ -614,6 +623,7 @@ class _TableResults(NamedTuple):
     needs: dict[str, Needs] | None  # what `rows` were read for; None without `vary_by=`
     goal: Metric  # the metric of the goal: its values are what the groups are split on
     bar_metric: Metric | None  # the metric of the bar, which the groups are split on beside it
+    truths: frozenset[str]  # the `vary_by=` columns of truth values, split as `true` and `false`
 
 
 def _check_vary_by(names: object) -> None:
@@ -629,9 +639,10 @@ def _check_vary_by(names: object) -> None:
         refuse("invalid_option", field="vary_by", value=names, route=route)
 
 
-def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
+def _check_properties(data: object, names: Sequence[str], spec: Spec) -> frozenset[str]:
     """Refuse a `vary_by=` column that the call reads for something else or the table lacks, or
     that holds a date or nothing a group can split on. A warehouse is asked for its schema alone.
+    Returns the truth columns among them.
     """
     source, frame, declared = source_of(data), None, {}
     if source:
@@ -645,6 +656,7 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
         columns = tuple(frame.columns)
     metric_columns = (column for metric in spec.metrics or () for column in metric.columns)
     taken = {spec.arm or declared.get("arm"), spec.unit or declared.get("unit"), *metric_columns}
+    truths: set[str] = set()
     for name in names:
         if name in taken:
             route = "vary_by=<columns other than the arm's, the unit's, the goal's and the bar's>"
@@ -662,6 +674,8 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
         if frame is not None and None in held:  # objects no unit's value could meet as text
             dates = any(isinstance(cell, date) for cell in as_values(frame[name]))
             kind = "time" if dates else None
+        if kind == "boolean":
+            truths.add(name)
         if kind in ("category", "number", "boolean"):
             continue
         if kind == "time":
@@ -671,6 +685,7 @@ def _check_properties(data: object, names: Sequence[str], spec: Spec) -> None:
             route = "a text, number or truth column, or without vary_by="
             reason = "groups are split on the values of text, numbers and truth values"
         refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
+    return frozenset(truths)
 
 
 def _kinds_held(column: nw.Series) -> set[str | None]:
@@ -702,6 +717,7 @@ def _table(
         _check_share(bar)  # nothing in the data could change it
     rows: UnitTable | None = None
     needs: dict[str, Needs] | None = None
+    truths: frozenset[str] = frozenset()
     if isinstance(data, Summary):
         summary = data
         _check_by_unit(summary)
@@ -709,7 +725,7 @@ def _table(
     else:
         spec = _as_read(spec, used)
         if vary_by is not None:
-            _check_properties(data, vary_by, spec)
+            truths = _check_properties(data, vary_by, spec)
             needs = {name: Needs(columns=tuple(vary_by), values=True) for _, name in named}
         try:
             summary = summary_of(data, spec)
@@ -745,6 +761,7 @@ def _table(
         needs,
         used[0],
         used[1] if bar else None,
+        truths,
     )
 
 

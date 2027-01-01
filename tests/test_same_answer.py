@@ -244,6 +244,30 @@ VARIED = {"arm": "arm", "unit": "user", "metrics": [incr.conversion("y")], "maxi
 
 
 @pytest.mark.integration
+def test_a_bandit_names_a_truth_column_in_a_warehouse_as_in_a_dataframe(con):
+    cells = [
+        (False, "a", 1900, 380),
+        (False, "b", 1900, 570),
+        (True, "a", 100, 60),
+        (True, "b", 100, 20),
+    ]
+    arms, paid, y = [], [], []
+    for truth, arm, n, yes in cells:
+        arms += [arm] * n
+        paid += [truth] * n
+        y += [1] * yes + [0] * (n - yes)
+    frame = pl.DataFrame({"user": range(len(y)), "arm": arms, "paid": paid, "y": y})
+    said = {"arm": "arm", "unit": "user", "metrics": [incr.mean("y")], "maximize": "y"}
+    wanted = incr.assignment.bandit_weights(frame, **said, vary_by=["paid"])
+    stored = _stored(con, "truth", frame)
+    found = incr.assignment.bandit_weights(stored, **said, vary_by=["paid"])
+
+    assert [one.segment for one in wanted.segments] == ["paid=false", "paid=true"]
+    assert [one.segment for one in found.segments] == ["paid=false", "paid=true"]
+    assert [one.units for one in found.segments] == [one.units for one in wanted.segments]
+
+
+@pytest.mark.integration
 def test_a_bandit_finds_in_a_warehouse_the_groups_of_a_dataframe(con):
     frame = _varied()
     # Digits without the point pass 2^53, where a direct cast to double is a last digit off.

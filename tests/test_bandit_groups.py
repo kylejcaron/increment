@@ -838,6 +838,46 @@ def test_a_truth_column_of_objects_beside_a_missing_value_is_met_by_truth_values
     assert leader(false) == "b"
 
 
+TRUTHS = [
+    (False, "a", 1900, 380),
+    (False, "b", 1900, 570),
+    (True, "a", 100, 60),
+    (True, "b", 100, 20),
+    (None, "a", 1, 0),
+]
+
+
+def assert_truth_groups(w):
+    assert [one.segment for one in w.segments] == ["paid=false", "paid=true"]
+    true, false = w.for_unit({"paid": True}), w.for_unit({"paid": False})
+    assert (true.segment, true.units) == ("paid=true", 200)
+    assert (false.segment, false.units) == ("paid=false", 3800)
+    assert leader(true) == "a"
+    assert leader(false) == "b"
+    assert w.for_unit({"paid": 1}) is w
+
+
+def test_a_truth_column_is_split_into_its_false_and_true_groups(library):
+    w = bandit_weights(library(flagged(TRUTHS)), **SAID, vary_by=["paid"])
+
+    assert_truth_groups(w)
+
+
+def test_a_nullable_boolean_column_of_pandas_is_split_into_its_false_and_true_groups():
+    table = flagged(TRUTHS).to_pandas()
+    table["paid"] = table["paid"].astype("boolean")
+
+    assert_truth_groups(bandit_weights(table, **SAID, vary_by=["paid"]))
+
+
+def test_a_column_of_zeros_and_ones_is_still_split_by_a_number():
+    table = flagged(TRUTHS).with_columns(pl.col("paid").cast(pl.Int64))
+
+    w = bandit_weights(table, **SAID, vary_by=["paid"])
+
+    assert [one.segment for one in w.segments] == ["paid<1", "paid>=1"]
+
+
 def test_groups_stop_at_the_most(monkeypatch):
     # Of 200 units per cell: free is led strongly by a, team weakly by a, pro by b.
     # Three groups split team from pro. Capped at two, they stay together: free is led by a,
