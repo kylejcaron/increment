@@ -94,6 +94,10 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "schema": ("data",),  # of a data source -> cells.Schema, what each name of it holds
     # -> reading.Summary, split by each column of `by` and, as the spec says, by day
     "summary": ("data", "spec", "by", "needs"),
+    # of a table in a warehouse -> (day, new): the units first seen on each day, and its last day
+    "traffic": ("data", "unit", "date"),
+    # of a plan of looks -> (share of its units come, chance to stop there) at each; they add to 1
+    "stops": ("request", "plan"),
     # of a warehouse's data -> (a row per unit in memory, the spec that reads those rows)
     "units": ("data", "spec"),
     # of a warehouse's data and one metric -> (its Summary without needs, {arm: {(i, j, k): the sum

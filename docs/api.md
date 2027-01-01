@@ -214,7 +214,7 @@ Plan(n_total=29534, n_control=14767, n_treatment=14767, lift=0.1 (+10%), power=0
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
 
-`traffic=incr.Traffic.weekly(5_000)` says that 5,000 new users come each week, and the plan gives `days`: the whole weeks to bring the users in and wait for the last window. `weeks=` sizes the users that enter in that many weeks instead. `Traffic.from_data(df, unit=..., date=...)` counts them from a table. Clusters, switchbacks and looks take no `traffic=` yet.
+`traffic=incr.Traffic.weekly(5_000)` says that 5,000 new users come each week, and the plan gives `days`: the whole weeks to bring the users in and wait for the last window. `weeks=` sizes the users that enter in that many weeks instead. `Traffic.from_data(df, unit=..., date=...)` counts them from a table. Clusters and switchbacks take no `traffic=` yet. With looks, `days_expected` gives the days the looks take on average.
 
 ## 7. What if the events are in a warehouse?
 

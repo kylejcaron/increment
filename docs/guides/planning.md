@@ -130,3 +130,60 @@ Without looks the same question took 37,140 users: monitoring costs three quarte
 `set_by='error'` in a plan means that the size is set by how well control's average must be known for a lift to be shown at all, not by the power. `set_by='counts'` means that the event is so rare that it can be analyzed only once every count is large.
 
 Percentiles are planned from data only. Two segments: [segments](segments.md). Stores that take turns: [switchbacks](switchbacks.md).
+
+## How many days
+
+Give the plan the traffic: how many users new to the experiment come in each week. The plan then says how many days the experiment takes.
+
+```python
+import increment as incr
+
+typed = incr.Traffic.weekly(7_000)  # new users each week, not visits
+incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=typed)
+```
+```text
+Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=14, entry_days=14)
+```
+
+`days` is the whole experiment in whole weeks, and `entry_days` are the days on which users enter. `weeks=` on `incr.power` and `incr.mde` gives the users who enter in that many weeks instead of a size.
+
+A table of visits gives the same traffic. Each user counts on the first day they came, so one who comes back is not new again:
+
+```python
+import increment as incr
+import polars as pl
+from datetime import date
+
+visits = pl.DataFrame(
+    {
+        "user_id": range(21_000),
+        "visited_on": pl.date_range(date(2025, 3, 1), date(2025, 3, 21), eager=True)
+        .repeat_by(1000)
+        .explode(),
+    }
+)
+traffic = incr.Traffic.from_data(visits, unit="user_id", date="visited_on")
+incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=traffic)
+```
+```text
+Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=14, entry_days=14)
+```
+
+A plan that needs more days than the table holds is refused, and the refusal says how many days there are. Read a longer table, or type a rate.
+
+Part of the traffic: `enrolled=` is the share of users enrolled, from day 1, or a share for each day from a day on. `holds=` says that the table holds only a part of the traffic.
+
+```python
+import increment as incr
+
+ramp = incr.Traffic.weekly(7_000, enrolled={1: 0.05, 8: 0.5})  # 5% for a week, half from day 8
+incr.sample_size(incr.Baseline.mean(20, 20), lift=0.05, traffic=ramp)
+```
+```text
+Plan(n_total=13190, n_control=6595, n_treatment=6595, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', days=35, entry_days=35)
+```
+
+With looks, `days_expected` is the number of days the experiment takes on average, and `days` the most it takes.

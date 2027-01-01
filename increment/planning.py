@@ -338,6 +338,7 @@ class Plan:
     pilot_clusters: int | None = None
     days: int | None = None  # of a plan with traffic=: the days to enter its units and to wait
     entry_days: int | None = None  # the days on which the units enter, before the wait
+    days_expected: int | None = None  # with looks, the days on average when the experiment stops
     notes: tuple[Note, ...] = field(default=(), hash=False)  # cautions about a plan that stands
 
     @property
@@ -351,7 +352,7 @@ class Plan:
         names += ["margin_lift", "power", "alpha", "alternative"]
         names += ["clusters_control", "clusters_treatment", "eligible_control"]
         names += ["eligible_treatment", "sequential", "set_by", "pilot_units", "pilot_clusters"]
-        names += ["days", "entry_days"]
+        names += ["days", "entry_days", "days_expected"]
         held = {name: getattr(self, name) for name in names}
         texts = {
             name: f"{name}={_text(value)}"
@@ -430,8 +431,8 @@ def sample_size(
     sizes = _periods(baseline, allocation, units=units, cycles=cycles)
     _check_traffic(asked, traffic, None, {}, switchback=units is not None or cycles is not None)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
-    plan = _answer(Request(question="size", power=power, **asked, **sizes, **effect))
-    return _dated(plan, asked, traffic)
+    request = Request(question="size", power=power, **asked, **sizes, **effect)
+    return _dated(_answer(request), request, traffic)
 
 
 def power(  # noqa: PLR0913
@@ -469,8 +470,8 @@ def power(  # noqa: PLR0913
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
-    plan = _answer(Request(question="power", **asked, **sizes, **effect))
-    return _dated(plan, asked, traffic)
+    request = Request(question="power", **asked, **sizes, **effect)
+    return _dated(_answer(request), request, traffic)
 
 
 def _of_the_module(name: str) -> Callable[..., NoReturn]:
@@ -515,8 +516,8 @@ def mde(  # noqa: PLR0913
         arms["n_total"] = _entered_in(asked, traffic, weeks)
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
-    plan = _answer(Request(question="effect", power=power, **asked, **sizes))
-    return _dated(plan, asked, traffic)
+    request = Request(question="effect", power=power, **asked, **sizes)
+    return _dated(_answer(request), request, traffic)
 
 
 def _asked(
@@ -773,8 +774,6 @@ def _undated(asked: Mapping[str, Any], *, switchback: bool) -> str | None:
         asked["spec"].design, "cluster", None
     ):
         return "more days bring more units to each cluster, not more clusters"
-    if asked["spec"].sequential is not None:
-        return "the days of a plan with looks are not worked out yet"
     return None
 
 
@@ -785,23 +784,27 @@ def _fewest(asked: Mapping[str, Any]) -> int:
 
 def _entered_in(asked: Mapping[str, Any], traffic: Traffic, weeks: int) -> int:
     """The units that enter in `weeks` weeks, at least `_fewest` of them."""
-    return units_in(traffic, weeks=weeks, wait=_wait(asked), least=_fewest(asked))
+    wait = _wait(asked["spec"], asked["metric"])
+    return units_in(traffic, weeks=weeks, wait=wait, least=_fewest(asked))
 
 
-def _wait(asked: Mapping[str, Any]) -> int:
+def _wait(spec: Spec, metric: Metric | None) -> int:
     """The longest window after entry that a decision waits for: its metrics' and the sized one's."""
-    metric = asked["metric"]
-    decides = [one for one in asked["spec"].metrics or () if one.role in ("primary", "guardrail")]
+    decides = [one for one in spec.metrics or () if one.role in ("primary", "guardrail")]
     if metric is not None:
         decides.append(metric)
     return max((wait_of(one) for one in decides), default=0)
 
 
-def _dated(plan: Plan, asked: Mapping[str, Any], traffic: Traffic | None) -> Plan:
+def _dated(plan: Plan, request: Request, traffic: Traffic | None) -> Plan:
     """The plan with the days its units take to enter, when it is given traffic."""
     if traffic is None:
         return plan
-    return replace(plan, **days_for(traffic, plan.n_total, wait=_wait(asked)))
+    stops = None
+    if request.spec.sequential is not None:
+        stops = _units.require("sequential", "stops")(request, plan)
+    wait = _wait(request.spec, request.metric)
+    return replace(plan, **days_for(traffic, plan.n_total, wait=wait, stops=stops))
 
 
 def _answer(request: Request) -> Plan:
