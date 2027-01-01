@@ -305,10 +305,8 @@ class DayPanel:
         """The units whose days could all be seen by the last day the metric has a value (§1.5)."""
         if self.exposed is None or not self.units:
             return np.ones(self.units, dtype=bool)
-        edge, last = self.line[-1], 0
+        edge, last = self.line[-1], wait_of(metric)
         if windowed(metric):
-            first, after = metric.band or (0, metric.days)
-            last = first if after is None else after - 1
             for name in numbers:
                 seen = self.day[~np.isnan(numbers[name])]
                 edge = min(edge, self.line[seen.max()]) if len(seen) else edge
@@ -384,6 +382,15 @@ class DayPanel:
 
 def windowed(metric: Metric) -> bool:
     return metric.days is not None or metric.band is not None
+
+
+def waited(first: int, after: int | None) -> int:
+    """The last day after entry that a window from `first` up to `after`, without it, rests on."""
+    return first if after is None else after - 1
+
+
+def wait_of(metric: Metric) -> int:
+    return waited(*(metric.band or (0, metric.days))) if windowed(metric) else 0
 
 
 def read_panel(

@@ -27,6 +27,7 @@ from increment.closed_form import (
     lift_of,
     smallest_size,
 )
+from increment.days import wait_of
 from increment.design import Randomized, Sequential
 from increment.errors import (
     check_count,
@@ -44,10 +45,16 @@ from increment.pilot import Pilot, fields_of, refuse_other, small_pilot
 from increment.plan import planned_test
 from increment.spec import Spec
 from increment.tables import as_call
+from increment.traffic import Traffic, days_for
 
 # The words this module serves; any other names a unit with a `solve` and a `baseline`.
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
+NO_WINDOW = (
+    "the days count no wait for a window, as no metric given has days= or band=; if the metric or "
+    "its warehouse measure has one, give the spec with it, or read the baseline from the log with "
+    "its measures"
+)
 
 
 class Others(TypedDict, total=False):
@@ -332,6 +339,9 @@ class Plan:
     sequential: Sequential | None = None  # for a plan of looks, the `Sequential` to declare
     n_expected: int | None = None
     # with looks, the units enrolled on average when the experiment stops
+    days: int | None = None  # with traffic=: from the first day of entry to the day it is read
+    days_to_enter: int | None = None  # of `days`, those on which units enter; then the last window
+    days_expected: int | None = None  # with looks, the days on average when the experiment stops
     set_by: str | None = None
     # of a size: "error" when fewer units have the power but would give a lift too noisy to report;
     # "counts" when a conversion so rare is analysed only once all its counts are large; None: the
@@ -349,7 +359,13 @@ class Plan:
         """The units of the whole experiment, then those of its arms and whatever else there is."""
         names = ["n_total", "n_expected", "n_control", "n_treatment", "arm", "other_arms", "lift"]
         names += ["diff", "margin_lift", "margin_diff", "power", "alpha", "alternative"]
-        names += ["clusters_control", "clusters_treatment", "eligible_control"]
+        names += [
+            "days",
+            "days_expected",
+            "clusters_control",
+            "clusters_treatment",
+            "eligible_control",
+        ]
         names += ["eligible_treatment", "sequential", "set_by", "pilot_units", "pilot_clusters"]
         held = {name: getattr(self, name) for name in names}
         texts = {
@@ -363,6 +379,13 @@ class Plan:
         if self.n_expected is not None:  # an experiment with looks can stop before its last unit
             texts["n_total"] += " at most"
             texts["n_expected"] += " on average"
+        if self.days is not None:
+            waits = self.days - self.days_to_enter
+            texts["days"] += " at most" if self.n_expected is not None else ""
+            if waits:
+                texts["days"] += f" ({self.days_to_enter} to enter, {waits} for the last window)"
+        if self.days_expected is not None:
+            texts["days_expected"] += " on average"
         if self.notes:
             texts["notes"] = f"notes={[note.code for note in self.notes]}"
         return as_call("Plan", [*texts.values()])
@@ -413,6 +436,7 @@ def sample_size(
     allocation: Mapping[Any, float] | None = None,
     units: int | None = None,
     cycles: int | None = None,
+    traffic: Traffic | None = None,
 ) -> Plan:
     """The units needed to find a lift with the power asked for.
 
@@ -423,12 +447,15 @@ def sample_size(
     `lift`, `diff` gives the effect in the metric's units; the plan shows the lift it is.
     For a switchback, `cycles=20` finds the units and `units=10` finds the cycles, and `diff` may
     differ by treatment arm.
+    With `traffic`, the plan also says how many days the experiment takes.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
+    _check_traffic(asked, traffic)
     power = check_fraction("power", power, 0.8)
     sizes = _periods(baseline, allocation, units=units, cycles=cycles)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
-    return _answer(Request(question="size", power=power, **asked, **sizes, **effect))
+    request = Request(question="size", power=power, **asked, **sizes, **effect)
+    return _dated(request, _answer(request), traffic)
 
 
 def power(  # noqa: PLR0913
@@ -446,19 +473,23 @@ def power(  # noqa: PLR0913
     allocation: Mapping[Any, float] | None = None,
     units: int | None = None,
     cycles: int | None = None,
+    traffic: Traffic | None = None,
 ) -> Plan:
     """The chance that arms of these sizes find a lift; the arm not given follows `allocation`.
 
     `n_total`, the units of the whole experiment, is divided among all its arms. In place of `lift`, `diff` gives the effect in the metric's units; the plan shows the lift it is.
     For a metric with a margin both may be left out, and there is then no effect.
     `units`, `cycles` and a `diff` by treatment arm are for a switchback.
+    With `traffic`, the plan also says how many days the experiment takes.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
+    _check_traffic(asked, traffic)
     arms = {"n_control": n_control, "n_treatment": n_treatment, "n_total": n_total}
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
-    return _answer(Request(question="power", **asked, **sizes, **effect))
+    request = Request(question="power", **asked, **sizes, **effect)
+    return _dated(request, _answer(request), traffic)
 
 
 def _of_the_module(name: str) -> Callable[..., NoReturn]:
@@ -470,7 +501,7 @@ for _name in ("required_sample_size", "achieved_power", "minimum_detectable_effe
     setattr(power, _name, _of_the_module(_name))
 
 
-def mde(
+def mde(  # noqa: PLR0913
     baseline: Baseline,
     spec: Spec | None = None,
     *,
@@ -484,20 +515,23 @@ def mde(
     allocation: Mapping[Any, float] | None = None,
     units: int | None = None,
     cycles: int | None = None,
+    traffic: Traffic | None = None,
 ) -> Plan:
     """The smallest lift that arms of these sizes find with the power asked for.
 
     Give `n_control`, or `n_total` for all arms together, which `allocation` or the spec's design
     divides. The lift is an increase, unless the test looks for a decrease; for a metric with a margin
     it is the true effect from which on it is shown no worse. `units` and `cycles` are for a
-    switchback.
+    switchback. With `traffic`, the plan also says how many days the experiment takes.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
+    _check_traffic(asked, traffic)
     power = check_fraction("power", power, 0.8)
     arms = {"n_control": n_control, "n_treatment": n_treatment, "n_total": n_total}
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
-    return _answer(Request(question="effect", power=power, **asked, **sizes))
+    request = Request(question="effect", power=power, **asked, **sizes)
+    return _dated(request, _answer(request), traffic)
 
 
 def _asked(
@@ -710,6 +744,51 @@ def _check_most(given: Mapping[str, int]) -> None:
     for name, n in given.items():
         if n > MOST_UNITS:
             refuse("out_of_range", field=name, value=n, route=f"{name}=<at most {MOST_UNITS}>")
+
+
+def _check_traffic(asked: Mapping[str, object], traffic: object) -> None:
+    """Refuse what is no traffic, and a plan that has no days."""
+    if traffic is None:
+        return
+    if not isinstance(traffic, Traffic):
+        route = "traffic=incr.Traffic.weekly(<units new to the experiment a week>)"
+        refuse("invalid_option", field="traffic", value=traffic, route=route)
+    baseline, spec, metric = asked["baseline"], asked["spec"], asked["metric"]
+    clusters = getattr(baseline, "cluster_size", None), getattr(spec.design, "cluster", None)
+    if clusters != (None, None):
+        reason = "more days bring more units to each cluster, not more clusters"
+        route = "without traffic="
+        refuse("unsupported", field="traffic", value=traffic, route=route, reason=reason)
+    for word in (baseline.kind, spec.design.kind, metric and metric.kind):
+        if word in _units.UNDATED:
+            route, reason = _units.UNDATED[word]
+            refuse("unsupported", field="traffic", value=traffic, route=route, reason=reason)
+
+
+def _wait(baseline: object, spec: Spec, metric: Metric | None) -> int | None:
+    """The longest wait for a window of the metrics that the experiment is read for; None when
+    nothing given can show one, as a warehouse's measure may have a window of its own.
+    """
+    pilot = getattr(baseline, "pilot", None)
+    decides = [one for one in spec.metrics or () if one.role in ("primary", "guardrail")]
+    decides += [metric, pilot and pilot.metric]
+    longest = max((wait_of(one) for one in decides if one is not None), default=0)
+    return None if not longest and getattr(pilot, "wait", None) is None else longest
+
+
+def _dated(request: Request, plan: Plan, traffic: Traffic | None) -> Plan:
+    """The plan with the days it takes, which change none of its sizes."""
+    if traffic is None:
+        return plan
+    wait = _wait(request.baseline, request.spec, request.metric)
+    stops = None
+    if plan.sequential is not None:
+        stops = _units.require("sequential", "stops")(request, plan)
+    plan = replace(plan, **days_for(traffic, plan.n_total, wait or 0, stops))
+    if wait is None:
+        note = Note("window_not_counted", NO_WINDOW)
+        plan = replace(plan, notes=(*plan.notes, note))
+    return plan
 
 
 def _unit(words: Sequence[str], function: str) -> object:

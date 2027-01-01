@@ -44,6 +44,15 @@ WRITTEN = {
     "switchback": "a switchback schedule as design=",
 }
 
+# The words whose plans have no days, each with the route that plans them and why.
+UNDATED = {
+    "segment_pair": ("without traffic=", "two segments are sized together in units"),
+    "switchback": (
+        "cycles=<cycles> without traffic=",
+        "a switchback is sized in cycles, and its schedule's step_length is its calendar",
+    ),
+}
+
 # The names reached as `incr.<name>` -> their module, loaded at first use.
 NAMESPACES = {
     "assignment": "increment.assignment",
@@ -109,6 +118,8 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     # the metrics read from now on, only on the units that `previous` held.
     "look": ("reading", "spec", "previous", "freeze", "sizes"),
     "solve": ("request",),  # a planning.Request -> planning.Plan, or the unit's own result
+    # of a plan of looks -> (share of its units come, chance to stop there) at each; they add to 1
+    "stops": ("request", "plan"),
     "baseline": ("data", "metric", "spec"),  # -> a value with a kind, which `solve` is found by
     # What the covariates leave of the first arm's columns: (by outcome and unit, slopes).
     "residuals": ("metric", "sums", "rows", "values"),

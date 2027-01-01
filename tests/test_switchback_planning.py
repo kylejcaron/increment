@@ -243,6 +243,13 @@ def test_a_plan_says_how_long_its_cycles_take():
     assert incr.power(base, lift=0.5, units=2, cycles=2**50).lasts is None
 
 
+def test_a_switchback_takes_no_traffic_and_its_cycles_say_how_long():
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.sample_size(COIN, diff=0.9, cycles=24, traffic=incr.Traffic.weekly(35_000))
+    assert (refused.value.field, "cycles=" in refused.value.route) == ("traffic", True)
+    assert incr.sample_size(COIN, diff=0.9, cycles=24).units
+
+
 def test_a_list_of_sizes_gives_a_plan_for_each():
     plans = incr.power(COIN, diff=0.5, units=[8, 16], cycles=24)
     assert [plan.units for plan in plans] == [8, 16]

@@ -2,9 +2,11 @@
 table of entry events. A plan's days are worked out here (docs/development/methods/planning.md §14).
 """
 
-from collections.abc import Mapping
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from numbers import Integral, Real
+from typing import NoReturn
 
 import numpy as np
 
@@ -35,6 +37,39 @@ class Traffic:
     def days(self) -> int | None:
         """The days read from a table; None when typed."""
         return len(self.new) if self.per_week is None else None
+
+    def _line(self) -> np.ndarray:
+        """`_entered` of every day read, at once."""
+        days = len(self.new)
+        total, line, below = np.cumsum(self.new), np.zeros(days), 0.0
+        for start, share in self.enrolled.items():
+            line[start - 1 :] += (share - below) * total[: max(days - start + 1, 0)]
+            below = share
+        return line
+
+    def _entered(self, day: int) -> float:
+        """The units in by the end of `day`, the first being 1: every raise of `enrolled` counts as
+        if the share it adds had started on its own day.
+        """
+        if self.per_week is None:
+            return float(self._line()[day - 1])
+        entered = below = 0.0
+        for start, share in self.enrolled.items():
+            entered += (share - below) * max(day - start + 1, 0) * self.per_week / WEEK
+            below = share
+        return entered
+
+    def _day_of(self, units: float) -> int | None:
+        """The first day by whose end `units` are in; None past the days read."""
+        if self.per_week is None:
+            reached = np.flatnonzero(np.round(self._line(), 6) >= units)
+            return int(reached[0]) + 1 if len(reached) else None
+        low, high = 1, math.ceil(WEEK * units / (self.per_week * self.enrolled[1])) + 1
+        while low < high:  # shares never fall, so the units in never do
+            middle = (low + high) // 2
+            reached = round(self._entered(middle), 6) >= units
+            low, high = (low, middle) if reached else (middle + 1, high)
+        return low
 
     @classmethod
     def weekly(cls, units: float, *, enrolled: float | Mapping[int, float] = 1.0) -> "Traffic":
@@ -75,6 +110,34 @@ class Traffic:
             shares = self.enrolled[1] if len(self.enrolled) == 1 else self.enrolled
             texts.append(f"enrolled={shares}")
         return as_call(name, texts)
+
+
+def days_for(
+    traffic: Traffic, units: int, wait: int, stops: Sequence[tuple[float, float]] | None
+) -> dict[str, int | None]:
+    """A plan's days, by the names of `Plan`'s fields. `stops` holds, for looks, the share of the
+    units come and the chance to stop there at each; None for a test read once.
+    """
+    entered = traffic._day_of(units)
+    if entered is None:
+        _beyond(traffic, f"the plan needs {units:,}")
+    expected = None
+    if stops is None:  # read once, at the end of a week
+        days = WEEK * math.ceil((entered + wait) / WEEK)
+        to_enter = days - wait
+    else:
+        days, to_enter = entered + wait, entered
+        on_average = (chance * (traffic._day_of(share * units) + wait) for share, chance in stops)
+        expected = round(sum(on_average))
+    return {"days": days, "days_to_enter": to_enter, "days_expected": expected}
+
+
+def _beyond(traffic: Traffic, needed: str) -> NoReturn:
+    """Refuse a plan that the days read do not reach: nothing is projected."""
+    brought = round(traffic._entered(traffic.days))
+    reason = f"the {traffic.days} days read bring {brought:,} units, and {needed}"
+    route = f"incr.Traffic.from_data(<the entry events of more than {traffic.days} days>, ...)"
+    refuse("out_of_range", field="traffic", value=traffic, route=route, reason=reason)
 
 
 def _share(field: str, value: object, route: str) -> float:
