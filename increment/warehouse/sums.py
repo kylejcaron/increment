@@ -99,10 +99,13 @@ class Sums:
             found[f"mean_{name}"] = ibis.ifelse(value.min() == value.max(), value.max(), mean)
         return self.query.step("means", units.aggregate(**found))
 
-    def of(self, units: object, part: str) -> object:
-        """A row per group of arm, segments and day, with the sums of each request."""
-        keys = [f"value_{name}" for name in self.splits]
-        keys = ["arm", *keys, *(["date"] if "date" in units.columns else [])]
+    def of(self, units: object, part: str, names: Sequence[str] | None = None) -> object:
+        """A row per group of arm, the segments of `names` (default: all splits) and day, with the
+        sums of each request. Of clusters, each cluster is added up first, then the clusters.
+        """
+        splits = self.splits if names is None else names
+        keys = ["arm", *(f"value_{name}" for name in splits)]
+        keys += ["date"] if "date" in units.columns else []
         used = self._used_step(units, keys, f"{part}_used")
         if self.clustered:
             used = self.query.step(f"{part}_clusters", self._by_cluster(used, keys))
@@ -133,20 +136,18 @@ class Sums:
         return [(m, one) for m, one in enumerate(self.asked) if not one.clusters]
 
     def clusters(self, units: object) -> list[object]:
-        """Steps with a row per arm and cluster, and per segment of each split. With a split, every
-        request's rows come from them: a cluster with units in two segments is one in each row.
-        Without one, only the requests that keep cluster rows do: `of()` counts each cluster once.
+        """Steps with a row per arm and cluster, and per segment of each split, for the requests
+        that keep cluster rows: a covariate's gaps need them. The others are summed over clusters
+        by `of()`, so a cluster with units in two segments is one in each row.
         """
-        if not self.clustered:
+        if not self.clustered or not any(one.clusters for one in self.asked):
             return []
         keys = [f"value_{name}" for name in self.splits]
-        if not keys and not any(one.clusters for one in self.asked):
-            return []
         used = self._used_step(units, ["arm", *keys], "clusters_used")
         found = []
         for at, split in enumerate([[], *([key] for key in keys)]):
             part = f"clusters_{at}"
-            rows = self._by_cluster(used, ["arm", *split], clusters=None if keys else True)
+            rows = self._by_cluster(used, ["arm", *split], clusters=True)
             found.append(self.query.step(part, rows.mutate(part=ibis.literal(part))))
         return found
 

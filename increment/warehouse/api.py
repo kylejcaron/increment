@@ -243,8 +243,7 @@ class _UnitStatement:
                 units=units,
                 cubed=self.cubed,
             )
-            # With clusters and by=, the cluster parts give every request's whole row.
-            if not all(one.clusters for one in self.asked) and not (clustered and self.by):
+            if not clustered:
                 parts.append(self.sums.of(units, "whole"))
             parts += self.sums.clusters(units)
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
@@ -411,7 +410,13 @@ class _UnitStatement:
             rows = [row for row in parts[trend].to_pylist() if self.shown(row["date"])]
             for by in (None, *self.by):
                 trends[trend, by] = self.sums.moments(rows, by)
-        splits = {by: self.sums.moments(whole, by) for by in self.by}
+        if self.cluster is None:
+            splits = {by: self.sums.moments(whole, by) for by in self.by}
+        else:
+            splits = {
+                by: self.sums.moments(parts[f"cut_{at}"].to_pylist(), by)
+                for at, by in enumerate(self.by, 1)
+            }
         if self.cluster is not None:
             sums |= self.sums.of_clusters(parts["clusters_0"], None)
             for at, by in enumerate(self.by, 1):
