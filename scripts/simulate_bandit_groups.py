@@ -19,9 +19,9 @@ import sys
 import time
 import zlib
 from collections import Counter
-from collections.abc import Callable, Sequence
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import IO, Any, cast
 
@@ -46,13 +46,9 @@ YES_CASES = (
 )
 NO_BEST_YES = ("tied", "one_arm", "visits_add", "visits_mult")
 NO_BEST_BAR = ("kind_flat", "not_clean_cost", "hard_cost")
-BAR_CASES = ("hard_clean", "kind_flat", "not_clean_cost", "hard_cost")
 BASE_VARY = {"yes": ("plan", "platform", "visits"), "bar": ("kind", "repo", "files")}
 YES_GRID = ((2_000, 10), (20_000, 10), (200_000, 10))
 BAR_GRID = ((408, 12), (2_000, 10), (20_000, 10))
-NO_BEST_GRID = ((20_000, 50),)  # one more horizon, for the cases where no unit's best arm differs
-TABLES = ("regret", "groups", "chances", "bar", "columns", "added", "time")
-POLARS_THREADS = "POLARS_MAX_THREADS"
 REPORT_EVERY = 120.0
 TIMED_UNITS = 1_000_000
 TIMED_SMOKE_UNITS = 100_000
@@ -114,7 +110,7 @@ class Run:
     changed: int  # updates with a group that the update before did not have, by its name
     any_group: bool
     readings: list[tuple[float, bool | None]]  # groups reading 0.9 or more, and whether right
-    refusals: Counter[str]
+    refusals: dict[str, int]
 
 
 Job = tuple[Config, int]
@@ -345,7 +341,7 @@ def run_policy(config: Config, world: World, vary: tuple[str, ...]) -> Run:
         changed=changed,
         any_group=any_group,
         readings=found,
-        refusals=refusals,
+        refusals=dict(refusals),
     )
 
 
@@ -439,55 +435,20 @@ def timed_record(units: int) -> dict[str, Any]:
     }
 
 
-def full_units(units: int) -> int:
-    return units
-
-
-def smoke_units(units: int) -> int:
-    return {200_000: 20_000, 20_000: 2_000}.get(units, units)
-
-
-def key(
-    scale: Callable[[int], int],
-    family: str,
-    case: str,
-    units: int,
-    updates: int,
-    **flags: bool,
-) -> Config:
-    return Config(family, case, scale(units), updates, **flags)
-
-
-def yes_plan(scale: Callable[[int], int], cases: Sequence[str] = YES_CASES) -> list[Config]:
-    out = [key(scale, "yes", c, n, u) for c in cases for n, u in YES_GRID]
-    out += [key(scale, "yes", c, n, u) for c in cases if c in NO_BEST_YES for n, u in NO_BEST_GRID]
-    return out
-
-
-def bar_plan(scale: Callable[[int], int], cases: Sequence[str] = BAR_CASES) -> list[Config]:
-    return [key(scale, "bar", c, n, u) for c in cases for n, u in BAR_GRID]
-
-
-def plan(tables: Sequence[str], scale: Callable[[int], int]) -> list[Config]:
-    out: list[Config] = []
-    if "regret" in tables:
-        out += yes_plan(scale)
-    if "groups" in tables:
-        out += yes_plan(scale, NO_BEST_YES) + bar_plan(scale, NO_BEST_BAR)
-    if "chances" in tables:
-        out += yes_plan(scale) + bar_plan(scale)
-    if "bar" in tables:
-        out += bar_plan(scale)
-    if "columns" in tables:
-        out += [
-            key(scale, "yes", c, n, 10, country=True)
-            for c in ("one_arm", "visits_mult", "plan_strong")
-            for n in (2_000, 20_000)
-        ]
-    if "added" in tables:
-        out += [
-            key(scale, "yes", c, 20_000, 10, entry=True) for c in ("plan_strong", "visits_mult")
-        ]
+def plan(*, smoke: bool) -> list[Config]:
+    out = [Config("yes", c, n, u) for c in YES_CASES for n, u in YES_GRID]
+    # one more horizon, for the cases where no unit's best arm differs
+    out += [Config("yes", c, 20_000, 50) for c in NO_BEST_YES]
+    out += [Config("bar", c, n, u) for c in (*NO_BEST_BAR, "hard_clean") for n, u in BAR_GRID]
+    out += [
+        Config("yes", c, n, 10, country=True)
+        for c in ("one_arm", "visits_mult", "plan_strong")
+        for n in (2_000, 20_000)
+    ]
+    out += [Config("yes", c, 20_000, 10, entry=True) for c in ("plan_strong", "visits_mult")]
+    if smoke:
+        cut = {200_000: 20_000, 20_000: 2_000}
+        out = [replace(c, units=cut.get(c.units, c.units)) for c in out]
     return list(dict.fromkeys(out))
 
 
@@ -549,93 +510,87 @@ def markdown(title: str, header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
-def table_sections(results: Results, configs: list[Config], tables: Sequence[str]) -> list[str]:
+def table_sections(results: Results, configs: list[Config]) -> list[str]:
     out: list[str] = []
-    if "regret" in tables:
-        rows = []
-        for c in configs:
-            if c.family == "yes" and not (c.entry or c.country):
-                single = values(results, c, "single", "regret").mean()
-                tree = values(results, c, "tree", "regret").mean()
-                rows.append([
-                    c.case, f"{c.units:,}", str(c.updates), fmt(single, 4), fmt(tree, 4),
-                    fmt(ratio(results, c, "tree")), fmt(ratio_half(results, c, "tree")),
-                ])  # fmt: skip
-        out.append(markdown(
-            "Regret: average over units, one set of weights and by groups",
-            ["case", "units", "updates", "one set", "by groups", "ratio", "95% half-width"],
-            rows,
-        ))  # fmt: skip
-    if "groups" in tables:
-        rows = [
-            [c.family, c.case, f"{c.units:,}", str(c.updates), fmt(new_rate(results, c), 4),
-             fmt(new_rate(results, c, count="changed"), 4),
-             fmt(values(results, c, "tree", "any_group").mean())]
-            for c in configs
-            if c.case in NO_BEST_YES + NO_BEST_BAR and not (c.entry or c.country)
-        ]  # fmt: skip
-        out.append(markdown(
-            "Where no unit's best arm differs: updates at which groups appear after none",
-            ["family", "case", "units", "updates", "updates at which groups appear after none",
-             "updates with a group the update before lacked", "bandits with a group"],
-            rows,
-        ))  # fmt: skip
-    if "chances" in tables:
-        rows = []
-        for c in configs:
-            if not (c.entry or c.country):
-                total, share = right_share(results, c)
-                rows.append([c.family, c.case, f"{c.units:,}", str(c.updates), str(total),
-                             share_cell(total, share)])  # fmt: skip
-        out.append(markdown(
-            "Groups reading 0.9 or more, and how many of them are right",
-            ["family", "case", "units", "updates", "groups reading 0.9 or more", "share right"],
-            rows,
-        ))  # fmt: skip
-    if "bar" in tables:
-        rows = []
-        for c in configs:
-            if c.family == "bar" and not (c.entry or c.country):
-                single = values(results, c, "single", "later_right").mean()
-                tree = values(results, c, "tree", "later_right").mean()
-                rows.append([c.case, f"{c.units:,}", str(c.updates), fmt(single), fmt(tree),
-                             fmt(tree - single)])  # fmt: skip
-        out.append(markdown(
-            "Bar case: later traffic on the right arm",
-            ["case", "units", "updates", "one set", "by groups", "difference"],
-            rows,
-        ))  # fmt: skip
-    if "columns" in tables:
-        rows = [
-            [c.case, f"{c.units:,}", fmt(ratio(results, c, "tree_country")),
-             fmt(new_rate(results, c)), fmt(new_rate(results, c, "tree_country"))]
-            for c in configs
-            if c.country
-        ]  # fmt: skip
-        out.append(markdown(
-            "A column of 50 values added to the groups' properties",
-            ["case", "units", "regret ratio with it",
-             "updates at which groups appear after none, without it",
-             "updates at which groups appear after none, with it"],
-            rows,
-        ))  # fmt: skip
-    if "added" in tables:
-        rows = []
-        for c in configs:
-            if c.entry:
-                late_ratio = (
-                    values(results, c, "tree", "regret_late").mean()
-                    / values(results, c, "single", "regret_late").mean()
-                )
-                rows.append([c.case, fmt(new_rate(results, c), 4),
-                             fmt(values(results, c, "tree", "any_group").mean()),
-                             fmt(late_ratio)])  # fmt: skip
-        out.append(markdown(
-            "The third arm joins after the fifth update",
-            ["case", "updates at which groups appear after none", "bandits with a group",
-             "regret ratio after it joins"],
-            rows,
-        ))  # fmt: skip
+    rows = []
+    for c in configs:
+        if c.family == "yes" and not (c.entry or c.country):
+            single = values(results, c, "single", "regret").mean()
+            tree = values(results, c, "tree", "regret").mean()
+            rows.append([
+                c.case, f"{c.units:,}", str(c.updates), fmt(single, 4), fmt(tree, 4),
+                fmt(ratio(results, c, "tree")), fmt(ratio_half(results, c, "tree")),
+            ])  # fmt: skip
+    out.append(markdown(
+        "Regret: average over units, one set of weights and by groups",
+        ["case", "units", "updates", "one set", "by groups", "ratio", "95% half-width"],
+        rows,
+    ))  # fmt: skip
+    rows = [
+        [c.family, c.case, f"{c.units:,}", str(c.updates), fmt(new_rate(results, c), 4),
+         fmt(new_rate(results, c, count="changed"), 4),
+         fmt(values(results, c, "tree", "any_group").mean())]
+        for c in configs
+        if c.case in NO_BEST_YES + NO_BEST_BAR and not (c.entry or c.country)
+    ]  # fmt: skip
+    out.append(markdown(
+        "Where no unit's best arm differs: updates at which groups appear after none",
+        ["family", "case", "units", "updates", "updates at which groups appear after none",
+         "updates with a group the update before lacked", "bandits with a group"],
+        rows,
+    ))  # fmt: skip
+    rows = []
+    for c in configs:
+        if not (c.entry or c.country):
+            total, share = right_share(results, c)
+            rows.append([c.family, c.case, f"{c.units:,}", str(c.updates), str(total),
+                         share_cell(total, share)])  # fmt: skip
+    out.append(markdown(
+        "Groups reading 0.9 or more, and how many of them are right",
+        ["family", "case", "units", "updates", "groups reading 0.9 or more", "share right"],
+        rows,
+    ))  # fmt: skip
+    rows = []
+    for c in configs:
+        if c.family == "bar" and not (c.entry or c.country):
+            single = values(results, c, "single", "later_right").mean()
+            tree = values(results, c, "tree", "later_right").mean()
+            rows.append([c.case, f"{c.units:,}", str(c.updates), fmt(single), fmt(tree),
+                         fmt(tree - single)])  # fmt: skip
+    out.append(markdown(
+        "Bar case: later traffic on the right arm",
+        ["case", "units", "updates", "one set", "by groups", "difference"],
+        rows,
+    ))  # fmt: skip
+    rows = [
+        [c.case, f"{c.units:,}", fmt(ratio(results, c, "tree_country")),
+         fmt(new_rate(results, c)), fmt(new_rate(results, c, "tree_country"))]
+        for c in configs
+        if c.country
+    ]  # fmt: skip
+    out.append(markdown(
+        "A column of 50 values added to the groups' properties",
+        ["case", "units", "regret ratio with it",
+         "updates at which groups appear after none, without it",
+         "updates at which groups appear after none, with it"],
+        rows,
+    ))  # fmt: skip
+    rows = []
+    for c in configs:
+        if c.entry:
+            late_ratio = (
+                values(results, c, "tree", "regret_late").mean()
+                / values(results, c, "single", "regret_late").mean()
+            )
+            rows.append([c.case, fmt(new_rate(results, c), 4),
+                         fmt(values(results, c, "tree", "any_group").mean()),
+                         fmt(late_ratio)])  # fmt: skip
+    out.append(markdown(
+        "The third arm joins after the fifth update",
+        ["case", "updates at which groups appear after none", "bandits with a group",
+         "regret ratio after it joins"],
+        rows,
+    ))  # fmt: skip
     return out
 
 
@@ -661,12 +616,6 @@ def time_table(
         "Time: seconds per bandit, and one call",
         ["family", "case", "units", "updates", "bandits", "seconds per bandit"],
         rows,
-    )
-
-
-def bar_line(number: int, measured: str, *, met: bool) -> str:
-    return f"Bar {number}: {BAR_ASKS[number - 1]}. Measured: {measured}. " + (
-        "met." if met else "not met."
     )
 
 
@@ -741,16 +690,15 @@ def bar6(timed: dict[str, Any]) -> tuple[str, bool]:
     return f"{seconds:.2f} s, least of {len(timed['times'])} timed calls", seconds <= 10
 
 
-def bar_sections(results: Results, timed: dict[str, Any] | None, *, smoke: bool) -> list[str]:
+def bar_sections(results: Results, timed: dict[str, Any], *, smoke: bool) -> list[str]:
+    asks = [f"Bar {number}: {ask}. Measured: " for number, ask in enumerate(BAR_ASKS, 1)]
     if smoke:
-        return [
-            f"Bar {number}: {ask}. Measured: not read (smoke run)."
-            for number, ask in enumerate(BAR_ASKS, 1)
-        ]
-    assert timed is not None
-    checks = [bar1(results), bar2(results), bar3(results), bar4(results), bar5(results)]
-    checks.append(bar6(timed))
-    return [bar_line(number, measured, met=met) for number, (measured, met) in enumerate(checks, 1)]
+        return [f"{ask}not read (smoke run)." for ask in asks]
+    checks = [bar(results) for bar in (bar1, bar2, bar3, bar4, bar5)] + [bar6(timed)]
+    return [
+        f"{ask}{measured}. {'met' if met else 'not met'}."
+        for ask, (measured, met) in zip(asks, checks, strict=True)
+    ]
 
 
 def heading(args: argparse.Namespace, configs: list[Config]) -> str:
@@ -761,40 +709,6 @@ def heading(args: argparse.Namespace, configs: list[Config]) -> str:
     if args.smoke:
         return f"Smoke run: seed 0; {parts}, at cut volumes. No bar is read from it."
     return f"Full run: seed 0; {parts}."
-
-
-def encode_run(config: Config, run: int, runs: dict[str, Run], elapsed: float) -> str:
-    record = {
-        "kind": "run",
-        "config": asdict(config),
-        "run": run,
-        "elapsed": elapsed,
-        "runs": {
-            name: {**asdict(one), "refusals": dict(one.refusals)} for name, one in runs.items()
-        },
-    }
-    return json.dumps(record)
-
-
-def decode_run(one: dict[str, Any]) -> Run:
-    readings = [
-        (float(reading), None if right is None else bool(right))
-        for reading, right in one["readings"]
-    ]
-    return Run(
-        regret=float(one["regret"]),
-        regret_late=float(one["regret_late"]),
-        later_right=float(one["later_right"]),
-        new_groups=int(one["new_groups"]),
-        changed=int(one["changed"]),
-        any_group=bool(one["any_group"]),
-        readings=readings,
-        refusals=Counter(one["refusals"]),
-    )
-
-
-def decode_runs(record: dict[str, Any]) -> dict[str, Run]:
-    return {name: decode_run(one) for name, one in record.items()}
 
 
 def read_saved(path: Path) -> tuple[dict[Job, tuple[dict[str, Run], float]], dict[str, Any]]:
@@ -812,68 +726,45 @@ def read_saved(path: Path) -> tuple[dict[Job, tuple[dict[str, Run], float]], dic
         record = json.loads(line)
         if record["kind"] == "run":
             config = Config(**record["config"])
-            runs[(config, record["run"])] = (decode_runs(record["runs"]), record["elapsed"])
+            runs[(config, record["run"])] = (
+                {name: Run(**one) for name, one in record["runs"].items()},
+                record["elapsed"],
+            )
         else:
             timed[str(record["units"])] = record
     return runs, timed
 
 
-def write_line(handle: IO[str], line: str) -> None:
-    handle.write(line + "\n")
+def write_line(handle: IO[str], record: dict[str, Any]) -> None:
+    handle.write(json.dumps(record) + "\n")
     handle.flush()
 
 
 def run_jobs(
-    todo: list[Job],
-    workers: int,
-    finish: Callable[[Config, int, dict[str, Run], float], None],
-    done: int,
-    total: int,
+    todo: list[Job], workers: int, finish: Callable[[Config, int, dict[str, Run], float], None]
 ) -> None:
-    started = time.monotonic()
-    report_at = started + REPORT_EVERY
     # The workers spawned below inherit this and start their polars pools with one thread.
     # The parent's own polars pool is sized at import, so the timed call is not limited.
-    os.environ[POLARS_THREADS] = "1"
-    try:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            owner = {pool.submit(simulate, job): job for job in todo}
-            pending = set(owner)
-            while pending:
-                ready, pending = wait(
-                    pending,
-                    timeout=max(0.0, report_at - time.monotonic()),
-                    return_when=FIRST_COMPLETED,
+    os.environ["POLARS_MAX_THREADS"] = "1"
+    started = told = time.monotonic()
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        owner = {pool.submit(simulate, job): job for job in todo}
+        for done, future in enumerate(as_completed(owner), 1):
+            try:
+                result = future.result()
+            except Exception as error:
+                pool.shutdown(cancel_futures=True)
+                config, run = owner[future]
+                raise RuntimeError(f"run {run} of {config} failed") from error
+            finish(*result)
+            now = time.monotonic()
+            if now - told >= REPORT_EVERY:
+                told, minutes = now, (now - started) / 60
+                print(
+                    f"{done} of {len(todo)} runs done, {minutes:.1f} min",
+                    file=sys.stderr,
+                    flush=True,
                 )
-                for future in ready:
-                    try:
-                        result = future.result()
-                    except Exception as error:
-                        for other in pending:
-                            other.cancel()
-                        config, run = owner[future]
-                        raise RuntimeError(f"run {run} of {config} failed") from error
-                    finish(*result)
-                    done += 1
-                if time.monotonic() >= report_at:
-                    minutes = (time.monotonic() - started) / 60
-                    print(
-                        f"{done} runs done, {total - done} to do, {minutes:.1f} min elapsed",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                    report_at += REPORT_EVERY
-    finally:
-        os.environ.pop(POLARS_THREADS, None)
-
-
-def refusals_met(results: Results) -> Counter[str]:
-    total: Counter[str] = Counter()
-    for runs_list in results.values():
-        for runs in runs_list:
-            for run in runs.values():
-                total += run.refusals
-    return total
 
 
 def main(arguments: list[str]) -> int:
@@ -881,13 +772,11 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("--runs", type=int, help="runs for every row")
     parser.add_argument("--jobs", type=int, default=1, help="processes to run in parallel")
     parser.add_argument("--smoke", action="store_true", help="a few runs at cut volumes")
-    parser.add_argument("--only", choices=TABLES, help="run one table alone")
     parser.add_argument("--save", type=Path, help="append each finished run to this file")
     args = parser.parse_args(arguments)
     held = os.environ.get("AGENT_SLOTS_HELD")  # the cores a shared budget granted this run
     workers = min(args.jobs, int(held)) if held else args.jobs
-    tables = (args.only,) if args.only else TABLES
-    configs = plan(tables, smoke_units if args.smoke else full_units)
+    configs = plan(smoke=args.smoke)
     jobs = [(c, run) for c in configs for run in range(runs_for(c, args))]
     counts = {c: runs_for(c, args) * (2 + c.country) for c in configs}
     saved, timed = read_saved(args.save) if args.save else ({}, {})
@@ -918,29 +807,31 @@ def main(arguments: list[str]) -> int:
     def finish(config: Config, run: int, runs: dict[str, Run], elapsed: float) -> None:
         tally(config, runs, elapsed)
         if handle is not None:
-            write_line(handle, encode_run(config, run, runs, elapsed))
+            record = {"kind": "run", "config": asdict(config), "run": run, "elapsed": elapsed}
+            record["runs"] = {name: asdict(one) for name, one in runs.items()}
+            write_line(handle, record)
 
     try:
-        run_jobs(todo, workers, finish, len(jobs) - len(todo), len(jobs))
-        print(f"refusals met: {dict(refusals_met(results)) or 'none'}", file=sys.stderr)
-        record = None
-        if "time" in tables:
-            units = TIMED_SMOKE_UNITS if args.smoke else TIMED_UNITS
-            record = timed.get(str(units))
-            if record is None:
-                record = timed_record(units)
-                if handle is not None:
-                    write_line(handle, json.dumps(record))
+        run_jobs(todo, workers, finish)
+        met: Counter[str] = Counter()
+        for runs in [runs for one in results.values() for runs in one]:
+            for run in runs.values():
+                met.update(run.refusals)
+        print(f"refusals met: {dict(met) or 'none'}", file=sys.stderr)
+        units = TIMED_SMOKE_UNITS if args.smoke else TIMED_UNITS
+        record = timed.get(str(units))
+        if record is None:
+            record = timed_record(units)
+            if handle is not None:
+                write_line(handle, record)
     finally:
         if handle is not None:
             handle.close()
 
     sections = [heading(args, configs)]
-    sections += table_sections(results, configs, tables)
-    if record is not None:
-        sections.append(time_table(configs, spent, counts, record))
-    if tables == TABLES or args.smoke:
-        sections += bar_sections(results, record, smoke=args.smoke)
+    sections += table_sections(results, configs)
+    sections.append(time_table(configs, spent, counts, record))
+    sections += bar_sections(results, record, smoke=args.smoke)
     print("\n\n".join(sections))
     return 0
 
