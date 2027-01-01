@@ -51,6 +51,7 @@ from increment.pilot import (
     entry_cut,
     fields_of,
     held_weeks,
+    late_start,
     refuse_other,
     small_pilot,
     week_of,
@@ -109,8 +110,9 @@ class Baseline:
     skewness: float | None = None
     # of what a unit adds to the average, after the covariates; None: not known
     pilot: Pilot | None = None  # the units it was read from; None: typed
-    # the weeks of a past table of days; None: it has none
-    entries: Entries | None = field(default=None, compare=False, hash=False)
+    # the weeks of a past table of days; None: it has none. `from_data` sets them, and `replace`
+    # drops them: a week's own numbers would take the place of those changed
+    entries: Entries | None = field(default=None, init=False, compare=False, hash=False)
 
     def __post_init__(self) -> None:
         """Refuse numbers that no metric has, in the order of the fields (§1.4)."""
@@ -215,8 +217,10 @@ class Baseline:
             if (value := getattr(self, one.name)) != one.default:
                 texts.append(f"{one.name}={value:.6g}")
         texts += [f"{name}={count}" for name, count in _rests_on(self.pilot).items()]
-        if self.entries is not None:
-            texts.append(f"weeks={self.entries.weeks}")
+        if self.entries is not None:  # the last week that a plan can rest on
+            names, waits = self.pilot.metric.measured, dict(self.pilot.waits or ())
+            wait = max(wait_of(self.pilot.metric), *(waits.get(name, 0) for name in names))
+            texts.append(f"weeks={max(held_weeks(self.entries, wait).stop - 1, 0)}")
         return as_call("Baseline", texts)
 
     @property
@@ -318,7 +322,14 @@ class Baseline:
             exposed=exposed,
         )
         found = _unit((spec.design.kind, metric.kind), "baseline")
-        return found(data, metric, spec) if found else cls(**fields_of(data, metric, spec))
+        return found(data, metric, spec) if found else _read_from(fields_of(data, metric, spec))
+
+
+def _read_from(found: Mapping[str, object]) -> Baseline:
+    """A baseline of the fields `fields_of` gives, with the weeks of its past table."""
+    baseline = Baseline(**{name: value for name, value in found.items() if name != "entries"})
+    keep(baseline, entries=found.get("entries"))
+    return baseline
 
 
 def _rests_on(pilot: Pilot | None) -> dict[str, int]:
@@ -512,7 +523,10 @@ def sample_size(  # noqa: PLR0913
     wait, _ = _wait(baseline, request.spec, request.metric)
     request, plan, week, reason = _scanned(request, traffic, wait)
     plan = _dated(request, plan, traffic)
-    return _rested(plan, entries, traffic, week, week_of(plan.days), reason, wait)
+    asked = week_of(plan.days)
+    if week is not None and week > asked:  # only a week that cannot be read is passed by
+        reason = read_week(entries, baseline.pilot.metric, asked, wait)
+    return _rested(plan, entries, traffic, week, asked, reason, wait)
 
 
 def power(  # noqa: PLR0913
@@ -978,7 +992,7 @@ def _on_the_week(request: Request, found: Mapping[str, object]) -> Request:
     read = found["pilot"]
     # What the whole table's says of its source holds for a week of it: its windows and its trigger.
     pilot = replace(request.baseline.pilot, variance=read.variance, units=read.units, df=read.df)
-    rested = Baseline(**found | {"pilot": pilot, "entries": request.baseline.entries})
+    rested = _read_from(found | {"pilot": pilot, "entries": request.baseline.entries})
     request = replace(request, baseline=rested)
     if request.diff is not None:  # its lift is of the week's average
         request = replace(request, **_effect(rested, None, request.diff, margin=False))
@@ -1053,6 +1067,15 @@ def _weeks(count: int) -> str:
     return f"{count} week{'' if count == 1 else 's'}"
 
 
+def _longer(entries: Entries, wait: int, asked: int) -> str:
+    """What past table would hold the weeks asked, as far as a baseline holds them."""
+    route = f"read a past table whose users enter over {_weeks(min(asked, MOST_WEEKS))}"
+    if asked <= MOST_WEEKS:
+        return route
+    longer = f"a baseline holds at most {MOST_WEEKS} weeks"
+    return f"{longer}: {route}" if held_weeks(entries, wait).stop <= MOST_WEEKS else longer
+
+
 def _rested(
     plan: Plan,
     entries: Entries,
@@ -1067,20 +1090,10 @@ def _rested(
     """
     notes = []
     if reason is not None or week != asked:
-        if reason is None and week > asked:
-            message = (
-                f"the plan runs {_weeks(asked)}, but the past table's earlier weeks hold too few "
-                f"users to have the power; week {week} is used, so its power may differ"
-            )
-        elif reason is None:
-            longer = f"read a past table of {_weeks(asked)}"
-            if asked > MOST_WEEKS:
-                longer = f"a baseline holds at most {MOST_WEEKS} weeks"
-                if held_weeks(entries, wait).stop <= MOST_WEEKS:  # fewer are held
-                    longer += f": read a past table of {MOST_WEEKS} weeks"
+        if reason is None:
             message = (
                 f"the baseline covers {week} of the plan's {_weeks(asked)}, so its power may "
-                f"differ: {longer}"
+                f"differ: {_longer(entries, wait, asked)}"
             )
         else:
             used = "the whole past table" if week is None else f"week {week}"
@@ -1088,9 +1101,8 @@ def _rested(
                 f"week {asked} of the baseline could not be read: {reason}; {used} is used, so its "
                 "power may differ"
             )
-            held = held_weeks(entries, wait)
-            if held.stop <= asked <= MOST_WEEKS:  # the past table ends before the week
-                message += f": read a past table of {_weeks(asked)}"
+            if held_weeks(entries, wait).stop <= min(asked, MOST_WEEKS):  # the past is too short
+                message += f": {_longer(entries, wait, asked)}"
         notes.append(Note("baseline_span", message, details={"week": asked, "used": week}))
     first, start = traffic._first, entries.first
     if first is not None and start is not None and first != start:
@@ -1388,7 +1400,7 @@ def plan_for(
         eligible_control=eligible_control,
         eligible_treatment=eligible_treatment,
         **_rests_on(pilot),
-        notes=small_pilot(baseline),
+        notes=(*late_start(baseline), *small_pilot(baseline)),
     )
 
 

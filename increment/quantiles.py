@@ -334,7 +334,7 @@ def baseline(data: object, metric: Metric, spec: Spec) -> QuantileBaseline:
     if isinstance(data, Summary):
         route, reason = "data=<the table with one row per unit>", "no sum holds a quantile"
         refuse("unsupported", field="data", value=data, route=route, reason=reason)
-    values, eligible = values_of(data, metric, spec)
+    values, eligible, late = values_of(data, metric, spec)
     if len(values) < 2:
         _refuse_pilot(metric.name, "control needs two or more units with a value")
     if reason := SortedValues(values, metric.q).width(0.05).reason:
@@ -343,7 +343,7 @@ def baseline(data: object, metric: Metric, spec: Spec) -> QuantileBaseline:
     # The width is a sum of high - low gaps between values, and the size needed goes with its square:
     # it is as unsure as a Normal variance with half as many degrees of freedom.
     df, waits, triggered = (high - low) / 2.0, measured_waits(data), read_triggered(data)
-    rests = Pilot(metric, 1.0, len(values), df, waits=waits, triggered=triggered)
+    rests = Pilot(metric, 1.0, len(values), df, waits=waits, triggered=triggered, late=late)
     return QuantileBaseline(metric.q, values, eligible, rests)
 
 

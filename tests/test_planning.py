@@ -1780,6 +1780,60 @@ def test_a_table_of_days_with_weeks_is_still_a_table_for_the_days_to_take_up(seq
     assert plan.days - plan.entry_days == wait
 
 
+@pytest.mark.parametrize("changed", [{"eligible": 0.5}, {"average": 0.1}, {"variance": 0.5}])
+def test_a_baseline_whose_numbers_were_changed_plans_on_them_with_traffic_too(changed):
+    baseline = replace(Baseline.from_data(bought_log(), BOUGHT, **DAILY_PLAN), **changed)
+    alone = incr.sample_size(baseline, lift=0.06)
+    dated = incr.sample_size(baseline, lift=0.06, traffic=QUICK)
+    assert (dated.n_total, spans(dated)) == (alone.n_total, [])
+
+
+@pytest.mark.parametrize("read_as", ["table", "summary", "quantile"])
+def test_a_past_that_starts_in_the_middle_of_entry_says_so_and_reads_no_week(read_as):
+    """Who entered in the first 7 days has no row for them in a table that begins on day 8."""
+    table = spent_log().filter(pl.col("day") >= START + timedelta(days=7))
+    metric, read = incr.mean("spent", days=7), DAILY_PLAN
+    if read_as == "quantile":
+        metric = incr.quantile("spent", 0.5)
+    if read_as == "summary":
+        arms = pl.when(pl.col("user_id") % 2 == 0).then(pl.lit("control")).otherwise(pl.lit("t"))
+        read = {"arm": "variant", "control": "control"}
+        spec = incr.Spec(metrics=[metric], **read, **DAILY_PLAN)
+        table = incr.summarize(table.with_columns(variant=arms), spec)
+    baseline = Baseline.from_data(table, metric, **read)
+    alone = incr.sample_size(baseline, lift=0.1)
+    dated = incr.sample_size(baseline, lift=0.1, traffic=WEEK)
+    assert dated.n_total == alone.n_total
+    for plan in (alone, dated):
+        codes = [note.code for note in plan.notes]
+        assert "table_starts_late" in codes and "baseline_span" not in codes
+
+
+def test_an_earlier_week_that_cannot_be_read_is_not_said_to_lack_power():
+    """Week 1 holds the 5 users of day 1; the size is in on day 1, and rests on week 2."""
+    baseline = Baseline.from_data(bought_log(first=5), BOUGHT, **DAILY_PLAN)
+    plan = incr.sample_size(baseline, lift=0.06, traffic=incr.Traffic.weekly(700_000))
+    (note,) = [note for note in plan.notes if note.code == "baseline_span"]
+    assert (plan.days, note.details) == (7, {"week": 1, "used": 2})
+    assert "could not be read" in note.message and "10 or more units" in note.message
+
+
+def test_a_past_too_short_names_what_would_hold_the_weeks_asked():
+    everyone = bought_log(to_day=56).filter(pl.col("exposed_on") == START)  # all in on one day
+    entry = Baseline.from_data(everyone, BOUGHT, **DAILY_PLAN)
+    eight = Baseline.from_data(spent_log(), incr.mean("spent", days=7), **DAILY_PLAN)
+    asked = [
+        (entry, 4, "users enter over 4 weeks"),
+        (eight, 20, "at most 12 weeks"),
+        (eight, 20, "users enter over 12 weeks"),
+    ]
+    for baseline, weeks, route in asked:
+        plan = incr.power(baseline, lift=0.1, traffic=QUICK, weeks=weeks)
+        (note,) = [note for note in plan.notes if note.code == "baseline_span"]
+        assert route in note.message and "1 days" not in note.message
+    assert "weeks=1)" in repr(entry)  # of 8 weeks observed, the one a plan can use
+
+
 THREE = incr.Spec(
     metrics=[incr.conversion("bought", days=7)],
     design=incr.Randomized(allocation={"control": 0.5, "a": 0.25, "b": 0.25}),

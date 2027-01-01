@@ -130,7 +130,7 @@ baseline = incr.Baseline.from_data(
 baseline
 ```
 ```text
-Baseline(mean=12.9376, sd=8.51657 (8.40167 measured), skewness=1.09815, pilot_units=1987, weeks=4)
+Baseline(mean=12.9376, sd=8.51657 (8.40167 measured), skewness=1.09815, pilot_units=1987, weeks=1)
 ```
 
 Its mean is control's `spent_in_week_1` above.
@@ -148,6 +148,6 @@ A table of days cannot give whole clusters yet. Leave out the users whose window
 **What the table must hold**
 
 - **Every user who entered, at least once.** Days without activity may be left out: no row on a day counts as 0. But a user without any row is unknown to the table and is not counted. In a log of active days only, being active at all reads 100% against 100% where the truth is 50% against 61%, and `incr.mean` compares active users only. Add one row for each such user, on the day they entered, with 0 in the metric's column. A plan with `traffic=` reads the table [week by week](planning.md#how-many-days), and there a user with no row by a week's end counts as 0 in that week: give every user a row on the day they entered.
-- **The days from the first exposure on.** Users who entered before the table begins are counted, and the days it lacks count as 0, which changes the averages and the effect. A note gives their number per arm.
+- **The days from the first exposure on.** Users who entered before the table begins are counted, and the days it lacks count as 0, which changes the averages and the effect. A note gives their number per arm, in a result and in every plan from a baseline of such a table, which then has no weeks.
 - **A complete last day.** Drop today's rows if they are not all in.
 - **Dates as dates.** A number is read as a count of days, so one beyond 100,000, such as `20250301` or the seconds since 1970, is refused; parse it first, in polars with `pl.col("day").cast(pl.String).str.to_date("%Y%m%d")`.

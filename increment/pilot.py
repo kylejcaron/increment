@@ -60,6 +60,7 @@ class Pilot:
     # when not read from a log
     waits: tuple[tuple[str, int], ...] | None = None
     triggered: bool = False  # only the units a trigger picks were read
+    late: Note | None = None  # that units entered before the first day of a table of days
 
 
 # Of one arm on one day of entry: its moments, None without a value; their cubes; and its units
@@ -231,8 +232,8 @@ def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, 
     if number not in held_weeks(entries, wait):
         if cut > entries.entered:
             return (
-                f"the past table has users entering over {entries.entered} days, fewer than the "
-                f"{cut} of week {number}"
+                f"the past table has users entering over {entries.entered} "
+                f"day{'' if entries.entered == 1 else 's'}, fewer than the {cut} of week {number}"
             )
         if number > MOST_WEEKS == entries.weeks:
             return f"at most {MOST_WEEKS} weeks of a past table are read"
@@ -280,6 +281,18 @@ def _moved(
     moved += sum(d[a] * Fraction(held.c2[b][c]) for a, b, c in ijk)
     moved += sum(d[a] * d[b] * Fraction(held.c1[c]) for c, a, b in ijk)
     return moved + held.n * d[i] * d[j] * d[k]
+
+
+def late_start(baseline: object) -> tuple[Note, ...]:
+    """That the past the baseline is read from lacks the first days of some units."""
+    pilot = getattr(baseline, "pilot", None)
+    return () if pilot is None or pilot.late is None else (pilot.late,)
+
+
+def _starts_late(notes: Sequence[Note], metric: Metric) -> Note | None:
+    return next(
+        (one for one in notes if (one.code, one.metric) == ("table_starts_late", metric.name)), None
+    )
 
 
 def refuse_other(
@@ -371,7 +384,9 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
             reason = "a summary does not hold how units differ within clusters, nor who took up"
             refuse("unsupported", field="data", value=data, route=route, reason=reason)
         reading = read(data, spec)
-        return _of_sums(metric, reading.control, reading.moments, data)
+        found = _of_sums(metric, reading.control, reading.moments, data)
+        late = _starts_late(data.notes, metric)
+        return found | {"pilot": replace(found["pilot"], late=late)}
     # Several covariates, a category and marked gaps take the values of every unit, as in `analyze`.
     needs = {}
     if metric.adjusted and not clustered:
@@ -416,20 +431,26 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
         df = _settled(found["average"], score, left, skewness)
         found |= {"skewness": skewness, "pilot": replace(found["pilot"], df=df)}
     found |= _shares(metric, control, found, summary or table, waiting)
+    late = _starts_late(table.day_notes(), metric)
+    found["pilot"] = replace(found["pilot"], late=late)
     if uptake is not None:
         return found | {"uptake": _uptake(table, control)}
-    if not (source_of(data) or clustered or fitted):
+    # Of a table that starts late a week holds mostly units whose first days are lacking.
+    if not (source_of(data) or clustered or fitted or late):
         if (entries := _entries(table, metric, control)) is not None:
             found["entries"] = entries
     return found | weeks
 
 
-def values_of(data: object, metric: Metric, spec: Spec) -> tuple[np.ndarray, float]:
-    """The outcome of every unit of control with a value, and the share of its units they are."""
+def values_of(data: object, metric: Metric, spec: Spec) -> tuple[np.ndarray, float, Note | None]:
+    """The outcome of every unit of control with a value, the share of its units they are, and
+    whether the table starts late.
+    """
     summary = _summed(data, spec)[0] if source_of(data) else None
     table, control = _pilot_table(data, spec)
     values = _values(table.metrics[0], table, control)[metric.outcome]
-    return values, _eligible(metric, control, len(values), summary or table)
+    late = _starts_late(table.day_notes(), table.metrics[0])
+    return values, _eligible(metric, control, len(values), summary or table), late
 
 
 def _of_sums(
