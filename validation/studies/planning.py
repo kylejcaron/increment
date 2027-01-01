@@ -506,14 +506,9 @@ def _found_higher(n: int, runs: int, rng: np.random.Generator) -> int:
 @study(
     runs=10_000,
     figures={
-        "3 an arm": Figure(
-            GUIDE,
-            "a lift of 30% on a steady mean found by 3 users an arm",
-            "57%",
-        ),
         "4 an arm": Figure(
             GUIDE,
-            "the same by the 4 users an arm planned",
+            "a lift of 30% on a steady mean, found by the 4 users an arm planned",
             "83%",
             tried="4 users an arm, +30% on a steady mean: how often is it found?",
             right="80%",
@@ -522,9 +517,9 @@ def _found_higher(n: int, runs: int, rng: np.random.Generator) -> int:
     },
 )
 def few_users(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    """A lift of 30% on values with mean 20 and sd 2, by 3 users an arm and by the plan's size."""
+    """A lift of 30% on values with mean 20 and sd 2, by the plan's 4 users an arm."""
     planned = incr.sample_size(incr.Baseline.mean(20.0, 2.0), lift=0.3).n_control
-    return {f"{n} an arm": share(_found_higher(n, runs, rng), runs) for n in (3, planned)}
+    return {"4 an arm": share(_found_higher(planned, runs, rng), runs)}
 
 
 SECTIONS = (
@@ -560,8 +555,8 @@ SECTIONS = (
     ),
     Section(
         "Planning: how few users can a lift of a mean be planned from?",
-        "We made up at least {runs} experiments of a steady mean of 20 with sd 2, for a lift of "
-        "30%, with 3 users an arm and with the plan's users an arm, and read each at its end.",
+        "We made up {runs} experiments of a steady mean of 20 with sd 2, for a lift of 30%, with "
+        "the 4 users an arm that the plan asks for, and read each at its end.",
         (few_users,),
     ),
 )

@@ -29,7 +29,7 @@ Plan(n_total=27985, n_control=22388, n_treatment=5597, lift=0.05 (+5%), power=0.
 
 `n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse.
 
-**Few users.** A mean of 20 with sd 2 and a lift of 30% is planned at 4 users an arm for 80%. With 3 an arm, 57% of experiments find the lift, and with the 4 an arm, 83%.
+**Few users.** Plans count Student's t, as the analysis does. Under about 5 users an arm they still promise a little too much: a lift of 30% on a mean of 20 with sd 2 is planned at 4 users an arm with a power of 0.87, and 83% of such experiments find it.
 
 **What a plan rests on.** An increase is planned as one that multiplies every value, so that the spread grows with it; a decrease keeps today's spread. Read from data, the spread of a mean is raised a little for what a pilot cannot know, and a rate is taken as measured. A plan prints how many users it rests on (`pilot_units=`). It carries the note `small_pilot` when they are too few, or when a few of them hold most of the value, and `plan.notes` says between which sizes the right one lies. With `missing="skip"` a plan counts everyone you enroll, and `eligible_control=` those with a value.
 

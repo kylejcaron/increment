@@ -83,12 +83,11 @@ One variant, with options. Independent unit: the unit, or the cluster when `avg_
 2. **Effect.** `θ = ln(1 + L·c)`; `d = ln(1 + (L·c - L0)/(1 + L0))`, or the difference of the two logarithms when that ratio is not finite or rounds to -1 (`core:1497-1508`). Note that `L` is an effect on takers and `L0` is the null on the assigned.
 3. **Variance**, in logarithms (`core:1426-1473`): `k = v/m0²`; mean or ratio `S² = k·e^{-2θ}/N_t + k/N_c`; rate `S² = k·(e^{-θ} - m0)/(1 - m0)/N_t + k/N_c`.
 4. **Noncentrality** `λ = d/√S²`, infinite past the float range (`srch:63-71`).
-5. **Degrees of freedom** (`core:1607-1643`): none unless clustered or Welch's: a lift or a margin on the difference of a mean, a ratio, or a conversion not read from counts (`welch`, `closed_form.py`). For Welch, `ν` is the planned Welch value from the arms' variances and units (`planned_df`). Clustered: `K = ⌈n/size⌉` clusters per arm from **assigned** units; represented clusters `K' = ⌊K·participation⌋`, taken as the nearest whole number when the product is within `ulp(K·p) + K·ulp(p) + p·ulp(K)` of it; `ν = min(K'_t, K'_c) - 1`. Fewer than 2 represented in an arm refuses.
+5. **Degrees of freedom** (`core:1607-1643`): none for a conversion read from counts. Welch's, of the planned variances and units, for every other lift over units, and for every margin on the difference. For a lift over clusters, `K = ⌈n/size⌉` clusters per arm from **assigned** units; represented clusters `K' = ⌊K·participation⌋`, taken as the nearest whole number when the product is within `ulp(K·p) + K·ulp(p) + p·ulp(K)` of it; `ν = min(K'_t, K'_c) - 1`. Fewer than 2 represented in an arm refuses.
 6. **Power** (`nt:706-752`), with `p` the tail level of §4.1:
    - `λ = 0`: `2p` two-sided, `p` one-sided. `λ` infinite: 1 on the test's side or two-sided, else 0.
    - Normal: two-sided `Φ(λ - z(p)) + Φ(-z(p) - λ)`; greater the first term, less the second.
-   - Welch (`welch_chance`): with both arms at least `SMALL_ARM = 30` units, the Student of `planned_df`. Below that, the chance is summed over the values an arm's sample variance can take (60 Gauss-Laguerre nodes, `_variances`), since a small arm's variance moves the test's error and its degrees of freedom.
-   - Clustered: `t = T(p, ν)`, and the same with the noncentral t: greater `P(T'(ν, λ) > t)`, less `P(T'(ν, -λ) > t)`, two-sided the sum. `t` infinite refuses (`tails:87-101`).
+   - With `ν`: `t = T(p, ν)`, and the same with the noncentral t: greater `P(T'(ν, λ) > t)`, less `P(T'(ν, -λ) > t)`, two-sided the sum. `t` infinite refuses (`tails:87-101`).
 
 ### 2.2 Sample size
 
@@ -155,7 +154,7 @@ A metric with `margin_diff=` is tested on the difference of the arms, so it is p
 
 - **Effect.** `D = m0·L` is the difference, the null is the margin `δ` signed by the side, and `g = D - δ`.
 - **Error.** `a = V_t/N_t`, `b = V_c/N_c`. For a mean or a ratio `V_t = V_c·max(1, 1 + L)²` (an increase multiplies every value, a decrease keeps the spread); for a rate `V_t = V_c·p_t(1 - p_t)/(m0(1 - m0))` at `p_t = m0(1 + L)`.
-- **Reference.** Welch's one-sided test at level `p` rejects with chance `P(T'(ν, g/√(a+b)) > T(p, ν))`, `ν` its degrees of freedom over `u - 1` units an arm, with `u` the represented clusters (§2.1 step 5) or else `N`. Unclustered, below 30 units an arm the chance sums over the variances an arm's sample can take (§2.1 step 6); a clustered plan does not sum. With few events a size from a margin in units is approximate (see [limitations](../../limitations.md)).
+- **Reference.** Welch's one-sided test at level `p` rejects with chance `P(T'(ν, g/√(a+b)) > T(p, ν))`, `ν` its degrees of freedom over `u - 1` units an arm, with `u` the represented clusters (§2.1 step 5) or else `N`. The variance is taken as planned, and not summed over what a small arm may show: under about 5 units an arm that promises 2 to 11 points too much. With few events a size from a margin in units is approximate (see [limitations](../../limitations.md)).
 - **Smallest size** rises from the first size that passes, as in §2.2. **Smallest effect**: with a margin in units a decrease keeps the spread, so the chance to find it only grows and the farthest lift is taken, with no peak; an increase is searched over the increases the power reaches. A mean or ratio whose margin is above its average is refused by `incr.mde` (`unsupported`): when the average is small against the margin, the spread model does not say how the spread moves. `incr.power` still answers at no effect.
 - **A rate** is refused when `m0 + δ` is outside 0 to 1 (`out_of_range`).
 - **A conversion** with `margin_diff=` is planned by Welch's test, not by its counts (§3.3); with few events the analysis tests its counts exactly, so the size is approximate.
