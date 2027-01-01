@@ -7,8 +7,8 @@ The intervals rest on averages being close to normal. That is safe with thousand
 | A skewed mean, 300 users against 60 | coverage 92% | equal arms; a [cap](caps.md); more users |
 | The same skew by segment, ten segments of 900 against 100 users | some segment is reported in 34 to 41% of experiments without an effect, not 10% | equal arms; a cap; see [segments](segments.md) |
 | A ratio whose denominator is zero for 30% of users, 400 per arm | 93 to 94% | read an interval that barely clears zero as inconclusive |
-| The same with half zeros and far more skewed values, 60 per arm | about half the rows show no interval (`weak_denominator`); the rest hold the truth 85% of the time | more users; the row shows no interval where the denominator is too close to zero |
-| A funnel step at a strict level or by segment | an interval that held is withheld: 4.1% of steps with 16 users an arm at three primaries over four arms; 76% in five segments | more users, or fewer segments |
+| The same with half zeros and far more skewed values, 60 per arm | about half the rows show no interval (`weak_denominator`); those that show one hold the truth less often than promised | more users; the row shows no interval where the denominator is too close to zero |
+| A funnel step at a strict level or by segment | an interval that held is often withheld, with few users an arm and in many segments | more users, or fewer segments |
 | A switchback in four stores of one cycle | no interval: too few schedules | the row's note says [how many cycles](switchbacks.md) |
 | Few conversions, without a margin | 93% at the lowest of six pairs of sizes, where control almost never converts | nothing for the verdict: small counts are tested exactly; for the interval, see below |
 

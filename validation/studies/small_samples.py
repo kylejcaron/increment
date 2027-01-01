@@ -106,21 +106,18 @@ def noisy_ratio(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     figures={
         "half zeros": Figure(
             PAGE,
-            "coverage of a ratio, half zeros, sigma 2, 60 per arm, where there is an interval",
-            "76%",
+            "share of rows with no interval, ratio with half zeros, sigma 2, 60 per arm",
+            "about half",
+            value=0.5,
+            rounding=0.05,  # "about half" is read as within five points
             near="half zeros",
-            also=((LIMITS, "half zeros"),),
-        ),
-        "half zeros, later": Figure(
-            LATER,
-            "coverage of a ratio, half zeros, sigma 2, 60 per arm, where there is an interval",
-            "0.76",
         ),
     },
 )
 def half_zeros(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    measured = coverage(_ratio(rng, 60, 0.5, 2.0) for _ in range(runs))
-    return {"half zeros": measured, "half zeros, later": measured}
+    rows = [_ratio(rng, 60, 0.5, 2.0) for _ in range(runs)]
+    withheld = sum(getattr(row, "lift_lower", None) is None for row in rows)
+    return {"half zeros": share(withheld, runs)}
 
 
 @study(

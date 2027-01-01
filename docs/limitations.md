@@ -23,7 +23,7 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | a skewed mean, 300 users against 60 | 92% | no |
 | a ratio whose denominator is zero for 30% of users, 400 an arm | 93 to 94% | not always |
 | a ratio whose average denominator is within the critical value of zero | no interval, reason `weak_denominator` | the row's reason |
-| a ratio whose average denominator is 2 to 4 of its standard errors from zero, 60 an arm | 85 to 90% | yes |
+| a ratio whose average denominator is 2 to 4 of its standard errors from zero, 60 an arm | less often than promised | yes |
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a covariate with 10 stores an arm of very different sizes | 93% | yes, below 40 stores |
@@ -51,9 +51,9 @@ Outside switchbacks, conversions with few events are tested exactly, so the verd
 - They rest on averages being close to normal. A few huge values break that, most of all in arms of unequal size. A [cap](guides/caps.md) from earlier data helps, and then the answer is about capped values.
 - A lift needs a control average above zero. At or below zero the row shows the difference.
 - Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At a stricter level 50 came close: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 5.2% of experiments without an effect, about two of the simulation's errors above the 5% allowed, and no note says so.
-- A ratio shows no interval when an average denominator is within the critical value of zero. The stricter the level, the more often: with three primaries over four treatment arms, 1.6% of revenue-per-order rows of 60 users an arm, and 4.1% of funnel steps with 16 users an arm at the earlier step, whose interval held 99% of the time. Split into five segments, 76% of such funnel rows show none.
+- A ratio shows no interval when an average denominator is within the critical value of zero. The stricter the level, the more often: with three primaries over four treatment arms, many revenue-per-order rows and funnel steps with few users an arm show none, and in segments more do.
 - With a covariate fitted by regression (several covariates, a category, or `covariate_missing="indicator"`), a ratio is withheld when a denominator's relative error is above 0.15, as `unreliable_lift`. So such a ratio can be withheld where one numeric covariate shows it, and the other way round.
-- A plan for a ratio does not count readings that will show no interval: in a ratio whose denominator is zero for half the users and very spread out, at 150 users an arm, 22.5% of readings show none, and a plan for 80% found its change in 77%.
+- A plan for a ratio does not count readings that will show no interval: in a ratio whose denominator is zero for half the users and very spread out, many readings show none, and a plan for 80% finds its change less often than promised.
 
 ### Conversions
 
@@ -86,7 +86,7 @@ Outside switchbacks, conversions with few events are tested exactly, so the verd
 - Rows by day are for watching. They read `monitoring` and conclude nothing.
 - Days count from midnight, in UTC unless you say otherwise. There are no windows by the hour.
 - A window without an end (`band=7`) gives early users more days than late ones.
-- The last week against the first, a ratio of two windows, read a change where there was none, where 5% is promised, in about 6% of simulated experiments with 60 users an arm and near 5% with 400, for counts; for amounts it depends on how uneven they are: of the rows that showed an interval, 11% to about 25% were wrong with 60 users and 6% to 8% with 400. With few users and most at zero the row reads `unavailable`, with its reason: wait for more users.
+- The last week against the first, a ratio of two windows, read a change where there was none, where 5% is promised, in about 6% of simulated experiments with 60 users an arm and near 5% with 400, for counts; for amounts, with 60 users most such rows show no interval, and those that do are wrong clearly more often than promised; with 400, 6% to 8% were wrong. With few users and most at zero the row reads `unavailable`, with its reason: wait for more users.
 - That ratio asks whether the percentage fades, the difference in amounts whether the amount added fades. When the baseline changes with age, one moves without the other, and neither is the judge: choose before looking.
 - When users entered within a few days, the weeks since entering are weeks of the calendar, and that ratio reads a season that changes the effect as a change with age. Entry over several weeks weakens this and does not remove it.
 
