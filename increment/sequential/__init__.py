@@ -372,19 +372,18 @@ def _cell(
         index = metric.index
         arms = pair if index is None else index.weighted_pair(pair, covariate)
         found = contrast(metric.kind, arms, covariate, boundary, spec.alpha, test.level)
-        if index is not None and isinstance(found, JointArms) and found.variance is not None:
-            parts = zip(found.variance, index.weights_variance(pair, covariate), strict=True)
-            found = replace(found, variance=tuple(own + Fraction(more) for own, more in parts))
         if isinstance(found, str):
             cell.reason = found
-        else:
+        elif index is None or found.variance is None:
             cell.estimate = found
-            if index is not None and found.variance is not None:
-                three = found.variance
-                if moved := index.calibrated(found.control, found.treatment, three, level):
-                    treatment, variance, cell.calibration = moved
-                    cell.today = found
-                    cell.estimate = replace(found, treatment=treatment, variance=variance)
+        else:
+            parts = zip(found.variance, index.weights_variance(pair, covariate), strict=True)
+            three = tuple(own + Fraction(more) for own, more in parts)
+            cell.estimate = found = replace(found, variance=three)
+            if moved := index.calibrated(found.control, found.treatment, three, level):
+                treatment, variance, cell.calibration = moved
+                cell.today = found
+                cell.estimate = replace(found, treatment=treatment, variance=variance)
     cell.row = _row(cell, test)
     return cell
 
@@ -413,21 +412,8 @@ def _select(spec: Spec, cells: Sequence[_PlannedCell], rate: float | None) -> No
 
 
 def _row(cell: _PlannedCell, test: Test) -> Row:
-    """The comparison under a test, with a long-term metric's columns."""
-    row = _compared(cell, cell.estimate, test)
-    if cell.metric is None or cell.metric.index is None:
-        return row
-    extra = {**row.extra, **cell.metric.index.extras(cell.arms[0])}
-    if cell.today is not None:
-        today = getattr(_compared(cell, cell.today, test), row.scale)
-        extra |= cell.calibration | {"uncalibrated": today.point}
-        extra |= {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}
-    return replace(row, extra=extra)
-
-
-def _compared(cell: _PlannedCell, estimate: JointArms | SeenCounts | None, test: Test) -> Row:
-    """The row of an estimate of the cell's arms."""
-    control, treatment = cell.arms
+    """The comparison under a test."""
+    estimate, (control, treatment) = cell.estimate, cell.arms
     found = estimate.cut(test) if estimate else LiftBounds(reason=cell.reason)
     lift = estimate.lift if estimate else None
     point = None if lift is None else nearest(lift)
@@ -450,6 +436,13 @@ def _compared(cell: _PlannedCell, estimate: JointArms | SeenCounts | None, test:
     if len(found.pieces) > 1:
         (_, below), (above, _) = found.pieces
         extra["lift_pieces"] = f"up to {below!r}, and from {above!r}"
+    scale = "lift" if difference is None else "diff"
+    if cell.metric is not None and cell.metric.index is not None:
+        extra |= cell.metric.index.extras(control)
+    if cell.today is not None:
+        today = getattr(_row(replace(cell, estimate=cell.today, today=None), test), scale)
+        extra |= cell.calibration | {"uncalibrated": today.point}
+        extra |= {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}
     counted = cell.metric is None or cell.metric.kind == "conversion"
     return Row(
         key=cell.key,
@@ -459,7 +452,7 @@ def _compared(cell: _PlannedCell, estimate: JointArms | SeenCounts | None, test:
         successes=(control.successes, treatment.successes) if counted and estimate else None,
         lift=_effect(point, (lower, upper), spent),
         diff=difference,
-        scale="lift" if difference is None else "diff",
+        scale=scale,
         rejected=found.rejected,
         direction=found.direction,
         reason=reason,
