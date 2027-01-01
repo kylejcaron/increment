@@ -131,7 +131,6 @@ onboarding  20000  +1.1%     +0.0% to +2.1%  +1.06     +0.109 to +2.01  +0.1%  0
 in 4 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (from 0.2% lower to 1.1% higher), and the experiments differ by no more than chance can explain (p = 0.62)
 ...
 in 1 of 4 past experiments the gap differs between tenths of users by the index beyond chance; by chance about 5% of experiments would
-among users who ended at a higher index the gap was higher: for each 1.00 more of the index, by 0.00301 on average (from 0.0105 lower to 0.0165 higher)
 the lift gap's 0.95 interval leaves out zero in 1 of 4 arms that have one; by chance about 5% of arms would
 
 outcome's call \ index's  higher  lower  inconclusive

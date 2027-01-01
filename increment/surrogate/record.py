@@ -100,7 +100,7 @@ _TENTH_FEWEST = 50
 
 
 def _compared(one: TenthGap) -> bool:
-    """Whether `uneven` and `trend` count this tenth."""
+    """Whether `uneven` counts this tenth."""
     return one.gap_se is not None and min(one.n_control, one.n_treatment) >= _TENTH_FEWEST
 
 
@@ -119,7 +119,7 @@ def _spread_mean(residuals2: np.ndarray, variances: np.ndarray, df: int) -> floa
     return integrate.quad(cdf_at, -120.0, 120.0, epsabs=0.0, epsrel=1e-10, limit=200)[0]
 
 
-def _pooled(gaps: list[tuple[float, float]], alpha: float, beyond: float | None = None) -> Pooled:
+def _pooled(gaps: list[tuple[float, float]], alpha: float, beyond: float | None) -> Pooled:
     """Gaps, each with its error, pooled; below `pool.FEWEST` of them, their count alone."""
     if len(gaps) < pool.FEWEST:
         return Pooled(len(gaps), None, None, None, None, None, beyond)
@@ -199,7 +199,7 @@ class IndexCheck(Printed):
         gaps = self._experiment_gaps(scale)
         if len(gaps) < _NEW_FEWEST:
             return None
-        _, mean, lower, upper, *_ = _pooled(gaps, self.alpha)
+        _, mean, lower, upper, *_ = _pooled(gaps, self.alpha, None)
         y, se = np.array(gaps).T
         df = len(gaps) - 1
         spread = math.sqrt(_spread_mean((y - mean) ** 2, se**2, df))
@@ -210,26 +210,13 @@ class IndexCheck(Printed):
     def uneven(self) -> tuple[int, int]:
         """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two
         tenths or more: a gap the same in every tenth is no uneven gap."""
-        tests = [pool.spread_of(gap, se**2, self.alpha) for _, gap, se in self._tenth_gaps()]
-        return sum(one.p_value < self.alpha for one in tests), len(tests)
-
-    def trend(self) -> Pooled:
-        """Each experiment's slope of its tenths' gaps on the index, weighted by their precision,
-        pooled over experiments as `pooled("diff")` pools gaps; from three experiments on."""
-        slopes = []
-        for x, gap, se in self._tenth_gaps():
-            line, error = np.polyfit(x - x.mean(), gap, 1, w=1 / se, cov="unscaled")
-            slopes.append((line[0], math.sqrt(error[0, 0])))
-        return _pooled(slopes, self.alpha)
-
-    def _tenth_gaps(self) -> list[np.ndarray]:
-        """The index, gap and gap's error of each experiment's tenths that are compared, for the
-        experiments with two such tenths or more."""
-        found: dict[str, list[tuple[float, float, float]]] = {}
+        found: dict[str, list[tuple[float, float]]] = {}
         for one in self.tenths:
             if _compared(one):
-                found.setdefault(one.experiment, []).append((one.index, one.gap, one.gap_se))
-        return [np.array(tenths).T for tenths in found.values() if len(tenths) > 1]
+                found.setdefault(one.experiment, []).append((one.gap, one.gap_se))
+        several = [np.array(tenths).T for tenths in found.values() if len(tenths) > 1]
+        tests = [pool.spread_of(gap, se**2, self.alpha) for gap, se in several]
+        return sum(one.p_value < self.alpha for one in tests), len(tests)
 
     def _beyond(self, scale: str) -> tuple[int, int]:
         """The arms whose gap's interval leaves out zero, and those that have a gap."""
@@ -268,8 +255,8 @@ class IndexCheck(Printed):
         carry = "carries" if doubted == 1 else "carry"
         more = f"{doubted} of {len(self.experiments)} checked {carry} a note of the reading: print(index.check)"
         tenths = self._tenths_said() if self.uneven()[1] >= pool.FEWEST else ""
-        parts = (self.finding(), tenths, self._trend_said(beyond_zero=True))
-        return "; ".join(filter(None, (*parts, doubted and more, self.outliers())))
+        parts = (self.finding(), tenths, doubted and more, self.outliers())
+        return "; ".join(filter(None, parts))
 
     def _tenths_said(self) -> str:
         """In how many experiments the gap differs between tenths; "" with none to compare."""
@@ -279,18 +266,6 @@ class IndexCheck(Printed):
         return (
             f"in {uneven} of {several} past experiments the gap differs between tenths of users "
             f"by the index beyond chance; by chance about {self.alpha:.0%} of experiments would"
-        )
-
-    def _trend_said(self, *, beyond_zero: bool = False) -> str:
-        """How the gap changes with the index, or ""; `beyond_zero` also leaves out a trend whose
-        interval holds none."""
-        trend = self.trend()
-        if trend.mean is None or (beyond_zero and trend.lower <= 0 <= trend.upper):
-            return ""
-        return (
-            f"among users who ended at a higher index the gap was "
-            f"{'lower' if trend.mean < 0 else 'higher'}: for each 1.00 more of the index, by "
-            f"{abs(trend.mean):.3g} on average ({_ends(trend.lower, trend.upper, '.3g')})"
         )
 
     def outliers(self) -> str:
@@ -400,8 +375,6 @@ class IndexCheck(Printed):
                 "users or more in each arm and a spread, so whether the gap depends on the index "
                 "is not shown"
             )
-        if trend := self._trend_said():
-            lines.append(trend)
         if outliers := self.outliers():
             lines.append(f"{outliers}; by chance about {self.alpha:.0%} of arms would")
         return lines

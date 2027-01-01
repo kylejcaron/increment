@@ -1,7 +1,6 @@
 import functools
 import math
 import re
-from dataclasses import replace
 
 import ibis
 import numpy as np
@@ -12,7 +11,7 @@ from scipy import stats
 
 import increment as incr
 from increment import words
-from increment.surrogate.record import ExperimentGap, IndexCheck, TenthGap
+from increment.surrogate.record import ExperimentGap, IndexCheck
 from tests.surrogate_support import (
     ARMS,
     FIT,
@@ -197,31 +196,6 @@ def test_a_tenth_gap_is_the_difference_of_its_arms_means_with_welch_error(sd):
     assert tenth["gap"] == pytest.approx(t.mean() - c.mean(), rel=1e-9)
     assert tenth["gap_se"] == (pytest.approx(se, rel=1e-9) if sd else None)
     assert (tenth["reason"] is None) is (sd > 0.0)
-
-
-def test_the_trend_weights_each_tenth_by_its_precision_and_pools_its_error():
-    one, two, three = (
-        incr.surrogate.check(SCORED, {f"e{seed}": _offset(40_000, seed)}, **ARMS)
-        for seed in (1, 2, 3)
-    )
-    check, named = one + two + three, ("e1", "e2", "e3")
-    assert check.trend().experiments == 3 and check.trend().upper < 0  # buyers have the high index
-    x = np.array([0.0, 1.0, 2.0, 3.0])
-    y = np.array([0.2, -0.1, 0.3, -0.4])
-    se = np.array([0.1, 0.2, 0.4, 0.05])
-    tenths = [
-        TenthGap(name, tenth, 50, 50, float(x[tenth]), 0.0, y[tenth], se[tenth], None)
-        for name in named
-        for tenth in range(4)
-    ]
-    trend = replace(check, tenths=tenths).trend()
-    w = 1 / se**2
-    xbar, ybar = np.average(x, weights=w), np.average(y, weights=w)
-    sxx = np.sum(w * (x - xbar) ** 2)
-    slope = np.sum(w * (x - xbar) * (y - ybar)) / sxx
-    half = stats.norm.ppf(1 - check.alpha / 2) * sxx**-0.5 / math.sqrt(3)
-    assert trend.mean == pytest.approx(slope, rel=1e-9)
-    assert (trend.lower, trend.upper) == pytest.approx((slope - half, slope + half), rel=1e-6)
 
 
 # statsmodels: OLS(y ~ (s1 + s2 + x) * newer).fit(cov_type="HC2") on the stacked 8,000 rows,
@@ -568,13 +542,11 @@ def test_a_tenth_is_compared_from_fifty_users_in_each_arm(few, counted):
 
     assert [one.n_treatment for one in check.tenths] == [200, 50, few] * 3
     assert check.uneven() == (3 if counted else 0, 3)
-    assert (check.trend().mean > 10) == counted
     assert ("3 tenths left out" in str(check)) != counted
 
 
 @pytest.mark.parametrize("experiments", [2, 3])
 def test_the_note_says_of_tenths_only_what_enough_experiments_show(experiments):
-    # One gap in every tenth: the trend's interval holds zero.
     named = {f"e{seed}": _offset(20_000, seed, buyers=1.0) for seed in range(1, experiments + 1)}
     check = incr.surrogate.check(SCORED, named, **ARMS)
 
@@ -582,4 +554,4 @@ def test_the_note_says_of_tenths_only_what_enough_experiments_show(experiments):
 
     assert (note.details["uneven"], note.details["with_tenths"]) == check.uneven()
     assert ("between tenths" in note.message) == (experiments == 3)
-    assert "between tenths" in str(check) and "for each 1.00" not in note.message
+    assert "between tenths" in str(check)
