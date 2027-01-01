@@ -1703,6 +1703,7 @@ STEPS_BY_HAND = {  # s01 to s16
 }
 
 
+@pytest.mark.cloud
 def test_a_step_counts_from_where_the_step_before_was_reached(con):
     names = ["ordered", *(name for name in STEPS_BY_HAND if name != "ordered")]  # orders first
     assert step_values(con, steps_of(con), names) == STEPS_BY_HAND
