@@ -4,7 +4,7 @@ Formulas: docs/development/methods/surrogate.md.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from os import PathLike
@@ -13,14 +13,16 @@ from typing import Any, ClassVar, NamedTuple, NoReturn, cast
 import narwhals as nw
 import numpy as np
 from narwhals.dependencies import is_ibis_table
+from scipy.special import bdtrc
 
-from increment import compare
+from increment import compare, pool
 from increment.cells import Note
 from increment.columns import open_table, read_numbers
+from increment.design import label
 from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.metrics import conflict
-from increment.moments import Moments, exact_mean, exact_sum, mean, weighted
+from increment.moments import Moments, covariance, exact_mean, exact_sum, mean, weighted
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck
@@ -29,6 +31,7 @@ from increment.tables import Piece, Printed, as_frame, as_text
 HOLDS = "index"  # what a saved file says it holds
 MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
 TENTHS = 10
+RANK_SCALE = 10**9  # the index's rank key, in billionths of its largest size
 
 
 class Tenth(NamedTuple):
@@ -64,9 +67,9 @@ class Index(Printed):
     units: int | None = None  # past users fitted on; None for a scored column
     left_out: int = 0  # past users with a gap, under missing="skip"
     tenths: tuple[Tenth, ...] = ()  # of each column, in order
-    # Each column's mean and standard deviation over the past users; empty for a scored column.
+    # Each column's mean over the past users, and their covariance; empty for a scored column.
     means: tuple[float, ...] = ()
-    spreads: tuple[float, ...] = ()
+    scatter: tuple[tuple[float, ...], ...] = ()
     check: IndexCheck | None = None  # how it did on past experiments, once checked
 
     kind: ClassVar[str] = HOLDS
@@ -75,6 +78,11 @@ class Index(Printed):
     def columns(self) -> tuple[str, ...]:
         """The columns the index is made of, those from after exposure first."""
         return (*self.short_term, *self.covariate)
+
+    @property
+    def spreads(self) -> tuple[float, ...]:
+        """Each column's standard deviation over the past users; empty for a scored column."""
+        return tuple(math.sqrt(self.scatter[at][at]) for at in range(len(self.scatter)))
 
     def with_check(self, check: IndexCheck) -> "Index":
         """The index with the check of its gap on past experiments, which must be of this index.
@@ -126,19 +134,36 @@ class Index(Printed):
         gap, cross, base = _form(d, v, d), _form(d, v, a), _form(a, v, a)
         return max(gap, 0.0), -cross, max(base, 0.0)
 
-    def furthest(self, control: Moments | None) -> tuple[str | None, float | None]:
-        """The column whose mean in control lies furthest from the past users', and how far in
-        their standard deviations; Nones where that cannot be told.
+    def extras(self, control: Moments | None) -> dict[str, float | str | None]:
+        """The words on the inputs of a row: the column whose mean in control lies furthest from the
+        past users', how far in their standard deviations, and the joint shift.
         """
-        if not (self.means and control is not None and control.n):
-            return None, None
-        past = zip(self.columns, self.means, self.spreads, strict=True)
-        shifts = (
-            (abs(mean(control, control.names.index(column)) - centre) / spread, column)
-            for column, centre, spread in past
-        )
-        shift, name = max(shifts, key=lambda one: one[0])
-        return name, shift
+        name, shift = None, None
+        if self.means and control is not None and control.n:
+            past = zip(self.columns, self.means, self.spreads, strict=True)
+            shifts = (
+                (abs(mean(control, control.names.index(column)) - centre) / spread, column)
+                for column, centre, spread in past
+            )
+            shift, name = max(shifts, key=lambda one: one[0])
+        return {
+            "furthest_input": name,
+            "furthest_input_shift": shift,
+            "inputs_shift": self.inputs_shift(control),
+        }
+
+    def inputs_shift(self, control: Moments | None) -> float | None:
+        """How far control's means of the columns lie from the past users', all together, in the
+        standard deviations of the sum that shows it most, less what chance alone gives.
+        """
+        if not (self.scatter and self.units) or control is None or control.n < 2:
+            return None
+        at = [control.names.index(column) for column in self.columns]
+        delta = np.array([mean(control, one) for one in at]) - self.means
+        held = np.array([[covariance(control, one, other) for other in at] for one in at])
+        solved = np.linalg.solve(np.array(self.scatter), np.column_stack([delta, held]))
+        chance = np.trace(solved[:, 1:]) / control.n + len(at) / self.units
+        return math.sqrt(max(delta @ solved[:, 0] - chance, 0.0))
 
     def notes(self, metric: str) -> list[Note]:
         """What a row of this index rests on."""
@@ -152,16 +177,27 @@ class Index(Printed):
             notes = [Note("not_checked", message, metric)]
         else:
             pooled = self.check.pooled("lift")
+            uneven, with_tenths = self.check.uneven()
             message = f"{conditions}; {self.check.said()}"
             if self.check.outliers():
-                message += "; this row's interval includes none of it"
+                message += "; this row's interval does not allow for these gaps"
+            alpha = self.check.alpha
             details = {
+                "uneven": uneven,
+                "with_tenths": with_tenths,
+                # More uneven experiments than chance gives among those compared.
+                "depends_on_index": bool(bdtrc(uneven - 1, with_tenths, alpha) < alpha),
+                "tenths_shown": with_tenths >= pool.FEWEST,
                 "experiments": pooled.experiments,
+                "experiments_diff": self.check.pooled("diff").experiments,
                 "gap": None if pooled.mean is None else math.expm1(pooled.mean),
                 "spread": pooled.spread,
                 # as `outliers` counts
                 "beyond": self.check.pooled(self.check._shown_scale()).beyond,
             }
+            for scale in ("lift", "diff"):
+                ends = self.check.new_gap(scale)
+                details[f"new_gap_{scale}"] = ends and list(ends)
             notes = [Note("checked", message, metric, details=details)]
         if self.units is None:
             message = "the error of the model that scored the column is not in the interval"
@@ -207,6 +243,30 @@ class Index(Printed):
         )
         added = nw.new_series(name, total, nw.Float64, backend=frame.implementation)
         return frame.with_columns(added.fill_nan(None)).to_native()
+
+    def tenths_of(self, table: Any, arm: str, labels: Collection[str]) -> tuple[Any, str]:
+        """The users in the arms `labels` with an outcome and an index, and the name of the column
+        added with each one's tenth of the index, as `tenth_of` ranks them.
+        """
+        frame = nw.from_native(table) if is_ibis_table(table) else open_table(table, "table")
+        held = frame.collect_schema()
+        tenth, taken = "(tenth)", {one.lower() for one in held.names()}
+        while tenth in taken:
+            tenth += "_"
+        arms = frame.lazy().select(arm).unique().collect()[arm].to_list()
+        chosen = frame.filter(nw.col(arm).is_in([one for one in arms if label(one) in labels]))
+        outcome, value = nw.col(self.outcome), nw.col(tenth)
+        gone = outcome.is_null()
+        if held[self.outcome].is_float():
+            gone = gone | outcome.is_nan()
+        scored = nw.from_native(self.score(chosen.to_native(), tenth))
+        # In billionths of the largest, as `rank_keys`, over the users ranked.
+        keyed = scored.filter(~gone, ~value.is_null()).with_columns(
+            (value / value.abs().max() * RANK_SCALE + 0.5).floor().alias(tenth)
+        )
+        middle = value.rank("min").cast(nw.Int64) + value.rank("max").cast(nw.Int64) - 1
+        tenths = ((TENTHS * middle) // (2 * nw.len())).alias(tenth)
+        return keyed.with_columns(tenths).to_native(), tenth
 
     def to_frame(self, of: str = "weights", backend: str | None = None) -> Any:
         """The constant and the weights with their errors and each column's past mean and spread,
@@ -291,46 +351,11 @@ def fit(
     check_text("outcome", outcome)
     short_term = _named("short_term", short_term)
     covariate = () if covariate is None else _named("covariate", covariate, empty=True)
-    columns = (*short_term, *covariate)
     _check_apart(outcome, short_term, covariate)
     check_choice("missing", missing, MISSING)
-    if is_ibis_table(history):
-        route, reason = "history=<the table>.to_pyarrow()", "the index is fitted on rows in memory"
-        refuse("unsupported", field="history", value="an Ibis table", route=route, reason=reason)
-    frame = open_table(history, "history")
-    named = [(outcome, "outcome"), *((name, "short_term") for name in short_term)]
-    named += [(name, "covariate") for name in covariate]
-    for name, role in named:
-        _check_column(frame.columns, name, role, "history")
-    values = np.column_stack([_numbers(frame, *one, "history") for one in named])
-    gone, infinite = np.isnan(values), np.isinf(values)
-    kept = ~gone.any(axis=1)
-    for wrong, refused in ((infinite, True), (gone, missing == "refuse")):
-        if refused and wrong.any():
-            at = int(np.flatnonzero(wrong.any(axis=0))[0])
-            (name, role), route = named[at], 'missing="skip"'
-            if wrong is infinite:
-                empty = " or an empty one" if missing == "skip" else ""
-                route = f"history=<the table with a finite value{empty} in {name!r}>"
-            details = {"rows": int(wrong[:, at].sum())}
-            refuse("missing_values", field=role, value=name, route=route, details=details)
-    y, x = values[kept, 0], values[kept, 1:]
-    constant, weights, covariance, means, spreads = _weights(
-        y, x, outcome, columns, len(short_term)
-    )
-    return Index(
-        outcome=outcome,
-        short_term=short_term,
-        covariate=covariate,
-        constant=constant,
-        weights=tuple(weights.tolist()),
-        covariance=tuple(map(tuple, covariance.tolist())),
-        units=len(y),
-        left_out=int((~kept).sum()),
-        tenths=_tenths(columns, x, y, constant + x @ weights),
-        means=tuple(means.tolist()),
-        spreads=tuple(spreads.tolist()),
-    )
+    y, x, left_out = read_rows(history, outcome, short_term, covariate, missing, "history")
+    columns = (*short_term, *covariate)
+    return replace(fit_rows(y, x, outcome, columns, len(short_term)), left_out=left_out)
 
 
 def scored(column: str, *, outcome: str) -> Index:
@@ -354,10 +379,13 @@ def load(saved: Mapping[str, object]) -> Index:
     if any(found.covariance[at][at] < 0.0 for at in range(size)):
         raise ValueError("the index has a weight with a negative variance")
     fitted = 0 if found.units is None else size - 1
-    if len(found.means) != len(found.spreads) or len(found.means) != fitted:
-        raise ValueError("the index has a column without a mean or a spread")
-    if not all(spread > 0.0 for spread in found.spreads):
-        raise ValueError("the index has a column with no spread")
+    if len(found.means) != fitted or [*map(len, found.scatter)] != [fitted] * fitted:
+        raise ValueError("the index has a column without a mean, or a covariance of the wrong size")
+    # `independent`, the test `fit` makes of its columns, reads one triangle only.
+    scatter = np.array(found.scatter)
+    symmetric = np.allclose(scatter, scatter.T, rtol=1e-12, atol=0.0)
+    if fitted and not (symmetric and independent(scatter).all()):
+        raise ValueError("the index has a column with no spread, or that the others already say")
     if found.check is not None and not found.check.is_of(found):
         raise ValueError("the check in the index is of another index")
     return found
@@ -406,7 +434,7 @@ def _numbers(frame: nw.DataFrame, name: str, field: str, argument: str) -> np.nd
 
 
 def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -> NoReturn:
-    if argument == "table" or field == "outcome":  # a column the index already takes
+    if argument != "history" or field == "outcome":  # only a history's column is coded 0/1
         route = f"{argument}=<the table with {name!r} as numbers>"
     else:
         route = f"{argument}=<the table with a 0/1 column for each level of {name!r} but one>"
@@ -414,19 +442,54 @@ def _not_numeric(field: str, name: str, kind: object, argument: str = "table") -
     refuse("not_numeric", field=field, value=name, route=route, details=details)
 
 
-def _weights(
-    y: np.ndarray, x: np.ndarray, outcome: str, columns: tuple[str, ...], short: int
-) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """The constant, the weights, their covariance as `Index` holds it, and each column's mean and
-    standard deviation.
-    """
+def read_rows(
+    table: Any,
+    outcome: str,
+    short_term: tuple[str, ...],
+    covariate: tuple[str, ...],
+    missing: str,
+    argument: str,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """The outcome and the columns of the users that have them all, and how many have not."""
+    if is_ibis_table(table):
+        route, reason = f"{argument}=<the table>.to_pyarrow()", "the rows are read in memory"
+        refuse("unsupported", field=argument, value="an Ibis table", route=route, reason=reason)
+    frame = open_table(table, argument)
+    named = [(outcome, "outcome"), *((name, "short_term") for name in short_term)]
+    named += [(name, "covariate") for name in covariate]
+    for name, role in named:
+        _check_column(frame.columns, name, role, argument)
+    values = np.column_stack([_numbers(frame, *one, argument) for one in named])
+    gone, infinite = np.isnan(values), np.isinf(values)
+    kept = ~gone.any(axis=1)
+    for wrong, refused in ((infinite, True), (gone, missing == "refuse")):
+        if refused and wrong.any():
+            at = int(np.flatnonzero(wrong.any(axis=0))[0])
+            (name, role), route = named[at], 'missing="skip"'
+            if wrong is infinite:
+                empty = " or an empty one" if missing == "skip" else ""
+                route = f"{argument}=<the table with a finite value{empty} in {name!r}>"
+            details = {"rows": int(wrong[:, at].sum())}
+            refuse("missing_values", field=role, value=name, route=route, details=details)
+    return values[kept, 0], values[kept, 1:], int((~kept).sum())
+
+
+def fit_rows(
+    y: np.ndarray,
+    x: np.ndarray,
+    outcome: str,
+    columns: tuple[str, ...],
+    short: int,
+    argument: str = "history",
+) -> Index:
+    """The index of an outcome on columns, of which the first `short` are from after exposure."""
     n, p = x.shape
     if n <= p + 1:
-        reason = f"{n} past users with every value are too few for {p} columns and a constant"
-        route = "history=<more past users>"
-        refuse("unusable_model", field="history", value=None, route=route, reason=reason)
+        reason = f"{n} users with every value are too few for {p} columns and a constant"
+        route = f"{argument}=<more users>"
+        refuse("unusable_model", field=argument, value=None, route=route, reason=reason)
     if (y == y[0]).all():
-        route = "history=<past users whose outcome varies> or outcome='<a column that varies>'"
+        route = f"{argument}=<users whose outcome varies> or outcome='<a column that varies>'"
         reason = "every past user has the same outcome"
         refuse("unusable_model", field="outcome", value=outcome, route=route, reason=reason)
     # Each column from its first value and then its mean, and about 1 at most: of a column far from
@@ -435,7 +498,7 @@ def _weights(
     mean = moved.mean(axis=0)
     spread = moved - mean
     size = np.abs(spread).max(axis=0)
-    constant = size <= ROUNDING * np.abs(x).max(axis=0)
+    constant = size <= ROUNDING * np.abs(x).max(axis=0)  # within rounding: 0.1 + 0.2 is 0.3
     spread[:, constant], size[constant] = 0.0, 1.0
     z = np.column_stack([np.ones(n), spread / size])
     found = independent(z.T @ z)
@@ -457,10 +520,22 @@ def _weights(
     back = np.diag(np.concatenate([[largest], largest / size]))  # to the columns as they are
     back[0, 1:] = -(x[0] + mean) * largest / size
     coefficients = back @ b
-    spreads = size * np.linalg.norm(z[:, 1:], axis=0) / np.sqrt(n - 1)
+    scatter = size[:, None] * (z[:, 1:].T @ z[:, 1:]) * size[None, :] / (n - 1)
     back[0, 1:] = 0.0  # its error is kept at the past users' means, not at 0
     covariance = back @ v @ back.T
-    return float(y[0] + coefficients[0]), coefficients[1:], covariance, x[0] + mean, spreads
+    level, weights = float(y[0] + coefficients[0]), coefficients[1:]
+    return Index(
+        outcome=outcome,
+        short_term=columns[:short],
+        covariate=columns[short:],
+        constant=level,
+        weights=tuple(weights.tolist()),
+        covariance=tuple(map(tuple, covariance.tolist())),
+        units=n,
+        tenths=tenths_by(columns, x, y, level + x @ weights),
+        means=tuple((x[0] + mean).tolist()),
+        scatter=tuple(map(tuple, scatter.tolist())),
+    )
 
 
 def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -> NoReturn:
@@ -470,15 +545,27 @@ def _refuse_column(columns: tuple[str, ...], short: int, at: int, reason: str) -
     refuse("unusable_model", field=field, value=name, route=route, reason=reason)
 
 
-def _tenths(
+def rank_keys(values: np.ndarray) -> np.ndarray:
+    """The index in billionths of its largest size, rounded half up: totals that differ in their
+    last digits share a rank, but for one on a rounding edge.
+    """
+    return np.floor(values / (np.abs(values).max() or 1.0) * RANK_SCALE + 0.5)
+
+
+def tenth_of(values: np.ndarray) -> np.ndarray:
+    """Each value's tenth by its middle rank; equal values share a rank, so a tenth may hold more."""
+    ordered = np.sort(values)
+    twice = np.searchsorted(ordered, values) + np.searchsorted(ordered, values, "right")
+    return TENTHS * twice // (2 * len(values))
+
+
+def tenths_by(
     columns: tuple[str, ...], x: np.ndarray, y: np.ndarray, index: np.ndarray
 ) -> tuple[Tenth, ...]:
     """Each column's past users in ten groups by its order, equal values by their middle rank."""
     found = []
     for name, column in zip(columns, x.T, strict=True):
-        ordered = np.sort(column)
-        twice = np.searchsorted(ordered, column) + np.searchsorted(ordered, column, "right")
-        group = np.unique(TENTHS * twice // (2 * len(column)), return_inverse=True)[1]
+        group = np.unique(tenth_of(column), return_inverse=True)[1]
         users = np.bincount(group)
         means = [(np.bincount(group, of) / users).tolist() for of in (column, y, index)]
         found += [Tenth(name, *row) for row in zip(users.tolist(), *means, strict=True)]
