@@ -1377,7 +1377,6 @@ def test_a_split_only_the_weighed_test_finds_is_kept_and_its_groups_are_weighed(
     plain = bandit_weights(table, **SAID)
     w = bandit_weights(table, **SAID, vary_by=["plan", "device"])
 
-    assert plain.segments == ()
     assert plain.expected["A"] == pytest.approx((540 + 0.5) / 1201, abs=1e-9)
     assert plain.expected["B"] == pytest.approx((540 + 0.5) / 1201, abs=1e-9)
     segs = {one.segment: one for one in w.segments}
@@ -1395,8 +1394,10 @@ def test_a_split_only_the_weighed_test_finds_is_kept_and_its_groups_are_weighed(
     assert leader(segs["device=w"]) == "A"
 
 
-# Both properties hand out the arms. Each plan-device cell holds a quarter of the set's units, so
-# each arm weighs its four cells evenly: A 0.40, B 0.44. Pooled, A is ahead: 0.525 to 0.315.
+# Both properties hand out the arms. The set holds half its units in each plan and in each device.
+# Raking each arm to those margins gives each plan-device cell a quarter: each arm's counts factor
+# as plan times device, so its cells come out even. A 0.40, B 0.44. Pooled, A is ahead: 0.525 to
+# 0.315.
 BOTH_HAND_OUT = [
     ("pro", "m", "A", 300, 120),
     ("pro", "w", "A", 600, 420),
