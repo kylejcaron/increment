@@ -28,7 +28,7 @@ Plan(n_total=27980, n_control=22384, n_treatment=5596, lift=0.05 (+5%), power=0.
      alternative='two-sided')
 ```
 
-**A past longer than the run.** Users who visit often enter first, so an average depends on how long users have been coming in, and a plan from a past much longer or shorter than the run can be far off. With a row per user and day, or a log (`incr.Exposures`), `incr.Baseline.from_data(..., weeks=8)` reads the past as a run of 8 weeks would have left it. Plan once, see how long the experiment takes, then read the past with that many weeks and plan again.
+**A past longer than the run.** Users who visit often enter first, so an average depends on how long users have been coming in, and a plan from a past much longer or shorter than the run can be far off. With a table in memory that has a row per user and day, or a log (`incr.Exposures`), `incr.Baseline.from_data(..., weeks=8)` reads the past as a run of 8 weeks would have left it. Plan once, see how long the experiment takes, then read the past with that many weeks and plan again.
 
 `n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse.
 

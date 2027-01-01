@@ -142,7 +142,7 @@ def after_weeks(data: object, spec: Spec, weeks: int) -> object:
     day, entry = (read_line(frame[names[role]], role) for role in ("date", "exposed"))
     if not len(frame) or day.kind != entry.kind:
         return data  # which `check_table` refuses
-    start = entry.number.min()
+    start = np.floor(entry.number.min())
     _check_held(int(day.number.max() - start) + 1, days, weeks)
     unit, entered = numbered(frame[spec.unit]), entry.number < start + days
     seen = entered & (day.number < start + days)

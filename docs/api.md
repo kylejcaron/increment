@@ -209,7 +209,7 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0
      alternative='two-sided')
 ```
 
-`incr.Baseline.from_data(..., weeks=8)` reads a past with a row per user and day, or a log, as a run of 8 weeks would have left it: give the length you plan. `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
+`incr.Baseline.from_data(..., weeks=8)` reads a table in memory with a row per user and day, or a log, as a run of 8 weeks would have left it: give the length you plan. `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
 
 ## 7. What if the events are in a warehouse?
 
