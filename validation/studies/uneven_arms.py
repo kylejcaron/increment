@@ -208,8 +208,8 @@ SHAPES = {
     runs=3000,
     seed=2,
     figures={
-        "45% of 2,000": _near_limit_figure(1_100, 900, "93%", "right"),
-        "45% of 10,000": _near_limit_figure(5_500, 4_500, "93%", "right"),
+        "45% of 2,000": _near_limit_figure(1_100, 900, "93%", "a little low"),
+        "45% of 10,000": _near_limit_figure(5_500, 4_500, "93%", "a little low"),
         "40% of 2,000": _near_limit_figure(1_200, 800, "86%", "too low"),
     },
 )
@@ -232,6 +232,7 @@ def near_limit(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
             "pooled 95% range holds the truth, lifts by units, 100 rows of 1,600 and 400 units",
             "92%",
             near="1,600 control and 400 treated",
+            also=((LIMITS, "1,600 control and 400 treated"),),
             tried="100 rows of 1,600 control and 400 treated, skewed values, by units: does the "
             "pooled 95% range hold the truth on lifts?",
             right="95%",

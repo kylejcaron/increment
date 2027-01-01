@@ -23,7 +23,7 @@ def _():
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # What do a year of experiments say together?
+    # What does a year of experiments say together?
 
     Reading saved experiments together is a meta-analysis. It answers four things that a single
     experiment cannot: how often we win, what the launches really added up to, what to expect of
@@ -90,10 +90,9 @@ def _(Path, experiments, incr, tempfile):
 
 @app.cell
 def _(kinds, pl, store):
-    _names = store.runs()["experiment"].to_list()
-    _won = [name for name in _names if store.load(name).row().finding == "better"]
+    _won = [name for name in kinds if store.load(name).row().finding == "better"]
     table = pl.DataFrame(
-        {"experiment": [*_names, "search 9"], "kind": [*kinds.values(), "search"]}
+        {"experiment": [*kinds, "search 9"], "kind": [*kinds.values(), "search"]}
     ).with_columns(launched=pl.col("experiment").is_in(_won))
     table = table.with_columns(units=pl.when("launched").then(100_000))
     table.filter("launched")
@@ -191,8 +190,9 @@ def _(launches, line, mo, np, pl, record, true_lift):
 def _(incr, new_users, pl, record, revenue):
     tested = incr.heterogeneity.test(record.estimates())
     year = next(row for row in tested.rows if row.scale == "lift")
-    # A spread of 0 says noise explains the year: then take half the smallest lift you believe in.
-    prior = incr.bayes.Normal(year.pooled, max(year.spread, 0.005))
+    # The spread is of log lifts; times 1 + lift it is of lifts. A spread of 0 says noise explains
+    # the year: then take half the smallest lift you believe in.
+    prior = incr.bayes.Normal(year.pooled, max((1 + year.pooled) * year.spread, 0.005))
     next_result = incr.analyze(
         new_users, **revenue, metrics=[incr.mean("revenue", better="higher", prior=prior)]
     )
