@@ -317,6 +317,7 @@ class Plan:
     arm: str | None = None  # with several treatment arms, the smallest, which `n_treatment` counts
     other_arms: Mapping[str, int] = field(default_factory=dict, hash=False)  # the others' units
     lift: float
+    diff: float | None = None  # the lift in the metric's units, where the margin is in them
     margin_lift: float | None = None  # the margin that the metric is tested against
     margin_diff: float | None = None  # the same, in the metric's units
     power: float
@@ -345,7 +346,7 @@ class Plan:
     def __repr__(self) -> str:
         """The units of the whole experiment, then those of its arms and whatever else there is."""
         names = ["n_total", "n_expected", "n_control", "n_treatment", "arm", "other_arms", "lift"]
-        names += ["margin_lift", "margin_diff", "power", "alpha", "alternative"]
+        names += ["diff", "margin_lift", "margin_diff", "power", "alpha", "alternative"]
         names += ["clusters_control", "clusters_treatment", "eligible_control"]
         names += ["eligible_treatment", "sequential", "set_by", "pilot_units", "pilot_clusters"]
         held = {name: getattr(self, name) for name in names}
@@ -775,7 +776,9 @@ def model_for(request: Request) -> PlannedTest:
         _check_difference(baseline, metric)
     if method == "exact" and (prior is not None or not by_counts):
         route = f"{written(metric)} without method="
-        reason = "a margin on the difference is planned by Welch's test, not by the exact test"
+        reason = "the exact test takes no prior and no absorbed factor"
+        if on_difference:
+            reason = "a margin on the difference is planned by Welch's test, not by the exact test"
         refuse("unsupported", field="method", value=method, route=route, reason=reason)
     by_design = spec.design.kind == "randomized" and baseline.uptake == 1.0
     model = PlannedTest(
@@ -937,6 +940,7 @@ def plan_for(
         arm=request.arm,
         other_arms={arm: _beside(arms.n_treatment, one) for arm, one in request.others.items()},
         lift=lift,
+        diff=lift * arms.model.average if request.test.scale == "diff" else None,
         **{f"margin_{request.test.scale}": abs(null) or None},
         power=found.power if isinstance(found, exact_power.Power) else found,
         alpha=request.test.level,

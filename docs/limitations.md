@@ -88,8 +88,7 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 
 - A plan is as good as the numbers it starts from. From 1,000 users of whom 5% buy, one plan in three has less than 70% power where 80% was asked. A note gives the range.
 - It assumes that a lift multiplies every value.
-- With `margin_diff=` and covariates in small arms a plan can promise a little too much: 80% planned, 79% read at 27 units an arm with two covariates.
-- With `margin_diff=` and few events, a size is approximate, by about 1% in ordinary guardrails.
+- With `margin_diff=` and few events, a size is approximate: the plan uses a formula where the analysis counts.
 - An average of zero or below cannot be planned. Where a metric's average is small against its `margin_diff=`, as profit for each user can be, only the size and the power for no effect can be relied on: a plan for a gain asks for too many users, and `incr.mde` is refused.
 - For switchbacks it promises too much from small pilots, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
 

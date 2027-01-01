@@ -1541,24 +1541,25 @@ PER_ORDER = incr.ratio(
 
 
 @pytest.mark.parametrize(
-    ("metric", "options", "diff", "spread"),
+    ("metric", "diff", "spread", "clusters"),
     [
-        (COST, {}, 0.0, 1.0),
-        (COST, {"diff": 2.5}, 2.5, 22.5 / 20),  # an increase multiplies the spread
-        (KEPT, {"diff": -2.5}, -2.5, 1.0),  # a decrease keeps it
+        (COST, 0.0, 1.0, {}),
+        (COST, 2.5, 22.5 / 20, {}),  # an increase multiplies the spread
+        (KEPT, -2.5, 1.0, {}),  # a decrease keeps it
+        (COST, 0.0, 1.0, {"cluster_size": 40, "icc": 0.1}),
     ],
 )
-def test_a_margin_on_the_difference_is_normal_at_large_arms(metric, options, diff, spread):
-    baseline = Baseline.mean(20, 20)
-    plan_of = incr.Spec(control="control", arm="variant", metrics=[metric])
-    plan = incr.power(baseline, plan_of, metric="cost", **options, n_control=5000, n_treatment=5000)
-    se = math.sqrt(baseline.effective_variance / 5000 * (1 + spread**2))
-    z, margin = stats.norm.isf(0.05), metric.margin_diff
-    if metric.better == "lower":
-        expected = stats.norm.cdf((margin - z * se - diff) / se)
-    else:
-        expected = stats.norm.cdf((diff + margin - z * se) / se)
-    assert plan.power == pytest.approx(expected, abs=1e-3)
+def test_a_margin_on_the_difference_is_planned_by_welchs_test(metric, diff, spread, clusters):
+    baseline, n = Baseline.mean(20, 20, **clusters), 1200
+    design = incr.Randomized(cluster="shop") if clusters else incr.Randomized()
+    plan_of = incr.Spec(control="control", arm="variant", metrics=[metric], design=design)
+    plan = incr.power(baseline, plan_of, diff=diff, n_control=n, n_treatment=n)
+    one, other = (baseline.effective_variance / n * times for times in (1.0, spread**2))
+    free = (n / 40 if clusters else n) - 1
+    df = (one + other) ** 2 / (one**2 / free + other**2 / free)
+    away = (metric.margin_diff - abs(diff)) / math.sqrt(one + other)
+    assert plan.power == pytest.approx(stats.nct.sf(stats.t.isf(0.05, df), df, away), rel=1e-9)
+    assert plan.diff == pytest.approx(diff)
 
 
 @pytest.mark.parametrize(
