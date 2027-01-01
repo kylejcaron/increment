@@ -251,8 +251,8 @@ def test_a_bin_with_no_unit_of_a_compared_arm_leaves_as_if_its_units_were_absent
 
 
 def test_a_bin_left_bare_by_a_leaving_bin_leaves_in_the_next_round():
-    # the second property's bin 1 holds cells 2 and 3; cell 3 leaves in round one, through the
-    # first property's bin 2, and cell 2 has no unit of arm 0, so that bin leaves in round two
+    # the first property's bin 1 holds cells 2 and 3; cell 3 leaves in round one, through the
+    # second property's bin 2, and cell 2 has no unit of arm 0, so that bin leaves in round two
     counts = np.array([[30, 10, 5], [10, 40, 5], [0, 10, 5], [5, 0, 8]], dtype=float)
     bins = [np.array([0, 0, 1, 1]), np.array([0, 1, 1, 2])]
     keep, _ = spread.weights_of(counts, bins, np.array([0, 1]))
