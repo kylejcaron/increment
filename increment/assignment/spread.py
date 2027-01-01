@@ -81,7 +81,7 @@ def kept_cells(n: np.ndarray, bins: Sequence[np.ndarray], compared: np.ndarray) 
     while changed:
         changed = False
         for b in bins:
-            per = _by_bin(b[keep], nc[keep], int(b.max()) + 1)
+            per = _by_place(_places(b[keep], nc.shape[1]), nc[keep], int(b.max()) + 1)
             gone = keep & (per == 0).any(axis=1)[b]
             if gone.any():
                 keep &= ~gone
@@ -114,18 +114,28 @@ def weights_of(
     for b in kept:
         t = np.bincount(b, weights=target, minlength=int(b.max()) + 1)
         shares.append(t / t.sum())
+    k = cells.shape[1]
+    places = [_places(b, k) for b in kept]
+
+    def share(i: int, weighed: np.ndarray) -> np.ndarray:
+        """Each arm's share of each bin of property i, in a weighted (cells, arms) matrix."""
+        mass = _by_place(places[i], weighed, shares[i].size)
+        return mass / mass.sum(axis=0)
+
     w = np.ones(cells.shape)
+    first = None  # property 0's share at the last check's w, which the next sweep reuses
     for _ in range(SWEEPS):
-        for b, t in zip(kept, shares, strict=True):
-            share = _shares(b, cells * w, t.size)
-            factor = np.divide(t[:, None], share, out=np.zeros_like(share), where=share > 0)
-            w *= factor[b]
+        for i, t in enumerate(shares):
+            current = first if i == 0 and first is not None else share(i, cells * w)
+            factor = np.divide(t[:, None], current, out=np.zeros_like(current), where=current > 0)
+            w *= factor[kept[i]]
+        first = None
         if len(kept) == 1:
             break
-        worst = max(
-            float(np.abs(_shares(b, cells * w, t.size) - t[:, None]).max())
-            for b, t in zip(kept, shares, strict=True)
-        )
+        x = cells * w
+        now = [share(i, x) for i in range(len(kept))]
+        first = now[0]
+        worst = max(float(np.abs(s - t[:, None]).max()) for s, t in zip(now, shares, strict=True))
         if worst < SETTLED:
             break
     return keep, w
@@ -177,14 +187,13 @@ def cells_of(codes: Sequence[np.ndarray]) -> UnitCells:
     return UnitCells(of, bins[::-1])
 
 
-def _by_bin(bin_: np.ndarray, cells: np.ndarray, width: int) -> np.ndarray:
-    """The sums of a (cells, arms) matrix by bin: a (width, arms) array."""
+def _places(bin_: np.ndarray, k: int) -> np.ndarray:
+    """Each (cell, arm) pair's place in a (bin, arm) matrix, flattened: a property's sums use it."""
+    return (bin_[:, None] * k + np.arange(k)).ravel()
+
+
+def _by_place(places: np.ndarray, cells: np.ndarray, width: int) -> np.ndarray:
+    """The sums of a (cells, arms) matrix by bin, given each place from `_places`: a (width, arms)
+    array."""
     k = cells.shape[1]
-    idx = (bin_[:, None] * k + np.arange(k)).ravel()
-    return np.bincount(idx, weights=cells.ravel(), minlength=width * k).reshape(width, k)
-
-
-def _shares(bin_: np.ndarray, weighed: np.ndarray, width: int) -> np.ndarray:
-    """Each arm's share of each bin of a weighted (cells, arms) matrix."""
-    mass = _by_bin(bin_, weighed, width)
-    return mass / mass.sum(axis=0)
+    return np.bincount(places, weights=cells.ravel(), minlength=width * k).reshape(width, k)
