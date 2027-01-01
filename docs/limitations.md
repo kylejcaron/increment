@@ -37,9 +37,10 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | spend that is mostly zero, pairs drawn at 0.8, 6 stores of 6 cycles | 94.2% | no |
 | the same with a long tail (log-sd 1.5), pairs at 0.5 / 0.8 | 82.8% / 80.1% | no |
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
+| few conversions where control almost never converts, 30 an arm | 93% | no |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
 
-Outside switchbacks, conversions with few events are not on this list: they are tested exactly and hold at every size.
+Outside switchbacks, conversions with few events are tested exactly, so the verdict keeps its promise at every size. The interval can hold less where control almost never converts.
 
 [Small samples](guides/small-samples.md) says what to do in each case. Equal arms and more users help everywhere.
 
@@ -49,7 +50,7 @@ Outside switchbacks, conversions with few events are not on this list: they are 
 
 - They rest on averages being close to normal. A few huge values break that, most of all in arms of unequal size. A [cap](guides/caps.md) from earlier data helps, and then the answer is about capped values.
 - A lift needs a control average above zero. At or below zero the row shows the difference.
-- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At stricter levels even 50 are few: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 6.1% of experiments without an effect, not 5%, and no note says so.
+- Clusters are compared as wholes. With fewer than 40 in both arms a note says that intervals can be too narrow. At a stricter level 50 came close: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 5.2% of experiments without an effect, about two of the simulation's errors above the 5% allowed, and no note says so.
 - A ratio shows no interval when an average denominator is within the critical value of zero. The stricter the level, the more often: with three primaries over four treatment arms, 1.6% of revenue-per-order rows of 60 users an arm, and 4.1% of funnel steps with 16 users an arm at the earlier step, whose interval held 99% of the time. Split into five segments, 76% of such funnel rows show none.
 - With a covariate fitted by regression (several covariates, a category, or `covariate_missing="indicator"`), a ratio is withheld when a denominator's relative error is above 0.15, as `unreliable_lift`. So such a ratio can be withheld where one numeric covariate shows it, and the other way round.
 - A plan for a ratio does not count readings that will show no interval: in a ratio whose denominator is zero for half the users and very spread out, at 150 users an arm, 22.5% of readings show none, and a plan for 80% found its change in 77%.
@@ -160,7 +161,7 @@ Outside switchbacks, conversions with few events are not on this list: they are 
 
 - A confirmed ranking looks better than it is. In a small experiment the chosen users can seem to gain two or three times as much above the average as they do. Only a new experiment on them settles it.
 - With few shops it seldom confirms: 6 of 10 real rankings with 20 or 40 shops.
-- With skewed values and unequal arms the intervals of five groups hold together only 50 to 80% of the time. A note says so.
+- With skewed values and unequal arms the intervals of five groups can hold together only 50 to 80% of the time. A note says so.
 
 ### Surrogate indexes
 

@@ -15,7 +15,7 @@ Which rows come here is plain §3.3. Code: `exact.py`, planning `exact_power.py`
 | Finding | the p-value is below the level **and** the interval leaves out the null. If only one says so, the interval's end is moved to the null, or the p-value to the next number above the level. Without a margin the interval on the other scale is then widened to hold 0 too |
 | No conversion in control | tested on the difference; against a margin of the lift on the lift, which has a lower end and no estimate. The row shows the scale that was tested |
 
-**What is guaranteed, and how it was checked.** False alarms and misses are at most the level at every rate and size; the argument is at the top of `exact.py`. Its three numerical steps were checked by summing over every table, at rates of 0 and 1 too:
+**What is guaranteed, and how it was checked.** False alarms, and the misses of each scale's own interval, are at most the level at every rate and size; the argument is at the top of `exact.py`. Its three numerical steps were checked by summing over every table, at rates of 0 and 1 too:
 
 | Sum | Configurations | Largest chance over what is allowed |
 |---|---|---|
@@ -28,7 +28,7 @@ Which rows come here is plain §3.3. Code: `exact.py`, planning `exact_power.py`
 
 - *Levels do not nest.* The ranking follows the level, so another `alpha`, also a looser one, can take a finding away: 5.4% of experiments at 60 per arm (30% against 50%) over levels from 0.02 to 0.10, 0.8% at 200. One ranking for all levels costs up to 60 points of power at strict ones. A cure that seems to keep the power is row 27 of `docs/development/later.md`.
 - *A selected row is cut again at another level*, so it can be selected and read `inconclusive`, and its p-value can be the raised one. The p-value it was selected by is valid at every cut.
-- *Lift and difference are two intervals.* The lift can leave out 0 where the difference holds it, in 0.01% of experiments over 40 random designs, 0.4% in the worst; the row is decided on the scale it names. The other way round is mended.
+- *Lift and difference are two intervals.* The lift can leave out 0 where the difference holds it, in 0.01% of experiments over 40 random designs, 0.4% in the worst; the row is decided on the scale it names. The other way round is mended. Without a margin a row shows the difference where control has no conversion and the lift otherwise, so their misses add up: 4.5% and 2.4%, together 6.9%, at 30 against 30 with rates of 0.1% and 31%.
 - *No p-value is below 2e-9* two-sided, though at 9,006 against 9,817 of 30,000 the large-sample one is 2,000 times smaller. Levels below 4e-9 are refused.
 - *A lower end of -100%* means that treatment has no conversion. For the difference, -100 points are reported only when every unit of control and none of treatment converts.
 - *The lift does not mirror* when conversions and the others are exchanged: no ratio does. The difference and the p-value of no effect do.
