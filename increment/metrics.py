@@ -3,10 +3,10 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field, fields, replace
 from inspect import signature
-from numbers import Integral
 from typing import TYPE_CHECKING, Never, NoReturn, Protocol, cast
 
 from increment.errors import (
+    IncrementError,
     check_choice,
     check_count,
     check_fraction,
@@ -687,12 +687,10 @@ def check_band(band: object) -> tuple[int, int | None]:
 
 def band_days(value: object) -> tuple[int, int | None] | None:
     """A band as its first day and its end, when it holds a day: `a`, or `a` and a later `b`."""
-    first, after = value if isinstance(value, list | tuple) and len(value) == 2 else (value, None)
-    if not isinstance(first, Integral) or first < 0:
+    try:
+        return check_band(value)
+    except IncrementError:
         return None
-    if after is not None and not (isinstance(after, Integral) and after > first):
-        return None
-    return first, after
 
 
 def _refuse_option(made_by: str, column: object, option: str, value: object) -> NoReturn:
