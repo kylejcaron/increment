@@ -47,9 +47,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.integration)
 
 
+def warehouse_support() -> object | None:
+    return sys.modules.get(f"{__name__.rpartition('.')[0]}.warehouse_support")
+
+
 def pytest_unconfigure() -> None:
     """Also after a failure or an interruption."""
-    support = sys.modules.get(f"{__name__.rpartition('.')[0]}.warehouse_support")
+    support = warehouse_support()
     if support is not None:
         support.drop_all()
 
@@ -65,6 +69,11 @@ def tier(request, monkeypatch):
         if HAS_WAREHOUSE:
             monkeypatch.setattr("duckdb.connect", refuse)
         monkeypatch.setattr(subprocess.Popen, "__init__", refuse)
+    support = warehouse_support()
+    before = support.opened() if support else 0  # those of wider fixtures are open by now
+    yield
+    if support:
+        support.close_since(before)
 
 
 def as_pandas(table: pl.DataFrame) -> object:

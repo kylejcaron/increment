@@ -58,6 +58,17 @@ def new_schema(con: ibis.BaseBackend) -> str:
     return name
 
 
+def opened() -> int:
+    """How many schemas were made so far; `close_since` takes it."""
+    return len(_made)
+
+
+def close_since(count: int) -> None:
+    """Close the connections made after `count`; a server takes only so many at once."""
+    for used, _name in _made[count:]:
+        used.disconnect()
+
+
 def drop_all() -> None:
     """Drop every schema that was made; conftest.py calls it when the tests end, however they do."""
     if not _made:
