@@ -510,8 +510,17 @@ def test_a_log_of_a_past_experiment_is_checked_as_its_units_are(logs):
 
 
 @pytest.mark.cloud
-@pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
-def test_days_since_exposure_are_those_of_a_panel(trend, logs):
+@pytest.mark.parametrize(
+    ("trend", "window"),
+    [
+        ("daily", {"days": 4}),
+        ("cumulative", {"days": 4}),
+        ("completed", {"days": 4}),
+        ("cumulative", {"band": (1, 4)}),
+        ("daily", {"band": 0}),  # from the day of entry on: no window, on both ways in
+    ],
+)
+def test_days_since_exposure_are_those_of_a_panel(trend, window, logs):
     """The same log as a table of units and days that a user could have made."""
     users, rows = enrolled(), []
     arm = dict(LOG.select("user", "arm").iter_rows())
@@ -525,7 +534,7 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
             rows.append((user, arm[user], at.date(), day, totals[user, day]))
     panel = pl.DataFrame(rows, schema=["user", "arm", "on", "day", "x"], orient="row")
     found = incr.analyze(
-        exposures(logs, {"x": measure.total(logs[1], days=4, column="amount", missing="zero")}),
+        exposures(logs, {"x": measure.total(logs[1], column="amount", missing="zero", **window)}),
         control="a",
         metrics=[incr.mean("x")],
         trend=trend,
@@ -537,7 +546,7 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
         unit="user",
         date="day",
         exposed="on",
-        metrics=[incr.mean("x", days=4)],
+        metrics=[incr.mean("x", **window)],
         trend=trend,
     )
     assert_same(found, expected, but=OF_EVENTS)
@@ -1472,6 +1481,33 @@ def test_names_keep_their_capitals_and_their_signs(con, logs):
     )
     assert signed.rows[0].metric == "Spend (EUR)"
     assert near(replace(signed.rows[0], metric="plain"), plain.rows[0])
+
+
+def test_a_measure_given_two_windows_is_refused(logs):
+    with pytest.raises(IncrementError) as caught:
+        measure.count(logs[1], days=7, band=(7, 14))
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", "band")
+
+
+def test_a_look_of_a_window_that_starts_later_names_the_band_that_ends_it(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], band=7, **AMOUNT)})
+    looks = incr.Sequential(method="asymptotic", expected_units=500)
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], sequential=looks, design=design)
+    assert "band=(7, <the first day left out>)" in caught.value.route
+
+
+@pytest.mark.parametrize(("trend", "names_the_end"), [("daily", False), ("completed", True)])
+def test_a_measure_of_a_window_with_no_end_is_refused_on_the_band(logs, trend, names_the_end):
+    data = exposures(logs, {"x": measure.total(logs[1], band=7, **AMOUNT)})
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    with pytest.raises(IncrementError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")], trend=trend, design=design)
+    error = caught.value
+    assert (error.code, error.field) == ("unsupported", "band")
+    assert ("band=(7, <the first day left out>)" in error.route) == names_the_end
+    assert "trend='cumulative'" in error.route
 
 
 def test_different_words_have_no_zero(logs):

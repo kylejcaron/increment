@@ -18,14 +18,14 @@ import pyarrow as pa
 
 from increment.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from increment.columns import RESERVED
-from increment.days import MOST_DAYS, ONE_IN, entry_days
+from increment.days import LATER, MOST_DAYS, ONE_IN, entry_days
 from increment.design import label
 from increment.errors import SHOWN, hidden, refuse
 from increment.metrics import Metric, written
 from increment.reading import read as read_table
 from increment.reading import read_summary, split_arms, told_once, triggered
 from increment.segments import split_by
-from increment.spec import Spec
+from increment.spec import Spec, refuse_open_band
 from increment.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
 from increment.summary import PER_UNIT, Summary, refuse_summed, single_precision, uptake_of
 from increment.table_checks import (
@@ -679,22 +679,22 @@ class _Exposed(_UnitStatement):
                 )
             if self.spec.sequential is not None and is_outcome(one) and one.after is None:
                 route = f"incr.measure.{one.kind}(..., days=<days after exposure>)"
+                field, value = "days", None
+                if one.first > 0:
+                    route = f"incr.measure.{one.kind}(..., band=({one.first}, <the first day "
+                    route += "left out>))"
+                    field, value = "band", one.first
                 reason = "a total that never ends is never final"
-                refuse("unsupported", field="days", value=None, route=route, reason=reason)
-            open_band = one.first > 0 and one.after is None
-            if self.spec.trend and (open_band and self.spec.trend != "cumulative"):
-                route = "trend='cumulative' or a band with an end"
-                refuse("unsupported", field="trend", value=self.spec.trend, route=route)
-            if self.spec.trend == "daily" and one.first > 0:
+                refuse("unsupported", field=field, value=value, route=route, reason=reason)
+            if self.spec.trend == "daily" and one.first > 0 and one.after is not None:
                 route = f"trend='cumulative' or by={DAY!r} without trend="
-                reason = "coming back within a band of days has no value on a single day"
                 refuse(
-                    "unsupported",
-                    field="trend",
-                    value=self.spec.trend,
-                    route=route,
-                    reason=reason,
+                    "unsupported", field="trend", value=self.spec.trend, route=route, reason=LATER
                 )
+            open_band = one.first > 0 and one.after is None
+            if self.spec.trend and open_band and self.spec.trend != "cumulative":
+                end = f"incr.measure.{one.kind}(..., band=({one.first}, <the first day left out>))"
+                refuse_open_band(self.spec.trend, one.first, end)
 
     def _facts(self) -> object:
         """One row: how far the tables are loaded, and the units that no arm can have."""

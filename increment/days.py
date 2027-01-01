@@ -41,6 +41,8 @@ NUMBERS = ("%Y %m %d", "%m %d %Y", "%d %m %Y", "%m %d %y", "%d %m %y", "%y %m %d
 WRITTEN = [form.replace(" ", mark) for form, mark in product(NUMBERS, "/-.")]
 WRITTEN += ["%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d-%b-%y"]
 CLOCKS = ("", " %H:%M", " %H:%M:%S", "T%H:%M", "T%H:%M:%S", " %I:%M %p", " %I:%M:%S %p")
+# Why a band has no row of a single calendar day.
+LATER = "a window of days has no value on a single day"
 TRIED = 1000  # texts of a column that a form is tried on: enough to have a day past the twelfth
 
 
@@ -445,8 +447,7 @@ def check(spec: Spec) -> None:
     for metric in spec.metrics:
         if metric.band is not None and spec.trend == "daily":
             route = "trend='cumulative' or without trend="
-            reason = "coming back within a band of days has no value on a single day"
-            refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
+            refuse("unsupported", field="trend", value=spec.trend, route=route, reason=LATER)
         if metric.adjusted and spec.trend is not None:
             route = f"{written(metric)} without covariate= or without trend="
             reason = "rows by day are given without a covariate"

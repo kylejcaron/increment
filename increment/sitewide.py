@@ -182,10 +182,10 @@ def impact(
     """What the whole site would have gained had each treatment arm gone to every enrolled unit.
 
     From an `incr.Exposures` the site's totals are read from the events behind its measures, which
-    must be totals or counts without `days=`; the days are those from `start` to `end`. For any
-    other data `incr.analyze` takes, or a two-arm `Result` of a mean, `site_total` is the total you
-    know, over the days the units' own values cover: a number, or for a ratio one for each column,
-    `{"revenue": 5e6, "sessions": 8e5}`.
+    must be totals or counts without `days=` or `band=`; the days are those from `start` to `end`.
+    For any other data `incr.analyze` takes, or a two-arm `Result` of a mean, `site_total` is the
+    total you know, over the days the units' own values cover: a number, or for a ratio one for
+    each column, `{"revenue": 5e6, "sessions": 8e5}`.
 
     `spec`, or its keywords, are those of `incr.analyze`; `metric` names one of its metrics, a mean
     or a ratio. A covariate, roles and margins are not used.

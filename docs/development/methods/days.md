@@ -111,7 +111,7 @@ What a unit contributes to each reading, with band `[0, w)` for windowed metrics
 | whole window (§2.3) | mature | the total over the band |
 | cohort (§2.4) | mature, `d = e` | the whole-window value |
 
-**Mature**: `edge - e >= m`, with `m` the last day the outcome depends on: `w - 1`, `b - 1`, or `a` for unbounded retention; an unwindowed metric needs only `edge - e >= 0` (`win:82-108`, `fp:618-640`, `qb:1852-1876`).
+**Mature**: `edge - e >= m`, with `m` the last day the outcome depends on: `w - 1`, `b - 1`, or `a` for unbounded retention or a band with no end; an unwindowed metric needs only `edge - e >= 0` (`win:82-108`, `fp:618-640`, `qb:1852-1876`).
 
 ### 2.1 Daily
 
@@ -167,6 +167,16 @@ The estimates, their notes and codes are encouragement §2 on the units of the d
 | daily view | `itt` and `compliance`; the default asks for `late` too and refuses | `da:344-349` |
 
 A windowed outcome on a panel's whole window refuses (`fr:1938-1950`).
+
+### 2.8 A window from a later day (0.2)
+
+- `band=(a, b)` reads days `a <= t < b` on a mean, a ratio and a custom metric, as on retention; `band=a` has no end. On those kinds `band=(0, w)` is stored as `days=w` and `band=0` as no window.
+- `days=` beside `band=` is refused. A conversion takes no band. Under `daily`, a band with an end is refused with `LATER` (field `trend`), and a band with no end is refused first as never over (field `band`).
+- Maturity, the as-of and completed readings follow §2 for retention, with `a` for a band with no end.
+
+### 2.9 The last week against the first (0.2)
+
+A ratio of week 4 to week 1 is the delta method of plain §4; it has no reference of its own.
 
 ## 3. The gate of a day
 

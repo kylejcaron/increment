@@ -322,6 +322,7 @@ def test_first_picks_of_other_rankers_are_refused():
         ({"covariate": "past", "covariate_missing": "mean"}, {}, "covariate_missing"),
         ({"prior": incr.bayes.Normal(0, 0.1)}, {}, "prior"),
         ({"days": 7}, {}, "days"),
+        ({"band": (1, 4)}, {}, "band"),
         ({"role": "guardrail", "better": "lower", "margin_diff": 0.1}, {}, "margin_diff"),
         ({"missing": "skip"}, {}, "missing"),
     ],

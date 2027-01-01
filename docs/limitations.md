@@ -74,6 +74,8 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 - Rows by day are for watching. They read `monitoring` and conclude nothing.
 - Days count from midnight, in UTC unless you say otherwise. There are no windows by the hour.
 - A window without an end (`band=7`) gives early users more days than late ones.
+- With amounts from a few dozen users an arm, most ratios of the last week to the first show no interval, so wait for more users.
+- When users entered within a few days, the weeks since entering are weeks of the calendar, and the ratio reads a calendar effect as a change with age. Entry over several weeks weakens this and does not remove it.
 
 ### Looks while it runs
 

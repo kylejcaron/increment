@@ -1,8 +1,9 @@
 """What is measured on each unit: a value made of its rows in an events table.
 
 A measure reads a unit's rows after its exposure, `days` calendar days with the exposure day as the
-first, or with `pre_days` the rows before it, back to the start of that many days earlier. A row at
-the very instant of exposure is in neither. Where events or exposures have a date and no time, the
+first, or with `band=(a, b)` the days from `a` up to `b`, the exposure day being 0, or with
+`pre_days` the rows before it, back to the start of that many days earlier. A row at the very
+instant of exposure is in neither. Where events or exposures have a date and no time, the
 day of exposure counts whole, as after it. Rows are matched by the unit's column, which has the same
 name in the events table as in the exposures.
 """
@@ -10,6 +11,7 @@ name in the events table as in the exposures.
 from dataclasses import KW_ONLY, dataclass
 
 from increment.errors import check_choice, check_count, refuse
+from increment.metrics import check_band
 from increment.stored import check_table, name_of
 from increment.warehouse.statement import check_column
 
@@ -98,13 +100,14 @@ def total(
     column: str,
     *,
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     pre_days: int | None = None,
     where: object = None,
     missing: str = "refuse",
     no_rows: str = "zero",
 ) -> Measure:
     """The sum of a column."""
-    return _measure("total", events, column, days, pre_days, where, missing, no_rows)
+    return _measure("total", events, column, days, pre_days, where, missing, no_rows, band=band)
 
 
 def count(
@@ -112,13 +115,14 @@ def count(
     column: str | None = None,
     *,
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     pre_days: int | None = None,
     where: object = None,
     missing: str = "refuse",
     no_rows: str = "zero",
 ) -> Measure:
     """The number of rows; with a column, `missing` says whether a row with a null there counts."""
-    return _measure("count", events, column, days, pre_days, where, missing, no_rows)
+    return _measure("count", events, column, days, pre_days, where, missing, no_rows, band=band)
 
 
 def occurred(
@@ -133,22 +137,10 @@ def occurred(
 ) -> Measure:
     """1 for a unit with a row, else 0.
 
-    `band=(7, 14)` asks for a row on days 7 to 13 after exposure, for retention; `band=7` for one on
-    day 7 or any later day.
+    `band=(7, 14)` asks for a row on days 7 to 13 after exposure; `band=7` for one on day 7 or any
+    later day.
     """
-    if band is None:
-        return _measure("occurred", events, column, days, pre_days, where, missing, "zero")
-    if days is not None or pre_days is not None:
-        route = "without days= and pre_days= or without band="
-        refuse("conflicting_option", field="band", value=band, route=route)
-    first, after = band if isinstance(band, tuple | list) and len(band) == 2 else (band, None)
-    first = check_count("band", first, least=0)
-    after = None if after is None else check_count("band", after, least=0)
-    if after is not None and after <= first:
-        route, reason = f"band=({first}, {first + 1})", "the second day is the first left out"
-        refuse("invalid_option", field="band", value=after, route=route, reason=reason)
-    made = _measure("occurred", events, column, None, None, where, missing, "zero")
-    return Measure("occurred", events, column, first, after, None, made.where, made.missing)
+    return _measure("occurred", events, column, days, pre_days, where, missing, "zero", band=band)
 
 
 def distinct(
@@ -156,13 +148,14 @@ def distinct(
     column: str,
     *,
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     pre_days: int | None = None,
     where: object = None,
     missing: str = "refuse",
     no_rows: str = "zero",
 ) -> Measure:
     """The number of different values of a column."""
-    return _measure("distinct", events, column, days, pre_days, where, missing, no_rows)
+    return _measure("distinct", events, column, days, pre_days, where, missing, no_rows, band=band)
 
 
 def average(
@@ -170,12 +163,13 @@ def average(
     column: str,
     *,
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     pre_days: int | None = None,
     where: object = None,
     missing: str = "refuse",
 ) -> Measure:
     """The average over rows; a unit without a row has none and is left out of the metric."""
-    return _measure("average", events, column, days, pre_days, where, missing, "missing")
+    return _measure("average", events, column, days, pre_days, where, missing, "missing", band=band)
 
 
 def daily_average(
@@ -183,13 +177,16 @@ def daily_average(
     column: str,
     *,
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     pre_days: int | None = None,
     where: object = None,
     missing: str = "refuse",
     no_rows: str = "zero",
 ) -> Measure:
     """The sum over the number of calendar days read, with or without rows."""
-    return _measure("daily_average", events, column, days, pre_days, where, missing, no_rows)
+    return _measure(
+        "daily_average", events, column, days, pre_days, where, missing, no_rows, band=band
+    )
 
 
 def min(
@@ -197,13 +194,14 @@ def min(
     column: str,
     *,
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     pre_days: int | None = None,
     where: object = None,
     missing: str = "refuse",
     no_rows: str = "zero",
 ) -> Measure:
     """The smallest value, and 0 for a unit without a row."""
-    return _measure("min", events, column, days, pre_days, where, missing, no_rows)
+    return _measure("min", events, column, days, pre_days, where, missing, no_rows, band=band)
 
 
 def max(
@@ -211,13 +209,14 @@ def max(
     column: str,
     *,
     days: int | None = None,
+    band: int | tuple[int, int] | None = None,
     pre_days: int | None = None,
     where: object = None,
     missing: str = "refuse",
     no_rows: str = "zero",
 ) -> Measure:
     """The largest value, and 0 for a unit without a row."""
-    return _measure("max", events, column, days, pre_days, where, missing, no_rows)
+    return _measure("max", events, column, days, pre_days, where, missing, no_rows, band=band)
 
 
 def latest(events: Events, column: str, *, ever: bool = False) -> Measure:
@@ -242,6 +241,7 @@ def _measure(
     where: object,
     missing: str,
     no_rows: str,
+    band: int | tuple[int, int] | None = None,
 ) -> Measure:
     """The checked measure of one of the functions above."""
     _check_events(events)
@@ -259,14 +259,18 @@ def _measure(
         route = "without pre_days= or without days="
         reason = "a measure reads one window, after exposure or before it"
         refuse("conflicting_option", field="pre_days", value=pre_days, route=route, reason=reason)
+    if band is not None and (days is not None or pre_days is not None):
+        route = "without days= and pre_days= or without band="
+        refuse("conflicting_option", field="band", value=band, route=route)
     days = None if days is None else check_count("days", days)
     pre_days = None if pre_days is None else check_count("pre_days", pre_days)
+    first, after = (0, days) if band is None else check_band(band)
     if where is not None:
         _check_condition(events.table, where)
     check_choice("missing", missing, MISSING)
     if kind not in UNDEFINED:
         check_choice("no_rows", no_rows, NO_ROWS)
-    return Measure(kind, events, column, 0, days, pre_days, where, missing, no_rows)
+    return Measure(kind, events, column, first, after, pre_days, where, missing, no_rows)
 
 
 def counts_from_zero(events: Events, column: str) -> bool:
