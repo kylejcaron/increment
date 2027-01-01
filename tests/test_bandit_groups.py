@@ -393,15 +393,14 @@ def test_an_arm_with_no_results_yet_does_not_undo_the_groups():
     assert [one.segment for one in plain.segments] == ["plan=free", "plan=pro"]
 
 
-def test_a_table_with_no_units_yet_has_no_groups_and_the_weights_of_a_call_without_vary_by():
+def test_a_table_with_no_units_yet_gives_the_call_without_vary_by():
     design = incr.Randomized(allocation={"a": 1, "b": 1})
     empty = TABLE.head(0)
 
     w = bandit_weights(empty, **SAID, vary_by=["plan"], design=design)
 
     assert w.segments == ()
-    assert w.arms == bandit_weights(empty, **SAID, design=design).arms
-    assert w.for_unit({"plan": "pro"}) is w
+    assert w == bandit_weights(empty, **SAID, design=design)
 
 
 def leader(group):
