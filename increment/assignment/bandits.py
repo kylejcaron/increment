@@ -375,8 +375,17 @@ def _groups_of(
     side, at = bar[1:] if bar else (None, None)
 
     def sums(units: np.ndarray) -> list[list[_Rate | _Number]]:
-        """Each metric's results by arm, from the units."""
-        return [_sums_of(arm, units, keys, metric, columns[metric.name]) for metric in metrics]
+        """Each metric's results by arm, summed in groups as the core sums them (§1.4)."""
+        groups = group_rows(arm[units], len(keys))
+        order = Groups(units[groups.order], groups.stops, None)
+        return [
+            _results_of(
+                keys,
+                dict(zip(keys, group_moments(metric, columns[metric.name], order), strict=True)),
+                rate=metric.kind == "conversion",
+            )
+            for metric in metrics
+        ]
 
     def leading(units: np.ndarray) -> int:
         """The arm with the largest chance to be the right pick, of those with enough results."""
@@ -418,8 +427,13 @@ def _groups_of(
             unit=None,
             vary_by=None,
         )
-        when = _in_order(when, vary_by)
-        weights.append(replace(group, segment=key_of(when, vary_by), when=when))
+        # in `vary_by` order, a number's bounds as at_least, then below: one table, one record
+        ordered = {
+            name: when[name] if isinstance(when[name], list) else dict(sorted(when[name].items()))
+            for name in vary_by
+            if name in when
+        }
+        weights.append(replace(group, segment=key_of(ordered), when=ordered))
     return tuple(weights), _lacking(properties)
 
 
@@ -443,35 +457,6 @@ def _lacking(properties: Mapping[str, np.ndarray]) -> tuple[Note, ...]:
             details = {"property": name, "units": units}
             notes.append(Note("missing_property", message, details=details))
     return tuple(notes)
-
-
-def _in_order(when: Mapping[str, object], vary_by: Sequence[str]) -> dict[str, object]:
-    """The conditions in `vary_by` order, a number's bounds as at_least, then below: one table
-    gives one record however its groups were cut."""
-    ordered: dict[str, object] = {}
-    for name in vary_by:
-        if name not in when:
-            continue
-        condition = when[name]
-        if isinstance(condition, dict):
-            sides = ("at_least", "below")
-            condition = {side: condition[side] for side in sides if side in condition}
-        ordered[name] = condition
-    return ordered
-
-
-def _sums_of(
-    arm: np.ndarray,
-    units: np.ndarray,
-    keys: Sequence[str],
-    goal: Metric,
-    columns: Mapping[str, np.ndarray],
-) -> list[_Rate | _Number]:
-    """Each arm's results from the units, summed in groups as the core sums them (§1.4)."""
-    groups = group_rows(arm[units], len(keys))
-    moments = group_moments(goal, columns, Groups(units[groups.order], groups.stops, None))
-    by_arm = dict(zip(keys, moments, strict=True))
-    return _results_of(keys, by_arm, rate=goal.kind == "conversion")
 
 
 def _chances(

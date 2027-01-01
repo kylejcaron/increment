@@ -25,17 +25,16 @@ class _Node:
 
 
 class _Tally(NamedTuple):
-    """One metric's results by value or bin and arm on a node, with their totals over them."""
+    """One metric's results on one side of each split of a node, by split and arm, and in all."""
 
-    n: np.ndarray  # units with a value and a metric (the goal, or the bar), by value or bin, arm
-    s: np.ndarray  # the sums of the metric, in the same shape; a number's about its mean
-    n_all: np.ndarray  # by arm: the totals of n over the values
-    s_all: np.ndarray  # by arm: the totals of s over the values
+    n: np.ndarray  # units with a value and a metric (the goal, or the bar)
+    s: np.ndarray  # the sums of the metric; a number's about its mean
+    q: np.ndarray  # the sums of squares of the same
+    n_all: np.ndarray  # by arm: the same three over the node
+    s_all: np.ndarray
+    q_all: np.ndarray
     need: int  # results an arm needs on each side of a split to be tested
-    # a number: each value's or bin's sums of squares of the metric, about the group's mean
-    q: np.ndarray | None = None
-    q_all: np.ndarray | None = None  # a number: by arm, the totals of q over the values
-    floor: float = 0.0  # a number: the least variance an arm's results may have, per unit
+    floor: float | None  # the least variance of an arm's results, per unit; None for a yes or no
 
 
 class _Labels(NamedTuple):
@@ -53,14 +52,6 @@ class _Cuts(NamedTuple):
 
     cuts: np.ndarray
     codes: np.ndarray
-
-
-class _Half(NamedTuple):
-    """One side of a split, by arm: units with a value and a metric, and their sums (§2.5)."""
-
-    n: np.ndarray
-    s: np.ndarray
-    q: np.ndarray | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +83,7 @@ def find_groups(
         name: _numbers(column) if column.dtype.kind == "f" else _text(column)
         for name, column in properties.items()
     }
-    arms = int(arm.max()) + 1 if arm.size else 0
+    arms = int(arm.max()) + 1
     root = _Node({}, np.ones(arm.shape, dtype=bool))
     while len(_leaves(root)) < MOST_GROUPS:
         best, tested = _cheapest(_leaves(root), props, arm, arms, values, rates, enough)
@@ -105,10 +96,9 @@ def find_groups(
 
 def _text(column: np.ndarray) -> _Labels:
     """A text column's labels, sorted, and each unit's place among them; -1 where it has none."""
-    values = [None if v is None or (isinstance(v, float) and np.isnan(v)) else v for v in column]
-    labels = tuple(sorted({v for v in values if v is not None}))
-    place = {label: k for k, label in enumerate(labels)}
-    codes = np.array([-1 if v is None else place[v] for v in values], dtype=np.intp)
+    labels = tuple(sorted(set(column) - {None}))
+    place = {None: -1} | {label: k for k, label in enumerate(labels)}
+    codes = np.array([place[v] for v in column], dtype=np.intp)
     return _Labels(labels, codes)
 
 
@@ -162,30 +152,22 @@ def _cheapest(
                 places = range(prop.cuts.size)
             tests = [
                 tally
-                for m, rate in enumerate(rates)
+                for goal, need, rate in zip(values, enough, rates, strict=True)
                 if (
-                    tally := _counts(code, arm[rows], values[m][rows], width, arms, enough[m], rate)
+                    tally := _counts(
+                        code,
+                        arm[rows],
+                        goal[rows],
+                        (width, arms),
+                        need,
+                        rate=rate,
+                        running=isinstance(prop, _Cuts),  # a cut's sides are totals of the bins
+                    )
                 )
                 is not None
             ]
-            if isinstance(prop, _Labels):
-                sums = [(t, t.n, t.s, t.q) for t in tests]
-            else:  # a cut's sides are running totals of the bins
-                sums = [
-                    (
-                        t,
-                        np.cumsum(t.n, axis=0),
-                        np.cumsum(t.s, axis=0),
-                        None if t.q is None else np.cumsum(t.q, axis=0),
-                    )
-                    for t in tests
-                ]
             for place in places:
-                splits = [
-                    (t, _Half(n[place], s[place], None if q is None else q[place]))
-                    for t, n, s, q in sums
-                ]
-                log_chance = _chance_of(splits)
+                log_chance = _chance_of(tests, place)
                 if log_chance is None:
                     continue
                 log_chance = min(0.0, log_twice + log_chance)  # a chance is at most 1
@@ -204,69 +186,66 @@ def _counts(
     code: np.ndarray,
     arm: np.ndarray,
     goal: np.ndarray,
-    width: int,
-    arms: int,
+    shape: tuple[int, int],
     need: int,
-    rate: bool,  # noqa: FBT001
+    *,
+    rate: bool,
+    running: bool,
 ) -> _Tally | None:
-    """Each value's results by arm: the units with a value and a goal, counted and summed.
+    """Each value's results by arm: the units with a value and a goal, counted and summed; with
+    `running`, those of each value and the values before it.
 
-    A number also gets each value's sums of squares about the group's mean. None when the
-    results do not vary on a number, so that it is not tested.
+    None when the results do not vary on a number, so that it is not tested.
     """
     ok = (code >= 0) & ~np.isnan(goal)
-    cell = code[ok] * arms + arm[ok]
-    y = goal[ok]
-    n = np.bincount(cell, minlength=width * arms).reshape(width, arms)
-    if rate:
-        s = np.bincount(cell, weights=y, minlength=width * arms).reshape(width, arms)
-        return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need)
-    # a spread within rounding of the results' size is no spread
-    if y.size == 0 or np.ptp(y) <= rounding_tolerance(y.size, np.abs(y).max()):
-        return None
-    floor = 1e-12 * y.var()
-    # deviations under about 1e-155 square to a floor of 0, deep in the tree: nothing to test
-    if floor == 0:
-        return None
-    z = y - y.mean()
-    s = np.bincount(cell, weights=z, minlength=width * arms).reshape(width, arms)
-    q = np.bincount(cell, weights=z * z, minlength=width * arms).reshape(width, arms)
-    return _Tally(n, s, n.sum(axis=0), s.sum(axis=0), need, q, q.sum(axis=0), floor)
+    cell = code[ok] * shape[1] + arm[ok]
+    y, floor = goal[ok], None
+    if not rate:
+        # a spread within rounding of the results' size is no spread
+        if y.size == 0 or np.ptp(y) <= rounding_tolerance(y.size, np.abs(y).max()):
+            return None
+        floor = 1e-12 * y.var()
+        # deviations under about 1e-155 square to a floor of 0, deep in the tree: nothing to test
+        if floor == 0:
+            return None
+        y = y - y.mean()
+
+    def added(weights: np.ndarray | None) -> np.ndarray:
+        return np.bincount(cell, weights, shape[0] * shape[1]).reshape(shape)
+
+    n, s = added(None), added(y)
+    q = s if rate else added(y * y)  # a yes or no is its own square
+    totals = [part.sum(axis=0) for part in (n, s, q)]
+    if running:
+        n, s, q = (np.cumsum(part, axis=0) for part in (n, s, q))
+    return _Tally(n, s, q, *totals, need, floor)
 
 
-def _chance_of(splits: list[tuple[_Tally, _Half]]) -> float | None:
-    """The smallest log chance over the metrics tested on a split; None when none is tested.
-
-    Each metric comes with one side's sums; the other side is the rest of the node.
-    """
-    found = None
-    for tally, part in splits:
-        n_rest, s_rest = tally.n_all - part.n, tally.s_all - part.s
-        arms = np.flatnonzero((part.n >= tally.need) & (n_rest >= tally.need))
+def _chance_of(tests: list[_Tally], place: int) -> float | None:
+    """The smallest log chance over the metrics tested on a split; None when none is tested."""
+    found = []
+    for one in tests:
+        side = one.n[place], one.s[place], one.q[place]
+        rest = one.n_all - side[0], one.s_all - side[1], one.q_all - side[2]
+        arms = np.flatnonzero((side[0] >= one.need) & (rest[0] >= one.need))
         if arms.size < 2:
             continue
-        q_part = q_rest = None
-        if part.q is not None and tally.q_all is not None:
-            q_part = part.q[arms]
-            q_rest = (tally.q_all - part.q)[arms]
-        mean, var = _side(part.n[arms], part.s[arms], q_part, tally.floor)
-        rest, rest_var = _side(n_rest[arms], s_rest[arms], q_rest, tally.floor)
-        spread = spread_of(mean - rest, var + rest_var, 0.05)
-        log_chance = _log_chance(spread.q, arms.size - 1)
-        if found is None or log_chance < found:
-            found = log_chance
-    return found
+        mean, var = _side(*(part[arms] for part in side), one.floor)
+        other, other_var = _side(*(part[arms] for part in rest), one.floor)
+        spread = spread_of(mean - other, var + other_var, 0.05)
+        found.append(_log_chance(spread.q, arms.size - 1))
+    return min(found, default=None)
 
 
 def _side(
-    n: np.ndarray, s: np.ndarray, q: np.ndarray | None, floor: float
+    n: np.ndarray, s: np.ndarray, q: np.ndarray, floor: float | None
 ) -> tuple[np.ndarray, np.ndarray]:
     """Each arm's average on one side of a split, and the variance of that average (§2.5).
 
     A yes or no metric adds one yes and one no. A number's variance comes from its sums of
     squares about the mean, floored: an arm with no spread on a side is tested at the floor.
     """
-    if q is None:
+    if floor is None:
         mean = (s + 1) / (n + 2)
         return mean, mean * (1 - mean) / (n + 2)
     mean = s / n
@@ -292,12 +271,10 @@ def _grow(split: _Chosen) -> None:
     number's below its cut, and from it. A number's sides keep the bounds the group has."""
     node, prop, codes, k = split.node, split.prop, split.prop.codes, split.value
     if isinstance(prop, _Labels):
-        side = node.rows & (codes == k)
         rest = node.rows & (codes >= 0) & (codes != k)
-        present = np.unique(codes[node.rows & (codes >= 0)])
-        others = [prop.labels[int(j)] for j in present if j != k]
+        others = [prop.labels[int(j)] for j in np.unique(codes[rest])]
         node.sides = (
-            _Node({**node.when, split.name: [prop.labels[k]]}, side),
+            _Node({**node.when, split.name: [prop.labels[k]]}, node.rows & (codes == k)),
             _Node({**node.when, split.name: others}, rest),
         )
     else:
@@ -321,8 +298,7 @@ def _settle(node: _Node, leading: Callable[[np.ndarray], int]) -> list[_Node]:
     if len(left) == len(right) == 1:
         arm = leading(np.flatnonzero(left[0].rows))
         # -1 is no leader: a side that no arm leads never joins
-        if arm >= 0 and arm == leading(np.flatnonzero(right[0].rows)):
-            if arm == leading(np.flatnonzero(node.rows)):
-                node.sides = None
-                return [node]
+        others = (right[0].rows, node.rows)
+        if arm >= 0 and all(arm == leading(np.flatnonzero(rows)) for rows in others):
+            return [node]
     return left + right

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import numbers
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from decimal import Decimal
 from typing import cast
 
@@ -51,9 +51,9 @@ def _meets_one(condition: object, value: object) -> bool:
     return bounds.get("at_least", -math.inf) <= number < bounds.get("below", math.inf)
 
 
-def key_of(when: Mapping[str, object], order: Sequence[str]) -> str:
-    """The conditions as one text, such as ``plan=pro & 6<=visits<9``, in the order of ``order``."""
-    return " & ".join(_key_of_one(name, when[name]) for name in order if name in when)
+def key_of(when: Mapping[str, object]) -> str:
+    """The conditions as one text, such as ``plan=pro & 6<=visits<9``, in the order they are."""
+    return " & ".join(_key_of_one(name, condition) for name, condition in when.items())
 
 
 def _key_of_one(name: str, condition: object) -> str:
