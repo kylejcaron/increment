@@ -84,10 +84,10 @@ class Slope(NamedTuple):
     spread_df: float | None = None  # the spread's own degrees of freedom
     reach: tuple[float, float] | None = None  # the checked arms' index effects, with 0
 
-    def added(self, size: float) -> tuple[float, float]:
-        """The error that the past experiments add to an index effect of this size, its own error
-        included, on the slope's scale; and its degrees of freedom."""
-        part = size * self.se
+    def added(self, effect: float) -> tuple[float, float]:
+        """The error that the past experiments add to this index effect, on the slope's scale, and
+        its degrees of freedom. Neither depends on how many users the experiment has."""
+        part = abs(effect) * self.se
         error = math.hypot(part, self.spread)
         if not error:
             return error, math.inf
@@ -120,7 +120,7 @@ class Slope(NamedTuple):
         else:
             e, own = compare.as_float(treatment - control), math.sqrt(variance[0])
             step, unit, p, q = b * e, 1.0, b, 1.0 - b
-        history, history_df = self.added(math.hypot(e, own))
+        history, history_df = self.added(e)
         beyond = not self.reach[0] <= e <= self.reach[1]
         gap, cross, base = carried(variance, p, q)
         variance = gap + (history * unit) ** 2, cross, base

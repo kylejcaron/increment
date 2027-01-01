@@ -284,6 +284,8 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
         for name in (*WORDS, *ENDS, *ERRORS.values(), *shared, *LEVELS, *COUNTS)
         if name in frame.columns
     ]
+    if "df" in frame.columns and {*ALONE.values()} & {*held}:  # no other row is read by it
+        held.append("df")
     if "lift_se" in frame.columns and "log_lift_se" not in held:
         reason = "the error of log(1 + lift) is needed, and lift_se may be that of the lift itself"
         route = "a column log_lift_se: the error of the lift divided by 1 + lift"
@@ -299,7 +301,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        floor = 0.0 if name == WEIGHTS_DF else -math.inf
+        floor = 0.0 if name in (WEIGHTS_DF, "df") else -math.inf
         read = label if name in WORDS else partial(check_number, name, above=floor)
         columns[name] = [None if gone else read(value) for value, gone in cells]
     for name in (*ERRORS.values(), *ALONE.values()):
@@ -606,7 +608,7 @@ def _shared_df(group: _Siblings) -> float | None:
 def _widened(group: _Siblings, alpha: float) -> np.ndarray:
     """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
     z = critical(alpha / 2.0, None)
-    wider = [critical(alpha / 2.0, row.extra.get(WEIGHTS_DF)) / z for row in group.used]
+    wider = [critical(alpha / 2.0, row.df) / z for row in group.used]
     return group.shared * wider
 
 

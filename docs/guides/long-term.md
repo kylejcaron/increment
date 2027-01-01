@@ -187,7 +187,7 @@ result
 ```
 ```text
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
-revenue_180d (predicted)  treatment  86.9728  91.1975    0.0486  -3.45e-05     0.0995        0.0502   reported
+revenue_180d (predicted)  treatment  86.9728  91.1975    0.0486  -6.12e-07     0.0995        0.05     reported
 ...
 note: revenue_180d (predicted): calibrated on 4 past experiments, in which the outcome's lift was 1.04 times the index's (0.90 to 1.18); it holds only if this change is like theirs in size and kind, those experiments were not kept for their results, and these users are like the past ones; in 4 past experiments ...
 ```
@@ -267,7 +267,7 @@ incr.analyze(
 ```
 ```text
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  confidence  p_value   finding
-revenue_180d (predicted)  treatment  86.9728  91.2106    0.0487  0.0020        0.0976        0.95        0.0408    better
+revenue_180d (predicted)  treatment  86.9728  91.2106    0.0487  0.0020        0.0976        0.95        0.0407    better
 bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        0.2392        0.9         4.53e-06  no_worse
 effects are lifts, relative to control
 decision: pass
@@ -309,7 +309,7 @@ look
 ```
 ```text
 metric                    arm        effect  effect_lower  effect_upper  finding
-revenue_180d (predicted)  treatment  0.0487  -0.0230       0.1253        reported
+revenue_180d (predicted)  treatment  0.0487  -0.0229       0.1252        reported
 effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
 arm sizes: consistent with each unit drawn on its own at these shares
@@ -341,8 +341,8 @@ by_country
 ```
 ```text
 metric                    segment  arm        control  effect  effect_lower  effect_upper  p_value  finding
-revenue_180d (predicted)  eu       treatment  86.3233  0.0349  -0.0287       0.1028        0.289    reported
-revenue_180d (predicted)  us       treatment  87.6234  0.0627  -0.0026       0.1322        0.0601   reported
+revenue_180d (predicted)  eu       treatment  86.3233  0.0349  -0.0287       0.1027        0.289    reported
+revenue_180d (predicted)  us       treatment  87.6234  0.0627  -0.0025       0.1322        0.0599   reported
 effects are lifts, relative to control; 95% intervals
 ...
 ```

@@ -134,10 +134,8 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     if found:
         rows = [cell.cut(Test(spec.alpha)) for cell in found]
         calibrated = any(row.method == "calibrated_index" for row in rows)
-        parts = 1
-        if spec.by is not None and spec.segment_rule[0] == "bonferroni":
-            parts = len({row.key.segment for row in rows})
-        test = first_test(metric, spec, len({row.key.arm for row in rows}), parts)
+        # A family's or an arm's smaller level settles no more than the whole one.
+        test = first_test(metric, spec, 1)
         tail = None if test.null else test.tail
         notes = index.notes(metric.name, calibrated=calibrated, tail=tail)
         found[0] = replace(found[0], notes=(*notes, *found[0].notes))

@@ -196,7 +196,7 @@ def test_the_row_is_the_slope_times_todays_with_the_historys_errors(bare, made):
     index = _given(bare, made)
     (row,), (today,), fit = _once(index).rows, _once(bare).rows, index.check.slope()
     b, e, own = fit.slope, math.log1p(today.lift), today.log_lift_se
-    history = (math.hypot(e, own) * fit.se, 11), (fit.spread, fit.spread_df)
+    history = (abs(e) * fit.se, 11), (fit.spread, fit.spread_df)
     added, added_df = _joined(*history)
     error = math.hypot(b * own, added)
     half = narrowest_half(b * own, today.df, added, added_df, 0.025)
@@ -226,8 +226,7 @@ def test_both_scales_of_a_calibrated_row_by_hand(lift):
     b, e = fit.slope, math.log(t / c) if lift else t - c
     moved = c * math.exp(b * e) if lift else c + b * e
     p, q = (b * moved / t, (1 - b) * moved / c) if lift else (b, 1 - b)
-    own = vt / t**2 + vc / c**2 if lift else vt + vc
-    history = ((e * e + own) * fit.se**2 + fit.spread**2) * (moved**2 if lift else 1)
+    history = (e * e * fit.se**2 + fit.spread**2) * (moved**2 if lift else 1)
     diff = p * p * vt + (q - 1) ** 2 * vc + history
     log = (p * p * vt + (q - moved / c) ** 2 * vc + history) / moved**2
     found = row.treatment, row.diff, row.lift, row.diff_se**2, row.log_lift_se**2
@@ -284,9 +283,9 @@ def test_each_segment_is_shrunk_by_its_own_degrees_of_freedom(bare, made):
     index = _given(bare, made, X[:5], OFF[:5])
     frame = _once(index, given=ARMS | {"by": "place"}).to_frame(detail="full")
     # The same errors widened beforehand, and no degrees of freedom: nothing left to widen by.
-    wider = stats.t.isf(0.025, frame["weights_df"].to_numpy()) / stats.norm.isf(0.025)
+    wider = stats.t.isf(0.025, frame["df"].to_numpy()) / stats.norm.isf(0.025)
     assert wider[0] != wider[1]
-    widened = frame.drop("weights_df").with_columns(
+    widened = frame.drop("df").with_columns(
         (pl.col(users) ** 2 + (pl.col(se) ** 2 - pl.col(users) ** 2) * wider**2).sqrt().alias(se)
         for se, users in (("diff_se", "users_diff_se"), ("log_lift_se", "users_log_lift_se"))
     )
@@ -329,8 +328,9 @@ def test_the_narrowest_reference_by_brute_force():
 
 @pytest.mark.parametrize("level", [0.05, 0.005])
 def test_more_users_never_widen_a_calibrated_interval(bare, made, level):
-    # Four past experiments and a small change: the users' error is soon below the history's.
-    index = _given(bare, made, X[:4], OFF[:4])
+    # Four past experiments and a small change: the users' error is soon below the history's. In
+    # units, as the slope is, where the variance below is that of the effect tested.
+    index = _given(bare, made, [10 * x for x in X[:4]], [10 * y for y in OFF[:4]], lift=False)
     fit, once, look = index.check.slope(), [], []
     for users in 4.0 ** np.arange(7):
         gap, base = 0.07 / users, 0.03 / users
@@ -340,8 +340,8 @@ def test_more_users_never_widen_a_calibrated_interval(bare, made, level):
         three = [gap, base, base]
         look.append(math.sqrt(index.calibrated(10, 10.1, three, level)[1][0]))
     for widths in (once, look):
-        # Within a thousandth: `H` holds a little of the users' error itself.
-        assert np.all(np.diff(widths) <= 1e-3 * np.array(widths[:-1]))
+        # To the grid that the minimum is taken on.
+        assert np.all(np.diff(widths) <= 2e-4 * np.array(widths[:-1]))
 
 
 # The tail of a one-sided look: of both its bounds alone, of the family's level with segments.
@@ -360,7 +360,7 @@ def test_a_look_is_as_much_wider_as_the_historys_errors_make_it(bare, made, segm
     for row, today in zip(rows, before, strict=True):
         here = table if segments == 1 else table.filter(part=row.segment)
         own = _once(bare, here).rows[0].diff_se
-        size = math.hypot(today.diff, own) * fit.se
+        size = abs(today.diff) * fit.se
         added, df = _joined((size, 3), (fit.spread, fit.spread_df))
         half = narrowest_half(fit.slope * own, math.inf, added, df, tail)
         wider = half / (own * stats.norm.isf(tail))
