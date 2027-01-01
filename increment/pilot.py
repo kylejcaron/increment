@@ -76,13 +76,10 @@ class Entries:
 
     first: date | None  # the first day of entry, when the table's days are dates
     entered: int  # days from the first day of entry to the last
-    # whole weeks from the first day of entry that the metric is recorded, at most `MOST_WEEKS`
-    weeks: int
-    # whether each window ends, so that every week reads one value, held as week 0
-    ends: bool
-    sums: Mapping[tuple[int, int], EntryDay]  # control's, by (week, day of entry)
-    # with a covariate, the other arms' moments by the same keys: its slope is fitted over every arm
-    others: Mapping[str, Mapping[tuple[int, int], Moments]]
+    control: str
+    # Of each whole week from the first day of entry that the metric is recorded, by arm and day of
+    # entry: of control, and with a covariate of every arm, as its slope is fitted over them all.
+    weeks: Sequence[Mapping[str, Mapping[int, EntryDay]]]
 
 
 def week_edges(span: int) -> tuple[int, ...]:
@@ -104,7 +101,7 @@ def held_weeks(entries: Entries, wait: int) -> range:
     """The weeks a plan can ask for: observed whole, with a day of entry, and every one of the
     week's days of entry within those of the past table.
     """
-    last = min(entries.weeks, (entries.entered + wait) // WEEK)
+    last = min(len(entries.weeks), (entries.entered + wait) // WEEK)
     return range(week_of(wait + 1), last + 1)
 
 
@@ -112,13 +109,7 @@ def weekly(metric: Metric) -> bool:
     """Whether a week of the past table can be read as that table cut at the week's end: not with a
     rule that reads every unit of it.
     """
-    kinds = ("mean", "ratio", "conversion")
-    return metric.kind in kinds and metric.missing != "skip" and metric.covariate_missing != "mean"
-
-
-def _ends(metric: Metric) -> bool:
-    """Whether a unit's days of the metric end, so that its value is the same in every week."""
-    return (metric.band or (0, metric.days))[1] is not None
+    return metric.missing != "skip" and metric.covariate_missing != "mean"
 
 
 @np.errstate(over="ignore", invalid="ignore")
@@ -179,51 +170,19 @@ def _entries(table: UnitTable, metric: Metric, control: str) -> Entries | None:
     low = panel.exposed.min()
     # A week past a column's last value would count those days as nothing.
     edges = week_edges(int(table.recorded(metric) - low) + 1)
+    whole = len(edges)
     arms = table.arms if metric.adjusted else (control,)
-    sums = {arm: {} for arm in arms}
-    ends = _ends(metric)
-    if edges:
-        entry, found = table.through(metric, () if ends else [low + edge for edge in edges])
-        weeks = range(1, len(edges) + 1)
-        cuts = [(0, len(edges))] if ends else zip(weeks, weeks, strict=True)
-        for (key, last), columns in zip(cuts, found, strict=True):
-            for arm, held in sums.items():
-                rows = table.arm == table.arms.index(arm)
-                by_day = _by_entry(metric, entry, columns, rows, entry_cut(last, 0))
-                held |= {(key, day): one for day, one in by_day.items()}
+    entry, weeks = (panel.exposed - low).astype(np.int64) + 1, []
+    if edges and (metric.band or (0, metric.days))[1] is not None:  # a window that ends
+        edges, found = edges[-1:], [table.columns(metric)]
+    else:
+        found = table.through(metric, [low + edge for edge in edges])
+    for edge, columns in zip(edges, found, strict=True):
+        rows = {arm: table.arm == table.arms.index(arm) for arm in arms}
+        weeks.append({arm: _by_entry(metric, entry, columns, rows[arm], edge + 1) for arm in arms})
     label = panel.labels[0]
     first = label + timedelta(days=int(low - panel.line[0])) if isinstance(label, date) else None
-    entered = int(panel.exposed.max() - low) + 1
-    return _entries_of(first, entered, len(edges), ends=ends, arms=sums, control=control)
-
-
-def _log_entries(data: object, spec: Spec, control: str) -> Entries | None:
-    """The weeks of a warehouse log, read there; None when it has none to give."""
-    found = _units.require(source_of(data), "entries")(data, spec)
-    if found is None:
-        return None
-    first, entered, weeks, ends, arms = found
-    if not spec.metrics[0].adjusted:
-        arms = {control: arms.get(control, {})}
-    return _entries_of(first, entered, weeks, ends=ends, arms=arms, control=control)
-
-
-def _entries_of(
-    first: date | None,
-    entered: int,
-    weeks: int,
-    *,
-    ends: bool,
-    arms: Mapping[str, Mapping[tuple[int, int], EntryDay]],
-    control: str,
-) -> Entries:
-    """`Entries` of the sums of each arm, control's apart."""
-    others = {
-        arm: {at: held for at, (held, _, _) in days.items() if held is not None}
-        for arm, days in arms.items()
-        if arm != control
-    }
-    return Entries(first, entered, weeks, ends, arms.get(control, {}), others)
+    return Entries(first, int(entry.max()), control, weeks * (whole // max(len(weeks), 1)))
 
 
 def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, object] | str:
@@ -237,32 +196,34 @@ def week(entries: Entries, metric: Metric, number: int, wait: int) -> dict[str, 
                 f"the past table has users entering over {entries.entered} "
                 f"day{'' if entries.entered == 1 else 's'}, fewer than the {cut} of week {number}"
             )
-        if number > MOST_WEEKS == entries.weeks:
+        if number > MOST_WEEKS == len(entries.weeks):
             return f"at most {MOST_WEEKS} weeks of a past table are read"
-        plural = "" if entries.weeks == 1 else "s"
-        return f"the past table holds {entries.weeks} whole week{plural} of the metric"
-    key = 0 if entries.ends else number
-    days = [one for (at, day), one in entries.sums.items() if at == key and day <= cut]
+        whole = len(entries.weeks)
+        return f"the past table holds {whole} whole week{'' if whole == 1 else 's'} of the metric"
+    by_arm = {
+        arm: [one for day, one in days.items() if day <= cut]
+        for arm, days in entries.weeks[number - 1].items()
+    }
+    control = entries.control
+    days = by_arm.get(control, [])
     parts = [(held, cubes) for held, cubes, _ in days if held is not None]
     try:
         _check_enough(metric, sum(held.n for held, _ in parts), "units")
-        summed = reduce(Moments.__add__, (held for held, _ in parts))
-        arms = {ALONE: summed}
-        for arm, by_day in entries.others.items():
-            held = [one for (at, day), one in by_day.items() if at == key and day <= cut]
-            if held:  # an arm that had not begun is not in the table cut here
-                arms[arm] = reduce(Moments.__add__, held)
+        held = {arm: [one for one, *_ in days if one is not None] for arm, days in by_arm.items()}
+        # An arm that had not begun is not in the table cut here.
+        arms = {arm: reduce(Moments.__add__, sums) for arm, sums in held.items() if sums}
         # A part's sums are about its own centre, which a log shares between weeks: how far off
         # they can round, by column.
         off = [
-            math.sqrt(LOST * sum(held.c2[j][j] for held, _ in parts) / summed.n)
-            for j in range(len(summed.names))
+            math.sqrt(LOST * sum(held.c2[j][j] for held, _ in parts) / arms[control].n)
+            for j in range(len(arms[control].names))
         ]
-        found = _from_moments(metric, ALONE, arms, {ALONE: _joined(parts, summed)}, off=off)
+        cubes = {control: _joined(parts, arms[control])}
+        found = _from_moments(metric, control, arms, cubes, off=off)
     except OutOfRange as refused:
         return refused.reason
     assigned, picked, over = map(sum, zip(*(counts for _, _, counts in days), strict=True))
-    return found | {"eligible": _share(assigned, picked, over, summed.n)}
+    return found | {"eligible": _share(assigned, picked, over, arms[control].n)}
 
 
 def _joined(parts: Sequence[tuple[Moments, Cubes]], summed: Moments) -> Cubes:
@@ -289,12 +250,6 @@ def _moved(
     moved += sum(d[a] * Fraction(held.c2[b][c]) for a, b, c in ijk)
     moved += sum(d[a] * d[b] * Fraction(held.c1[c]) for c, a, b in ijk)
     return moved + held.n * d[i] * d[j] * d[k]
-
-
-def late_start(baseline: object) -> tuple[Note, ...]:
-    """That the past the baseline is read from lacks the first days of some units."""
-    pilot = getattr(baseline, "pilot", None)
-    return () if pilot is None or pilot.late is None else (pilot.late,)
 
 
 def _starts_late(notes: Sequence[Note], metric: Metric) -> Note | None:
@@ -344,23 +299,24 @@ def _without_covariates(metric: Metric) -> Metric:
 
 
 def small_pilot(baseline: object) -> tuple[Note, ...]:
-    """How far off a plan can be whose baseline rests on so little."""
+    """How far off a plan can be whose baseline rests on so little, or on a table that starts late."""
     pilot = getattr(baseline, "pilot", None)
     if pilot is None:
         return ()
+    late = () if pilot.late is None else (pilot.late,)
     factor = getattr(baseline, "variance", pilot.variance) / pilot.variance
     # Of ten such pilots, one shows so much of the noise that less is enough, and one so little
     # that more is needed.
     low, high = (pilot.df / float(special.chdtri(pilot.df, p)) / factor for p in (0.1, 0.9))
     if low >= UNSURE[0] and high <= UNSURE[1]:
-        return ()
+        return late
     rests = f"{pilot.units} units" if pilot.clusters is None else f"{pilot.clusters} clusters"
     message = (
         f"the plan rests on {rests}: with about eight such pilots in ten, the size needed is "
         f"{low:.2g} to {high:.2g} times the one planned"
     )
     details = {"units": pilot.units, "clusters": pilot.clusters, "factor": factor}
-    return (Note("small_pilot", message, details=details | {"least": low, "most": high}),)
+    return (*late, Note("small_pilot", message, details=details | {"least": low, "most": high}))
 
 
 def fields_of(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
@@ -407,8 +363,7 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
         enough = not (clustered or fitted or uptake is not None)  # for what is read of the units
         summary, control, cubes, waiting = _summed(data, sums, more=enough or clustered)
         if enough and _is_log(data) and weekly(metric):
-            if (entries := _log_entries(data, sums, control)) is not None:
-                weeks["entries"] = entries
+            weeks["entries"] = _units.require(source_of(data), "entries")(data, sums, control)
         if enough and summary.arms.units[control] > MOST_FETCHED:
             return _of_sums(metric, control, summary.moments, summary, cubes) | weeks
     table, control = _pilot_table(data, spec, needs)
@@ -445,8 +400,7 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
         return found | {"uptake": _uptake(table, control)}
     # Of a table that starts late a week holds mostly units whose first days are lacking.
     if not (source_of(data) or clustered or fitted or late):
-        if (entries := _entries(table, metric, control)) is not None:
-            found["entries"] = entries
+        weeks["entries"] = _entries(table, metric, control)
     return found | weeks
 
 

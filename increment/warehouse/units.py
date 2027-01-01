@@ -426,13 +426,10 @@ class UnitSteps:
         """
         measure = self.measures[name]
         if is_outcome(measure):
-            edge = units[f"edge_{self.source(measure)}"]
-            reached = left is not None
-            left = edge.delta(units.start_day, unit="day") if left is None else left
+            if left is None:
+                left = units[f"edge_{self.source(measure)}"].delta(units.start_day, unit="day")
             days = left + 1 if measure.after is None else ibis.least(left + 1, measure.after)
             over = units.counted & (left >= measure.last).coalesce(False)
-            if reached:
-                over &= (left >= 0).fill_null(False)
         else:
             days, over = ibis.literal(measure.pre_days), units.counted
         return ibis.ifelse(over, value_of(held or name, measure, units, days), _NONE), over

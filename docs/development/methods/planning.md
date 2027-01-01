@@ -88,8 +88,6 @@ A table with a row per unit and day with each unit's exposure, and an `Exposures
 
 A run's entry closes on the day its size is in, before the week's last day of entry, so its users are those of a shorter span than the week's. Where a rate rises with the span they buy less than the week did, and with the true rates in place of a sample the rule gives 0.778; sampling moves it by at most 0.012.
 
-Counting days of entry instead of whole weeks would close it: the fewest days whose own units have the power, from the same sums, gave 0.798 to 0.800 in every cell at 5% and 20%, and 0.800 with the true rates. It is not done, because a plan would then depend on the weekday on which the past table and the run begin.
-
 ### 1.4 What a baseline must satisfy, in this order (`core:558-629`)
 
 Types and required fields first, in field order. Then: `mean` finite and > 0; `var` finite and > 0; `cuped_rho` in (-1, 1); `compliance` in (0, 1]; `trigger_rate` in (0, 1]; `icc` in [0, 1); `cluster_icc` in [0, 1); participation finite and in (0, 1]; with `q = 1` participation is none or 1; with `q < 1` and cluster size above 1 it is required; cluster size finite and at least 1; `cluster_size_cv` finite and at least 0; the analysed mean size (next line) finite and at least 1, checked when participation is given; `cluster_icc > 0` needs an analysed mean size above 1.
@@ -510,8 +508,6 @@ How a result prints is presentation and was not compared.
 - with looks: `days = E(N) + wait`, `entry_days = E(N)` and `days_expected = round(Σ_k p_k (E(c_k N) + wait))`, with `c_k N` rounded to 6 places and `(c_k, p_k)` from §12 of the sequential note.
 
 **`weeks=w`.** `N = ⌊round(entered(7w − wait), 6)⌋`, divided as `n_total=` is. The fewest weeks are `⌈(E(least) + wait)/7⌉`, where `least` is two units an arm.
-
-**A baseline with weeks** (§1.3) also decides the sizes: which week is read, and how `sample_size` chooses one.
 
 **How a day is read.** The first day of each unit, in UTC; rows without a unit or a day are ignored; `holds` divides the counts. The days run from the first of any row to the last, without those of rows that lack a unit or a day.
 

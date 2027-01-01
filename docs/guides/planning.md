@@ -261,8 +261,8 @@ Plan(n_total=68482, n_control=34241, n_treatment=34241, lift=0.05 (+5%), power=0
 
 `sample_size` takes the first week, counted up, whose own users have the power and are as many as the size. `power` and `mde` take the week the run lasts. The plan prints that week and its numbers inside `days`, as `baseline of week 5: rate 0.158` above. A run of the size found reads back with `n_total=` or `weeks=` alike.
 
-- A past table shorter than the plan, or a week with too few users, gives the nearest week that can be read, with the note `baseline_span`. At most 12 weeks are read.
+- A past table shorter than the plan, or a week with too few users, gives the nearest week that can be read, with the note `baseline_span`.
 - For a metric with a window, weeks stop at the last day on which every column of the metric has a value, as where revenue arrives some days late.
 - If the traffic begins on another day than the baseline, the note `different_start` says so. That is expected when a past table, such as last quarter's or an earlier experiment's control, meets recent visits: each week then pairs users of other days, and a season is not corrected. It is a mistake when one of the two tables was filtered to another day than the other.
 - A metric with `missing="skip"` or `covariate_missing="mean"` has no weeks and plans on the whole table. So do clusters, encouragements, percentiles, several covariates, a category, a typed baseline and a summary. So does a table of days that begins after some users entered (note `table_starts_late`), and a baseline whose numbers you changed with `dataclasses.replace`.
-- A plan without `traffic=` rests on the whole table. Read over 7 days of entry and run over 56, it had 0.70 power where 0.80 was planned; for a metric without a window, read over 56 and run over 7, 0.41. Give `traffic=`, or read the past users of as many weeks as the run.
+- A plan without `traffic=` rests on the whole table, and can be [far off](../limitations.md). Give `traffic=`, or read the past users of as many weeks as the run.

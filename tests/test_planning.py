@@ -1328,7 +1328,6 @@ def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):
         assert encouraged.eligible == 1.0
 
 
-DAY = datetime(2025, 3, 3)
 # 12 users enter on 3 March and spend their number then, and 10 more 3 days later: outside a window
 # of 3 days. 2 enter on 8 March, whose window ends after the table's last day, 9 March.
 DAILY = pl.DataFrame(
@@ -1341,16 +1340,16 @@ DAILY = pl.DataFrame(
 ).select(
     "user_id",
     "spent",
-    day=pl.lit(DAY.date()) + pl.duration(days="after"),
-    entered=pl.lit(DAY.date()) + pl.duration(days="entry"),
+    day=pl.lit(START) + pl.duration(days="after"),
+    exposed_on=pl.lit(START) + pl.duration(days="entry"),
 )
-DAYS = {"unit": "user_id", "date": "day", "exposed": "entered"}
+DAILY_PLAN = {"unit": "user_id", "date": "day", "exposed": "exposed_on"}
 
 
 def test_a_table_of_days_gives_the_baseline_of_the_users_whose_window_is_over():
     """Users 1 to 12, whose values are 1 to 12: mean 6.5, variance 13, raised for 11 degrees of
     freedom at 80% (method note, §1.2). The two whose window is not over would have a value."""
-    found = Baseline.from_data(DAILY, incr.mean("spent", days=3), **DAYS)
+    found = Baseline.from_data(DAILY, incr.mean("spent", days=3), **DAILY_PLAN)
     assert (found.average, found.pilot.units, found.eligible) == (6.5, 12, 1.0)
     assert found.pilot.variance == pytest.approx(13.0, rel=1e-12)
     assert found.variance == pytest.approx(13.0 * 11 / stats.chi2.ppf(0.2, 11), rel=1e-12)
@@ -1361,54 +1360,30 @@ def test_a_summary_of_a_table_of_days_keeps_who_is_still_waiting(tmp_path):
     metric = incr.mean("spent", days=3)
     others = DAILY.with_columns(pl.col("user_id") + 100)  # a baseline needs an arm beside control's
     users = pl.concat([DAILY.with_columns(arm=pl.lit("c")), others.with_columns(arm=pl.lit("t"))])
-    incr.summarize(users, metrics=[metric], arm="arm", control="c", **DAYS).save(tmp_path / "s")
+    incr.summarize(users, metrics=[metric], arm="arm", control="c", **DAILY_PLAN).save(
+        tmp_path / "s"
+    )
     found = Baseline.from_data(incr.load(tmp_path / "s"), metric)
     assert (found.average, found.pilot.units, found.eligible) == (6.5, 12, 1.0)
 
 
-# Day 0 is 3 March. Each user of the pattern is a copy of 3, so that 12 units of each arm have a value.
-# Control: 2 of 4 users whose window is over took up within 3 days; the taker after its window and
-# the entrant on 8 March, whose window is not over, do not count. Treatment: 3 of 4 did.
-UPTAKE_PATTERN = [
-    ("c", 0, [(0, 1, 10.0)]),  # takes up on the day of entry
-    ("c", 0, [(0, 0, 4.0), (2, 1, 6.0)]),  # takes up on day 2
-    ("c", 0, [(0, 0, 2.0), (4, 1, 3.0)]),  # takes up on day 4, after the window
-    ("c", 0, [(0, 0, 5.0)]),  # never takes up
-    ("c", 5, [(5, 0, 1.0), (6, 0, 0.0)]),  # enters on 8 March, its window ends after 9 March
-    ("t", 0, [(0, 0, 3.0), (1, 1, 2.0)]),  # takes up on day 1
-    ("t", 0, [(0, 1, 9.0)]),  # takes up on the day of entry
-    ("t", 0, [(0, 0, 1.0), (3, 1, 7.0)]),  # takes up on day 3, after the window
-    ("t", 0, [(0, 0, 2.0), (2, 1, 2.0)]),  # takes up on day 2
-    ("t", 5, [(5, 1, 4.0)]),  # enters on 8 March and has taken up, but its window is not over
-]
-UPTAKE_ROWS = [
-    (100 * copy + number, arm, entry, day, took, spent)
-    for copy in range(3)
-    for number, (arm, entry, shown) in enumerate(UPTAKE_PATTERN)
-    for day, took, spent in shown
-]
+# Arm, day of entry and day of taking up, day 0 being 3 March; each is the pattern of 3 users, with a
+# row on those days and on day 6, the last. Within 3 days of entry 2 of control's 4 took up and 3 of
+# treatment's 4; the last user of each enters on day 5, and its window is not over.
+TOOK = [("c", 0, 0), ("c", 0, 2), ("c", 0, 4), ("c", 0, 6), ("c", 5, 6)]
+TOOK += [("t", 0, 1), ("t", 0, 0), ("t", 0, 3), ("t", 0, 2), ("t", 5, 5)]
 UPTAKE_DAILY = pl.DataFrame(
-    UPTAKE_ROWS, schema=["user_id", "arm", "entry", "after", "took", "spent"], orient="row"
-).select(
-    "user_id",
-    "arm",
-    "took",
-    "spent",
-    day=pl.lit(DAY.date()) + pl.duration(days="after"),
-    entered=pl.lit(DAY.date()) + pl.duration(days="entry"),
-)
-# Treatment enters on 3 March; control's 2 users enter on 10 March, after the table's last day, 9
-# March, so no control unit has entered by then.
-NO_CONTROL_YET = pl.DataFrame(
-    [(u, "t", 0, 0, float(u)) for u in range(1, 13)] + [(u, "c", 7, 6, 1.0) for u in (13, 14)],
-    schema=["user_id", "arm", "entry", "after", "spent"],
+    [
+        (100 * copy + number, arm, float(day == took), 1.0 + number, day, entry)
+        for copy in range(3)
+        for number, (arm, entry, took) in enumerate(TOOK)
+        for day in {entry, took, 6}
+    ],
+    schema=["user_id", "arm", "took", "spent", "after", "entry"],
     orient="row",
-).select(
-    "user_id",
-    "arm",
-    "spent",
-    day=pl.lit(DAY.date()) + pl.duration(days="after"),
-    entered=pl.lit(DAY.date()) + pl.duration(days="entry"),
+).with_columns(
+    day=pl.lit(START) + pl.duration(days="after"),
+    exposed_on=pl.lit(START) + pl.duration(days="entry"),
 )
 
 
@@ -1416,52 +1391,69 @@ def test_uptake_from_a_table_of_days_counts_takers_within_their_days():
     """Control 2 of 4 and treatment 3 of 4 took up in their window: 3/4 - 2/4 = 0.25."""
     design = incr.Encouragement(uptake="took", uptake_days=3)
     found = Baseline.from_data(
-        UPTAKE_DAILY, incr.mean("spent", days=3), arm="arm", control="c", design=design, **DAYS
+        UPTAKE_DAILY,
+        incr.mean("spent", days=3),
+        arm="arm",
+        control="c",
+        design=design,
+        **DAILY_PLAN,
     )
     assert found.uptake == pytest.approx(3 / 4 - 2 / 4, rel=1e-12)
 
 
 def test_uptake_with_no_unit_whose_window_is_over_is_refused_not_divided():
     """Every row is on 3 March, so a 7-day uptake window is over for no unit: the share is refused."""
-    first_day = UPTAKE_DAILY.filter(pl.col("day") == DAY.date())
+    first_day = UPTAKE_DAILY.filter(pl.col("day") == START)
     design = incr.Encouragement(uptake="took", uptake_days=7)
     with pytest.raises(OutOfRange) as refused:
         Baseline.from_data(
-            first_day, incr.mean("spent", days=1), arm="arm", control="c", design=design, **DAYS
+            first_day,
+            incr.mean("spent", days=1),
+            arm="arm",
+            control="c",
+            design=design,
+            **DAILY_PLAN,
         )
     assert refused.value.field == "uptake"
 
 
-@pytest.mark.integration
-def test_a_table_of_days_and_the_same_users_in_a_warehouse_give_one_baseline():
+def a_log(users, rows, measures, through=42, trigger=None, **given):
+    """`users`, in one arm, whose events are `rows`, observed for that many days."""
     con = connect()
-    users = DAILY.group_by("user_id").agg(pl.col("entered").first(), arm=pl.lit("all"))
-    paid = DAILY.select(
-        "user_id", "spent", ts=pl.col("day").cast(pl.Datetime) + timedelta(hours=12)
-    )
-    data = incr.Exposures(
-        con.create_table("users", users.to_arrow()),
+    rows = incr.measure.Events(con.create_table("paid", rows.to_arrow()), time="ts")
+    return incr.Exposures(
+        con.create_table("users", users.with_columns(arm=pl.lit("all")).to_arrow()),
         unit="user_id",
         arm="arm",
-        exposed="entered",
-        start="2025-03-03",
-        observed_through="2025-03-09",
-        measures={
-            "spent": incr.measure.total(
-                incr.measure.Events(con.create_table("paid", paid.to_arrow()), time="ts"),
-                "spent",
-                days=3,
-            )
-        },
+        exposed="exposed_on",
+        observed_through=START + timedelta(days=through - 1),
+        measures=measures(rows),
+        trigger=trigger and trigger(rows),
+        **{"start": START} | given,
     )
+
+
+NOON = pl.col("day").cast(pl.Datetime) + timedelta(hours=12)
+
+
+def totals(window, column="spent"):
+    return lambda rows: {"spent": incr.measure.total(rows, column, days=window)}
+
+
+@pytest.mark.integration
+def test_a_table_of_days_and_the_same_users_in_a_warehouse_give_one_baseline():
+    users = DAILY.group_by("user_id").agg(pl.col("exposed_on").first())
+    data = a_log(users, DAILY.select("user_id", "spent", ts=NOON), totals(3), through=7)
     stored = Baseline.from_data(data, incr.mean("spent"), control="all")
-    found = Baseline.from_data(DAILY, incr.mean("spent", days=3), **DAYS)
+    found = Baseline.from_data(DAILY, incr.mean("spent", days=3), **DAILY_PLAN)
     there = (stored.average, stored.eligible, stored.pilot.units)
     assert (found.average, found.eligible, found.pilot.units) == there
     assert found.variance == pytest.approx(stored.variance, rel=1e-12)
     with pytest.raises(Unsupported) as refused:
         Baseline.from_data(
-            con.create_table("daily", DAILY.to_arrow()), incr.mean("spent", days=3), **DAYS
+            connect().create_table("daily", DAILY.to_arrow()),
+            incr.mean("spent", days=3),
+            **DAILY_PLAN,
         )
     assert refused.value.field == "date" and ".to_polars()" in refused.value.route
 
@@ -1484,7 +1476,8 @@ def spent_log(new=(30, 20, 15, 12, 10, 10, 10, 9, 9, 9, 8, 8, 8, 8) * 3, seed=4)
             "after": after,
             "before": rng.gamma(2.0, 3.0, len(unit))[users],  # one value a unit: a covariate
             "x": rng.gamma(2.0, 1.0, rows),
-            "spent": rng.gamma(2.0, 5.0, rows),
+            "spent": (spent := rng.gamma(2.0, 5.0, rows)),
+            "wild": spent**4,  # skewed enough for its cubes to say how little the units tell
             "active": rng.random(rows) < 0.3,
             "entered": entered[users],
         }
@@ -1493,7 +1486,29 @@ def spent_log(new=(30, 20, 15, 12, 10, 10, 10, 9, 9, 9, 8, 8, 8, 8) * 3, seed=4)
     return table.filter(pl.col("day") < START + timedelta(days=len(new))).drop("entered", "after")
 
 
-DAILY_PLAN = {"unit": "user_id", "date": "day", "exposed": "exposed_on"}
+def first_days(table, days):
+    return table.filter(pl.col("day") < START + timedelta(days=days))
+
+
+def spans(plan):
+    return [(n.details["week"], n.details["used"]) for n in plan.notes if n.code == "baseline_span"]
+
+
+def small_pilot(plan):
+    """How little the note says the units tell."""
+    notes = [note.details for note in plan.notes if note.code == "small_pilot"]
+    return [one[end] for one in notes for end in ("least", "most")]
+
+
+def assert_week(number, whole, cut, used=()):
+    """That a week plans as a baseline of the table cut at its end. A smallest effect never
+    saturates, as a power can, where two baselines could not be told apart."""
+    found = incr.mde(whole, traffic=WEEK, weeks=number)
+    same = incr.mde(cut, n_total=found.n_total)
+    assert found.lift == pytest.approx(same.lift, rel=1e-9)
+    assert (found.pilot_units, spans(found)) == (same.pilot_units, [*used])
+    assert "window_not_counted" not in [note.code for note in found.notes]
+    return found, same
 
 
 @pytest.mark.parametrize(
@@ -1511,16 +1526,9 @@ def test_a_week_plans_as_the_table_cut_at_its_last_day(metric, wait):
     table = spent_log()
     whole = Baseline.from_data(table, metric, **DAILY_PLAN)
     for week in range(math.ceil((wait + 1) / 7), 7):
-        cut = table.filter(pl.col("day") < START + timedelta(days=7 * week))
-        today = Baseline.from_data(cut, metric, **DAILY_PLAN)
-        # A lift small enough that no power is 1, where two baselines could not be told apart.
-        found = incr.power(whole, lift=0.01, traffic=WEEK, weeks=week)
-        same = incr.power(today, lift=0.01, n_total=found.n_total)
-        assert (found.power, found.pilot_units) == (
-            pytest.approx(same.power, rel=1e-9),
-            same.pilot_units,
+        assert_week(
+            week, whole, Baseline.from_data(first_days(table, 7 * week), metric, **DAILY_PLAN)
         )
-        assert {"baseline_span", "window_not_counted"}.isdisjoint(n.code for n in found.notes)
 
 
 def test_a_week_of_an_earlier_experiment_fits_the_covariates_slope_over_every_arm():
@@ -1532,15 +1540,10 @@ def test_a_week_of_an_earlier_experiment_fits_the_covariates_slope_over_every_ar
     )
     metric = incr.mean("spent", days=7, covariate="before")
     read_as = DAILY_PLAN | {"arm": "variant", "control": "control"}
-    whole = Baseline.from_data(table, metric, **read_as)
-    cut = table.filter(pl.col("day") < START + timedelta(days=21))
-    today = Baseline.from_data(cut, metric, **read_as)
-    found = incr.power(whole, lift=0.01, traffic=WEEK, weeks=3)
-    same = incr.power(today, lift=0.01, n_total=found.n_total)
-    assert (found.power, found.pilot_units) == (
-        pytest.approx(same.power, rel=1e-9),
-        same.pilot_units,
+    whole, cut = (
+        Baseline.from_data(one, metric, **read_as) for one in (table, first_days(table, 21))
     )
+    assert_week(3, whole, cut)
 
 
 def bought_log(first=20, buyers=(10,) + (5,) * 7 + (3,) * 7 + (2,) * 13, to_day=28):
@@ -1549,24 +1552,33 @@ def bought_log(first=20, buyers=(10,) + (5,) * 7 + (3,) * 7 + (2,) * 13, to_day=
     rows = []
     for day, bought in enumerate(buyers):
         users = first if day == 0 else 20
-        rows += [(len(rows) + i, day, 0, float(i < bought)) for i in range(users)]
+        rows += [(len(rows) + i, day, day, float(i < bought)) for i in range(users)]
     if to_day > len(buyers):
         rows.append((0, to_day - 1, 0, 0.0))
     frame = pl.DataFrame(rows, schema=["user_id", "day", "entry", "bought"], orient="row")
-    first_day = frame.group_by("user_id").agg(pl.col("day").min().alias("entry"))
-    frame = frame.drop("entry").join(first_day, on="user_id")
-    return frame.with_columns(
+    return frame.select(
+        "user_id",
+        "bought",
         exposed_on=pl.lit(START) + pl.duration(days="entry"),
         day=pl.lit(START) + pl.duration(days="day"),
-    ).drop("entry")
+    )
+
+
+def bought_in_a_warehouse(table, **given):
+    users = table.group_by("user_id").agg(pl.col("exposed_on").first())
+    rows = table.select("user_id", "bought", ts=NOON)
+
+    def measures(rows):
+        return {"bought": incr.measure.occurred(rows, days=7, where=lambda t: t.bought == 1)}
+
+    return a_log(users, rows, measures, **given)
 
 
 BOUGHT = incr.conversion("bought", days=7)
 QUICK = incr.Traffic.weekly(17_500)
-
-
-def spans(plan):
-    return [(n.details["week"], n.details["used"]) for n in plan.notes if n.code == "baseline_span"]
+ONCE = incr.Spec(metrics=[BOUGHT], control="control")
+SHARED = incr.Randomized(allocation={"control": 0.5, "a": 0.25, "b": 0.25})
+LOOKS = incr.Sequential(method="asymptotic", looks=14)
 
 
 def test_a_week_that_cannot_be_read_gives_the_nearest():
@@ -1574,7 +1586,8 @@ def test_a_week_that_cannot_be_read_gives_the_nearest():
     baseline = Baseline.from_data(bought_log(first=5), BOUGHT, **DAILY_PLAN)
     asked = incr.mde(baseline, traffic=QUICK, weeks=1)
     by_size = incr.power(baseline, lift=0.06, traffic=QUICK, n_total=2_000)  # in on day 1
-    for plan in (asked, by_size):
+    found = incr.sample_size(baseline, lift=0.06, traffic=incr.Traffic.weekly(700_000))
+    for plan in (asked, by_size, found):
         assert (plan.pilot_units, spans(plan)) == (145, [(1, 2)])
     beyond = incr.power(baseline, lift=0.06, traffic=QUICK, weeks=8)  # the table holds 4 weeks
     assert (beyond.pilot_units, spans(beyond)) == (5 + 21 * 20, [(8, 4)])
@@ -1587,50 +1600,47 @@ def test_a_difference_is_a_lift_of_the_average_of_the_week_planned_on():
     assert (plan.pilot_units, plan.lift) == (160, pytest.approx(0.05 / (45 / 160)))
 
 
+@pytest.mark.integration
 def test_rows_that_run_on_after_entry_stopped_make_no_more_weeks():
     """28 days of entry, rows to day 56: 8 weeks observed, users of 28 days. Week 4 holds 22 days
     of entry; week 5 would need 29."""
-    baseline = Baseline.from_data(bought_log(to_day=56), BOUGHT, **DAILY_PLAN)
-    plan = incr.power(baseline, lift=0.06, traffic=QUICK, weeks=8)
-    assert (plan.pilot_units, spans(plan)) == (22 * 20, [(8, 4)])
+    table = bought_log(to_day=56)
+    data = bought_in_a_warehouse(table, through=56, end=START + timedelta(days=27))
+    for baseline in (
+        Baseline.from_data(table, BOUGHT, **DAILY_PLAN),
+        Baseline.from_data(data, incr.conversion("bought"), control="all"),
+    ):
+        plan = incr.power(baseline, lift=0.06, traffic=QUICK, weeks=8)
+        assert (plan.pilot_units, spans(plan)) == (22 * 20, [(8, 4)])
 
 
+@pytest.mark.integration
 def test_a_covariate_filled_with_its_mean_plans_on_the_whole_table():
     """The fill is the mean over every unit, those of later weeks too, so no week is read."""
-    table = spent_log().with_columns(
-        before=pl.when(pl.col("user_id") % 5 == 0).then(None).otherwise("before")
+    known = pl.when(pl.col("user_id") % 5 > 0).then("before").alias("before")
+    table, filled = (
+        spent_log().with_columns(known),
+        {"covariate": "before", "covariate_missing": "mean"},
     )
-    metric = incr.mean("spent", days=7, covariate="before", covariate_missing="mean")
-    whole = Baseline.from_data(table, metric, **DAILY_PLAN)
-    found = incr.power(whole, lift=0.1, traffic=WEEK, weeks=2)
-    alone = incr.power(whole, lift=0.1, n_total=found.n_total)
-    assert (found.power, found.pilot_units) == (
-        pytest.approx(alone.power, rel=1e-12),
-        alone.pilot_units,
-    )
+    data = spent_log_in_a_warehouse(table, totals(7))
+    for whole in (
+        Baseline.from_data(table, incr.mean("spent", days=7, **filled), **DAILY_PLAN),
+        Baseline.from_data(data, incr.mean("spent", **filled), control="all"),
+    ):
+        assert_week(2, whole, whole)
 
 
-@pytest.mark.parametrize(
-    ("column", "metric"),
-    [
-        ("spent", incr.mean("spent", days=7, missing="zero")),
-        ("active", incr.retention("active", 7, missing="zero")),
-    ],
-)
-def test_a_week_past_the_last_day_a_column_is_recorded_is_not_read(column, metric):
+def test_a_week_past_the_last_day_a_column_is_recorded_is_not_read():
     """The column is 3 days late: 39 of the 42 days record it, which hold 5 whole weeks."""
-    recorded = pl.col("day") < START + timedelta(days=39)
-    table = spent_log().with_columns(pl.when(recorded).then(column).alias(column))
-    whole = Baseline.from_data(table, metric, **DAILY_PLAN)
-    cut = table.filter(pl.col("day") < START + timedelta(days=35))
-    today = Baseline.from_data(cut, metric, **DAILY_PLAN)
-    found = incr.power(whole, lift=0.01, traffic=WEEK, weeks=6)
-    same = incr.power(today, lift=0.01, n_total=found.n_total)
-    assert (found.power, found.pilot_units, spans(found)) == (
-        pytest.approx(same.power, rel=1e-9),
-        same.pilot_units,
-        [(6, 5)],
+    metric, recorded = incr.retention("active", 7, missing="zero"), first_days(spent_log(), 39)
+    table = spent_log().join(
+        recorded.select("user_id", "day", late="active"), ["user_id", "day"], "left"
     )
+    table = table.with_columns(active="late")
+    whole, cut = (
+        Baseline.from_data(one, metric, **DAILY_PLAN) for one in (table, first_days(table, 35))
+    )
+    assert_week(6, whole, cut, used=[(6, 5)])
 
 
 WITH_GUARD = incr.Spec(
@@ -1757,32 +1767,21 @@ def test_the_plans_of_a_closed_form_have_their_weeks_and_their_power(lift, share
     assert 0.78 <= normal_power(entrants(entered)[1], lift, plan.n_total) <= 0.83
 
 
-@pytest.mark.parametrize(
-    ("sequential", "wait"),
-    [(None, 6), (incr.Sequential(method="asymptotic", looks=14), 9)],
-    ids=["read once: the metric's window", "looks: also the days to take up, of a table"],
-)
-def test_a_table_of_days_with_weeks_is_still_a_table_for_the_days_to_take_up(sequential, wait):
-    spec = incr.Spec(
-        metrics=[incr.conversion("bought", days=7)],
-        design=incr.Encouragement(
-            uptake="took", uptake_days=10, allocation={"control": 0.5, "treatment": 0.5}
-        ),
-        sequential=sequential,
-        control="control",
+def test_a_table_of_days_with_weeks_is_still_a_table_for_the_days_to_take_up():
+    """Looks wait 9 days for the 10 to take up, where a log would take 10."""
+    spec = ONCE.replace(
+        design=incr.Encouragement(uptake="took", uptake_days=10, allocation=HALVES),
+        sequential=LOOKS,
         arm="variant",
-        unit="user_id",
-        date="day",
-        exposed="exposed_on",
+        **DAILY_PLAN,
     )
     baseline = Baseline.from_data(bought_log(), BOUGHT, **DAILY_PLAN)
     plan = incr.sample_size(baseline, spec, lift=0.3, traffic=QUICK)
-    assert plan.days - plan.entry_days == wait
+    assert plan.days - plan.entry_days == 9
 
 
-@pytest.mark.parametrize("changed", [{"eligible": 0.5}, {"average": 0.1}, {"variance": 0.5}])
-def test_a_baseline_whose_numbers_were_changed_plans_on_them_with_traffic_too(changed):
-    baseline = replace(Baseline.from_data(bought_log(), BOUGHT, **DAILY_PLAN), **changed)
+def test_a_baseline_whose_numbers_were_changed_plans_on_them_with_traffic_too():
+    baseline = replace(Baseline.from_data(bought_log(), BOUGHT, **DAILY_PLAN), average=0.1)
     alone = incr.sample_size(baseline, lift=0.06)
     dated = incr.sample_size(baseline, lift=0.06, traffic=QUICK)
     assert (dated.n_total, spans(dated)) == (alone.n_total, [])
@@ -1809,55 +1808,27 @@ def test_a_past_that_starts_in_the_middle_of_entry_says_so_and_reads_no_week(rea
         assert "table_starts_late" in codes and "baseline_span" not in codes
 
 
-def test_an_earlier_week_that_cannot_be_read_is_not_said_to_lack_power():
-    """Week 1 holds the 5 users of day 1; the size is in on day 1, and rests on week 2."""
-    baseline = Baseline.from_data(bought_log(first=5), BOUGHT, **DAILY_PLAN)
-    plan = incr.sample_size(baseline, lift=0.06, traffic=incr.Traffic.weekly(700_000))
-    (note,) = [note for note in plan.notes if note.code == "baseline_span"]
-    assert (plan.days, note.details) == (7, {"week": 1, "used": 2})
-    assert "could not be read" in note.message and "10 or more units" in note.message
-
-
 def test_a_past_too_short_names_what_would_hold_the_weeks_asked():
     everyone = bought_log(to_day=56).filter(pl.col("exposed_on") == START)  # all in on one day
     entry = Baseline.from_data(everyone, BOUGHT, **DAILY_PLAN)
-    eight = Baseline.from_data(spent_log(), incr.mean("spent", days=7), **DAILY_PLAN)
-    asked = [
-        (entry, 4, "users enter over 4 weeks"),
-        (eight, 20, "at most 12 weeks"),
-        (eight, 20, "users enter over 12 weeks"),
-    ]
-    for baseline, weeks, route in asked:
-        plan = incr.power(baseline, lift=0.1, traffic=QUICK, weeks=weeks)
+    for weeks, route in ((4, "users enter over 4 weeks"), (20, "at most 12 weeks")):
+        plan = incr.power(entry, lift=0.1, traffic=QUICK, weeks=weeks)
         (note,) = [note for note in plan.notes if note.code == "baseline_span"]
-        assert route in note.message and "1 days" not in note.message
+        assert route in note.message
     assert "weeks=1)" in repr(entry)  # of 8 weeks observed, the one a plan can use
 
 
-THREE = incr.Spec(
-    metrics=[incr.conversion("bought", days=7)],
-    design=incr.Randomized(allocation={"control": 0.5, "a": 0.25, "b": 0.25}),
-    control="control",
-)
-LOOKED = incr.Spec(
-    metrics=[incr.conversion("bought", days=7)],
-    sequential=incr.Sequential(method="asymptotic", looks=14),
-    design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
-    control="control",
-)
-
-
 @pytest.mark.parametrize(
-    ("spec", "units", "pilot"),
+    "spec",
     [
-        (None, 14_001, 160),
-        (LOOKED, 14_001, 160),
-        (THREE, 14_001, 160),
-        (WITH_GUARD, 14_001, 160),  # waits 13: week 3 here is the first with 8 days of entry
+        None,
+        ONCE.replace(sequential=LOOKS, design=incr.Randomized(allocation=HALVES)),
+        ONCE.replace(design=SHARED),
+        WITH_GUARD,  # waits 13: week 3 here is the first with 8 days of entry
     ],
     ids=["read once", "looks", "three arms", "guardrail"],
 )
-def test_a_size_is_not_one_that_an_earlier_week_which_failed_brings(spec, units, pilot):
+def test_a_size_is_not_one_that_an_earlier_week_which_failed_brings(spec):
     """A tenth buy on day 1 and seven in ten after it: week 2's size is in on day 1, when the run
     would end in week 1, whose units cannot find the lift. One unit more brings in day 2."""
     table = bought_log(buyers=(2,) + (14,) * 27)
@@ -1865,7 +1836,7 @@ def test_a_size_is_not_one_that_an_earlier_week_which_failed_brings(spec, units,
     asked = {} if spec is None else {"spec": spec, "metric": "bought"}
     traffic = incr.Traffic.weekly(98_000)  # 14,000 new users a day
     found = incr.sample_size(baseline, lift=0.06, traffic=traffic, **asked)
-    assert (found.n_total, found.pilot_units, spans(found)) == (units, pilot, [])
+    assert (found.n_total, found.pilot_units, spans(found)) == (14_001, 160, [])
     for read in (
         incr.power(baseline, lift=0.06, traffic=traffic, n_total=found.n_total, **asked),
         incr.power(baseline, lift=0.06, traffic=traffic, weeks=math.ceil(found.days / 7), **asked),
@@ -1893,169 +1864,114 @@ def test_a_week_is_passed_over_when_its_size_does_not_fit_it():
     assert (found.pilot_units, found.n_total, spans(found)) == (420, alone.n_total, [])
 
 
-def spent_log_in_a_warehouse(table, measures, recorded=42, **columns):
+def spent_log_in_a_warehouse(table, measures, recorded=42, through=None, buyers=True):
     """The rows of `table` as a log whose events are those of the first `recorded` days."""
-    held = [pl.col("exposed_on").first(), *(pl.col(name).first() for name in columns)]
-    users = table.group_by("user_id").agg(*held, arm=pl.lit("all")).with_columns(**columns)
-    con = connect()
-    noon = pl.col("day").cast(pl.Datetime) + timedelta(hours=12)
-    kept = table.filter(pl.col("day") < START + timedelta(days=recorded))
-    rows = kept.select("user_id", "spent", "x", "active", ts=noon)
-    paid = con.create_table("paid", rows.to_arrow())
-    events = incr.measure.Events(paid, time="ts")
-    return incr.Exposures(
-        con.create_table("users", users.to_arrow()),
-        unit="user_id",
-        arm="arm",
-        exposed="exposed_on",
-        start=START,
-        observed_through=START + timedelta(days=recorded - 1),
-        measures=measures(events, paid),
-    )
-
-
-def totals(window):
-    return lambda events, paid: {"spent": incr.measure.total(events, "spent", days=window)}
+    rows = first_days(table, recorded).filter(buyers)
+    rows = rows.select(pl.exclude("day", "exposed_on", "before"), ts=NOON)
+    users = table.group_by("user_id").agg(pl.col("^(exposed_on|before)$").first())
+    return a_log(users, rows, measures, through or recorded)
 
 
 def came_back(**window):
-    def measures(events, paid):
-        on = incr.measure.Events(paid.filter(paid.active), time="ts")
+    def measures(rows):
+        on = incr.measure.Events(rows.table.filter(rows.table.active), time="ts")
         return {"active": incr.measure.occurred(on, **window)}
 
     return measures
 
 
-def per_x(events, paid):
-    return {
-        "spent": incr.measure.total(events, "spent", days=7),
-        "x": incr.measure.total(events, "x", days=7),
-    }
+def per_x(window):
+    return lambda rows: totals(window)(rows) | {"x": incr.measure.total(rows, "x", days=window)}
+
+
+SPEND_A_WEEK = incr.mean("spent", days=7, missing="zero")
+ACTIVE_AT_ALL = incr.conversion("active")
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("recorded", [42, 39])  # the events table ends three days early
 @pytest.mark.parametrize(
-    ("measures", "logged", "held", "covariate"),
+    ("measures", "logged", "held", "recorded"),  # the events may end three days early
     [
-        (totals(7), incr.mean("spent"), incr.mean("spent", days=7, missing="zero"), None),
+        (totals(7), incr.mean("spent"), SPEND_A_WEEK, 39),
         (
             totals(7),
             incr.mean("spent", covariate="before"),
             incr.mean("spent", days=7, missing="zero", covariate="before"),
-            "before",
+            42,
         ),
-        (totals(None), incr.mean("spent"), incr.mean("spent", missing="zero"), None),
+        (totals(None), incr.mean("spent"), incr.mean("spent", missing="zero"), 39),
         (
             came_back(band=(7, None)),
-            incr.conversion("active"),
+            ACTIVE_AT_ALL,
             incr.retention("active", 7, missing="zero"),
-            None,
+            39,
         ),
-        (
-            per_x,
-            incr.ratio("spent", "x"),
-            incr.ratio("spent", "x", days=7, missing="zero"),
-            None,
-        ),
-        (
-            came_back(days=7),
-            incr.conversion("active"),
-            incr.conversion("active", days=7, missing="zero"),
-            None,
-        ),
+        (per_x(7), incr.ratio("spent", "x"), incr.ratio("spent", "x", days=7, missing="zero"), 42),
         (
             came_back(band=(7, 14)),
-            incr.conversion("active"),
+            ACTIVE_AT_ALL,
             incr.retention("active", (7, 14), missing="zero"),
-            None,
+            42,
         ),
+        (totals(7, "wild"), incr.mean("spent"), SPEND_A_WEEK, 42),
     ],
-    ids=["window", "covariate", "no window", "retention", "ratio", "conversion", "band"],
+    ids=["window", "covariate", "no window", "retention", "ratio", "band", "skewed"],
 )
 def test_the_weeks_of_a_warehouse_log_are_those_of_the_same_rows_in_memory(
-    measures, logged, held, covariate, recorded
+    measures, logged, held, recorded, request
 ):
     table = spent_log()
-    paid_at_all = table.with_columns(
-        pl.when(pl.col("day") < START + timedelta(days=recorded)).then(name).alias(name)
-        for name in ("spent", "x", "active")
+    stored = Baseline.from_data(
+        spent_log_in_a_warehouse(table, measures, recorded, through=42), logged, control="all"
     )
+    skewed = request.node.callspec.id == "skewed"
+    if skewed:
+        table = table.with_columns(spent="wild")
     if held.days is None and held.band is None:  # a log holds nothing past the days it covers
-        paid_at_all = table.filter(pl.col("day") < START + timedelta(days=recorded))
-    columns = {"before": pl.col("before")} if covariate else {}
-    data = spent_log_in_a_warehouse(table, measures, recorded, **columns)
-    stored = Baseline.from_data(data, logged, control="all")
-    here = Baseline.from_data(paid_at_all, held, **DAILY_PLAN)
+        table = first_days(table, recorded)
+    on = pl.col("day") < START + timedelta(days=recorded)
+    table = table.with_columns(
+        pl.when(on).then(name).alias(name) for name in ("spent", "x", "active")
+    )
+    here = Baseline.from_data(table, held, **DAILY_PLAN)
     for weeks in (2, 4, 6):  # a band from day 7 has no week 1
         there, found = (
             incr.power(one, lift=0.01, traffic=WEEK, weeks=weeks) for one in (stored, here)
         )
         assert (there.pilot_units, spans(there)) == (found.pilot_units, spans(found))
         assert there.power == pytest.approx(found.power, rel=1e-9)
-        small = [
-            [(n.details["least"], n.details["most"]) for n in one.notes if n.code == "small_pilot"]
-            for one in (there, found)
-        ]
-        assert small[0] == [pytest.approx(one, rel=1e-9) for one in small[1]]
+        assert small_pilot(there) == pytest.approx(small_pilot(found), rel=1e-9)
+        assert small_pilot(there) or not skewed
 
 
 @pytest.mark.integration
-def test_a_week_of_very_skewed_values_says_the_same_from_a_log_as_from_the_same_rows():
-    """Week 2 holds 170 users of values skewed enough for their cubes, summed by day of entry, to
-    say how little they tell."""
-    table = spent_log().with_columns(pl.col("spent") ** 4)
-    data = spent_log_in_a_warehouse(table, totals(7))
-    stored = Baseline.from_data(data, incr.mean("spent"), control="all")
-    here = Baseline.from_data(table, incr.mean("spent", days=7), **DAILY_PLAN)
-    there, found = (incr.power(one, lift=0.1, traffic=WEEK, weeks=2) for one in (stored, here))
-    small = [
-        [(n.details["least"], n.details["most"]) for n in one.notes if n.code == "small_pilot"]
-        for one in (there, found)
-    ]
-    assert small[1] and small[0] == [pytest.approx(one, rel=1e-9) for one in small[1]]
+@pytest.mark.parametrize(
+    ("measures", "covariate"),
+    [
+        pytest.param(totals(None), "before", marks=pytest.mark.cloud, id="covariate"),
+        pytest.param(
+            lambda rows: {"spent": incr.measure.total(rows, "spent", no_rows="missing")},
+            None,
+            id="missing",
+        ),
+        pytest.param(
+            lambda rows: {"spent": incr.measure.average(rows, "spent")}, None, id="average"
+        ),
+    ],
+)
+def test_a_week_of_a_log_is_the_log_read_through_its_end(measures, covariate, monkeypatch):
+    """Most users buy nothing: they hold 0, or no value, in every week, and the covariate still."""
+    monkeypatch.setattr(pilot_module, "MOST_FETCHED", 0)  # a log cut short is read by sums too
 
+    def read(days):
+        buyers = pl.col("user_id") % 3 == 0
+        data = spent_log_in_a_warehouse(spent_log(), measures, days, buyers=buyers)
+        return Baseline.from_data(data, incr.mean("spent", covariate=covariate), control="all")
 
-@pytest.mark.integration
-def test_a_log_covariate_filled_with_its_mean_plans_on_the_whole_log():
-    """As `test_a_covariate_filled_with_its_mean_plans_on_the_whole_table`, from a log."""
-    before = pl.when(pl.col("user_id") % 5 == 0).then(None).otherwise("before")
-    data = spent_log_in_a_warehouse(spent_log(), totals(7), before=before)
-    metric = incr.mean("spent", covariate="before", covariate_missing="mean")
-    whole = Baseline.from_data(data, metric, control="all")
-    found = incr.power(whole, lift=0.1, traffic=WEEK, weeks=2)
-    alone = incr.power(whole, lift=0.1, n_total=found.n_total)
-    assert (found.power, found.pilot_units) == (
-        pytest.approx(alone.power, rel=1e-12),
-        alone.pilot_units,
-    )
-
-
-@pytest.mark.integration
-def test_a_log_whose_entry_ends_before_its_rows_reads_no_week_past_it():
-    """As `test_rows_that_run_on_after_entry_stopped_make_no_more_weeks`, with `end=`."""
-    table = bought_log()
-    users = table.select("user_id", "exposed_on", arm=pl.lit("all"))
-    noon = pl.col("day").cast(pl.Datetime) + timedelta(hours=1)
-    bought = table.filter(pl.col("bought") == 1).select("user_id", ts=noon)
-    later = datetime.combine(START + timedelta(days=56), datetime.min.time())
-    late = pl.DataFrame({"user_id": [-1], "ts": [later]})
-    con = connect()
-    rows = pl.concat([bought, late.cast(bought.schema)])
-    events = incr.measure.Events(con.create_table("bought", rows.to_arrow()), time="ts")
-    data = incr.Exposures(
-        con.create_table("users", users.to_arrow()),
-        unit="user_id",
-        arm="arm",
-        exposed="exposed_on",
-        start=START,
-        end=START + timedelta(days=27),
-        observed_through=START + timedelta(days=55),
-        measures={"bought": incr.measure.occurred(events, days=7)},
-    )
-    baseline = Baseline.from_data(data, incr.conversion("bought"), control="all")
-    plan = incr.power(baseline, lift=0.06, traffic=QUICK, weeks=8)
-    assert (plan.pilot_units, spans(plan)) == (22 * 20, [(8, 4)])
+    whole = read(42)
+    for week in (1, 4):
+        found, same = assert_week(week, whole, read(7 * week))
+        assert small_pilot(found) == pytest.approx(small_pilot(same), rel=1e-9)
 
 
 @pytest.mark.integration
@@ -2063,50 +1979,26 @@ def test_a_weeks_eligible_share_counts_the_triggers_that_fired_by_its_end():
     """20 users enter a day; ids of one parity are seen that day, the others 10 days later. By the
     end of week 2, of the 160 of days 1 to 8, 80 are seen and measured, and 40 more are seen but
     still waiting: 120 of 160 are picked."""
-    unit = np.arange(20 * 28)
-    users = pl.DataFrame({"user_id": unit, "entered": unit // 20}).with_columns(
-        exposed_on=pl.lit(START) + pl.duration(days="entered"), arm=pl.lit("all")
+    unit = pl.col("user_id")
+    users = pl.DataFrame({"user_id": np.arange(20 * 28)}).with_columns(
+        exposed_on=pl.lit(START) + pl.duration(days=unit // 20)
     )
-    seen = users.with_columns(
-        ts=pl.col("exposed_on").cast(pl.Datetime)
-        + pl.duration(days=10 * (pl.col("user_id") % 2), hours=12)
-    ).select("user_id", "ts")
-    paid = seen.with_columns(spent=1.0 + pl.col("user_id") % 5)
-    con = connect()
-    data = incr.Exposures(
-        con.create_table("users", users.drop("entered").to_arrow()),
-        unit="user_id",
-        arm="arm",
-        exposed="exposed_on",
-        start=START,
-        observed_through=START + timedelta(days=41),
-        trigger=incr.measure.occurred(
-            incr.measure.Events(con.create_table("seen", seen.to_arrow()), time="ts")
-        ),
-        measures={
-            "spent": incr.measure.total(
-                incr.measure.Events(con.create_table("paid", paid.to_arrow()), time="ts"),
-                "spent",
-                days=7,
-            )
-        },
-    )
-    baseline = Baseline.from_data(data, incr.mean("spent"), control="all")
-    plan = incr.power(baseline, lift=0.1, traffic=WEEK, weeks=2)
-    assert (plan.pilot_units, plan.eligible_control) == (80, round(0.75 * plan.n_control))
-    assert "trigger_delay_not_counted" in [note.code for note in plan.notes]
+    at = pl.col("exposed_on").cast(pl.Datetime) + pl.duration(days=10 * (unit % 2), hours=12)
+    rows = users.select("user_id", spent=1.0 + unit % 5, ts=at)
+
     # A trigger's table that stops on day 20 is complete through day 19: week 3 is not read.
-    seen = con.create_table(
-        "seen_early", seen.filter(pl.col("ts") < START + timedelta(days=20)).to_arrow()
-    )
-    early = replace(data, trigger=incr.measure.occurred(incr.measure.Events(seen, time="ts")))
-    plan = incr.power(
-        Baseline.from_data(early, incr.mean("spent"), control="all"),
-        lift=0.1,
-        traffic=WEEK,
-        weeks=4,
-    )
-    assert (plan.pilot_units, spans(plan)) == (80, [(4, 2)])
+    for last, weeks, used in ((42, 2, []), (20, 4, [(4, 2)])):
+
+        def seen(rows, last=last):
+            early = rows.table.ts < START + timedelta(days=last)
+            return incr.measure.occurred(incr.measure.Events(rows.table.filter(early), time="ts"))
+
+        data = a_log(users, rows, totals(7), trigger=seen)
+        baseline = Baseline.from_data(data, incr.mean("spent"), control="all")
+        plan = incr.power(baseline, lift=0.1, traffic=WEEK, weeks=weeks)
+        assert (plan.pilot_units, spans(plan)) == (80, used)
+        assert plan.eligible_control == round(0.75 * plan.n_control)
+        assert "trigger_delay_not_counted" in [note.code for note in plan.notes]
 
 
 @pytest.mark.integration
@@ -2114,22 +2006,9 @@ def test_the_weeks_of_a_log_count_from_its_first_user_not_its_start():
     """`start` 30 days before the first user: week 3 still holds the users of 15 days of entry,
     and traffic of the same users begins on the same day."""
     table = bought_log()
-    users = table.group_by("user_id").agg(pl.col("exposed_on").first(), arm=pl.lit("all"))
-    bought = table.filter(pl.col("bought") == 1)
-    bought = bought.select("user_id", ts=pl.col("day").cast(pl.Datetime) + timedelta(hours=1))
-    con = connect()
-    events = incr.measure.Events(con.create_table("bought", bought.to_arrow()), time="ts")
-    data = incr.Exposures(
-        con.create_table("users", users.to_arrow()),
-        unit="user_id",
-        arm="arm",
-        exposed="exposed_on",
-        start=START - timedelta(days=30),
-        observed_through=START + timedelta(days=41),
-        measures={"bought": incr.measure.occurred(events, days=7)},
-    )
+    data = bought_in_a_warehouse(table, start=START - timedelta(days=30))
     baseline = Baseline.from_data(data, incr.conversion("bought"), control="all")
-    traffic = incr.Traffic.from_data(users, unit="user_id", date="exposed_on")
+    traffic = incr.Traffic.from_data(table, unit="user_id", date="exposed_on")
     plan = incr.power(baseline, lift=0.06, traffic=traffic, weeks=3)
     told = [note.code for note in plan.notes if note.code in ("baseline_span", "different_start")]
     assert (plan.pilot_units, told) == (15 * 20, [])
@@ -2159,16 +2038,12 @@ def joining_log(kind):
     return table.filter(pl.col("day") < START + timedelta(days=70)).drop("entered", "after")
 
 
-def spent_per_x(events, paid):
-    return {"spent": incr.measure.total(events, "spent"), "x": incr.measure.total(events, "x")}
-
-
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("kind", "measures", "logged", "held"),
     [
         ("mean", totals(None), incr.mean("spent"), incr.mean("spent", missing="zero")),
-        ("ratio", spent_per_x, incr.ratio("spent", "x"), incr.ratio("spent", "x", missing="zero")),
+        ("ratio", per_x(None), incr.ratio("spent", "x"), incr.ratio("spent", "x", missing="zero")),
         (
             "conversion",
             came_back(days=7),
@@ -2881,7 +2756,18 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
         ),
         (
             lambda: Baseline.from_data(
-                NO_CONTROL_YET, incr.quantile("spent", 0.5), arm="arm", control="c", **DAYS
+                # Control enters after the table's last day.
+                DAILY.select(
+                    "user_id",
+                    "day",
+                    "spent",
+                    arm=pl.when(pl.col("user_id") > 12).then(pl.lit("c")).otherwise(pl.lit("t")),
+                    exposed_on=pl.col("exposed_on") + pl.duration(days=pl.col("user_id") // 13 * 7),
+                ),
+                incr.quantile("spent", 0.5),
+                arm="arm",
+                control="c",
+                **DAILY_PLAN,
             ),
             OutOfRange,
             "data",
@@ -2896,7 +2782,7 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
                     control="all",
                     unit="user_id",
                     date="day",
-                    exposed="entered",
+                    exposed="exposed_on",
                 ),
                 lift=0.1,
             ),

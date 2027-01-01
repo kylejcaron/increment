@@ -23,7 +23,7 @@ from increment.days import MOST_DAYS, ONE_IN, entry_days
 from increment.design import label
 from increment.errors import SHOWN, hidden, refuse
 from increment.metrics import Metric, written
-from increment.pilot import MOST_WEEKS, week_edges
+from increment.pilot import MOST_WEEKS, Entries, week_edges
 from increment.reading import read as read_table
 from increment.reading import read_summary, split_arms, told_once, triggered
 from increment.segments import split_by
@@ -105,11 +105,9 @@ def pilot(
     return summary, source.cubes, waiting
 
 
-def entries(data: object, spec: Spec) -> tuple | None:
-    """The weeks of one metric of a log, in one statement: its first day, its days of entry, its
-    whole weeks, whether its windows end, and `pilot.EntryDay` by arm and (week, day of entry),
-    with week 0 for windows that end. None for a metric that is no measure of what happened, or one
-    that leaves out units without a value.
+def entries(data: object, spec: Spec, control: str) -> Entries | None:
+    """The weeks of one metric of a log, in one statement. None for a metric that is no measure of
+    what happened, or one that leaves out units without a value.
     """
     (metric,) = spec.metrics
     measures = [data.measures.get(name) for name in metric.measured]
@@ -153,12 +151,26 @@ def entries(data: object, spec: Spec) -> tuple | None:
         step("week_facts", facts.mutate(part=ibis.literal("facts"))),
     ]
     step("result", union(parts))
-    found = source.query.run()
-    by_part = {
-        name: found.filter(pa.compute.equal(found["part"], name)).to_pylist()
-        for name in ("weeks", "counts", "facts")
-    }
-    return _read_weeks(data, source, sums, limits, by_part, ends=ends, most=len(offsets))
+    rows = source.query.run().to_pylist()
+    found = {name: [row for row in rows if row["part"] == name] for name in ("weeks", "counts")}
+    (facts,) = (row for row in rows if row["part"] == "facts")
+    edges = [facts[f"edge_{source.found.source(one)}"] for one in limits]
+    if None in edges:
+        return None
+    day_one, held = facts["first"], {}
+    # A week past the last day a table is complete would count what is to come as nothing.
+    whole = min(len(offsets), len(week_edges((min(edges) - day_one).days + 1)))
+    for row in found["weeks"]:
+        for key, moments in sums.moments([row], None).items():
+            cubes = sums.cubes([row])[key.arm] if cubed else {}
+            held[key.arm, row["value_week"], row["value_entered"]] = moments, cubes
+    by_week = [{} for _ in range(weeks + 1)]
+    for row in sorted(found["counts"], key=lambda row: (row["value_week"], row["value_entered"])):
+        week, day, arm = row["value_week"], row["value_entered"], label(row["arm"])
+        counts = row["assigned"], row["picked"], row["over"]
+        by_week[week].setdefault(arm, {})[day] = *held.get((arm, week, day), (None, {})), counts
+    entered = (facts["latest"] - day_one).days + 1
+    return Entries(day_one, entered, control, by_week * whole if ends else by_week[1 : whole + 1])
 
 
 def _stacked(
@@ -240,41 +252,6 @@ def _spread(query: Statement, rows: object, weeks: int, part: str) -> object:
             adds[name] = query.total(one) if one.type().is_floating() else one.sum()
     found = held.group_by(keys).aggregate(**adds)
     return query.step(f"{part}_spread", found.mutate(part=ibis.literal(part)))
-
-
-def _read_weeks(
-    data: Exposures,
-    source: "_Exposed",
-    sums: Sums,
-    measures: Sequence,
-    parts: Mapping[str, list[dict]],
-    *,
-    ends: bool,
-    most: int,
-) -> tuple | None:
-    """What `entries` gives, of the rows of its statement."""
-    (facts,) = parts["facts"]
-    edges = [facts[f"edge_{source.found.source(one)}"] for one in measures]
-    if facts["latest"] is None or None in edges:
-        return None
-    first = facts["first"]
-    # A week past the last day a table is complete would count what is to come as nothing.
-    weeks = min(most, len(week_edges((min(edges) - first).days + 1)))
-    held = {}
-    for row in parts["weeks"]:
-        for key, moments in sums.moments([row], None).items():
-            cubes = sums.cubes([row])[key.arm] if sums.cubed else {}
-            held[key.arm, row["value_week"], row["value_entered"]] = moments, cubes
-    arms = {}
-    for row in sorted(parts["counts"], key=lambda row: (row["value_week"], row["value_entered"])):
-        week, day, arm = row["value_week"], row["value_entered"], label(row["arm"])
-        if week > weeks or day > weeks * WEEK:
-            continue
-        moments, cubes = held.get((arm, week, day), (None, {}))
-        counts = row["assigned"], row["picked"], row["over"]
-        arms.setdefault(arm, {})[week, day] = moments, cubes, counts
-    entered = (facts["latest"] - first).days + 1
-    return first, entered, weeks, ends, arms
 
 
 def traffic(data: object, unit: str, date: str) -> pa.Table:

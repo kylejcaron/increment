@@ -106,9 +106,8 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     # over units of three columns' distances from `Moments.ref`, i <= j <= k}}, {arm: its clusters
     # none of whose units has its window over}); of clusters the last alone, of units not that
     "pilot": ("data", "spec"),
-    # of a log's one metric -> (its first day, its days of entry, its whole weeks, whether its
-    # windows end, {arm: {(week, day of entry): pilot.EntryDay}}), or None
-    "entries": ("data", "spec"),
+    # of a log's one metric and its control arm -> pilot.Entries, or None
+    "entries": ("data", "spec", "control"),
     # of a source -> (it without the units that have no arm, how many), or (it, None) if it says so
     "armed": ("data", "spec"),
     # of a source with events -> (Reading, {column: the whole site's total}, (first day, last day))

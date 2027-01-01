@@ -11,6 +11,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from decimal import ROUND_FLOOR, Context
 from fractions import Fraction
+from functools import partial
+from itertools import count
 from numbers import Integral
 from typing import Any, NoReturn, TypedDict, Unpack
 
@@ -51,7 +53,6 @@ from increment.pilot import (
     entry_cut,
     fields_of,
     held_weeks,
-    late_start,
     refuse_other,
     small_pilot,
     week_of,
@@ -218,8 +219,7 @@ class Baseline:
                 texts.append(f"{one.name}={value:.6g}")
         texts += [f"{name}={count}" for name, count in _rests_on(self.pilot).items()]
         if self.entries is not None:  # the last week that a plan can rest on
-            names, waits = self.pilot.metric.measured, dict(self.pilot.waits or ())
-            wait = max(wait_of(self.pilot.metric), *(waits.get(name, 0) for name in names))
+            wait, _ = _wait(self, Spec(), None)
             texts.append(f"weeks={max(held_weeks(self.entries, wait).stop - 1, 0)}")
         return as_call("Baseline", texts)
 
@@ -517,16 +517,7 @@ def sample_size(  # noqa: PLR0913
     sizes = _periods(baseline, allocation, units=units, cycles=cycles)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
     request = Request(question="size", power=power, **asked, **sizes, **effect)
-    entries = getattr(baseline, "entries", None)
-    if traffic is None or entries is None:
-        return _dated(request, _answer(request), traffic)
-    wait, _ = _wait(baseline, request.spec, request.metric)
-    request, plan, week, reason = _scanned(request, traffic, wait)
-    plan = _dated(request, plan, traffic)
-    asked = week_of(plan.days)
-    if week is not None and week > asked:  # only a week that cannot be read is passed by
-        reason = read_week(entries, baseline.pilot.metric, asked, wait)
-    return _rested(plan, entries, traffic, week, asked, reason, wait)
+    return _planned(request, traffic)
 
 
 def power(  # noqa: PLR0913
@@ -950,41 +941,66 @@ def _dated(request: Request, plan: Plan, traffic: Traffic | None) -> Plan:
     return replace(plan, **days_for(traffic, plan.n_total, wait, stops), notes=notes)
 
 
-def _planned(request: Request, traffic: Traffic | None, weeks: int | None) -> Plan:
-    """The plan for sizes given, on the week of the past table that it runs, where there is one."""
-    plan = _answer_for(request, weeks)
-    entries = getattr(request.baseline, "entries", None)
+def _planned(request: Request, traffic: Traffic | None, weeks: int | None = None) -> Plan:
+    """The plan, on the week of the past table that it runs where there is one."""
+    baseline = request.baseline
+    entries = getattr(baseline, "entries", None)
     if traffic is None or entries is None:
-        return _dated(request, plan, traffic)
-    request, plan, week, reason = _on_a_week(request, plan, traffic, weeks)
+        return _dated(request, _answer_for(request, weeks), traffic)
+    wait, _ = _wait(baseline, request.spec, request.metric)
+    read = partial(read_week, entries, baseline.pilot.metric, wait=wait)
+    if request.question == "size":
+        request, plan, week = _scanned(request, traffic, wait, read)
+    else:
+        request, plan, week = _on_a_week(request, traffic, weeks, wait, read)
     plan = _dated(request, plan, traffic)
-    wait, _ = _wait(request.baseline, request.spec, request.metric)
-    return _rested(plan, entries, traffic, week, weeks or week_of(plan.days), reason, wait)
+    notes, asked = [], weeks or week_of(plan.days)
+    if week is not None:
+        plan = replace(plan, _week=(week, request.baseline))
+    if week != asked:
+        reason = read(asked)
+        if not isinstance(reason, str):
+            reason = f"the traffic read holds {traffic.days} days, fewer than the "
+            reason += f"{entry_cut(asked, wait)} of week {asked}"
+        used = "the whole past table" if week is None else f"week {week}"
+        message = (
+            f"week {asked} of the baseline could not be read: {reason}; {used} is used, so its "
+        )
+        message += "power may differ"
+        longest = min(asked, MOST_WEEKS)
+        if held_weeks(entries, wait).stop <= longest:  # the past is too short
+            most = f"a baseline holds at most {MOST_WEEKS} weeks: " if asked > MOST_WEEKS else ""
+            message += f": {most}read a past table whose users enter over {longest} week"
+            message += "" if longest == 1 else "s"
+        notes.append(Note("baseline_span", message, details={"week": asked, "used": week}))
+    first, start = traffic._first, entries.first
+    if first is not None and start is not None and first != start:
+        message = (
+            f"the traffic is counted from {first} and the baseline from {start}, so each week pairs "
+            "users of other days; this is expected for an earlier experiment's control, and a "
+            "mistake if one table was filtered to another day"
+        )
+        notes.append(
+            Note("different_start", message, details={"traffic": first, "baseline": start})
+        )
+    return replace(plan, notes=(*plan.notes, *notes))
+
+
+Rested = tuple[Request, Plan, int | None]  # on the baseline of a week; None: of the whole table
 
 
 def _on_a_week(
-    request: Request, plan: Plan, traffic: Traffic, weeks: int | None
-) -> tuple[Request, Plan, int | None, str | None]:
-    """The question solved on the week asked, or the nearest that can be read: the request, its
-    plan, the week, and why it is not the week asked. No week read: those of the whole table.
-    """
-    baseline = request.baseline
-    entries, metric = baseline.entries, baseline.pilot.metric
-    wait, _ = _wait(baseline, request.spec, request.metric)
-    asked = weeks or week_of(days_for(traffic, plan.n_total, wait, None)["days"])
-    number, found, reason = asked, read_week(entries, metric, asked, wait), None
-    if isinstance(found, str):
-        reason = found
-        nearest = sorted(held_weeks(entries, wait), key=lambda one: (abs(one - asked), -one))
-        for number in nearest:
-            found = read_week(entries, metric, number, wait)
-            if not isinstance(found, str):
-                break
-        else:
-            return request, plan, None, reason
-    request = _on_the_week(request, found)
+    request: Request, traffic: Traffic, weeks: int | None, wait: int, read: Callable
+) -> Rested:
+    """The question on the week asked, or on the nearest that can be read, the later on a tie."""
     plan = _answer_for(request, weeks)
-    return request, replace(plan, _week=(number, request.baseline)), number, reason
+    asked = weeks or week_of(days_for(traffic, plan.n_total, wait, None)["days"])
+    held = held_weeks(request.baseline.entries, wait)
+    for number in sorted(held, key=lambda one: (abs(one - asked), -one)):
+        if not isinstance(found := read(number), str):
+            request = _on_the_week(request, found)
+            return request, _answer_for(request, weeks), number
+    return request, plan, None
 
 
 def _on_the_week(request: Request, found: Mapping[str, object]) -> Request:
@@ -999,122 +1015,43 @@ def _on_the_week(request: Request, found: Mapping[str, object]) -> Request:
     return request
 
 
-def _scanned(
-    request: Request, traffic: Traffic, wait: int
-) -> tuple[Request, Plan, int | None, str | None]:
+def _scanned(request: Request, traffic: Traffic, wait: int, read: Callable) -> Rested:
     """The size on the first week, counted up, whose own units have the power asked and hold the
-    size, and on the last week read when none does: the request, its plan, the week, and why no week
-    was read. A size that an earlier week's units would hold, where that week failed, is raised past
-    them: the run would end there.
+    size, and on the last week read when none does. A size that an earlier week's units would hold,
+    where that week failed, is raised past them: the run would end there.
     """
-    entries, metric = request.baseline.entries, request.baseline.pilot.metric
-    chosen, plan, failed, reason = None, None, 0, None
-    for number in held_weeks(entries, wait):
+    chosen, plan, units = None, None, 0
+    for number in held_weeks(request.baseline.entries, wait):
         cut = entry_cut(number, wait)
         if traffic.days is not None and cut > traffic.days:
-            reason = f"the traffic read holds {traffic.days} days, fewer than the {cut} of week "
-            reason += str(number)
             break
-        found = read_week(entries, metric, number, wait)
-        if isinstance(found, str):
-            reason = found
+        if isinstance(found := read(number), str):
             continue
-        chosen = number, _on_the_week(request, found), failed
-        units = traffic.units_by(cut)
-        if _holds(chosen[1], units):
-            plan = _answer(chosen[1])
-            if plan.n_total <= units:
-                break
-            plan = None
-        failed = units
+        rested, failed, units = _on_the_week(request, found), units, traffic.units_by(cut)
+        chosen = rested, number, failed
+        plan = _answer(rested) if _of_units(rested, min(units, MOST_UNITS)) else None
+        if plan and plan.n_total <= units:
+            break
     if chosen is None:
-        # No week at all: the first one says why.
-        reason = reason or read_week(entries, metric, week_of(wait + 1), wait)
-        return request, _answer(request), None, reason
-    number, request, short = chosen
+        return request, _answer(request), None
+    request, number, failed = chosen
     plan = plan or _answer(request)
-    if plan.n_total <= short:
-        plan = _of_more_than(request, short)
-    return request, replace(plan, _week=(number, request.baseline)), number, None
+    if plan.n_total <= failed:  # the power of a test by counts can dip as units grow
+        plan = next(filter(None, (_of_units(request, total) for total in count(failed + 1))))
+    return request, plan, number
 
 
-def _of_more_than(request: Request, units: int) -> Plan:
-    """The plan of the fewest units above `units` that have the power asked."""
-    asked = {"share": request.share, "others": request.others}
-    total = max(units + 1, _fewest_total(asked))
-    while True:  # the power of a test by counts can dip as units grow
-        sizes = _divided(asked, total)
-        plan = _answer(replace(request, question="power", power=None, **sizes))
-        if plan.power >= request.power:
-            return plan
-        total += 1
-
-
-def _holds(request: Request, units: int) -> bool:
-    """Whether an experiment of `units` units in all has the power that a size is asked for."""
+def _of_units(request: Request, units: int) -> Plan | None:
+    """The plan of `units` units in all; None when they lack the power that a size is asked for."""
     asked = {"share": request.share, "others": request.others}
     if units < _fewest_total(asked):
-        return False
-    sizes = _divided(asked, min(units, MOST_UNITS))
+        return None
+    sizes = _divided(asked, units)
     try:
         plan = _answer(replace(request, question="power", power=None, **sizes))
     except OutOfRange:  # too few units for the test: the size has to say what else is wrong
-        return False
-    return plan.power >= request.power
-
-
-def _weeks(count: int) -> str:
-    return f"{count} week{'' if count == 1 else 's'}"
-
-
-def _longer(entries: Entries, wait: int, asked: int) -> str:
-    """What past table would hold the weeks asked, as far as a baseline holds them."""
-    route = f"read a past table whose users enter over {_weeks(min(asked, MOST_WEEKS))}"
-    if asked <= MOST_WEEKS:
-        return route
-    longer = f"a baseline holds at most {MOST_WEEKS} weeks"
-    return f"{longer}: {route}" if held_weeks(entries, wait).stop <= MOST_WEEKS else longer
-
-
-def _rested(
-    plan: Plan,
-    entries: Entries,
-    traffic: Traffic,
-    week: int | None,
-    asked: int,
-    reason: str | None,
-    wait: int,
-) -> Plan:
-    """The dated plan with notes on a week other than the one it runs, and on traffic counted from
-    another day than the baseline.
-    """
-    notes = []
-    if reason is not None or week != asked:
-        if reason is None:
-            message = (
-                f"the baseline covers {week} of the plan's {_weeks(asked)}, so its power may "
-                f"differ: {_longer(entries, wait, asked)}"
-            )
-        else:
-            used = "the whole past table" if week is None else f"week {week}"
-            message = (
-                f"week {asked} of the baseline could not be read: {reason}; {used} is used, so its "
-                "power may differ"
-            )
-            if held_weeks(entries, wait).stop <= min(asked, MOST_WEEKS):  # the past is too short
-                message += f": {_longer(entries, wait, asked)}"
-        notes.append(Note("baseline_span", message, details={"week": asked, "used": week}))
-    first, start = traffic._first, entries.first
-    if first is not None and start is not None and first != start:
-        message = (
-            f"the traffic is counted from {first} and the baseline from {start}, so each week pairs "
-            "users of other days; this is expected for an earlier experiment's control, and a "
-            "mistake if one table was filtered to another day"
-        )
-        notes.append(
-            Note("different_start", message, details={"traffic": first, "baseline": start})
-        )
-    return replace(plan, notes=(*plan.notes, *notes)) if notes else plan
+        return None
+    return plan if plan.power >= request.power else None
 
 
 def _unit(words: Sequence[str], function: str) -> object:
@@ -1400,7 +1337,7 @@ def plan_for(
         eligible_control=eligible_control,
         eligible_treatment=eligible_treatment,
         **_rests_on(pilot),
-        notes=(*late_start(baseline), *small_pilot(baseline)),
+        notes=small_pilot(baseline),
     )
 
 

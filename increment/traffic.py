@@ -111,8 +111,9 @@ class Traffic:
         # Both before any row is read, or any query sent.
         holds, shares = _share("holds", holds), _shares(enrolled)
         read = _stored if source_of(data) else _in_memory
-        days, new, first = read(data, unit, date)
+        days, new, dated = read(data, unit, date)
         every = np.bincount(days - days.min(), new) / holds
+        first = np.datetime64(int(days.min()), "D").item() if dated else None
         return cls(new=tuple(every.tolist()), enrolled=shares, holds=holds, _first=first)
 
     def __repr__(self) -> str:
@@ -245,9 +246,9 @@ def _shares(value: object) -> dict[int, float]:
     return shares
 
 
-def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray, Date | None]:
+def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray, bool]:
     """Each unit's first day, then the last day of any row; each first day comes with 1 new unit and
-    the last day with 0. Then the first of those days, when they are dates.
+    the last day with 0. Then whether the days are dates.
     """
     frame = open_table(data)
     for role, name in (("unit", unit), ("date", date)):
@@ -263,22 +264,16 @@ def _in_memory(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarr
     first = np.full(unit_of.max() + 1, np.iinfo(np.int64).max)
     np.minimum.at(first, unit_of, day)
     days, new = np.append(first, day.max()), np.append(np.ones(len(first)), 0.0)
-    return days, new, _first_date(line.kind, day)
+    return days, new, line.kind == "dates"
 
 
-def _stored(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray, Date | None]:
+def _stored(data: object, unit: str, date: str) -> tuple[np.ndarray, np.ndarray, bool]:
     """The same from a warehouse, whose unit counts the new units of each day."""
     found = _units.require(source_of(data), "traffic")(data, unit, date)
     if not len(found):
         _refuse_empty()
     line = entry_line(nw.from_native(found["day"], series_only=True), "date")
-    day = line.number.astype(np.int64)
-    return day, found["new"].to_numpy(), _first_date(line.kind, day)
-
-
-def _first_date(kind: str, day: np.ndarray) -> Date | None:
-    """The first of days counted from 1970, when they are dates."""
-    return np.datetime64(int(day.min()), "D").item() if kind == "dates" else None
+    return line.number.astype(np.int64), found["new"].to_numpy(), line.kind == "dates"
 
 
 def _refuse_empty() -> None:

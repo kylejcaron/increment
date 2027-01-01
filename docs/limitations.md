@@ -90,7 +90,7 @@ Conversions with few events are not on this list: they are tested exactly and ho
 - It assumes that a lift multiplies every value.
 - A plan's days rest on past entry events, never projected past them, or on one number a week, and count only the windows the plan is given: [how many days](guides/planning.md#how-many-days).
 - If a trigger can fire days after assignment, those days are not counted, as a window starts at the trigger: run the experiment longer by the longest delay you expect.
-- A plan without `traffic=`, or from a baseline with no weeks, reads its baseline as given. Users of a short run can differ from those of a long one: in a made-up log, a plan read over one week and run over eight had 0.70 power where 0.80 was planned.
+- A plan without `traffic=`, or from a baseline with no weeks, reads its baseline as given. Users of a short run can differ from those of a long one: in a made-up log, a plan read over one week and run over eight had 0.70 power where 0.80 was planned; for a metric without a window, read over eight and run over one, 0.41.
 - The weeks of a past table say nothing of a season or of growth between the past and the run: where buying was 10% lower in the run, a plan for 0.80 had 0.761.
 - At most 12 weeks of a past table are read, so a longer run rests on the 12th.
 - Where a rate rises with the length of the run, a plan with `traffic=` finds its effect about 2 points less often than asked: 78% for 80%.

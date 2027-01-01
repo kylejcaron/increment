@@ -179,28 +179,20 @@ class UnitTable:
         """`DayPanel.recorded` of the metric's columns."""
         return self.panel.recorded(metric, self._by_row(metric))
 
-    def through(
-        self, metric: Metric, edges: Sequence[float]
-    ) -> tuple[np.ndarray, list[dict[str, np.ndarray]]]:
-        """Each unit's day of entry, 1 being the first, and `columns` with the values through each
-        edge, a day of the panel in rising order; NaN where the wait of the metric is not over
-        there. No edge, as for a window that ends: `columns` as they are.
+    def through(self, metric: Metric, edges: Sequence[float]) -> list[dict[str, np.ndarray]]:
+        """`columns` with each unit's values through each edge, a day of the panel in rising order;
+        NaN where the wait of the metric is not over there.
         """
-        exposed = self.panel.exposed
-        entry = (exposed - exposed.min()).astype(np.int64) + 1
-        if not len(edges):
-            return entry, [self.columns(metric)]
         walk = self.panel.by_day(metric, self._by_row(metric), "cumulative")
-        ends = _later(exposed, wait_of(metric))
-        at, found = -1, []
-        held = {name: np.zeros(self.panel.units) for name in metric.measured}
+        ends = _later(self.panel.exposed, wait_of(metric))
+        at, held, found = -1, {}, []
         for edge in edges:
             place = np.searchsorted(self.panel.line, edge + 1) - 1  # the last day starting by it
             while at < place:
                 at, _, held = next(walk)
             values = {name: np.where(ends > edge, math.nan, held[name]) for name in held}
             found.append(self.columns(metric, values))
-        return entry, found
+        return found
 
     def left_out(self, metric: Metric) -> np.ndarray:
         """The units without a value of a metric, a ratio's when either column lacks one."""
@@ -410,7 +402,7 @@ class UnitTable:
         for metric in self.metrics if self.panel is not None else ():
             over = self.panel.over(metric, self._by_row(metric))
             if trend is None:
-                notes.append(not_over(metric, self.waiting(metric), units))
+                notes.append(not_over(metric, self.count(~over), units))
             if trend != "daily":  # a row of one day needs no other
                 counted = self.panel.cut(metric) & (over | (trend == "cumulative"))
                 notes.append(cut_off(metric, self.count(counted), units))
