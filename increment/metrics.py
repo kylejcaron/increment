@@ -595,7 +595,8 @@ def _check_kind(metric: Metric) -> dict[str, object]:
         refuse("invalid_option", field="prior", value=metric.prior, route=route)
     if metric.kind == "quantile":
         if metric.margin_lift is not None and metric.role != "guardrail":
-            route = "role='guardrail' or without margin_lift="
+            side = "" if metric.better else ", better=<one of 'higher', 'lower'>"
+            route = f"role='guardrail'{side} or without margin_lift="
             reason = "a percentile is tested against a margin only as a guardrail"
             value = metric.margin_lift
             refuse("unsupported", field="margin_lift", value=value, route=route, reason=reason)
