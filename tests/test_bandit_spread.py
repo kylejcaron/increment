@@ -111,6 +111,22 @@ def test_a_bin_expecting_under_five_units_of_the_rarest_arm_is_left_out():
     assert not spread.handed_out_by(code, arm, 2)
 
 
+# Arms 0 and 1 are handed out by the bins; arm 2 has 4 units in each bin, under the 5 a bin
+# expects of the rarest arm, so both bins would leave the test if every arm were kept in it.
+HANDFUL = np.array([[900, 100, 4], [100, 900, 4]])
+
+
+def test_a_third_arm_with_a_handful_of_units_does_not_hide_a_property_the_others_show():
+    code, arm = units_of(HANDFUL)
+    assert chance_of(HANDFUL[:, :2]) < FLAG
+    assert spread.handed_out_by(code, arm, 3)
+
+
+def test_a_third_arm_with_a_handful_of_units_does_not_flag_arms_spread_alike():
+    code, arm = units_of(np.array([[500, 500, 4], [500, 500, 4]]))
+    assert not spread.handed_out_by(code, arm, 3)
+
+
 def test_one_bin_or_one_arm_with_units_is_not_handed_out():
     code, arm = units_of(np.array([[93, 7]]))
     assert not spread.handed_out_by(code, arm, 2)

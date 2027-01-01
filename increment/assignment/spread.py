@@ -32,21 +32,36 @@ def handed_out_by(code: np.ndarray, arm: np.ndarray, arms: int) -> bool:
     """Whether arm and bin are dependent in the table of units, by Pearson's chi-square under FLAG.
 
     `code` is each unit's bin of the property, from 0; `arm` each unit's arm, from 0 to arms - 1.
+    While more than two arms have units and the bins left in the test hold under half of the units,
+    the rarest arm's units leave the test: an arm with a few units would otherwise leave no bin.
     """
-    width = int(code.max()) + 1
-    table = np.bincount(code * arms + arm, minlength=width * arms).reshape(width, arms)
-    table = table[:, table.sum(axis=0) > 0].astype(float)
-    table = table[table.sum(axis=1) > 0]
-    if table.shape[0] < 2 or table.shape[1] < 2:
-        return False
-    share = table.sum(axis=0) / table.sum()
-    table = table[table.sum(axis=1) * share.min() >= MIN_EXPECTED]
+    while True:
+        counts = np.bincount(arm, minlength=arms)
+        live = np.flatnonzero(counts)
+        table, kept = _flag_table(code, arm, arms)
+        if live.size <= 2 or kept >= 0.5:
+            break
+        leaving = arm != live[np.argmin(counts[live])]
+        code, arm = code[leaving], arm[leaving]
     # an arm left with no unit has no expected count: the table does not show the dependence
-    if table.shape[0] < 2 or (table.sum(axis=0) == 0).any():
+    if table.shape[0] < 2 or table.shape[1] < 2 or (table.sum(axis=0) == 0).any():
         return False
     expected = np.outer(table.sum(axis=1), table.sum(axis=0)) / table.sum()
     chi = ((table - expected) ** 2 / expected).sum()
     return bool(special.chdtrc((table.shape[0] - 1) * (table.shape[1] - 1), chi) < FLAG)
+
+
+def _flag_table(code: np.ndarray, arm: np.ndarray, arms: int) -> tuple[np.ndarray, float]:
+    """The bins and arms the flag is tested on, and the share of units in the bins that stay."""
+    width = int(code.max()) + 1
+    table = np.bincount(code * arms + arm, minlength=width * arms).reshape(width, arms)
+    table = table[:, table.sum(axis=0) > 0].astype(float)
+    table = table[table.sum(axis=1) > 0]
+    if table.size == 0:
+        return table, 0.0
+    share = table.sum(axis=0) / table.sum()
+    table = table[table.sum(axis=1) * share.min() >= MIN_EXPECTED]
+    return table, table.sum() / code.size
 
 
 def weights_of(

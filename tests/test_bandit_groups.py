@@ -1140,6 +1140,29 @@ def test_a_number_property_that_hands_out_the_arms_is_weighed_out():
     assert weighed_notes(w) == [("compared_within_property", {"properties": ["visits"]})]
 
 
+def test_a_third_arm_with_few_units_does_not_switch_off_a_property_that_hands_out_the_arms():
+    """The table of the test above, with arm C of 8 units, four at each value, none of them yes.
+    Each bin expects only 4 units of C, under the 5 the flag's test asks for, so both bins would
+    leave the test unless the rarest arm leaves it first. Then the property is found and A and B
+    are weighed to the spread of units over visits: B leads A, as it does at each value.
+    """
+    table = frame(
+        [
+            (1, "A", 100, 10),
+            (1, "B", 900, 126),
+            (1, "C", 4, 0),
+            (2, "A", 900, 450),
+            (2, "B", 100, 54),
+            (2, "C", 4, 0),
+        ],
+        "visits",
+    )
+    w = bandit_weights(table, **SAID, vary_by=["visits"])
+
+    assert weighed_notes(w) == [("compared_within_property", {"properties": ["visits"]})]
+    assert shares(w)["B"] > shares(w)["A"]
+
+
 def test_a_text_property_that_hands_out_the_arms_is_weighed_out():
     """Yes rates by plan: A 0.10 free, 0.50 pro, 0.90 team; B 0.20, 0.60, 0.95. B is better in each.
 
