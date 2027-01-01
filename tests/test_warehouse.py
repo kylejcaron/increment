@@ -264,14 +264,23 @@ def test_clusters_with_covariates_give_one_answer_on_every_way_in(con, tmp_path)
         assert_same(found, expected)
 
 
-def test_a_warehouse_that_loses_digits_leaves_out_a_covariate_that_is_the_same(con, monkeypatch):
+def test_a_warehouse_that_loses_digits_fills_a_gap_as_the_same_value_and_adjusts_nothing(
+    con, monkeypatch
+):
     monkeypatch.delitem(CAREFUL, "duckdb")  # a plain SUM, as most warehouses have
     given = {"arm": "arm", "control": "a", "design": incr.Randomized(cluster="shop")}
-    users = con.create_table(
-        "priced", USERS.with_columns(price=pl.lit(0.1)).to_arrow(), overwrite=True
-    )
-    found = incr.analyze(users, metrics=[incr.mean("y", covariate="price")], **given)
+    metric = incr.mean("y", covariate="price", covariate_missing="mean")
+    gaps = pl.when(pl.int_range(pl.len()) % 5 == 0).then(None).otherwise(0.1)
+    priced = USERS.with_columns(price=gaps.cast(pl.Float64))
+    table = con.create_table("priced", priced.to_arrow(), overwrite=True)
+    found = incr.analyze(table, metrics=[metric], **given)
+    plain = incr.analyze(priced, metrics=[metric], **given)
     assert "constant_covariate" in {note.code for note in found.notes}
+    shown = ("lift", "lift_lower", "lift_upper")
+    for row, other in zip(found.rows, plain.rows, strict=True):
+        assert [getattr(row, name) for name in shown] == pytest.approx(
+            [getattr(other, name) for name in shown], rel=1e-9
+        )
 
 
 def test_a_category_with_whole_clusters_is_refused_before_rows_are_read(con):

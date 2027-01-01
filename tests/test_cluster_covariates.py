@@ -198,3 +198,22 @@ def test_sizing_with_whole_clusters_refuses_a_covariate(rule):
         with pytest.raises(incr.Unsupported) as refused:
             call()
         assert (refused.value.field, "covariate=" in refused.value.route) == ("covariate", True)
+
+
+def test_a_clustered_summary_keeps_its_clusters_for_every_metric_of_the_call():
+    rng = np.random.default_rng(5)
+    data = drawn(6).with_columns(region=pl.Series(rng.choice(["north", "south"], 12 * 20)))
+    for metric in (incr.mean("y"), incr.mean("y", covariate="x")):
+        summary = incr.summarize(
+            data, metrics=[metric], arm="arm", control="c", by="region", design=BY_STORE
+        )
+        found = incr.analyze(summary, metrics=[metric], by="region")
+        with pytest.raises(incr.IncrementError) as refused:
+            incr.heterogeneity.test(found)
+        assert refused.value.field == "by"
+    summary = incr.summarize(
+        data, metrics=[incr.mean("y")], arm="arm", control="c", design=BY_STORE
+    )
+    with pytest.raises(incr.IncrementError) as refused:
+        incr.analyze(summary, metrics=[incr.mean("y", prior="normal")])
+    assert refused.value.field == "prior"

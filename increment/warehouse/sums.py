@@ -78,6 +78,7 @@ class Sums:
     ) -> None:
         self.query, self.asked, self.splits, self.cubed = query, asked, splits, cubed
         self.clustered, self.uptake = clustered, uptake
+        self._steps: dict[tuple[str, ...], object] = {}
         self.means = self._means(units)
 
     def _means(self, units: object) -> object | None:
@@ -93,14 +94,16 @@ class Sums:
         found = {}
         for name in sorted(wanted):
             value = ibis.ifelse(units.counted, number(units, name), NONE)
-            found[f"mean_{name}"] = self.query.total(value) / value.count().nullif(0)
+            # One value everywhere is that value: a plain SUM of it may miss the last digits.
+            mean = self.query.total(value) / value.count().nullif(0)
+            found[f"mean_{name}"] = ibis.ifelse(value.min() == value.max(), value.max(), mean)
         return self.query.step("means", units.aggregate(**found))
 
     def of(self, units: object, part: str) -> object:
         """A row per group of arm, segments and day, with the sums of each request."""
         keys = [f"value_{name}" for name in self.splits]
         keys = ["arm", *keys, *(["date"] if "date" in units.columns else [])]
-        used = self.query.step(f"{part}_used", self._used(units, keys))
+        used = self._used_step(units, keys, f"{part}_used")
         if self.clustered:
             used = self.query.step(f"{part}_clusters", self._by_cluster(used, keys))
         centres = {}
@@ -136,13 +139,19 @@ class Sums:
         if not any(one.clusters for one in self.asked):
             return []
         keys = [f"value_{name}" for name in self.splits]
-        used = self.query.step("clusters_used", self._used(units, ["arm", *keys]))
+        used = self._used_step(units, ["arm", *keys], "clusters_used")
         found = []
         for at, split in enumerate([[], *([key] for key in keys)]):
             part = f"clusters_{at}"
             rows = self._by_cluster(used, ["arm", *split], kept=True)
             found.append(self.query.step(part, rows.mutate(part=ibis.literal(part))))
         return found
+
+    def _used_step(self, units: object, keys: Sequence[str], name: str) -> object:
+        """The per-unit step for these keys, made once for every request that reads them."""
+        if tuple(keys) not in self._steps:
+            self._steps[tuple(keys)] = self.query.step(name, self._used(units, keys))
+        return self._steps[tuple(keys)]
 
     def _used(self, units: object, keys: Sequence[str]) -> object:
         """Each request's columns, null for a unit it does not use: `x<m>_<j>` for the j-th column of

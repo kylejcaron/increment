@@ -178,10 +178,9 @@ def _declared(data: object, spec: Spec | None, **given: object) -> Spec:
     if spec.metrics is None:
         spec = spec.adding(metrics=data.metrics)
     column, design = data.columns.get("cluster"), spec.design
-    # A covariate over clusters needs the clusters the summary was made of.
+    # The clusters the summary was made of, whatever the metrics: every rule reads them.
     if column and design.kind == "randomized" and design.cluster is None:
-        if any(metric.covariates for metric in spec.metrics):
-            spec = spec.replace(design=replace(design, cluster=column))
+        spec = spec.replace(design=replace(design, cluster=column))
     return spec
 
 
