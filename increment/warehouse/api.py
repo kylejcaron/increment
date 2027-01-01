@@ -83,7 +83,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
 
 def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) -> Summary:
     """The sums for the analysis without `by` and by each of its columns, and for a trend."""
-    return _summed(data, spec, by, needs).summary()
+    return _summed(data, spec, by, needs, control=False).summary()
 
 
 def pilot(
@@ -296,10 +296,11 @@ def traffic(data: object, unit: str, date: str) -> pa.Table:
 
 
 def _summed(
-    data: object, spec: Spec, by: object, needs: Mapping[str, Needs]
+    data: object, spec: Spec, by: object, needs: Mapping[str, Needs], *, control: bool = True
 ) -> "_LazyTable | _Exposed":
     """The source of a summary, refused if it needs a value of every unit."""
-    source = _source(data, spec, needs, split_by(by, spec), (spec.trend,) if spec.trend else ())
+    trends = (spec.trend,) if spec.trend else ()
+    source = _source(data, spec, needs, split_by(by, spec), trends, control=control)
     if source.fetched:
         if spec.sequential is not None:
             refuse("unsupported", field="sequential", value=spec.sequential.method, **PER_UNIT)
@@ -342,10 +343,16 @@ def armed(data: object, spec: Spec) -> tuple[object, int | None]:
 
 
 def _source(
-    data: object, spec: Spec, needs: Mapping[str, Needs], by: Sequence[str], trends: Sequence[str]
+    data: object,
+    spec: Spec,
+    needs: Mapping[str, Needs],
+    by: Sequence[str],
+    trends: Sequence[str],
+    *,
+    control: bool = True,
 ) -> "_LazyTable | _Exposed":
     kind = _Exposed if isinstance(data, Exposures) else _LazyTable
-    return kind(data, spec, needs, by, trends)
+    return kind(data, spec, needs, by, trends, control=control)
 
 
 def _window_end(one: SumRequest, *, measures: Mapping[str, Measure]) -> int:
@@ -384,7 +391,10 @@ class _UnitStatement:
         needs: Mapping[str, Needs],
         by: Sequence[str],
         trends: Sequence[str],
+        *,
+        control: bool = True,
     ) -> None:
+        self.compared = control  # whether arms are compared, which asks for a control
         self.data, self.spec, self.needs = data, spec, needs
         self.by, self.trends = by, trends
         self.metrics = spec.metrics or ()
@@ -724,11 +734,11 @@ class _UnitStatement:
 class _LazyTable(_UnitStatement):
     """An Ibis table with one row per unit, checked as a dataframe is and in that order."""
 
-    def __init__(self, *given: object) -> None:
-        super().__init__(*given)
+    def __init__(self, *given: object, control: bool = True) -> None:
+        super().__init__(*given, control=control)
         data, spec = self.data, self.spec
         check_table("data", data)
-        spec.names()
+        spec.names(control=self.compared)
         self.tables = [data]
         roles = {role: getattr(spec, role) for role in ("unit", "arm", "exposed", "date")}
         roles |= {"cluster": self.cluster, "uptake": self.uptake}
@@ -861,10 +871,10 @@ class _Exposed(_UnitStatement):
     reader = UnitSteps  # what makes a row per unit; warehouse/site.py has one of its own
     counted_from = "from their first trigger on"  # a trigger's units
 
-    def __init__(self, *given: object) -> None:
-        super().__init__(*given)
+    def __init__(self, *given: object, control: bool = True) -> None:
+        super().__init__(*given, control=control)
         said, spec = self.data, self.spec
-        spec.names(said.declares)
+        spec.names(said.declares, control=self.compared)
         for metric in self.metrics:
             self._check_metric(metric)
         self.found = self.reader(

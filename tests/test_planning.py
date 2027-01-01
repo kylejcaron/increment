@@ -1177,6 +1177,13 @@ def test_a_baseline_from_past_units(pilot):
     assert Baseline.from_data(pilot, incr.conversion("won")).kind == "conversion"
 
 
+def test_a_baseline_of_an_experiment_asks_for_its_control_before_it_reads(pilot):
+    stored = connect().create_table("pilot", pilot.to_arrow())
+    with pytest.raises(IncrementError) as caught:
+        Baseline.from_data(stored, incr.mean("y"), arm="arm")
+    assert (caught.value.code, caught.value.field) == ("missing_option", "control")
+
+
 def test_a_baseline_from_an_experiment_is_its_control_arm(pilot):
     metric = incr.mean("y", covariate="x")
     arms = {"arm": "arm", "control": "control"}

@@ -396,7 +396,7 @@ def _without_days(data: object) -> str:
         return "arms=<a table with one row for each unit>"
     if source or isinstance(data, Summary):  # it is read by unit without being told of days
         return "without date="
-    return "arms=incr.summarize(<the table>, ..., date=..., control=<any arm>)"
+    return "arms=incr.summarize(<the table>, ..., date=...)"
 
 
 def _refuse_design(kind: str, route: str) -> None:
@@ -460,13 +460,11 @@ def _check_by_unit(summary: Summary) -> None:
 
 
 def _as_read(spec: Spec, used: list[Metric] | None) -> Spec:
-    """The spec for the core's reader: the metrics used, no shares, and a control if it has none."""
+    """The spec for the core's reader: the metrics used and no shares."""
     if used is not None:
         spec = spec.replace(metrics=used)
     # The shares only name arms here, and a spec with them refuses a control outside them.
-    spec = spec.replace(design=replace(spec.design, allocation=None))
-    # "(any)": nothing is compared with it, and every reader asks for one
-    return spec if spec.control is not None else spec.replace(control="(any)")
+    return spec.replace(design=replace(spec.design, allocation=None))
 
 
 def _arms(summary: Summary, allocation: Mapping[str, float] | None) -> list[str]:

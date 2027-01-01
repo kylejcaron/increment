@@ -572,7 +572,7 @@ def test_a_table_its_summary_and_the_mapping_give_the_same_weights(tasks, mappin
     for found in (
         bandit_weights(tasks, **SAID, **GOAL),  # no control: a bandit has none
         bandit_weights(tasks, incr.Spec(**SAID), **GOAL),
-        bandit_weights(incr.summarize(tasks, **SAID, control="haiku"), **GOAL),
+        bandit_weights(incr.summarize(tasks, **SAID), **GOAL),
     ):
         agree(found, wanted)
         assert found.units == 36 and wanted.units is None
@@ -633,7 +633,7 @@ def test_a_cap_is_applied_before_the_rule_sees_a_value(tasks):
 
 
 def test_a_note_of_the_summary_is_in_the_record_with_what_it_is_about():
-    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    summary = incr.summarize(TASKS, **SAID)
     note = Note(
         "values_skipped",
         "two units without a value are left out",
@@ -747,7 +747,7 @@ def test_a_table_that_gives_no_weights_is_refused(table, call, code, field):
 
 
 def test_a_summary_is_refused_what_it_does_not_hold():
-    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    summary = incr.summarize(TASKS, **SAID)
     with pytest.raises(incr.IncrementError) as caught:
         bandit_weights(summary, minimize="absent")
     assert (caught.value.code, caught.value.field) == ("unknown_metric", "minimize")
@@ -756,16 +756,12 @@ def test_a_summary_is_refused_what_it_does_not_hold():
         bandit_weights(summary, metrics=[incr.mean("cost", cap=5.0)], minimize="cost")
     assert (caught.value.code, caught.value.field) == ("unknown_metric", "metrics")
     stores = TASKS.with_columns(store=pl.col("task_id") // 2)
-    clustered = incr.summarize(
-        stores, **SAID, control="haiku", design=incr.Randomized(cluster="store")
-    )
+    clustered = incr.summarize(stores, **SAID, design=incr.Randomized(cluster="store"))
     with pytest.raises(incr.IncrementError) as caught:  # its sums count stores, not tasks
         bandit_weights(clustered, **GOAL)
     assert (caught.value.code, caught.value.field) == ("unsupported", "cluster")
     design = incr.Encouragement(uptake="clean", exclusion="none")
-    encouraged = incr.summarize(
-        TASKS, arm="model", control="haiku", metrics=[incr.mean("cost")], design=design
-    )
+    encouraged = incr.summarize(TASKS, arm="model", metrics=[incr.mean("cost")], design=design)
     with pytest.raises(incr.IncrementError) as caught:  # as the table with that design is
         bandit_weights(encouraged, minimize="cost")
     assert (caught.value.code, caught.value.field) == ("unsupported", "design")
@@ -805,7 +801,7 @@ def test_values_left_out_are_said_as_an_analysis_says_them():
     assert note.details["units"] == {"haiku": 12, "opus": 12, "sonnet": 12}
     analyzed = incr.analyze(gaps, arm="model", control="haiku", metrics=[metric])
     assert {note.code} == {one.code for one in analyzed.notes if one.metric == "cost"}
-    summary = incr.summarize(gaps, arm="model", control="haiku", metrics=[metric])
+    summary = incr.summarize(gaps, arm="model", metrics=[metric])
     assert bandit_weights(summary, minimize="cost").notes == found.notes
 
 
@@ -817,7 +813,7 @@ def test_values_cut_to_a_cap_are_said():
 
 @pytest.mark.parametrize("role", ["arm", "unit", "exposed"])
 def test_a_summary_made_from_another_column_is_refused(role):
-    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    summary = incr.summarize(TASKS, **SAID)
     with pytest.raises(incr.IncrementError) as caught:
         bandit_weights(summary, **{role: "other"}, **GOAL)
     assert (caught.value.code, caught.value.field) == ("conflicting_option", role)
@@ -848,7 +844,7 @@ def test_a_table_of_one_arm_gives_weights_once_the_design_names_a_second():
 
 
 def test_a_summary_says_nothing_about_a_metric_the_bandit_does_not_use():
-    summary = incr.summarize(TASKS, **SAID, control="haiku")
+    summary = incr.summarize(TASKS, **SAID)
     notes = tuple(Note("values_skipped", "left out", metric=name) for name in ("cost", "clean"))
     found = bandit_weights(dataclasses.replace(summary, notes=notes), maximize="clean")
     assert [note.metric for note in found.notes] == ["clean"]
@@ -856,6 +852,6 @@ def test_a_summary_says_nothing_about_a_metric_the_bandit_does_not_use():
 
 def test_rows_by_day_give_weights_once_they_are_summarized():
     days = pl.concat([TASKS.with_columns(day=pl.lit(day)) for day in (1, 2)])
-    summary = incr.summarize(days, **SAID, date="day", control="haiku")
+    summary = incr.summarize(days, **SAID, date="day")
     found = bandit_weights(summary, **GOAL)
     assert found.units == 36 and len(found.arms) == 3

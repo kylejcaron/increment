@@ -245,6 +245,18 @@ def test_several_arms_are_looked_at_alike_from_every_table(con):
         assert same(wanted, answered(lambda data=data: data, given))
 
 
+def test_saved_totals_of_a_warehouse_table_need_no_control_and_analyze_as_a_dataframe(con):
+    named = {"arm": "arm", "unit": "user", "metrics": [incr.mean("y"), incr.conversion("hit")]}
+    stored = _stored(con, "saved_totals", SOUND)
+    held = incr.summarize(stored, **named)
+    assert held.control is None
+    assert held == replace(incr.summarize(stored, **named, control="c"), control=None)
+    kept = answered(lambda: held, {"control": "c"})
+    frame = answered(lambda: SOUND, named | {"control": "c"})
+    assert isinstance(kept, dict) and isinstance(frame, dict)
+    assert same(kept, frame)
+
+
 @cache
 def of_frame(name: str, metric: str, design: str, *, log: bool = False) -> str | dict:
     fault = FAULTS[name]

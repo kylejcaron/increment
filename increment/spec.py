@@ -155,7 +155,9 @@ class Spec:
                 conflict(name, given[name], route, "the spec already sets it")
         return self.replace(**given) if given else self
 
-    def names(self, declares: Mapping[str, str] | None = None) -> dict[str, str | None]:
+    def names(
+        self, declares: Mapping[str, str] | None = None, *, control: bool = True
+    ) -> dict[str, str | None]:
         """The arm, unit, by, exposed and date columns and the control, wherever each is declared.
 
         `declares` is what the data itself says, by the same words; data with its own days, such as
@@ -174,7 +176,7 @@ class Spec:
         _check_columns(self, found)
         _check_clusters(self, found)
         routes = {"metrics": "[incr.mean('<column>')]", "control": "'<the control arm>'"}
-        for name, why in _needed(self):
+        for name, why in _needed(self, control=control):
             if (self.metrics if name == "metrics" else found[name]) is None:
                 route = f"{name}={routes.get(name, "'<column>'")}"
                 refuse("missing_option", field=name, value=None, route=route, reason=why)
@@ -575,12 +577,13 @@ def _check_sequential(spec: Spec) -> None:
         refuse("missing_option", field="segments", value=None, route=route, reason=reason)
 
 
-def _needed(spec: Spec) -> list[tuple[str, str]]:
-    """The names this analysis cannot do without, and why."""
+def _needed(spec: Spec, *, control: bool) -> list[tuple[str, str]]:
+    """The names this analysis cannot do without, and why; a control only where arms are compared."""
     windowed = [m for m in spec.metrics or () if m.days is not None or m.band is not None]
     needed = [("metrics", "there is nothing to compare without one")]
     needed += [("arm", "it is the column of each unit's arm")]
-    needed += [("control", "it is the arm the others are compared with")]
+    if control:
+        needed += [("control", "it is the arm the others are compared with")]
     if spec.sequential is not None:
         needed += [("unit", "a look checks earlier units"), ("exposed", "a look orders units")]
     if spec.trend is not None or windowed:
