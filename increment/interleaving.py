@@ -720,7 +720,7 @@ def _check_events(
                 refuse("unknown_column", field="time", **given)
             clock = _check_time(name, schema, time, clock)
             roles["time"] = time
-        (orders if name in unlisted else named)[name] = _fixed(frame, roles)
+        (orders if name in unlisted else named)[name] = _fixed(frame, roles, first)
     for role, column in ids.items():
         if _size(first.filter(nw.col(column).is_null())):
             route = f"shown=<the table without the rows where {column!r} is empty>"
@@ -743,13 +743,17 @@ def _check_time(name: str, schema: nw.Schema, time: str, clock: str | None) -> s
     return kind
 
 
-def _fixed(frame: Any, columns: Mapping[str, str]) -> Any:
+def _fixed(frame: Any, columns: Mapping[str, str], shown: Any = None) -> Any:
     """The columns a reader needs under fixed names, with one type for every text and one for
     every whole number, to be joined. A date is midnight."""
     frame = frame.select([nw.col(user).alias(fixed) for fixed, user in columns.items()])
     casts: dict[str, Any] = {one: nw.String for one in columns if _kind(frame, one) == "text"}
     small = (nw.Int8, nw.Int16, nw.Int32, nw.UInt8, nw.UInt16, nw.UInt32)
     casts |= {one: nw.Int64 for one, kind in frame.collect_schema().items() if kind in small}
+    if isinstance(shown, nw.LazyFrame):  # a warehouse stacks two tables only where types agree
+        kinds = shown.collect_schema()
+        numbers = (one for one in columns if one != "time" and kinds[columns[one]].is_numeric())
+        casts |= {one: kinds[columns[one]] for one in numbers}
     if "time" in columns:
         zone = getattr(frame.collect_schema()["time"], "time_zone", None)
         casts["time"] = nw.Datetime("us", zone)
@@ -843,9 +847,9 @@ def _kind(frame: Any, column: str) -> str:
     dtype = frame.collect_schema()[column]
     if dtype in (nw.String, nw.Categorical, nw.Enum):
         return "text"
-    # A pandas column of whole numbers with a gap is one of decimals, which pandas joins as well.
-    whole = dtype.is_integer() or (dtype.is_numeric() and frame.implementation.is_pandas())
-    whole = whole and dtype != nw.UInt64  # which no other whole number is joined with
+    # Pandas and a warehouse join numbers of every type; a pandas id with a gap is a decimal.
+    strict = frame.implementation.is_polars() or frame.implementation.is_pyarrow()
+    whole = dtype.is_integer() and dtype != nw.UInt64 if strict else dtype.is_numeric()
     return "a whole number" if whole else str(dtype)
 
 
