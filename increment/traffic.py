@@ -100,6 +100,19 @@ def units_in(traffic: Traffic, *, weeks: int, wait: int, least: int) -> int:
     if reached is None:
         _beyond(traffic, least)
     fewest = math.ceil((reached + wait) / WEEK)
+    if traffic.days is not None and (traffic.days + wait) // WEEK < fewest:
+        # Every week count from `fewest` on runs past the table, so no routed `weeks=` can work.
+        allowed = f"a table of at least {WEEK * fewest - wait} days"
+        reason = f"{least} units with a {wait}-day wait need {fewest} weeks, the table has {traffic.days} days"
+        route = "a smaller plan, or a table with more days"
+        refuse(
+            "out_of_range",
+            field="traffic",
+            value=traffic.days,
+            allowed=allowed,
+            route=route,
+            reason=reason,
+        )
     if weeks < fewest:
         reason = f"{least} units need {fewest} weeks with a {wait}-day wait"
         refuse(

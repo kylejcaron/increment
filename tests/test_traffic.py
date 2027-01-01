@@ -79,6 +79,54 @@ def test_a_sized_plan_says_the_days_its_units_take():
     assert plan.days == 7 * -(-entry // 7)
 
 
+def _ten_day_table():
+    # Units a, b on day 1, c on day 3, d on day 10: the table has 10 days.
+    rows = pl.DataFrame(
+        {
+            "unit": ["a", "b", "c", "d"],
+            "date": [date(2024, 1, 1), date(2024, 1, 1), date(2024, 1, 3), date(2024, 1, 10)],
+        }
+    )
+    return Traffic.from_data(rows, unit="unit", date="date")
+
+
+def test_a_table_that_cannot_hold_the_weeks_refuses_on_the_table_once():
+    # Four units come in by day 10 with no wait: two weeks are needed, and the table holds one.
+    traffic = _ten_day_table()
+    for weeks in (1, 2):
+        with pytest.raises(IncrementError) as refused:
+            units_in(traffic, weeks=weeks, wait=0, least=4)
+        assert refused.value.code == "out_of_range"
+        assert "weeks=" not in str(refused.value)
+
+
+def test_weeks_past_the_table_refuse_on_weeks_with_a_route_that_works():
+    # Three units are in by day 3: one week fits the table's 10 days, two weeks do not.
+    traffic = _ten_day_table()
+    with pytest.raises(IncrementError) as refused:
+        units_in(traffic, weeks=2, wait=0, least=3)
+    assert refused.value.code == "out_of_range"
+    assert "weeks=1" in str(refused.value)
+    assert units_in(traffic, weeks=1, wait=0, least=3) == 3
+
+
+def test_weeks_size_every_arm_of_a_three_arm_test():
+    # 70 units a week split 0.5, 0.2, 0.3: the smallest arm gets 14, and 6 units need a week.
+    design = incr.Randomized(allocation={"c": 0.5, "s": 0.2, "t": 0.3})
+    spec = incr.Spec(control="c", design=design, metrics=[incr.mean("y", role="primary")])
+    plan = incr.power(SPEND, spec, lift=0.1, weeks=1, traffic=Traffic.weekly(70))
+    assert (plan.n_total, plan.n_control, plan.n_treatment, plan.other_arms) == (
+        70,
+        35,
+        14,
+        {"t": 21},
+    )
+    with pytest.raises(IncrementError) as refused:
+        incr.power(SPEND, spec, lift=0.1, weeks=0, traffic=Traffic.weekly(70))
+    assert refused.value.code == "out_of_range"
+    assert "weeks=1" in str(refused.value)
+
+
 def test_weeks_without_traffic_is_refused():
     with pytest.raises(IncrementError) as refused:
         incr.power(SPEND, weeks=3)
