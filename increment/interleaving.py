@@ -75,7 +75,7 @@ OUTCOMES = ("credited", "nobody", "no_list", "no_click", "too_late")
 CREDIT_NOTES = (
     ("nobody", "on an item of no ranker"),
     ("no_list", "name no shown list"),
-    ("no_click", "with no click behind them"),
+    ("no_click", "with no click of their own behind them"),
 )
 DELAYS = {
     "hour": "within an hour",
@@ -601,7 +601,7 @@ class Credit(Printed):
     within: timedelta | None  # the limit the printed text names; the counts hold the rest
 
     def to_frame(self) -> Any:
-        """One row per user and ranker, in the library of `shown`."""
+        """One row per user and ranker, in the library of `shown`; of a warehouse, in memory."""
         return self.frame
 
     def _parts(self) -> Iterable[str]:
@@ -610,8 +610,8 @@ class Credit(Printed):
         yield f"{self.users} users with a competing pair, {pairs} pairs; first picks: {picks}"
         if self.lists_left_out:
             yield (
-                f"{self.lists_left_out} lists left out: an item in them has two rankers,"
-                " pairs or positions"
+                f"{self.lists_left_out} lists left out: an item in them is logged two ways,"
+                " or two items in one place"
             )
         for name, tally in self.counts.items():
             notes = [f"{tally[key]} {text}" for key, text in CREDIT_NOTES if tally[key]]
@@ -639,14 +639,14 @@ def credit(
     names = {"unit": unit, "item": item, "request": request, "time": time}
     first, named, orders = _check_events(shown, events, names, within)
     rows = first.unique()
-    clashes = (
-        rows.group_by("unit", "request", "item")
+    doubled = [  # an item logged two ways, or two items in one place
+        rows.group_by("unit", "request", one)
         .agg(nw.len().alias("n"))
         .filter(nw.col("n") > 1)
         .select("unit", "request")
-        .unique()
-        .with_columns(clash=nw.lit(True))
-    )
+        for one in ("item", "position")
+    ]
+    clashes = nw.concat(doubled, how="vertical").unique().with_columns(clash=nw.lit(True))
     lists_left_out = _scalar(clashes, nw.len())
     kept = rows.join(clashes, on=["unit", "request"], how="left")
     kept = kept.filter(nw.col("clash").is_null()).drop("clash")
@@ -658,11 +658,14 @@ def credit(
     delays: dict[str, dict[str, int]] = {}
     found: dict[str, Any] = {}
     for name, data in named.items():
-        found[name], lost = _by_list(data, listed)
-        frame, counts[name], _ = _count(frame, name, found[name], lost)
+        found[name] = data.join(listed, on=["unit", "request", "item"], how="left")
+        frame, counts[name], _ = _count(frame, name, *_by_list(found[name]))
     if orders:
         pool = nw.concat(
-            [f.select("unit", "item", "time", "request", "ranker") for f in found.values()],
+            [
+                f.select("unit", "item", "time", "request", "ranker", "listed")
+                for f in found.values()
+            ],
             how="vertical",
         )
         for name, data in orders.items():
@@ -818,22 +821,19 @@ def _ranker_rows(units: Any, rankers: list[str]) -> Any:
     return nw.concat(parts, how="vertical")
 
 
-def _by_list(data: Any, listed: Any) -> tuple[Any, dict[str, int]]:
-    """The events of a table that names its lists, with the ranker of each kept list, and the
-    count of those that name no kept list."""
-    joined = data.join(listed, on=["unit", "request", "item"], how="left")
-    missing = joined.filter(nw.col("listed").is_null())
-    found = joined.filter(~nw.col("listed").is_null()).drop("listed")
-    return found, {"no_list": _scalar(missing, nw.len())}
+def _by_list(events: Any) -> tuple[Any, dict[str, int]]:
+    """The events that name a kept list, and the count of those that do not."""
+    missing = nw.col("listed").is_null()
+    return events.filter(~missing), {"no_list": _scalar(events.filter(missing), nw.len())}
 
 
 def _by_click(pool: Any, orders: Any, within: timedelta | None) -> tuple[Any, dict[str, int]]:
-    """Each order follows the last click on its item at or before it, if one list has that click.
-    Past `within` is too late; the earliest order of the rest is credited, others get no click."""
+    """Each order follows the last click on its item at or before it, in a shown list or not, unless
+    two lists have that click. Past `within` it is too late. A click has its earliest order alone."""
     clicks = (  # no n_unique: PostgreSQL cannot compile it
         pool.unique(subset=["unit", "item", "time", "request"])
         .group_by("unit", "item", "time")
-        .agg(nw.len().alias("lists"), nw.col("ranker").max())
+        .agg(nw.len().alias("lists"), nw.col("ranker").max(), nw.col("listed").max())
         .rename({"time": "click"})
     )
     cand = orders.select("unit", "item", "time").join(clicks, on=["unit", "item"], how="inner")
@@ -841,16 +841,17 @@ def _by_click(pool: Any, orders: Any, within: timedelta | None) -> tuple[Any, di
     latest = cand.group_by("unit", "item", "time").agg(nw.col("click").max())
     followed = cand.join(latest, on=["unit", "item", "time", "click"], how="inner")
     followed = followed.filter(nw.col("lists") == 1)
-    late = 0
+    missing = nw.col("listed").is_null()
+    lost = {"no_list": _scalar(followed.filter(missing), nw.len()), "too_late": 0}
+    followed = followed.filter(~missing)
     if within is not None:
         over = nw.col("time") > nw.col("click") + within
-        late = _scalar(followed.filter(over), nw.len())
+        lost["too_late"] = _scalar(followed.filter(over), nw.len())
         followed = followed.filter(~over)
     earned = followed.group_by("unit", "item", "click").agg(
         nw.col("time").min(), nw.col("ranker").max()
     )
-    credited = _scalar(earned, nw.len())
-    lost = {"too_late": late, "no_click": _scalar(orders, nw.len()) - late - credited}
+    lost["no_click"] = _scalar(orders, nw.len()) - _scalar(earned, nw.len()) - sum(lost.values())
     return earned.select("unit", "ranker", "click", "time"), lost
 
 

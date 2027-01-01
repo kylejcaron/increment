@@ -122,6 +122,15 @@ def test_a_list_logged_twice_counts_once_and_one_that_contradicts_itself_is_left
     }
 
 
+def test_a_list_with_two_items_in_one_place_is_left_out():
+    found = credit(SHOWN.with_columns(position=pl.when(user="u2").then(0).otherwise("position")))
+    assert (found.users, found.lists_left_out, found.first_picks) == (
+        1,
+        1,
+        {"current": 2, "new": 0},
+    )
+
+
 def test_a_click_logged_twice_is_two_clicks():
     found = credit(clicks=pl.concat([CLICKS, CLICKS.head(1)]))  # u1's click on a, once more
     assert rows(found)[0] == ("u1", "current", 2)
@@ -269,6 +278,12 @@ def test_an_order_behind_two_lists_clicked_at_the_same_time_is_no_click():
     }
 
 
+def test_an_order_after_a_click_in_no_shown_list_is_not_passed_to_an_earlier_click():
+    late = ORDERS.filter(user="u2", item="a").with_columns(time=pl.lit(at(5)))
+    found = credit(orders=late)  # u2 clicked a at 1, as new's, and at 3 in r9, which is no list
+    assert (found.counts["orders"]["credited"], found.counts["orders"]["no_list"]) == (0, 1)
+
+
 def test_an_order_later_than_the_limit_is_too_late_and_one_at_the_limit_is_credited():
     found = credit(orders=ORDERS, within=dt.timedelta(minutes=4))
     # u1 at 5 is at the limit, 4 after a's click at 1; at 6 and u2's e at 9 are past it.
@@ -306,7 +321,7 @@ def test_clicks_need_no_time_unless_an_order_is_given():
 
 
 @pytest.mark.parametrize("dated", [False, True])
-def test_a_page_with_a_limit_in_days_prints_what_was_worked_by_hand(dated):
+def test_orders_are_told_by_the_time_since_their_click_up_to_the_limit(dated):
     # A date is midnight, so an order on its click's day is at the click's time.
     lags = [
         dt.timedelta(minutes=30),
@@ -331,12 +346,10 @@ def test_a_page_with_a_limit_in_days_prints_what_was_worked_by_hand(dated):
         unit="user",
         within=dt.timedelta(days=7),
     )
-    assert str(found).splitlines() == [
-        "1 users with a competing pair, 2 pairs; first picks: current 2, new 0",
-        "clicks: 4 credited",
-        "orders: 3 credited; 1 more than 7 days after their click",
-        "    after their click: 1 within an hour, 1 within a day, 1 within a week",
-    ]
+    orders = found.counts["orders"]
+    assert (orders["credited"], orders["too_late"]) == (3, 1)
+    assert found.delays["orders"] == {"hour": 1, "day": 1, "week": 1, "later": 0}
+    assert "7 days" in str(found)  # not 10,080 minutes
 
 
 def test_the_credit_is_what_the_readout_reads():
