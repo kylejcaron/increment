@@ -361,7 +361,11 @@ def timed_call(units: int) -> float:
     rng = np.random.default_rng([0, 6])
     pro = rng.random(units) < 0.2
     arm = rng.integers(0, 3, units)
-    # The best arm is b for pro and c for free, so the right arm differs by plan.
+    # The best arm is b for pro and c for free, so the right arm differs by plan. The second half
+    # was served by plan as a bandit with groups serves, its best arm at 0.9333, so that the call
+    # meets arms handed out by a property and times the results weighted within it.
+    served = (np.arange(units) >= units // 2) & (rng.random(units) < 0.9)
+    arm = np.where(served, np.where(pro, 1, 2), arm)
     chance = np.where(pro, np.array([0.12, 0.15, 0.10])[arm], np.array([0.10, 0.08, 0.12])[arm])
     frame = pl.DataFrame(
         {
