@@ -307,8 +307,7 @@ class DayPanel:
             return np.ones(self.units, dtype=bool)
         edge, last = self.line[-1], 0
         if windowed(metric):
-            first, after = metric.band or (0, metric.days)
-            last = first if after is None else after - 1
+            last = wait_of(metric)
             for name in numbers:
                 seen = self.day[~np.isnan(numbers[name])]
                 edge = min(edge, self.line[seen.max()]) if len(seen) else edge

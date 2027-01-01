@@ -1,7 +1,4 @@
-"""Units new to an experiment each day, typed as a weekly rate or counted from a table of entries.
-
-A plan's days come from here (docs/development/methods/planning.md §14).
-"""
+"""Units new to an experiment each day, typed as a weekly rate or counted from a table of entries."""
 
 import math
 from dataclasses import dataclass
@@ -115,7 +112,17 @@ def units_in(traffic: Traffic, *, weeks: int, wait: int, least: int) -> int:
         )
     entry = WEEK * weeks - wait
     if traffic.days is not None and entry > traffic.days:
-        _beyond(traffic, entry)
+        most = (traffic.days + wait) // WEEK
+        brought = math.floor(round(traffic.entered(traffic.days), 6))
+        reason = f"the table has {traffic.days} days, which bring {brought} units"
+        refuse(
+            "out_of_range",
+            field="weeks",
+            value=weeks,
+            allowed=f"at most {most}",
+            route=f"weeks={most}",
+            reason=reason,
+        )
     return math.floor(round(traffic.entered(entry), 6))
 
 

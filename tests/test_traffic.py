@@ -8,10 +8,22 @@ import pytest
 import increment as incr
 from increment.errors import IncrementError
 from increment.planning import Baseline
+from increment.switchback import Baseline as SwitchbackBaseline
+from increment.switchback import Coin
 from increment.traffic import Traffic, days_for, units_in
 
 SPEND = Baseline.mean(20.0, 20.0)
 CLUSTERS = Baseline.mean(20.0, 20.0, cluster_size=10, icc=0.1, cluster_size_cv=0.5)
+
+
+def test_a_shared_schedule_switchback_takes_no_days():
+    # A shared schedule leaves out `units` and `cycles`; the refusal must still see the switchback.
+    roster = SwitchbackBaseline.windows(
+        Coin(probability=0.5, shared=True, washout=0, observe=1), 2.0
+    )
+    with pytest.raises(IncrementError) as refused:
+        incr.sample_size(roster, lift=0.1, traffic=Traffic.weekly(70))
+    assert refused.value.code == "unsupported"
 
 
 def test_units_enter_a_day_at_a_time_from_a_typed_weekly_rate():

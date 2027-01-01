@@ -692,9 +692,7 @@ def _sizes(
             route = f"without n_total= or without {'= and '.join(given)}="
             reason = "the shares divide the total among the arms"
             refuse("conflicting_option", field="n_total", value=n_total, route=route, reason=reason)
-        return _divided(
-            asked, check_count("n_total", n_total, 2 * (2 + len(asked.get("others", ()))))
-        )
+        return _divided(asked, check_count("n_total", n_total, _fewest(asked)))
     if not given:
         route = "n_control=<units in control> or n_total=<units in all arms>"
         refuse("missing_option", field="n_control", value=None, route=route)
@@ -769,7 +767,7 @@ def _check_traffic(
 
 def _undated(asked: Mapping[str, Any], *, switchback: bool) -> str | None:
     """Why a plan has no days, or None for a design whose units enter one day at a time."""
-    if switchback:
+    if switchback or _treatments(asked["baseline"]):
         return "a switchback's units are cycles, not days of entry"
     if getattr(asked["baseline"], "cluster_size", None) or getattr(
         asked["spec"].design, "cluster", None
@@ -780,9 +778,14 @@ def _undated(asked: Mapping[str, Any], *, switchback: bool) -> str | None:
     return None
 
 
+def _fewest(asked: Mapping[str, Any]) -> int:
+    """The fewest units a plan sizes: two in each of the control and treatment arms and the others."""
+    return 2 * (2 + len(asked.get("others", ())))
+
+
 def _entered_in(asked: Mapping[str, Any], traffic: Traffic, weeks: int) -> int:
-    """The units that enter in `weeks` weeks, at least two for each of two arms."""
-    return units_in(traffic, weeks=weeks, wait=_wait(asked), least=4)
+    """The units that enter in `weeks` weeks, at least `_fewest` of them."""
+    return units_in(traffic, weeks=weeks, wait=_wait(asked), least=_fewest(asked))
 
 
 def _wait(asked: Mapping[str, Any]) -> int:
