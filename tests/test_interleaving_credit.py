@@ -166,6 +166,21 @@ def test_rankers_that_always_agree_leave_nothing_to_compare():
         ),
         (lambda: credit(within=dt.timedelta(minutes=4)), "conflicting_option"),
         (lambda: credit(orders=ORDERS, within=dt.timedelta(0)), "invalid_option"),
+        (lambda: credit(clicks=CLICKS.drop("time"), orders=ORDERS), "unknown_column"),
+        (
+            lambda: credit(orders=ORDERS.with_columns(time=pl.col("time").dt.date())),
+            "conflicting_option",
+        ),
+        (lambda: credit(SHOWN.rename({"item": "items"})), "unknown_column"),
+        (
+            lambda: credit(
+                SHOWN.with_columns(
+                    item=pl.when(pl.col("position") == 0).then(None).otherwise(pl.col("item"))
+                )
+            ),
+            "missing_values",
+        ),
+        (lambda: incr.interleaving.credit(SHOWN, {"orders": ORDERS}, unit="user"), "unsupported"),
     ],
 )
 def test_logs_that_cannot_be_credited_are_refused_with_what_to_write(ask, code):
@@ -249,7 +264,71 @@ def test_an_order_later_than_the_limit_is_too_late_and_one_at_the_limit_is_credi
     assert "2 more than 4 minutes after their click" in str(found)
 
 
-def test_orders_need_a_table_of_clicks_that_names_its_lists():
-    with pytest.raises(incr.IncrementError) as raised:
-        incr.interleaving.credit(SHOWN, {"orders": ORDERS}, unit="user")
-    assert raised.value.code == "unsupported" and "request" in raised.value.route
+def test_the_columns_can_be_named_as_the_log_names_them():
+    names = {"user": "who", "request": "page", "item": "thing", "time": "when"}
+    shown, clicks, orders = (
+        table.rename({old: new for old, new in names.items() if old in table.columns})
+        for table in (SHOWN, CLICKS, ORDERS)
+    )
+    found = incr.interleaving.credit(
+        shown,
+        {"clicks": clicks, "orders": orders},
+        unit="who",
+        request="page",
+        item="thing",
+        time="when",
+    )
+    assert pl.DataFrame(found.to_frame()).sort("who", "ranker").rows() == rows(
+        credit(orders=ORDERS)
+    )
+
+
+def test_clicks_need_no_time_unless_an_order_is_given():
+    assert rows(credit(clicks=CLICKS.drop("time"))) == rows(credit())
+
+
+@pytest.mark.parametrize("dated", [False, True])
+def test_a_page_with_a_limit_in_days_prints_what_was_worked_by_hand(dated):
+    # A date is midnight, so an order on its click's day is at the click's time.
+    lags = [
+        dt.timedelta(minutes=30),
+        dt.timedelta(hours=5),
+        dt.timedelta(days=3),
+        dt.timedelta(days=8),
+    ]
+    if dated:
+        lags = [dt.timedelta(0), dt.timedelta(days=1), dt.timedelta(days=3), dt.timedelta(days=8)]
+    items = ["a", "b", "c", "e"]  # the four items of u1's page in SHOWN
+    clicks = pl.DataFrame(
+        {"user": ["u1"] * 4, "request": ["r1"] * 4, "item": items, "time": [at(0)] * 4}
+    )
+    orders = pl.DataFrame(
+        {"user": ["u1"] * 4, "item": items, "time": [at(0) + lag for lag in lags]}
+    )
+    if dated:
+        clicks, orders = (t.with_columns(time=pl.col("time").dt.date()) for t in (clicks, orders))
+    found = incr.interleaving.credit(
+        SHOWN.filter(pl.col("user") == "u1"),
+        {"clicks": clicks, "orders": orders},
+        unit="user",
+        within=dt.timedelta(days=7),
+    )
+    assert str(found).splitlines() == [
+        "1 users with a competing pair, 2 pairs; first picks: current 2, new 0",
+        "clicks: 4 credited",
+        "orders: 3 credited; 1 more than 7 days after their click",
+        "    after their click: 1 within an hour, 1 within a day, 1 within a week",
+    ]
+
+
+def test_the_credit_is_what_the_readout_reads():
+    found = credit()
+    result = incr.analyze(
+        found.to_frame(),
+        design=incr.Interleaved(first_picks=found.first_picks),
+        metrics=[incr.mean("clicks")],
+        unit="user",
+        arm="ranker",
+        control="current",
+    )
+    assert (result.sample_ratio.finding, result.row(metric="clicks").diff) == ("consistent", 0)

@@ -51,6 +51,14 @@ from increment.table_checks import (
 from increment.tables import Printed, as_call
 from increment.unit_table import UnitTable
 
+__all__ = ["Credit", "credit"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: the names that this file offers."""
+    return sorted(__all__)
+
+
 FEW_USERS = 20  # below this many, a t test is noted as an approximation
 FEW_WORDS = "so few that intervals can be too narrow and false alarms too frequent"
 MERGED = (
@@ -63,6 +71,18 @@ MERGED = (
 UNUSED = ("by", "exposed", "date", "trend", "segment_correction", "segment_fdr")
 # Options with no estimate in a merged list, and the value each keeps when it is not given.
 OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "method": None}
+OUTCOMES = ("credited", "nobody", "no_list", "no_click", "too_late")
+CREDIT_NOTES = (
+    ("nobody", "on an item of no ranker"),
+    ("no_list", "name no shown list"),
+    ("no_click", "with no click behind them"),
+)
+DELAYS = {
+    "hour": "within an hour",
+    "day": "within a day",
+    "week": "within a week",
+    "later": "later than a week",
+}
 
 
 def check(spec: Spec) -> None:
@@ -568,33 +588,17 @@ def _tested(cut: Callable[[Test], Row], test: Test, *, spread_in_change: bool) -
     return replace(row, p_value=on_diff.p_value)
 
 
-__all__ = ["Credit", "credit"]
-SHOWN_ROLES = ("request", "item", "position", "ranker", "pair")
-NOTES = (
-    ("nobody", "on an item of no ranker"),
-    ("no_list", "name no shown list"),
-    ("no_click", "with no click behind them"),
-)
-OUTCOMES = ("credited", "nobody", "no_list", "no_click", "too_late")
-DELAYS = ("hour", "day", "week", "later")
-
-
-def __dir__() -> list[str]:
-    """What a notebook completes: no import of this file."""
-    return sorted(__all__)
-
-
 @dataclass(frozen=True, repr=False)
 class Credit(Printed):
     """Each user's events under each of the two rankers, with what no ranker earned."""
 
     frame: Any
-    counts: Mapping[str, Mapping[str, int]]
+    first_picks: Mapping[str, int]
     users: int
     lists_left_out: int
-    first_picks: Mapping[str, int]
+    counts: Mapping[str, Mapping[str, int]]
     delays: Mapping[str, Mapping[str, int]]
-    within: timedelta | None
+    within: timedelta | None  # the limit the printed text names; the counts hold the rest
 
     def to_frame(self) -> Any:
         """One row per user and ranker, in the library of `shown`."""
@@ -602,29 +606,89 @@ class Credit(Printed):
 
     def _parts(self) -> Iterable[str]:
         picks = ", ".join(f"{name} {n}" for name, n in self.first_picks.items()) or "none"
-        yield f"{self.users} users with a competing pair; first picks: {picks}"
+        pairs = sum(self.first_picks.values())
+        yield f"{self.users} users with a competing pair, {pairs} pairs; first picks: {picks}"
         if self.lists_left_out:
             yield (
                 f"{self.lists_left_out} lists left out: an item in them has two rankers,"
                 " pairs or positions"
             )
         for name, tally in self.counts.items():
-            notes = [f"{tally[key]} {text}" for key, text in NOTES if tally[key]]
-            if tally["too_late"] and self.within is not None:
+            notes = [f"{tally[key]} {text}" for key, text in CREDIT_NOTES if tally[key]]
+            if tally["too_late"]:
                 late = f"{tally['too_late']} more than {_span(self.within)} after their click"
                 notes.append(late)
             yield "; ".join([f"{name}: {tally['credited']} credited", *notes])
+            left = [f"{n} {DELAYS[key]}" for key, n in self.delays.get(name, {}).items() if n]
+            if left:
+                yield "    after their click: " + ", ".join(left)
+
+
+def credit(
+    shown: object,
+    events: Mapping[str, object],
+    *,
+    unit: str,
+    item: str = "item",
+    request: str = "request",
+    time: str = "time",
+    within: timedelta | None = None,
+) -> Credit:
+    """Each event credited to the ranker of the item it names in the list its request names,
+    or an order to the ranker of the click before it; what no ranker earned is counted."""
+    names = {"unit": unit, "item": item, "request": request, "time": time}
+    first, named, orders = _check_events(shown, events, names, within)
+    rows = first.unique()
+    clashes = (
+        rows.group_by("unit", "request", "item")
+        .agg(nw.len().alias("n"))
+        .filter(nw.col("n") > 1)
+        .select("unit", "request")
+        .unique()
+        .with_columns(clash=nw.lit(True))
+    )
+    lists_left_out = _scalar(clashes, nw.len())
+    kept = rows.join(clashes, on=["unit", "request"], how="left")
+    kept = kept.filter(nw.col("clash").is_null()).drop("clash")
+    rankers = _rankers(kept)
+    paired = kept.filter(~nw.col("pair").is_null())
+    frame = _ranker_rows(paired.select("unit").unique(), rankers)
+    listed = kept.select("unit", "request", "item", "ranker").with_columns(listed=nw.lit(True))
+    counts: dict[str, dict[str, int]] = {}
+    delays: dict[str, dict[str, int]] = {}
+    found: dict[str, Any] = {}
+    for name, data in named.items():
+        found[name], lost = _by_list(data, listed)
+        frame, counts[name], _ = _count(frame, name, found[name], lost)
+    if orders:
+        pool = nw.concat(
+            [f.select("unit", "item", "time", "request", "ranker") for f in found.values()],
+            how="vertical",
+        )
+        for name, data in orders.items():
+            earned, lost = _by_click(pool, data, within)
+            frame, counts[name], delays[name] = _count(frame, name, earned, lost)
+    out = _collected(frame).sort("unit", "ranker").rename({"unit": unit})
+    return Credit(
+        frame=out.to_native(),
+        first_picks=_first_picks(paired, rankers),
+        users=_scalar(paired.select("unit").unique(), nw.len()),
+        lists_left_out=lists_left_out,
+        counts=counts,
+        delays=delays,
+        within=within,
+    )
 
 
 def _check_events(
-    shown: object, events: Mapping[str, object], unit: str, within: timedelta | None
-) -> tuple[Any, dict[str, Any], dict[str, Any], dict[str, Any]]:
-    """Refuses what `credit` cannot read; returns shown, every table, and the two kinds."""
+    shown: object, events: Mapping[str, object], names: Mapping[str, str], within: timedelta | None
+) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    """Refuses what `credit` cannot read; returns the tables under the fixed names."""
+    unit, item, request, time = names["unit"], names["item"], names["request"], names["time"]
     if not isinstance(events, Mapping) or not events:
-        route = 'events={"clicks": clicks}'
-        refuse("invalid_option", field="events", value=events, route=route)
+        refuse("invalid_option", field="events", value=events, route='events={"clicks": clicks}')
     for name in events:
-        if name in (unit, "ranker"):
+        if name in (unit, "unit", "ranker"):
             route = f"events={{'clicks': clicks}} named other than {name!r}"
             reason = f"{name!r} is an output column"
             refuse("invalid_option", field="events", value=name, route=route, reason=reason)
@@ -634,48 +698,89 @@ def _check_events(
     if len(libraries) > 1:
         route = f"events=<tables in the library of shown, {first.implementation}>"
         refuse("conflicting_option", field="events", value=sorted(libraries), route=route)
-    check_present_columns(
-        first.collect_schema().names(),
-        {"unit": unit, **{role: role for role in SHOWN_ROLES}},
-        (),
-        (),
-    )
+    shown_columns = first.collect_schema().names()
+    if item not in shown_columns and "items" in shown_columns:
+        route = "shown=<one row per item, logged by merged.rows()>"
+        refuse("unknown_column", field="item", value=item, allowed=shown_columns, route=route)
+    shown_roles = {"unit": unit, "request": request, "item": item}
+    shown_roles |= {role: role for role in ("position", "ranker", "pair")}
+    check_present_columns(shown_columns, shown_roles, (), ())
     if within is not None and (not isinstance(within, timedelta) or within <= timedelta(0)):
-        route = "within=<a time span above zero, such as timedelta(hours=1)>"
+        route = "within=datetime.timedelta(days=7)"
         refuse("invalid_option", field="within", value=within, route=route)
-    named = {
-        name: frame for name, frame in tables.items() if "request" in frame.collect_schema().names()
-    }
-    orders = {name: frame for name, frame in tables.items() if name not in named}
+    named = {n: f for n, f in tables.items() if request in f.collect_schema().names()}
+    orders = {n: f for n, f in tables.items() if n not in named}
     if not named:
         route = "events={'clicks': <a table with the 'request' column>, ...}"
         refuse("unsupported", field="events", value=sorted(orders), route=route)
     if within is not None and not orders:
-        route = "events=<a table without 'request', such as orders>"
-        refuse("conflicting_option", field="within", value=within, route=route)
+        refuse("conflicting_option", field="within", value=within, route="without within=")
     for name, frame in tables.items():
-        wanted = {"unit": unit, "item": "item", "time": "time"}
-        if name in named:
-            wanted["request"] = "request"
-        check_present_columns(frame.collect_schema().names(), wanted, (), ())
-    clock = _kind(next(iter(tables.values())), "time")
-    for name, frame in tables.items():
-        if not isinstance(frame.collect_schema()["time"], nw.Datetime):
-            route = f"events[{name!r}]=<a table whose 'time' is a datetime>"
-            refuse("invalid_times", field="events", value=name, route=route)
-        if _kind(frame, "time") != clock:
-            route = f"events[{name!r}]=<a table with 'time' of the type of the others>"
-            refuse("conflicting_option", field="events", value="time", route=route)
-        roles = (unit, "item", "request") if name in named else (unit, "item")
-        for role in roles:
+        columns = frame.collect_schema().names()
+        wanted = {"unit": unit, "item": item, **({"request": request} if name in named else {})}
+        check_present_columns(columns, wanted, (), ())
+        if orders and time not in columns:
+            route = f"events[{name!r}]=<a table with the {time!r} column>"
+            reason = f"a table with no {request!r} column is given, so every table needs {time!r}"
+            refuse(
+                "unknown_column",
+                field="time",
+                value=time,
+                allowed=columns,
+                route=route,
+                reason=reason,
+            )
+        for role in (unit, item, *([request] if name in named else [])):
             if _kind(frame, role) != _kind(first, role):
                 route = f"events[{name!r}]=<a table with {role!r} of the type in shown>"
                 refuse("conflicting_option", field="events", value=role, route=route)
-    for role in (unit, "request", "item"):
+    if orders:
+        kinds = {}
+        for name, frame in tables.items():
+            dtype = frame.collect_schema()[time]
+            if dtype != nw.Date and not isinstance(dtype, nw.Datetime):
+                route = (
+                    f"events[{name!r}]=<the table with {time!r} cast to a datetime, in its library>"
+                )
+                refuse("invalid_times", field="events", value=name, route=route)
+            kinds[name] = _moment(dtype)
+        first_kind = next(iter(kinds.values()))
+        for name, kind in kinds.items():
+            if kind != first_kind:
+                route = f"events[{name!r}]=<a table whose {time!r} is {first_kind}>"
+                refuse("conflicting_option", field="events", value=time, route=route)
+    for role, column in ((unit, "unit"), (request, "request"), (item, "item")):
         if not _collected(first.filter(nw.col(role).is_null()).head(1)).is_empty():
-            route = f"shown=<the table with a {role!r} in every row>"
-            refuse("missing_values", field="shown", value=role, route=route)
-    return first, tables, named, orders
+            route = f"shown=<the table without the rows where {role!r} is empty>"
+            refuse("missing_values", field="shown", value=column, route=route)
+    fixed = {"unit": unit, "request": request, "item": item}
+    shown_fixed = _fixed(
+        first, {**fixed, "position": "position", "ranker": "ranker", "pair": "pair"}
+    )
+    named_columns = {**fixed, **({"time": time} if orders else {})}
+    orders_columns = {"unit": unit, "item": item, "time": time}
+    return (
+        shown_fixed,
+        {n: _fixed(f, named_columns) for n, f in named.items()},
+        {n: _fixed(f, orders_columns) for n, f in orders.items()},
+    )
+
+
+def _fixed(frame: Any, columns: Mapping[str, str]) -> Any:
+    """The columns a reader needs under fixed names; a date is midnight, so it compares as one."""
+    frame = frame.select([nw.col(user).alias(fixed) for fixed, user in columns.items()])
+    if "time" in columns:
+        dtype = frame.collect_schema()["time"]
+        zone = None if dtype == nw.Date else dtype.time_zone
+        frame = frame.with_columns(nw.col("time").cast(nw.Datetime("us", zone)))
+    return frame
+
+
+def _moment(dtype: Any) -> str:
+    """What a time column holds, in words a route can name."""
+    if dtype == nw.Date:
+        return "a date"
+    return f"a datetime in {dtype.time_zone}" if dtype.time_zone else "a datetime with no zone"
 
 
 def _rankers(kept: Any) -> list[str]:
@@ -687,10 +792,10 @@ def _rankers(kept: Any) -> list[str]:
     return rankers
 
 
-def _first_picks(paired: Any, unit: str, rankers: list[str]) -> dict[str, int]:
+def _first_picks(paired: Any, rankers: list[str]) -> dict[str, int]:
     """Each ranker's count of the pairs in which its item was placed first."""
-    lowest = paired.group_by(unit, "request", "pair").agg(nw.col("position").min())
-    picked = paired.join(lowest, on=[unit, "request", "pair", "position"], how="inner")
+    lowest = paired.group_by("unit", "request", "pair").agg(nw.col("position").min())
+    picked = paired.join(lowest, on=["unit", "request", "pair", "position"], how="inner")
     picks = _tally(picked.filter(~nw.col("ranker").is_null()), "ranker")
     return {name: picks.get(name, 0) for name in rankers}
 
@@ -703,109 +808,69 @@ def _ranker_rows(units: Any, rankers: list[str]) -> Any:
     return nw.concat(parts, how="vertical")
 
 
-def _named_table(
-    frame: Any, name: str, data: Any, kept_events: Any, unit: str
-) -> tuple[Any, dict[str, int]]:
-    """A table that names its lists: its outcomes, and its credited events in each ranker's column."""
-    key = [unit, "request", "item"]
-    joined = data.select(*key).join(kept_events, on=key, how="left")
-    tagged = joined.with_columns(_status().alias("status"))
-    tally = _tally(tagged, "status")
-    counts = {outcome: tally.get(outcome, 0) for outcome in OUTCOMES}
-    credited = tagged.filter(nw.col("status") == "credited")
-    per = credited.group_by(unit, "ranker").agg(nw.len().alias(name))
-    frame = frame.join(per, on=[unit, "ranker"], how="left")
-    return frame.with_columns(nw.col(name).fill_null(0)), counts
+def _by_list(data: Any, listed: Any) -> tuple[Any, dict[str, int]]:
+    """The events of a table that names its lists, with the ranker of each kept list, and the
+    count of those that name no kept list."""
+    joined = data.join(listed, on=["unit", "request", "item"], how="left")
+    missing = joined.filter(nw.col("listed").is_null())
+    found = joined.filter(~nw.col("listed").is_null()).drop("listed")
+    return found, {"no_list": _scalar(missing, nw.len())}
 
 
-def _order_table(
-    frame: Any, name: str, data: Any, pool: Any, unit: str, within: timedelta | None
+def _by_click(pool: Any, orders: Any, within: timedelta | None) -> tuple[Any, dict[str, int]]:
+    """Each order follows the last click on its item at or before it, if one list has that click.
+    Past `within` is too late; the earliest order of the rest is credited, others get no click."""
+    clicks = (  # no n_unique: PostgreSQL cannot compile it
+        pool.unique(subset=["unit", "item", "time", "request"])
+        .group_by("unit", "item", "time")
+        .agg(nw.len().alias("lists"), nw.col("ranker").max())
+        .rename({"time": "click"})
+    )
+    cand = orders.select("unit", "item", "time").join(clicks, on=["unit", "item"], how="inner")
+    cand = cand.filter(nw.col("click") <= nw.col("time"))
+    latest = cand.group_by("unit", "item", "time").agg(nw.col("click").max())
+    followed = cand.join(latest, on=["unit", "item", "time", "click"], how="inner")
+    followed = followed.filter(nw.col("lists") == 1)
+    late = 0
+    if within is not None:
+        over = nw.col("time") > nw.col("click") + within
+        late = _scalar(followed.filter(over), nw.len())
+        followed = followed.filter(~over)
+    earned = followed.group_by("unit", "item", "click").agg(
+        nw.col("time").min(), nw.col("ranker").max()
+    )
+    credited = _scalar(earned, nw.len())
+    lost = {"too_late": late, "no_click": _scalar(orders, nw.len()) - late - credited}
+    return earned.select("unit", "ranker", "click", "time"), lost
+
+
+def _count(
+    frame: Any, name: str, earned: Any, lost: Mapping[str, int]
 ) -> tuple[Any, dict[str, int], dict[str, int]]:
-    """A table without `request`: its outcomes, its delays, and its credit in each ranker's column."""
-    credited, late, placed = _followed(pool, data.select(unit, "item", "time"), unit, within)
-    status = (
-        nw.when(nw.col("ranker").is_null()).then(nw.lit("nobody")).otherwise(nw.lit("credited"))
+    """One table's outcomes, delays and frame column, per user and ranker."""
+    status = nw.when(nw.col("ranker").is_null()).then(nw.lit("nobody"))
+    tally = _tally(
+        earned.with_columns(status.otherwise(nw.lit("credited")).alias("status")), "status"
     )
-    clicked = _tally(credited.with_columns(status.alias("status")), "status")
-    first, click = nw.col("first"), nw.col("click")
-    bucket = (
-        nw.when(first <= click + timedelta(hours=1))
-        .then(nw.lit("hour"))
-        .when(first <= click + timedelta(days=1))
-        .then(nw.lit("day"))
-        .when(first <= click + timedelta(weeks=1))
-        .then(nw.lit("week"))
-        .otherwise(nw.lit("later"))
-    )
-    ranked = credited.filter(~nw.col("ranker").is_null())
-    timed = _tally(ranked.with_columns(bucket.alias("bucket")), "bucket")
-    won, nobody = clicked.get("credited", 0), clicked.get("nobody", 0)
-    late_n = _scalar(late, nw.col("n").sum()) if late is not None else 0
-    total = _scalar(placed, nw.col("n").sum())
-    counts = {
-        "credited": won,
-        "nobody": nobody,
-        "no_list": 0,
-        "no_click": total - late_n - won - nobody,
-        "too_late": late_n,
-    }
-    delays = {key: timed.get(key, 0) for key in DELAYS}
-    per = ranked.group_by(unit, "ranker").agg(nw.len().alias(name))
-    frame = frame.join(per, on=[unit, "ranker"], how="left")
+    counts = {key: tally.get(key, 0) + lost.get(key, 0) for key in OUTCOMES}
+    ranked = earned.filter(~nw.col("ranker").is_null())
+    delays: dict[str, int] = {}
+    if "click" in earned.collect_schema().names():
+        first, click = nw.col("time"), nw.col("click")
+        bucket = (
+            nw.when(first <= click + timedelta(hours=1))
+            .then(nw.lit("hour"))
+            .when(first <= click + timedelta(days=1))
+            .then(nw.lit("day"))
+            .when(first <= click + timedelta(weeks=1))
+            .then(nw.lit("week"))
+            .otherwise(nw.lit("later"))
+        )
+        timed = _tally(ranked.with_columns(bucket.alias("bucket")), "bucket")
+        delays = {key: timed.get(key, 0) for key in DELAYS}
+    per = ranked.group_by("unit", "ranker").agg(nw.len().alias(name))
+    frame = frame.join(per, on=["unit", "ranker"], how="left")
     return frame.with_columns(nw.col(name).fill_null(0)), counts, delays
-
-
-def credit(
-    shown: object, events: Mapping[str, object], *, unit: str, within: timedelta | None = None
-) -> Credit:
-    """Each event credited to the ranker that placed its item in the list its request names."""
-    first, tables, named, orders = _check_events(shown, events, unit, within)
-    rows = first.select(unit, *SHOWN_ROLES).unique()
-    clashes = (
-        rows.group_by(unit, "request", "item")
-        .agg(nw.len().alias("n"))
-        .filter(nw.col("n") > 1)
-        .select(unit, "request")
-        .unique()
-    )
-    lists_left_out = len(_collected(clashes))
-    kept = rows.join(clashes, on=[unit, "request"], how="anti")
-    rankers = _rankers(kept)
-    paired = kept.filter(~nw.col("pair").is_null())
-    units = paired.select(unit).unique()
-    first_picks = _first_picks(paired, unit, rankers)
-    frame = _ranker_rows(units, rankers)
-    kept_events = kept.select(unit, "request", "item", "ranker").with_columns(
-        nw.lit(True).alias(LISTED)
-    )
-    counts: dict[str, dict[str, int]] = {}
-    delays: dict[str, dict[str, int]] = {}
-    for name, data in named.items():
-        frame, counts[name] = _named_table(frame, name, data, kept_events, unit)
-    pool = nw.concat(
-        [
-            data.select(unit, "request", "item", "time")
-            .join(kept_events, on=[unit, "request", "item"], how="inner")
-            .select(unit, "item", "time", "request", "ranker")
-            for data in named.values()
-        ],
-        how="vertical",
-    )
-    for name, data in orders.items():
-        frame, counts[name], delays[name] = _order_table(frame, name, data, pool, unit, within)
-    found = _collected(frame.sort(unit, "ranker"))
-    return Credit(
-        frame=found.to_native(),
-        counts=counts,
-        users=len(_collected(units)),
-        lists_left_out=lists_left_out,
-        first_picks=first_picks,
-        delays=delays,
-        within=within,
-    )
-
-
-LISTED = "_listed"  # marks an event whose request names a list that is kept
 
 
 def _lazy(data: object, field: str) -> Any:
@@ -830,43 +895,6 @@ def _tally(frame: Any, key: str) -> dict[object, int]:
     return dict(zip(found.get_column(key).to_list(), found.get_column("n").to_list(), strict=True))
 
 
-def _status() -> nw.Expr:
-    """Whether an event is credited, credited to nobody, or names no kept list."""
-    return (
-        nw.when(nw.col(LISTED).is_null())
-        .then(nw.lit("no_list"))
-        .when(nw.col("ranker").is_null())
-        .then(nw.lit("nobody"))
-        .otherwise(nw.lit("credited"))
-    )
-
-
-def _followed(pool: Any, orders: Any, unit: str, within: timedelta | None) -> tuple[Any, Any, Any]:
-    """Each order of a table without `request` follows the last matched click on its item at or
-    before it. Returns the click groups credited, the orders too late, and the orders by time.
-    """
-    clicks = (
-        pool.group_by(unit, "item", "time")
-        .agg(nw.col("request").n_unique().alias("lists"), nw.col("ranker").max())
-        .rename({"time": "click"})
-    )
-    placed = orders.group_by(unit, "item", "time").agg(nw.len().alias("n"))
-    cand = placed.join(clicks, on=[unit, "item"], how="inner")
-    cand = cand.filter(nw.col("click") <= nw.col("time"))
-    latest = cand.group_by(unit, "item", "time").agg(nw.col("click").max())
-    followed = cand.join(latest, on=[unit, "item", "time", "click"], how="inner")
-    followed = followed.filter(nw.col("lists") == 1)
-    late = None
-    if within is not None:
-        time, click = nw.col("time"), nw.col("click")
-        late = followed.filter(time > click + within)
-        followed = followed.filter(time <= click + within)
-    credited = followed.group_by(unit, "item", "click").agg(
-        nw.col("time").min().alias("first"), nw.col("ranker").max()
-    )
-    return credited, late, placed
-
-
 def _scalar(frame: Any, expr: nw.Expr) -> int:
     """One number of a lazy frame, read into memory."""
     found = _collected(frame.select(expr.alias("value")))
@@ -874,5 +902,10 @@ def _scalar(frame: Any, expr: nw.Expr) -> int:
 
 
 def _span(span: timedelta) -> str:
-    """A span in minutes, as a note reads it."""
-    return f"{span.total_seconds() / 60:g} minutes"
+    """A span in the largest whole unit that names it: days, hours, minutes, then seconds."""
+    seconds = span.total_seconds()
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if seconds % size == 0:
+            count = int(seconds // size)
+            return f"{count} {unit}{'' if count == 1 else 's'}"
+    return f"{seconds:g} second{'' if seconds == 1 else 's'}"
