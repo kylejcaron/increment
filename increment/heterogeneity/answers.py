@@ -442,7 +442,7 @@ def _why_lost(row: ResultRow, scale: str) -> str:
 
 def _unread(row: ResultRow) -> bool:
     """Whether a long-term row does not say which part of its error its users make."""
-    return row.method == "index" and any(
+    return row.method in ("index", "calibrated_index") and any(
         getattr(row, ERRORS[scale]) is not None and row.extra.get(ALONE[scale]) is None
         for scale in ALONE
     )
@@ -589,6 +589,21 @@ def _no_scale(key: tuple) -> Note:
     return Note("no_scale", message, key[0], key[2])
 
 
+def _shared_df(group: _Siblings) -> float | None:
+    """The fewest degrees of freedom of the shared error; a row that holds none has none."""
+    return min(
+        (row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), default=None
+    )
+
+
+def _widened(group: _Siblings, alpha: float) -> np.ndarray:
+    """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
+    df = _shared_df(group)
+    if df is None:
+        return group.shared
+    return group.shared * (critical(alpha / 2.0, df) / critical(alpha / 2.0, None))
+
+
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
 def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference, bool]:
     """The test on one scale, and whether the estimates are all equal."""
@@ -596,8 +611,7 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     if len(group.y) < 2:
         return Difference(**known, reason="too_few_segments"), False
     found = spread_of(group.y, group.v, alpha)
-    # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
-    df = next((row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), None)
+    df = _shared_df(group)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df)
     if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
         return Difference(**known, reason="not_representable"), False
@@ -639,7 +653,7 @@ def _effects(
     drawn, reason, z = {}, "too_few_segments", critical(alpha / 2.0, None)
     if len(group.y) > 1:
         reason = "no_scale" if prior is None else "not_integrated"
-        if prior is not None and (found := shrink(group.y, group.v, group.shared, prior)):
+        if prior is not None and (found := shrink(group.y, group.v, _widened(group, alpha), prior)):
             for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
                 half = z * math.sqrt(variance)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
@@ -856,7 +870,7 @@ def rollout(
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
-        row, ones, chances = _rollout(group, scale, cost, prior)
+        row, ones, chances = _rollout(group, scale, cost, prior, source.alpha)
         if row.reason == "no_scale":
             notes.append(_no_scale(key))
         rows.append(row)
@@ -925,11 +939,12 @@ def _check_direction(names: Iterable[str | None], source: _Declared) -> None:
 
 
 def _rollout(
-    group: _Siblings, scale: str, cost: float, prior: float | None
+    group: _Siblings, scale: str, cost: float, prior: float | None, alpha: float
 ) -> tuple[Rollout, list[RolloutSegment], dict[str, float]]:
     """The price of the segments beyond the cost; every segment; and the chances of those beyond."""
     least = math.log1p(cost) if scale == "lift" else cost
-    own = group.v + group.shared * group.shared
+    shared = _widened(group, alpha)
+    own = group.v + shared * shared
     clears = group.y > least
     row = Rollout(
         **group.key,
@@ -944,7 +959,7 @@ def _rollout(
         row = replace(row, reason="too_few_segments")
     elif prior is None:
         row = replace(row, reason="no_scale")
-    elif not (found := shrink(group.y, group.v, group.shared, prior, at=least)):
+    elif not (found := shrink(group.y, group.v, shared, prior, at=least)):
         row = replace(row, reason="not_integrated")
     if found:
         names = [one.segment for one in group.used]

@@ -276,3 +276,34 @@ def test_a_check_reads_an_index_without_its_own_slope(bare, made):
 def test_the_row_says_whether_the_change_went_beyond_the_checked_ones(bare, made, x, beyond):
     index = _given(bare, made, x, [0.6 * one for one in x])
     assert _rows(index)[0].beyond_checked is beyond  # today's lift is about 9%
+
+
+def test_calibrated_segments_share_their_history_when_pooled_and_shrunk(bare, made):
+    index = _given(bare, made, X[:5], OFF[:5])
+    part = pl.int_range(pl.len()) % 3
+    table = experiment().with_columns(place=pl.concat_str(pl.lit("p"), part.cast(pl.String)))
+    result = incr.analyze(table, metrics=[incr.long_term(index)], by="place", **ARMS)
+    found = incr.heterogeneity.test(result)
+
+    rows = result.rows
+    y = np.log1p([row.lift for row in rows])
+    v = np.array([row.users_log_lift_se for row in rows]) ** 2
+    shared = np.sqrt(np.array([row.log_lift_se for row in rows]) ** 2 - v)
+    w = 1 / v
+    q = np.sum(w * (y - w @ y / w.sum()) ** 2)
+    w = 1 / (v + max(0.0, (q - 2) / (w.sum() - (w * w).sum() / w.sum())))
+    mean = w @ y / w.sum()
+    se = math.sqrt(w @ (y - mean) ** 2 / (2 * w.sum()))
+    df = min(row.weights_df for row in rows)
+    half = math.hypot(stats.t.isf(0.025, 2) * se, stats.t.isf(0.025, df) * (w @ shared) / w.sum())
+    lift = found.rows[0]
+    assert (lift.pooled_lower, lift.pooled_upper) == pytest.approx(
+        (math.expm1(mean - half), math.expm1(mean + half)), rel=1e-9
+    )
+
+    normal = incr.heterogeneity.test(result.to_frame(detail="full").drop("weights_df"))
+    widths = [
+        [one.shrunk_upper - one.shrunk_lower for one in answer.segments if one.scale == "lift"]
+        for answer in (found, normal)
+    ]
+    assert np.all(np.array(widths[0]) > widths[1])

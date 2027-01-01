@@ -189,6 +189,10 @@ def averaged(y, v, prior, what):
     return mean(lambda one: density(one) * what(one)) / mean(density)
 
 
+# `by_segment` gives shared errors 9 degrees of freedom; a Normal reference alone would be too sure.
+WIDER = stats.t.isf(0.025, 9) / stats.norm.isf(0.025)
+
+
 def given_spread(y, v, k, spread):
     """Morris's mean, variance and weight of segment k. The mean of shared errors is k's own."""
     w = 1.0 / (np.array(v) + spread**2)
@@ -208,6 +212,7 @@ SETS = [
 def test_shrunk_effects_are_averages_over_the_spread(y, errors, prior, share):
     v, shared = [one**2 for one in errors], [share * one for one in errors[::-1]]
     _, segments = asked(by_segment(y, errors, shared=shared), prior_spread={"diff": prior})
+    shared = [WIDER * one for one in shared]
 
     def squared(spread, k):
         mean, var, _ = given_spread(y, v, k, spread)
@@ -778,12 +783,13 @@ def test_large_counts_have_an_error_also_where_the_exact_test_gave_the_p_value()
 @pytest.mark.parametrize(("y", "errors", "prior"), SETS)
 def test_the_value_has_the_luck_of_choosing_taken_out(y, errors, prior, share):
     v, least, shared = [one**2 for one in errors], 0.04, [share * one for one in errors[::-1]]
-    own = np.add(v, np.square(shared))
+    own = np.add(v, np.square(np.multiply(WIDER, shared)))
     found = HET.rollout(
         by_segment(lifts=np.expm1(y).tolist(), errors=errors, shared=shared),
         cost_lift=math.expm1(least),
         prior_spread=prior,
     ).rows[0]
+    shared = [WIDER * one for one in shared]
 
     def luck(spread):
         total = 0.0
@@ -819,7 +825,7 @@ def test_the_chance_of_a_gain_by_segment(shared):
 
     def gains(spread, k):
         mean, var, _ = given_spread(y, v, k, spread)
-        share = given_spread(shared or [0.0] * 3, v, k, spread)[0]
+        share = WIDER * given_spread(shared or [0.0] * 3, v, k, spread)[0]
         return stats.norm.sf(least, mean, math.hypot(math.sqrt(var), share))
 
     chances = [averaged(y, v, 0.3, lambda s, k=k: gains(s, k)) for k in range(3)]
@@ -867,7 +873,7 @@ def test_the_offset_is_from_the_centre_of_the_posterior():
         return (w * y).sum() / w.sum()
 
     result = by_segment(lifts=np.expm1(y).tolist(), errors=errors, shared=shared)
-    own = math.sqrt(np.mean(np.add(v, np.square(shared))))
+    own = math.sqrt(np.mean(np.add(v, np.square(np.multiply(WIDER, shared)))))
     found = HET.rollout(result).rows[0]
     assert found.offset == SAME(-averaged(y, v, 0.3, centre) / own, rel=1e-6)
 
