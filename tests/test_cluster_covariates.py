@@ -286,13 +286,15 @@ def test_more_gaps_in_treated_stores_are_noted():
     assert note.details["p_value"] == pytest.approx(expected, rel=1e-9)
 
 
-def test_every_treated_store_lacking_a_covariate_is_noted_at_its_exact_chance():
-    data = drawn(7, users=4).with_columns(
+@pytest.mark.parametrize(("stores", "chance"), [((7, 7), 2 / 3432), ((10, 4), 1 / 1001)])
+def test_every_treated_store_lacking_a_covariate_is_noted_at_its_exact_chance(stores, chance):
+    """Arms of one size have a mirror that is as far apart."""
+    data = drawn(stores, users=4).with_columns(
         gappy=pl.when(pl.col("arm") == "t").then(None).otherwise("x")
     )
     result = analyze(incr.mean("y", covariate="gappy", covariate_missing="mean"), data=data)
     (note,) = [one for one in result.notes if one.code == "covariate_gaps_differ_by_arm"]
-    assert note.details["p_value"] == pytest.approx(2 / math.comb(14, 7), rel=1e-9)
+    assert note.details["p_value"] == pytest.approx(chance, rel=1e-9)
 
 
 def test_a_gap_note_counts_every_unit_of_a_store_whatever_its_outcome_from_a_table_and_a_summary():

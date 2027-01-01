@@ -709,7 +709,7 @@ def _shares(
 def _clusters_differ(shares: Sequence[np.ndarray]) -> float | None:
     """The least two-sided Welch p-value over every two arms' clusters' shares; each arm's standard
     error is its shares' deviation over the root of its clusters. Where both arms' shares are each
-    one value, and the values differ, the chance of that split: 2 / C(clusters, clusters of one arm).
+    one value, and the values differ, the chance of that split, and of its mirror in equal arms.
     None where no pair is testable.
     """
     found = [
@@ -722,7 +722,7 @@ def _clusters_differ(shares: Sequence[np.ndarray]) -> float | None:
         if se <= ROUNDING and other_se <= ROUNDING:
             if abs(mean - other) <= ROUNDING:
                 continue
-            p = 2 / math.comb(n + other_n, n)
+            p = (2 if n == other_n else 1) / math.comb(n + other_n, n)
         else:
             z = (mean - other) / math.hypot(se, other_se)
             p = p_value(z, welch_df(se, df, other_se, other_df), "two-sided")

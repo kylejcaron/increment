@@ -27,7 +27,7 @@ from increment.moments import Moments, mean, spread
 from increment.numerics import ALIKE
 from increment.reading import read, schema, source_of, summary_of
 from increment.spec import Spec
-from increment.summary import Summary
+from increment.summary import Summary, with_clusters
 from increment.table_checks import check_table, known_control
 from increment.unit_table import NO_NEEDS, UnitTable
 
@@ -132,9 +132,8 @@ def refuse_clustered_covariate(metric: Metric, spec: Spec) -> None:
 
 
 def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
-    column = data.columns.get("cluster") if isinstance(data, Summary) else None
-    if column and spec.design.kind == "randomized" and spec.design.cluster is None:
-        spec = spec.replace(design=replace(spec.design, cluster=column))  # as analysis._declared
+    if isinstance(data, Summary):
+        spec = with_clusters(spec, data)
     refuse_clustered_covariate(metric, spec)
     clustered = getattr(spec.design, "cluster", None) is not None
     uptake = getattr(spec.design, "uptake", None)
