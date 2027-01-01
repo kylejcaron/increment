@@ -44,8 +44,23 @@ CLICKS = pl.DataFrame(
 )
 
 
-def credit(shown=SHOWN, clicks=CLICKS, **events):
-    return incr.interleaving.credit(shown, {"clicks": clicks, **events}, unit="user")
+# u1 orders a at 5 and 6, then d at 7; u2 orders e at 9, z at 9 (no click) and a at 0 (too early).
+ORDERS = pl.DataFrame(
+    {
+        "user": ["u1", "u1", "u1", "u2", "u2", "u2"],
+        "item": ["a", "a", "d", "e", "z", "a"],
+        "time": [at(5), at(6), at(7), at(9), at(9), at(0)],
+    }
+)
+# A second list, in which u1 saw a as new's.
+SECOND_LIST = SHOWN.head(1).with_columns(
+    request=pl.lit("r2"), ranker=pl.lit("new"), pair=pl.lit(None, dtype=pl.Int64)
+)
+
+
+def credit(shown=SHOWN, clicks=CLICKS, *, within=None, **events):
+    options = {} if within is None else {"within": within}
+    return incr.interleaving.credit(shown, {"clicks": clicks, **events}, unit="user", **options)
 
 
 def rows(found):
@@ -139,9 +154,102 @@ def test_rankers_that_always_agree_leave_nothing_to_compare():
             ),
             "unsupported",
         ),
+        (
+            lambda: credit(
+                orders=ORDERS.with_columns(time=pl.col("time").dt.replace_time_zone("UTC"))
+            ),
+            "conflicting_option",
+        ),
+        (
+            lambda: credit(orders=ORDERS.with_columns(time=pl.col("time").cast(pl.String))),
+            "invalid_times",
+        ),
+        (lambda: credit(within=dt.timedelta(minutes=4)), "conflicting_option"),
+        (lambda: credit(orders=ORDERS, within=dt.timedelta(0)), "invalid_option"),
     ],
 )
 def test_logs_that_cannot_be_credited_are_refused_with_what_to_write(ask, code):
     with pytest.raises(incr.IncrementError) as raised:
         ask()
     assert raised.value.code == code and raised.value.route
+
+
+def test_an_order_goes_to_the_ranker_of_the_last_click_on_its_item_before_it():
+    found = credit(orders=ORDERS)
+    # u1's order on a at 5 follows a's click at 1, which was current's; the one at 6 follows no new click.
+    assert rows(found) == [
+        ("u1", "current", 1, 1),
+        ("u1", "new", 1, 0),
+        ("u2", "current", 1, 1),
+        ("u2", "new", 1, 0),
+    ]
+    assert found.counts["orders"] == {
+        "credited": 2,
+        "nobody": 1,
+        "no_list": 0,
+        "no_click": 3,
+        "too_late": 0,
+    }
+    assert found.delays["orders"] == {"hour": 2, "day": 0, "week": 0, "later": 0}
+
+
+def test_an_order_repeated_in_the_log_is_credited_once_and_the_repeat_is_no_click():
+    found = credit(orders=pl.concat([ORDERS, ORDERS.head(1)]))
+    assert found.counts["orders"] == {
+        "credited": 2,
+        "nobody": 1,
+        "no_list": 0,
+        "no_click": 4,
+        "too_late": 0,
+    }
+
+
+def test_a_later_click_on_the_item_in_another_list_takes_the_order_from_the_earlier_one():
+    click = pl.DataFrame({"user": ["u1"], "request": ["r2"], "item": ["a"], "time": [at(4)]})
+    found = credit(
+        shown=pl.concat([SHOWN, SECOND_LIST]),
+        clicks=pl.concat([CLICKS, click]),
+        orders=ORDERS,
+    )
+    # u1's order at 5 follows the click at 4, which was new's; the one at 6 is no click's.
+    assert rows(found) == [
+        ("u1", "current", 1, 0),
+        ("u1", "new", 2, 1),
+        ("u2", "current", 1, 1),
+        ("u2", "new", 1, 0),
+    ]
+
+
+def test_an_order_behind_two_lists_clicked_at_the_same_time_is_no_click():
+    tie = pl.DataFrame({"user": ["u1"], "request": ["r2"], "item": ["a"], "time": [at(1)]})
+    found = credit(
+        shown=pl.concat([SHOWN, SECOND_LIST]),
+        clicks=pl.concat([CLICKS, tie]),
+        orders=ORDERS,
+    )
+    assert found.counts["orders"] == {
+        "credited": 1,
+        "nobody": 1,
+        "no_list": 0,
+        "no_click": 4,
+        "too_late": 0,
+    }
+
+
+def test_an_order_later_than_the_limit_is_too_late_and_one_at_the_limit_is_credited():
+    found = credit(orders=ORDERS, within=dt.timedelta(minutes=4))
+    # u1 at 5 is at the limit, 4 after a's click at 1; at 6 and u2's e at 9 are past it.
+    assert found.counts["orders"] == {
+        "credited": 1,
+        "nobody": 1,
+        "no_list": 0,
+        "no_click": 2,
+        "too_late": 2,
+    }
+    assert "2 more than 4 minutes after their click" in str(found)
+
+
+def test_orders_need_a_table_of_clicks_that_names_its_lists():
+    with pytest.raises(incr.IncrementError) as raised:
+        incr.interleaving.credit(SHOWN, {"orders": ORDERS}, unit="user")
+    assert raised.value.code == "unsupported" and "request" in raised.value.route
