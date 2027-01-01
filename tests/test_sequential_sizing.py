@@ -62,10 +62,17 @@ def test_one_look_is_a_normal_tail_beyond_the_boundary(role, side, level):
     assert (found.n_expected, found.n_total) == (1200, 1200)
 
 
-def test_the_gap_that_is_planned_is_the_one_a_look_tests():
-    """Treatment less (1 + null) times control, each arm with the variance of its own rate."""
+@pytest.mark.parametrize(
+    ("margin", "gap", "control"),
+    [
+        ({"margin_lift": 0.1}, 0.3 - 0.9 * 0.2, 0.9**2),  # treatment less (1 + null) times control
+        ({"margin_diff": 0.02}, 0.3 - 0.2 + 0.02, 1.0),  # treatment less control, less the margin
+    ],
+)
+def test_the_gap_that_is_planned_is_the_one_a_look_tests(margin, gap, control):
+    """Each arm with the variance of its own rate."""
     uneven = {"allocation": {"control": 0.9, "treatment": 0.1}, "scheme": "independent"}
-    metric = incr.conversion("y", role="guardrail", better="higher", margin_lift=0.1)
+    metric = incr.conversion("y", role="guardrail", better="higher", **margin)
     plan = spec(metric, looks=1, design=incr.Randomized(**uneven))
     found = incr.power(incr.Baseline.conversion(0.2), plan, lift=0.5, n_control=2700)
     # Rates are skewed, so all of the smaller arm is compared with a part of the larger.
@@ -74,10 +81,10 @@ def test_the_gap_that_is_planned_is_the_one_a_look_tests():
     skewness = cubes / (0.9 * 0.2 * 0.8 + 0.1 * 0.3 * 0.7) ** 1.5
     assert compared < 2700
     assert gap_skewness(skewness, 300, compared) == pytest.approx(0.04, rel=1e-2)
-    error = math.sqrt(0.3 * 0.7 / 300 + 0.9**2 * 0.2 * 0.8 / compared)
+    error = math.sqrt(0.3 * 0.7 / 300 + control * 0.2 * 0.8 / compared)
     [end] = ends(0.10, 1)
     assert (found.n_treatment, found.n_total) == (300, 3000)
-    assert found.power == pytest.approx(special.ndtr((0.3 - 0.9 * 0.2) / error - end), rel=1e-4)
+    assert found.power == pytest.approx(special.ndtr(gap / error - end), rel=1e-4)
 
 
 @pytest.mark.parametrize(("lift", "spread"), [(0.3, 1.3), (-0.03, 1.0)])
@@ -401,3 +408,15 @@ def test_segments_are_left_out_together_with_their_column():
     assert "sequential=" in caught.value.route
     plain = incr.Sequential(method="asymptotic")
     assert incr.sample_size(MEAN, declared.replace(by=None, sequential=plain), lift=0.1).n_total
+
+
+def test_a_margin_above_the_average_under_looks_has_no_smallest_effect():
+    """A look leaves skewed units out, so the power of such a margin is not a curve to search."""
+    guard = incr.mean("y", role="guardrail", better="higher", margin_diff=25.0)
+    declared = spec(guard, looks=1, design=incr.Randomized(**HALVES))
+    baseline = incr.Baseline.mean(20.0, 20.0, skewness=2.0)
+    sizes = {"n_control": 50, "n_treatment": 20}
+    with pytest.raises(incr.Unsupported) as refused:
+        incr.mde(baseline, declared, **sizes, power=0.966)
+    assert refused.value.field == "margin_diff"
+    assert 0 < incr.power(baseline, declared, **sizes).power < 1

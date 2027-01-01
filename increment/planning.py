@@ -9,6 +9,8 @@ Section numbers are those of docs/development/methods/planning.md.
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
+from decimal import ROUND_FLOOR, Context
+from fractions import Fraction
 from typing import Any, NoReturn, TypedDict, Unpack
 
 from increment import _units, exact_power
@@ -328,7 +330,9 @@ class Plan:
     arm: str | None = None  # with several treatment arms, the smallest, which `n_treatment` counts
     other_arms: Mapping[str, int] = field(default_factory=dict, hash=False)  # the others' units
     lift: float
+    diff: float | None = None  # the lift in the metric's units, for a test on the difference
     margin_lift: float | None = None  # the margin that the metric is tested against
+    margin_diff: float | None = None  # the same, in the metric's units
     power: float
     alpha: float  # the level of this metric's test, after sharing with others
     alternative: str
@@ -355,7 +359,7 @@ class Plan:
     def __repr__(self) -> str:
         """The units of the whole experiment, then those of its arms and whatever else there is."""
         names = ["n_total", "n_expected", "n_control", "n_treatment", "arm", "other_arms", "lift"]
-        names += ["margin_lift", "power", "alpha", "alternative"]
+        names += ["diff", "margin_lift", "margin_diff", "power", "alpha", "alternative"]
         names += ["clusters_control", "clusters_treatment", "eligible_control"]
         names += ["eligible_treatment", "sequential", "set_by", "pilot_units", "pilot_clusters"]
         held = {name: getattr(self, name) for name in names}
@@ -364,7 +368,7 @@ class Plan:
             for name, value in held.items()
             if value not in (None, {})
         }
-        no_effect = self.margin_lift is not None and not self.lift
+        no_effect = (self.margin_lift, self.margin_diff) != (None, None) and not self.lift
         # A 5 typed for 5% is seen at once.
         texts["lift"] += f" ({'no true effect' if no_effect else percent(self.lift)})"
         if self.n_expected is not None:  # an experiment with looks can stop before its last unit
@@ -398,6 +402,7 @@ class Request:
     cycles: object = None
     lift: float | None = None  # at most one of the two, and none for "effect"
     diff: float | Mapping[str, float] | None = None  # by treatment arm for a switchback only
+    typed: tuple[str, float] | None = None  # the keyword as given and its value, for a message
     power: float | None = None  # the power asked for; None for "power"
     metric: Metric | None = None  # None when asked without a spec
     spec: Spec
@@ -656,11 +661,11 @@ def _effect(
             route = f"diff=<a number above {-baseline.average:g}>"
             reason = "it is added to control's average, which has to stay above 0"
             refuse("out_of_range", field="diff", value=diff, route=route, reason=reason)
-        return {"lift": lift_of(diff, baseline.average)}
+        return {"lift": lift_of(diff, baseline.average), "typed": ("diff", diff)}
     lift = check_number("lift", lift, above=-1.0)
     if lift > MOST_LIFT:
         refuse("out_of_range", field="lift", value=lift, route=f"lift=<at most {MOST_LIFT:g}>")
-    return {"lift": lift}
+    return {"lift": lift, "typed": ("lift", lift)}
 
 
 def _sizes(
@@ -724,6 +729,22 @@ def _unit(words: Sequence[str], function: str) -> object:
     return None if word is None else _units.require(word, function)
 
 
+def _check_margin_average(request: Request) -> None:
+    """Refuse a smallest effect where a margin on the difference is above the average.
+
+    Past the average, treatment's spread moves with the effect in a way the search does not
+    follow, so no smallest effect is reported; `incr.power` still answers for no effect.
+    """
+    metric = request.metric
+    if metric is None or metric.margin_diff is None or metric.kind == "conversion":
+        return
+    if not isinstance(request.baseline, Baseline) or metric.margin_diff <= request.baseline.average:
+        return
+    route = "incr.power with the same baseline, spec and arm sizes and no lift="
+    reason = "an average this small against the margin does not say how the spread moves"
+    refuse("unsupported", field="margin_diff", value=metric.margin_diff, route=route, reason=reason)
+
+
 def _answer(request: Request) -> Plan:
     """The plan, from the unit that serves the request or from this module."""
     words = [request.baseline.kind, request.spec.design.kind]
@@ -753,6 +774,7 @@ def answer(request: Request, model: PlannedTest) -> Plan:
         shift = _shift(model, request)
         found = exact_power.power(arms, shift) if model.counted else arms.power(shift)
         return plan_for(request, arms, request.lift, found)
+    _check_margin_average(request)
     try:
         lift, found = (
             exact_power.smallest_effect(arms) if model.counted else Effects(arms).smallest()
@@ -769,18 +791,15 @@ def model_for(request: Request) -> PlannedTest:
     if metric is not None:
         baseline = replace(baseline, kind=metric.kind)
         _check_fit(baseline, metric, spec)
-    if test.scale == "diff":
-        margin = metric.margin_diff
-        route = written(metric, f"margin_lift={margin / baseline.average:.6g}")
-        route += ", in the spec that you analyse with too, or metric=<another one>"
-        reason = "the analysis tests this margin whatever the size, but it cannot be sized yet"
-        refuse("unsupported", field="margin_diff", value=margin, route=route, reason=reason)
+    on_difference = test.scale == "diff"
     rate, adjusted = baseline.kind == "conversion", bool(baseline.rho)
     prior = method = None
     if metric is not None:
         adjusted, prior, method = adjusted or metric.adjusted, metric.prior, metric.method
     clustered = baseline.cluster_size is not None
     by_counts = rate and not (clustered or adjusted or baseline.absorbed)
+    if on_difference:
+        _check_difference(baseline, metric)
     if method == "exact" and (prior is not None or not by_counts):
         route = f"{written(metric)} without method="
         reason = "the exact test takes no prior and no absorbed factor"
@@ -794,19 +813,55 @@ def model_for(request: Request) -> PlannedTest:
         eligible=baseline.eligible,
         cluster_size=baseline.cluster_size or 1.0,
         taking_part=baseline.clusters_eligible or 1.0,
-        guarded=by_design and not (clustered or baseline.absorbed or by_counts),
+        # A margin on the difference has its verdict also where the lift is withheld.
+        guarded=by_design and not (clustered or baseline.absorbed or by_counts or on_difference),
         counted=(method or "auto") if by_counts and prior is None else None,
         test=test,
         target=request.power or 0.8,
         share=request.share,
-        moves=not rate,
+        moves=not (rate or on_difference),
+        # On the difference a decrease keeps the spread of a mean or a ratio. A rate's null lies
+        # within 0 and 1, where a larger rate is always further from it in standard errors.
+        rising=on_difference,
     )
-    if rate and model.treated_rate(0.0, test.null) > 1:
-        route = written(metric, f"margin_lift=<at most {1.0 / model.average - 1.0:.6g}>")
+    null_rate = model.treated_rate(0.0, model.null_lift) if rate else 0
+    if not 0 <= null_rate <= 1:
         reason = "the margin allows a rate above 1"
-        value = metric.margin_lift
-        refuse("out_of_range", field="margin_lift", value=value, route=route, reason=reason)
+        rate_written = model.treated_rate(0.0)  # control's, in decimals as typed
+        if not on_difference:
+            field, most = "margin_lift", 1 / rate_written - 1
+        elif null_rate > 1:
+            field, most = "margin_diff", 1 - rate_written
+        else:
+            field, most = "margin_diff", rate_written
+            reason = f"a rate of {model.average:g} cannot fall by {metric.margin_diff:g}, "
+            reason += "so nothing could fail this margin"
+        route = written(metric, f"{field}=<at most {_rounded_down(most)}>")
+        value = getattr(metric, field)
+        refuse("out_of_range", field=field, value=value, route=route, reason=reason)
     return model
+
+
+def _rounded_down(limit: Fraction) -> str:
+    """A limit in six digits, never past it: the number that a route names has to be accepted."""
+    down = Context(prec=6, rounding=ROUND_FLOOR)
+    return f"{float(down.divide(limit.numerator, limit.denominator)):.6g}"
+
+
+def _check_difference(baseline: Baseline, metric: Metric) -> None:
+    """Refuse the margins on the difference that cannot be sized."""
+    if metric.prior is not None:
+        route = f"{written(metric)} without prior="
+        reason = "a margin on the difference is not sized for a posterior"
+        refuse("unsupported", field="prior", value=metric.prior, route=route, reason=reason)
+    if baseline.uptake < 1.0:
+        route = "a baseline without uptake="
+        reason = "a margin on the difference is not sized for an encouragement"
+        refuse("unsupported", field="uptake", value=baseline.uptake, route=route, reason=reason)
+    if not math.isfinite(metric.margin_diff / baseline.average):
+        route = written(metric, "margin_diff=<a smaller loss in its units>")
+        value = metric.margin_diff
+        refuse("not_representable", field="margin_diff", value=value, route=route)
 
 
 def _check_fit(baseline: Baseline, metric: Metric, spec: Spec) -> None:
@@ -846,14 +901,18 @@ def _size(
     lift = request.lift
     toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
     if not shift.distance * toward > 0.0:
-        null = f"{model.test.null:g}"
-        reason = f"the test asks whether the lift is away from {null}, and this one is not"
-        route = f"lift=<a number other than {null}>"
+        field, value = request.typed or ("lift", lift)
+        null = model.test.null
+        if (field == "diff") != (model.test.scale == "diff"):
+            null = null * model.average if field == "diff" else null / model.average
+        word = "difference" if field == "diff" else "lift"
+        reason = f"the test asks whether the {word} is away from {null:g}, and this one is not"
+        route = f"{field}=<a number other than {null:g}>"
         if model.test.side != "two-sided":
             way = "above" if model.test.side == "greater" else "below"
-            reason = f"the test looks for a lift {way} {null}"
-            route = f"lift=<a number {way} {null}>"
-        refuse("conflicting_option", field="lift", value=lift, route=route, reason=reason)
+            reason = f"the test looks for a {word} {way} {null:g}"
+            route = f"{field}=<a number {way} {null:g}>"
+        refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
     if model.counted and model.average * (1.0 + lift * model.uptake) <= 0.0:
         found = None
     elif model.counted:
@@ -913,7 +972,8 @@ def plan_for(
     request: Request, arms: SizedPlan, lift: float, found: float | exact_power.Power
 ) -> Plan:
     """The answer with the counts a user can act on."""
-    baseline, null = request.baseline, request.test.null
+    baseline, margin = request.baseline, abs(request.test.null) or None
+    on_difference = request.test.scale == "diff"
     clusters = arms.clusters or (None, None)
     some = arms.model.eligible < 1.0
     eligible = map(round, arms.analysed) if some else (None, None)
@@ -925,7 +985,9 @@ def plan_for(
         arm=request.arm,
         other_arms={arm: _beside(arms.n_treatment, one) for arm, one in request.others.items()},
         lift=lift,
-        margin_lift=abs(null) or None,
+        diff=lift * arms.model.average if on_difference else None,
+        margin_lift=None if on_difference else margin,
+        margin_diff=margin if on_difference else None,
         power=found.power if isinstance(found, exact_power.Power) else found,
         alpha=request.test.level,
         alternative=request.test.side,
@@ -941,7 +1003,7 @@ def plan_for(
 def refuse_effect(request: Request, lost: NoEffect) -> NoReturn:
     """Say why arms of these sizes have no smallest effect (§6)."""
     route = "larger n_control= and n_treatment= or power=<a lower one>"
-    if lost.reason == "at_or_below_null_power":
+    if lost.reason in ("at_or_below_null_power", "at_or_below_margin_power"):
         route = f"power=<above {lost.details['reached']:.4g}>"
     details = {"reason": lost.reason, **lost.details}
     refuse(

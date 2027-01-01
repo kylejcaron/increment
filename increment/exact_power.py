@@ -60,9 +60,18 @@ class _OneSide:
     """
 
     def __init__(
-        self, n: int, m: int, null: float, tail: float, large: int | None, *, from_control: bool
+        self,
+        n: int,
+        m: int,
+        scale: str,
+        null: float,
+        tail: float,
+        large: int | None,
+        *,
+        from_control: bool,
     ) -> None:
         self.n, self.m, self.null, self.tail, self.large = n, m, null, tail, large
+        self.scale = scale
         self.from_control = from_control  # the first arm is control
         self.arms = Counts(0, n, 0, m)
         self.critical = exact.score(tail)
@@ -92,16 +101,26 @@ class _OneSide:
             found[large] -= beyond[np.clip(by_exact[large], start, stop)] - beyond[stop]
         return float(of_i @ found)
 
+    def of_first(self, rate: np.ndarray | float) -> np.ndarray | float:
+        """The first arm's rate that the null takes to this rate of the second."""
+        return rate - self.null if self.scale == "diff" else rate / (1.0 + self.null)
+
     def _far(self, i: np.ndarray, j: np.ndarray) -> np.ndarray:
-        return exact.far(i, j, self.arms, "lift", self.null)
+        return exact.far(i, j, self.arms, self.scale, self.null)
 
     def _usual(self, i: np.ndarray, j: np.ndarray) -> np.ndarray:
         """Whether the usual test rejects; asked only of large counts."""
         n, m = self.n, self.m
         j = np.clip(j, 1.0, m - 1.0)
-        first, second = (n - i) / (i * (n - 1.0)), (m - j) / (j * (m - 1.0))
+        if self.scale == "diff":
+            first = i / n * (1.0 - i / n) / (n - 1.0)
+            second = j / m * (1.0 - j / m) / (m - 1.0)
+            gap = j / m - i / n - self.null
+        else:
+            first, second = (n - i) / (i * (n - 1.0)), (m - j) / (j * (m - 1.0))
+            gap = np.log((j / m) / (i / n)) - math.log1p(self.null)
         df = (first + second) ** 2 / (first**2 / (n - 1.0) + second**2 / (m - 1.0))
-        z = (np.log((j / m) / (i / n)) - math.log1p(self.null)) / np.sqrt(first + second)
+        z = gap / np.sqrt(first + second)
         return special.stdtr(df, -z) < self.tail
 
     def _by_exact(self, i: np.ndarray) -> np.ndarray:
@@ -142,19 +161,28 @@ class _Edge:
 
     def __init__(self, side: _OneSide, counts: np.ndarray, width: float) -> None:
         self.side, self.counts, self.width = side, counts, width
-        n, m, times = side.n, side.m, 1.0 + side.null
+        n, m = side.n, side.m
         # All rates that a table near the edge allows, at these counts of the first arm.
         a, b = exact.allowed(int(counts[0]), n)[0], exact.allowed(int(counts[-1]), n)[1]
-        j = exact.likely(m, exact.treated(np.array([a, b]), "lift", side.null))
+        j = exact.likely(m, exact.treated(np.array([a, b]), side.scale, side.null))
         first, last = self._places(counts, j)
         c = exact.allowed(int(j[min(first.min(), j.size - 1)]), m)[0]
         d = exact.allowed(int(j[min(last.max(), j.size - 1)]), m)[1]
-        low, high = max(a, c / times), min(b, d / times)
-        self.rates = exact.line(side.arms, "lift", side.null, low, max(low, high), FINER)
+        low, high = max(a, side.of_first(c)), min(b, side.of_first(d))
+        self.rates = exact.line(side.arms, side.scale, side.null, low, max(low, high), FINER)
         # All tables that such rates give.
         likely = exact.likely(n, self.rates)
         self.i = np.arange(min(likely[0], counts[0]), max(likely[-1], counts[-1]) + 1.0)
-        self.j = exact.likely(m, exact.treated(self.rates, "lift", side.null))
+        self.j = exact.likely(m, exact.treated(self.rates, side.scale, side.null))
+        # On the difference with few units, one table is much of the power and its chance can turn
+        # at an end of its allowed rates: the grid holds those ends, as the analysis tries them.
+        # Elsewhere nearest-rate rounding can pass an end: later.md row 32.
+        self.with_ends = side.scale == "diff" and n * m <= exact.WHOLE
+        if self.with_ends:
+            of_j = (side.of_first(end) for end in exact.allowed(self.j.astype(int), m))
+            ends = np.concatenate([*exact.allowed(self.i.astype(int), n), *of_j])
+            ends = ends[(ends > self.rates[0]) & (ends < self.rates[-1])]
+            self.rates = np.union1d(self.rates, ends)
         self.first, self.last = self._places(self.i, self.j)
         size = self.last - self.first
         if size.sum() > MOST_TABLES:
@@ -190,20 +218,23 @@ class _Edge:
     def _allowed(self, i: np.ndarray, j: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The places of the first and the last rate of the grid that each table allows."""
         side, ends = self.side, []
-        for counts, n, times in ((i, side.n, 1.0), (j, side.m, 1.0 + side.null)):
+        for counts, n in ((i, side.n), (j, side.m)):
             known, back = np.unique(counts, return_inverse=True)
-            ends.append([end[back] / times for end in exact.allowed(known, n)])
+            ends.append([end[back] for end in exact.allowed(known, n)])
         (a, b), (c, d) = ends
-        low, high = np.maximum(a, c), np.minimum(b, d)
+        low, high = np.maximum(a, side.of_first(c)), np.minimum(b, side.of_first(d))
         middle = (self.rates[1:] + self.rates[:-1]) / 2.0  # to the nearest rate
         first, last = np.searchsorted(middle, low), np.searchsorted(middle, high)
+        if self.with_ends:  # no rate past an end, where the grid holds the end itself
+            some = low <= high
+            first = np.where(some, np.searchsorted(self.rates, low), first)
+            last = np.where(some, np.searchsorted(self.rates, high, side="right") - 1, last)
         return first, np.maximum(first, last)
 
     def _ranked(self) -> list[tuple[np.ndarray, np.ndarray]]:
         """The tables' ranks in the two orders, and how many ranks each rate lets the test reject."""
         side, i, j = self.side, self.i[self.rows], self.j[self.places]
         ranks = [_ranks(side._far(i, j)), _ranks(self._approximate(i, j))]
-        orders = [np.argsort(rank, kind="stable") for rank in ranks]
         reached = [np.empty(self.rates.size, dtype=int) for _ in ranks]
         limit = (side.tail - exact.UNSEEN) / exact.ROOM
         most = max(TOGETHER, AT_ONCE // max(self.rows.size, 1))
@@ -212,13 +243,20 @@ class _Edge:
             here = exact.likely(side.n, rates)
             start, stop = (int(at) for at in np.searchsorted(self.i, (here[0], here[-1] + 1.0)))
             of_i = exact.chances(self.i[start:stop], side.n, rates)
-            of_j = exact.chances(self.j, side.m, exact.treated(rates, "lift", side.null))
+            # A count of the second arm that these rates cannot give adds nothing.
+            treated = exact.treated(rates, side.scale, side.null)
+            there = exact.likely(side.m, treated)
+            low, high = (int(at) for at in np.searchsorted(self.j, (there[0], there[-1] + 1.0)))
+            of_j = exact.chances(self.j[low:high], side.m, treated)
             beyond = np.pad(np.cumsum(of_j[:, ::-1], axis=1)[:, ::-1], ((0, 0), (0, 1)))
-            surely = np.einsum("ij,ij->i", of_i, beyond[:, self.last[start:stop]])
+            to = np.clip(self.last[start:stop] - low, 0, high - low)
+            surely = np.einsum("ij,ij->i", of_i, beyond[:, to])
             first, last = np.searchsorted(self.rows, (start, stop))
-            for rank, order, into in zip(ranks, orders, reached, strict=True):
-                tables = order[(order >= first) & (order < last)]
-                row, place = self.rows[tables] - start, self.places[tables]
+            places = self.places[first:last]
+            near = first + np.flatnonzero((places >= low) & (places < high))
+            for rank, into in zip(ranks, reached, strict=True):
+                tables = near[np.argsort(rank[near], kind="stable")]
+                row, place = self.rows[tables] - start, self.places[tables] - low
                 step = max(1, AT_ONCE // max(tables.size, 1))
                 for at in range(0, some.size, step):
                     part = slice(at, at + step)
@@ -231,15 +269,21 @@ class _Edge:
         """The approximate end of each table, by secants from the null; in standard errors."""
         side = self.side
         q, p = (i + 0.5) / (side.n + 1.0), (j + 0.5) / (side.m + 1.0)
-        error = np.sqrt((1.0 - q) / (side.n * q) + (1.0 - p) / (side.m * p))
-        before = np.full(i.size, math.log1p(side.null))
+        # The search is on the difference itself, or on the logarithm of the ratio of the rates.
+        if side.scale == "diff":
+            error = np.sqrt(q * (1.0 - q) / side.n + p * (1.0 - p) / side.m)
+            start, limit, effect = side.null, 1.0, np.asarray
+        else:
+            error = np.sqrt((1.0 - q) / (side.n * q) + (1.0 - p) / (side.m * p))
+            start, limit, effect = math.log1p(side.null), math.inf, np.expm1
+        before = np.full(i.size, start)
         above = side._far(i, j) - side.critical
-        at = before + above * error
+        at = np.clip(before + above * error, -limit, limit)
         for _ in range(12):
-            now = exact.far(i, j, side.arms, "lift", np.expm1(at)) - side.critical
+            now = exact.far(i, j, side.arms, side.scale, effect(at)) - side.critical
             slope = np.divide(now - above, at - before, out=-1.0 / error, where=at != before)
             step = np.clip(now / np.minimum(slope, -0.2 / error), -2.0 * error, 2.0 * error)
-            before, above, at = at, now, at - step
+            before, above, at = at, now, np.clip(at - step, -limit, limit)
             if (abs(step) <= 1e-12 * error).all():
                 break
         return at / np.median(error)
@@ -279,9 +323,9 @@ class _CountedPlan:
         if self.model.counted == "auto":
             self.large = max(DENSE[0], math.ceil(DENSE[1] * critical(test.tail, None) ** 4))
         self.answers = exact.resolves(Counts(0, n_c, 0, n_t), test.tail)
-        tail, back = test.tail, exact.turned(test.null, "lift")
-        self.greater = _OneSide(n_c, n_t, test.null, tail, self.large, from_control=True)
-        self.less = _OneSide(n_t, n_c, back, tail, self.large, from_control=False)
+        tail, scale, back = test.tail, test.scale, exact.turned(test.null, test.scale)
+        self.greater = _OneSide(n_c, n_t, scale, test.null, tail, self.large, from_control=True)
+        self.less = _OneSide(n_t, n_c, scale, back, tail, self.large, from_control=False)
 
     def treated(self, shift: Shift) -> float:
         """Treatment's true rate."""
@@ -463,10 +507,15 @@ def smallest_size(
     last = _last_served(model)
     low = crossing(model.least - 1, max(_start(model, lift, shift), model.least))
     # Lattices of counts lift one size and let the next fall: up to the first with a run behind it.
-    # No such run ends before the crossing, as the size just below that lacks the power.
+    # No such run ends before the crossing. A run is asked from its end back: one answered without
+    # the power moves it past that size, as fewer units have an answer too, up to `last`.
     high = low
     while low is not None and high <= low + NEXT and high <= MOST_ASSIGNED:
-        if enough(high):
+        end = min(low + NEXT, MOST_ASSIGNED)
+        back = next((n for n in range(end, high, -1) if not enough(n)), high)
+        if high < back <= last and found(back) is not None:
+            low = high = back + 1
+        elif enough(high):
             high += 1
         elif answered(high):
             low = high = high + 1

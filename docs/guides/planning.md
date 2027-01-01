@@ -28,7 +28,7 @@ Plan(n_total=27980, n_control=22384, n_treatment=5596, lift=0.05 (+5%), power=0.
      alternative='two-sided')
 ```
 
-`n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse.
+`n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse. For a guardrail, `incr.mde` gives the largest harm that still passes as often as asked, where `better=` says which way is a harm.
 
 **What a plan rests on.** An increase is planned as one that multiplies every value, so that the spread grows with it; a decrease keeps today's spread. Read from data, the spread of a mean is raised a little for what a pilot cannot know, and a rate is taken as measured. A plan prints how many users it rests on (`pilot_units=`). It carries the note `small_pilot` when they are too few, or when a few of them hold most of the value, and `plan.notes` says between which sizes the right one lies. With `missing="skip"` a plan counts everyone you enroll, and `eligible_control=` those with a value.
 
@@ -43,7 +43,7 @@ spec = incr.Spec(
     metrics=[
         incr.mean("revenue", role="primary", better="higher"),
         incr.conversion("purchased", role="primary", better="higher"),
-        incr.conversion("refunded", role="guardrail", better="lower", margin_lift=0.30),
+        incr.conversion("refunded", role="guardrail", better="lower", margin_diff=0.01),
     ],
 )
 incr.sample_size(
@@ -54,8 +54,8 @@ incr.sample_size(incr.Baseline.conversion(0.031), spec, metric="refunded")  # to
 ```text
 Plan(n_total=44976, n_control=22488, n_treatment=22488, lift=0.03 (+3%), power=0.8, alpha=0.025,
      alternative='two-sided', pilot_units=20000)
-Plan(n_total=11346, n_control=5673, n_treatment=5673, lift=0.0 (no true effect), margin_lift=0.3,
-     power=0.8001, alpha=0.05, alternative='less')
+Plan(n_total=7516, n_control=3758, n_treatment=3758, lift=0.0 (no true effect), diff=0.0,
+     margin_diff=0.01, power=0.8004, alpha=0.05, alternative='less')
 ```
 
 **Whole stores.** When stores are assigned, name the arms and the cluster, so that the pilot shows how much stores differ:
@@ -84,7 +84,7 @@ Plan(n_total=138854, n_control=69427, n_treatment=69427, lift=0.05 (+5%), power=
 
 `icc` says how alike the users of one store are; what counts is the number of stores, more than of users. With few stores in the pilot the answer is rough. It more often asks for too many than for too few, because the spread is raised for what a small pilot cannot know. A plan from fewer than 30 stores carries the note `small_pilot`, and `plan.notes` says how far off it can be.
 
-A guardrail with `margin_diff=` cannot be sized yet. The analysis tests it at any size; only the planning is missing. Do not size it as the `margin_lift=` that equals it: that is another test, and for refunds of 3.1% with one point to spare it asks for nearly twice the users needed.
+The refund guardrail is sized for the test of the difference; the same loss written as a `margin_lift=` is another test with another size, and a plan with `margin_diff=` shows its effect as `diff` too, in the metric's units.
 
 **A monitored experiment.** With looks in the spec you get two sizes: the most you may need, and what you will need on average because you may stop early.
 
