@@ -545,7 +545,7 @@ def mostly_zero_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measur
 ZERO_POWER = Figure(
     GUIDE,
     "90% zeros, 4 of 5 treated, power of the planned size, own schedules",
-    "0.80",
+    "0.77",
     near="90% zeros and 4 of 5",
     also=((LATER, ZEROS),),
     tried="25 stores, each on its own schedule, plan claims 86%: how often is the effect found?",

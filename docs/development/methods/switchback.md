@@ -117,7 +117,7 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 
 ### 2.6 The test over the schedules (`increment/switchback/redraw.py`)
 
-It serves means and conversions without a covariate, under paired orders or a fixed count, with at most `LARGE = 1000` draws.
+It serves means and conversions without a covariate, under paired orders or a fixed count, with at most `LARGE = 1000` draws. Their `method` reads `switchback_unit_schedule` or `switchback_block_schedule`, not the labels of §3.
 
 - **The test of an effect `d`.** Take `d` out of the windows that were treated. Redraw the schedule, put `d` back where the redraw treats, and compute the statistic `t` of §2.1 for the effect `d` again. `p(d)` is the chance of a schedule whose `t` is at least as far out as that of the schedule that ran. Only schedules that the analysis accepts count (§2.2). With at most 4,096 schedules all are listed, each with its chance under the law; else 9,999 are drawn from a fixed seed, and `p = (1 + hits) / (1 + draws)`.
 - **Why it holds.** Under the effect `d` the values without it do not depend on the schedule, so the schedule that ran is one draw of the law among the others, whatever the noise. This assumes one effect, the same in every window.
@@ -183,6 +183,8 @@ One slope per arm, shared by all series. A lone series needs 3 windows per arm (
 ## 4. From estimate to row
 
 ### 4.1 Interval (level `α` of §4.4; `q = t_q(α/2, dof)` two-sided, `t_q(α, dof)` one-sided)
+
+Rows tested over the schedules start from these ends and go outward (§2.6).
 
 | Row | Bounds | One-sided plan shows | Cite |
 |---|---|---|---|
