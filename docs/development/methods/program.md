@@ -33,7 +33,7 @@ The code applies these rules in order:
 
 1. An observational design leaves the experiment out on both scales (`not_randomized`); any design other than randomized or a switchback (an encouragement, an interleaving) does the same with `other_design`, since it measures another effect than giving the change to everyone and its difference is not averaged with ordinary experiments.
 2. A sample ratio mismatch leaves the experiment out: `allocation_mismatch`, or `trigger_mismatch` where the sample ratio's reason is `triggered` (`mismatch_code` in `increment/sample_ratio.py`).
-3. A row with looks is read plain. A scale with no point keeps the row's own reason only where its arms give no estimate on that scale; where they give one, the arms' estimate is used. A long-term metric is left out (`shared_index`).
+3. A row with looks is read plain. Where its arms give no estimate on a scale, that scale has the plain reading's reason, or the row's own reason when the row has no point on either scale. A long-term metric is left out (`shared_index`).
 4. Any other row: a scale with no estimate keeps its own reason where it has one, else `no_error_on_scale`. A long-term metric is left out (`shared_index`). A covariate with uneven arms is read plain; otherwise the row is read as estimated.
 
 **Degrees of freedom.** A row read as estimated keeps its own `df` on the scale it shows. On the other scale it takes Welch's `df` from the arms' errors and counts (for a lift, from the relative errors) where it has them, else its own `df`. A plain read, monitored or with uneven covariate arms, takes Welch's `df` from the arms on both scales.
