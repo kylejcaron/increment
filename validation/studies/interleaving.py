@@ -7,7 +7,7 @@ import numpy as np
 import polars as pl
 
 import increment as incr
-from validation._report import Figure, Measured, Section, share, study
+from validation._report import Figure, Measured, Section, Study, share
 
 PAGE = "docs/guides/interleaving.md"
 POOL, CHUNK = 100_000, 10_000  # users credited once per case; chunks bound memory
@@ -31,13 +31,6 @@ class World:
     orders: float = 1.0  # multiplier on the chance that a click of new's leads to an order
     delays: tuple[float, float] = (1.0, 1.0)  # mean days to an order after current's click, new's
     bought: float = 0.2  # share of clicked items bought anyway, once, at a random time
-
-
-EQUAL = World()
-MORE_CLICKS = World(clicks=1.3, orders=1 / 1.3)
-ALONE = World(clicks=1.3, orders=1 / 1.3, bought=0.0)
-SLOW = World(orders=1.3, delays=(7.0, 7.0))
-NEW_SLOW = World(orders=1.3, delays=(1.0, 7.0))
 
 
 def _time(days: np.ndarray) -> np.ndarray:
@@ -125,98 +118,72 @@ def _finding(orders: np.ndarray) -> str:
     return row.finding
 
 
-def _shares(
-    world: World, runs: int, rng: np.random.Generator, case: str, *named: str
-) -> dict[str, Measured]:
-    """Share of experiments whose finding is one of `named`, per limit."""
-    pool = _pool(rng, world)
-    hits = dict.fromkeys(LIMITS, 0)
-    for _ in range(runs):
-        pick = rng.choice(POOL, EXPERIMENT, replace=False)
-        for name in LIMITS:
-            hits[name] += _finding(pool[name][:, pick]) in named
-    return {f"{case} {name}": share(count, runs) for name, count in hits.items()}
+WRONG = "too high: don't trust it"
 
 
-def _figures(
-    case: str,
+def _study(
+    name: str,
+    world: World,
     claim: str,
     shown: tuple[str, ...],
     right: str,
     verdict: tuple[str, ...],
+    found: tuple[str, ...] = ("better",),
     near: str = "",
-) -> dict[str, Figure]:
-    """One figure per limit, in the limit's row of the page's table or beside the words `near`."""
-    return {
-        f"{case} {name}": Figure(
+) -> Study:
+    """How often the finding is one of `found`, per limit: each figure is in the limit's row of the
+    page's table, or beside the words `near`."""
+    figures = {
+        f"{name} {limit}": Figure(
             PAGE,
-            f"{claim}, limit {name}",
+            f"{claim}, limit {limit}",
             shown[i],
-            near=near or f"| {name} |",
-            tried=f"{claim} (limit: {name})",
+            near=near or f"| {limit} |",
+            tried=f"{claim} (limit: {limit})",
             right=right,
             verdict=verdict[i],
         )
-        for i, name in enumerate(LIMITS)
+        for i, limit in enumerate(LIMITS)
     }
 
+    def simulate(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+        pool = _pool(rng, world)
+        hits = dict.fromkeys(LIMITS, 0)
+        for _ in range(runs):
+            pick = rng.choice(POOL, EXPERIMENT, replace=False)
+            for limit in LIMITS:
+                hits[limit] += _finding(pool[limit][:, pick]) in found
+        return {f"{name} {limit}": share(count, runs) for limit, count in hits.items()}
 
-WRONG = "too high: don't trust it"
+    return Study(name, RUNS, 0, figures, simulate)
 
 
-@study(
-    runs=RUNS,
-    figures=_figures(
-        "equal", "Equal rankers: how often does either win?", ("6%", "5%", "5%"), "5%",
-        ("right",) * 3,
+CASES = (
+    _study(
+        "equal", World(), "Equal rankers: how often does either win?",
+        ("6%", "5%", "5%"), "5%", ("right",) * 3, found=("better", "worse"),
     ),
-)  # fmt: skip
-def equal_rankers(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return _shares(EQUAL, runs, rng, "equal", "better", "worse")
-
-
-@study(
-    runs=RUNS,
-    figures=_figures(
-        "clicks", "New only draws more clicks: how often does it win?", ("97%", "53%", "7%"),
-        "2.5%", (WRONG,) * 3,
+    _study(
+        "clicks", World(clicks=1.3, orders=1 / 1.3),
+        "New only draws more clicks: how often does it win?",
+        ("97%", "53%", "7%"), "2.5%", (WRONG,) * 3,
     ),
-)  # fmt: skip
-def more_clicks(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return _shares(MORE_CLICKS, runs, rng, "clicks", "better")
-
-
-@study(
-    runs=RUNS,
-    figures=_figures(
-        "alone", "The same, and no order comes anyway: how often does new win?", ("2%",) * 3,
-        "2.5%", ("right",) * 3, near="drew more clicks and nothing else",
+    _study(
+        "alone", World(clicks=1.3, orders=1 / 1.3, bought=0.0),
+        "The same, and no order comes anyway: how often does new win?",
+        ("2%",) * 3, "2.5%", ("right",) * 3, near="drew more clicks and nothing else",
     ),
-)  # fmt: skip
-def alone(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return _shares(ALONE, runs, rng, "alone", "better")
-
-
-@study(
-    runs=RUNS,
-    figures=_figures(
-        "slow", "New is better, all orders take a week: how often does it win?",
+    _study(
+        "slow", World(orders=1.3, delays=(7.0, 7.0)),
+        "New is better, all orders take a week: how often does it win?",
         ("93%", "87%", "33%"), "often", ("found", "found", "mostly missed"),
     ),
-)  # fmt: skip
-def slow_orders(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return _shares(SLOW, runs, rng, "slow", "better")
-
-
-@study(
-    runs=RUNS,
-    figures=_figures(
-        "loses", "New is better, only its orders take a week: how often does it lose?",
-        ("0%", "80%", "100%"), "0%", ("right", WRONG, WRONG),
+    _study(
+        "loses", World(orders=1.3, delays=(1.0, 7.0)),
+        "New is better, only its orders take a week: how often does it lose?",
+        ("0%", "80%", "100%"), "0%", ("right", WRONG, WRONG), found=("worse",),
     ),
 )  # fmt: skip
-def new_slow_orders(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
-    return _shares(NEW_SLOW, runs, rng, "loses", "worse")
 
 
 SECTIONS = (
@@ -225,6 +192,6 @@ SECTIONS = (
         "We made up {runs} experiments of 2,000 users per case, drawn from a pool of 100,000. "
         "Each user made 6 visits in 28 days, and but for one case buys a fifth of what they "
         "click anyway.",
-        (equal_rankers, more_clicks, alone, slow_orders, new_slow_orders),
+        CASES,
     ),
 )

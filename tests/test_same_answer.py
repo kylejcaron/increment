@@ -20,6 +20,7 @@ import pytest
 
 import increment as incr
 
+from .test_interleaving_credit import CLICKS, ORDERS, SHOWN
 from .warehouse_support import connect
 
 N = 160
@@ -357,50 +358,10 @@ def test_a_stored_interleaved_table_that_cannot_be_read_is_refused(con):
 
 @pytest.mark.integration
 def test_logs_in_a_warehouse_are_credited_as_dataframes_are(con):
-    def minute(m):
-        return datetime(2026, 1, 1, 0, m)
-
-    shown = pl.DataFrame(
-        {
-            "user": ["u1"] * 4 + ["u2"] * 4,
-            "request": ["r1"] * 8,
-            "item": ["a", "b", "c", "d"] * 2,
-            "position": [0, 1, 2, 3] * 2,
-            "ranker": ["current", "new", "new", None, "new", "current", "current", None],
-            "pair": [0, 0, 1, None] * 2,
-        }
+    tables = {"shown": SHOWN, "clicks": CLICKS, "orders": ORDERS}
+    stored = {name: con.create_table(name, one.to_arrow()) for name, one in tables.items()}
+    there, here = (
+        incr.interleaving.credit(logs.pop("shown"), logs, unit="user") for logs in (stored, tables)
     )
-    clicks = pl.DataFrame(
-        {
-            "user": ["u1", "u1", "u2", "u2"],
-            "request": ["r1", "r1", "r1", "r9"],
-            "item": ["a", "d", "b", "a"],
-            "time": [minute(1), minute(2), minute(1), minute(2)],
-        }
-    )
-    orders = pl.DataFrame(
-        {
-            "user": ["u1", "u1", "u2"],
-            "item": ["a", "a", "z"],
-            "time": [minute(5), minute(6), minute(5)],
-        }
-    )
-    stored = [
-        con.create_table(f"interleaved_{name}", one.to_arrow())
-        for name, one in (("shown", shown), ("clicks", clicks), ("orders", orders))
-    ]
-    there = incr.interleaving.credit(
-        stored[0], {"clicks": stored[1], "orders": stored[2]}, unit="user"
-    )
-    here = incr.interleaving.credit(shown, {"clicks": clicks, "orders": orders}, unit="user")
-    order = ["user", "ranker"]
-    assert (
-        pl.DataFrame(there.to_frame()).sort(order).rows()
-        == pl.DataFrame(here.to_frame()).sort(order).rows()
-    )
-    assert (there.counts, there.first_picks, there.users) == (
-        here.counts,
-        here.first_picks,
-        here.users,
-    )
-    assert there.delays == here.delays
+    assert pl.DataFrame(there.to_frame()).rows() == here.to_frame().rows()
+    assert replace(there, frame=None) == replace(here, frame=None)
