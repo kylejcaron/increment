@@ -192,7 +192,8 @@ def test_a_plan_says_where_its_power_was_measured_away_from_the_tests(base, size
     [
         (6, "two-sided", 2 / 64, True),  # p-values come in steps of 2 / 2**6
         (5, "greater", 1 / 32, True),  # one side, steps of 1 / 2**5
-        (8, "two-sided", 12 / 256, False),  # 6 steps of 2 / 2**8; past 7 draws the gap is small
+        (8, "two-sided", 12 / 256, True),  # 6 steps of 2 / 2**8; still 0.044 high
+        (9, "two-sided", 12 / 256, False),  # 12 steps of 2 / 2**9; past 8 draws the gap is small
     ],
 )
 def test_a_plan_of_few_draws_is_at_the_level_its_schedules_can_give(units, side, runs_at, noted):

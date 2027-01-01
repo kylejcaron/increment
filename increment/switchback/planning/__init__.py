@@ -28,7 +28,7 @@ from increment.switchback.planning.unusable import (
 from increment.switchback.row import FEW_WINDOWS
 
 FEW_REPEATS = 10  # units or cycles of a pilot, below which a plan says how far off it can be
-FEW_DRAWS = 7  # of paired orders, up to which the formula was measured well above the test
+FEW_DRAWS = 8  # of paired orders, up to which the formula was measured well above the test
 FEW_UNITS = 6  # of own paired orders, below which the test finds less than the formula says
 
 __all__ = ["Baseline", "SwitchbackPlan", "baseline", "solve", "unusable_chance"]
