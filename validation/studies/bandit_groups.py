@@ -331,14 +331,17 @@ def simulate(job: Job) -> dict[str, Run]:
 
 def plan() -> list[Config]:
     out = [Config("yes", c, n, u) for c in YES_CASES for n, u in YES_GRID]
+    # all arms equally good: no regret at 200,000 units, and no figure of the page
+    out.remove(Config("yes", "tied", 200_000, 10))
     # one more horizon, for the cases where no unit's best arm differs
     out += [Config("yes", c, 20_000, 50) for c in NO_BEST_YES]
     out += [Config("bar", c, n, u) for c in (*NO_BEST_BAR, "hard_clean") for n, u in BAR_GRID]
     out += [
         Config("yes", c, n, 10, country=True)
-        for c in ("one_arm", "visits_mult", "plan_strong")
+        for c in ("one_arm", "visits_mult")
         for n in (2_000, 20_000)
     ]
+    out.append(Config("yes", "plan_strong", 20_000, 10, country=True))
     out += [Config("yes", c, 20_000, 10, entry=True) for c in ("plan_strong", "visits_mult")]
     return list(dict.fromkeys(out))
 
@@ -412,9 +415,18 @@ def some_time(results: Results, config: Config) -> Measured:
 
 def right_share(results: Results, config: Config) -> Measured:
     """The share right of the confident groups for which one arm is right."""
-    readings = [r for one in results[config] for r in one["tree"].readings]
-    decided = [right for _, right in readings if right is not None]
-    return share(sum(decided), len(decided))
+    decided = [
+        [right for _, right in one["tree"].readings if right is not None] for one in results[config]
+    ]
+    hits = np.array([sum(one) for one in decided])
+    counts = np.array([len(one) for one in decided])
+    total = counts.sum()
+    if not total:
+        return share(0, 0)
+    value = hits.sum() / total
+    # One bandit reads a group many times over, so the error is over bandits, not readings.
+    error = np.sqrt(((hits - value * counts) ** 2).sum()) / total
+    return Measured(float(value), float(error))
 
 
 def lowest(rows: Iterable[Measured]) -> Measured:
@@ -525,6 +537,8 @@ def _large_volumes_figures(results: Results) -> dict[str, Measured]:
         for c in LARGE
         if c.case in TABLE_ROWS
     }
+    worst = highest(regret_share(results, c) for c in LARGE if c.case in NO_BEST_YES)
+    found["same best, more regret 200000"] = Measured(worst.value - 1, worst.error)
     mult = Config("yes", "visits_mult", 200_000, 10)
     found["chance updates 200000"] = new_rate(results, mult)
     found["chance bandits 200000"] = some_time(results, mult)
@@ -539,6 +553,14 @@ def _large_volumes_figures(results: Results) -> dict[str, Measured]:
         "regret from_6 200000": _cell("from_6", 200_000, "36.9%"),
         "regret smooth 200000": _cell("smooth", 200_000, "59.2%"),
         "regret pro_5 200000": _cell("pro_5", 200_000, "56.4%"),
+        "same best, more regret 200000": Figure(
+            LIMITS,
+            "where the best arm is the same for all, 200,000 units, no more extra regret than "
+            "the worst of the smaller volumes",
+            "1.6%",
+            kind="at most",
+            near="groups cost little",
+        ),
         "chance updates 200000": Figure(
             LIMITS,
             "updates at which groups appear, visits multiply every rate, 200,000 units",
@@ -581,18 +603,14 @@ def _best_arm_the_same_figures(results: Results) -> dict[str, Measured]:
             "most extra regret of groups where the best arm is the same for all, 2,000 and "
             "20,000 units",
             "1.6%",
-            kind="at most",
             near="groups cost little",
-            rounding=0.0005,
         ),
         "chance updates": Figure(
             LIMITS,
             "most updates at which groups appear where the best arm is the same for all, 2,000 "
             "and 20,000 units",
             "1.3%",
-            kind="at most",
             near=CHANCE,
-            rounding=0.0005,
             tried="The best arm is the same for every unit: at how many updates do groups "
             "appear, at worst?",
             right="0%",
@@ -693,7 +711,6 @@ def _traffic(policy: str, units: int, shown: str, *also: tuple[str, str], **row:
             "0.1",
             kind="at most",
             near="Where the bar is passed everywhere",
-            rounding=0.05,
         ),
     },
 )

@@ -172,7 +172,7 @@ What a check cannot show:
 
 ### Assignment and bandits
 
-The numbers come from simulated bandits whose true rates are known: three arms and a yes-or-no goal, or for the bar case two arms, a cost and a quality bar. They run 10 updates unless said (12 at 408 units in the bar case), 400 bandits a row and 100 at 200,000 units, and come out again with `uv run python -m validation bandit_groups`, which takes about an hour on eight cores. Regret is what a yes-or-no goal loses against giving every unit its best arm, averaged over units. In the table of regret, groups are shown as a share of what one set of weights loses: under 100% is a gain.
+The numbers come from simulated bandits whose true rates are known: three arms and a yes-or-no goal, or for the bar case two arms, a cost and a quality bar. They run 10 updates unless said (12 at 408 units in the bar case), 400 bandits a row and 100 at 200,000 units, and come out again with `uv run python -m validation bandit_groups`, which takes about an hour on eight cores. The times in seconds further down are not among them: they were measured once, on the machine named there. Regret is what a yes-or-no goal loses against giving every unit its best arm, averaged over units. In the table of regret, groups are shown as a share of what one set of weights loses: under 100% is a gain.
 
 Cases are named by what the best arm does. Where the best arm is the same for every unit, the cases are: one arm is best for everyone; visits raise every arm's rate by the same amount; visits multiply every arm's rate alike; all arms are equally good.
 
