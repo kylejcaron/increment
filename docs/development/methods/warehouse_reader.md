@@ -106,7 +106,7 @@ For each unit and each local day `d` from `S` to `H` (`bld:1261-1344`), with `i 
 | as of a day | `i >= 0`, retention `i >= a` | over all rows of the window up to `d`; `avg_calendar_day` divides by `min(i + 1, w)` |
 | as of, completed | complete units with `i >= w`, retention `i >= b` | the same |
 
-(`bld:2573-2884`, `bld:2994-3192`.) A daily retention is served by exposure day instead (`bld:2886-2964`): in 0.2 a segment, `by="exposed_day"`. Uptake by day is whether it had happened by the end of `d`; completed also asks `d - E >= u`.
+(`bld:2573-2884`, `bld:2994-3192`.) A daily retention is served by exposure day instead (`bld:2886-2964`): in 0.2 a segment, `by="exposed_day"`. Uptake by day is whether it had happened by the end of `d`; completed also asks `d - E >= u`, or `d - E >= u - 1` where the uptake's table holds dates (§2.7: its last date counts on its own day).
 
 Numbers of different values by day do not add up. As of a day, `count_distinct` is the sum over days of the rows that are the first of their value in the unit's window (`row_number() = 1` by unit and value, in order of days).
 

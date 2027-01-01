@@ -329,6 +329,12 @@ def test_uptake_in_7_days_counts_the_last_whole_date_where_dates_are_given(
     assert uptake.control == pytest.approx(share)
     assert uptake.effect == pytest.approx(gain)
     assert itt.control == pytest.approx(spend)
+    trend = incr.analyze(
+        data, metrics=[incr.mean("spend")], control="a", design=design, trend="completed"
+    )
+    last = trend.row(estimand="uptake", date=date(2025, 3, 30))
+    assert (last.n_control, last.n_treatment) == units
+    assert last.control == pytest.approx(share)
 
 
 @pytest.mark.parametrize(

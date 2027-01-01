@@ -114,6 +114,13 @@ class UnitSteps:
         sought = measure.events.table.op(), measure.events.time
         return [(one.table.op(), one.time) for one in self.sources].index(sought)
 
+    def _whole(self, name: str) -> int:
+        """1 where the uptake's days are dates, whose last date is a whole day that counts; else 0."""
+        dated = self.dated_log
+        if name in self.measures:
+            dated = dated or self.dated[self.source(self.measures[name])]
+        return int(dated)
+
     def _loaded(self) -> object:
         """One row: for each table the day of its last row, and the last day it is complete, through
         which its rows count and a window on it can be over (§2.3); `horizon` is the latest of these.
@@ -340,7 +347,7 @@ class UnitSteps:
                 found, counts = self._value(name, units)
             elif self.uptake and name == self.uptake[0] and name in self.measures:
                 at = self.source(self.measures[name])
-                whole = 1 if self.dated[at] or self.dated_log else 0  # a date's last day is one
+                whole = self._whole(name)
                 left = units[f"edge_{at}"].delta(units.exposed_day, unit="day")
                 counts &= (left >= (self.uptake[1] or whole) - whole).coalesce(False)
                 found = ibis.ifelse(counts, units[value].coalesce(0.0), _NONE)
@@ -479,7 +486,8 @@ class UnitSteps:
             edge = days[f"edge_{self.source(self.measures[name])}"]
         shown = (days.date <= edge).coalesce(False)
         if trend == "completed" and within is not None:
-            shown = shown & (days.date.delta(days.exposed_day, unit="day") >= within)
+            whole = self._whole(name)
+            shown = shown & (days.date.delta(days.exposed_day, unit="day") >= within - whole)
         took = as_float((days.taken_day <= days.date).coalesce(False))
         return {f"value_{name}": took, f"in_{name}": shown}, shown
 
