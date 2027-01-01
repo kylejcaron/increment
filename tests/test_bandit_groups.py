@@ -1243,6 +1243,36 @@ def test_a_third_arm_in_seven_weeks_is_kept_while_those_weeks_hold_most_of_the_u
     assert abs(w.expected["A"] - 0.20) <= 0.01
 
 
+def test_a_plan_gap_in_the_weeks_of_the_arm_with_fewest_results_is_not_a_segment():
+    """Ten weeks, two plans, free and pro, with the same units on each plan. A has 10 units a week
+    and 3 yes a week (0.30) in every week. B has 400 units and 200 yes a week (0.50) in every week.
+    D has 60 units a week in weeks 8 and 9 only: 6 yes a week on free (0.10), 42 on pro (0.70).
+    Each plan holds 100 + 4,000 + 120 = 4,220 units, and weeks 8 and 9 hold 940 of them, 22 per
+    cent, under half, so the rule looks at the arms' own weeks. A has 100 units a plan and D 120,
+    so A has the fewest results. D's gap between plans is real, but it is in two weeks only.
+    Cochran's Q for D across the plans is (0.10 - 0.70)**2 / (0.10 * 0.90 / 120 + 0.70 * 0.30 / 120)
+    = 0.36 / 0.0025 = 144, on one degree of freedom, so chance is far below 0.01 however many
+    splits are tried. The rule must keep it out: D leaves, A and B are weighed over all ten weeks,
+    and each shows one rate on both plans (A 0.30, B 0.50), so there is no segment.
+    If no arm left, D's plan gap over weeks 8 and 9 would be found. If A, the arm with fewest
+    results, left, B and D would be compared, and D's gap would be found.
+    """
+    cells = []
+    for plan in ("free", "pro"):
+        for k in range(10):
+            cells.append((plan, f"w{k}", "A", 10, 3))
+            cells.append((plan, f"w{k}", "B", 400, 200))
+        for k in (8, 9):
+            cells.append((plan, f"w{k}", "D", 60, 6 if plan == "free" else 42))
+    table = frame(cells, "plan", "week")
+
+    w = bandit_weights(table, **SAID, vary_by=["plan", "week"])
+
+    assert w.segments == ()
+    assert abs(w.expected["A"] - 0.30) <= 0.01
+    assert abs(w.expected["B"] - 0.50) <= 0.01
+
+
 def test_a_text_property_that_hands_out_the_arms_is_weighed_out():
     """Yes rates by plan: A 0.10 free, 0.50 pro, 0.90 team; B 0.20, 0.60, 0.95. B is better in each.
 
