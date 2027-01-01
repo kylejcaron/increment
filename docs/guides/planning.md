@@ -82,7 +82,7 @@ Plan(n_total=138854, n_control=69427, n_treatment=69427, lift=0.05 (+5%), power=
      notes=['small_pilot'])
 ```
 
-`icc` says how alike the users of one store are; what counts is the number of stores, more than of users. With few stores in the pilot the answer is rough. It more often asks for too many than for too few, because the spread is raised for what a small pilot cannot know. A plan from fewer than 30 stores carries the note `small_pilot`, and `plan.notes` says how far off it can be.
+`icc` says how alike the users of one store are; what counts is the number of stores, more than of users. With few stores in the pilot the answer is rough. It more often asks for too many than for too few, because the spread is raised for what a small pilot cannot know. A plan from fewer than 30 stores carries the note `small_pilot`, and `plan.notes` says how far off it can be. No plan of whole stores counts a [covariate](covariates.md) yet: with last month's spend in the analysis, a test of stores can find smaller effects than its plan says. Do not give up a test for its plan alone.
 
 The refund guardrail is sized for the test of the difference; the same loss written as a `margin_lift=` is another test with another size, and a plan with `margin_diff=` shows its effect as `diff` too, in the metric's units.
 

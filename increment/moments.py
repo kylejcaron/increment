@@ -37,7 +37,8 @@ GAPS = "(gaps) "  # before a covariate's name: how many of a cluster's units a r
 @dataclass(frozen=True, slots=True, eq=False)
 class ClusterRows:
     """Over whole clusters, a row for each: its units (`SIZE`), its totals of the moments' columns,
-    then for each covariate whose gaps a rule fills, how many of its units had one. Read by name.
+    then for each covariate whose gaps a rule fills, how many of its units had one. In the order of
+    their values, so that no number and no file follows the order or the names of the clusters.
     """
 
     names: tuple[str, ...]
@@ -45,14 +46,10 @@ class ClusterRows:
 
     def __post_init__(self) -> None:
         held = np.asarray(self.values, dtype=float).reshape(-1, len(self.names))
-        object.__setattr__(self, "values", held)
+        object.__setattr__(self, "values", held[np.lexsort(held.T[::-1])])
 
     def of(self, name: str) -> np.ndarray:
         return self.values[:, self.names.index(name)]
-
-    def in_value_order(self) -> "ClusterRows":
-        """The same rows sorted by value, as saved, so a file never follows the clusters' order."""
-        return ClusterRows(self.names, self.values[np.lexsort(self.values.T[::-1])])
 
     def __len__(self) -> int:
         return len(self.values)

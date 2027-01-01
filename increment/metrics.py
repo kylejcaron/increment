@@ -154,6 +154,11 @@ class Metric:
         """Whether it has a covariate."""
         return bool(self.covariates)
 
+    @property
+    def filled(self) -> tuple[str, ...]:
+        """The covariates whose gaps a number fills."""
+        return self.covariates if self.covariate_missing in ("mean", "zero") else ()
+
 
 def mean(  # noqa: PLR0913
     column: str,

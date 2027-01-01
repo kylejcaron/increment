@@ -345,8 +345,6 @@ def text_of(result: Result, **beside: object) -> str:
 
 def as_plain(value: object) -> object:
     """A result, a summary or a part of one as plain data."""
-    if type(value).__name__ == "ClusterRows":  # by name: a saved result opens without NumPy
-        value = value.in_value_order()
     if isinstance(value, Spec):
         return value.to_dict()
     if isinstance(value, Metric):
@@ -363,7 +361,7 @@ def as_plain(value: object) -> object:
         return {name: as_plain(item) for name, item in value.items()}
     if isinstance(value, list | tuple):
         return list(map(as_plain, value))
-    if type(value).__name__ == "ndarray":
+    if type(value).__name__ == "ndarray":  # by name: a saved result opens without NumPy
         return value.tolist()
     return value.isoformat() if isinstance(value, Date) else value
 

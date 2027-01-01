@@ -64,7 +64,7 @@ REASONS = {
     "rare_category": "a level of a category has fewer than two units in an arm: merge rare levels",
     "too_many_covariates": "too many covariates or levels for this many units or clusters",
     "interval_only": "over clusters, a margin in the metric's units is judged by the interval alone",
-    "unsupported_construction": "the design gives no lift, or no arm values, for this metric",
+    "unsupported_construction": "the design does not give every number of this row: an empty one has no estimate",
     # A statistic of your own, which is in no family.
     "not_finite": "your statistic gave NaN or infinity",
     "not_stated": "your statistic gives no interval, or no estimate",

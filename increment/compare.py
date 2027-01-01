@@ -7,7 +7,7 @@ own moments are `mean_of`, `ratio_of`, `per_unit`, `slope`, `error_of` and `bala
 with an estimate of its own makes the same rows by `fault`, `apart`, `unit_estimates` (which
 gives a ratio its whole cell), `unavailable`, `unit_row` and, where the arms' values share an
 error, `joint_row`; one with a fit of whole clusters' totals by `over_cluster_rows`,
-`cluster_checks` and `cluster_cell`.
+`cluster_checks` and `cluster_cut`.
 """
 
 import math
@@ -423,27 +423,17 @@ def _verdict(pieces: tuple[Ends, ...], null: float, side: str) -> tuple[bool, st
 # Whole clusters assigned (§4.2)
 
 
-class ClusterFit(NamedTuple):
-    """Two arms fitted over their clusters' totals."""
-
-    joint: tuple[Fraction, ...]  # as `joint_row` takes it
-    diff: Estimate
-    df: float  # NaN where no error is left
-    alone: bool  # one cluster alone informs a direction
-
-
 def _over_clusters(key: Key, kind: str, control: Moments, treatment: Moments) -> Cell:
     """The lift of two totals per unit, from the values their joint error does not rule out."""
     notes = cluster_checks(key, control, treatment)
     if isinstance(notes, Cell):
         return notes
-    known = _cluster_row(key, kind, control, treatment)
     one, other = ratio_of(control), ratio_of(treatment)
     change, var_base = other.value - one.value, Fraction(one.se) ** 2
     joint = change, one.value, var_base + Fraction(other.se) ** 2, var_base, -var_base
     diff = _estimate(as_float(change), one.se, other.se, (control.n - 1, treatment.n - 1))
-    cut = partial(joint_row, known, joint, float(min(control.n, treatment.n) - 1), diff)
-    return Cell(key, cut, notes=notes)
+    df = float(min(control.n, treatment.n) - 1)
+    return Cell(key, cluster_cut(key, kind, (control, treatment), joint, df, diff), notes=notes)
 
 
 def cluster_checks(key: Key, control: Moments, treatment: Moments) -> Cell | tuple[Note, ...]:
@@ -464,9 +454,12 @@ def cluster_checks(key: Key, control: Moments, treatment: Moments) -> Cell | tup
     return notes
 
 
-def _cluster_row(key: Key, kind: str, control: Moments, treatment: Moments) -> Row:
-    """The row of two arms of whole clusters, not yet tested."""
-    return Row(
+def cluster_cut(
+    key: Key, kind: str, arms: tuple[Moments, Moments], *fit: object, on_diff: str = "welch"
+) -> Callable[[Test], Row]:
+    """The row of two arms of whole clusters under a test; `fit` is as `joint_row` takes it."""
+    control, treatment = arms
+    known = Row(
         key=key,
         method="fieller",
         n_control=control.units,
@@ -476,47 +469,29 @@ def _cluster_row(key: Key, kind: str, control: Moments, treatment: Moments) -> R
         treatment=None if kind == "ratio" else per_unit(treatment),
         reason="unsupported_construction" if kind == "ratio" else None,
     )
+    return partial(joint_row, known, *fit, on_diff=on_diff)
 
 
 def over_cluster_rows(
     numerators: np.ndarray, weights: np.ndarray, treated: np.ndarray, columns: np.ndarray
-) -> ClusterFit:
-    """Control's and treatment's values per unit of weight, each cluster one row, at the mean of
-    the `columns` (centred by the caller), with CR2 errors (§4.2)."""
-    # In an order of their values, so that the row never depends on the table's order.
-    order = np.lexsort((*columns.T[::-1], numerators, weights, treated))
-    numerators, weights, treated, columns = (
-        x[order] for x in (numerators, weights, treated, columns)
-    )
-    positive = weights > 0
-    top = float(np.abs(numerators[positive] / weights[positive]).max()) if positive.any() else 1.0
-    power = math.frexp(top or 1.0)[1]  # by a power of two, which rounds nothing
+) -> tuple[tuple[Fraction, ...], float, Estimate] | None:
+    """Control's value and the change per unit of weight, each cluster one row, at the mean of the
+    `columns` (centred by the caller), with CR2 errors (§4.2), as `joint_row` takes them; None where
+    one cluster alone informs a direction."""
     z = np.column_stack([~treated, treated, *columns.T]).astype(float)
     contrast = np.zeros(z.shape[1])
     contrast[:2] = -1.0, 1.0
-    fit = least_squares.in_totals(z, np.ldexp(numerators, -power), weights, contrast)
-    base, other = (Fraction(math.ldexp(float(one), power)) for one in fit.b[:2])
-    v = np.ldexp(fit.v[:2, :2], 2 * power)
+    fit = least_squares.in_totals(z, numerators, weights, contrast)
+    if fit is None:
+        return None
+    b, v, df = fit
+    if math.isnan(df):  # no error is left
+        df = float(min(np.bincount(treated)) - 1)
+    base, other = (Fraction(float(one)) for one in b[:2])
     var_base, cov = Fraction(float(v[0, 0])), Fraction(float(v[0, 1]))
     var_change = Fraction(float(v[0, 0] + v[1, 1] - 2.0 * v[0, 1]))
     joint = other - base, base, max(var_change, Fraction(0)), var_base, cov - var_base
-    diff = Estimate(as_float(other - base), math.sqrt(float(joint[2])), fit.df)
-    return ClusterFit(joint, diff, fit.df, fit.alone)
-
-
-def cluster_cell(
-    key: Key,
-    kind: str,
-    control: Moments,
-    treatment: Moments,
-    fit: ClusterFit,
-    notes: tuple[Note, ...],
-) -> Cell:
-    """The cell of two arms of whole clusters, from a fit of their totals."""
-    known = _cluster_row(key, kind, control, treatment)
-    df = float(min(control.n, treatment.n) - 1) if math.isnan(fit.df) else fit.df
-    cut = partial(joint_row, known, fit.joint, df, fit.diff, on_diff="regression")
-    return Cell(key, cut, notes=notes)
+    return joint, df, Estimate(as_float(other - base), math.sqrt(float(joint[2])), df)
 
 
 def per_unit(moments: Moments) -> float:

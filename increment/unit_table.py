@@ -77,10 +77,9 @@ def _moments(
         of_row = cluster[rows]
         held, units = _totals(held, of_row, sized=metric.kind != "ratio"), len(rows)
         if filled is not None:
-            sizes = _totals({SIZE: np.ones(units)}, of_row, sized=False)[SIZE]
             marks = {name: gone[rows].astype(float) for name, gone in filled.items()}
-            gaps = _totals(marks, of_row, sized=False)
-            by_cluster = cluster_rows(held, sizes, gaps)
+            gaps = _totals({SIZE: np.ones(units), **marks}, of_row, sized=False)
+            by_cluster = cluster_rows(held, gaps.pop(SIZE), gaps)
     elif metric.kind == "conversion":
         ones = int(np.count_nonzero(held[metric.outcome]))
     if ones is not None and len(held) == 1 and len(rows):
@@ -184,37 +183,22 @@ class UnitTable:
 
     def filled(self, metric: Metric) -> dict[str, np.ndarray]:
         """By covariate, the units whose gap a number filled."""
-        if metric.covariate_missing not in ("mean", "zero"):
-            return {}
-        return {name: self._gone(name) for name in metric.covariates if name in self.numbers}
+        return {name: self._gone(name) for name in metric.filled if name in self.numbers}
 
     def gap_shares(self) -> dict[tuple[str, str], list[np.ndarray]]:
-        """Over clusters: for each metric and covariate whose gaps a rule fills, and where some unit
-        has a value, each arm's clusters' shares of the units the metric keeps that had a gap.
-
-        Units of one cluster go missing together, so each cluster counts once. `{}` without clusters.
+        """Over clusters, for each metric and covariate with gaps that a rule fills: each arm's
+        clusters' shares of the units the metric keeps that had one. Whole arms, whatever `by=` is.
         """
-        if self.cluster is None:
-            return {}
-        count = int(self.cluster.max()) + 1 if len(self.cluster) else 0
         found = {}
-        for metric in self.metrics:
-            kept = (
-                np.ones(len(self.arm), dtype=bool)
-                if metric.missing == "zero"
-                else ~self.left_out(metric)
-            )
+        for metric in self.metrics if self.cluster is not None else ():
+            kept = metric.missing == "zero" or ~self.left_out(metric)
             for name, gone in self.filled(metric).items():
-                if not gone.any() or gone.all():
-                    continue
-                shares = []
-                for place in range(len(self.arms)):
+                for place in range(len(self.arms)) if gone.any() else ():
                     mine = kept & (self.arm == place)
-                    sizes = np.bincount(self.cluster[mine], minlength=count)
-                    gaps = np.bincount(self.cluster[mine & gone], minlength=count)
-                    have = sizes > 0
-                    shares.append(gaps[have] / sizes[have])
-                found[(metric.name, name)] = shares
+                    sizes = np.bincount(self.cluster[mine])
+                    gaps = np.bincount(self.cluster[mine], gone[mine])
+                    shares = found.setdefault((metric.name, name), [])
+                    shares.append(gaps[sizes > 0] / sizes[sizes > 0])
         return found
 
     def left_out(self, metric: Metric) -> np.ndarray:
@@ -387,7 +371,7 @@ class UnitTable:
             need = needs.get(metric.name, Needs())
             asked = () if need.values else need.columns
             name = None if metric is self.uptake else metric.name
-            filled = self.filled(metric) if need.clusters and self.cluster is not None else None
+            filled = self.filled(metric) if need.clusters else None
             for day, now, columns in self._by_day(metric, asked, groups, trend):
                 sums = group_moments(metric, columns, now, filled)
                 for (segment, arm), one in zip(slices, sums, strict=True):

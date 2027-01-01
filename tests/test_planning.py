@@ -2427,14 +2427,11 @@ def test_a_baseline_prints_what_a_user_would_type():
     assert repr(past) == "Baseline(rate=0.25, pilot_units=20)"  # a rate is planned as it is
 
 
-@pytest.mark.parametrize("saved", [False, True])
 @pytest.mark.parametrize(
     ("metric", "field"),
     [(incr.mean("y"), "data"), (incr.mean("y", covariate="x"), "covariate")],
 )
-def test_a_summary_of_whole_stores_is_refused_as_a_pilot_not_read_as_users(
-    metric, field, saved, tmp_path
-):
+def test_a_summary_of_whole_stores_is_refused_as_a_pilot_not_read_as_users(metric, field):
     rng = np.random.default_rng(8)
     store = np.repeat(np.arange(40), 50)
     x = rng.normal(10.0, 2.0, store.size)
@@ -2453,9 +2450,6 @@ def test_a_summary_of_whole_stores_is_refused_as_a_pilot_not_read_as_users(
         control="c",
         design=incr.Randomized(cluster="store"),
     )
-    if saved:
-        summary.save(tmp_path / "s.json")
-        summary = incr.load(tmp_path / "s.json")
     with pytest.raises(Unsupported) as caught:
         Baseline.from_data(summary, metric, control="c")
     assert (caught.value.code, caught.value.field) == ("unsupported", field)

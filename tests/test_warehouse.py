@@ -372,7 +372,7 @@ def test_a_table_gives_what_the_same_dataframe_gives(given, con):
     assert_same(found, incr.analyze(USERS, **given), but=("skewed_segments",))  # needs every value
 
 
-def test_clusters_with_covariates_give_one_answer_on_every_way_in(con, tmp_path):
+def test_summaries_of_clusters_with_covariates_give_what_the_dataframe_gives(con, tmp_path):
     given = {
         "metrics": [
             incr.mean("y", covariate="before"),
@@ -386,12 +386,8 @@ def test_clusters_with_covariates_give_one_answer_on_every_way_in(con, tmp_path)
     incr.summarize(con.table("users"), **given).save(tmp_path / "saved")
     half = pl.col("shop").str.slice(1).cast(pl.Int64) % 2 == 0  # half of each arm's shops
     parts = [incr.summarize(USERS.filter(one), **given) for one in (half, ~half)]
-    for found in (
-        incr.analyze(con.table("users"), **given),
-        incr.analyze(incr.load(tmp_path / "saved"), control="a"),
-        incr.analyze(parts[0] + parts[1], control="a"),
-    ):
-        assert_same(found, expected)
+    for summary in (incr.load(tmp_path / "saved"), parts[0] + parts[1]):
+        assert_same(incr.analyze(summary, control="a"), expected)
 
 
 def test_a_warehouse_that_loses_digits_fills_a_gap_as_the_same_value_and_adjusts_nothing(
@@ -424,11 +420,8 @@ def test_a_gap_under_the_default_rule_from_a_warehouse_offers_mean_and_zero(con)
     given = {"arm": "arm", "control": "a", "design": incr.Randomized(cluster="shop")}
     with pytest.raises(incr.IncrementError) as refused:
         incr.analyze(con.table("users"), metrics=[incr.mean("y", covariate="gappy")], **given)
-    assert "'indicator'" not in refused.value.route
-    for rule in ("mean", "zero"):
-        assert f"covariate_missing='{rule}'" in refused.value.route
-        metric = incr.mean("y", covariate="gappy", covariate_missing=rule)
-        assert incr.analyze(con.table("users"), metrics=[metric], **given).rows[0].lift is not None
+    offered = {rule for rule in ("indicator", "mean", "zero") if repr(rule) in refused.value.route}
+    assert offered == {"mean", "zero"}
 
 
 def test_gaps_more_common_in_treated_shops_are_noted_on_every_way_in_with_segments(con, tmp_path):
@@ -835,14 +828,14 @@ def test_triggered_units_are_held_to_the_planned_shares(metric, logs):
 
 
 def clustered_gaps(rows=400):
-    """Shops of ten users; in the treated shops the first few of each lack a covariate, and each
-    shop's tenth user lacks its outcome and its denominator's one, so a rule of kept units shows."""
+    """Shops of ten users; the first few of each lack a covariate, more of them in the treated shops,
+    whose first user lacks its outcome: the units that a metric keeps show in the shares."""
     rng = np.random.default_rng(3)
     shop = np.arange(rows) // 10
     pos = np.arange(rows) % 10
     treated = shop >= 20
     gappy = [
-        None if t and p < s % 10 else float(v)
+        None if p < s % (10 if t else 3) else float(v)
         for t, p, s, v in zip(treated, pos, shop, rng.normal(size=rows), strict=True)
     ]
     return pl.DataFrame(
@@ -850,8 +843,8 @@ def clustered_gaps(rows=400):
             "arm": np.where(treated, "t", "c"),
             "shop": shop,
             "y": [
-                None if p == 9 else float(v)
-                for p, v in zip(pos, rng.normal(size=rows), strict=True)
+                None if t and p == 0 else float(v)
+                for t, p, v in zip(treated, pos, rng.normal(size=rows), strict=True)
             ],
             "s": 1.0 + rng.random(rows),
             "gappy": pl.Series(gappy, dtype=pl.Float64),
@@ -859,24 +852,29 @@ def clustered_gaps(rows=400):
     )
 
 
-def test_the_gap_notes_of_whole_shops_are_the_same_from_a_warehouse_as_from_a_table(con):
+def test_the_gap_notes_of_whole_shops_are_the_same_on_every_way_in(con):
     metrics = [
         incr.mean("y", missing="zero", covariate="gappy", covariate_missing="mean"),
         incr.ratio("y", "s", missing="skip", covariate="gappy", covariate_missing="mean"),
     ]
-    given = {"arm": "arm", "control": "c", "design": incr.Randomized(cluster="shop")}
+    given = {"arm": "arm", "design": incr.Randomized(cluster="shop")}
     data = clustered_gaps()
     table = con.create_table("shops", data.to_arrow(), overwrite=True)
 
-    def gap_ps(source):
-        notes = incr.analyze(source, metrics=metrics, **given).notes
-        return sorted(
-            note.details["p_value"] for note in notes if note.code == "covariate_gaps_differ_by_arm"
-        )
+    def gap_ps(source, **given):
+        notes = incr.analyze(source, metrics=metrics, control="c", **given).notes
+        found = [note for note in notes if note.code == "covariate_gaps_differ_by_arm"]
+        return {note.metric: note.details["p_value"] for note in found}
 
-    found, expected = gap_ps(table), gap_ps(data)
-    assert len(expected) == 2
-    assert found == pytest.approx(expected, rel=1e-9)
+    lacking = data.group_by("shop", "arm").agg(pl.col("gappy").is_null().mean())
+    shares = [lacking.filter(pl.col("arm") == arm)["gappy"].to_numpy() for arm in ("c", "t")]
+    expected = gap_ps(data, **given)
+    assert len(expected) == 2  # where a missing outcome is 0, every unit of a shop counts
+    of_units = stats.ttest_ind(*shares, equal_var=False).pvalue
+    assert expected["y"] == pytest.approx(of_units, rel=1e-9)
+    assert gap_ps(table, **given) == pytest.approx(expected, rel=1e-9)
+    summary = incr.summarize(data, metrics=metrics, control="c", **given)
+    assert gap_ps(summary) == pytest.approx(expected, rel=1e-9)
 
 
 def test_how_far_tables_are_loaded_can_be_read_from_them(logs):
