@@ -100,7 +100,20 @@ SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.0
                alternative='two-sided', unusable=6.507e-07, lift=0.02 (+2%), pilot_units=12)
 ```
 
-`unusable` is the chance that a drawn schedule cannot be analysed (`incr.switchback.unusable_chance` gives it for any size); `draw` never returns such a one. Without a pilot, type one:
+Never ran one? Draw a schedule over past weeks when nothing was treated, and read the pilot from those orders with it. Here `events` stands for them:
+
+```python
+stores = [f"store-{k}" for k in range(1, 13)]
+pretend = incr.switchback.draw(
+    law, units=stores, cycles=20, seed=11, control="control", unit="store", time="at"
+)
+incr.Baseline.from_data(events, incr.mean("orders", missing="zero"), design=pretend)
+```
+```text
+Baseline(paired orders of 'orders': control averages 93.95, treated less control varies by 2.575 (sd) between units of 20 cycles)
+```
+
+`unusable` is the chance that a drawn schedule cannot be analysed (`incr.switchback.unusable_chance` gives it for any size); `draw` never returns such a one, and a plan for a size where it would refuse nearly every one carries the note `unsupported_schedule`. Without a pilot, type one:
 
 | Law | Baseline | From |
 |---|---|---|
