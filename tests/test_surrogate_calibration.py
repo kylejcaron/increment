@@ -255,6 +255,7 @@ def test_without_a_slope_or_an_effect_on_its_scale_the_row_is_todays(bare, made,
 
 @pytest.mark.integration
 def test_the_calibrated_row_is_the_same_from_sums_and_a_warehouse(bare, made):
+    pytest.importorskip("ibis")
     table, metrics = experiment(), [incr.long_term(_given(bare, made), covariate="x")]
     given = {"metrics": metrics, "by": "place", **ARMS}
     want = incr.analyze(table, **given).rows
