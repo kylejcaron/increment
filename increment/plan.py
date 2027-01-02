@@ -26,7 +26,7 @@ from increment.cells import (
 from increment.errors import refuse, removed
 from increment.metrics import Metric, written
 from increment.numerics import down, p_value
-from increment.sample_ratio import SampleRatio
+from increment.sample_ratio import SampleRatio, mismatch_code
 from increment.spec import GOOD, Spec
 
 FAMILY = ("family_size", "family_threshold")  # what a row says of the rows it was judged with
@@ -396,10 +396,10 @@ def _guardrail_fault(row: Row, good: str) -> str | None:
 
 def _arm_reasons(sizes: SampleRatio) -> set[str]:
     """The arm-size code, listed whatever the verdict."""
+    if (code := mismatch_code(sizes)) is not None:
+        return {code}
     if sizes.finding == "consistent":
         return set()
-    if sizes.finding == "mismatch":
-        return {"trigger_mismatch" if sizes.reason == "triggered" else "allocation_mismatch"}
     declared = sizes.reason != "allocation_not_declared"
     return {"allocation_not_checked" if declared else "allocation_not_declared"}
 

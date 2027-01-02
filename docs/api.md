@@ -183,8 +183,8 @@ look = incr.analyze(
 )  # any later look: the plan comes with it
 ```
 ```text
-metric   arm        effect  effect_lower  effect_upper  finding
-revenue  treatment  0.0765  0.0112        0.1462        better
+metric   arm        control  treatment  effect  effect_lower  effect_upper  finding
+revenue  treatment  15.9030  17.1189    0.0765  0.0112        0.1462        better
 effects are lifts, relative to control; 95% intervals
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
@@ -412,6 +412,9 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Where should a bandit send traffic? | `incr.assignment.bandit_weights(df, arm="model", metrics=[incr.mean("cost")], minimize="cost")`, on a row for each unit, or on each arm's sums without the keywords of a table; with `vary_by=["plan"]` it finds groups whose weights differ, `.for_unit({...})` gives one unit's weights and `.to_frame(df)` each unit's | [assignment](guides/assignment.md) |
 | Which ranker's item comes next, for each user? | `incr.assignment.interleave("ranking", "user-6", "req-81", {"current": current_items, "new": new_items})` | [interleaving](guides/interleaving.md) |
 | I only have averages, not users | `incr.Summary.from_stats(stats, metrics=[incr.mean("revenue")])`, then `analyze` it | [summaries](guides/summaries.md) |
+| **Across past experiments** | | |
+| Did a programme's past experiments pay off? | `incr.program.record(store, table, "revenue")`, with `store` a `Store` and `table` the experiments and whether each launched | [track record](guides/track-record.md) |
+| Is one effect shared by runs of the same change? | `incr.heterogeneity.test(record.estimates())` | [track record](guides/track-record.md) |
 
 ## The options
 
@@ -499,6 +502,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | Word | Means |
 |---|---|
 | `control`, `treatment` | each arm's plain average, ratio or rate; where people chose for themselves, the averages after adjustment, with the plain ones as `unadjusted_control` and `unadjusted_treatment` in full detail |
+| `control_se`, `treatment_se` | the standard error of each arm's plain average, rate or ratio. A row tested once by Welch or exactly has them, with or without covariates, unless its users are clustered; a look has them for a mean, a conversion or a ratio; a long-term row has them only when its index scores a column, and a long-term look with an arm missing has none; other rows do not |
 | `effect` | the estimate, on the scale named beside it or under the table |
 | `effect_lower`, `effect_upper` | the ends of the interval: every effect between them still fits the data |
 | `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |
