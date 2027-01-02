@@ -256,11 +256,17 @@ def look(
                     _calibrate(cell, levels[name])
                 cells.append(cell)
     _select(spec, cells, rate)
-    notes = [
-        *_index_notes(spec, reading.metrics, tests, levels, cells),
-        *notes,
-        *(note for cell in cells if (note := _imbalance(cell))),
-    ]
+    rests, expected = [], spec.sequential.expected_units
+    for metric in reading.metrics:  # what the long-term rows rest on, and if a look can settle them
+        if metric.index is not None:
+            used = [cell.today for cell in cells if cell.key.metric == metric.name]
+            rests += metric.index.notes(metric.name, calibrated=any(used))
+            test, spent = tests[metric.name], levels[metric.name]
+            if not test.null:
+                level = spent if test.use == "member" else test.level
+                square = Boundary.tuned(level, expected, expected).square(spent)
+                rests += metric.index.unsettled(metric.name, spent / 2.0, math.sqrt(square))
+    notes = [*rests, *notes, *(note for cell in cells if (note := _imbalance(cell)))]
     if unplanned := [label for label in reading.segments if label not in segments]:
         message = "no row has the units of segments the plan does not name: "
         message += listed(unplanned, "segments")
@@ -331,27 +337,6 @@ def _sums(
             bernoulli(UPTAKE, n, int(x)) if n else None for n, x in zip(units, takers, strict=True)
         ]
     return found
-
-
-def _index_notes(
-    spec: Spec,
-    metrics: Sequence[Metric],
-    tests: Mapping[str, Test],
-    levels: Mapping[str, float],
-    cells: Sequence[_PlannedCell],
-) -> list[Note]:
-    """What the long-term metrics' rows rest on, and whether any look can settle them."""
-    notes, expected = [], spec.sequential.expected_units
-    for metric in metrics:
-        if metric.index is not None:
-            used = [cell.today for cell in cells if cell.key.metric == metric.name]
-            notes += metric.index.notes(metric.name, calibrated=any(used))
-            test, spent = tests[metric.name], levels[metric.name]
-            if not test.null:
-                level = spent if test.use == "member" else test.level
-                square = Boundary.tuned(level, expected, expected).square(spent)
-                notes += metric.index.unsettled(metric.name, spent / 2.0, math.sqrt(square))
-    return notes
 
 
 def _cell(
