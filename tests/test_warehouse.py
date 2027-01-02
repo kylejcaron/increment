@@ -2513,6 +2513,37 @@ def test_a_look_checks_the_arms_of_units_whose_windows_are_open_and_reads_no_out
     assert found[0] == found[1]  # what the open units did so far is nowhere
 
 
+def test_a_look_names_the_units_waiting_for_any_metric_once(con):
+    """Units enter on ten days, 20 a day. Through day 11 the 4-day metric waits for days 8 and 9,
+    the 7-day one for days 5 to 9: one note counts the 100 waiting."""
+    at = pl.datetime(2025, 3, 1, 9) + pl.duration(days="day")
+    users = (
+        pl.DataFrame({"day": range(10)})
+        .join(pl.DataFrame({"k": range(20)}), how="cross")
+        .with_columns(at=at, id=pl.format("{}-{}", "day", "k"))
+        .with_columns(arm=pl.when(pl.col("k") < 10).then(pl.lit("a")).otherwise(pl.lit("b")))
+    )
+    con.create_table("entries", users.to_arrow(), overwrite=True)
+    events = users.select("id", ts=pl.col("at") + pl.duration(hours=1))
+    last = pl.DataFrame({"id": ["nobody"], "ts": [datetime(2025, 3, 20)]})
+    con.create_table("answers", pl.concat([events, last]).to_arrow(), overwrite=True)
+    source = measure.Events(con.table("answers"), time="ts")
+    data = incr.Exposures(
+        con.table("entries"), unit="id", arm="arm", exposed="at", start=date(2025, 3, 1),
+        observed_through=date(2025, 3, 11),
+        measures={"short": measure.count(source, days=4), "long": measure.count(source, days=7)},
+    )  # fmt: skip
+    look = incr.analyze(
+        data,
+        control="a",
+        metrics=[incr.mean("short"), incr.mean("long")],
+        design=incr.Randomized(allocation={"a": 1, "b": 1}),
+        sequential=incr.Sequential(method="asymptotic", expected_units=200),
+    )
+    (waiting,) = [note for note in look.notes if note.code == "window_not_over"]
+    assert waiting.details["left_out"] == {"a": 50, "b": 50}
+
+
 @pytest.mark.cloud
 def test_a_day_of_entry_is_one_in_utc_whatever_the_clock_of_the_session(con):
     """Of a time with a zone, where a session of its own may stand on another day."""
@@ -2753,3 +2784,22 @@ def test_a_log_fetched_into_pandas_is_read_as_it_was_stored(con, zone):
     one, other = (incr.analyze(data, **given) for data in (users, fetched))
     assert one.rows == other.rows and one.sample_ratio == other.sample_ratio
     assert incr.analyze(stored, **given).sample_ratio == other.sample_ratio
+
+
+@pytest.mark.integration
+def test_no_percentile_is_planned_from_a_log_without_events(con):
+    arms = pl.DataFrame({"u": range(40), "arm": ["c", "t"] * 20, "at": [datetime(2025, 3, 1)] * 40})
+    none = pl.DataFrame(schema={"u": pl.Int64, "amount": pl.Float64, "at": pl.Datetime})
+    events = measure.Events(con.create_table("bought_empty", none.to_arrow()), time="at")
+    data = incr.Exposures(
+        con.create_table("log_empty_q", arms.to_arrow()),
+        unit="u",
+        arm="arm",
+        exposed="at",
+        start="2025-03-01",
+        observed_through="2025-03-31",
+        measures={"bought": measure.average(events, "amount", days=7)},
+    )
+    with pytest.raises(incr.OutOfRange) as raised:
+        incr.Baseline.from_data(data, incr.quantile("bought", 0.5), control="c")
+    assert (raised.value.code, raised.value.field) == ("out_of_range", "data")

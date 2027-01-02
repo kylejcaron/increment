@@ -463,6 +463,30 @@ def test_the_power_is_the_chance_of_a_finding(rate, n, m, lift, options):
 # With a spec
 
 
+def test_a_margin_that_leaves_no_table_in_doubt_is_planned_without_a_warning():
+    """The test rejects as soon as control converts at all, against a margin this wide."""
+    rare = incr.conversion("won", margin_lift=10_000.0, better="lower")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        baseline = Baseline.conversion(1e-7)
+        plan = incr.power(baseline, incr.Spec(metrics=[rare]), n_total=2_000, lift=0.0)
+    assert plan.power == pytest.approx(1.0 - (1.0 - 1e-7) ** 1_000, rel=1e-3)
+
+
+def test_a_summary_of_whole_stores_is_refused_as_a_pilot_not_read_as_users():
+    pilot = pl.DataFrame(
+        {"store": [at // 5 for at in range(200)], "y": [float(at % 7) for at in range(200)]}
+    ).with_columns(arm=pl.when(pl.col("store") % 2 == 0).then(pl.lit("t")).otherwise(pl.lit("c")))
+    stores = incr.Randomized(cluster="store")
+    summary = incr.summarize(pilot, metrics=[incr.mean("y")], arm="arm", control="c", design=stores)
+    with pytest.raises(Unsupported) as caught:
+        Baseline.from_data(summary, incr.mean("y"), control="c")
+    assert (caught.value.code, caught.value.field) == ("unsupported", "data")
+    assert "design=incr.Randomized(cluster='store')" in caught.value.route
+    by_store = Baseline.from_data(pilot, incr.mean("y"), arm="arm", control="c", design=stores)
+    assert "icc=" in repr(by_store)
+
+
 def test_a_metric_is_sized_for_its_role():
     spec = incr.Spec(
         control="c",

@@ -123,8 +123,12 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     clustered = getattr(spec.design, "cluster", None) is not None
     uptake = getattr(spec.design, "uptake", None)
     if isinstance(data, Summary):
-        if clustered or uptake is not None:
+        of_clusters = data.arms.clusters is not None  # its sums are no units', whatever is said
+        if clustered or of_clusters or uptake is not None:
             route = "data=<the table with one row per unit>"
+            if of_clusters and not clustered and uptake is None:
+                column = data.columns.get("cluster", "<column>")
+                route += f" and design=incr.Randomized(cluster={column!r})"
             reason = "a summary does not hold how units differ within clusters, nor who took up"
             refuse("unsupported", field="data", value=data, route=route, reason=reason)
         reading = read(data, spec)
@@ -286,7 +290,7 @@ def _eligible(metric: Metric, control: str, valued: int, source: Summary | UnitT
     every = source.arms.units[control]
     picked = every if source.trigger is None else source.trigger.arms.units[control]
     over = picked - source.waiting.get(Slice(metric.name, control), 0)
-    return picked / every * (valued / max(over, valued))
+    return picked / every * (valued / max(over, valued, 1))  # the caller refuses no value at all
 
 
 def _shares(

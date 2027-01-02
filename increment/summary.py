@@ -18,7 +18,7 @@ from typing import NoReturn
 from increment.cells import NOTES, SIZE, TAKEN, UPTAKE, Arms, Day, Note, Slice, Trigger
 from increment.columns import RESERVED, as_values, open_table
 from increment.design import in_order, label
-from increment.errors import IncrementError, listed, refuse, to_float
+from increment.errors import IncrementError, keep, listed, refuse, to_float
 from increment.metrics import Metric, as_call, written
 from increment.moments import Moments, bernoulli, covariance, exact_mean, spread
 from increment.numerics import rounded
@@ -270,6 +270,16 @@ def _largest(sums: Mapping[Slice, Moments]) -> dict[str, int]:
 def units_of(sums: Moments) -> int:
     """The units that sums are of, also when they are kept by cluster."""
     return sums.n if sums.units is None else sums.units
+
+
+def with_clusters(spec: Spec, summary: Summary) -> Spec:
+    """The spec with the clusters that a summary was made of: every rule about them reads it."""
+    column, design = summary.columns.get("cluster"), spec.design
+    if column and hasattr(design, "cluster") and design.cluster is None:
+        found = spec.replace(design=replace(design, cluster=column))
+        keep(found, saved=spec.saved)
+        return found
+    return spec
 
 
 def uptake_of(spec: Spec) -> tuple[str, int | None] | None:
