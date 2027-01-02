@@ -157,13 +157,12 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **Whether the gap depends on the index.** The sentence under a verdict says so when it is more than chance; where the row has no finding, `print(check)` does. Then do not act on a change that moves some users far more than others: add a column that tells them apart (see `check.to_frame(of="tenths")`) and fit again.
 - **Whether this change is like the checked ones.**
 
-**Without a slope**, look at five things:
+**Without a slope**, look at four things:
 
 1. Whether a new experiment may be off by enough to flip the finding, as the sentence under a [verdict](#what-should-decide) says. If so, the past experiments do not secure it.
 2. The spread. Where experiments differ beyond chance, a new one can be off that much either way.
 3. The share of arms beyond their error. Far above 5% of many arms, the index is wrong for some changes.
 4. Whether the gap depends on the index. If tenths differ in clearly more experiments than chance gives, the average and the allowance hold only for users spread over the index as they were there. Add a column that tells them apart and fit again, or do not read such a change through the index.
-5. Whether the slope's interval leaves out 1. Then the gap grows with the size of the effect, and the allowance holds only for effects about as large as the checked ones.
 
 Without a role, compare the two yourself:
 
