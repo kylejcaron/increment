@@ -1,12 +1,16 @@
 """Simulated figures of the checks of an index, printed in the guide and the limitations."""
 
+import math
+from fractions import Fraction
 from statistics import NormalDist
 from typing import cast
 
 import numpy as np
 import polars as pl
+from scipy import stats
 
 import increment as incr
+from increment.numerics import narrowest_df
 from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
 from increment.surrogate.slope import learn
 from validation._report import Figure, Measured, Section, share, study
@@ -228,6 +232,107 @@ def slope_interval(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return found
 
 
+PAST_SPREAD, USERS_SE = 0.010, 0.010  # one index effect's size; one experiment's error on it
+CELLS = {  # name: (past experiments, the slope the index truly has, the new change's size)
+    "right 4": (4, 1.0, 3.0),
+    "right 12": (12, 1.0, 3.0),
+    "wrong 12": (12, 0.5, 7.5),
+    "wrong 30": (30, 0.5, 7.5),
+}
+SHOWN = {  # what each cell prints, of the histories where a slope was learned
+    "right 4": ("learned", "calibrated holds", "decides calibrated", "decides today"),
+    "right 12": ("learned", "calibrated holds", "decides calibrated", "decides today"),
+    "wrong 12": ("calibrated holds", "today holds"),
+    "wrong 30": ("calibrated holds", "today holds"),
+}
+TEXT = {
+    "right 4 learned": "59 of 100",
+    "right 4 calibrated holds": "99 of 100",
+    "right 4 decides calibrated": "6 of 100",
+    "right 4 decides today": "52 of 100",
+    "right 12 learned": "99 of 100",
+    "right 12 calibrated holds": "97 of 100",
+    "right 12 decides calibrated": "21 of 100",
+    "right 12 decides today": "54 of 100",
+    "wrong 12 calibrated holds": "97 of 100",
+    "wrong 12 today holds": "35 of 100",
+    "wrong 30 calibrated holds": "96 of 100",
+    "wrong 30 today holds": "35 of 100",
+}
+
+
+def _calibrated(
+    rng: np.random.Generator, past: int, slope: float, change: float
+) -> tuple[bool, bool, bool, bool] | None:
+    """For one history: whether the calibrated and today's intervals hold the new experiment's true
+    effect, and whether each decides it; None where no slope is learned. The past experiments'
+    errors are alike, as in the slope interval study."""
+    off = rng.choice([0.0, 1.0, 3.0])
+    sy = 0.012
+    both = 0.4 * PAST_SPREAD * sy  # the covariance of an arm's two effects
+    first, second = rng.normal(size=(2, past))
+    true = rng.normal(0.0, 3.0 * PAST_SPREAD, past)
+    x = true + PAST_SPREAD * first
+    y = slope * true + rng.normal(0.0, off * 0.012, past)
+    y += sy * (0.4 * first + math.sqrt(1 - 0.4**2) * second)
+    gap = math.sqrt(PAST_SPREAD**2 + sy**2 - 2 * both)
+    arms = [
+        ArmGap(
+            f"e{k}",
+            "t",
+            9,
+            9,
+            yk,
+            sy,
+            xk,
+            PAST_SPREAD,
+            gap,
+            *(None,) * 5,
+            "inconclusive",
+            "inconclusive",
+        )
+        for k, (yk, xk) in enumerate(zip(y.tolist(), x.tolist(), strict=True))
+    ]
+    fit = learn(arms, 0.05, scale="diff")
+    if fit.slope is None:
+        return None
+    new_true = rng.normal(0.0, change * PAST_SPREAD)
+    new_x = new_true + USERS_SE * rng.normal()
+    truth = slope * new_true + rng.normal(0.0, off * 0.012)
+    done = fit.applied(Fraction(10), Fraction(10) + Fraction(new_x), (USERS_SE**2, 0.0, 0.0))
+    df = min(1000.0, narrowest_df(done.own, 1000.0, done.history, done.history_df, 0.025))
+    half = stats.t.isf(0.025, df) * math.sqrt(done.variance[0])
+    low, high = done.step - half, done.step + half
+    plain = Z * USERS_SE
+    return (
+        low <= truth <= high,
+        new_x - plain <= truth <= new_x + plain,
+        low > 0 or high < 0,
+        new_x - plain > 0 or new_x + plain < 0,
+    )
+
+
+@study(
+    runs=2000,
+    figures={key: Figure(GUIDE, key, text) for key, text in TEXT.items()},
+)
+def calibrated(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    found = {}
+    by = {"calibrated holds": 0, "today holds": 1, "decides calibrated": 2, "decides today": 3}
+    for name, (past, slope, change) in CELLS.items():
+        got = [
+            row
+            for row in (_calibrated(rng, past, slope, change) for _ in range(runs))
+            if row is not None
+        ]
+        for what in SHOWN[name]:
+            if what == "learned":
+                found[f"{name} {what}"] = share(len(got), runs)
+            else:
+                found[f"{name} {what}"] = share(sum(row[by[what]] for row in got), len(got))
+    return found
+
+
 SECTIONS = (
     Section(
         "Long-term index: how large may the error of a new experiment be?",
@@ -269,5 +374,12 @@ SECTIONS = (
         "index of 14 columns. The shift (inputs_shift) is 0 for users exactly alike.",
         (joint,),
         "The shift stayed below 0.1 in {below} experiments.",
+    ),
+    Section(
+        "Long-term index: does the calibrated interval hold when the index is wrong?",
+        "We made up {runs} histories for each of four cells. Each had an index whose slope on the "
+        "outcome is 1 (right) or 0.5 (wrong), past experiments of it, and one new experiment. "
+        "Where a slope was learned, we compared the calibrated interval with today's.",
+        (calibrated,),
     ),
 )
