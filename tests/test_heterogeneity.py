@@ -19,6 +19,7 @@ from increment.plan import Decision
 from increment.pool import pooled_mean
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
+from tests.surrogate_support import narrowest_half
 
 HET = incr.heterogeneity
 SAME = pytest.approx
@@ -201,7 +202,7 @@ def test_a_lift_is_compared_as_a_ratio():
 
 @pytest.mark.parametrize("scale", ["lift", "diff"])
 def test_a_pooled_effect_holds_the_error_its_segments_share(scale):
-    """Weighted as the mean is, by the t of the index and not of the segments."""
+    """Weighted as the mean is, and joined with the error between the segments."""
     y, errors, shared = np.array([0.2, 0.5, 0.9]), [0.1, 0.3, 0.1], [0.3, 0.1, 0.0]
     given = {"lifts" if scale == "lift" else "diffs": np.expm1(y) if scale == "lift" else y}
     plain, row = (
@@ -211,7 +212,8 @@ def test_a_pooled_effect_holds_the_error_its_segments_share(scale):
     ends = np.array([[one.pooled_lower, one.pooled_upper] for one in (plain, row)])
     alone, half = np.ptp(np.log1p(ends) if scale == "lift" else ends, axis=1) / 2.0
     share = np.average(shared, weights=1.0 / (np.square(errors) + plain.spread**2))
-    assert half == SAME(math.hypot(alone, stats.t.isf(0.025, 9) * share))
+    own = alone / stats.norm.isf(0.025)  # which keeps the t of its two degrees of freedom
+    assert half == SAME(narrowest_half(own, math.inf, share, 9, 0.025), rel=1e-4)
 
 
 def test_a_pooled_effect_of_few_past_users_takes_the_t_of_the_index():
@@ -223,10 +225,10 @@ def test_a_pooled_effect_of_few_past_users_takes_the_t_of_the_index():
     result = analyzed(users, metrics=[incr.long_term(index)])
     scored = analyzed(index.score(users), metrics=[incr.mean("later_index")])
     own, alone = (one.rows[0].diff_se for one in (result, scored))
-    shared = stats.t.isf(0.025, 30 - 1 - 1) * math.sqrt(own**2 - alone**2)
+    shared = math.sqrt(own**2 - alone**2)
     row, _ = asked(result)
-    half = math.hypot(stats.norm.isf(0.025) * alone / math.sqrt(3.0), shared)
-    assert row.pooled_upper - row.pooled == SAME(half)
+    half = narrowest_half(alone / math.sqrt(3.0), math.inf, shared, 30 - 1 - 1, 0.025)
+    assert row.pooled_upper - row.pooled == SAME(half, rel=1e-4)
 
 
 def test_the_answer_in_words_warns_only_when_nothing_was_found():
@@ -255,6 +257,10 @@ def averaged(y, v, prior, what):
     return mean(lambda one: density(one) * what(one)) / mean(density)
 
 
+# `by_segment` gives shared errors 9 degrees of freedom; a Normal reference alone would be too sure.
+WIDER, SURER = (stats.t.isf(tail, 9) / stats.norm.isf(tail) for tail in (0.025, 0.05))
+
+
 def given_spread(y, v, k, spread):
     """Morris's mean, variance and weight of segment k. The mean of shared errors is k's own."""
     w = 1.0 / (np.array(v) + spread**2)
@@ -274,6 +280,7 @@ SETS = [
 def test_shrunk_effects_are_averages_over_the_spread(y, errors, prior, share):
     v, shared = [one**2 for one in errors], [share * one for one in errors[::-1]]
     _, segments = asked(by_segment(y, errors, shared=shared), prior_spread={"diff": prior})
+    shared = [WIDER * one for one in shared]
 
     def squared(spread, k):
         mean, var, _ = given_spread(y, v, k, spread)
@@ -849,12 +856,13 @@ def test_large_counts_have_an_error_also_where_the_exact_test_gave_the_p_value()
 @pytest.mark.parametrize(("y", "errors", "prior"), SETS)
 def test_the_value_has_the_luck_of_choosing_taken_out(y, errors, prior, share):
     v, least, shared = [one**2 for one in errors], 0.04, [share * one for one in errors[::-1]]
-    own = np.add(v, np.square(shared))
+    own = np.add(v, np.square(np.multiply(SURER, shared)))
     found = HET.rollout(
         by_segment(lifts=np.expm1(y).tolist(), errors=errors, shared=shared),
         cost_lift=math.expm1(least),
         prior_spread=prior,
     ).rows[0]
+    shared = [SURER * one for one in shared]
 
     def luck(spread):
         total = 0.0
@@ -890,7 +898,7 @@ def test_the_chance_of_a_gain_by_segment(shared):
 
     def gains(spread, k):
         mean, var, _ = given_spread(y, v, k, spread)
-        share = given_spread(shared or [0.0] * 3, v, k, spread)[0]
+        share = SURER * given_spread(shared or [0.0] * 3, v, k, spread)[0]
         return stats.norm.sf(least, mean, math.hypot(math.sqrt(var), share))
 
     chances = [averaged(y, v, 0.3, lambda s, k=k: gains(s, k)) for k in range(3)]
@@ -938,7 +946,7 @@ def test_the_offset_is_from_the_centre_of_the_posterior():
         return (w * y).sum() / w.sum()
 
     result = by_segment(lifts=np.expm1(y).tolist(), errors=errors, shared=shared)
-    own = math.sqrt(np.mean(np.add(v, np.square(shared))))
+    own = math.sqrt(np.mean(np.add(v, np.square(np.multiply(SURER, shared)))))
     found = HET.rollout(result).rows[0]
     assert found.offset == SAME(-averaged(y, v, 0.3, centre) / own, rel=1e-6)
 
@@ -1183,6 +1191,20 @@ REFUSED = {
         ),
         "out_of_range",
         "users_log_lift_se",
+    ),
+    "a slope with no degrees of freedom": (
+        lambda: HET.test(
+            pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "slope_df": 0.0})
+        ),
+        "out_of_range",
+        "slope_df",
+    ),
+    "a slope's error below zero": (
+        lambda: HET.test(
+            pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "slope_se": -0.1})
+        ),
+        "out_of_range",
+        "slope_se",
     ),
     "weights with no degrees of freedom": (
         lambda: HET.test(

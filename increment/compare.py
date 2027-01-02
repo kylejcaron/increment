@@ -71,6 +71,9 @@ class Estimate(NamedTuple):
     df: float | None  # None: a Normal reference
 
 
+Compared = tuple[Row, Estimate | None, Estimate, tuple[Note, ...], tuple[ArmValue, ArmValue]]
+
+
 def cells(reading: Reading, metric: Metric) -> list[Cell]:
     """A mean's, ratio's or conversion's cells, adjusted by its one covariate if it has it: by day,
     then segment, then arm, each in the reading's order.
@@ -242,7 +245,7 @@ def _over_units(
     found = unit_estimates(key, kind, control, treatment, covariate)
     if isinstance(found, Cell):
         return found
-    known, log, diff, notes = found
+    known, log, diff, notes, _ = found
     return Cell(key, partial(unit_row, known, log, diff), notes=notes)
 
 
@@ -252,11 +255,11 @@ def unit_estimates(
     control: Moments,
     treatment: Moments,
     covariate: str | None = None,
-) -> Cell | tuple[Row, Estimate | None, Estimate, tuple[Note, ...]]:
+) -> Cell | Compared:
     """What two arms of units are tested by, or the cell that says why there is no estimate.
 
     The row is not yet tested; the estimates are of the log ratio, None without a lift, and of the
-    difference.
+    difference, and last come the values they compare.
     """
     if reason := fault(key, kind, control, treatment):
         return unavailable(key, reason)
@@ -300,7 +303,7 @@ def unit_estimates(
     if not reason:
         log = _estimate(log_ratio(other.value / one.value), one.log_se, other.log_se, df)
     diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
-    return known, log, diff, notes
+    return known, log, diff, notes, (one, other)
 
 
 def _estimate(point: float, se_one: float, se_other: float, df: tuple[int, int]) -> Estimate:

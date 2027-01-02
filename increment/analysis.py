@@ -4,7 +4,7 @@ from collections.abc import Iterable, Sequence
 from typing import Never, Unpack
 
 from increment import __version__, _units, compare
-from increment.cells import Cell, Needs, Note, Reading, Row
+from increment.cells import NOTES, Cell, Needs, Note, Reading, Row
 from increment.days import with_arms
 from increment.design import Sequential
 from increment.errors import refuse
@@ -92,6 +92,7 @@ def analyze(  # noqa: PLR0913
         look = _units.require("sequential", "look")
         rows, notes, state, sizes = look(reading, spec, before, frozen, sizes)
     looks = spec.sequential is not None
+    notes = _of_findings(rows, notes)
     notes = [*notes, *notes_on(sizes, reading.arms, spec.exposed, looks=looks)]
     return Result(
         rows=tuple(result_row(row, reading.control) for row in rows),
@@ -115,6 +116,19 @@ def analyze(  # noqa: PLR0913
         unfilled=_units.find(_lead(spec), "unfilled") or (),
         look=state,
     )
+
+
+def _of_findings(rows: Sequence[Row], notes: Sequence[Note]) -> list[Note]:
+    """The notes of long-term metrics that need the finished rows: a slope is said to give no
+    finding while a row has none, and a change beyond the checked ones is said once."""
+    waiting = {
+        row.key.metric
+        for row in rows
+        if not row.rejected or row.selected is False or row.direction is None
+    }
+    beyond = dict.fromkeys(row.key.metric for row in rows if row.extra.get("beyond_checked"))
+    kept = [one for one in notes if one.code != "slope_cannot_settle" or one.metric in waiting]
+    return kept + [Note("beyond_checked", NOTES["beyond_checked"], metric) for metric in beyond]
 
 
 def _rows(reading: Reading, spec: Spec) -> tuple[list[Row], list[Note]]:
