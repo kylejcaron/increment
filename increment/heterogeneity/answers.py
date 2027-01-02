@@ -350,7 +350,18 @@ def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow
     for row in source.rows:
         if metric in (None, row.metric):
             found.setdefault((row.metric, row.estimand, row.arm), []).append(row)
-    return found
+    return {key: _of_one_kind(rows) for key, rows in found.items()}
+
+
+def _of_one_kind(rows: list[ResultRow]) -> list[ResultRow]:
+    """The rows, without the effect of one that could not be calibrated where others are: an index's
+    own effect is not compared with predicted ones. Its reason stays."""
+    if _slope_of(rows) is None:
+        return rows
+    return [
+        replace(row, diff=None, lift=None) if row.extra.get(SLOPE[0]) is None else row
+        for row in rows
+    ]
 
 
 def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:

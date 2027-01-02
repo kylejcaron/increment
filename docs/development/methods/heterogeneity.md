@@ -88,6 +88,8 @@ For each group and scale with `K ≥ 2` segments taking part (`meta:160-203`), `
 
 If a segment was lost to outcomes, `τ²`, `I²` and its ends are withheld; `Q`, its p-value and the pooled effect stay (`het:1024-1027`). The reason recorded for a missing `I²` is that, or else fewer than five segments.
 
+Where a slope calibrates the rows, the p-value is the larger of this one and that of the slope against 0, and a row that could not be calibrated is left out ([surrogate.md](surrogate.md) §5).
+
 Both scales are answered, because equal ratios are not equal differences when segments have different averages.
 
 ## 3. The pooled effect
@@ -119,7 +121,7 @@ A segment that does not take part has neither its own effect here nor a shrunken
 
 ## 5. Two segments against each other
 
-`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.
+`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t, but not where a slope calibrates them: the slope's error is then joined, at a t ([surrogate.md](surrogate.md) §5).
 
 It is refused where the exact test decided a row: its set of lifts comes with no error, and counts that small are not Normal. The test of §2 does use the approximate error of §1 there, because it is an approximation throughout.
 

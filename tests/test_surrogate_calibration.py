@@ -331,6 +331,19 @@ def test_calibrated_segments_differ_only_as_far_as_the_slope_differs_from_0(se):
     assert "differences_rest_on_slope" in {one.code for one in found.notes}
 
 
+def test_a_segment_that_could_not_be_calibrated_is_left_out_beside_those_that_are(bare, made):
+    low = experiment(40, seed=5).with_columns(pl.col("s1") - 3, place=pl.lit("low"))  # no lift
+    table = pl.concat([experiment(), low])
+    result = _once(_given(bare, made), table, given=ARMS | {"by": "place"})
+    assert {row.segment: row.slope is None for row in result.rows}["low"]
+    found = incr.heterogeneity.test(result)
+    left = [one.reason for one in found.segments if one.segment == "low" and one.effect is None]
+    assert left == ["nonpositive_mean"] * 2  # on either scale
+    assert [one.segments for one in found.rows] == [2, 2]
+    with pytest.raises(incr.IncrementError, match="low"):
+        incr.heterogeneity.contrast(result, "north", "low", scale="diff")
+
+
 def test_a_contrast_of_calibrated_segments_holds_the_slopes_error():
     found = incr.heterogeneity.contrast(_segments(0.5, 0.1), "c", "a", scale="diff")
     users, more = math.sqrt(2.0), 5.0 * 0.1 / 0.5
