@@ -158,6 +158,12 @@ class UnitTable:
         """A metric's own columns by unit and day."""
         return {name: self.daily[name] for name in metric.measured}
 
+    def waiting(self, metric: Metric) -> dict[str, int]:
+        """Units per arm whose window of the metric is not over by the table's last day."""
+        if self.panel is None:
+            return {}
+        return self.count(~self.panel.over(metric, self._by_row(metric)))
+
     def left_out(self, metric: Metric) -> np.ndarray:
         """The units without a value of a metric, a ratio's when either column lacks one."""
         return np.logical_or.reduce([np.isnan(self.numbers[name]) for name in metric.measured])
@@ -372,7 +378,7 @@ class UnitTable:
         for metric in self.metrics if self.panel is not None else ():
             over = self.panel.over(metric, self._by_row(metric))
             if trend is None and not looks and windowed(metric):
-                notes.append(not_over(metric.name, self.count(~over), units))
+                notes.append(not_over(metric.name, self.waiting(metric), units))
             if trend != "daily":  # a row of one day needs no other
                 counted = self.panel.cut(metric) & (over | (trend == "cumulative"))
                 notes.append(cut_off(metric, self.count(counted), units))

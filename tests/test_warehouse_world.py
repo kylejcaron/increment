@@ -303,14 +303,15 @@ def test_who_took_up_in_time_is_what_plain_python_reads(seed, con):
     edge, want = world.edge("views"), {}
     for unit, (at, _start, _whole) in world.enrolled().items():
         exposed = world.day("log", at)
-        if exposed + DAY * (days or 0) > edge:
+        dated = world.dated["views"] or world.dated["log"]
+        if exposed + DAY * ((days or dated) - dated) > edge:  # a date's last day is one
             continue
         times = [ts for who, ts, *_rest in world.events["views"] if who == unit and ts is not None]
         times = [ts for ts in times if not world.before("views", ts, at)]
         shown = [world.day("views", ts) for ts in times]
         if days is None:
             within = [day <= edge for day in shown]
-        elif world.dated["views"] or world.dated["log"]:
+        elif dated:
             within = [(day - exposed).days < days for day in shown]
         else:
             within = [ts < at + DAY * days for ts in times]

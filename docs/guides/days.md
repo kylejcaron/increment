@@ -113,6 +113,18 @@ shape: (2, 5)
 
 `since` draws like `watched`, with `days` in place of `date`. A user counts in a window only once it is over, so the long windows can rest on fewer users: leave out who joined in the last week to follow the same users along the line. The seven rows are one picture and no seven tests: decide on one window, named beforehand.
 
+**Plan from the same table.** A baseline counts the users whose window is over by the last day, as the analysis does. Give it to `incr.sample_size` with a spec whose metric has the same `days=`:
+
+```python
+week = incr.mean("spent", days=7)
+incr.Baseline.from_data(
+    daily, week, arm="variant", control="control", unit="user_id", date="day", exposed="exposed_on"
+)
+```
+```text
+Baseline(mean=12.9376, sd=8.51657 (8.40167 measured), skewness=1.09815, pilot_units=1987)
+```
+
 **What the table must hold**
 
 - **Every user who entered, at least once.** Days without activity may be left out: no row on a day counts as 0. But a user without any row is unknown to the table and is not counted. In a log of active days only, being active at all reads 100% against 100% where the truth is 50% against 61%, and `incr.mean` compares active users only. Add one row for each such user, on the day they entered, with 0 in the metric's column.
