@@ -62,6 +62,7 @@ def cut(
         ends = _redrawn_ends(redraws, test, lower, upper)
         if ends is None:  # no finding, and no interval to show
             known |= {"lift": lift and Effect(lift.point), "reason": TOO_FEW}
+            known["extra"] = {**extra, "lift_reason": None}
             diff = Effect(found.point, found.se, found.df)
             return Row(diff=diff, p_value=p, rejected=False, **known)
         lower, upper = ends

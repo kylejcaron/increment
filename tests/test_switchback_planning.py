@@ -207,6 +207,7 @@ def test_a_size_can_be_large():
 
 PAIRED_HALF = Baseline.orders(Paired(probability=0.5, **SHARED), 4.0)
 FIXED_HALF = Baseline.conversion(FixedCount(periods=4, treated={"t": 2}, **SHARED), 0.5, units=200)
+THIRD = Baseline.conversion(FixedCount(periods=3, treated={"t": 1}, **SHARED), 0.5, units=200)
 
 
 @pytest.mark.parametrize(
@@ -237,12 +238,21 @@ def test_a_design_with_enough_schedules_can_reject(base, diff, alternative, cycl
     assert plan.reason is None
 
 
-def test_a_shared_schedule_in_one_order_throughout_is_no_schedule_to_test_over():
-    """Of 64 orders of six cycles 62 are read, so the smallest p-value is 2/62 and not 2/64."""
-    below, above = (
-        incr.power(PAIRED_HALF, diff=9.0, cycles=6, alpha=alpha).power for alpha in (0.032, 0.033)
+@pytest.mark.parametrize(
+    ("base", "diff", "cycles", "least"),
+    [
+        (PAIRED_HALF, 90.0, 6, 2 / 62),  # two of the 64 have one order throughout
+        (THIRD, 0.3, 3, 1 / 6),  # of 27
+    ],
+)
+def test_a_schedule_that_is_not_read_is_none_to_test_over(base, diff, cycles, least):
+    """The smallest p-value is one of the schedules in which each arm has held every period."""
+    never, can = (
+        incr.power(base, diff=diff, cycles=cycles, alpha=alpha)
+        for alpha in (0.99 * least, 1.01 * least)
     )
-    assert (below, above > 0) == (0, True)
+    assert (never.power, never.reason) == (0, "too_few_schedules")
+    assert can.power > 0
 
 
 def test_a_plan_is_made_at_the_level_that_the_schedules_reach():

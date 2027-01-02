@@ -111,11 +111,12 @@ class Orders:
         draws, two = design.cycles * (1 if self.shared else design.units), test.side == "two-sided"
         if draws > LARGE:
             return test, 0.0
+        read = 1.0 - self._usable(design)[1]  # schedules that are not read make the others likelier
+        if read < ROUNDING:
+            return test, 1.0
         if self.periods is None:
             p = max(self.chance, 1.0 - self.chance)
             q, lost, other = 1.0 - p, 0.0, int(self.shared)  # cycles in the less likely order
-            # A shared schedule in one order throughout is not read, so the others are likelier.
-            read = 1.0 - (p**draws + q**draws if self.shared else 0.0)
             step = (1.0 + two) * (p**p * q**q) ** draws / read
             mirrored = (1.0 + (two and p == 0.5)) / read
             while other <= draws - self.shared:
@@ -127,7 +128,7 @@ class Orders:
         else:
             controls, on, _ = self.periods
             each = 1.0 / math.comb(controls + on, on)
-            step = (1.0 + (two and controls == on)) * each**draws
+            step = (1.0 + (two and controls == on)) * each**draws / read
             lost = float(step >= test.level)
         if test.level / 1000.0 < step < test.level:
             test = replace(test, level=step * (math.ceil(test.level / step) - 1))
