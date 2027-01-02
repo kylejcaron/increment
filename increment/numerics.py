@@ -115,8 +115,6 @@ def narrowest_df(own: float, own_df: float, more: float, more_df: float, tail: f
     """
     if not more or own_df == more_df == math.inf:
         return own_df
-    if not 1e-100 <= tail < 0.5:  # no quantile to search by
-        return min(own_df, more_df)
     ratio = min(own / more, 1e60)  # whose square and fourth power are floats
     total = ratio * ratio + _LARGER
     df = (total + 1.0) ** 2 / (total * total / own_df + 1.0 / more_df)
