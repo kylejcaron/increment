@@ -603,12 +603,6 @@ def _no_scale(key: tuple) -> Note:
     return Note("no_scale", message, key[0], key[2])
 
 
-def _shared_df(group: _Siblings) -> float | None:
-    """The fewest degrees of freedom of the shared error; a row that holds none has none."""
-    held = [row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra]
-    return min(held, default=None)
-
-
 def _widened(group: _Siblings, tail: float) -> np.ndarray:
     """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
     wider = [critical(tail, row.extra.get(WEIGHTS_DF)) for row in group.used]
@@ -628,7 +622,8 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     if len(group.y) < 2:
         return Difference(**known, reason="too_few_segments"), False
     found = spread_of(group.y, group.v, alpha)
-    df = _shared_df(group)
+    # The fewest of the shared error; a row that holds none has none.
+    df = min((row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), default=None)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df)
     if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
         return Difference(**known, reason="not_representable"), False
