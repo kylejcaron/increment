@@ -113,7 +113,7 @@ def narrowest_df(own: float, own_df: float, more: float, more_df: float, tail: f
 
     A larger error of one's own is always allowed, so a smaller one never widens an interval.
     """
-    if not more:
+    if not more or own_df == more_df == math.inf:
         return own_df
     if not 1e-100 <= tail < 0.5:  # no quantile to search by
         return min(own_df, more_df)

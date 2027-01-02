@@ -257,8 +257,11 @@ class Index(Printed):
             notes.append(Note("own_model_error_not_counted", message, metric))
         if tail and learned and (settles or calibrated):
             moved, once = learned.settled(tail)
-            half = once if settles is None else settles * once / critical(tail, None)
-            if moved <= half:
+            far, half = moved, once
+            if settles:  # a look tests the lift itself, not its logarithm
+                far = math.expm1(moved) if learned.scale == "lift" else moved
+                half = settles * once / critical(tail, None)
+            if far <= half:
                 one_readout = settles is not None and moved > once
                 asked, way_out = "no number of users", "more past experiments may"
                 if settles is not None:
