@@ -41,6 +41,7 @@ That shows what changed. To ask whether you can ship, say what has to be true on
 | Where does it work better? | [Segments](guides/segments.md) |
 | Whom should we treat? | [Targeting](guides/targeting.md) |
 | What is it worth for the whole site? | [Sitewide](guides/sitewide.md) |
+| Did a programme's past experiments pay off? | [Track record](guides/track-record.md) |
 
 | When it is no plain A/B test | |
 |---|---|

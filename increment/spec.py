@@ -535,7 +535,8 @@ def _check_sequential(spec: Spec) -> None:
         route = "without sequential="
         refuse("unsupported", field="sequential", value=value, route=route, reason=reason)
     if design.allocation is None:
-        route = f"design=incr.{type(design).__name__}(..., allocation={{'<arm>': <share>}})"
+        shares = "{'<control>': <share>, '<a treatment arm>': <share>}"
+        route = f"design=incr.{type(design).__name__}(..., allocation={shares})"
         refuse("missing_option", field="allocation", value=None, route=route, reason=reason)
     if spec.by is not None and spec.by not in (spec.sequential.segments or {}):
         route = f"sequential=incr.Sequential(..., segments={{{spec.by!r}: ['<value>']}})"
@@ -565,10 +566,10 @@ def _check_expected(looks: Sequential) -> None:
     if looks.method == "asymptotic" and looks.expected_units is None:
         route = (
             "sequential=incr.Sequential(..., expected_units=<about how many users you expect in "
-            "all>) or sequential=incr.sample_size(<a baseline>, <this spec>, lift=<the lift to "
-            "find>).sequential"
+            "control and one treatment arm together>) or sequential=incr.sample_size(<a baseline>, "
+            "<this spec>, lift=<the lift to find>).sequential"
         )
-        reason = "the interval is narrowest at that number of users, all arms together"
+        reason = "the interval of each comparison is narrowest at that number of users"
         refuse("missing_option", field="expected_units", value=None, route=route, reason=reason)
 
 
