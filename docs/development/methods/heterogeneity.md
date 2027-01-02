@@ -104,7 +104,7 @@ With three or four segments this interval can be too narrow (`docs/limitations.m
 
 A segment's own estimate is pulled toward the others by as much as the data say the segments are alike. Morris (1983), with `τ` integrated out (`meta:880-950`):
 
-- Given `τ`: `u_k = 1/(v_k+τ²)`, `μ(τ) = Σuy/Σu`, `λ_k = τ²/(v_k+τ²)`; `θ_k` is Normal with mean `μ + λ_k(y_k−μ)` and variance `λ_k v_k + (1−λ_k)²/Σu`, and carries the shared error `h_k = λ_k s_k + (1−λ_k) Σ(u/Σu) s`. Each `s_k` is first multiplied by `t_{df_k}(alpha/2) / z(alpha/2)`, with `df_k` that row's `weights_df`, as the effect is read on the Normal scale; for all of §6 the tail is 0.05, of the chance that decides, so that no `alpha` moves a value.
+- Given `τ`: `u_k = 1/(v_k+τ²)`, `μ(τ) = Σuy/Σu`, `λ_k = τ²/(v_k+τ²)`; `θ_k` is Normal with mean `μ + λ_k(y_k−μ)` and variance `λ_k v_k + (1−λ_k)²/Σu`, and carries the shared error `h_k = λ_k s_k + (1−λ_k) Σ(u/Σu) s`. Each `s_k` is first multiplied by `t_ν(alpha/2) / z(alpha/2)`, as the effect is read on the Normal scale, with `ν` the narrowest reference ([surrogate.md](surrogate.md) §3) of no own error and `s_k` on that row's `weights_df`, so that few degrees of freedom never widen it beyond what a larger error would; for all of §6 the tail is 0.05, of the chance that decides, so that no `alpha` moves a value.
 - Weight of a `τ`: `p(τ) ∝ exp(−τ²/(2S²)) · Π(v_k+τ²)^{−1/2} · (Σu)^{−1/2} · exp(−½ Σu(y−μ)²)`: a half-Normal prior with scale `S` times the likelihood with the mean profiled out.
 - Averages over `p`: the shrunken effect `E θ_k`; its variance `E[var + h_k²] + Var[mean]`; the weight `E λ_k`; the pooled mean `E μ`.
 - Interval: `Eθ_k ± z(alpha/2) √Var`. A Normal summary, not quantiles of the posterior.

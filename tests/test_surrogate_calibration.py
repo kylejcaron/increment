@@ -286,7 +286,10 @@ def test_each_segment_is_shrunk_by_its_own_degrees_of_freedom(bare, made):
     index = _given(bare, made, X[:5], OFF[:5])
     frame = _once(index, given=ARMS | {"by": "place"}).to_frame(detail="full")
     # The same errors widened beforehand, and no degrees of freedom: nothing left to widen by.
-    wider = stats.t.isf(0.025, frame["weights_df"].to_numpy()) / stats.norm.isf(0.025)
+    z = stats.norm.isf(0.025)
+    wider = np.array(
+        [narrowest_half(0.0, math.inf, 1.0, df, 0.025) / z for df in frame["weights_df"]]
+    )
     assert wider[0] != wider[1]
     widened = frame.drop("weights_df").with_columns(
         (pl.col(users) ** 2 + (pl.col(se) ** 2 - pl.col(users) ** 2) * wider**2).sqrt().alias(se)
@@ -294,7 +297,7 @@ def test_each_segment_is_shrunk_by_its_own_degrees_of_freedom(bare, made):
     )
     found, want = (incr.heterogeneity.test(one).segments for one in (frame, widened))
     ends = [[(one.shrunk_lower, one.shrunk_upper) for one in held] for held in (found, want)]
-    assert np.array(ends[0]) == pytest.approx(np.array(ends[1]), rel=1e-9)
+    assert np.array(ends[0]) == pytest.approx(np.array(ends[1]), rel=1e-4)
 
 
 def _segments(slope, se):

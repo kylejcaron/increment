@@ -605,7 +605,10 @@ def _no_scale(key: tuple) -> Note:
 
 def _widened(group: _Siblings, tail: float) -> np.ndarray:
     """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
-    wider = [critical(tail, row.extra.get(WEIGHTS_DF)) for row in group.used]
+    wider = []
+    for row, error in zip(group.used, group.shared, strict=True):
+        df = row.extra.get(WEIGHTS_DF, math.inf)  # no wider than any larger error would be
+        wider.append(critical(tail, narrowest_df(0.0, math.inf, error, df, tail)))
     return group.shared * wider / critical(tail, None)
 
 
