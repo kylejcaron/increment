@@ -107,7 +107,7 @@ def _widened(
     for end, own, farther in zip(ends, (lift.lower, lift.upper), (min, max), strict=True):
         base = level if end is None else level + redraws.share * (redraws.centre - end)
         if base <= 0:
-            return Effect(lift.point), "nonpositive_mean"
+            return Effect(lift.point), "disconnected_interval"
         shown.append(None if end is None or own is None else farther(own, end / base))
     lower, upper = shown
     sure = test.confidence(lower, upper, test.spent())

@@ -114,8 +114,10 @@ class Orders:
         if self.periods is None:
             p = max(self.chance, 1.0 - self.chance)
             q, lost, other = 1.0 - p, 0.0, int(self.shared)  # cycles in the less likely order
-            step = (1.0 + two) * (p**p * q**q) ** draws
-            mirrored = 1.0 + (two and p == 0.5)
+            # A shared schedule in one order throughout is not read, so the others are likelier.
+            read = 1.0 - (p**draws + q**draws if self.shared else 0.0)
+            step = (1.0 + two) * (p**p * q**q) ** draws / read
+            mirrored = (1.0 + (two and p == 0.5)) / read
             while other <= draws - self.shared:
                 one = p ** (draws - other) * q**other
                 if mirrored * one < test.level:

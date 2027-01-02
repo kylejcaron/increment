@@ -237,6 +237,14 @@ def test_a_design_with_enough_schedules_can_reject(base, diff, alternative, cycl
     assert plan.reason is None
 
 
+def test_a_shared_schedule_in_one_order_throughout_is_no_schedule_to_test_over():
+    """Of 64 orders of six cycles 62 are read, so the smallest p-value is 2/62 and not 2/64."""
+    below, above = (
+        incr.power(PAIRED_HALF, diff=9.0, cycles=6, alpha=alpha).power for alpha in (0.032, 0.033)
+    )
+    assert (below, above > 0) == (0, True)
+
+
 def test_a_plan_is_made_at_the_level_that_the_schedules_reach():
     """Six stores have 64 orders, so a p-value is a multiple of 2/64: the largest below 5% is one."""
     plan = incr.power(
