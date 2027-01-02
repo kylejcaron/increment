@@ -9,6 +9,7 @@ docs/development/methods/surrogate.md.
 import math
 from collections.abc import Sequence
 from dataclasses import replace
+from fractions import Fraction
 from functools import partial
 from typing import NoReturn, cast
 
@@ -27,7 +28,7 @@ from increment.cells import (
 )
 from increment.errors import refuse
 from increment.metrics import Metric, written
-from increment.moments import Moments, weighted
+from increment.moments import Moments, spread, weighted
 from increment.numerics import welch_df
 from increment.plan import first_test
 from increment.spec import Spec
@@ -164,7 +165,8 @@ def _cell(
     if not (fit and tested and tested.se):
         return Cell(key, plain, notes=notes)
     pair = cast("tuple[Moments, Moments]", (control, treatment))
-    (known, log, diff), done = _calibrated(fit, index.weights_variance(pair, covariate), found)
+    own = _own_three(pair, covariate, index, found[4])
+    (known, log, diff), done = _calibrated(fit, own, index.weights_variance(pair, covariate), found)
 
     def cut(test: Test) -> Row:
         df = done.df(tested.df, test.tail)
@@ -176,14 +178,37 @@ def _cell(
     return Cell(key, cut, notes=notes)
 
 
+def _own_three(
+    pair: tuple[Moments, Moments],
+    covariate: str | None,
+    index: Index,
+    arms: tuple[compare.ArmValue, compare.ArmValue],
+) -> Three:
+    """The users' three numbers of variance: `(gap, cross, base)` of `T - (1 + x) C`."""
+    one, other = arms
+    if covariate is None:
+        return one.se**2 + other.se**2, one.se**2, one.se**2
+    # Both adjusted means share the pooled covariate mean, so their errors are correlated.
+    both = index.weighted_pair(pair, covariate)
+    theta = Fraction(cast(float, compare.slope(both, 1, 0)))
+    total = both[0].n + both[1].n
+    w0, w1 = Fraction(both[0].n, total), Fraction(both[1].n, total)
+    one_t = [(0, Fraction(1)), (1, -theta)]
+    gap = spread(both[0], one_t) / both[0].n + spread(both[1], one_t) / both[1].n
+    base = spread(both[0], [(0, Fraction(1)), (1, -theta * w1)]) / both[0].n
+    base += spread(both[1], [(1, theta * w1)]) / both[1].n
+    var_t = spread(both[1], [(0, Fraction(1)), (1, -theta * w0)]) / both[1].n
+    var_t += spread(both[0], [(1, theta * w0)]) / both[0].n
+    return float(gap), float((gap + base - var_t) / 2), float(base)
+
+
 def _calibrated(
-    fit: Slope, weights: Three, found: compare.Compared
+    fit: Slope, own: Three, weights: Three, found: compare.Compared
 ) -> tuple[tuple[Row, compare.Estimate | None, compare.Estimate], Applied]:
     """What the row is tested by once it is moved by the slope (the method note, section 3), and the
     comparison that gives its degrees of freedom at a test."""
     (known, log, diff, _, (one, other)), lifted = found, fit.scale == "lift"
     alone, tested = (USERS_LOG_LIFT_SE, log) if lifted else (USERS_DIFF_SE, diff)
-    own = one.se**2 + other.se**2, one.se**2, one.se**2
     total = tuple(map(math.fsum, zip(own, weights, strict=True)))
     done = fit.applied(one.value, other.value, total)
     users, c = carried(own, done.p, done.q), float(one.value)

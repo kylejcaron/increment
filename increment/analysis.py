@@ -121,7 +121,11 @@ def analyze(  # noqa: PLR0913
 def _of_findings(rows: Sequence[Row], notes: Sequence[Note]) -> list[Note]:
     """The notes of long-term metrics that need the finished rows: a slope is said to give no
     finding while a row has none, and a change beyond the checked ones is said once."""
-    waiting = {row.key.metric for row in rows if not row.rejected}
+    waiting = {
+        row.key.metric
+        for row in rows
+        if not row.rejected or row.selected is False or row.direction is None
+    }
     beyond = dict.fromkeys(row.key.metric for row in rows if row.extra.get("beyond_checked"))
     kept = [one for one in notes if one.code != "slope_cannot_settle" or one.metric in waiting]
     return kept + [Note("beyond_checked", NOTES["beyond_checked"], metric) for metric in beyond]

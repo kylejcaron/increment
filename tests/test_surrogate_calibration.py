@@ -244,6 +244,19 @@ def test_a_slope_of_one_without_error_or_spread_is_todays_row(bare, made, ask):
         assert getattr(row, name) == pytest.approx(getattr(today, name), rel=1e-3), name
 
 
+def test_a_calibrated_row_with_a_covariate_keeps_its_users_error(bare, made):
+    sloped = _given(bare, made, X, X, sx=1e-6, sy=1e-6, c=1e-12)
+    base = experiment(moved=0.0)
+    # A pre-treatment covariate tightly tied to the index, with a large treatment lift.
+    table = base.with_columns(
+        z=pl.col("s1") + 0.05 * pl.col("x"),
+        s1=pl.col("s1") + pl.when(pl.col("arm") == "t").then(3.0).otherwise(0.0),
+    )
+    (row,), (today,) = (_once(one, table, covariate="z").rows for one in (sloped, bare))
+    for name in ("users_log_lift_se", "log_lift_se", "users_diff_se", "diff_se"):
+        assert getattr(row, name) == pytest.approx(getattr(today, name), rel=1e-3), name
+
+
 @both
 def test_without_a_slope_or_an_effect_on_its_scale_the_row_is_todays(bare, made, ask):
     low = replace(bare, constant=-1e6)  # no mean above 0, so no lift
@@ -443,6 +456,14 @@ def test_no_slope_is_said_to_give_nothing_beside_a_finding(bare, made):
     assert "slope_cannot_settle" not in {one.code for one in result.notes}
     usual = experiment().filter(arm="t").with_columns(arm=pl.lit("u"))  # which has none
     assert note(_once(index, pl.concat([far, usual])), "slope_cannot_settle")
+    # Rejected at alpha, but not selected by BH: still inconclusive, so the note stays.
+    unselected = experiment(moved=0.6).with_columns(**{f"n{i}": pl.col("x") for i in range(4)})
+    family = [incr.long_term(index, role="secondary")] + [
+        incr.mean(f"n{i}", role="secondary") for i in range(4)
+    ]
+    checked = incr.analyze(unselected, metrics=family, **ARMS)
+    assert checked.rows[0].selected is False and checked.rows[0].finding == "inconclusive"
+    assert note(checked, "slope_cannot_settle")
 
 
 # A look's set of lifts is `exp(m) (1 +- h)`, so it leaves out 0 where `expm1(-m)` is beyond `h`.
