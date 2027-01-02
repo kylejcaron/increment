@@ -149,10 +149,8 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **The level**: control's mean outcome over its mean index, less one.
 - **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
 - **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, and compared where each arm has 50 users or more, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
-- **The slope**: the outcome's lift against the index's over the past experiments, as `check.slope()` gives it, with its 0.95 interval and how far one experiment may lie from that line. It is learned from four experiments on, and not when one experiment alone carries it. Checking only the winners makes the index look better than it is. `print(check)` shows it, and once the check is on the index the row is calibrated by it.
+- **The slope**: the outcome's lift against the index's over the past experiments, as `check.slope()` gives it, with its 0.95 interval and how far one experiment may lie from that line. It is learned from four experiments on, and not when one experiment alone carries it. Checking only the winners makes the index look better than it is.
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
-
-What to do with a check depends on whether it learned a slope.
 
 **With a slope**, the row already allows for how far off a new experiment may be and for a gap that grows with the effect. Two things are left to you:
 
@@ -179,7 +177,7 @@ None if gap is None else round(gap, 4), [round(end, 4) for end in allowed]
 (-0.0033, [-0.0133, 0.0235])
 ```
 
-The interval stays above zero unless the outcome's ratio is over 0.33% below the index's, and four experiments cannot rule out 1.3% below. `tipping_gap` is empty where the interval already holds zero. “No more than chance can explain” is a test; the allowance is wider, as few experiments cannot rule a spread out. It is not a 95% interval ([limitations](../limitations.md#surrogate-indexes)).
+The interval stays above zero unless the outcome's ratio is over 0.33% below the index's, and four experiments cannot rule out 1.3% below. `tipping_gap` is empty where the interval already holds zero. “No more than chance can explain” is a test; the allowance is wider, as few experiments cannot rule a spread out. It is not a 95% interval: in a simulation it held a new experiment's gap in about 98 of 100 runs or more with four past experiments, and in 92 of 100 with thirty that differ by half their own error.
 
 One in four beyond chance proves little. If the check fails for one kind of change, do not read that kind through this index. Averages and spread start at three experiments, the allowance at four.
 
@@ -217,7 +215,7 @@ incr.load("revenue_180d.index").check.finding()
 
 ## Calibrated on past experiments
 
-A check changes the row once it has learned a slope, which takes at least four past experiments that moved the index. The estimate is then the index's own lift times the slope, worked out on the log scale: a slope of 0.8 turns 5% into 4.0%. The interval also allows for how well the slope is known and for how far single experiments lay from it. The note under the table says so, and `slope` in full detail is filled.
+A check changes the row once it has learned a slope, which takes at least four past experiments that moved the index. The estimate is then the index's own lift times the slope, worked out on the log scale: a slope of 0.8 turns 5% into 4.0%. The interval also allows for how well the slope is known and for how far single experiments lay from it.
 
 A calibrated row does not need the first three of the [four conditions](#the-four-conditions). It needs these:
 
