@@ -99,15 +99,17 @@ class Slope(NamedTuple):
             return error, math.inf
         return error, welch_df(part, self.experiments - 1, self.spread, self.spread_df)
 
-    def settled(self, tail: float) -> tuple[float, float]:
-        """The calibrated effect of the largest index effect a checked arm had, and the half-width
-        that the past experiments alone leave around it, with no error of the users."""
+    def settles(self, tail: float, boundary: float | None = None) -> bool:
+        """Whether users without end would show a change as large as the largest checked one, at one
+        readout or at a look, whose `boundary` is this many standard errors from the estimate."""
         largest = max(-self.reach[0], self.reach[1])
         error, df = self.added(largest)
-        half = (
-            critical(tail, narrowest_df(0.0, math.inf, error, df, tail)) * error if error else 0.0
-        )
-        return abs(self.slope) * largest, half
+        half = critical(tail, narrowest_df(0.0, math.inf, error, df, tail)) * error
+        moved = abs(self.slope) * largest
+        if boundary is not None:  # a look tests the lift itself, not its logarithm
+            half *= boundary / critical(tail, None)
+            moved = math.expm1(moved) if self.scale == "lift" else moved
+        return moved > half
 
     def columns(self, *, beyond: bool) -> dict[str, float | bool]:
         """What a calibrated row says of its slope."""

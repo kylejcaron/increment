@@ -200,20 +200,8 @@ class Index(Printed):
         chance = np.trace(solved[:, 1:]) / control.n + len(at) / self.units
         return math.sqrt(max(delta @ solved[:, 0] - chance, 0.0))
 
-    def notes(
-        self,
-        metric: str,
-        *,
-        calibrated: bool = False,
-        tail: float | None = None,
-        settles: float | None = None,
-    ) -> list[Note]:
-        """What a row of this index rests on; `calibrated`, whether any of them uses the slope.
-
-        `tail` is that of a test against 0, None for any other; `settles`, given for looks, how
-        many standard errors a look's boundary lies from its estimate.
-        """
-        learned = self.learned()
+    def notes(self, metric: str, *, calibrated: bool = False) -> list[Note]:
+        """What a row of this index rests on; `calibrated`, whether any of them uses the slope."""
         conditions = (
             f"the interval holds only if the change reaches {self.outcome!r} through these columns "
             "alone, the weights are what moving a column does, the outcome is a straight line in "
@@ -224,7 +212,7 @@ class Index(Printed):
             notes = [Note("not_checked", message, metric)]
         else:
             pooled = self.check.pooled("lift")
-            fit = learned if calibrated else None
+            fit = self.learned() if calibrated else None
             if fit is not None:
                 what = "lift" if fit.scale == "lift" else "difference"
                 message = (
@@ -252,29 +240,26 @@ class Index(Printed):
         if self.units is None:
             message = "the error of the model that scored the column is not in the interval"
             notes.append(Note("own_model_error_not_counted", message, metric))
-        if tail and learned and (settles or calibrated):
-            moved, once = learned.settled(tail)
-            far, half = moved, once
-            if settles:  # a look tests the lift itself, not its logarithm
-                far = math.expm1(moved) if learned.scale == "lift" else moved
-                half = settles * once / critical(tail, None)
-            if far <= half:
-                one_readout = settles is not None and moved > once
-                asked, way_out = "no number of users", "more past experiments may"
-                if settles is not None:
-                    asked = "no look of this plan, however many users arrive,"
-                    way_out = (
-                        "one readout at the end, without sequential=, can"
-                        if one_readout
-                        else "only more past experiments can"
-                    )
-                message = (
-                    f"for a change no larger than the checked ones, {asked} can give a finding, as "
-                    f"past experiments pin the slope down too poorly; {way_out}"
-                )
-                details = {"one_readout": one_readout}
-                notes.append(Note("slope_cannot_settle", message, metric, details=details))
         return notes
+
+    def unsettled(self, metric: str, tail: float, boundary: float | None = None) -> list[Note]:
+        """The note that no number of users gives a test against 0 a finding, where the slope is
+        known too poorly for that; `boundary` as in `Slope.settles`, for a plan of looks."""
+        fit = self.learned()
+        if fit is None or fit.settles(tail, boundary):
+            return []
+        asked, way_out = "no number of users", "more past experiments may"
+        one_readout = boundary is not None and fit.settles(tail)
+        if boundary is not None:
+            asked = "no look of this plan, however many users arrive,"
+            way_out = "only more past experiments can"
+        if one_readout:
+            way_out = "one readout at the end, without sequential=, can"
+        message = (
+            f"for a change no larger than the checked ones, {asked} can give a finding, as past "
+            f"experiments pin the slope down too poorly; {way_out}"
+        )
+        return [Note("slope_cannot_settle", message, metric, details={"one_readout": one_readout})]
 
     def past(self, scale: str, gap: float, *, calibrated: bool = False) -> str:
         """What the past experiments say of the gap on its scale, and whether that reaches past the

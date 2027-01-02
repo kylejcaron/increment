@@ -345,15 +345,12 @@ def _index_notes(
     for metric in metrics:
         if metric.index is not None:
             used = [cell.today for cell in cells if cell.key.metric == metric.name]
+            notes += metric.index.notes(metric.name, calibrated=any(used))
             test, spent = tests[metric.name], levels[metric.name]
-            level = spent if test.use == "member" else test.level
-            tail, settles = None, None
             if not test.null:
-                tail = spent / 2.0
-                settles = math.sqrt(Boundary.tuned(level, expected, expected).square(spent))
-            notes += metric.index.notes(
-                metric.name, calibrated=any(used), tail=tail, settles=settles
-            )
+                level = spent if test.use == "member" else test.level
+                square = Boundary.tuned(level, expected, expected).square(spent)
+                notes += metric.index.unsettled(metric.name, spent / 2.0, math.sqrt(square))
     return notes
 
 

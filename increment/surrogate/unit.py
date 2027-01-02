@@ -132,12 +132,11 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
         build = partial(_cell, *pair, covariate=covariate, index=index)
         found.append(_named(compare.apart(key, build), index, control))
     if found:
-        rows = [cell.cut(Test(spec.alpha)) for cell in found]
-        calibrated = any(row.method == "calibrated_index" for row in rows)
-        # A family's or an arm's smaller level settles no more than the whole one.
-        test = first_test(metric, spec, 1)
-        tail = None if test.null else test.tail
-        notes = index.notes(metric.name, calibrated=calibrated, tail=tail)
+        calibrated = any(cell.cut(Test(spec.alpha)).method == "calibrated_index" for cell in found)
+        notes, test = index.notes(metric.name, calibrated=calibrated), first_test(metric, spec)
+        if calibrated and not test.null:
+            # A family's or an arm's smaller level settles no more than the whole one.
+            notes += index.unsettled(metric.name, test.tail)
         found[0] = replace(found[0], notes=(*notes, *found[0].notes))
     return found
 
