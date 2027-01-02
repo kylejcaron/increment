@@ -16,14 +16,14 @@ from narwhals.dependencies import is_ibis_table
 from scipy.special import bdtrc
 
 from increment import compare, pool
-from increment.cells import Note
+from increment.cells import SLOPE, Note
 from increment.columns import open_table, read_numbers
 from increment.design import label
 from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.metrics import conflict
 from increment.moments import Moments, covariance, exact_mean, exact_sum, mean, weighted
-from increment.numerics import critical, narrowest_df
+from increment.numerics import critical
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck
@@ -34,9 +34,7 @@ from increment.words import way
 HOLDS = "index"  # what a saved file says it holds
 # What a calibrated row says beside the core's columns; None on every other long-term row.
 CALIBRATED = (
-    "slope",
-    "slope_se",
-    "slope_df",
+    *SLOPE,
     "uncalibrated",
     "uncalibrated_lower",
     "uncalibrated_upper",
@@ -165,8 +163,7 @@ class Index(Printed):
         done = fit.applied(control, treatment, variance)
         # A look reads on the Normal scale: widened for the history's degrees of freedom.
         tail = level / 2.0
-        df = narrowest_df(done.own, math.inf, done.history, done.history_df, tail)
-        rho = critical(tail, df) / critical(tail, None)
+        rho = critical(tail, done.df(math.inf, tail)) / critical(tail, None)
         widened = tuple(Fraction(rho * rho * one) for one in done.variance)
         return control + Fraction(done.step), widened, fit.columns(beyond=done.beyond)
 

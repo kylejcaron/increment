@@ -10,7 +10,6 @@ import polars as pl
 from scipy import stats
 
 import increment as incr
-from increment.numerics import narrowest_df
 from increment.surrogate.record import ArmGap, ExperimentGap, IndexCheck
 from increment.surrogate.slope import learn
 from validation._report import Figure, Measured, Section, share, study
@@ -265,8 +264,7 @@ def _read(rng: np.random.Generator, index: tuple, past: int, size: float) -> tup
         return None
     treatment = Fraction(math.exp(x[-1]))
     done = fit.applied(Fraction(1), treatment, ((sx * float(treatment)) ** 2, 0.0, 0.0))
-    df = narrowest_df(done.own, math.inf, done.history, done.history_df, 0.025)
-    half = stats.t.isf(0.025, df) * math.hypot(done.own, done.history)
+    half = stats.t.isf(0.025, done.df(math.inf, 0.025)) * math.hypot(done.own, done.history)
     moved = math.log1p(done.step)
     return (
         abs(moved - true[-1]) <= half,

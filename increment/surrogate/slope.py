@@ -11,6 +11,7 @@ import numpy as np
 from scipy import integrate, special, stats
 
 from increment import compare
+from increment.cells import SLOPE
 from increment.moments import exact_sum
 from increment.numerics import critical, narrowest_df, welch_df
 
@@ -62,6 +63,11 @@ class Applied(NamedTuple):
     history_df: float
     beyond: bool  # no checked arm moved the index as far in this direction
 
+    def df(self, own_df: float, tail: float) -> float:
+        """The degrees of freedom of the comparison at a test's tail, where today's has `own_df`."""
+        found = narrowest_df(self.own, own_df, self.history, self.history_df, tail)
+        return min(own_df, found)
+
 
 class Slope(NamedTuple):
     """The slope learned on a scale, with its interval and the spread of the outcome about it.
@@ -105,8 +111,8 @@ class Slope(NamedTuple):
 
     def columns(self, *, beyond: bool) -> dict[str, float | bool]:
         """What a calibrated row says of its slope."""
-        said = {"slope": self.slope, "slope_se": self.se, "slope_df": self.experiments - 1}
-        return said | {"beyond_checked": beyond}
+        said = zip(SLOPE, (self.slope, self.se, self.experiments - 1), strict=True)
+        return {**dict(said), "beyond_checked": beyond}
 
     def applied(self, control: "Fraction", treatment: "Fraction", variance: Three) -> Applied:
         """The comparison of two means of the index moved by the slope, with the slope's error and

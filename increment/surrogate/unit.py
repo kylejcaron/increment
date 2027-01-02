@@ -27,11 +27,11 @@ from increment.cells import (
 from increment.errors import refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, weighted
-from increment.numerics import narrowest_df, welch_df
+from increment.numerics import welch_df
 from increment.plan import first_test
 from increment.spec import Spec
 from increment.surrogate.index import Index
-from increment.surrogate.slope import Slope, Three, at_lift, carried
+from increment.surrogate.slope import Applied, Slope, Three, at_lift, carried
 
 
 def check(spec: Spec) -> None:
@@ -163,10 +163,10 @@ def _cell(
     if not (fit and tested and tested.se):
         return Cell(key, plain, notes=notes)
     pair = cast("tuple[Moments, Moments]", (control, treatment))
-    (known, log, diff), errors = _calibrated(fit, index.weights_variance(pair, covariate), found)
+    (known, log, diff), done = _calibrated(fit, index.weights_variance(pair, covariate), found)
 
     def cut(test: Test) -> Row:
-        df = min(tested.df, narrowest_df(*errors, test.tail))
+        df = done.df(tested.df, test.tail)
         row = compare.unit_row(known, log and log._replace(df=df), diff._replace(df=df), test)
         today = getattr(plain(test), row.scale)
         ends = {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}
@@ -177,9 +177,9 @@ def _cell(
 
 def _calibrated(
     fit: Slope, weights: Three, found: compare.Compared
-) -> tuple[tuple[Row, compare.Estimate | None, compare.Estimate], tuple[float, ...]]:
+) -> tuple[tuple[Row, compare.Estimate | None, compare.Estimate], Applied]:
     """What the row is tested by once it is moved by the slope (the method note, section 3), and the
-    errors that give its degrees of freedom at a test."""
+    comparison that gives its degrees of freedom at a test."""
     (known, log, diff, _, (one, other)), lifted = found, fit.scale == "lift"
     alone, tested = (USERS_LOG_LIFT_SE, log) if lifted else (USERS_DIFF_SE, diff)
     own = one.se**2 + other.se**2, one.se**2, one.se**2
@@ -205,7 +205,7 @@ def _calibrated(
     shown = known.control * moved / c if lifted else known.control + done.step
     known = replace(known, method="calibrated_index", treatment=shown, reason=reason, extra=extra)
     diff = compare.Estimate(done.step, math.sqrt(done.variance[0]), None)
-    return (known, log, diff), (done.own, tested.df, done.history, done.history_df)
+    return (known, log, diff), done
 
 
 def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:

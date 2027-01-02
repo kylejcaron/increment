@@ -210,7 +210,7 @@ incr.load("revenue_180d.index").check.finding()
 
 ## Calibrated on past experiments
 
-A check changes the row once it has learned a slope, which takes at least four past experiments that moved the index. The estimate is then the slope times the index's own lift. The interval also allows for how well the slope is known and for how far single experiments lay from it. The note under the table says so, and `method` in full detail is `calibrated_index`.
+A check changes the row once it has learned a slope, which takes at least four past experiments that moved the index. The estimate is then the index's own lift times the slope, worked out on the log scale: a slope of 0.8 turns 5% into 4.0%. The interval also allows for how well the slope is known and for how far single experiments lay from it. The note under the table says so, and `slope` in full detail is filled.
 
 A calibrated row does not need the first three of the [four conditions](#the-four-conditions). It needs these:
 

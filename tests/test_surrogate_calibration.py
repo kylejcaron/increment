@@ -335,7 +335,7 @@ def test_more_users_never_widen_a_calibrated_interval(bare, made, level):
     for users in 4.0 ** np.arange(7):
         gap, base = 0.07 / users, 0.03 / users
         done = fit.applied(10, 10.1, (gap, base, base))
-        df = narrowest_df(done.own, 2000 * users, done.history, done.history_df, level / 2)
+        df = done.df(2000 * users, level / 2)
         once.append(stats.t.isf(level / 2, df) * math.sqrt(done.variance[0]))
         three = [gap, base, base]
         look.append(math.sqrt(index.calibrated(10, 10.1, three, level)[1][0]))

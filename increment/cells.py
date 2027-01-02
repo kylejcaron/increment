@@ -121,6 +121,7 @@ METHODS = {
 # A long-term row's error from its own users, and the degrees of freedom of its index's weights:
 # full detail names them, so a table of estimates is answered as the result it came from.
 USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF = "users_diff_se", "users_log_lift_se", "weights_df"
+SLOPE = ("slope", "slope_se", "slope_df")  # of a calibrated one: what it was moved by
 
 # The cautions a result can come with: the words of `Note.code`, beside those of REASONS, which are
 # used where a covariate is left out for one of them.

@@ -14,7 +14,15 @@ import narwhals as nw
 import numpy as np
 from scipy import special
 
-from increment.cells import NEVER_MEMBER, NOTES, USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF, Note
+from increment.cells import (
+    NEVER_MEMBER,
+    NOTES,
+    SLOPE,
+    USERS_DIFF_SE,
+    USERS_LOG_LIFT_SE,
+    WEIGHTS_DF,
+    Note,
+)
 from increment.cells import REASONS as ROW_REASONS
 from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
@@ -200,7 +208,6 @@ LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
 ALONE = {"lift": USERS_LOG_LIFT_SE, "diff": USERS_DIFF_SE}
-SLOPE = ("slope", "slope_se", "slope_df")  # of a calibrated long-term row
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
