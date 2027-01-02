@@ -1,6 +1,6 @@
 # Interleaved experiments: the method
 
-`incr.Interleaved` reads an experiment in which every user saw two rankers' items in one merged list. Code: `increment/interleaving.py`, which builds on `joint_row` of `compare.py`.
+`incr.Interleaved` reads an experiment in which every user saw two rankers' items in one merged list. Code: `increment/interleaving.py`, which builds on `joint_row` of `compare.py`; [sizing](#sizing) builds on `closed_form.py` and `pilot.py`.
 
 **Notation.** For each of `n` users, `t_i` and `c_i` are the user's values for the other ranker and for control. `t̄`, `c̄` are their means, `d_i = t_i - c_i`, `D = t̄ - c̄`. `s_d²`, `s_c²` are the sample variances (divisor `n - 1`) of `d` and `c`, and `s_dc` their sample covariance. The variances of the two estimates and their covariance are `V_D = s_d²/n`, `V_c = s_c²/n`, `C = s_dc/n`. `q` is the `1 - α/2` quantile of Student's t with `n - 1` degrees of freedom (`1 - α` for one side).
 
@@ -37,6 +37,37 @@ With `n < 2` the row reads `too_few_units`.
 ## What the tests hold it to
 
 `tests/test_interleaving.py`: against SciPy's `ttest_rel`, for a two-sided count the difference, its standard error, interval and p-value, and for a yes or no and for one side the p-value; each end of the lift's set against the closed form, where `(t̄ - (1 + ℓ) c̄) / √(V_t - 2(1 + ℓ) V_tc + (1 + ℓ)² V_c)` equals `±q` (`V_t`, `V_tc`, `V_c` the variances and covariance of the two means).
+
+## Sizing
+
+`incr.sample_size`, `incr.power` and `incr.mde` size the design from a pilot: the table that `analyze` reads, of `m` users and the two rankers to be tested, read by the same code. Notation as above, with the pilot's `t̄`, `c̄`, sample variances `V_t`, `V_c` and covariance `C` of the users' two values. A planned lift `L` of control's average is the difference `D = L c̄`.
+
+**Variance of a user's difference.**
+
+- A count: `V(L) = g² V_t + V_c - 2 g C` with `g = (1 + L) c̄ / t̄`, which takes the pilot's own lift out and puts the planned one in. For `g < 1` the other ranker's part is `g² V_t + g (1 - g) t̄`, in `V(L)` and in `V(0)`: taking a lift out of counts removes clicks one by one, each kept with chance `g`, and does not shrink each user's count, so the chance of each click adds noise of its own. Without the term a pilot that had a winner plans too few users. An increase multiplies every value and a decrease keeps the spread: `V = max(V(L), V(0))`.
+- A yes or no: `V = min(1, q + |D - (t̄ - c̄)|) - D²`, with `q` the share of the pilot's users whose two answers differ. At least that share must change an answer to move the difference, and each adds at most one user who differs. A rate above 1 is refused.
+
+`V` is then raised to its 80% upper bound on `m - 1` degrees of freedom, as a mean's variance is in [`planning.md`](planning.md), for a yes or no too, as more than its rate is read.
+
+**Power** is that of the paired t test on `n` users: the noncentral t on `n - 1` with noncentrality `D √n / √V`. Its p-value is the readout's. The size is the first `n` from 2 with the power; the smallest effect the first lift from 0, upwards unless the test looks down, up to the largest lift planned (a rate of 1 for a yes or no). For a count the noise can outgrow the lift, so that the farthest lift has less power than a nearer one: lifts are tried outwards in steps of a tenth, and the first with the power is narrowed down to the smallest. The level is the one the metric gets in its spec.
+
+**What is conservative.** An increase is planned as multiplying each user's count, which is more noise than clicks added one by one, and a yes or no takes a bound on the users who differ. So a large planned lift and a yes or no get more users than needed: in simulations planned for 80% power, a count had 85% at a lift of 20%, and "any click" 90% at 8%. A yes or no's pilot lift is allowed for by that bound, not taken out.
+
+**The note `small_pilot`** takes the pilot's degrees of freedom from the pilot's rule in `planning.md`, with control's average, `c_i - c̄` for what a user adds to it, and the centred differences with their skewness.
+
+**Which pilot.** Planned over needed users, 8 simulated cases of the [world](#simulations) below, a pilot of 40,000 users or more:
+
+| Pilot | Planned / needed |
+|---|---|
+| the two rankers themselves | 1.00 |
+| two equal rankers that disagree as much | 1.00 to 1.02 |
+| rankers that disagree more than those tested | 0.44 to 0.84: too few |
+| the setup check (one ranker, lists shuffled) | 0.70 to 3.6, by how much was shuffled: not a pilot |
+| no pilot: past clicks through a merge nobody saw, then `31 / (k L²)` | 1.34 to 1.69 |
+
+`k` is the clicks per user on items that belong to one of the two rankers. The size needed goes as one over it, and scaled by it every pilot above is within 0.91 to 1.13. The last row is `(1.96 + 0.84)² V / D²` with `D = L k / 2` and `V = k`, which is `31.4 / (k L²)`.
+
+**Tests.** `tests/test_interleaving_sizing.py`: the power against SciPy's `nct`, the size as the first with the power, the two searches as inverses, the yes or no variance by hand, a nearer lift where the farthest fails, the refusals, and simulated checks of the planned power, from a pilot of equal rankers and from one that had a winner.
 
 ## Simulations
 
@@ -129,4 +160,4 @@ One coin for a whole list is blocked more often than a fair merge, as the check 
 
 ## What it does not combine with
 
-Refused before data is read: `by=`, `exposed=`, `date=`, `trend=`, `sequential=`, segment correction, ratios, retention, quantiles, custom statistics, long-term metrics, covariates, priors, `days=`, `method=`, margins (so guardrails) and `missing="skip"`. Refused when the table is read: saved totals, `incr.Exposures`, other than two rankers, two rows for one user and ranker. `incr.sample_size` does not size it. `role`, `better`, `alternative=`, `alpha=`, `fdr=`, `cap=`, `floor=` and saving work.
+Refused before data is read: `by=`, `exposed=`, `date=`, `trend=`, `sequential=`, segment correction, ratios, retention, quantiles, custom statistics, long-term metrics, covariates, priors, `days=`, `method=`, margins (so guardrails) and `missing="skip"`. Refused when the table is read: saved totals, `incr.Exposures`, other than two rankers, two rows for one user and ranker. `role`, `better`, `alternative=`, `alpha=`, `fdr=`, `cap=`, `floor=` and saving work.

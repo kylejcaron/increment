@@ -231,6 +231,97 @@ A note says when fewer than 20 users are compared, or when a yes or no differs w
 - **Compare the present ranker with itself, both lists shuffled a little.** Swap some neighbours in each list at random, each list by its own draws and at the same rate. Neither side should win. Two identical lists have no competing items, so they test nothing; and a shuffle of one list only makes that side worse. The healthy outcome is a finding of `inconclusive`. Give the metric no role here, since a primary that is inconclusive reads `block`. A finding of `better` or `worse` (`higher` or `lower` without `better=`) points to a fault in the merge, the log or the counting. Chance alone gives such a finding in about 1 of 20 runs.
 - **Keep a small group on the present list alone,** beside the group with merged lists. Compare the two groups as an ordinary experiment (`arm="group"`, what each user did on the whole page). This can show that the merged page is much slower or does harm. A small group finds only large differences, and the merged page holds only part of the new ranker's items, so finding nothing does not show that the new ranker is safe.
 
+## How many users
+
+Size the test from a pilot: a small experiment with **the two rankers you want to test**, run for as long as the test will run. Users seen for longer click more, and the plan counts users like the pilot's. The [setup check](#check-the-setup-first) is not a pilot, as its two lists differ in another way than your rankers: it can ask for far too many users or too few.
+
+Some hundreds of users are enough. In simulations with about two clicks per ranker and 300 pilot users, for eight pilots in ten the users needed were 0.8 to 1.1 times the number planned; with 50 pilot users, 0.6 to 1.2 times. Far fewer users, or a few who click most, give the plan the note `small_pilot`.
+
+`per_user` is the table that `incr.analyze` reads. Here it is simulated:
+
+```python
+rng = np.random.default_rng(2)
+activity = rng.gamma(2.0, 1.0, 2000)
+per_user = pl.DataFrame(
+    {
+        "user": np.tile(np.arange(2000), 2),
+        "ranker": np.repeat(["current", "new"], 2000),
+        "clicks": np.concatenate([rng.poisson(activity), rng.poisson(1.1 * activity)]),
+    }
+)
+pilot = incr.Baseline.from_data(
+    per_user,
+    incr.mean("clicks"),
+    unit="user",
+    arm="ranker",
+    control="current",
+    design=incr.Interleaved(),
+)
+incr.mde(pilot, n_total=5000)
+```
+```text
+InterleavedPlan(n_total=5000, lift=0.04271 (+4.271%) in the merged list, power=0.8, alpha=0.05,
+                alternative='two-sided', pilot_units=2000)
+```
+
+With the 5,000 users you have, this is the smallest lift that the test finds 8 times in 10. To ask for the users a lift needs, or the chance that your users find it:
+
+```python
+incr.sample_size(pilot, lift=0.03)
+incr.power(pilot, lift=0.03, n_total=5000)
+```
+```text
+InterleavedPlan(n_total=10066, lift=0.03 (+3%) in the merged list, power=0.8, alpha=0.05,
+                alternative='two-sided', pilot_units=2000)
+InterleavedPlan(n_total=5000, lift=0.03 (+3%) in the merged list, power=0.5058, alpha=0.05,
+                alternative='two-sided', pilot_units=2000)
+```
+
+`diff=` takes the effect in clicks per user instead. `n_total` counts users, and each sees both rankers, so there is no `allocation=`. With a spec, the size is for the test the metric gets there.
+
+- **The lift is the one in the merged list**, not what a rollout would change. In the [simulations](#how-it-was-checked) it was 1.6 to 9 times a rollout's, and more where users read from the top.
+- A pilot that had a winner serves too. Its lift is taken out of a count; for a yes or no it is allowed for, not taken out.
+- A plan for a large lift, for a yes or no, or from a pilot that the present ranker won, asks for more users than needed.
+- For ["earned more than the other"](#yes-or-no-and-one-vote-per-user), give `diff=`: a win for one ranker lowers control's average, so a lift of it is not what it seems.
+
+### Before a pilot
+
+Without a merged list yet, count on your logs how many clicks a user would give one ranker or the other. Take past requests, and for each the list each ranker would have shown. Merge them, keep the first ten, and join what the user clicked then:
+
+```python
+past = [
+    ("ann", "req-1", ["a", "b", "c", "d"], ["b", "e", "a", "f"]),
+    ("bob", "req-2", ["g", "h", "i", "j"], ["i", "g", "k", "h"]),
+    ("cat", "req-3", ["a", "c", "e", "g"], ["c", "a", "g", "e"]),
+]
+clicked = pl.DataFrame(
+    [("ann", "req-1", "a"), ("ann", "req-1", "e"), ("bob", "req-2", "i")],
+    schema=["user", "request", "item"],
+    orient="row",
+)
+shown = pl.DataFrame(
+    [
+        row | {"user": user}
+        for user, request, current, new in past
+        for row in incr.assignment.interleave(
+            "ranking", user, request, {"current": current, "new": new}
+        ).rows()[:10]
+    ],
+    infer_schema_length=None,
+)
+# As in the table above: a list that was logged twice would count its clicks twice.
+shown = shown.unique(["user", "request", "item"])
+counted = shown.filter(pl.col("ranker").is_not_null()).join(clicked, on=["user", "request", "item"])
+k = len(counted) / shown["user"].n_unique()  # counted clicks per user
+lift = 0.03
+k, round(31 / (k * lift**2))  # users needed, roughly
+```
+```text
+(1.0, 34444)
+```
+
+Use the requests of as many days as the test will run. `31 / (k * lift**2)` is for an 80% chance to find the lift at `alpha=0.05`, two-sided. In the eight simulated cases it asked for about a third to two thirds more users than needed. Replace it with a pilot when you have one.
+
 ## How it was checked
 
 On simulated users, not on real ones. Each user has tastes of their own, some click far more than others, and most come back. Each visit has 40 new items, and the page shows 10. Both rankers try to guess what the user likes, and the better one errs less. Every list went through `interleave`, the counting code above and `incr.analyze`.
@@ -293,5 +384,3 @@ These are refused, before any data is read where the call alone shows it.
 Several groups read one by one are not corrected for reading several.
 
 A mean of values that are not whole numbers, such as amounts with cents, gets no numbers: its row reads `not_a_count`. Do not turn dollars into cents to get past the check, as a few large amounts can make a difference look sure. Compare a yes or no such as "bought".
-
-`incr.sample_size`, `incr.power` and `incr.mde` do not size this design. To judge how many users you need, run your ranker against one you made worse on purpose. See how wide the interval is and how large the difference. If the interval at `n` users is ±`w` and you want ±`t`, you need about `n (w / t)²` users.

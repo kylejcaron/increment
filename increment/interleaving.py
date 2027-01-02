@@ -1,22 +1,39 @@
-"""Every user saw two rankers' items in one merged list: each user's two values are compared."""
+"""Every user saw two rankers' items in one merged list: each user's two values are compared.
 
+`incr.sample_size`, `incr.power` and `incr.mde` size such an experiment from a pilot of it.
+"""
+
+import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import partial
-from typing import Any, NoReturn
+from typing import Any, ClassVar, NoReturn
 
 import narwhals as nw
 import numpy as np
 
 from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row, Test
+from increment.closed_form import (
+    MOST_LIFT,
+    MOST_UNITS,
+    NoEffect,
+    at_most,
+    chance,
+    first_float,
+    first_whole,
+    lift_of,
+)
 from increment.columns import absent, open_table, read_labels
 from increment.compare import Estimate, as_float, joint_row, unavailable
-from increment.design import label
-from increment.errors import refuse
+from increment.design import Interleaved, label
+from increment.errors import percent, refuse
 from increment.metrics import Metric, written
-from increment.moments import centred, covariance, exact_mean, spread
+from increment.moments import Moments, centred, covariance, exact_mean, spread
 from increment.numerics import root
+from increment.pilot import FEWEST, Pilot, raised, settled, skewness, small_pilot
+from increment.pilot import centred as about_mean
+from increment.planning import Request, check_side, refuse_effect
 from increment.reading import limited, source_of
 from increment.spec import Spec
 from increment.stored import check_table as check_stored
@@ -29,6 +46,7 @@ from increment.table_checks import (
     check_table,
     known_control,
 )
+from increment.tables import as_call
 from increment.unit_table import UnitTable
 
 FEW_USERS = 20  # below this many, a t test is noted as an approximation
@@ -92,21 +110,214 @@ def _check_metric(metric: Metric) -> None:
         refuse("unsupported", field="missing", value="skip", route=route, reason=reason)
 
 
-def solve(request: object) -> NoReturn:
-    """Refuse a plan: it counts users per arm, and here every user is in both."""
-    _unsized()
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
+class InterleavedBaseline:
+    """A pilot of the two rankers: what each user's two values were."""
+
+    metric: Metric
+    moments: Moments  # the other ranker's column, then control's
+    differ: int | None  # users whose two answers differ, of a yes or no
+    pilot: Pilot
+    variance: float  # of a user's difference, raised for how few they are
+
+    kind: ClassVar[str] = "interleaved"
+    designed: ClassVar[bool] = True  # it is read with a `design=`
+    crossed: ClassVar[bool] = True  # every user is in both arms, so a size is a total
+
+    @property
+    def average(self) -> float:
+        """Control's average."""
+        return float(exact_mean(self.moments, 1))
+
+    def __repr__(self) -> str:
+        """The two averages and the users they come from."""
+        texts = [f"control={self.average:.6g}", f"treatment={exact_mean(self.moments):.6g}"]
+        return as_call("InterleavedBaseline", [*texts, f"pilot_units={self.moments.n}"])
 
 
-def baseline(data: object, metric: Metric, spec: Spec) -> NoReturn:
-    """Refuse a baseline, whose size would be that of an experiment with two groups of users."""
-    _unsized()
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class InterleavedPlan:
+    """The users of an interleaved experiment, the lift in the merged list, and the power."""
+
+    n_total: int  # every one of them sees both rankers
+    lift: float  # of what users choose in the merged list, not of what a rollout would change
+    diff: float  # the same, as treatment less control per user
+    power: float
+    alpha: float  # the level of this metric's test, after sharing with others
+    alternative: str
+    pilot_units: int
+    notes: tuple[Note, ...] = field(default=(), hash=False)
+
+    def __repr__(self) -> str:
+        """What was asked and found."""
+        texts = [f"n_total={self.n_total}"]
+        texts += [f"lift={self.lift:.4g} ({percent(self.lift)}) in the merged list"]
+        texts += [f"power={self.power:.4g}", f"alpha={self.alpha:.4g}"]
+        texts += [f"alternative={self.alternative!r}", f"pilot_units={self.pilot_units}"]
+        texts += [f"notes={[note.code for note in self.notes]}"] if self.notes else []
+        return as_call("InterleavedPlan", texts)
 
 
-def _unsized() -> NoReturn:
-    route = "compare your ranker with one you made worse on purpose; four times the users halve "
-    route += "the interval"
-    reason = "a plan counts users per arm, and here every user is in both"
-    refuse("unsupported", field="design", value="interleaved", route=route, reason=reason)
+def baseline(data: object, metric: Metric, spec: Spec) -> InterleavedBaseline:
+    """The pilot that sizes an interleaved experiment: a table that `analyze` would read."""
+    _, _, _, _, tables = _tables(data, spec)
+    metric = spec.metrics[0]
+    found = _metrics((metric,), tables)[0][metric.name]
+    if found is None:
+        route = "data=<a pilot whose values are whole numbers> or incr.conversion('<a yes or no>')"
+        _refuse_pilot(metric, "a merged list is sized from counts and yes or no values", route)
+    both, _, differ = found
+    reason = None
+    if both.n < FEWEST:
+        reason = f"a pilot needs {FEWEST} or more users"
+    elif min(exact_mean(both, 0), exact_mean(both, 1)) <= 0:
+        reason = "control or the other ranker earned nothing"
+    elif not spread(both, [(0, Fraction(1)), (1, Fraction(-1))]):
+        reason = "every user's two values differ alike"
+    if reason:
+        _refuse_pilot(metric, reason, "data=<a pilot with more users or other values>")
+    c = float(exact_mean(both, 1))
+    control, other = (table.values(None, metric)[metric.outcome] for table in tables)
+    score, left = about_mean(control), about_mean(other - control)
+    df = settled(c, score, left, skewness(left))
+    # The variance of a user's difference as the pilot had it; `raised` allows for how few they are.
+    measured = float(spread(both, [(0, Fraction(1)), (1, Fraction(-1))]))
+    pilot = Pilot(metric, measured, both.n, df)
+    return InterleavedBaseline(metric, both, differ, pilot, raised(measured, both.n - 1))
+
+
+def _refuse_pilot(metric: Metric, reason: str, route: str) -> NoReturn:
+    refuse("out_of_range", field="data", value=metric.name, route=route, reason=reason)
+
+
+def solve(request: Request) -> InterleavedPlan:
+    """The users needed, the power or the smallest lift, by the test that `analyze` runs."""
+    base = _check_request(request)
+    side, level = request.test.side, request.test.level
+    if request.question == "effect":
+        lift, users = _smallest_lift(base, request), request.n_total
+    else:
+        lift = _lift(base, request)
+        users = request.n_total if request.question == "power" else _users(base, request, lift)
+    return InterleavedPlan(
+        n_total=users,
+        lift=lift,
+        diff=lift * base.average,
+        power=_power(base, request.test, lift, users),
+        alpha=level,
+        alternative=side,
+        pilot_units=base.moments.n,
+        notes=small_pilot(base),
+    )
+
+
+def _check_request(request: Request) -> InterleavedBaseline:
+    """The pilot, once the question and the spec fit an experiment in which users see both."""
+    base, spec = request.baseline, request.spec
+    if not isinstance(base, InterleavedBaseline):
+        metric = "incr.mean('<column>')" if request.metric is None else repr(request.metric)
+        route = "baseline=incr.Baseline.from_data(<a pilot: a row per user and ranker>, "
+        route += f"{metric}, unit=, arm=, control=, design=incr.Interleaved())"
+        reason = "an interleaved experiment is sized from a pilot of each user's two values"
+        refuse("conflicting_option", field="baseline", value=base, route=route, reason=reason)
+    if spec.design.kind != base.kind:
+        if "design" in spec.declared:
+            reason, route = "the baseline is of merged lists", "spec.replace(design=None)"
+            value = spec.design.kind
+            refuse("conflicting_option", field="design", value=value, route=route, reason=reason)
+        spec.replace(design=Interleaved())  # refuses what merged lists do not combine with
+    if request.n_total is None:
+        for name in ("n_control", "n_treatment"):
+            if (value := getattr(request, name)) is not None:
+                reason, route = "every user is in both", "n_total=<users>"
+                refuse("unsupported", field=name, value=value, route=route, reason=reason)
+    if request.share != 0.5 or request.others:
+        reason, route = "every user is in both", "without allocation="
+        if request.question != "size":
+            route += ", with n_total=<users>"
+        value = request.share
+        refuse("unsupported", field="allocation", value=value, route=route, reason=reason)
+    return base
+
+
+def _lift(base: InterleavedBaseline, request: Request) -> float:
+    """The lift asked about; a yes or no cannot pass a rate of 1."""
+    lift, average = request.lift, base.average
+    if lift > MOST_LIFT:  # only from `diff=`: the core bounds a `lift=` itself
+        route = f"diff=<at most {at_most(MOST_LIFT * average)}>"
+        reason = f"a lift is planned up to {MOST_LIFT:g} times control's average"
+        refuse("out_of_range", field="diff", value=lift * average, route=route, reason=reason)
+    if base.differ is not None and exact_mean(base.moments, 1) * (1 + Fraction(repr(lift))) > 1:
+        route = f"lift=<at most {at_most(lift_of(1.0 - average, average))}>"
+        reason = "the rate would be above 1"
+        refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
+    return lift
+
+
+def _variance(base: InterleavedBaseline, lift: float) -> float:
+    """The variance of a user's difference under a lift of control's average, before it is raised."""
+    both = base.moments
+    t, c = exact_mean(both, 0), exact_mean(both, 1)
+    if base.differ is not None:  # at least the share who differ must change an answer to move it
+        diff = lift * float(c)
+        changing = base.differ / both.n + abs(diff - float(t - c))
+        return max(min(1.0, changing) - diff * diff, 0.0)
+
+    def at(one: float) -> Fraction:  # the pilot's own lift is taken out and `one` put in
+        g = (1 + Fraction(one)) * c / t
+        fewer = max(g * (1 - g), 0) * t  # each click is kept with chance g, which adds noise
+        return spread(both, [(0, g), (1, Fraction(-1))]) + fewer
+
+    return float(max(at(lift), at(0.0)))  # a decrease keeps the spread
+
+
+def _power(base: InterleavedBaseline, test: Test, lift: float, users: int) -> float:
+    """The chance that the paired t test rejects."""
+    diff = lift * base.average
+    if not diff:
+        return test.level
+    variance = _variance(base, lift) * raised(1.0, base.moments.n - 1)
+    away = diff * math.sqrt(users / variance) if variance else math.copysign(math.inf, diff)
+    return chance(away, test, users - 1)
+
+
+def _users(base: InterleavedBaseline, request: Request, lift: float) -> int:
+    """The fewest users with the power asked for."""
+    check_side(request.test, lift, lift)
+
+    def enough(users: int) -> bool:
+        return _power(base, request.test, lift, users) >= request.power
+
+    found = first_whole(enough, 2, 2, MOST_UNITS)
+    if found is None:
+        route = "lift=<one further from 0> or power=<a lower one>"
+        reason = f"no experiment of up to {MOST_UNITS:.0e} users finds it"
+        refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
+    return found
+
+
+def _smallest_lift(base: InterleavedBaseline, request: Request) -> float:
+    """The smallest lift found as often as asked: an increase, unless the test looks down."""
+    test, users = request.test, request.n_total
+
+    def found(lift: float) -> bool:
+        return _power(base, test, lift, users) >= request.power
+
+    if found(0.0):
+        refuse_effect(request, NoEffect("at_or_below_null_power", reached=test.level))
+    if test.side == "less":
+        farthest = math.nextafter(-1.0, 0.0)
+    elif base.differ is not None:
+        farthest = min(lift_of(1.0 - base.average, base.average), MOST_LIFT)
+    else:
+        farthest = MOST_LIFT
+    # Outwards in steps of a tenth: noise can outgrow the lift, so the farthest may not pass.
+    tried = [farthest * 0.9**step for step in reversed(range(300))]
+    passing = next(filter(found, tried), None)
+    if passing is None:
+        reached = max(_power(base, test, one, users) for one in tried)
+        refuse_effect(request, NoEffect("unattainable", reached=reached))
+    return first_float(0.0, passing, found)
 
 
 def sql(data: object, spec: Spec) -> str:
@@ -116,6 +327,35 @@ def sql(data: object, spec: Spec) -> str:
 
 def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     """The table of one row per user and ranker, as each metric's two values per user."""
+    frame, source, (control, other), picks, tables = _tables(data, spec)
+    control_table, other_table = tables
+    n = len(control_table.arm)
+    both, notes = _metrics(spec.metrics, tables)
+    if 2 <= n < FEW_USERS:  # the t tests are approximations there, whatever the metric
+        few = f"tests are t approximations on {n} users: {FEW_WORDS}"
+        notes.insert(0, Note("approximate_t", few))
+    return Reading(
+        metrics=spec.metrics,
+        control=control,
+        arms=_arms(control, other, n, picks),
+        moments={},
+        backend=None if source else str(frame.implementation),
+        source=source,
+        payload=both,
+        notes=(
+            Note("merged_lists", MERGED),
+            Note("first_picks", _first_picks_message(control, other, picks)),
+            *notes,
+        ),
+    )
+
+
+def _tables(
+    data: object, spec: Spec
+) -> tuple[Any, str | None, tuple[str, str], dict[str, int] | None, tuple[UnitTable, UnitTable]]:
+    """The table, checked: its frame, what it was read from if stored, control and the other
+    ranker, their first picks, and each ranker's values over all users.
+    """
     names = spec.names()
     unit, arm = _named_unit(spec), names["arm"]
     word = source_of(data)
@@ -175,26 +415,8 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
         )
         for text, value in labels.items()
     }
-    control_table, other_table = _completed(tables[control], tables[other])
-    n = len(control_table.arm)
-    both, notes = _metrics(spec.metrics, (control_table, other_table))
-    if 2 <= n < FEW_USERS:  # the t tests are approximations there, whatever the metric
-        few = f"tests are t approximations on {n} users: {FEW_WORDS}"
-        notes.insert(0, Note("approximate_t", few))
-    return Reading(
-        metrics=spec.metrics,
-        control=control,
-        arms=_arms(control, other, n, picks),
-        moments={},
-        backend=None if word == "ibis" else str(frame.implementation),
-        source=source,
-        payload=both,
-        notes=(
-            Note("merged_lists", MERGED),
-            Note("first_picks", _first_picks_message(control, other, picks)),
-            *notes,
-        ),
-    )
+    both = _completed(tables[control], tables[other])
+    return frame, source, (control, other), picks, both
 
 
 def _named_unit(spec: Spec) -> str:
