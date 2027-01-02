@@ -117,7 +117,7 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 
 ### 2.6 The test over the schedules (`increment/switchback/redraw.py`)
 
-It serves means and conversions without a covariate, under paired orders or a fixed count, with at most `LARGE = 1000` draws, unless the values spread over more than `10^9` standard errors of the difference, whose contrasts no float holds. Their `method` reads `switchback_unit_schedule` or `switchback_block_schedule`, not the labels of §3.
+It serves means and conversions without a covariate, under paired orders or a fixed count, with at most `LARGE = 1000` draws, unless the values spread over more than `10^6` standard errors of the difference, where floats no longer tell ties between schedules. Their `method` reads `switchback_unit_schedule` or `switchback_block_schedule`, not the labels of §3.
 
 - **The test of an effect `d`.** Take `d` out of the windows that were treated. Redraw the schedule, put `d` back where the redraw treats, and compute the statistic `t` of §2.1 for the effect `d` again. `p(d)` is the chance of a schedule whose `t` is at least as far out as that of the schedule that ran. Only schedules that the analysis accepts count (§2.2). With at most 4,096 schedules all are listed, each with its chance under the law; else 9,999 are drawn from a fixed seed, and `p = (1 + hits) / (1 + draws)`.
 - **Why it holds.** Under the effect `d` the values without it do not depend on the schedule, so the schedule that ran is one draw of the law among the others, whatever the noise. This assumes one effect, the same in every window.

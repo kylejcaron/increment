@@ -213,9 +213,9 @@ def _over_schedules(panel: Panel, measure: PeriodValues, found: SwitchbackEstima
         return False
     if found.reason is not None or found.control is None or not found.se:
         return False
-    # Where floats cannot tell the contrasts apart, Student's t is exact.
+    # Past this, floats tell ties between schedules (`TIE`) no more, and Student's t is exact.
     held = measure.outcome
-    return (held.values.max() - held.values.min()) * held.unit <= 10**9 * Fraction(found.se)
+    return (held.values.max() - held.values.min()) * held.unit <= 10**6 * Fraction(found.se)
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> object:
