@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 from scipy import special
 
-from increment.numerics import critical
+from increment.numerics import critical, narrowest_df
 
 if TYPE_CHECKING:
     from increment.result import ResultRow
@@ -128,11 +128,11 @@ def pooled_mean(
     `shared` is the error that each group has in common with the others and `v` leaves out. It is
     not estimated from the groups, so it has its own `shared_df`, or is Normal.
     """
-    df = len(y) - 1
+    df, tail = len(y) - 1, alpha / 2.0
     if weights is not None:
         part = weights / weights.sum()
         mean = float(part @ y)
-        half = critical(alpha / 2.0, df) * math.sqrt(float((part * part) @ (v + tau2)))
+        se = math.sqrt(float((part * part) @ (v + tau2)))
         varies = True
     else:
         w = 1.0 / (v + tau2)
@@ -141,11 +141,14 @@ def pooled_mean(
         part = w / total
         variance = float((w * (y - mean) ** 2).sum() / (df * total))
         varies = variance >= ALIKE / total
-        half = critical(alpha / 2.0, df if varies else None) * math.sqrt(
-            variance if varies else 1.0 / total
-        )
+        se = math.sqrt(variance if varies else 1.0 / total)
     share = 0.0 if shared is None else float(part @ shared)
-    half = math.hypot(half, critical(alpha / 2.0, shared_df) * share)
+    more_df = math.inf if shared_df is None else shared_df
+    # The groups' part keeps the t of its own few degrees of freedom, which one joint reference for
+    # both would trust too much; then the two are joined as if it were Normal.
+    own = critical(tail, df if varies else None) * se / critical(tail, None)
+    joint = narrowest_df(own, math.inf, share, more_df, tail)
+    half = critical(tail, joint) * math.hypot(own, share)
     return mean, mean - half, mean + half, varies
 
 

@@ -3,6 +3,7 @@
 import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -18,6 +19,7 @@ from increment.surrogate.slope import REASONS as SLOPE_REASONS
 from increment.tables import Piece, Printed, as_frame
 
 CALLS = ("higher", "lower", "inconclusive")
+_learn = lru_cache(maxsize=32)(learn)  # every row and note asks, and a fit takes milliseconds
 
 
 class ArmGap(NamedTuple):
@@ -209,7 +211,7 @@ class IndexCheck(Printed):
     def slope(self) -> Slope:
         """The outcome's effects against the index's, learned from the arms of past experiments
         on the lift where any has one; its interval and spread."""
-        return learn(self.arms, self.alpha, self._shown_scale())
+        return _learn(self.arms, self.alpha, self._shown_scale())
 
     def uneven(self) -> tuple[int, int]:
         """The experiments whose tenths' gaps differ beyond chance at `alpha`, and those with two

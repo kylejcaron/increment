@@ -15,7 +15,19 @@ from functools import partial
 import numpy as np
 
 from increment import compare
-from increment.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
+from increment.cells import (
+    UNCALIBRATED,
+    UPTAKE,
+    Effect,
+    Key,
+    Needs,
+    Note,
+    Reading,
+    Row,
+    Schema,
+    Test,
+    note_on,
+)
 from increment.columns import among
 from increment.errors import listed, one_of, refuse
 from increment.metrics import Metric, written
@@ -167,6 +179,8 @@ class _PlannedCell:
     estimate: JointArms | SeenCounts | None = None  # None: there is not even a value for each arm
     reason: str | None = None  # why, a word of REASONS
     row: Row | None = None
+    today: JointArms | None = None  # the comparison before it was calibrated, where it was
+    calibration: Mapping[str, float | bool] | None = None  # the columns that say so
 
 
 def _tests(spec: Spec, arms: int) -> tuple[dict[str, Test], float | None]:
@@ -229,9 +243,11 @@ def look(
     metrics = {metric.name: metric for metric in reading.metrics}
     encouraged = spec.design.kind == "encouragement"
     cells, notes = [], []
-    for metric in reading.metrics:
-        if metric.index is not None:
-            notes += metric.index.notes(metric.name)
+    # A family's evidence and the intervals cut afterwards widen a calibrated variance alike.
+    smallest = min((test.level for test in tests.values() if test.use == "member"), default=None)
+    levels = {  # as `JointArms.spent`
+        name: smallest if test.use == "member" else test.spent() for name, test in tests.items()
+    }
     for name, held in sums.items():
         estimand = ("uptake" if name is None else "itt") if encouraged else None
         test = Test(spec.alpha) if name is None else tests[name]
@@ -246,9 +262,20 @@ def look(
                     pair = [read == at * len(arms) + arms.index(one) for one in labels]
                     cell, said = _level_arms(spec, cell, columns[name], pair, labels)
                     notes += said
+                    _calibrate(cell, levels[name])
                 cells.append(cell)
     _select(spec, cells, rate)
-    notes = [*notes, *(note for cell in cells if (note := _imbalance(cell)))]
+    rests, expected = [], spec.sequential.expected_units
+    for metric in reading.metrics:  # what the long-term rows rest on, and if a look can settle them
+        if metric.index is not None:
+            used = [cell.today for cell in cells if cell.key.metric == metric.name]
+            rests += metric.index.notes(metric.name, calibrated=any(used))
+            test, spent = tests[metric.name], levels[metric.name]
+            if any(used) and not test.null:
+                level = spent if test.use == "member" else test.level
+                square = Boundary.tuned(level, expected, expected).square(spent)
+                rests += metric.index.unsettled(metric.name, spent / 2.0, math.sqrt(square))
+    notes = [*rests, *notes, *(note for cell in cells if (note := _imbalance(cell)))]
     if unplanned := [label for label in reading.segments if label not in segments]:
         message = "no row has the units of segments the plan does not name: "
         message += listed(unplanned, "segments")
@@ -352,6 +379,17 @@ def _cell(
     return cell
 
 
+def _calibrate(cell: _PlannedCell, level: float) -> None:
+    """Move a long-term comparison by the slope that its index's check learned, if it did."""
+    index, found = cell.metric.index, cell.estimate
+    if index is None or found is None or found.variance is None:
+        return
+    if moved := index.calibrated(found.control, found.treatment, found.variance, level):
+        treatment, variance, cell.calibration = moved
+        cell.today, cell.estimate = found, replace(found, treatment=treatment, variance=variance)
+        cell.row = _row(cell, cell.test)
+
+
 def _select(spec: Spec, cells: Sequence[_PlannedCell], rate: float | None) -> None:
     """Select within the family, cut the selected rows again and finish them all (§4.3)."""
     family = [cell for cell in cells if cell.test.use == "member"]
@@ -400,16 +438,28 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     if len(found.pieces) > 1:
         (_, below), (above, _) = found.pieces
         extra["lift_pieces"] = f"up to {below!r}, and from {above!r}"
+    scale = "lift" if difference is None else "diff"
     if cell.metric is not None and cell.metric.index is not None:
         extra |= cell.metric.index.extras(control)
+    if cell.today is not None:
+        today = getattr(_row(replace(cell, estimate=cell.today, today=None), test), scale)
+        was = (today.point, today.lower, today.upper)
+        extra |= cell.calibration | dict(zip(UNCALIBRATED, was, strict=True))
     counted = cell.metric is None or cell.metric.kind == "conversion"
     index = None if cell.metric is None else cell.metric.index
     plain = _plain_arms(cell)
-    # A fitted index's own error in its weights is not in an arm's plain error.
-    plain_errors = index is None or index.units is None
+    # A fitted index's own error in its weights, or a slope's, is not in an arm's plain error.
+    plain_errors = (index is None or index.units is None) and cell.today is None
     for side, (_, error) in zip(("control", "treatment"), plain, strict=True):
         if error is not None and plain_errors:
             extra[f"{side}_se"] = error
+    shown_treatment = plain[1][0]
+    if cell.today is not None and plain[0][0] is not None and isinstance(estimate, JointArms):
+        fit = index.learned() if index is not None else None
+        if fit is not None and fit.scale == "lift":
+            shown_treatment = plain[0][0] * float(estimate.treatment / estimate.control)
+        else:
+            shown_treatment = plain[0][0] + float(estimate.treatment - estimate.control)
     return Row(
         key=cell.key,
         method="exact" if isinstance(estimate, SeenCounts) else "asymptotic",
@@ -417,10 +467,10 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         n_treatment=treatment.n if treatment else 0,
         successes=(control.successes, treatment.successes) if counted and estimate else None,
         control=plain[0][0],
-        treatment=plain[1][0],
+        treatment=shown_treatment,
         lift=_effect(point, (lower, upper), spent),
         diff=difference,
-        scale="lift" if difference is None else "diff",
+        scale=scale,
         rejected=found.rejected,
         direction=found.direction,
         reason=reason,

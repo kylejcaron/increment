@@ -1312,8 +1312,8 @@ def test_no_spread_is_reported_that_chance_explains():
     for scale in ("lift", "diff"):
         pooled = check.pooled(scale)
         assert pooled.spread > 0 and pooled.q_p_value >= 0.05
-    result = incr.analyze(_experiment(), metrics=[incr.long_term(index.with_check(check))], **ARMS)
-    [note] = [note for note in result.notes if note.code == "checked"]
+    # As beside a row that no slope calibrates: a calibrated one's note ends with its conditions.
+    [note] = index.with_check(check).notes("y")
     for shown in (repr(check), repr(index.with_check(check)), note.message):
         assert "chance can explain" in shown and "beyond chance, the gap differs" not in shown
 
@@ -1383,11 +1383,12 @@ def test_a_checked_index_says_so_on_its_row(experiments):
     }
     assert {key: note.details[key] for key in expected} == pytest.approx(expected)
     assert ("too few" in repr(check)) == few == ("too few" in repr(checked))
-    assert ("could be compared" in note.message) == few
-    # However few the experiments, the arms beyond their own error are said.
-    assert (
-        f"; {check.outliers()}; this row's interval does not allow for these gaps" in note.message
-    )
+    [said] = checked.notes("y")  # as beside a row that no slope calibrates
+    assert ("could be compared" in said.message) == few
+    # However few the experiments, the arms beyond their own error are said there.
+    assert f"; {check.outliers()}; this row's interval does not allow" in said.message
+    # A calibrated row's note ends with its conditions.
+    assert (check.outliers() in note.message) == (check.slope().slope is None)
     assert check.outliers() in repr(checked)
 
 

@@ -27,7 +27,7 @@ TABLES = {
 }
 # Codes that two tables hold, each checked by eye to be true of both.
 SHARED = {"unobserved_response", "not_representable", "unbalanced", "allocation_not_declared"}
-SHARED |= {"too_few_units"}
+SHARED |= {"too_few_units", "beyond_checked"}
 
 
 def test_every_code_of_a_result_or_refusal_has_a_sentence():
