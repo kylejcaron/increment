@@ -211,9 +211,143 @@ def test_a_bandit_reads_a_table_in_a_warehouse_as_it_reads_a_dataframe(con):
     wanted = incr.assignment.bandit_weights(SOUND, **said)  # no control: a bandit has none
     found = incr.assignment.bandit_weights(_stored(con, "bandit", SOUND), **said)
     assert found.arms == wanted.arms and found.units == wanted.units == N
+    assert found.unit == wanted.unit == "user"
     assert found.chance_right_pick == pytest.approx(wanted.chance_right_pick, abs=1e-4)
     assert found.chance_clears_bar == pytest.approx(wanted.chance_clears_bar, abs=1e-4)
     assert found.expected == pytest.approx(wanted.expected)
+
+
+def _varied() -> pl.DataFrame:
+    """Arm a says yes 60 times in 200 everywhere. Arm b depends on the price for a unit that has
+    not paid and on the visits for one that has. Twelve more units each lack one property.
+    """
+    yes = {(False, "price", False): 10, (False, "price", True): 90}
+    yes |= {(True, "visits", False): 50, (True, "visits", True): 130}
+    rows = []
+    for paid, high_visits, high_price, arm in product(
+        (False, True), (False, True), (False, True), ("a", "b")
+    ):
+        visits, price = 6 if high_visits else 2, 3.78 if high_price else 3.77
+        said = yes[paid, "visits", high_visits] if paid else yes[paid, "price", high_price]
+        said = 60 if arm == "a" else said
+        rows += [(arm, visits, paid, price, int(at < said)) for at in range(200)]
+    for at in range(12):
+        lacking = [2, False, 3.77]
+        lacking[at % 3] = None
+        rows.append(("ab"[at % 2], *lacking, at % 4 == 0))
+    arm, visits, paid, price, y = zip(*rows, strict=True)
+    columns = {"arm": arm, "visits": visits, "paid": paid, "price": price}
+    frame = pl.DataFrame(columns | {"y": [int(one) for one in y]}).with_row_index("user")
+    return frame.with_columns(pl.col("user").cast(pl.Int64))  # PostgreSQL has no unsigned type
+
+
+VARIED = {"arm": "arm", "unit": "user", "metrics": [incr.conversion("y")], "maximize": "y"}
+
+
+@pytest.mark.integration
+def test_a_bandit_names_a_truth_column_in_a_warehouse_as_in_a_dataframe(con):
+    cells = [
+        (False, "a", 1900, 380),
+        (False, "b", 1900, 570),
+        (True, "a", 100, 60),
+        (True, "b", 100, 20),
+    ]
+    arms, paid, y = [], [], []
+    for truth, arm, n, yes in cells:
+        arms += [arm] * n
+        paid += [truth] * n
+        y += [1] * yes + [0] * (n - yes)
+    frame = pl.DataFrame({"user": range(len(y)), "arm": arms, "paid": paid, "y": y})
+    said = {"arm": "arm", "unit": "user", "metrics": [incr.mean("y")], "maximize": "y"}
+    wanted = incr.assignment.bandit_weights(frame, **said, vary_by=["paid"])
+    stored = _stored(con, "truth", frame)
+    found = incr.assignment.bandit_weights(stored, **said, vary_by=["paid"])
+
+    assert [one.segment for one in wanted.segments] == ["paid=false", "paid=true"]
+    assert [one.segment for one in found.segments] == ["paid=false", "paid=true"]
+    assert [one.units for one in found.segments] == [one.units for one in wanted.segments]
+
+
+@pytest.mark.integration
+def test_a_bandit_reads_a_flagged_table_in_a_warehouse_as_a_dataframe(con):
+    # Arm a gets four fifths of the paid units and half of the rest, so the arms are handed out by paid.
+    cells = [
+        (False, "a", 1000, 500),
+        (False, "b", 1000, 600),
+        (True, "a", 400, 240),
+        (True, "b", 100, 30),
+    ]
+    arms, paid, y = [], [], []
+    for truth, arm, n, yes in cells:
+        arms += [arm] * n
+        paid += [truth] * n
+        y += [1] * yes + [0] * (n - yes)
+    frame = pl.DataFrame({"user": range(len(y)), "arm": arms, "paid": paid, "y": y})
+    said = {"arm": "arm", "unit": "user", "metrics": [incr.mean("y")], "maximize": "y"}
+    wanted = incr.assignment.bandit_weights(frame, **said, vary_by=["paid"])
+    found = incr.assignment.bandit_weights(_stored(con, "flagged", frame), **said, vary_by=["paid"])
+
+    assert any(one.code == "compared_within_property" for one in wanted.notes)
+    assert found.revision == wanted.revision
+    assert [one.code for one in found.notes] == [one.code for one in wanted.notes]
+    assert found.expected == pytest.approx(wanted.expected)
+    assert [one.segment for one in found.segments] == ["paid=false", "paid=true"]
+    assert [one.segment for one in wanted.segments] == ["paid=false", "paid=true"]
+    for mine, theirs in zip(found.segments, wanted.segments, strict=True):
+        assert mine.units == theirs.units
+        assert mine.expected == pytest.approx(theirs.expected)
+
+
+@pytest.mark.integration
+def test_a_bandit_finds_in_a_warehouse_the_groups_of_a_dataframe(con):
+    frame = _varied()
+    # Digits without the point pass 2^53, where a direct cast to double is a last digit off.
+    stored = _stored(con, "varied", frame.with_columns(pl.col("price").cast(pl.Decimal(38, 18))))
+    said = VARIED | {"vary_by": ["visits", "paid", "price"]}
+    wanted = incr.assignment.bandit_weights(frame, **said)
+    found = incr.assignment.bandit_weights(stored, **said)
+    assert {name for group in wanted.segments for name in group.when} == set(said["vary_by"])
+    assert found.units == wanted.units == len(frame)
+    assert found.arms == wanted.arms and found.revision == wanted.revision
+    for mine, theirs in zip(found.segments, wanted.segments, strict=True):
+        assert (mine.segment, mine.when, mine.units) == (theirs.segment, theirs.when, theirs.units)
+        assert mine.arms == theirs.arms
+        assert mine.chance_right_pick == pytest.approx(theirs.chance_right_pick, abs=1e-4)
+    lacking = [
+        [n.details for n in one.notes if n.code == "missing_property"] for one in (found, wanted)
+    ]
+    assert len(lacking[0]) == 3 and lacking[0] == lacking[1]
+    at_cut = {"visits": 6, "paid": False, "price": 3.78}
+    group = wanted.for_unit(at_cut).segment
+    assert found.for_unit(at_cut).segment == group
+    assert found.for_unit(at_cut | {"price": 3.77}).segment != group
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("column", "code"),
+    [
+        ("plan", "unknown_column"),
+        ("arm", "conflicting_option"),
+        ("user", "conflicting_option"),
+        ("y", "conflicting_option"),
+        ("day", "unsupported"),
+        ("tags", "unsupported"),
+    ],
+)
+def test_a_bandit_refuses_a_column_of_a_warehouse_table_from_its_schema(column, code, con):
+    frame = _varied()
+    twice = pl.concat([frame, frame[:2]])  # any read of its rows would refuse these instead
+    twice = twice.with_columns(day=pl.lit(DAY), tags=pl.concat_list("visits"))
+    stored = _stored(con, "refused", twice)
+    refused = []
+    for table in (stored, twice):  # as the dataframe is refused
+        with pytest.raises(incr.IncrementError) as caught:
+            incr.assignment.bandit_weights(table, **VARIED, vary_by=[column])
+        found = caught.value
+        refused.append((found.code, found.field, found.route, set(found.allowed or ())))
+    assert refused[0][:2] == (code, "vary_by")
+    assert refused[0] == refused[1]
 
 
 @pytest.mark.integration

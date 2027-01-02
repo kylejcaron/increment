@@ -694,6 +694,7 @@ BAD_TABLE_CALLS = [
         "sequential",
     ),
     (said(date="day"), "unsupported", "date"),
+    (said(sequential="exact"), "unsupported", "sequential"),
     (said(design=incr.Encouragement(uptake="took", exclusion="none")), "unsupported", "design"),
     (said(design=incr.Randomized(cluster="team")), "unsupported", "cluster"),
     (said(minimize="price"), "unknown_metric", "minimize"),
@@ -701,6 +702,12 @@ BAD_TABLE_CALLS = [
     (said(require={"clean": {"at_least": 90}}), "out_of_range", "require.clean.at_least"),
     (said(spec="cost"), "invalid_option", "spec"),
     (said(metric=[]), "invalid_option", "metric"),
+    (said(alpha=0.01), "unsupported", "alpha"),
+    (said(alternative="greater"), "unsupported", "alternative"),
+    (said(fdr=0.2), "unsupported", "fdr"),
+    (said(segment_correction="none"), "unsupported", "segment_correction"),
+    (said(segment_fdr=0.2), "unsupported", "segment_fdr"),
+    ({"spec": incr.Spec(**SAID, alpha=0.01)} | GOAL, "unsupported", "alpha"),
 ]
 
 
@@ -710,6 +717,23 @@ def test_what_a_bandit_cannot_use_is_refused_before_a_table_is_read(call, code, 
         bandit_weights(Unread(), **call)
     assert (caught.value.code, caught.value.field) == (code, field)
     assert caught.value.route
+
+
+def test_a_sequential_test_with_no_design_is_refused_for_sequential():
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(Unread(), **said(sequential=incr.Sequential(method="exact")))
+    assert (caught.value.code, caught.value.field) == ("unsupported", "sequential")
+    assert caught.value.route
+
+
+def test_an_unknown_keyword_lists_only_the_keywords_a_bandit_takes():
+    refused = {"by", "trend", "sequential", "date", "alpha", "alternative"}
+    refused |= {"fdr", "segment_correction", "segment_fdr"}
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(Unread(), **said(days=7))
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "days")
+    assert not refused & set(caught.value.allowed)
+    assert not any(f"{name}=" in caught.value.route for name in refused)
 
 
 def lacking():
@@ -734,6 +758,13 @@ def test_a_table_that_gives_no_weights_is_refused(table, call, code, field):
     assert caught.value.route
     for refused in ("data=", "date="):  # the table is `arms` here, and a bandit reads no days
         assert refused not in caught.value.route
+
+
+def test_a_summary_is_refused_the_keywords_of_a_test_between_arms():
+    with pytest.raises(incr.IncrementError) as caught:
+        bandit_weights(incr.summarize(TASKS, **SAID), **GOAL, alpha=0.01)
+    assert (caught.value.code, caught.value.field) == ("unsupported", "alpha")
+    assert caught.value.route
 
 
 def test_a_summary_is_refused_what_it_does_not_hold():

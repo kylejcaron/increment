@@ -148,6 +148,10 @@ NOTES = {
     "adjusted_small_arm": "adjusting with so few units in an arm makes intervals too narrow",
     "adjusted_small_counts": "counts this small are tested exactly only without a covariate",
     "missing_differs_by_arm": "values are missing more often in one arm than another",
+    "missing_property": "some units have no value of a property: they count for everybody and for "
+    "no group that asks about it",
+    "compared_within_property": "arms were handed out by a property, so the arms compared have "
+    "their results weighed over that property's values as the units compared are",
     "values_skipped": "units without a value of a metric are left out of it",
     "single_precision": "values of 32 bits hold seven digits, and the spread may be their rounding",
     "values_limited": "how many values `cap` and `floor` moved",

@@ -1,7 +1,7 @@
 """The declared analysis as one value: its checks that need no data, saving and loading."""
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import UTC, date, datetime
 from difflib import get_close_matches
@@ -327,14 +327,18 @@ def _load_metric(saved: Mapping[str, object]) -> Metric:
 # The checks, in the order a spec with several faults reports them
 
 
-def check_names(given: Mapping[str, object]) -> None:
-    """Refuse a keyword that no spec has, with the one that may have been meant."""
+def check_names(given: Mapping[str, object], without: Collection[str] = ()) -> None:
+    """Refuse a keyword that no spec has, with the one that may have been meant; `without` are
+    the keywords the caller would refuse, which are not offered.
+    """
+    takes = tuple(name for name in KEYWORDS if name not in without)
     for name in given:
         if name not in KEYWORDS:
-            near = [f"{one}=" for one in get_close_matches(name, KEYWORDS, n=1)]
-            near = ["alpha=<one minus the confidence>"] if name == "confidence" else near
+            near = [f"{one}=" for one in get_close_matches(name, takes, n=1)]
+            if name == "confidence" and "alpha" in takes:
+                near = ["alpha=<one minus the confidence>"]
             route, value = " or ".join([*near, f"without {name}="]), given[name]
-            refuse("invalid_option", field=name, value=value, allowed=KEYWORDS, route=route)
+            refuse("invalid_option", field=name, value=value, allowed=takes, route=route)
 
 
 def _check_words(spec: Spec) -> None:

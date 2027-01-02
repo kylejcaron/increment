@@ -6,40 +6,61 @@ Section numbers are those of docs/development/methods/assignment.md.
 import copy
 import json
 import math
-import sys
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from datetime import date
 from decimal import Decimal
 from hashlib import sha256
+from itertools import repeat
 from numbers import Number, Real
-from typing import NamedTuple, NoReturn, Unpack
+from typing import Any, NamedTuple, NoReturn, Unpack
 
+import narwhals as nw
 import numpy as np
 from scipy import special
 
 from increment.assignment import FULL, _is_text
-from increment.cells import Arms, Note, Slice
-from increment.errors import IncrementError, one_of, refuse
+from increment.assignment.conditions import key_of, kind_of, meets
+from increment.assignment.groups import (
+    find_groups,
+    properties_of,
+    rounding_tolerance,
+    weighed_over,
+    within_of,
+)
+from increment.cells import Arms, Needs, Note, Slice
+from increment.columns import as_values, holds, open_table, spelling_route
+from increment.design import Sequential
+from increment.errors import IncrementError, InternalError, check_choice, one_of, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, covariance
 from increment.moments import mean as mean_of
 from increment.reading import (
     check_summary,
+    schema,
     source_of,
     spelled_allocation,
     summary_notes,
     summary_of,
+    unit_table,
 )
 from increment.spec import Spec, Unsplit, check_names
 from increment.summary import Summary
+from increment.tables import library
+from increment.unit_table import Groups, UnitTable, group_moments, group_rows
 
 GRID = (np.arange(4000) + 0.5) / 4000  # part of the result: other points move the last digit
 OWN = 10  # an arm with this many results is judged on its own; below, it borrows from the rest
+ENOUGH_NUMBERS = 30  # a number's arm needs this many results on each side of a split (§2.5)
 EVEN = 0.10  # the share of traffic split evenly, so that no arm is starved
 MOST_ARMS = 50  # the time grows with the square of the number
 MOST_UNITS = 10**12
 ARMS = f"arms: a mapping of 2 to {MOST_ARMS} arms to their results"
 NEITHER = (str, bytes, Number, list, tuple, set, type(None))  # no mapping of arms and no table
+# What a spec may declare for a test between arms, which a bandit does not make.
+OF_A_TEST = ("alpha", "alternative", "fdr", "segment_correction", "segment_fdr")
+LACKING = "units with no value of {property}: {units}; they count for everybody and for no group "
+LACKING += "that asks about it"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +77,11 @@ class BanditWeights:
     expected: dict[str, float | None]  # by arm: the centre of the goal; None without results
     notes: tuple[Note, ...]  # cautions about a table's values; none from a mapping
     units: int | None = None  # the units behind the sums; None from a mapping
+    segment: str | None = None  # the name of a group, with `when`; None outside groups
+    when: Mapping[str, object] | None = None  # the properties a unit of the group has
+    segments: tuple["BanditWeights", ...] = ()  # the groups, in order: the first a unit meets
+    vary_by: tuple[str, ...] = field(default=(), compare=False)  # what the groups vary by
+    unit: str | None = field(default=None, compare=False)  # the column of unit ids
 
     def to_dict(self) -> dict[str, object]:
         """The published record, written out field by field in this order."""
@@ -80,16 +106,129 @@ class BanditWeights:
         }
         if self.units is not None:
             record["units"] = self.units
+        if self.segments:
+            record["segments"] = [
+                {"segment": one.segment, "when": one.when, **one.to_dict()} for one in self.segments
+            ]
         return copy.deepcopy(record)  # as `asdict` gave: a caller's change reaches no field
+
+    def for_unit(self, properties: Mapping[str, object]) -> "BanditWeights":
+        """The weights for a unit with these properties: those of the first group it meets."""
+        if not isinstance(properties, Mapping):
+            route = "properties=<a mapping from property names to values>"
+            refuse("invalid_option", field="properties", value=properties, route=route)
+        for group in self.segments:
+            if group.when is not None and meets(group.when, properties):
+                return group
+        return self
+
+    def to_frame(
+        self,
+        units: object = None,
+        *,
+        values: str = "weights",
+        backend: str | None = None,
+    ) -> Any:
+        """Each arm's weight, or expected value, for everybody and each group, or for each unit."""
+        check_choice("values", values, ("weights", "expected"))
+        arms = [arm["key"] for arm in self.arms]
+        groups = (self, *self.segments)
+        cells = {id(one): _values_of(one, values) for one in groups}
+        if units is None:
+            _check_arms(arms, ("segment", "units"))
+            sizes = [one.units for one in groups]
+            columns = {
+                "segment": [one.segment or "" for one in groups],
+                "units": sizes,
+                **{arm: [cells[id(one)][arm] for one in groups] for arm in arms},
+            }
+            dtypes = {
+                "segment": nw.String,
+                "units": nw.Float64 if None in sizes else nw.Int64,
+                **dict.fromkeys(arms, nw.Float64),
+            }
+            return _as_table(columns, dtypes, library(backend))
+
+        frame = open_table(units, "units")
+        for name in self.vary_by:
+            if name not in frame.columns:
+                route = f"units=<a table with the column {name!r}>"
+                route += spelling_route(name, frame.columns)
+                refuse(
+                    "unknown_column",
+                    field="units",
+                    value=name,
+                    allowed=tuple(frame.columns),
+                    route=route,
+                )
+        _check_arms(arms, ("segment", *self.vary_by))
+        for name in frame.columns:
+            if name == "segment" or name in arms:
+                route = f"units=<a table whose column {name!r} is renamed>"
+                refuse("conflicting_option", field="units", value=name, route=route)
+
+        given = [as_values(frame[name]) for name in self.vary_by]
+        found: dict[tuple, BanditWeights] = {}
+        picked = []
+        for key in zip(*given, strict=True) if given else repeat((), len(frame)):
+            memo = tuple((type(value), value) for value in key)
+            if memo not in found:
+                found[memo] = self.for_unit(dict(zip(self.vary_by, key, strict=True)))
+            picked.append(found[memo])
+        source = frame.implementation
+        new = [
+            nw.new_series(
+                "segment", [one.segment or "" for one in picked], nw.String, backend=source
+            )
+        ]
+        new += [
+            nw.new_series(arm, [cells[id(one)][arm] for one in picked], nw.Float64, backend=source)
+            for arm in arms
+        ]
+        table = frame.with_columns(new).select([*frame.columns, "segment", *arms])
+        lib = library(backend) if backend is not None else str(source)
+        if lib == str(source):
+            return table.to_native()
+        columns = {name: as_values(table[name]) for name in table.columns}
+        known = [nw.col("segment").cast(nw.String), *(nw.col(arm).cast(nw.Float64) for arm in arms)]
+        return nw.from_dict(columns, backend=lib).with_columns(known).to_native()
+
+
+def _values_of(group: BanditWeights, values: str) -> dict[str, float | None]:
+    """Each arm's weight in a group, or its expected value."""
+    if values == "expected":
+        return dict(group.expected)
+    return {arm["key"]: arm["weight_bps"] / FULL for arm in group.arms}
+
+
+def _check_arms(arms: Sequence[str], taken: Sequence[str]) -> None:
+    """Refuse an arm whose label is the name of another column of the table."""
+    for arm in arms:
+        if arm in taken:
+            new = f"{arm}_arm"
+            route = f"the arm's label renamed in the table, such as {new!r}"
+            refuse("conflicting_option", field="arms", value=arm, route=route)
+
+
+def _as_table(columns: dict, dtypes: dict, backend: str) -> object:
+    """A table of `backend` with these columns of these types."""
+    return nw.from_dict(columns, schema=dtypes, backend=backend).to_native()
+
+
+WITHIN = (
+    "arms were handed out by {properties}: the arms compared have their results weighed over the "
+    "values of {properties} as the units compared are"
+)
+WITHIN_RAW = "; the results of {arms} are not weighed and stay as they come"
 
 
 class _Rate(NamedTuple):
-    n: int
-    successes: int
+    n: float
+    successes: float
 
 
 class _Number(NamedTuple):
-    n: int
+    n: float
     mean: float
     sd: float
 
@@ -110,6 +249,7 @@ def bandit_weights(
     minimize: str | None = None,
     maximize: str | None = None,
     require: Mapping[str, Mapping[str, float]] | None = None,
+    vary_by: Sequence[str] | None = None,
     **given: Unpack[Unsplit],
 ) -> BanditWeights:
     """The next period's traffic: a tenth split evenly, the rest by each arm's chance to be best.
@@ -127,12 +267,18 @@ def bandit_weights(
     lower, goal, bar = _goal(minimize, maximize, require)
     named = [("minimize" if lower else "maximize", goal)]
     named += [("require", bar[0])] if bar else []
-    units, notes = None, ()
+    units, notes, unit, segments = None, (), None, ()
     if isinstance(arms, NEITHER):
         route = f"{ARMS}, or a table with a row for each unit, in memory or in a warehouse"
         refuse("invalid_option", field="arms", value=arms, route=f"{route}, or a Summary")
+    if vary_by is not None:
+        _check_vary_by(vary_by)
+    if vary_by is not None and isinstance(arms, (Mapping, Summary)):
+        route = "arms=<a table with a row for each unit>"
+        reason = "groups are read from the rows of a table"
+        refuse("unsupported", field="vary_by", value=vary_by, route=route, reason=reason)
     if isinstance(arms, Mapping):
-        check_names(given)
+        _check_names(given)
         for name, value in {"spec": spec, **given}.items():
             if value is not None:
                 route = f"without {name}=, or arms=<a table with a row for each unit>"
@@ -140,10 +286,42 @@ def bandit_weights(
                 refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
         keys, on_goal, on_bar = _results(arms, named)
     else:
-        keys, on_goal, on_bar, units, notes = _table(arms, spec, given, named, bar)
-    side, at = bar[1:] if bar else (None, None)
+        table = _table(arms, spec, given, named, bar, vary_by)
+        if vary_by is not None:
+            segments, table = _groups_of(table, lower=lower, bar=bar, vary_by=vary_by)
+        keys, on_goal, on_bar = table.keys, table.on_goal, table.on_bar
+        units, notes, unit = table.units, table.notes, table.unit
     if on_bar and isinstance(on_bar[0], _Rate):
         _check_share(bar)
+    return _weights_of(
+        keys,
+        on_goal,
+        on_bar,
+        lower=lower,
+        bar=bar,
+        units=units,
+        notes=notes,
+        unit=unit,
+        vary_by=vary_by,
+        segments=segments,
+    )
+
+
+def _weights_of(
+    keys: list[str],
+    on_goal: list[_Rate | _Number],
+    on_bar: list[_Rate | _Number] | None,
+    *,
+    lower: bool,
+    bar: tuple[str, str, float] | None,
+    units: int | None,
+    notes: tuple[Note, ...],
+    unit: str | None,
+    vary_by: Sequence[str] | None,
+    segments: tuple[BanditWeights, ...] = (),
+) -> BanditWeights:
+    """The weights of these arms, from each arm's chance to be the right pick."""
+    side, at = bar[1:] if bar else (None, None)
     right, clears = _chances(on_goal, lower, on_bar, side == "at_least", at)
     weights = [
         {"key": key, "weight_bps": weight}
@@ -154,6 +332,17 @@ def bandit_weights(
         for key, weight in zip(keys, _steered(right), strict=True)
     ]
     text = json.dumps(weights, ensure_ascii=False, separators=(",", ":"))
+    if segments:  # the groups are part of the weights' name
+        rule = {
+            "arms": weights,
+            "even_bps": round(EVEN * FULL),
+            "steered": steered,
+            "segments": [
+                {"key": one.segment, "when": one.when, "arms": one.arms, "steered": one.steered}
+                for one in segments
+            ],
+        }
+        text = json.dumps(rule, ensure_ascii=False, separators=(",", ":"))
     shown = None
     if on_bar:
         found = zip(keys, on_bar, clears, strict=True)
@@ -168,7 +357,148 @@ def bandit_weights(
         expected=dict(zip(keys, _centres(on_goal), strict=True)),
         notes=notes,
         units=units,
+        vary_by=() if vary_by is None else tuple(vary_by),
+        unit=unit,
+        segments=tuple(segments),
     )
+
+
+def _groups_of(
+    table: "_TableResults",
+    *,
+    lower: bool,
+    bar: tuple[str, str, float] | None,
+    vary_by: Sequence[str],
+) -> tuple[tuple[BanditWeights, ...], "_TableResults"]:
+    """The groups `find_groups` splits off by `vary_by`, each with the weights of its results; and
+    the table with a note for each property that some unit lacks, and with its results weighed over
+    the properties that arms were handed out by, which a note names (§2.5).
+    """
+    rows, needs = table.rows, table.needs
+    if rows is None or needs is None:
+        raise InternalError("groups are read from the rows of their table")
+    goal, keys, bar_metric = table.goal, table.keys, table.bar_metric
+    metrics = [goal] if bar_metric is None else [goal, bar_metric]
+    found = {metric.name: rows.values(None, metric, needs=needs) for metric in metrics}
+    arm = np.array([keys.index(label) for label in rows.arms], dtype=np.intp)[rows.arm]
+    columns = {metric.name: rows.columns(metric) for metric in metrics}  # each metric's own
+    enough = [OWN if metric.kind == "conversion" else ENOUGH_NUMBERS for metric in metrics]
+    side, at = bar[1:] if bar else (None, None)
+
+    def sums(units: np.ndarray) -> list[list[_Rate | _Number]]:
+        """Each metric's results by arm, summed in groups as the core sums them (§1.4)."""
+        groups = group_rows(arm[units], len(keys))
+        order = Groups(units[groups.order], groups.stops, None)
+        return [
+            _results_of(
+                keys,
+                dict(zip(keys, group_moments(metric, columns[metric.name], order), strict=True)),
+                rate=metric.kind == "conversion",
+            )
+            for metric in metrics
+        ]
+
+    def compared_of(raw: list[list[_Rate | _Number]]) -> list[int]:
+        """The arms with enough raw results on every metric: the ones weighed (§2.5)."""
+        return [
+            k
+            for k in range(len(keys))
+            if all(one[k].n >= need for one, need in zip(raw, enough, strict=True))
+        ]
+
+    def weighed(
+        units: np.ndarray, raw: list[list[_Rate | _Number]]
+    ) -> tuple[list[list[_Rate | _Number]], list[int]]:
+        """Each metric's results over these units: the compared arms weighed over the cells of the
+        flagged properties, the others as raw (§2.5). Also returns the arms with results that are
+        left raw. Without a flagged property, `raw` itself and no arm."""
+        if within is None:
+            return raw, []
+        have = np.array(compared_of(raw), dtype=np.intp)
+        compared, got = weighed_over(units, arm, outcomes, rates, have, within, len(keys))
+        out = [list(one) for one in raw]
+        for results, rate, one in zip(out, rates, got, strict=bool(got)):
+            by_arm = zip(compared, *(part.tolist() for part in one), strict=True)
+            for k, mean, var, n in by_arm:
+                results[k] = _Rate(n, mean * n) if rate else _Number(n, mean, math.sqrt(var * n))
+        left = [k for k in range(len(keys)) if k not in compared and any(one[k].n for one in raw)]
+        return out, left
+
+    def leading(units: np.ndarray) -> int:
+        """The arm with the largest chance to be the right pick, of those with enough results."""
+        raw = sums(units)
+        have = compared_of(raw)
+        if not have:  # -1 is no arm's place: a side that no arm leads never joins (§2.5)
+            return -1
+        each, _ = weighed(units, raw)
+        on_bar = None if bar_metric is None else [each[1][k] for k in have]
+        right, _ = _chances([each[0][k] for k in have], lower, on_bar, side == "at_least", at)
+        return have[int(np.argmax(right))]
+
+    properties = {name: found[goal.name][name] for name in vary_by}
+    for name in table.truths.intersection(vary_by):
+        properties[name] = _truth_labels(properties[name])
+    props = properties_of(properties)
+    within = within_of(arm, props)
+    outcomes = [found[metric.name][metric.outcome] for metric in metrics]
+    rates = [metric.kind == "conversion" for metric in metrics]
+    notes = table.notes + _lacking(properties)
+    if within is not None:
+        every = np.arange(arm.size)
+        each, left = weighed(every, sums(every))
+        flagged, raw = list(within.names), [keys[k] for k in left]
+        message = WITHIN.format(properties=", ".join(flagged))
+        if raw:
+            message += WITHIN_RAW.format(arms=", ".join(raw))
+        details = {"properties": flagged, "raw": raw}
+        notes += (Note("compared_within_property", message, details=details),)
+        table = table._replace(on_goal=each[0], on_bar=each[1] if bar else None)
+    groups = find_groups(arm, outcomes, rates, enough, props, leading, within)
+    weights = []
+    for when, mask in groups:
+        units = np.flatnonzero(mask)
+        each, _ = weighed(units, sums(units))
+        group = _weights_of(
+            keys,
+            each[0],
+            None if bar_metric is None else each[1],
+            lower=lower,
+            bar=bar,
+            units=units.size,
+            notes=(),
+            unit=None,
+            vary_by=None,
+        )
+        # in `vary_by` order, a number's bounds as at_least, then below: one table, one record
+        ordered = {
+            name: when[name] if isinstance(when[name], list) else dict(sorted(when[name].items()))
+            for name in vary_by
+            if name in when
+        }
+        weights.append(replace(group, segment=key_of(ordered), when=ordered))
+    return tuple(weights), table._replace(notes=notes)
+
+
+def _truth_labels(values: np.ndarray) -> np.ndarray:
+    """A truth column's values as text, `true` or `false`, and None where missing."""
+    labels = np.where(values != 0, "true", "false").astype(object)
+    labels[np.isnan(values)] = None
+    return labels
+
+
+def _lacking(properties: Mapping[str, np.ndarray]) -> tuple[Note, ...]:
+    """A note for each property some unit has no value of: none, NaN or infinite (§2.5)."""
+    notes = []
+    for name, column in properties.items():
+        if column.dtype.kind == "f":
+            units = int(np.count_nonzero(~np.isfinite(column)))
+        else:  # text, None where missing
+            units = sum(value is None for value in column)
+        if units:
+            message = LACKING.format(units=units, property=name)
+            details = {"property": name, "units": units}
+            notes.append(Note("missing_property", message, details=details))
+    return tuple(notes)
 
 
 def _chances(
@@ -251,11 +581,6 @@ def _averages(
     ), arms
 
 
-def _rounding(n: int, size: float) -> float:
-    """How far the mean of n numbers of this size can be off by rounding."""
-    return min(n * sys.float_info.epsilon, 1e-6) * size
-
-
 def _pooled(arms: list[_Number], at: float | None) -> tuple[float, float, list[_Number]]:
     """The average an arm starts from, the variance of all results, and the arms as read (§3.2)."""
     seen = [arm for arm in arms if arm.n]
@@ -266,7 +591,7 @@ def _pooled(arms: list[_Number], at: float | None) -> tuple[float, float, list[_
     average = first + sum(arm.n * (arm.mean - first) for arm in seen) / total
     start = average if at is None else at
     squares = sum((arm.n - 1) * arm.sd**2 + arm.n * (arm.mean - average) ** 2 for arm in seen)
-    rounding = _rounding(total, max(abs(arm.mean) for arm in seen))
+    rounding = rounding_tolerance(total, max(abs(arm.mean) for arm in seen))
     if total >= 2 and squares > (total - 1) * rounding**2:
         return start, squares / (total - 1), arms
     gap = average - start  # no spread beyond rounding: every arm is at one level
@@ -280,7 +605,7 @@ def _student(arm: _Number, start: float, variance: float) -> tuple[float, float,
     n, mean, sd = arm
     if n >= OWN:
         scale = max(sd, 1e-6 * math.sqrt(variance)) / math.sqrt(n)
-        return n - 1, mean, max(scale, _rounding(n, abs(mean)))
+        return n - 1, mean, max(scale, rounding_tolerance(n, abs(mean)))
     offset = mean - start
     rate = variance + (n - 1) * sd**2 / 2.0 + n * offset**2 / (2.0 * (n + 1))
     centre = start + n * offset / (n + 1)
@@ -314,31 +639,129 @@ def _steered(shares: list[float]) -> list[int]:
 # Reading a table: a unit's rows become the sums of its arm (§1.5).
 
 
+class _TableResults(NamedTuple):
+    """A table's arms, results, units and notes, and the rows that `vary_by=` reads."""
+
+    keys: list[str]
+    on_goal: list[_Rate | _Number]
+    on_bar: list[_Rate | _Number] | None
+    units: int
+    notes: tuple[Note, ...]
+    unit: str | None
+    rows: UnitTable | None  # None without `vary_by=`
+    needs: dict[str, Needs] | None  # what `rows` were read for; None without `vary_by=`
+    goal: Metric  # the metric of the goal: its values are what the groups are split on
+    bar_metric: Metric | None  # the metric of the bar, which the groups are split on beside it
+    truths: frozenset[str]  # the `vary_by=` columns of truth values, split as `true` and `false`
+
+
+def _check_vary_by(names: object) -> None:
+    """Refuse a `vary_by=` that is no list of different names; a bare text is not one."""
+    if (
+        isinstance(names, (str, bytes))
+        or not isinstance(names, Sequence)
+        or not names
+        or not all(isinstance(name, str) for name in names)
+        or len(set(names)) != len(names)
+    ):
+        route = "vary_by=<a list of different column names>"
+        refuse("invalid_option", field="vary_by", value=names, route=route)
+
+
+def _check_properties(data: object, names: Sequence[str], spec: Spec) -> frozenset[str]:
+    """Refuse a `vary_by=` column that the call reads for something else or the table lacks, or
+    that holds a date or nothing a group can split on. A warehouse is asked for its schema alone.
+    Returns the truth columns among them.
+    """
+    source, frame, declared = source_of(data), None, {}
+    if source:
+        kinds = schema(data)
+        if source == "ibis":  # the schema leaves out a column of no use, which the table still has
+            columns = tuple(data.columns)
+        else:  # an `Exposures` names its own arm and unit
+            columns, declared = tuple(kinds), data.declares
+    else:
+        frame = open_table(data, "arms")
+        columns = tuple(frame.columns)
+    metric_columns = (column for metric in spec.metrics or () for column in metric.columns)
+    taken = {spec.arm or declared.get("arm"), spec.unit or declared.get("unit"), *metric_columns}
+    truths: set[str] = set()
+    for name in names:
+        if name in taken:
+            route = "vary_by=<columns other than the arm's, the unit's, the goal's and the bar's>"
+            reason = "the call already reads it as the arm, the unit or a metric"
+            refuse("conflicting_option", field="vary_by", value=name, route=route, reason=reason)
+        if name not in columns:
+            route = one_of("vary_by", columns)
+            refuse("unknown_column", field="vary_by", value=name, allowed=columns, route=route)
+        kind = kinds.get(name) if frame is None else holds(frame[name])
+        held = _kinds_held(frame[name]) if frame is not None and kind == "category" else set()
+        if len(held) > 1:
+            route = f"arms=<the table with {name!r} as text>"
+            reason = "its cells hold more than one kind of value, and a group splits on one kind"
+            refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
+        if frame is not None and None in held:  # objects no unit's value could meet as text
+            dates = any(isinstance(cell, date) for cell in as_values(frame[name]))
+            kind = "time" if dates else None
+        if kind == "boolean":
+            truths.add(name)
+        if kind in ("category", "number", "boolean"):
+            continue
+        if kind == "time":
+            route = "the days since a fixed day, as a number, or without vary_by="
+            reason = "groups are not split on dates"
+        else:
+            route = "a text, number or truth column, or without vary_by="
+            reason = "groups are split on the values of text, numbers and truth values"
+        refuse("unsupported", field="vary_by", value=name, route=route, reason=reason)
+    return frozenset(truths)
+
+
+def _kinds_held(column: nw.Series) -> set[str | None]:
+    """The kinds of value in a column of objects, a missing cell aside: `None` is a kind no
+    group splits on, such as a date. Empty for a column of another type.
+    """
+    if column.dtype != nw.Object:
+        return set()
+    return {kind_of(cell) for cell in as_values(column) if cell is not None}
+
+
 def _table(
     data: object,
     spec: object,
     given: Mapping[str, object],
     named: list[tuple[str, str]],
     bar: tuple[str, str, float] | None,
-) -> tuple[list[str], list[_Rate | _Number], list[_Rate | _Number] | None, int, tuple[Note, ...]]:
+    vary_by: Sequence[str] | None,
+) -> _TableResults:
     """As `_results`, from a table or a `Summary`, with its units and the notes on its values."""
     if spec is not None and not isinstance(spec, Spec):
         route = "spec=incr.Spec(...) or each option by its keyword"
         refuse("invalid_option", field="spec", value=spec, route=route)
+    _check_names(given)
+    _check_refused({name: value for name, value in given.items() if value is not None}, data)
     spec = (spec or Spec()).adding(**given)
     _check_options(spec, data)
     allocation = spec.design.allocation
     used = None if spec.metrics is None else _metrics(spec.metrics, named)
     if bar and used and not isinstance(data, Summary) and used[1].kind == "conversion":
         _check_share(bar)  # nothing in the data could change it
+    rows: UnitTable | None = None
+    needs: dict[str, Needs] | None = None
+    truths: frozenset[str] = frozenset()
     if isinstance(data, Summary):
         summary = data
         _check_by_unit(summary)
         check_summary(summary, spec if used is None else spec.replace(metrics=used))
     else:
         spec = _as_read(spec, used)
+        if vary_by is not None:
+            truths = _check_properties(data, vary_by, spec)
+            needs = {name: Needs(columns=tuple(vary_by), values=True) for _, name in named}
         try:
             summary = summary_of(data, spec)
+            if needs is not None:
+                rows = unit_table(data, spec, needs)  # checked as a bandit's groups need
         except IncrementError as refused:
             _refuse_table(refused)
     used = used or _metrics(summary.metrics, named)
@@ -358,17 +781,48 @@ def _table(
         for metric in used
     ]
     units = sum(counted.units.values())
-    return keys, read[0], read[1] if len(read) > 1 else None, units, notes
+    return _TableResults(
+        keys,
+        read[0],
+        read[1] if len(read) > 1 else None,
+        units,
+        notes,
+        summary.columns.get("unit"),  # data may name its own
+        rows,
+        needs,
+        used[0],
+        used[1] if bar else None,
+        truths,
+    )
+
+
+def _check_names(given: Mapping[str, object]) -> None:
+    """Refuse a keyword no spec has, offering only those a bandit takes."""
+    check_names(given, without=("by", "trend", "sequential", "date", *OF_A_TEST))
+
+
+def _check_refused(set_: Mapping[str, object], data: object, out: str = "without {}=") -> None:
+    """Refuse, before data is read, the keywords set that say to read more than one total per arm,
+    or how to test a difference between arms.
+    """
+    for name in ("by", "trend", "sequential", "date"):
+        if (value := set_.get(name)) is not None:
+            value = value.method if isinstance(value, Sequential) else value
+            reason = "a bandit reads one total per arm"
+            route = _without_days(data) if name == "date" else out.format(name)
+            refuse("unsupported", field=name, value=value, route=route, reason=reason)
+    for name in OF_A_TEST:
+        if name in set_:
+            reason = "a bandit tests no difference between arms"
+            value, route = set_[name], out.format(name)
+            refuse("unsupported", field=name, value=value, route=route, reason=reason)
 
 
 def _check_options(spec: Spec, data: object) -> None:
-    """Refuse, before data is read, what says to read more than one total per arm."""
-    for name in ("by", "trend", "sequential", "date"):
-        if (value := getattr(spec, name)) is not None:
-            value = value.method if name == "sequential" else value
-            reason = "a bandit reads one total per arm"
-            route = _without_days(data) if name == "date" else f"without {name}="
-            refuse("unsupported", field=name, value=value, route=route, reason=reason)
+    """Refuse, before data is read, the keywords of a spec that a bandit does not take."""
+    # An experiment's spec from a definitions file always says how to test it.
+    out = "metrics= and the table's other keywords in place of spec=, or a spec without {}="
+    _check_refused({name: getattr(spec, name) for name in spec.declared}, data, out)
     if spec.design.kind != "randomized":
         _refuse_design(spec.design.kind, "without design=")
     if spec.design.cluster is not None:

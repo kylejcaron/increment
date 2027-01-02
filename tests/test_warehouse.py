@@ -16,11 +16,13 @@ from types import SimpleNamespace
 import ibis
 import numpy as np
 import polars as pl
+import pyarrow as pa
 import pytest
 from ibis import _
 
 import increment as incr
 from increment import measure
+from increment.cells import Needs
 from increment.errors import IncrementError
 from increment.result import ResultRow
 from increment.warehouse.api import armed
@@ -2211,6 +2213,72 @@ def test_a_dimension_holds_from_one_day_to_the_next(tmp_path, con):
         if user in last:
             expected = "free" if last[user] < changes[user] else "pro"
         assert plan == expected
+
+
+def test_a_bandit_finds_the_groups_of_a_breakout_of_an_experiment(tmp_path, con):
+    """The property says of arm b's units who bought and of arm a's who did not, so that the arms
+    change places between its two values; every thirteenth unit has none. A decimal column of the
+    log says the same.
+    """
+    units = incr.warehouse.load(written(tmp_path), con).exposures("checkout").units()
+    held = units.to_polars().select("user", "group_id", "bought")
+    plan = [
+        None if at % 13 == 0 else "pro" if (arm == "b") == bool(bought) else "free"
+        for at, (arm, bought) in enumerate(held.select("group_id", "bought").iter_rows())
+    ]
+    cents = {"free": Decimal("3.77"), "pro": Decimal("3.78"), None: None}
+    price = pl.Series([cents[one] for one in plan], dtype=pl.Decimal(38, 18))
+    table = held.select("user").with_columns(plan=pl.Series(plan, dtype=pl.String), price=price)
+    con.create_table("picked", table.to_arrow(), overwrite=True)
+    text = FILES.replace("plan_known AS plan FROM users", "plan FROM picked").replace(
+        'SELECT id AS "user", plan', 'SELECT "user", plan'
+    )
+    text = text.replace("control_group: a", "control_group: a\n    breakouts: [{property: plan}]")
+    text = text.replace(
+        'SELECT "user" AS unit_id, "at" AS ts, arm AS group_id FROM log',
+        'SELECT l."user" AS unit_id, l."at" AS ts, l.arm AS group_id, p.price FROM log AS l '
+        'LEFT JOIN picked AS p ON p."user" = l."user"',
+    )
+    log = incr.warehouse.load(written(tmp_path, text), con).exposures("checkout")
+    said = {"metrics": [incr.conversion("bought", missing="skip")], "maximize": "bought"}
+    named = {"arm": log.arm, "unit": log.unit}
+    frame = log.units(keep="price").to_polars()
+    frame = frame.with_columns(pl.col("price").cast(pl.String).cast(pl.Float64))
+    assert incr.assignment.bandit_weights(log, **said).unit == log.unit
+    for column, segments in (
+        ("plan", ["plan=free", "plan=pro"]),
+        ("price", ["price<3.78", "price>=3.78"]),
+    ):
+        wanted = incr.assignment.bandit_weights(frame, **named, **said, vary_by=[column])
+        found = incr.assignment.bandit_weights(log, **said, vary_by=[column])
+        assert [group.segment for group in wanted.segments] == segments
+        assert found.unit == wanted.unit == log.unit and found.units == wanted.units
+        assert found.arms == wanted.arms
+        for mine, theirs in zip(found.segments, wanted.segments, strict=True):
+            assert (mine.segment, mine.when, mine.units) == (
+                theirs.segment,
+                theirs.when,
+                theirs.units,
+            )
+            assert mine.arms == theirs.arms
+        assert [n.details for n in found.notes if n.code == "missing_property"] == [
+            n.details for n in wanted.notes if n.code == "missing_property"
+        ]
+    for column in (log.arm, log.unit):
+        with pytest.raises(IncrementError) as caught:
+            incr.assignment.bandit_weights(log, **said, vary_by=[column])
+        assert (caught.value.code, caught.value.field) == ("conflicting_option", "vary_by")
+
+
+def test_units_brings_a_metric_column_as_it_is_and_another_decimal_as_a_double(con):
+    held = pl.Series([Decimal("1.50"), Decimal("2.25")], dtype=pl.Decimal(10, 2))
+    frame = pl.DataFrame({"user": [1, 2], "arm": ["a", "b"], "y": held, "price": held})
+    table = con.create_table("priced", frame.to_arrow(), overwrite=True)
+    spec = incr.Spec(arm="arm", unit="user", metrics=[incr.mean("y")])
+    needs = {"y": Needs(columns=("y", "price"), values=True)}
+    rows, _ = fetch_units(table, spec, needs, control=False)
+    assert rows.schema.field("y").type == pa.decimal128(10, 2)
+    assert rows.schema.field("price").type == pa.float64()
 
 
 def test_the_arms_are_checked_day_by_day_in_every_source(con):

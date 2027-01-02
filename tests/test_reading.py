@@ -5,6 +5,7 @@ import json
 import sys
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 from functools import reduce
 from itertools import zip_longest
 from operator import add
@@ -23,7 +24,7 @@ from increment.columns import missing, open_table
 from increment.errors import IncrementError
 from increment.moments import covariance
 from increment.moments import mean as centre
-from increment.reading import read, schema, summary_of
+from increment.reading import read, schema, summary_of, unit_table
 from increment.summary import Summary
 
 from .warehouse_support import connect
@@ -176,6 +177,24 @@ def test_summaries_of_parts_add_up_to_the_rows():
                 assert centre(m, j) == pytest.approx(centre(held, j), rel=1e-12)
                 assert covariance(m, 0, j) == pytest.approx(covariance(held, 0, j), rel=1e-9)
             assert m.c3 == (held.c3 and pytest.approx(held.c3, rel=1e-9))
+
+
+def test_unit_table_gives_an_asked_decimal_column_as_the_nearest_floats(library):
+    written = ["0.57", "3.78", None, "0.29", "1.13", "2.01"]
+    prices = [None if one is None else Decimal(one) for one in written]
+    users = USERS.with_columns(
+        price=pl.Series(prices, dtype=pl.Decimal(38, 18)),
+        spend=pl.Series(prices, dtype=pl.Decimal(10, 2)),
+    )
+    spend = mean("spend", missing="skip")
+    needs = {spend.name: Needs(columns=("price",), values=True)}
+    nearest = [np.nan if one is None else float(one) for one in written]
+    arrow_backed = users.to_arrow().to_pandas(types_mapper=pd.ArrowDtype)
+
+    for data in (library(users), arrow_backed):
+        values = unit_table(data, spec(spend), needs).values(None, spend, needs=needs)
+        np.testing.assert_array_equal(values["price"], nearest)
+        assert values["spend"] == pytest.approx(nearest, rel=1e-12, nan_ok=True)
 
 
 def test_a_summary_answers_for_the_metrics_it_holds():
