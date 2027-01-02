@@ -105,13 +105,14 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 
 ### Two rankers in one list
 
-- It names a winner, not an effect size. The lift is of what users chose in the merged list, not of what a rollout would change, so there is no margin and no guardrail.
+- It names a winner, not an effect size. The lift is of what users chose in the merged list, not of what a rollout would change, so there is no margin and no guardrail. In [simulations](guides/interleaving.md#how-it-was-checked) two rankers that shared 9 of 10 results showed a clear lift of 6.8%, where a rollout would have given 0.8%.
 - A merge takes items from each list one by one. What a ranker does with the list as a whole, such as variety or layout, is lost.
 - Side by side, a small difference between rankers can look large: users pick between items next to each other.
 - A slow ranker is not seen, since each user waits for both. A group kept on the present list alone can show a much slower one.
 - A winner here can lose an A/B test, as the two ask different questions. Confirm a change that matters with an ordinary experiment.
-- A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item.
+- A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item. Such choices do not fall evenly: they favour the ranker that draws more clicks. See [before you trust a win on orders](guides/interleaving.md#before-you-trust-a-win-on-orders).
 - Amounts such as order value are not meant to be read. The check for whole numbers stops an amount with decimals, not one in whole cents, and a few large values can make a difference look sure. Compare a yes or no column, such as "bought".
+- The check of `first_picks` sees an unfair page. It does not see clicks lost for one ranker's items only, or credited to the wrong ranker, and either can name a false winner. Compare the present ranker [with itself](guides/interleaving.md#check-the-setup-first) first.
 
 ### Not randomized
 
@@ -160,6 +161,8 @@ What a check cannot show:
 - Anything about changes unlike those checked, or experiments picked for how they came out.
 - An index fitted on users of an experiment it is then checked on: the gap comes out too small, and nothing catches it.
 - A clean check of few or small experiments shows little; read the interval of the gap.
+- A slope from the past experiments (`check.slope()`) is learned from four or more of them, and only where the index moved beyond its own error and no one experiment alone carried the move; its interval is wide where few experiments moved it, and held the true slope a little less often than its 95%: in a simulation in 93% of histories of four experiments, and in 89% of those of six whose errors differed up to tenfold. The row does not use it, so its interval and verdict are unchanged.
+- A slope is a line through zero, learned from the experiments given; kept because the index rose, they teach one nearer to 1 than the truth for an index of `fit`, and for a scored column one toward what the score and the outcome show among users of one arm; it says nothing about changes much larger than the checked ones or of another kind.
 - A failed condition apart from a small history, since the fitted weights' own error is a gap too.
 - Gaps with heavy tails, which the average's interval takes as Normal.
 - Where exactly a new experiment's gap will fall. The allowance beside a verdict held it in about 98 of 100 simulated runs or more with four past experiments, and in 92 of 100 with thirty that differ by half their own error.

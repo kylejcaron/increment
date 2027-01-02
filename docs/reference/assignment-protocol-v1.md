@@ -37,6 +37,7 @@ Hash the frame with SHA-256. Interpret the first four digest bytes as an unsigne
 | `layer` | Layer key |
 | `enroll` | Experiment key |
 | `arm` | Experiment key |
+| `interleave` | Experiment key; a merge's coin also takes the request ID and a pair number, see [merged lists](#merged-lists) |
 
 Revision, rates, weights, and array order are not hash inputs. For example, `enroll/e/1285995` first gives `fffffdd3` (4,294,966,739), which must be rejected. Attempt 1 gives `cd1eda00` (3,441,351,168), hence bucket 1168. An enrollment threshold of 5000 includes the unit.
 
@@ -61,14 +62,51 @@ A decision has exactly `protocol` (1), `revision`, `target` (key), `membership` 
 
 The record does not include the unit ID or delivery metadata. Assignment is not exposure, and a held-out unit is not assigned to the control arm. Increasing only enrollment leaves prior members' arms unchanged. Changing an occupied range or arm weights can move existing members; mutual exclusion is only within one common configuration and layer.
 
+## Merged lists
+
+`interleave` takes an experiment key, a unit ID, a request ID and exactly two lists, one per ranker. The Python SDK merges lists; the JavaScript SDK does not yet. The same ids and the same two lists always give the same merged list.
+
+Text here means a string UTF-8 can encode, with no lone surrogates. The experiment key, unit ID, request ID, every ranker name and every item must be text that is not empty. Each merged row has exactly `experiment`, `request`, `item`, `position`, `ranker` and `pair`. It has no unit ID and no time; the log adds those.
+
+1. Sort the two ranker names by their UTF-8 bytes. Call them `first` and `second`. Each has an array of items, never a single text. Either array may be empty.
+2. Keep one position in each list. At each step, move each position past items already placed. Then:
+   - If both lists still have an item and the two differ, they form a pair. Draw a coin for the pair. A bucket below 5,000 places `first`'s item first; otherwise `second`'s item is first. Each item keeps its ranker and the pair's number.
+   - Otherwise place the next item of the list that has one, once, with ranker and pair both `null`. This covers equal items, and the rest of a list after the other has run out.
+3. Stop when both lists are used up. Pairs are numbered from 0 in the order drawn. Positions count from 0.
+
+A coin is drawn as in [Buckets](#buckets), with stage `interleave` and the experiment key, then the unit ID, then the request ID as a fourth string, then the pair number as a four-byte unsigned big-endian integer, then the attempt counter.
+
+Worked example: vector `interleave-lists-that-disagree`. The experiment is `ranking`, the user `user-6` and the request `req-81`. `current` is `a b c d` and `candidate` is `b a e c`. The sorted names are `candidate` (`first`) and `current` (`second`).
+
+The frame of pair 0, in hex. Its last eight bytes are pair 0 and attempt 0:
+
+```text
+696e6372656d656e742e616c6c6f632e7631000000000a696e7465726c656176650000000772616e6b696e6700000006757365722d36000000067265712d38310000000000000000
+```
+
+Its digest starts `7b637cbf`, which is 2,070,117,567. Its bucket, mod 10,000, is 7,567. That is not below 5,000, so `second`'s item goes first: `a`.
+
+Pair 1 ends in `00000001 00000000`. Its digest starts `4e5732a1`, a bucket of 7,441. Also not below 5,000, so `current`'s `c` goes before `candidate`'s `e`.
+
+The merged rows:
+
+| `position` | `item` | `ranker` | `pair` |
+|---|---|---|---|
+| 0 | a | current | 0 |
+| 1 | b | candidate | 0 |
+| 2 | c | current | 1 |
+| 3 | e | candidate | 1 |
+| 4 | d | null | null |
+
 ## Refusals and conformance
 
 | Code | Meaning |
 |---|---|
 | `allocation.invalid_config` | Input violates a configuration rule above |
-| `allocation.invalid_target` | Target is not a valid string of the required kind or is unknown; includes a direct decision request for a layered experiment |
+| `allocation.invalid_target` | Target is not a valid string of the required kind or is unknown; includes a direct decision request for a layered experiment, and a merge's experiment key that is not text |
 | `allocation.invalid_unit` | Unit ID is not a valid string for this protocol |
+| `allocation.invalid_request` | A merge's request ID or lists are not valid; see [merged lists](#merged-lists) |
 
-These are the codes of the vectors and of the JavaScript SDK. Python has its own: `invalid_definition` for a configuration, and `invalid_option` for a target, a holdout or a unit ID, with `field` naming which.
+These are the codes of the vectors and, but for `allocation.invalid_request`, of the JavaScript SDK. Python has its own: `invalid_definition` for a configuration, and `invalid_option` for a target, a holdout, a unit ID, or a merge's experiment, request or lists, with `field` naming which.
 
-Errors must not include raw unit IDs. If several fields are invalid, the order or wording of refusals is not part of the protocol. The [vectors](assignment-v1-vectors.json) include exact frames and digests, expected JSON decisions and membership records, and stable error codes. In a checkout, run `python3 scripts/check_assignment_vectors.py` to verify the successful records against the underlying draws without importing an SDK.
+Errors must not include raw unit IDs, items or ranker names. If several fields are invalid, the order or wording of refusals is not part of the protocol. The [vectors](assignment-v1-vectors.json) include exact frames and digests, expected JSON decisions and membership records, and stable error codes. In a checkout, run `python3 scripts/check_assignment_vectors.py` to verify the successful records against the underlying draws without importing an SDK.

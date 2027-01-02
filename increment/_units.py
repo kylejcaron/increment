@@ -50,6 +50,7 @@ NAMESPACES = {
     "bayes": "increment.bayes",
     "dashboard": "increment.dashboard",
     "health": "increment.health",
+    "interleaving": "increment.interleaving",
     "logged_policy": "increment.logged_policy",
     "overlap": "increment.overlap",
     "sitewide": "increment.sitewide",
@@ -71,6 +72,7 @@ VOCABULARIES = (
     "increment.observational.targeting.validate",
     "increment.overlap",
     "increment.sitewide",
+    "increment.surrogate.slope",
     "increment.surrogate.users",
     "increment.switchback.planning.plan",
 )

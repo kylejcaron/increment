@@ -1,11 +1,9 @@
 """Tables and calls shared by the tests of the surrogate index and its checks."""
 
-import ibis
 import numpy as np
 import polars as pl
 
 import increment as incr
-from tests.warehouse_support import connect
 
 
 def past(n: int = 4000, seed: int = 1) -> pl.DataFrame:
@@ -26,7 +24,9 @@ LOOKS = {
 PLAN = {**ARMS, **LOOKS}
 
 
-def duckdb(frame: pl.DataFrame) -> ibis.Table:
+def duckdb(frame: pl.DataFrame):
+    from tests.warehouse_support import connect  # a bare install has no ibis
+
     con = connect()
     con.create_table("past", frame.to_arrow())
     return con.table("past")

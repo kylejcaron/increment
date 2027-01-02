@@ -237,3 +237,5 @@ w.for_unit({"plan": "gold", "visits": 2}).arms
 **Which call.** `incr.targeting.rule` is for a finished two-arm experiment: it fits one regression of the effect on the columns and checks it on users the fit never saw. `vary_by=` on a bandit is for one still running: it finds the groups of units whose results point to other weights, and gives each its own. One fits a model; the other finds groups. [Targeting](targeting.md) has the same choice.
 
 **Limit.** [Limitations](../limitations.md#assignment-and-bandits) says what a group's chances are worth, when a group is found by chance, and what a call costs.
+
+To show two rankers' lists as one, merge them with `incr.assignment.interleave`; [interleaving](interleaving.md) has the example.

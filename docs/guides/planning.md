@@ -129,4 +129,4 @@ Without looks the same question took 37,140 users: monitoring costs three quarte
 
 `set_by='error'` in a plan means that the size is set by how well control's average must be known for a lift to be shown at all, not by the power. `set_by='counts'` means that the event is so rare that it can be analyzed only once every count is large.
 
-Percentiles are planned from data only. Two segments: [segments](segments.md). Stores that take turns: [switchbacks](switchbacks.md).
+Two rankers in one list are sized from a pilot of them: [interleaving](interleaving.md#how-many-users). Percentiles are planned from data only. Two segments: [segments](segments.md). Stores that take turns: [switchbacks](switchbacks.md).

@@ -20,6 +20,7 @@ import pytest
 
 import increment as incr
 
+from .test_interleaving_credit import CLICKS, ORDERS, SHOWN
 from .warehouse_support import connect
 
 N = 160
@@ -463,6 +464,18 @@ def test_an_interleaved_table_in_a_warehouse_gives_the_rows_of_a_dataframe(con):
     }
     stored = con.create_table("interleaved_credit", credit.to_arrow())
     assert incr.analyze(stored, **call).rows == incr.analyze(credit, **call).rows
+    pilots = [
+        incr.Baseline.from_data(
+            data,
+            call["metrics"][0],
+            unit="user",
+            arm="ranker",
+            control="current",
+            design=incr.Interleaved(),
+        )
+        for data in (stored, credit)
+    ]
+    assert incr.sample_size(pilots[0], lift=0.1) == incr.sample_size(pilots[1], lift=0.1)
     sent = incr.warehouse.sql(
         stored, incr.Spec(**call)
     ).lower()  # the statement that fetches the rows
@@ -488,3 +501,36 @@ def test_a_stored_interleaved_table_that_cannot_be_read_is_refused(con):
                 metrics=[incr.mean(column)],
             )
         assert raised.value.code == code and raised.value.route
+
+
+@pytest.mark.integration
+def test_logs_in_a_warehouse_are_credited_as_dataframes_are(con):
+    tables = {"shown": SHOWN, "clicks": CLICKS, "orders": ORDERS}
+    stored = {name: con.create_table(name, one.to_arrow()) for name, one in tables.items()}
+    there, here = (
+        incr.interleaving.credit(logs.pop("shown"), logs, unit="user") for logs in (stored, tables)
+    )
+    assert pl.DataFrame(there.to_frame()).rows() == here.to_frame().rows()
+    assert replace(there, frame=None) == replace(here, frame=None)
+
+
+def test_a_warehouse_joins_ids_of_two_number_types(con):
+    ids = pl.col("user", "request", "item").str.slice(-1).str.to_integer(base=16)
+    shown, clicks = (table.with_columns(ids) for table in (SHOWN, CLICKS))
+    shown = shown.with_columns(pl.col("user", "request", "item").cast(pl.Int32))
+    never = clicks.head(1).with_columns(item=pl.lit(2**40))  # shown to nobody
+    tables = {"ids_shown": shown, "ids_saves": pl.concat([clicks, never])}
+    tables["ids_clicks"] = clicks.with_columns(pl.col("request", "item").cast(pl.Decimal(20, 0)))
+    stored = {name: con.create_table(name, one.to_arrow()) for name, one in tables.items()}
+    events = {"clicks": stored["ids_clicks"], "saves": stored["ids_saves"]}
+    orders = con.create_table(
+        "ids_orders",
+        ORDERS.with_columns(
+            pl.col("user", "item")
+            .replace_strict({"z": "f"}, default=pl.col("user", "item"))
+            .str.slice(-1)
+            .str.to_integer(base=16)
+        ).to_arrow(),
+    )
+    found = incr.interleaving.credit(stored["ids_shown"], events | {"orders": orders}, unit="user")
+    assert [found.counts[name]["credited"] for name in ("clicks", "saves", "orders")] == [4, 4, 2]

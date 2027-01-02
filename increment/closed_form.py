@@ -11,6 +11,7 @@ import math
 import struct
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import ROUND_FLOOR, Context
 from fractions import Fraction
 from functools import lru_cache
 from typing import NamedTuple, NoReturn
@@ -131,6 +132,11 @@ def lift_of(diff: float, average: float) -> float:
     exact = _written(diff) / _written(average)
     lift = float(exact)
     return lift if _written(lift) <= exact else math.nextafter(lift, -math.inf)
+
+
+def at_most(most: float) -> str:
+    """A largest value for a route, to six digits: rounded down, as more would be refused again."""
+    return f"{Context(prec=6, rounding=ROUND_FLOOR).create_decimal(repr(most)):f}"
 
 
 def _log_complement(log_share: float) -> float:
