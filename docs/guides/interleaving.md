@@ -1,6 +1,6 @@
 # Two rankers in one list: interleaving
 
-You have two rankers and want to know which one users choose from. Mix their results into one list, show it to every user, and count what each ranker's items earned. Each user is compared with themselves, so this needs far fewer users than an A/B test that gives each user one ranker. It names a winner, not [how much a rollout would change](../limitations.md#two-rankers-in-one-list).
+You have two rankers and want to know which one users choose from. Mix their results into one list, show it to every user, and count what each ranker's items earned. Each user is compared with themselves, so this needs [far fewer users](#how-it-was-checked) than an A/B test that gives each user one ranker. It names a winner, not [how much a rollout would change](../limitations.md#two-rankers-in-one-list).
 
 [An example notebook](../examples/interleaving.md) goes from a click log to a decision, with charts.
 
@@ -230,6 +230,48 @@ A note says when fewer than 20 users are compared, or when a yes or no differs w
 
 - **Compare the present ranker with itself, both lists shuffled a little.** Swap some neighbours in each list at random, each list by its own draws and at the same rate. Neither side should win. Two identical lists have no competing items, so they test nothing; and a shuffle of one list only makes that side worse. The healthy outcome is a finding of `inconclusive`. Give the metric no role here, since a primary that is inconclusive reads `block`. A finding of `better` or `worse` (`higher` or `lower` without `better=`) points to a fault in the merge, the log or the counting. Chance alone gives such a finding in about 1 of 20 runs.
 - **Keep a small group on the present list alone,** beside the group with merged lists. Compare the two groups as an ordinary experiment (`arm="group"`, what each user did on the whole page). This can show that the merged page is much slower or does harm. A small group finds only large differences, and the merged page holds only part of the new ranker's items, so finding nothing does not show that the new ranker is safe.
+
+## How it was checked
+
+On simulated users, not on real ones. Each user has tastes of their own, some click far more than others, and most come back. Each visit has 40 new items, and the page shows 10. Both rankers try to guess what the user likes, and the better one errs less. Every list went through `interleave`, the counting code above and `incr.analyze`.
+
+**It seldom names a false winner.** With two equally good rankers, clicks named a winner in 4 to 6% of experiments, from 100 to 10,000 users; 5% is what a 95% interval allows. The interval held the true lift in 94 to 96%.
+
+**It needs far fewer users than an A/B test.** These are the users needed for an 80% chance to find the better ranker:
+
+| The new ranker is | Interleaving | A/B test | A/B test, adjusted |
+|---|---|---|---|
+| slightly better | 3,300 | 156,000 | 15,000 |
+| clearly better | 370 | 18,600 | 1,800 |
+| almost the same: 9 of 10 results shared | 1,900 | 1,170,000 | 115,000 |
+
+"Adjusted" is an A/B test that also uses each user's [earlier clicks](cuped.md). It is a best case, with as many earlier visits as visits in the test. Where users read the page from the top and often stop after a click, the A/B test needed still more.
+
+**A clear win can be a small gain.** The lift inside one list was always larger than what a rollout would give:
+
+| The new ranker is | Lift in the merged list | Lift of a rollout |
+|---|---|---|
+| slightly better | +3.4% | +2.1% |
+| clearly better | +10.8% | +6.1% |
+| almost the same | +6.8% | +0.8% |
+
+So use it to pick the ranker, and an A/B test to learn what the change is worth.
+
+**It notices an unfair page, but not every faulty log.** Here two equally good rankers were compared with 1,000 users, and one thing was broken:
+
+| What is broken | Names a winner | Blocked |
+|---|---|---|
+| The page puts one ranker first in 55% of pairs | 27% | always |
+| The same in 60% of pairs | 80% | always |
+| 10% of one ranker's shown items are not logged | 100% | always |
+| **10% of the clicks on one ranker's items are lost** | 100% | **never** |
+| **Clicks on items both agree on are credited to one ranker** | 100% | **never** |
+| 10% of all clicks are lost | 5% | never |
+| Users who clicked nothing are not logged | 5% | never |
+
+The check of `first_picks` sees which ranker was placed first. It cannot see clicks that are lost or credited to the wrong side. [Comparing the present ranker with itself](#check-the-setup-first) can: a fault like those two then names a winner where there is none.
+
+False winners, intervals and faults are from 2,000 experiments a case. The users needed are computed from the simulated users' spread; for interleaving the experiments agreed within 15%. The lifts are those of all 200,000 simulated users of a case. All ran in December 2026 with [this script](https://github.com/kylejcaron/increment/blob/59dda059f2f35ba5efbc620538f6a8e43e22e7be/scripts/simulate_interleaving.py). The [method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/interleaving.md#simulations) has every case.
 
 ## What it does not do yet
 
