@@ -274,6 +274,9 @@ def estimates(
     known = replace(known, method="index")
     if index is None:
         return known, log, diff, notes, (one, other)
+    # A fitted index's weights add error that the arms' plain errors leave out.
+    if index.units is not None:
+        known = replace(known, extra={})
     weighed = index.weights_variance(pair, covariate)
     errors = 0.0, math.sqrt(weighed[0])
     if log:  # at the estimated lift
@@ -281,10 +284,10 @@ def estimates(
         errors = math.sqrt(at_lift(weighed, lift)) / compare.as_float(other.value), errors[1]
     # The errors of these users alone, which segments of one index are compared by.
     users = {USERS_DIFF_SE: diff.se, USERS_LOG_LIFT_SE: log and log.se}
-    known = replace(known, extra=users)
+    known = replace(known, extra={**known.extra, **users})
     if any(errors):
         df = cast(int, index.units) - len(weights) - 1
-        known = replace(known, extra=users | {WEIGHTS_DF: df})
+        known = replace(known, extra={**known.extra, WEIGHTS_DF: df})
         log, diff = log and _with_error(log, errors[0], df), _with_error(diff, errors[1], df)
         if log and log.se >= compare.UNRELIABLE:
             known, log = replace(known, reason="unreliable_lift"), None

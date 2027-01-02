@@ -42,6 +42,7 @@ Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the com
 | a metric without a direction is priced as if higher were better | refused; uptake, which has no good side, is left out | a slower page was recommended |
 | a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain, and Q is then too large |
 | the pooled interval of two segments (§3) | none, reason `interval_needs_three_segments` | it has one degree of freedom: +10% and +5% with errors of 0.02 give −20% to +44% |
+| the pooled effect weights each segment by its error (§3) | by its units where one arm holds under 45% of them | with skewed values, 100 rows of 9,000 control and 1,000 treated, the 95% range held the truth in 11% of sets; now 96% |
 | a reason beside a missing `I²` | none | nobody misses a number that is not shown |
 | a contrast of rows that the exact test decided is refused (§5) | the error from the counts, as in §2, on both scales | conversions could not be contrasted at any size. From 10 expected conversions per cell the 95% interval held the truth in 94.3 to 95.7% of 400,000 draws, and with 2 to 5 in 94.5 to 99.7% |
 | `cost`, a lift (§6) | `cost_lift`, or `cost_diff` in the metric's units. With the latter §6 runs on the differences: `y = diff`, `v` its variance, `c = cost_diff`, `S` a share of control's mean | money per user was read as a lift |
@@ -94,11 +95,35 @@ Both scales are answered, because equal ratios are not equal differences when se
 
 ## 3. The pooled effect
 
-Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± t_ν(alpha/2) hypot(g, h)`, where `g = √V t(K−1)(alpha/2) / z(alpha/2)`, `h = Σ (u_k/Σu) s_k` and `ν` is the narrowest reference of [surrogate.md](surrogate.md) §3, of `g` as if it were Normal and `h` on the smallest `weights_df` of the rows. No floor on `V`.
+Which of two methods is used depends on the units of the `K` rows that take part, `n_c` of control and `n_t` of treatment in each (`unit_weights` in `increment/pool.py`):
+
+- **A row lacks a count** (only a typed table can): the method of even rows, with the note `pooled_by_errors`.
+- **Even rows**, `min(Σn_c, Σn_t) ≥ 0.45 (Σn_c + Σn_t)`: the method of even rows.
+- **Uneven rows:** the method of uneven rows, with the note `pooled_by_units`.
+
+**Even rows.** Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± t_ν(alpha/2) hypot(g, h)`, where `g = √V t(K−1)(alpha/2) / z(alpha/2)`, `h = Σ (u_k/Σu) s_k` and `ν` is the narrowest reference of [surrogate.md](surrogate.md) §3, of `g` as if it were Normal and `h` on the smallest `weights_df` of the rows. No floor on `V`.
 `s_k` is the shared error of row `k`: the part of its error that its users' error leaves out, `√(own² − users²)`, zero when either is missing. The test and the spread of §2 and the comparison of §5 leave it out.
 `h` takes the parts to move all together, an upper bound since no weight is negative: segments that move different inputs, or move them opposite ways, get a wider interval than they need. It is the index's error and not estimated from the `K` segments, so it has its own degrees of freedom. With `h = 0` the interval is `t(K−1) √V`. The segments' part takes its `t` before the two are joined: joined as they are, with three or four segments, it covered 0.92 to 0.95, as Satterthwaite's rule trusts an error of two or three degrees of freedom too much.
 
 If `V < 1e-8 / Σu`, the segments are the same to rounding: `g` is `1/√Σu`, with a warning. On the relative scale the point and both ends are shown as `e^x − 1`.
+
+**Uneven rows.** Weights by the units, `w_k = n_t n_c / (n_t + n_c)`: `μ = Σwy/Σw`, `V = Σ w² (v + τ²) / (Σw)²` with `τ²` of §2, interval `μ ± t(alpha/2, K−1) √V`. The shared error enters the same way, `h = Σ p_k s_k` with the unit weights `p_k`, joined by the narrowest reference above with `g = √V t(K−1)(alpha/2) / z(alpha/2)`. Bakbergenuly, Hoaglin and Kulinskaya 2020, Statistics in Medicine 39:171 and BMC Medical Research Methodology 20:263. In R: `metafor::rma(yi, vi, weights = w, method = "DL", test = "t")`.
+
+**Why.** With skewed values and a small arm, a row whose estimate is low also reports a small error, so weights by error favour low rows. Units are fixed before the outcomes.
+
+**Measured** (lognormal values with a standard deviation three times the mean, no true effect; 3,000 runs, each drawing 100 rows, the sets of 10 and 30 being its first rows; share of sets whose 95% range held the truth):
+
+| Rows of 9,000 control and 1,000 treated | Differences by error | Differences by units | Lifts by error | Lifts by units |
+|---|---|---|---|---|
+| 10 rows | 87% | 98% | 90% | 98% |
+| 30 rows | 62% | 96% | 77% | 95% |
+| 100 rows | 11% | 96% | 36% | 94% |
+
+On lifts by units at 100 rows of 9,000 and 1,000 units, the pooled estimate leans -0.41 of its error on average: it reads low.
+
+- **The limit of 45%.** With 45% of the units treated, weights by error held the truth in 93% of sets of 100 rows of 2,000 units and in 93% at 10,000 units. With 40% treated and 2,000 units it held 86%.
+- **Four rows.** With four rows of 9,000 control and 1,000 treated, weights by units held the differences' 95% ranges in 100% of sets.
+- **What still leans.** With 100 rows of 1,600 control and 400 treated, weights by units held the lifts' 95% ranges in 92% of sets, and the pooled lift leans -0.50 of its error.
 
 With three or four segments this interval can be too narrow (`docs/limitations.md`).
 

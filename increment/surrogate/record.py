@@ -105,13 +105,18 @@ def _compared(one: TenthGap) -> bool:
     return one.gap_se is not None and min(one.n_control, one.n_treatment) >= _TENTH_FEWEST
 
 
-def _pooled(gaps: list[tuple[float, float]], alpha: float, beyond: float | None) -> Pooled:
+def _pooled(
+    gaps: list[tuple[float, float]],
+    alpha: float,
+    beyond: float | None,
+    weights: np.ndarray | None = None,
+) -> Pooled:
     """Gaps, each with its error, pooled; below `pool.FEWEST` of them, their count alone."""
     if len(gaps) < pool.FEWEST:
         return Pooled(len(gaps), None, None, None, None, None, beyond)
     y, se = np.array(gaps).T
     found = pool.spread_of(y, se * se, alpha)
-    mean, lower, upper, _ = pool.pooled_mean(y, se * se, found.tau2, alpha)
+    mean, lower, upper, _ = pool.pooled_mean(y, se * se, found.tau2, alpha, weights=weights)
     return Pooled(len(gaps), mean, lower, upper, math.sqrt(found.tau2), found.p_value, beyond)
 
 
@@ -167,12 +172,22 @@ class IndexCheck(Printed):
         gaps = [(getattr(one, of[0]), getattr(one, of[1])) for one in self.experiments]
         return [(gap, se) for gap, se in gaps if gap is not None]
 
+    def _unit_weights(self, scale: str) -> np.ndarray | None:
+        """The units' weights for `_experiment_gaps`; None if arms are even or too few pool."""
+        of = "log" if scale == "lift" else "diff"
+        used = [one for one in self.experiments if getattr(one, of) is not None]
+        if len(used) < pool.FEWEST:
+            return None
+        weights, _ = pool.unit_weights(used)
+        return weights
+
     def pooled(self, scale: str = "lift") -> Pooled:
         """The gaps pooled over experiments: `"lift"`, on the log scale, or `"diff"`."""
         check_choice("scale", scale, ("lift", "diff"))
         out, arms = self._beyond(scale)
         beyond = out / arms if arms else None
-        return _pooled(self._experiment_gaps(scale), self.alpha, beyond)
+        weights = self._unit_weights(scale)
+        return _pooled(self._experiment_gaps(scale), self.alpha, beyond, weights)
 
     def new_gap(self, scale: str = "lift") -> tuple[float, float] | None:
         """An allowance for where a new experiment's gap may fall: the ratio less one for a lift,

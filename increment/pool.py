@@ -6,19 +6,25 @@ docs/development/methods/heterogeneity.md.
 """
 
 import math
-from collections.abc import Callable
-from typing import NamedTuple
+import sys
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from scipy import special
 
 from increment.numerics import critical, narrowest_df
 
+if TYPE_CHECKING:
+    from increment.result import ResultRow
+
 FEWEST = 3  # groups from which a pooled effect has an interval worth showing (§3)
 ENOUGH = 5  # segments below which the point of I2 is mostly noise (§2)
 ALIKE = 1e-8  # share of the plain variance below which the segments are equal to rounding (§3)
+UNEVEN = 0.45  # a smaller arm's share of all units below which rows are weighted by units (§3)
 DROP = 45.0  # log density below its top at which the spread's posterior is cut off
 MOST_STEPS = 8192
+ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}  # the error a row keeps on each scale
 
 
 class Spread(NamedTuple):
@@ -61,6 +67,52 @@ def _i2_ends(q: float, k: int, z: float) -> tuple[float | None, float | None]:
     return lower, upper
 
 
+def estimate(row: "ResultRow", scale: str, se: float | None = None) -> tuple[float, float] | None:
+    """A row's estimate and its variance on a scale; a lift's are those of the log ratio.
+
+    `se` is the error to use where the caller has one, else the row's own. A row the exact test
+    decided has no error, so its estimate comes from the counts.
+    """
+    if scale == "diff":
+        point = row.diff
+    elif row.log_lift_se is None and row.method == "exact":
+        return _from_counts(row)
+    else:
+        point = None if row.lift is None or row.lift <= -1.0 else math.log1p(row.lift)
+    if se is None:
+        se = getattr(row, ERRORS[scale])
+    if point is None or se is None or not sys.float_info.min <= se * se < math.inf:
+        return None
+    return point, se * se
+
+
+def _from_counts(row: "ResultRow") -> tuple[float, float] | None:
+    """The exact test gives no error, so that of large counts stands in for it here."""
+    x_c, n_c, x_t, n_t = (
+        *(row.successes_control, row.n_control),
+        *(row.successes_treatment, row.n_treatment),
+    )
+    if not (x_c and n_c and x_t and n_t):
+        return None
+    log = math.fsum((math.log(x_t), -math.log(n_t), -math.log(x_c), math.log(n_c)))
+    variance = math.fsum((1.0 / x_t, -1.0 / n_t, 1.0 / x_c, -1.0 / n_c))
+    return (log, variance) if variance > 0.0 else None
+
+
+def unit_weights(rows: Sequence[Any]) -> tuple[np.ndarray | None, bool]:
+    """The rows' weights by their units, None where the arms are even, and whether every row has
+    both counts; without them there are no weights (§3).
+    """
+    counts = [(row.n_control, row.n_treatment) for row in rows]
+    if not all(n and n > 0 for pair in counts for n in pair):
+        return None, False
+    control, treated = np.array(counts, dtype=float).T
+    sums = control.sum(), treated.sum()
+    if min(sums) >= UNEVEN * sum(sums):
+        return None, True
+    return control * (treated / (control + treated)), True
+
+
 def pooled_mean(
     y: np.ndarray,
     v: np.ndarray,
@@ -68,20 +120,30 @@ def pooled_mean(
     alpha: float,
     shared: np.ndarray | None = None,
     shared_df: float | None = None,
+    weights: np.ndarray | None = None,
 ) -> tuple[float, float, float, bool]:
-    """The mean effect with its interval by Hartung and Knapp, and whether that had an error (§3).
+    """The mean effect with its interval, and whether that had an error (§3): by Hartung and Knapp,
+    or with `weights` fixed by the rows' units.
 
     `shared` is the error that each group has in common with the others and `v` leaves out. It is
     not estimated from the groups, so it has its own `shared_df`, or is Normal.
     """
-    w, df = 1.0 / (v + tau2), len(y) - 1
-    total = w.sum()
-    mean = float((w * y).sum() / total)
-    variance = float((w * (y - mean) ** 2).sum() / (df * total))
-    varies = variance >= ALIKE / total
-    se = math.sqrt(variance if varies else 1.0 / total)
-    share = 0.0 if shared is None else float((w / total) @ shared)
-    tail, more_df = alpha / 2.0, math.inf if shared_df is None else shared_df
+    df, tail = len(y) - 1, alpha / 2.0
+    if weights is not None:
+        part = weights / weights.sum()
+        mean = float(part @ y)
+        se = math.sqrt(float((part * part) @ (v + tau2)))
+        varies = True
+    else:
+        w = 1.0 / (v + tau2)
+        total = w.sum()
+        mean = float((w * y).sum() / total)
+        part = w / total
+        variance = float((w * (y - mean) ** 2).sum() / (df * total))
+        varies = variance >= ALIKE / total
+        se = math.sqrt(variance if varies else 1.0 / total)
+    share = 0.0 if shared is None else float(part @ shared)
+    more_df = math.inf if shared_df is None else shared_df
     # The groups' part keeps the t of its own few degrees of freedom, which one joint reference for
     # both would trust too much; then the two are joined as if it were Normal.
     own = critical(tail, df if varies else None) * se / critical(tail, None)
