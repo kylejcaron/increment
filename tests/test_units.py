@@ -257,7 +257,10 @@ def test_what_no_unit_does_yet_is_refused_as_the_user_wrote_it(word):
 
 
 def test_a_one_sided_end_is_a_bound_at_the_whole_level(cell, made_of, ends):
-    lower, upper = ends(cell.cut(Test(0.08)))
+    both = cell.cut(Test(0.08))
+    if both.method.endswith("_schedule"):
+        pytest.skip("the two tails over schedules differ: tests/test_switchback_redraw.py")
+    lower, upper = ends(both)
     if "greater" in made_of.sides:
         assert ends(cell.cut(Test(0.04, "greater")))[0] == pytest.approx(lower, rel=1e-9)
     if "less" in made_of.sides:

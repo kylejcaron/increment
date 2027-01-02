@@ -2,11 +2,13 @@
 
 import math
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from fractions import Fraction
 
 from increment.cells import Effect, Key, Note, Row, Test
 from increment.metrics import Metric
 from increment.numerics import fieller_set, interval, p_value, t_quantile
+from increment.switchback.redraw import Redraws
 from increment.switchback.schedule import counts, kept
 from increment.switchback.types import Control, Gap, Panel, PeriodValues, SwitchbackEstimate
 
@@ -14,14 +16,26 @@ FEW_WINDOWS = 40  # an arm with fewer windows than this is warned about
 FEW_REPEATS = 20  # and so is a test on fewer units or blocks
 FEW_EVENTS = 10  # and so is a conversion, where one arm has under two thirds of the other's windows
 WITHOUT_POINT = "unsupported_construction"
+TOO_FEW = "too_few_schedules"
+OVER_SCHEDULES = {
+    "switchback_unit_t": "switchback_unit_schedule",
+    "switchback_block_t": "switchback_block_schedule",
+}
 
 
 def cut(
-    key: Key, found: SwitchbackEstimate, level: float | None, extra: Mapping[str, int], test: Test
+    key: Key,
+    found: SwitchbackEstimate,
+    level: float | None,
+    extra: Mapping[str, int],
+    test: Test,
+    *,
+    redraws: Redraws | None = None,
 ) -> Row:
     """The row of an estimate under a test: always of the difference, with the lift beside it.
 
-    `level` is control's average, where the design gives one.
+    `level` is control's average, where the design gives one. With `redraws`, the test is the
+    schedules' own beside Student's (§2.6), and the lift follows from it.
     """
     reason = untested(found, test)
     lift, unlifted = _lift(found, test, tested=reason is None)
@@ -36,16 +50,70 @@ def cut(
         return Row(diff=None if found.point is None else Effect(found.point), **known)
     spent = test.spent(tested=True)
     lower, upper = interval(found.point, found.se, found.df, spent / 2.0)
-    diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
     # The null is subtracted before anything is rounded: a margin may lie next to the estimate.
     off = found.centre - Fraction(test.null)
     try:
         p = p_value(float(off / Fraction(found.se)), found.df, test.side)
     except OverflowError:
         p = p_value(math.inf if off > 0 else -math.inf, found.df, test.side)
-    rejected = p < test.level
+    if redraws is not None:
+        known["method"] = OVER_SCHEDULES[found.method]
+        p = max(p, redraws.p_value(float(test.null), test.side))
+        ends = _redrawn_ends(redraws, test, lower, upper)
+        if ends is None:  # no finding, and no interval to show
+            known |= {"lift": lift and Effect(lift.point), "reason": TOO_FEW}
+            known["extra"] = {**extra, "lift_reason": None}
+            diff = Effect(found.point, found.se, found.df)
+            return Row(diff=diff, p_value=p, rejected=False, **known)
+        lower, upper = ends
+        if unlifted in (None, "one_sided"):
+            lift, unlifted = _widened(lift, float(found.control.level), redraws, ends, test)
+            known |= {"lift": lift, "extra": {**extra, "lift_reason": unlifted}}
+    sure = test.confidence(lower, upper, spent)
+    diff = Effect(found.point, found.se, found.df, lower, upper, sure)
+    rejected = p < test.level if redraws is None else _outside(test, lower, upper)
     direction = ("higher" if off > 0 else "lower") if rejected else None
     return Row(diff=diff, p_value=p, rejected=rejected, direction=direction, **known)
+
+
+def _redrawn_ends(
+    redraws: Redraws, test: Test, lower: float, upper: float
+) -> tuple[float | None, float | None] | None:
+    """The ends where the schedules stop ruling effects out, searched outward from Student's;
+    None where they rule out none on a side that the test looks at (§2.6)."""
+    two = test.side == "two-sided"
+    low = redraws.end(lower, "two-sided" if two else "greater", test.level)
+    high = redraws.end(upper, "two-sided" if two else "less", test.level)
+    needed = {"two-sided": (low, high), "greater": (low,), "less": (high,)}[test.side]
+    return None if None in needed else (low, high)
+
+
+def _outside(test: Test, lower: float | None, upper: float | None) -> bool:
+    """Whether the null lies beyond an end that the test looks at."""
+    below = lower is not None and test.null < lower
+    above = upper is not None and test.null > upper
+    return {"two-sided": below or above, "greater": below, "less": above}[test.side]
+
+
+def _widened(
+    lift: Effect,
+    level: float,
+    redraws: Redraws,
+    ends: tuple[float | None, float | None],
+    test: Test,
+) -> tuple[Effect, str | None]:
+    """The lift with each end as far out as that of the difference (§2.6): under an effect d
+    control's level in these windows is `level` and the arm's share of what d falls short by."""
+    shown = []
+    for end, own, farther in zip(ends, (lift.lower, lift.upper), (min, max), strict=True):
+        base = level if end is None else level + redraws.share * (redraws.centre - end)
+        if base <= 0:
+            return Effect(lift.point), "disconnected_interval"
+        shown.append(None if end is None or own is None else farther(own, end / base))
+    lower, upper = shown
+    sure = test.confidence(lower, upper, test.spent())
+    lift = replace(lift, lower=lower, upper=upper, confidence=sure)
+    return lift, "one_sided" if test.opens else None
 
 
 def untested(found: SwitchbackEstimate, test: Test) -> str | None:

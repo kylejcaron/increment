@@ -5,7 +5,7 @@ Section numbers in this folder's formulas are those of docs/development/methods/
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import NamedTuple
 
@@ -16,6 +16,7 @@ from increment.cells import Test
 from increment.closed_form import chance, first_whole
 from increment.numerics import critical, scaled_root
 from increment.switchback.planning.unusable import positions_lost, split_chances, support
+from increment.switchback.redraw import LARGE
 
 ROUNDING = 1e-12  # of the chance to miss an effect that a size may miss it by more
 WALK = 256  # sizes tried in turn on a shared schedule, whose power can fall as it grows
@@ -92,10 +93,46 @@ class Orders:
         if not se:
             return Point(None, unusable, reason="flat_baseline")
         df = self._repeats(design) - 1
-        return Point(usable * chance((diff - test.null) / se, test, df), unusable, se, df)
+        test, lost = self._reached(design, test)
+        if usable - lost < ROUNDING:
+            return Point(0.0, unusable, se, df, reason="too_few_schedules")
+        return Point((usable - lost) * chance((diff - test.null) / se, test, df), unusable, se, df)
 
     def _repeats(self, design: Design) -> int:
         return design.cycles if self.shared else design.units
+
+    def _reached(self, design: Design, test: Test) -> tuple[Test, float]:
+        """The test at the level that p-values over the schedules reach, and the chance of a usable
+        schedule with which none can be below the level asked for (§2.6).
+
+        P-values come in steps of the chance of a typical schedule among those that are read, for
+        both directions in a two-sided test, and none is smaller than that of the one that ran.
+        """
+        draws, two = design.cycles * (1 if self.shared else design.units), test.side == "two-sided"
+        if draws > LARGE:
+            return test, 0.0
+        read = 1.0 - self._usable(design)[1]  # schedules that are not read make the others likelier
+        if read < ROUNDING:
+            return test, 1.0
+        if self.periods is None:
+            p = max(self.chance, 1.0 - self.chance)
+            q, lost, other = 1.0 - p, 0.0, int(self.shared)  # cycles in the less likely order
+            step = (1.0 + two) * (p**p * q**q) ** draws / read
+            mirrored = (1.0 + (two and p == 0.5)) / read
+            while other <= draws - self.shared:
+                one = p ** (draws - other) * q**other
+                if mirrored * one < test.level:
+                    break
+                lost += math.comb(draws, other) * one
+                other += 1
+        else:
+            controls, on, _ = self.periods
+            each = 1.0 / math.comb(controls + on, on)
+            step = (1.0 + (two and controls == on)) * each**draws / read
+            lost = float(step >= test.level)
+        if test.level / 1000.0 < step < test.level:
+            test = replace(test, level=step * (math.ceil(test.level / step) - 1))
+        return test, lost
 
     def _se(self, design: Design, diff: float) -> float:
         """The standard error of an effect: other cycles than the pilot's change a unit's part."""
@@ -151,7 +188,7 @@ class Orders:
         """The fewest units, or the fewest cycles (§2.1.4)."""
         sized, least, most = sizes
         found = self.at_design(sized(least), diff, test)
-        if found.reason is not None:
+        if found.power is None:
             return None, found.reason
         if not _favourable(diff, test):
             return None, "unfavourable_effect"
@@ -159,11 +196,12 @@ class Orders:
         def promised(n: int) -> bool:
             """Whether it has the power when every schedule is usable, or all but the simplest."""
             design = sized(n)
-            both = 1.0
+            reached, lost = self._reached(design, test)
+            both = 1.0 - lost
             if self.shared and self.chance is not None:
                 both -= self.chance**n + (1.0 - self.chance) ** n
             away = (diff - test.null) / self._se(design, diff)
-            return _reaches(both * chance(away, test, self._repeats(design) - 1), power)
+            return _reaches(both * chance(away, reached, self._repeats(design) - 1), power)
 
         def enough(n: int) -> bool:
             return _reaches(self.at_design(sized(n), diff, test).power, power)

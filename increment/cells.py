@@ -46,6 +46,10 @@ REASONS = {
     "not_a_count": "a value is not a whole number: within one merged list only counts and yes or no "
     "are compared",
     "too_few_units": "an arm has too few units or clusters with a value, or a part of it has",
+    "too_few_schedules": (
+        "the schedules the design could have drawn are too few, or one of them too likely, to rule "
+        "out an effect at this level: run more cycles or units, or draw pairs with probability=0.5"
+    ),
     "unknown_spread": "an arm's standard deviation is not given, so there is no error",
     "weak_denominator": "a ratio's denominator is too close to zero for its noise",
     "zero_denominator": "an arm's mean denominator is zero",
@@ -111,6 +115,10 @@ METHODS = {
     "dml": "models of the choice and of the outcome, both taken out",
     "switchback_unit_t": "a switchback whose units each drew their order",
     "switchback_block_t": "a switchback whose units share one order",
+    "switchback_unit_schedule": "a switchback whose units each drew their order, tested over the "
+    "schedules it could have drawn and by Student's t",
+    "switchback_block_schedule": "a switchback whose units share one order, tested over the "
+    "schedules it could have drawn and by Student's t",
     "switchback_window_welch_t": "a switchback with a coin per window",
     "switchback_ratio_t": "a ratio over a switchback",
     "switchback_forecast_t": "a switchback adjusted by a forecast",

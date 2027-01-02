@@ -24,80 +24,23 @@ from increment.switchback.api import panel_of
 from increment.switchback.estimate import estimate
 from increment.switchback.row import cut
 
+from .switchback_support import (
+    CLOCKS,
+    LAWS,
+    METRICS,
+    ONE,
+    WIDE,
+    by_period,
+    levels,
+    panel,
+    scheduled,
+)
 from .warehouse_support import connect
-
-ONE = {"washout": 0, "observe": 1}
-WIDE = {"washout": 1, "observe": 3, "carryover": 1, "burnout": 1}
-KEPT = {5: (2, 3)}  # by the steps of a period, the ones that count; where not named, all do
-LAWS = {
-    "paired": Paired(treatment="b", probability=0.6, shared=False, **WIDE),
-    "paired shared": Paired(treatment="b", probability=0.5, shared=True, **WIDE),
-    "fixed": FixedCount(periods=4, treated={"b": 1}, shared=False, **WIDE),
-    "fixed shared": FixedCount(periods=3, treated={"b": 2}, shared=True, **WIDE),
-    "fixed, two arms": FixedCount(periods=4, treated={"b": 1, "c": 2}, shared=False, **WIDE),
-    "coin": Coin(probability={"b": 0.4}, shared=False, **WIDE),
-    "coin shared": Coin(probability={"b": 0.5}, shared=True, **WIDE),
-    "coin, two arms": Coin(probability={"b": 0.3, "c": 0.3}, shared=False, **WIDE),
-}
-METRICS = [
-    incr.mean("y"),
-    incr.conversion("event"),
-    incr.ratio("y", "w"),
-    incr.mean("y", covariate="forecast", name="adjusted"),
-]
-CLOCKS = {"forecast_at": date(2025, 1, 1), "assigned_at": date(2025, 1, 2)}
-
-
-def scheduled(law, cycles=30, units=("n", "s", "e", "w")):
-    return draw(law, units=list(units), cycles=cycles, seed=3, control="a")
-
-
-def panel(schedule):
-    """A row per unit, cycle, period and step; steps that must not count hold wild values."""
-    law, rng = schedule.law, np.random.default_rng(5)
-    steps = pl.DataFrame({"step": range(law.steps)}, schema={"step": pl.Int64})
-    table = schedule.to_frame("polars")
-    table = table.with_columns(forecast=pl.Series(rng.normal(10, 2, len(table)).round(3)))
-    table = table.join(steps, how="cross")
-    n, counts = len(table), pl.col("step").is_in(KEPT.get(law.steps, tuple(range(law.steps))))
-    treated = pl.col("arm").ne("a").cast(pl.Float64)
-    noise = pl.Series(rng.normal(0, 1, n).round(3))
-    return table.with_columns(
-        y=pl.when(counts).then(pl.col("forecast") + treated + noise).otherwise(1e6).round(3),
-        w=pl.when(counts).then(pl.Series(rng.integers(2, 9, n))).otherwise(-1),
-        event=pl.Series(rng.random(n) < 0.2) | ~counts,
-        **{name: pl.lit(day) for name, day in CLOCKS.items()},
-    )
-
-
-def by_period(table, law, values):
-    """Kept totals of each period, as plain floats."""
-    kept = table.filter(pl.col("step").is_in(KEPT.get(law.steps, tuple(range(law.steps)))))
-    keys = ["unit", "cycle", "period", "arm"]
-    return kept.group_by(keys, maintain_order=True).agg(pl.col(values).sum())
-
-
-def levels(table, schedule, value, arm):
-    """Each unit's, or each block's, treated and control level: the estimators' raw material."""
-    law, grain = schedule.law, "cycle" if schedule.law.shared else "unit"
-    rows = []
-    for _, one in by_period(table, law, [value]).group_by(grain, maintain_order=True):
-        weights = dict.fromkeys(("a", arm), 1.0 / one.filter(arm="a").height)
-        weights[arm] = 1.0 / one.filter(arm=arm).height
-        if law.name == "paired":  # weighted by the inverse chance of the order of its cycle
-            first = one.filter(period=0).select("unit", "cycle", first=pl.col("arm"))
-            one = one.join(first, on=["unit", "cycle"])
-            p, cycles = law.probability, len(first)
-            weight = pl.when(first="a").then(1 / (2 * p)).otherwise(1 / (2 * (1 - p))) / cycles
-            one = one.with_columns(pl.col(value) * weight)
-            weights = {"a": 1.0, arm: 1.0}
-        rows.append([one.filter(arm=label)[value].sum() * weights[label] for label in (arm, "a")])
-    return np.array(rows).T
 
 
 @pytest.mark.parametrize("name", [name for name in LAWS if not name.startswith("coin")])
 def test_units_or_blocks_are_compared_by_students_t(name):
-    schedule = scheduled(LAWS[name])
+    schedule = scheduled(LAWS[name], cycles=1001)  # above LARGE: the draws are not redrawn
     table = panel(schedule)
     for row in incr.analyze(table, design=schedule, metrics=METRICS[:1], alpha=0.1).rows:
         treated, control = levels(table, schedule, "y", row.arm)
@@ -113,7 +56,8 @@ def test_units_or_blocks_are_compared_by_students_t(name):
 @pytest.mark.parametrize("units", [2, 5])
 def test_the_ends_of_a_lift_are_the_lifts_a_t_test_just_rejects(units):
     """With two units the effect and the level vary together exactly: nothing may round before."""
-    schedule = scheduled(LAWS["fixed"], units="nsewm"[:units])
+    # Just above LARGE draws: 1001 // units + 1 cycles, so every lift stays Student's t.
+    schedule = scheduled(LAWS["fixed"], units="nsewm"[:units], cycles=1001 // units + 1)
     table = panel(schedule)
     row = incr.analyze(table, design=schedule, metrics=METRICS[:1], alpha=0.2).rows[0]
     treated, control = levels(table, schedule, "y", "b")
@@ -220,7 +164,7 @@ def test_a_ratio_of_windows_is_weighted_as_the_units_are():
 
 
 def test_a_one_sided_test_and_a_margin():
-    schedule = scheduled(LAWS["paired"])
+    schedule = scheduled(LAWS["paired"], cycles=300)  # above LARGE: Student's t only
     table = panel(schedule)
     two = incr.analyze(table, design=schedule, metrics=METRICS[:1], alpha=0.1).rows[0]
     one = incr.analyze(
@@ -478,10 +422,10 @@ def test_a_row_says_why_a_number_is_missing(change, metric, reason):
 
 @pytest.mark.parametrize(
     ("change", "reason"),
-    [(-pl.col("y"), "nonpositive_mean"), (pl.col("y") - 9.8, "disconnected_interval")],
+    [(-pl.col("y"), "nonpositive_mean"), (pl.col("y") - 9.95, "disconnected_interval")],
 )
 def test_a_sound_row_says_in_full_detail_only_why_its_lift_lacks_a_number(change, reason):
-    schedule = scheduled(LAWS["fixed shared"])
+    schedule = scheduled(LAWS["fixed shared"], cycles=1001)  # above LARGE draws: Student's t
     table = panel(schedule).with_columns(y=change)
     result = incr.analyze(table, design=schedule, metrics=METRICS[:1])
     (row,) = result.rows
@@ -500,11 +444,12 @@ def test_cautions_come_with_the_result():
     rests = check(panel(schedule), design=schedule).arms["treatment"]
     assert rests["units"] == result.rows[0].units
     few = scheduled(Paired(shared=False, **ONE))
-    result = incr.analyze(panel(few), design=few, metrics=METRICS[:1])
+    assert not incr.analyze(panel(few), design=few, metrics=METRICS[:1]).notes
+    result = incr.analyze(panel(few), design=few, metrics=METRICS[2:3])  # a ratio: Student's t
     assert result.notes[0].details["repeats"] == 4 and "4 independent units" in repr(result)
     assert "too narrow" in repr(result)
     many = scheduled(Paired(shared=True, **ONE), cycles=30)
-    assert "too narrow" not in repr(incr.analyze(panel(many), design=many, metrics=METRICS[:1]))
+    assert "too narrow" not in repr(incr.analyze(panel(many), design=many, metrics=METRICS[2:3]))
 
 
 @pytest.mark.parametrize("cycles", [18, 24])

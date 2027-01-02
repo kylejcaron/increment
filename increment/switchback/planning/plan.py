@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from datetime import timedelta
 
+from increment import cells
 from increment.cells import Note
 from increment.errors import percent
 from increment.tables import as_call
@@ -15,6 +16,7 @@ REASONS = {
     "unfavourable_effect": "the test does not look for this effect, or it is the null itself",
     "no_effect_in_range": "the baseline does not hold for this effect, or for any the test looks for",
     "flat_baseline": "the baseline shows no noise, so there is no error to test with",
+    "too_few_schedules": cells.REASONS["too_few_schedules"],
     "too_few_windows_expected": "fewer than two windows of an arm are expected in a series",
 }
 

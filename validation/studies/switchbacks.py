@@ -37,47 +37,63 @@ def _row(table: pl.DataFrame, y: np.ndarray, schedule: incr.switchback.Schedule)
 
 
 @study(
-    runs=512,
+    runs=1_000,
     figures={
-        "0.5": Figure(
+        "mean": Figure(
             GUIDE,
-            "four stores, 95% interval holds the truth, where there is an interval",
+            "eight stores, mean, 95% interval holds the truth",
+            "96%",
+            tried="8 stores, a mean, the two orders equally likely: how often does the interval hold "
+            "the truth?",
+            right="95%",
+            verdict="right",
+            near="With eight stores",
+        ),
+        "ratio": Figure(
+            LIMITS,
+            "four stores, ratio, 95% interval holds the truth",
             "87%",
-            tried="4 stores, the two orders equally likely: how often does the interval hold the "
-            "truth?",
+            tried="4 stores, a ratio, the two orders equally likely: how often does the interval "
+            "hold the truth?",
             right="95%",
             verdict="too low",
-            near="With four stores",
+            near="a ratio in a switchback of four",
             also=(
-                (SMALL, "A switchback in four stores"),
-                (LIMITS, "a switchback in four stores"),
+                (SMALL, "A ratio in a switchback of four"),
                 (LATER, "87% instead of 95%"),
             ),
         ),
-        "0.8": Figure(
-            GUIDE,
-            "four stores, order drawn at 0.8, interval holds the truth, where there is an interval",
-            "59%",
-            tried="4 stores, one order drawn 8 times in 10: how often does the interval hold the "
-            "truth?",
+        "ratio at 0.8": Figure(
+            LIMITS,
+            "eight stores, ratio, order drawn at 0.8, interval holds the truth",
+            "80%",
+            tried="8 stores, a ratio, one order drawn 8 times in 10: how often does the interval "
+            "hold the truth?",
             right="95%",
             verdict="far too low",
-            near="With four stores",
-            also=((LIMITS, "with the order drawn at 0.8"), (LATER, "59% when the order")),
+            near="with the order drawn at 0.8",
+            also=((LATER, "80% with eight"),),
         ),
     },
 )
-def four_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+def few_stores(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     """One cycle per store; a period effect, and noise in treated steps only."""
+    mean, ratio = incr.mean("y"), incr.ratio("y", "one")
     result = {}
-    for name in ("0.5", "0.8"):
-        law = incr.switchback.Paired(shared=False, washout=1, observe=3, probability=float(name))
+    for name, stores, chance, metric in (
+        ("mean", 8, 0.5, mean),
+        ("ratio", 4, 0.5, ratio),
+        ("ratio at 0.8", 8, 0.8, ratio),
+    ):
+        law = incr.switchback.Paired(shared=False, washout=1, observe=3, probability=chance)
         rows = []
         for _ in range(runs):
-            schedule, table = _drawn(law, ["u00", "u01", "u02", "u03"], 1, int(rng.integers(2**32)))
+            names = [f"u{i:02}" for i in range(stores)]
+            schedule, table = _drawn(law, names, 1, int(rng.integers(2**32)))
             treated = (table["arm"] != "control").to_numpy()
             y = 2.0 + 2.0 * table["period"].to_numpy() + treated * rng.normal(size=len(table))
-            rows.append(_row(table, y, schedule))
+            table = table.with_columns(y=pl.Series(y), one=pl.lit(1.0))
+            rows.append(incr.analyze(table, design=schedule, metrics=[metric]).row())
         result[name] = held(rows, "diff")
     return result
 
@@ -331,6 +347,54 @@ def small_pilots(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
     return result
 
 
+STEPS = "p-values come in large steps"
+
+
+@study(
+    runs=2_000,
+    figures={
+        "says 6": Figure(GUIDE, "six stores of one cycle, power the plan says", "0.69", near=STEPS),
+        "has 6": Figure(
+            GUIDE,
+            "six stores of one cycle, power found",
+            "0.60",
+            near=STEPS,
+            tried="6 stores of one cycle, plan claims 69%: how often is the effect found?",
+            right="69%",
+            verdict="a little low",
+        ),
+        "says 8": Figure(
+            GUIDE, "eight stores of one cycle, power the plan says", "0.92", near=STEPS
+        ),
+        "has 8": Figure(
+            GUIDE,
+            "eight stores of one cycle, power found",
+            "0.91",
+            near=STEPS,
+            tried="8 stores of one cycle, plan claims 92%: how often is the effect found?",
+            right="92%",
+            verdict="right",
+        ),
+    },
+)
+def one_cycle(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
+    """A mean of sd 1 a window and an effect of 2, from a baseline that is right."""
+    law = incr.switchback.Paired(shared=False, washout=0, observe=1)
+    baseline = incr.switchback.Baseline.orders(law, math.sqrt(2.0), cycles=1)
+    result = {}
+    for stores in (6, 8):
+        names, found = [f"u{i}" for i in range(stores)], 0
+        for _ in range(runs):
+            schedule, table = _drawn(law, names, 1, int(rng.integers(2**32)))
+            treated = (table["arm"] != "control").to_numpy()
+            row = _row(table, 10.0 + 2.0 * treated + rng.normal(size=len(table)), schedule)
+            found += row.finding in ("higher", "lower")
+        plan = incr.power(cast(incr.Baseline, baseline), diff=2.0, units=stores, cycles=1)
+        result[f"says {stores}"] = Measured(plan.power)
+        result[f"has {stores}"] = share(found, runs)
+    return result
+
+
 COIN = incr.switchback.Coin(probability=0.3, shared=False, washout=0, observe=1)
 
 
@@ -481,7 +545,7 @@ def mostly_zero_claimed(runs: int, rng: np.random.Generator) -> dict[str, Measur
 ZERO_POWER = Figure(
     GUIDE,
     "90% zeros, 4 of 5 treated, power of the planned size, own schedules",
-    "0.80",
+    "0.77",
     near="90% zeros and 4 of 5",
     also=((LATER, ZEROS),),
     tried="25 stores, each on its own schedule, plan claims 86%: how often is the effect found?",
@@ -491,7 +555,7 @@ ZERO_POWER = Figure(
 
 
 @study(
-    runs=20_000,
+    runs=2_000,
     figures={
         "own": ZERO_POWER,
         "shared": replace(
@@ -520,13 +584,15 @@ def mostly_zero_power(runs: int, rng: np.random.Generator) -> dict[str, Measured
 
 SECTIONS = (
     Section(
-        "Switchbacks: with only 4 stores, can the interval be trusted?",
+        "Switchbacks: with only a few stores, can the interval be trusted?",
         "In a switchback each store takes turns between treatment and control. We made up "
-        "{runs} switchbacks with 4 stores, each running both once, in random order. Nothing "
+        "{runs} switchbacks with 4 or 8 stores, each running both once, in random order. Nothing "
         "truly changed; results drifted over time and were noisy only under treatment.",
-        (four_stores,),
-        "Way out: more stores, or a coin toss for each store and period "
-        "(incr.switchback.Coin). Below 20 stores the result carries a note.",
+        (few_stores,),
+        "A mean is tested over the orders the stores could have had; with 4 stores those are too "
+        "few, and it shows no interval. A ratio is not tested so yet, and carries a note below 20 "
+        "stores. Way out: more stores, an order drawn at one half, or a coin toss for each store "
+        "and period (incr.switchback.Coin).",
     ),
     Section(
         "Switchbacks: with rare events or lopsided values, can the interval be trusted?",
@@ -546,6 +612,13 @@ SECTIONS = (
         (small_pilots,),
         "The plans from 4 and 5 stores claimed a chance of {says 4} and {says 5}. Below 10 "
         "stores the plan carries a note that says how far off the size can be.",
+    ),
+    Section(
+        "Switchbacks: with few stores of one cycle, can a plan be trusted?",
+        "Each store ran both arms once. We asked how often an effect of two standard deviations "
+        "would be found, then made up {runs} experiments of each size.",
+        (one_cycle,),
+        "With six stores the test has 64 orders to go by, and its p-values come in large steps.",
     ),
     Section(
         "Switchbacks: with a coin per window, can a plan be trusted?",

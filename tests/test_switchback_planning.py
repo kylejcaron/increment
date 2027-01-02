@@ -112,9 +112,10 @@ def test_power_of_a_coin_uses_the_expected_windows():
 
 
 def test_power_includes_that_a_shared_schedule_is_usable():
-    # Of two blocks one must run each order, which half of all draws do.
-    plan = incr.power(Baseline.orders(BLOCK_LAW, 4.0), diff=1e6, cycles=2)
-    assert (plan.unusable, plan.power) == (0.5, pytest.approx(0.5))
+    # Of two blocks one must run each order: the chance that all six cycles run one order is 2 * 0.5**6.
+    # Six cycles leave schedules the redraw can reject with, so the power is t's, usable only.
+    plan = incr.power(Baseline.orders(BLOCK_LAW, 4.0), diff=1e6, cycles=6)
+    assert (plan.unusable, plan.power) == (pytest.approx(1 / 32), pytest.approx(31 / 32))
     assert incr.power(ROSTER, diff=1e6, cycles=4).power == pytest.approx(6 / 16)
     # Units with schedules of their own have the chance beside a power that leaves it out.
     apart = incr.power(UNITS, diff=1.0, units=500, cycles=6)
@@ -186,9 +187,9 @@ def test_an_effect_is_found_though_a_larger_one_has_less_power():
     frame = schedule.to_frame("polars").with_columns(step=0, y=3.0 * pl.col("period") + noise)
     base = incr.Baseline.from_data(frame.drop("arm"), incr.mean("y"), design=schedule)
     spec = incr.Spec(metrics=[incr.mean("y", better="lower")])
-    found = incr.mde(base, spec, cycles=5, power=0.825)
-    assert found.power == pytest.approx(0.825)
-    assert incr.power(base, diff=1000 * found.diff, cycles=5).power < 0.825
+    found = incr.mde(base, spec, cycles=7, power=0.916)
+    assert found.power == pytest.approx(0.916)
+    assert incr.power(base, diff=1000 * found.diff, cycles=7).power < 0.916
 
 
 def test_a_shared_fixed_count_runs_long_enough_to_be_usable():
@@ -202,6 +203,74 @@ def test_a_size_can_be_large():
     plan = incr.sample_size(UNITS, diff=0.05, cycles=6)
     normal = (stats.norm.isf(0.025) + stats.norm.ppf(0.8)) ** 2 * (4.0 / 0.05) ** 2
     assert plan.units == pytest.approx(normal, rel=1e-4)
+
+
+PAIRED_HALF = Baseline.orders(Paired(probability=0.5, **SHARED), 4.0)
+FIXED_HALF = Baseline.conversion(FixedCount(periods=4, treated={"t": 2}, **SHARED), 0.5, units=200)
+THIRD = Baseline.conversion(FixedCount(periods=3, treated={"t": 1}, **SHARED), 0.5, units=200)
+
+
+@pytest.mark.parametrize(
+    ("base", "diff", "alternative", "cycles"),
+    [
+        (PAIRED_HALF, 0.9, "two-sided", 5),  # 2/30, above 0.05
+        (FIXED_HALF, 0.2, "two-sided", 2),  # 2/6: 6 of 36 are read
+        (PAIRED_HALF, 0.9, "greater", 4),  # 1/14
+    ],
+)
+def test_a_design_with_too_few_schedules_has_no_power(base, diff, alternative, cycles):
+    # The least p-value is the mirror's chance times the typical schedule's, to the draws, among the
+    # schedules that are read (§2.6).
+    plan = incr.power(base, diff=diff, cycles=cycles, alternative=alternative)
+    assert (plan.power, plan.reason) == (0, "too_few_schedules")
+
+
+@pytest.mark.parametrize(
+    ("base", "diff", "alternative", "cycles"),
+    [
+        (PAIRED_HALF, 0.9, "two-sided", 6),  # 2/62, below 0.05
+        (FIXED_HALF, 0.2, "two-sided", 3),  # about 2/90
+        (PAIRED_HALF, 0.9, "greater", 5),  # 1/30
+    ],
+)
+def test_a_design_with_enough_schedules_can_reject(base, diff, alternative, cycles):
+    plan = incr.power(base, diff=diff, cycles=cycles, alternative=alternative)
+    assert plan.power > 0
+    assert plan.reason is None
+
+
+@pytest.mark.parametrize(
+    ("base", "diff", "cycles", "least"),
+    [
+        (PAIRED_HALF, 90.0, 3, 2 / 6),  # two of the 8 have one order throughout
+        (THIRD, 0.3, 3, 1 / 6),  # of 27
+    ],
+)
+def test_a_schedule_that_is_not_read_is_none_to_test_over(base, diff, cycles, least):
+    """The smallest p-value is one of the schedules in which each arm has held every period."""
+    never, can = (
+        incr.power(base, diff=diff, cycles=cycles, alpha=alpha)
+        for alpha in (0.95 * least, 1.05 * least)
+    )
+    assert (never.power, never.reason) == (0, "too_few_schedules")
+    assert can.power > 0
+
+
+def test_a_plan_is_made_at_the_level_that_the_schedules_reach():
+    """Six stores have 64 orders, so a p-value is a multiple of 2/64: the largest below 5% is one."""
+    plan = incr.power(
+        Baseline.orders(Paired(probability=0.5, **OWN), 1.0, cycles=1), diff=1.0, units=6, cycles=1
+    )
+    away, beyond = math.sqrt(6), stats.t.isf(1 / 64, 5)
+    by_hand = stats.nct.sf(beyond, 5, away) + stats.nct.sf(beyond, 5, -away)
+    assert plan.power == pytest.approx(by_hand, rel=1e-6)
+
+
+@pytest.mark.parametrize(("stores", "most"), [(6, 1 - 0.8**6 - 6 * 0.8**5 * 0.2), (8, 1 - 0.8**8)])
+def test_no_effect_is_found_more_often_than_a_rare_enough_order_is_drawn(stores, most):
+    """Where every store, or all but one of six, runs the likely order, that is over 5% by itself."""
+    base = Baseline.orders(Paired(probability=0.8, **OWN), 1.0, cycles=1)
+    assert 0.0 < incr.power(base, diff=100.0, units=stores, cycles=1).power <= most
 
 
 def test_several_arms_share_the_level_and_the_hardest_sets_the_size():

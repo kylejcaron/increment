@@ -26,8 +26,8 @@ A 95% interval should hold the truth in 95 of 100 experiments. These cases were 
 | a covariate, 5 users against 50 | 88% | yes |
 | a covariate, 10 users against 100 | 92% | yes |
 | a prior, with 3 users an arm | 87.5% | yes, below 30 users |
-| a switchback in four stores | 87% | yes, below 20 stores |
-| the same, with the order drawn at 0.8 and not 0.5 | 59% | the same note |
+| a ratio in a switchback of four stores | 87% | yes, below 20 stores |
+| a ratio in a switchback of eight stores, with the order drawn at 0.8 and not 0.5 | 80% | the same note |
 | a coin at 0.2 with an event in 1 of 20 windows | 92% | yes, below 10 windows with an event |
 | not randomized, weighted, 200 people | 92% | yes, when the weights are worth few people |
 | logged amounts with about 20 buyers under the new policy | 90% | no |
@@ -89,7 +89,8 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 - A plan is as good as the numbers it starts from. From 1,000 users of whom 5% buy, one plan in three has less than 70% power where 80% was asked. A note gives the range.
 - It assumes that a lift multiplies every value.
 - It cannot size a guardrail with `margin_diff=`.
-- For switchbacks it promises too much from small pilots, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
+- For switchbacks it promises too much from small pilots, for six stores of one cycle or fewer, for a coin with few windows, and for values that are mostly zero under uneven shares. [How much](guides/switchbacks.md).
+- In a switchback a ratio and a mean adjusted by a forecast are tested by Student's t alone. So are pairs and fixed counts of more than 1,000 draws (cycles of a shared schedule, else stores times cycles), where testing over the schedules would take long, and values that spread over more than a million standard errors of the difference.
 
 ### Switchbacks
 

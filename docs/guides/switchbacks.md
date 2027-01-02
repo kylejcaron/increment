@@ -46,9 +46,8 @@ incr.analyze(events, design=schedule, metrics=[incr.mean("orders", missing="zero
 ```
 ```text
 metric  arm        control  effect  effect_lower  effect_upper  p_value  finding
-orders  treatment  93.3792  0.7250  -0.9808       2.4308        0.37     inconclusive
+orders  treatment  93.3792  0.7250  -1.0069       2.4345        0.375    inconclusive
 effects are differences, in the metric's units; 95% intervals
-note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
 `missing="zero"` says that an hour without events had none. It works for a ratio too: such an hour adds nothing to either column, as a table with a row of zeros for that hour would. A schedule you did not draw here: `incr.switchback.Schedule(law, log, control="control", units=stores, cycles=20)`, where `log` has a row with the arm of each store, cycle and period; the log and the stores may be tables of a warehouse, and stores may go by whole numbers. `incr.switchback.check(events, design=schedule)` shows what the schedule realised before you read an outcome.
@@ -81,9 +80,8 @@ incr.analyze(con.table("steps"), design=numbered, metrics=[incr.mean("orders", m
 ```
 ```text
 metric  arm        control  effect  effect_lower  effect_upper  p_value  finding
-orders  treatment  93.3792  0.7250  -0.9808       2.4308        0.37     inconclusive
+orders  treatment  93.3792  0.7250  -1.0069       2.4345        0.375    inconclusive
 effects are differences, in the metric's units; 95% intervals
-note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
 Use `MAX` in place of `SUM` for a conversion of 0 and 1. SQL leaves an empty value out of both, so an order without an amount counts as nothing there. The log itself is refused, with the number of steps that have several rows: nothing tells an order from a row that was copied.
@@ -111,7 +109,7 @@ SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.0
 | a coin | `incr.switchback.Baseline.from_history(law, rows, cycles=24)` | past windows without treatment, a list per store |
 | pairs or a fixed count, for a conversion | `incr.switchback.Baseline.conversion(law, 0.1)` | the share of periods with one |
 
-**Few stores.** The test rests on the number of independent stores (or shared cycles, or windows of a coin). With four stores 87% of the 95% intervals hold the truth, and 59% when the order is drawn at 0.8 instead of 0.5.
+**Few stores.** A mean or a conversion from pairs or a fixed count is tested over the schedules the design could have drawn, and by Student's t: an effect is ruled out only where both rule it out. With eight stores of one cycle 96% of the 95% intervals hold the truth. Four stores of one cycle have 16 schedules, too few for a 95% interval: the row has its effect and its p-value, and says `too_few_schedules`. Six are enough when both orders are equally likely. (A draw is one cycle of one store, or one cycle of a shared schedule.) With `probability=0.8` one schedule can be so likely that it leaves nothing to rule out, and more stores are needed. A ratio, a mean adjusted by a forecast, and a design of more than 1,000 draws rest on Student's t alone ([how far](../limitations.md)).
 
 **Rare events under an uneven coin.** With a coin at 0.2 and an event in 1 of 20 windows (20 stores, 20 windows each), 92% of the 95% intervals held the truth, and the misses were nearly all on one side: 7.9% said "lower" and 0.4% "higher", where 2.5% each was promised. The result then carries the note `few_events`, when fewer than 10 windows of the rarer arm have an event, or fewer than 10 have none. Values that are mostly zero (92%) or strongly skewed (94%) miss the same way, and no note says so. A coin at 0.5 has no such problem.
 
@@ -119,6 +117,7 @@ SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.0
 
 - from a small pilot of pairs: with 4 stores and 6 cycles it said 0.82 and the true power was 0.67 on average; with 12 stores 0.75, with 20 stores 0.79. Below 10 stores the plan carries the note `small_pilot`, which says how far off the size can be;
 - for a coin when a store has few windows: with 20 windows, 30% treated, 0.815 was claimed and 0.754 found; the plan then carries the note `few_windows`;
-- for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 and had 0.80. No note says so.
+- for six stores of one cycle or fewer, where p-values come in large steps: with six it said 0.69 and had 0.60, with eight 0.92 and 0.91. No note says so;
+- for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 and had 0.77. No note says so.
 
 A forecast made before the first assignment can be a covariate of a mean; its table needs the columns `forecast_at` and `assigned_at`, which are checked. There is no `by=`, no looks, no secondary, and no margin as a lift. Only a coin's arm sizes can be checked, so with the other laws no decision reads `pass`.

@@ -115,11 +115,22 @@ A **series** is one kept unit's pair windows in cycle order, or for a shared sch
 - `dof = V² / Σ_{s,a} [w_s⁴ (s²_as/n_as)² / (n_as − 1)]` (Welch–Satterthwaite), reference Student t
 - `V = 0`: point and `SE = 0.0` with reason `zero_standard_error` (§5).
 
+### 2.6 The test over the schedules (`increment/switchback/redraw.py`)
+
+It serves means and conversions without a covariate, under paired orders or a fixed count, with at most `LARGE = 1000` draws, unless the values spread over more than `10^6` standard errors of the difference, where floats no longer tell ties between schedules. Their `method` reads `switchback_unit_schedule` or `switchback_block_schedule`, not the labels of §3.
+
+- **The test of an effect `d`.** Take `d` out of the windows that were treated. Redraw the schedule, put `d` back where the redraw treats, and compute the statistic `t` of §2.1 for the effect `d` again. `p(d)` is the chance of a schedule whose `t` is at least as far out as that of the schedule that ran. Only schedules that the analysis accepts count (§2.2). With at most 4,096 schedules all are listed, each with its chance under the law; else 9,999 are drawn from a fixed seed, and `p = (1 + hits) / (1 + draws)`.
+- **Why it holds.** Under the effect `d` the values without it do not depend on the schedule, so the schedule that ran is one draw of the law among the others, whatever the noise. This assumes one effect, the same in every window.
+- **Beside Student's t.** The p-value is the larger of `p(null)` and that of §4.2. Each end is the effect farthest from the estimate, from Student's end (§4.1) outward, that the schedules do not rule out. `p(d)` need not fall steadily, so it is read on a grid of steps of 13%, and at the effects where one of the 50 likeliest schedules is exactly as far out as the one that ran. A finding needs the null outside the interval.
+- **Too few schedules.** Where no effect is ruled out on a side that the test looks at, the row has no interval and the reason `too_few_schedules`.
+- **The lift.** Each end is the farther of the Fieller end (§4.5) and the end of the difference over control's level. Under an effect `d` that level is `level + s (D - d)` in these windows, with `D` the estimate and `s` the arm's share of the windows compared. So the lift holds 0 exactly where the difference does, and is never narrower than by Student's t alone.
+- **Plans.** P-values come in steps of about `m q^draws`: `q` is `p^p (1-p)^(1-p)` for an order drawn at `p`, and one over the number of ways to place the treated periods for a fixed count; `m` is 2 for a two-sided test of paired orders, or of a fixed count with as many periods of the arm as of control, else 1; and both are divided by the share of schedules that are read (§2.2). A plan is made at the largest step below the level. No p-value is below the chance of the schedule that ran, so the power is multiplied by the chance of a schedule rarer than the level: 0.83 for eight stores of one cycle drawn at 0.8. Where that is 0 the plan says `too_few_schedules`. With few draws the power errs low for uneven orders, and high for even ones ([guide](../../guides/switchbacks.md)).
+
 ## 3. Metric kinds
 
 | Kind | Period value | Estimator | Method label | Cite |
 |---|---|---|---|---|
-| mean | retained total | §2 | `switchback_unit_t_approximation` / `switchback_block_t` | `con:1363-1364` |
+| mean | retained total | §2 | `switchback_unit_t` / `switchback_block_t` | `con:1363-1364` |
 | conversion | any-event indicator | §2 on the 0/1 values (a difference of proportions of periods) | same | `sb:1718` |
 | ratio | numerator and denominator totals | §3.1, or §3.3 under a window law | `switchback_ratio_delta_t` | `cres:107-112` |
 | forecast-adjusted mean | retained total, plus one forecast per period | §3.2, or §3.4 under a window law | `switchback_cuped_jackknife_t` | `cres:113-118` |
@@ -173,6 +184,8 @@ One slope per arm, shared by all series. A lone series needs 3 windows per arm (
 
 ### 4.1 Interval (level `α` of §4.4; `q = t_q(α/2, dof)` two-sided, `t_q(α, dof)` one-sided)
 
+Rows tested over the schedules start from these ends and go outward (§2.6).
+
 | Row | Bounds | One-sided plan shows | Cite |
 |---|---|---|---|
 | paired unit-t / block-t | `point ∓ q·SE` in floats | both bounds (a central interval at `1 − 2α`), no open side | `con:997-1024`, `con:1317-1334` |
@@ -191,7 +204,7 @@ A one-sided row whose own level is `0.5` or more is refused (`decision.arm_decis
 | fixed count, ratio, forecast-adjusted, window | `z = float((centre − F(null)) / F(SE))` from the exact centre; `greater`: `stdtr(dof, −z)`, `less`: `stdtr(dof, z)`, two-sided: `2·stdtr(dof, −abs(z))` (scipy.special). Stored as `residual_p_value`; `residual_side` is the sign of the exact `centre − null` (`greater`, `less`, `split`) | `uc:115-134`, `con:1687-1693` |
 | envelope | §4.6 | `con:1090-1104` |
 
-The paired p-value is not a row field: it is computed when the result frame is built, and the frame has a `p_value` column only if some row is fixed-count, per-window, ratio or forecast-adjusted (`cres:1364-1376`). Significance is `p < α` where a residual p-value exists, else "the interval excludes the null" (`res:2885-2909`).
+The paired p-value is not a row field: it is computed when the result frame is built, and the frame has a `p_value` column only if some row is fixed-count, per-window, ratio or forecast-adjusted (`cres:1364-1376`). A row tested over the schedules (§2.6) takes its finding from the interval. For the others significance is `p < α` where a residual p-value exists, else "the interval excludes the null" (`res:2885-2909`).
 
 ### 4.3 Null, sides and guardrail margins (`dec:800-1017`, `mod:1286-1319`, `mod:1754-1820`)
 
@@ -270,6 +283,7 @@ A row is always returned for each requested metric and arm pair. Columns: E esti
 | interval endpoint, or the float root of the variance (§10), not representable; a window difference keeps its lift point and `mean_control` with lift reason `numeric_range` (§4.5 row 6) | ✓ | · | · | · | · | · | · | · | `evidence.p_value.unavailable` · `numeric_range` | `con:1706`, `met:82-90` |
 | paired or fixed count, `SE = 0` | ✓ | 0.0 | ✓ | · | · | ✓ | · | ✓ | `evidence.p_value.unavailable` · `zero_standard_error`; lift reason the same | `con:1749-1758` |
 | window difference, `V = 0` | ✓ | 0.0 | · | · | · | ✓ | · | ✓ | `evidence.p_value.unavailable` · `zero_standard_error` | `win:293-297` |
+| tested over the schedules, no effect ruled out on a side the test looks at (§2.6) | ✓ | ✓ | ✓ | · | ✓ | ✓ | · | ✓ | `too_few_schedules` | §2.6 |
 | test available, lift not (§4.5 rows 3–9) | ✓ | ✓ | ✓ | ✓ | ✓ | per §4.5 | · | per §4.5 | none; `relative_unavailable_reason` only | `con:1480-1539` |
 | envelope with one unit | ✓ | · | · | ✓ | ✓ | · | · | · | none; `standard_error_unavailable_reason = insufficient_replicates` | `con:1105-1109` |
 
