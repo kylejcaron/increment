@@ -4,6 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## Unreleased
 
+- `incr.interleaving.credit` turns the logs of merged lists and clicks into the table `incr.analyze` reads, and credits each order through the click before it, up to `within=` if you give one. See [interleaving](../guides/interleaving.md#from-your-log-to-the-table). New; no earlier number changes.
 - `incr.sample_size`, `incr.power` and `incr.mde` size an interleaved experiment from a pilot.
 - `incr.assignment.interleave` merges two rankers' lists into one, by a coin for each competing pair that can be drawn again from the ids. In Python. An addition to protocol 1: no decision changes.
 - `incr.summarize` no longer asks for `control=`. Totals saved without one hold none, and `incr.analyze` asks for it then. Every call that worked gives what it gave; no number changes.

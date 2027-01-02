@@ -44,7 +44,7 @@ merged.rows()[1]
 
 `position` counts from 0. `ranker` and `pair` are `None` for an item that belongs to neither. Log them now: later, nobody can tell from the clicks alone which ranker placed an item.
 
-**When a user clicks,** log the user, the request id and the item.
+**When a user clicks,** log the user, the request id and the item. Log the time too if you will read [orders](#orders).
 
 **On a reload,** call `interleave` again with the same request id and the same two lists: it gives the same merged list. If a list may have changed, keep the merged one and show that. **For a second page,** do the same with the two whole lists, and log only the rows of the page you show.
 
@@ -68,36 +68,19 @@ shown = pl.DataFrame(
     schema=["user", "request", "position", "item", "ranker", "pair"],
     orient="row",
 )
-# A list that was logged twice would count its clicks twice.
-shown = shown.unique(["user", "request", "item"])
 clicked = pl.DataFrame(
     [("ann", 1, "b"), ("ann", 1, "c"), ("bob", 2, "a"), ("bob", 2, "e"), ("bob", 2, "b")],
     schema=["user", "request", "item"],
     orient="row",
 )
 
-per_item = clicked.group_by("user", "request", "item").len("clicks")
-per_user = (
-    shown.join(per_item, on=["user", "request", "item"], how="left")
-    .filter(pl.col("ranker").is_not_null())
-    .group_by("user", "ranker")
-    .agg(pl.col("clicks").sum())
-    .sort("user", "ranker")
-)
-first_picks = {"current": 0, "new": 0} | dict(
-    shown.filter(pl.col("pair").is_not_null())
-    .sort("position")
-    .group_by("user", "request", "pair")
-    .agg(pl.col("ranker").first())
-    .group_by("ranker")
-    .len()
-    .sort("ranker")
-    .iter_rows()
-)
-per_user
-first_picks
+credit = incr.interleaving.credit(shown, {"clicks": clicked}, unit="user")
+credit
+credit.to_frame()
 ```
 ```text
+3 users with a competing pair, 4 pairs; first picks: current 1, new 3
+clicks: 4 credited; 1 on an item of no ranker
 shape: (6, 3)
 ┌──────┬─────────┬────────┐
 │ user ┆ ranker  ┆ clicks │
@@ -111,16 +94,72 @@ shape: (6, 3)
 │ cat  ┆ current ┆ 0      │
 │ cat  ┆ new     ┆ 0      │
 └──────┴─────────┴────────┘
-{'current': 1, 'new': 3}
 ```
 
-The join starts from what was shown. Starting from the clicks would lose the users who clicked nothing, and make both means too high. The click on `c` counts for nobody, as `c` has no ranker.
+`credit.to_frame()` is the table for `incr.analyze`, and `credit.first_picks` goes into `incr.Interleaved`. `cat` clicked nothing and stays in with 0, so the means are not too high.
 
-`per_user` is the table for `incr.analyze`, and `first_picks` goes into `incr.Interleaved`.
+- **On an item of no ranker:** the click on `c` counts for nobody.
+- **In no shown list:** the click's request and item are in no list you logged, or in a list left out. For an order, this is said of its last click.
+- **Lists left out:** a list that puts one item two ways, or two items in one place, is not counted. Find the fault in your log first.
+- A list logged twice counts once. A click logged twice counts twice, so remove repeats first.
+- For other column names give `item=`, `request=` or `time=`. The tables are dataframes of one library, or all in a warehouse.
+
+## Orders
+
+An order seldom carries the list's id. Give the orders table without `request`, and a `time` in every table:
+
+```python
+from datetime import datetime, timedelta
+
+clicks_at = clicked.with_columns(time=datetime(2026, 3, 1, 12))
+orders = pl.DataFrame(
+    {
+        "user": ["ann", "ann", "bob", "bob", "cat"],
+        "item": ["b", "c", "a", "e", "b"],
+        "time": [datetime(2026, 3, day, 13) for day in (1, 1, 3, 11, 2)],
+    }
+)
+events = {"clicks": clicks_at, "orders": orders}
+incr.interleaving.credit(shown, events, unit="user")
+incr.interleaving.credit(shown, events, unit="user", within=timedelta(days=7))
+```
+```text
+3 users with a competing pair, 4 pairs; first picks: current 1, new 3
+clicks: 4 credited; 1 on an item of no ranker
+orders: 3 credited; 1 on an item of no ranker; 1 with no click of their own behind them
+    after their click: 1 within an hour, 1 within a week, 1 later than a week
+3 users with a competing pair, 4 pairs; first picks: current 1, new 3
+clicks: 4 credited; 1 on an item of no ranker
+orders: 2 credited; 1 on an item of no ranker; 1 with no click of their own behind them; 1 more than 7 days after their click
+    after their click: 1 within an hour, 1 within a week
+```
+
+An order goes to the user's last click on that item before it, and a click has one order at most. (A table of views with `request` counts like one of clicks: leave it out if a view should not earn an order.) If that click was in no shown list, or there was none, nobody gets the order: `cat` never clicked `b`. `within=` is the longest time from the click to its order.
+
+### Before you trust a win on orders
+
+**Do not launch on a win on orders alone: confirm it in an A/B test.** Two things can name the wrong winner:
+
+- **Orders that would have come anyway,** such as the weekly reorder, go to the ranker that draws more clicks. A limit with `within=` lowers that and does not end it.
+- **A limit works against the ranker whose items take longer to buy.** It can make the better one lose.
+
+In simulated experiments of 2,000 users, a fifth of the clicked items were bought anyway. "Better" is 30% more orders from the same clicks:
+
+| Limit | Equal rankers: either wins | New only draws 30% more clicks: new wins | New is better, all orders take a week: new wins | New is better, only its orders take a week: new loses |
+|---|---|---|---|---|
+| none | 6% | 97% | 93% | 0% |
+| 7 days | 5% | 53% | 87% | 80% |
+| 1 day | 5% | 7% | 33% | 100% |
+
+A fair answer is 5% in the first column, 2.5% in the second and 0% in the last. Where new drew more clicks and nothing else, and no order came anyway, it won in 2% of experiments at every limit. Another draw of simulated users moves these figures by up to about 5 points.
+
+Many orders long after their click are a sign of orders that come anyway, not a proof, as slow purchases look the same. Choose a limit before you look at the result by ranker, and only if you know that both rankers' items are bought about as fast.
+
+If your team credits orders by another rule, build [the table](#the-table) yourself and give it to `incr.analyze`.
 
 ## The table
 
-One row per user and ranker, and one column per metric: what that ranker's items earned from that user.
+One row per user and ranker, and one column per metric: what that ranker's items earned from that user. `credit.to_frame()` is such a table.
 
 | `user` | `ranker` | `clicks` |
 |---|---|---|
@@ -178,7 +217,7 @@ The `new` ranker's items earned 2.27 clicks per user against 1.93 for `current`:
 
 A fair merge puts each ranker's item first in half of the pairs. Items higher up are chosen more often, so a merge that favours one ranker makes that ranker look better.
 
-Count, for each ranker, the pairs in which its item was placed first. Count them over every merged list you read, whether anyone clicked or not. Name the rankers as the `ranker` column does. If the page ended before the second item of a pair, the pair counts for the item that was shown. A user whose lists had no competing pair can be left out. [From your log to the table](#from-your-log-to-the-table) has the code.
+`credit.first_picks` counts, for each ranker, the pairs in which its item was placed first, over every list in `shown`, clicked or not. If you count them yourself, name the rankers as the `ranker` column does, and count a pair whose second item fell below the page for the item that was shown.
 
 | You give | The result |
 |---|---|
@@ -237,7 +276,7 @@ Size the test from a pilot: a small experiment with **the two rankers you want t
 
 Some hundreds of users are enough. In simulations with about two clicks per ranker and 300 pilot users, for eight pilots in ten the users needed were 0.8 to 1.1 times the number planned; with 50 pilot users, 0.6 to 1.2 times. Far fewer users, or a few who click most, give the plan the note `small_pilot`.
 
-`per_user` is the table that `incr.analyze` reads. Here it is simulated:
+The pilot is a table that `incr.analyze` reads. Here it is simulated:
 
 ```python
 rng = np.random.default_rng(2)
@@ -286,7 +325,7 @@ InterleavedPlan(n_total=5000, lift=0.03 (+3%) in the merged list, power=0.5058, 
 
 ### Before a pilot
 
-Without a merged list yet, count on your logs how many clicks a user would give one ranker or the other. Take past requests, and for each the list each ranker would have shown. Merge them, keep the first ten, and join what the user clicked then:
+Without a merged list yet, count on your logs how many clicks a user would give one ranker or the other. Take past requests, and for each the list each ranker would have shown. Merge them, keep the first ten, and credit what the user clicked then:
 
 ```python
 past = [
@@ -309,10 +348,8 @@ shown = pl.DataFrame(
     ],
     infer_schema_length=None,
 )
-# As in the table above: a list that was logged twice would count its clicks twice.
-shown = shown.unique(["user", "request", "item"])
-counted = shown.filter(pl.col("ranker").is_not_null()).join(clicked, on=["user", "request", "item"])
-k = len(counted) / shown["user"].n_unique()  # counted clicks per user
+counted = incr.interleaving.credit(shown, {"clicks": clicked}, unit="user").to_frame()
+k = counted["clicks"].sum() / shown["user"].n_unique()  # counted clicks per user
 lift = 0.03
 k, round(31 / (k * lift**2))  # users needed, roughly
 ```
@@ -324,7 +361,7 @@ Use the requests of as many days as the test will run. `31 / (k * lift**2)` is f
 
 ## How it was checked
 
-On simulated users, not on real ones. Each user has tastes of their own, some click far more than others, and most come back. Each visit has 40 new items, and the page shows 10. Both rankers try to guess what the user likes, and the better one errs less. Every list went through `interleave`, the counting code above and `incr.analyze`.
+On simulated users, not on real ones. Each user has tastes of their own, some click far more than others, and most come back. Each visit has 40 new items, and the page shows 10. Both rankers try to guess what the user likes, and the better one errs less. Every list went through `interleave`, was counted by the same rule and went to `incr.analyze`.
 
 **It seldom names a false winner.** With two equally good rankers, clicks named a winner in 4 to 6% of experiments, from 100 to 10,000 users; 5% is what a 95% interval allows. The interval held the true lift in 94 to 96%.
 

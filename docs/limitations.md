@@ -110,7 +110,7 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 - Side by side, a small difference between rankers can look large: users pick between items next to each other.
 - A slow ranker is not seen, since each user waits for both. A group kept on the present list alone can show a much slower one.
 - A winner here can lose an A/B test, as the two ask different questions. Confirm a change that matters with an ordinary experiment.
-- A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item.
+- A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item. Such choices do not fall evenly: they favour the ranker that draws more clicks. See [before you trust a win on orders](guides/interleaving.md#before-you-trust-a-win-on-orders).
 - Amounts such as order value are not meant to be read. The check for whole numbers stops an amount with decimals, not one in whole cents, and a few large values can make a difference look sure. Compare a yes or no column, such as "bought".
 - The check of `first_picks` sees an unfair page. It does not see clicks lost for one ranker's items only, or credited to the wrong ranker, and either can name a false winner. Compare the present ranker [with itself](guides/interleaving.md#check-the-setup-first) first.
 
