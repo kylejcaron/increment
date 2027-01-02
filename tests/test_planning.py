@@ -791,6 +791,68 @@ def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):
         assert encouraged.eligible == 1.0
 
 
+DAY = datetime(2025, 3, 3).date()
+DAYS = {"unit": "user_id", "date": "day", "exposed": "entered"}
+
+
+def days_table(rows, *columns):
+    """A row per user and day; `after` and `entry` count days from `DAY`."""
+    later = lambda name: pl.lit(DAY) + pl.duration(days=name)  # noqa: E731
+    frame = pl.DataFrame(rows, schema=["user_id", "entry", "after", *columns], orient="row")
+    return frame.select("user_id", *columns, day=later("after"), entered=later("entry"))
+
+
+# 12 users enter on 3 March and spend their number then; 10 more 3 days later, outside a window of
+# 3 days. 2 enter on 8 March, whose window is not over on the table's last day, 9 March.
+DAILY = days_table(
+    [(u, 0, 0, float(u)) for u in range(1, 13)]
+    + [(u, 0, 3, 10.0) for u in range(1, 7)]
+    + [(13, 5, 5, 100.0), (14, 5, 5, 100.0), (13, 5, 6, 0.0)],
+    "spent",
+)
+# Arm, day of entry and days from it to taking up (None: never), each user thrice.
+UPTAKE = [("c", 0, 0), ("c", 0, 2), ("c", 0, 4), ("c", 0, None), ("c", 5, None)]
+UPTAKE += [("t", 0, 1), ("t", 0, 0), ("t", 0, 3), ("t", 0, 2), ("t", 5, 0)]
+UPTAKE_DAILY = days_table(
+    [
+        (100 * copy + n, entry, day, arm, int(day - entry == took), float(n))
+        for copy in range(3)
+        for n, (arm, entry, took) in enumerate(UPTAKE)
+        for day in {entry, entry if took is None else entry + took}
+    ],
+    "arm",
+    "took",
+    "spent",
+)
+# Control's users enter after the table's last day.
+NO_CONTROL_YET = days_table(
+    [(u, 0, 0, "t", float(u)) for u in range(1, 13)] + [(13, 7, 6, "c", 1.0)], "arm", "spent"
+)
+
+
+def test_a_table_of_days_and_its_summary_count_the_users_whose_window_is_over(tmp_path):
+    """Users 1 to 12, whose values are 1 to 12: mean 6.5, variance 13, raised for 11 degrees of
+    freedom at 80% (method note, §1.2). The two whose window is not over are not lost."""
+    metric = incr.mean("spent", days=3)
+    others = DAILY.with_columns(pl.col("user_id") + 100)  # a summary needs a second arm
+    users = pl.concat([DAILY.with_columns(arm=pl.lit("c")), others.with_columns(arm=pl.lit("t"))])
+    incr.summarize(users, metrics=[metric], arm="arm", control="c", **DAYS).save(tmp_path / "s")
+    for found in (
+        Baseline.from_data(DAILY, metric, **DAYS),
+        Baseline.from_data(incr.load(tmp_path / "s"), metric),
+    ):
+        assert (found.average, found.pilot.units, found.eligible) == (6.5, 12, 1.0)
+        assert found.variance == pytest.approx(13.0 * 11 / stats.chi2.ppf(0.2, 11), rel=1e-12)
+
+
+def test_uptake_from_a_table_of_days_counts_takers_within_their_days():
+    """Of the users whose 3 days are over, 2 of 4 took up in control and 3 of 4 in treatment."""
+    design = incr.Encouragement(uptake="took", uptake_days=3)
+    metric = incr.mean("spent", days=3)
+    found = Baseline.from_data(UPTAKE_DAILY, metric, arm="arm", control="c", design=design, **DAYS)
+    assert found.uptake == pytest.approx(3 / 4 - 2 / 4, rel=1e-12)
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("picked", [1.0, 0.5])
 def test_clusters_still_waiting_are_not_clusters_without_a_value(picked):
@@ -1452,6 +1514,28 @@ def test_the_largest_value_that_a_refusal_names_is_accepted(name):
             "and control=",
         ),
         (lambda: incr.power(CLUSTERS, lift=0.1, n_control=9), InvalidData, "n_control", "clusters"),
+        *(  # from a table of days: no day to take up by; no window over; no control unit yet
+            (partial(Baseline.from_data, data, metric, arm="arm", control="c", **spec), *refused)
+            for data, metric, spec, *refused in [
+                (
+                    UPTAKE_DAILY.unique("user_id"),
+                    incr.mean("spent"),
+                    {"design": incr.Encouragement(uptake="took", uptake_days=3)},
+                    InvalidArgument,
+                    "date",
+                    "without uptake_days=",
+                ),
+                (
+                    UPTAKE_DAILY.filter(pl.col("day") == DAY),
+                    incr.mean("spent", days=1),
+                    {"design": incr.Encouragement(uptake="took", uptake_days=7), **DAYS},
+                    OutOfRange,
+                    "uptake",
+                    "uptake_days=",
+                ),
+                (NO_CONTROL_YET, incr.quantile("spent", 0.5), DAYS, OutOfRange, "data", "data="),
+            ]
+        ),
         (lambda: incr.mde(RATE, n_control=8), OutOfRange, "power", "larger n_control="),
         (lambda: incr.mde(SPEND, n_control=50, power=0.05), OutOfRange, "power", "above 0.05"),
         (lambda: Baseline.from_data(TABLE, incr.mean("same")), OutOfRange, "data", "incr.Basel"),
