@@ -23,9 +23,9 @@ look = incr.analyze(df, previous=incr.load("checkout-2025-03-10.look"))
 look
 ```
 ```text
-metric     arm        effect   effect_lower  effect_upper  finding
-purchased  treatment  0.0214   -0.0231       0.0680        inconclusive
-refunded   treatment  -0.0275  -0.3589       0.4731        inconclusive
+metric     arm        control  treatment  effect   effect_lower  effect_upper  finding
+purchased  treatment  0.6992   0.7142     0.0214   -0.0231       0.0680        inconclusive
+refunded   treatment  0.0317   0.0309     -0.0275  -0.3589       0.4731        inconclusive
 effects are lifts, relative to control; 95% intervals
 decision: block (primary_inconclusive: purchased)
 arm sizes: consistent with each unit drawn on its own at these shares
@@ -35,7 +35,7 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 | `method=` | For | Holds |
 |---|---|---|
 | `"exact"` | conversions | at every look, however few the users; it needs [far more of them](planning.md) to find the same lift |
-| `"asymptotic"` | means, ratios, conversions, covariates, [long-term rows](long-term.md#read-it-at-weekly-looks); one treatment arm | from 20 users in each arm at `alpha=0.05`, 40 at 0.005 and so on; before that there is no verdict |
+| `"asymptotic"` | means, ratios, conversions, covariates, [long-term rows](long-term.md#read-it-at-weekly-looks); any number of treatment arms, each against control | from 20 users in each arm at `alpha=0.05`, 40 at 0.005 and so on; before that there is no verdict |
 
 **`"asymptotic"` is quickest with equal arms when values are skewed.** From 20 users in each arm it raised a false alarm in at most 5% of simulated experiments at `alpha=0.05`, whatever the split; where the arms lie otherwise than planned, as they may in a segment, in at most 5.5%. With skewed values in unequal arms it gets there by leaving part of the larger arm out, spread evenly over its arrival; the row counts the users compared, and the note `skewed_for_looks` says how many and why. So the verdict comes later. Half the experiments had seen an exponential metric halve by user 510 in a 10% canary, and by user 1,030 in a 5% one; a revenue that is zero for 90% of users, halved in a 5% canary, was seen within 5,000 users in 7 of 100 runs. For "did it break", add `incr.conversion("purchased", method="exact")`: it compares everyone.
 
@@ -51,6 +51,8 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 - **The share has to change, or already did.** Take a plan for each share, with its own `allocation=`, of the users who came under it alone: `df.filter(pl.col("enrolled_on") >= raised_on)`. Decide by the last one, at your `alpha`; if any of them may decide, divide `alpha` by their number.
 
 A change too small for the counts goes unseen: 8% and then 12% treated, in more than 9 of 10 experiments with 5,000 users. That misleads only for a metric that hardly varies but for its movement in time.
+
+**Several arms.** Each treatment arm is compared with control and gets its own `decision for <arm>`. The primary metrics share `alpha` between the arms: with two treatment arms each is tested at 0.025. A guardrail keeps its own level in every arm.
 
 **Each look passes everyone so far, complete days only,** with outcomes that no longer change. If an earlier user is gone or has another value, or someone came between them, the look is refused:
 

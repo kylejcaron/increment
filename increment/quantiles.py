@@ -39,9 +39,9 @@ from increment.planning import (
     Plan,
     Request,
     arm_sizes,
+    check_side,
     plan_for,
     refuse_effect,
-    refuse_no_way,
 )
 from increment.spec import Spec
 from increment.summary import Summary
@@ -553,7 +553,7 @@ def _smallest(
     """
     lift, q, m = request.lift, pilot.sample.q, pilot.sample.n
     shift = model.shift(lift)
-    refuse_no_way(model, request, shift)
+    check_side(model.test, shift.distance, request.lift)
 
     @cache
     def arms(n: int) -> QuantileArms:

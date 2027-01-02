@@ -294,6 +294,13 @@ COMBINED = {  # a row, by how it begins: the options of the metric, and those of
     ),
     "`Observational(...)`": ({}, {"design": incr.Observational(adjust=["age"])}),
     "`Interleaved(...)`": ({}, {"design": incr.Interleaved()}),
+    "`Randomized(cluster=)` with looks": (
+        {},
+        {
+            "design": incr.Randomized(cluster="store", allocation={"control": 1, "treatment": 1}),
+            "sequential": incr.Sequential(method="asymptotic", expected_units=600),
+        },
+    ),
     "a switchback schedule": (
         {},
         {
@@ -313,7 +320,8 @@ def test_the_table_of_what_combines_is_what_a_spec_accepts():
     assert set(head[1:]) == KINDS.keys()
     assert len(rows) == len(COMBINED)
     for label, *cells in rows:
-        of_metric, of_call = next(v for name, v in COMBINED.items() if label.startswith(name))
+        names = [name for name in COMBINED if label.startswith(name)]
+        of_metric, of_call = COMBINED[max(names, key=len)]
         for kind, said in zip(head[1:], cells, strict=True):
             try:
                 incr.Spec(metrics=[KINDS[kind](**of_metric)], **of_call)
