@@ -183,8 +183,8 @@ look = incr.analyze(
 )  # any later look: the plan comes with it
 ```
 ```text
-metric   arm        effect  effect_lower  effect_upper  finding
-revenue  treatment  0.0765  0.0112        0.1462        better
+metric   arm        control  treatment  effect  effect_lower  effect_upper  finding
+revenue  treatment  15.9030  17.1189    0.0765  0.0112        0.1462        better
 effects are lifts, relative to control; 95% intervals
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
@@ -210,6 +210,8 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0
 ```
 
 `incr.Baseline.from_data(..., weeks=8)` reads a table in memory with a row per user and day, or a log, as a run of 8 weeks would have left it: give the length you plan. `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
+
+An experiment with `incr.Interleaved` is sized from a pilot of the two rankers: `incr.Baseline.from_data(..., design=incr.Interleaved())`. Every user sees both, so `power` and `mde` take `n_total=`, and there is no `n_control=`, `n_treatment=` or unequal `allocation=`. [How many users](guides/interleaving.md#how-many-users).
 
 ## 7. What if the events are in a warehouse?
 
@@ -391,6 +393,8 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | We could only encourage people | `design=incr.Encouragement(uptake="clicked", exclusion="...")` | [encouragement](guides/encouragement.md) |
 | People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
 | Which of two rankers do users choose from? | `incr.analyze(df, unit="user", arm="ranker", control="current", design=incr.Interleaved(first_picks={"current": 5012, "new": 4988}), metrics=[...])` | [interleaving](guides/interleaving.md) |
+| Which ranker earned each click? | `incr.interleaving.credit(shown, {"clicks": clicks}, unit="user")` | [interleaving](guides/interleaving.md) |
+| Which ranker earned each order? | `incr.interleaving.credit(shown, {"clicks": clicks, "orders": orders}, unit="user", within=timedelta(days=7))` | [interleaving](guides/interleaving.md#orders) |
 | How does it develop day by day? | `trend="cumulative"` | [days](guides/days.md) |
 | Is the data in order? | `incr.health.check(df, spec)` | [data checks](guides/health.md) |
 | **Beyond one result** | | |
@@ -398,15 +402,19 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Whom should we treat? | `incr.targeting.rule(df, spec, metric="revenue", vary_by=["pre_revenue"], fraction=0.4)` | [targeting](guides/targeting.md) |
 | What will users be worth later, from what they did early on? | `incr.surrogate.fit(past, outcome="revenue_180d", short_term=["revenue_14d", "bought_14d"], missing="skip")`, on past users, of whom the recent ones have no outcome yet. It gives an `Index`: `print` it for each column's weight and the past users' mean and spread of it, or `.to_frame(of="tenths")`, to see where a straight line fits them badly; `.save(path)` keeps it, and `.score(df)` adds it as a column for work per user, such as [targeting](guides/targeting.md) | [long-term](guides/long-term.md) |
 | I already have a model that predicts it | `incr.surrogate.scored("predicted_ltv", outcome="revenue_180d")` | [long-term](guides/long-term.md) |
-| Did the index hold on past experiments? | `incr.surrogate.check(index, {"checkout_2025": df_2025, "banner_2026": df_2026}, spec=incr.Spec(arm="arm", control="control"), better="higher")`, on experiments that ran until the outcome was seen. It gives an `IndexCheck`: `print` it for each experiment's gap between the outcome's effect and the index's, each treatment arm's where it has several, how often their calls agree, and from three experiments on the average gap. `.arms` has each treatment arm, `.to_frame()` each experiment, `.to_frame(of="tenths")` each tenth of the index, 0 (the lowest) to 9, in each experiment, `.slope()` the outcome's lift against the index's over the past experiments, from four on and not when one experiment alone carries it, with its interval and `spread`, one standard deviation of the experiments about that line, on the log scale for a lift; `print` turns it into how far one experiment may lie. No row uses it. `.uneven()` the number of experiments whose tenths differ beyond chance and the number that have tenths to compare, counting a tenth with 50 users or more in each arm, `.pooled("lift")` or `.pooled("diff")` the average, `.new_gap("lift")` or `.new_gap("diff")` the allowance for where a new experiment's gap may fall, from four experiments on, and `+` joins two checks of one index. `index.with_check(check)` makes the long-term row say what was found | [long-term](guides/long-term.md) |
+| Did the index hold on past experiments? | `incr.surrogate.check(index, {"checkout_2025": df_2025, "banner_2026": df_2026}, spec=incr.Spec(arm="arm", control="control"), better="higher")`, on experiments that ran until the outcome was seen. It gives an `IndexCheck`: `print` it for each experiment's gap between the outcome's effect and the index's, each treatment arm's where it has several, how often their calls agree, and from three experiments on the average gap. `.arms` has each treatment arm, `.to_frame()` each experiment, `.to_frame(of="tenths")` each tenth of the index, 0 (the lowest) to 9, in each experiment, `.slope()` the outcome's lift against the index's over the past experiments, from four on and not when one experiment alone carries it, with its interval and `spread`, one standard deviation of the experiments about that line, on the log scale for a lift; `print` turns it into how far one experiment may lie, `.uneven()` the number of experiments whose tenths differ beyond chance and the number that have tenths to compare, counting a tenth with 50 users or more in each arm, `.pooled("lift")` or `.pooled("diff")` the average, `.new_gap("lift")` or `.new_gap("diff")` the allowance for where a new experiment's gap may fall, from four experiments on, and `+` joins two checks of one index. `index.with_check(check)` makes the long-term row say what was found | [long-term](guides/long-term.md) |
 | Do other users still look like the ones the index was fitted on? | `incr.surrogate.check_users(index, users)`, on users whose outcome is known and whom the index was not fitted on. It gives a `UsersCheck`: `print` it for the level, mean outcome over mean index less one, with its interval; each weight fitted again beside the index's; and the users in tenths of the index. `.to_frame()` makes the weights a table and `.to_frame(of="tenths")` the tenths | [long-term](guides/long-term.md) |
-| What will the experiment do to it, from the first days? | `incr.analyze(df, metrics=[incr.long_term(index)], arm="arm", control="control")`: the arms' mean index, with the error of the weights added, and the finding `reported`; give it `role=` and it decides like any metric, and the verdict says that it rests on a prediction. With `sequential=incr.Sequential(method="asymptotic", ...)` it is read at every look, the weights' error included. It holds if the change reaches the outcome only through the index's columns, the weights are what moving a column does, the outcome is a straight line in them and these users are like the past ones; `not_checked` says no past experiment has shown that, and `checked` says how much larger the outcome's treatment-to-control ratio was than the index's in past experiments, from three experiments on in how many of them the gap differs between tenths of users by the index, and in how many arms the gap is beyond its own error. Where the finding is `better`, `worse`, `no_worse`, `higher` or `lower`, the verdict also says how much the outcome's effect may differ from the prediction before the row's interval reaches zero, or its margin, beside the gaps of past experiments and whether those are enough to get there, that the gap depends on the index, or that too few of those experiments can show whether it does; in full detail `tipping_gap` gives that amount, the ratio less one for a lift and the difference for a diff, and is empty where the interval already holds the null. In full detail `furthest_input` names the column whose mean in control lies furthest from its mean among the past users, and `furthest_input_shift` says by how many of their standard deviations; both are empty for a column you scored. `inputs_shift` is the same for all the columns at once, less what chance alone gives; it is empty for a column you scored | [long-term](guides/long-term.md) |
+| What will the experiment do to it, from the first days? | `incr.analyze(df, metrics=[incr.long_term(index)], arm="arm", control="control")`: the arms' mean index, with the error of the weights added, and the finding `reported`; give it `role=` and it decides like any metric, and the verdict says that it rests on a prediction. With `sequential=incr.Sequential(method="asymptotic", ...)` it is read at every look, the weights' error included. Where the index's check learned a slope, the row is calibrated by it, at a look too: the estimate is the slope times the index's (on the log scale for a lift), the interval also holds the slope's error and the spread of past experiments about that line, and full detail adds `slope` with `slope_se` and `slope_df`, `uncalibrated` with `uncalibrated_lower` and `uncalibrated_upper`, and `beyond_checked`. Without a slope it holds if the change reaches the outcome only through the index's columns, the weights are what moving a column does, the outcome is a straight line in them and these users are like the past ones; `not_checked` says no past experiment has shown that, and `checked` says, on a row that no slope calibrates, how much larger the outcome's treatment-to-control ratio was than the index's in past experiments, from three experiments on in how many of them the gap differs between tenths of users by the index, and in how many arms the gap is beyond its own error. Where the finding is `better`, `worse`, `no_worse`, `higher` or `lower`, the verdict also says how much the outcome's effect may differ from the prediction before the row's interval reaches zero, or its margin, beside the gaps of past experiments and whether those are enough to get there, that the gap depends on the index, or that too few of those experiments can show whether it does; in full detail `tipping_gap` gives that amount, the ratio less one for a lift and the difference for a diff, and is empty where the interval already holds the null. In full detail `furthest_input` names the column whose mean in control lies furthest from its mean among the past users, and `furthest_input_shift` says by how many of their standard deviations; both are empty for a column you scored. `inputs_shift` is the same for all the columns at once, less what chance alone gives; it is empty for a column you scored | [long-term](guides/long-term.md) |
 | What is it worth for the whole site? | `incr.sitewide.impact(result, metric="revenue", site_total=5_000_000)` | [sitewide](guides/sitewide.md) |
 | Do two experiments disturb each other? | `incr.overlap.analyze(df, arms=["checkout", "banner"], controls=["off", "off"], metrics=[...])` | [overlap](guides/overlap.md) |
 | Would another policy have earned more? | `incr.logged_policy.compare(trace, target=new, reference=old)` | [logged policies](guides/logged-policies.md) |
 | Which arm does this user get? | `incr.assignment.compile(config).assign("checkout", "user-42")` | [assignment](guides/assignment.md) |
 | Where should a bandit send traffic? | `incr.assignment.bandit_weights(df, arm="model", metrics=[incr.mean("cost")], minimize="cost")`, on a row for each unit, or on each arm's sums without the keywords of a table | [assignment](guides/assignment.md) |
+| Which ranker's item comes next, for each user? | `incr.assignment.interleave("ranking", "user-6", "req-81", {"current": current_items, "new": new_items})` | [interleaving](guides/interleaving.md) |
 | I only have averages, not users | `incr.Summary.from_stats(stats, metrics=[incr.mean("revenue")])`, then `analyze` it | [summaries](guides/summaries.md) |
+| **Across past experiments** | | |
+| Did a programme's past experiments pay off? | `incr.program.record(store, table, "revenue")`, with `store` a `Store` and `table` the experiments and whether each launched | [track record](guides/track-record.md) |
+| Is one effect shared by runs of the same change? | `incr.heterogeneity.test(record.estimates())` | [track record](guides/track-record.md) |
 
 ## The options
 
@@ -456,8 +464,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `allocation` | arm to planned share, control included | not declared, so arm sizes are not checked and nothing can `pass` |
 | `scheme` | how units were drawn, written only when it was not each on its own: `"blocked"`, `"fixed_counts"`, `"quota"` or `"adaptive"`, whose arm sizes no test here can check | `"independent"`: each unit drawn on its own, at shares that did not change |
 | `cluster` | the column of the groups that were assigned as a whole | units were assigned |
-| `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions, with one treatment arm | required |
-| `expected_units` | about how many users you expect in all, all arms: where the interval is narrowest. `incr.sample_size(...)` finds it, and gives fewer for skewed values in unequal arms, where a look leaves some out | required to analyze with `"asymptotic"` |
+| `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions. Each treatment arm is compared with control | required |
+| `expected_units` | about how many users you expect in control and one treatment arm together: where the interval of each comparison is narrowest. `incr.sample_size(...)` finds it, and gives fewer for skewed values in unequal arms, where a look leaves some out | required to analyze with `"asymptotic"` |
 | `baseline_rate` | the control rate you expect; it changes power, not validity | for `"exact"` |
 | `segments` | the values of the `by=` column, fixed before the first look: `{"country": ["us", "eu"]}` | |
 | `looks` | how many looks you plan; read only when sizing | `14` |
@@ -478,6 +486,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `by=` | yes | yes | yes | yes | no | yes | yes |
 | `trend=` | yes | yes | yes | yes | no | yes | no |
 | `Randomized(cluster=)` | yes | yes | yes | yes | no | no | no |
+| `Randomized(cluster=)` with looks | no | no | no | no | no | no | no |
 | `Sequential(method="exact")` | no | no | yes | yes | no | no | no |
 | `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
 | `Encouragement(...)` | yes | no | yes | no | no | no | no |
@@ -485,7 +494,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=`, `trend=` or looks (read once, at an end fixed beforehand), and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
 
 ## The words in a result
 
@@ -494,6 +503,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | Word | Means |
 |---|---|
 | `control`, `treatment` | each arm's plain average, ratio or rate; where people chose for themselves, the averages after adjustment, with the plain ones as `unadjusted_control` and `unadjusted_treatment` in full detail |
+| `control_se`, `treatment_se` | the standard error of each arm's plain average, rate or ratio. A row tested once by Welch or exactly has them, with or without covariates, unless its users are clustered; a look has them for a mean, a conversion or a ratio; a long-term row has them only when its index scores a column and is not calibrated by a slope, and a long-term look with an arm missing has none; other rows do not |
 | `effect` | the estimate, on the scale named beside it or under the table |
 | `effect_lower`, `effect_upper` | the ends of the interval: every effect between them still fits the data |
 | `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |

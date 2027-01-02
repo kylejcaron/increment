@@ -14,11 +14,24 @@ from functools import partial
 
 import numpy as np
 
-from increment.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
+from increment import compare
+from increment.cells import (
+    UNCALIBRATED,
+    UPTAKE,
+    Effect,
+    Key,
+    Needs,
+    Note,
+    Reading,
+    Row,
+    Schema,
+    Test,
+    note_on,
+)
 from increment.columns import among
 from increment.errors import listed, one_of, refuse
 from increment.metrics import Metric, written
-from increment.moments import Moments, bernoulli, covariance, exact_mean
+from increment.moments import Moments, bernoulli, covariance, exact_mean, mean
 from increment.numerics import Ends, down, gap_skewness, nearest
 from increment.plan import beyond_margin, finished, first_test, select
 from increment.sample_ratio import SampleRatio, worst
@@ -38,13 +51,9 @@ from increment.sequential.sizing import solve as solve
 from increment.spec import Spec
 from increment.unit_table import group_moments, group_rows
 
-PRICE = (  # sized for 14 looks
-    "which to find +10% on a 10% rate needs 4.6 times the users of one test at the end, or 3.8 times"
-    " with baseline_rate="
-)
 UNBALANCED = 0.001  # the level at which a covariate's difference is noted, at any look
 GOLDEN = (math.sqrt(5.0) - 1.0) / 2.0
-unfilled = ("control", "treatment", "p_value")  # default columns a look has nothing for
+unfilled = ("p_value",)  # default columns a look has nothing for
 
 
 # What may be combined (§7.1, §7.2)
@@ -55,7 +64,7 @@ def check(spec: Spec) -> None:
     exact = spec.sequential.method == "exact"
     for metric in spec.metrics or ():
         _check_metric(spec, metric, exact=exact)
-    _check_design(spec, exact=exact)
+    _check_design(spec)
     _check_segments(spec, exact=exact)
     if spec.trend is not None:
         _refuse("trend", spec.trend, "without trend=", "each day's look is a call of its own")
@@ -93,16 +102,16 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
         _refuse("days", None, route, "a total that never ends is never final")
 
 
-def _check_design(spec: Spec, *, exact: bool) -> None:
+def _check_design(spec: Spec) -> None:
     design = spec.design
+    if len(design.allocation) < 2:
+        shares = "allocation={'<control>': 0.5, '<a treatment arm>': 0.5}"
+        route = f"design=incr.{type(design).__name__}(..., allocation={shares})"
+        reason = "a look compares a treatment arm with control"
+        _refuse("allocation", ", ".join(map(str, design.allocation)), route, reason)
     if design.cluster is not None:
-        _refuse("cluster", design.cluster, "without cluster=", "looks need units drawn one by one")
-    arms = len(design.allocation)
-    if not exact and arms != 2:
-        reason = "the asymptotic method compares one treatment arm with control; the exact one"
-        reason += f" compares several, {PRICE}"
-        route = "sequential=incr.Sequential(method='exact') or allocation=<control and one arm>"
-        _refuse("allocation", arms, route, reason)
+        reason = "looks need units drawn one by one; whole clusters are read once, at an end fixed beforehand"
+        _refuse("cluster", design.cluster, "without sequential=", reason)
     if design.kind != "encouragement":
         return
     for metric in spec.metrics or ():
@@ -170,6 +179,8 @@ class _PlannedCell:
     estimate: JointArms | SeenCounts | None = None  # None: there is not even a value for each arm
     reason: str | None = None  # why, a word of REASONS
     row: Row | None = None
+    today: JointArms | None = None  # the comparison before it was calibrated, where it was
+    calibration: Mapping[str, float | bool] | None = None  # the columns that say so
 
 
 def _tests(spec: Spec, arms: int) -> tuple[dict[str, Test], float | None]:
@@ -232,9 +243,11 @@ def look(
     metrics = {metric.name: metric for metric in reading.metrics}
     encouraged = spec.design.kind == "encouragement"
     cells, notes = [], []
-    for metric in reading.metrics:
-        if metric.index is not None:
-            notes += metric.index.notes(metric.name)
+    # A family's evidence and the intervals cut afterwards widen a calibrated variance alike.
+    smallest = min((test.level for test in tests.values() if test.use == "member"), default=None)
+    levels = {  # as `JointArms.spent`
+        name: smallest if test.use == "member" else test.spent() for name, test in tests.items()
+    }
     for name, held in sums.items():
         estimand = ("uptake" if name is None else "itt") if encouraged else None
         test = Test(spec.alpha) if name is None else tests[name]
@@ -249,9 +262,20 @@ def look(
                     pair = [read == at * len(arms) + arms.index(one) for one in labels]
                     cell, said = _level_arms(spec, cell, columns[name], pair, labels)
                     notes += said
+                    _calibrate(cell, levels[name])
                 cells.append(cell)
     _select(spec, cells, rate)
-    notes = [*notes, *(note for cell in cells if (note := _imbalance(cell)))]
+    rests, expected = [], spec.sequential.expected_units
+    for metric in reading.metrics:  # what the long-term rows rest on, and if a look can settle them
+        if metric.index is not None:
+            used = [cell.today for cell in cells if cell.key.metric == metric.name]
+            rests += metric.index.notes(metric.name, calibrated=any(used))
+            test, spent = tests[metric.name], levels[metric.name]
+            if any(used) and not test.null:
+                level = spent if test.use == "member" else test.level
+                square = Boundary.tuned(level, expected, expected).square(spent)
+                rests += metric.index.unsettled(metric.name, spent / 2.0, math.sqrt(square))
+    notes = [*rests, *notes, *(note for cell in cells if (note := _imbalance(cell)))]
     if unplanned := [label for label in reading.segments if label not in segments]:
         message = "no row has the units of segments the plan does not name: "
         message += listed(unplanned, "segments")
@@ -355,6 +379,17 @@ def _cell(
     return cell
 
 
+def _calibrate(cell: _PlannedCell, level: float) -> None:
+    """Move a long-term comparison by the slope that its index's check learned, if it did."""
+    index, found = cell.metric.index, cell.estimate
+    if index is None or found is None or found.variance is None:
+        return
+    if moved := index.calibrated(found.control, found.treatment, found.variance, level):
+        treatment, variance, cell.calibration = moved
+        cell.today, cell.estimate = found, replace(found, treatment=treatment, variance=variance)
+        cell.row = _row(cell, cell.test)
+
+
 def _select(spec: Spec, cells: Sequence[_PlannedCell], rate: float | None) -> None:
     """Select within the family, cut the selected rows again and finish them all (§4.3)."""
     family = [cell for cell in cells if cell.test.use == "member"]
@@ -403,23 +438,72 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     if len(found.pieces) > 1:
         (_, below), (above, _) = found.pieces
         extra["lift_pieces"] = f"up to {below!r}, and from {above!r}"
+    scale = "lift" if difference is None else "diff"
     if cell.metric is not None and cell.metric.index is not None:
         extra |= cell.metric.index.extras(control)
+    if cell.today is not None:
+        today = getattr(_row(replace(cell, estimate=cell.today, today=None), test), scale)
+        was = (today.point, today.lower, today.upper)
+        extra |= cell.calibration | dict(zip(UNCALIBRATED, was, strict=True))
     counted = cell.metric is None or cell.metric.kind == "conversion"
+    index = None if cell.metric is None else cell.metric.index
+    plain = _plain_arms(cell)
+    # A fitted index's own error in its weights, or a slope's, is not in an arm's plain error.
+    plain_errors = (index is None or index.units is None) and cell.today is None
+    for side, (_, error) in zip(("control", "treatment"), plain, strict=True):
+        if error is not None and plain_errors:
+            extra[f"{side}_se"] = error
+    shown_treatment = plain[1][0]
+    if cell.today is not None and plain[0][0] is not None and isinstance(estimate, JointArms):
+        fit = index.learned() if index is not None else None
+        if fit is not None and fit.scale == "lift":
+            shown_treatment = plain[0][0] * float(estimate.treatment / estimate.control)
+        else:
+            shown_treatment = plain[0][0] + float(estimate.treatment - estimate.control)
     return Row(
         key=cell.key,
         method="exact" if isinstance(estimate, SeenCounts) else "asymptotic",
         n_control=control.n if control else 0,
         n_treatment=treatment.n if treatment else 0,
         successes=(control.successes, treatment.successes) if counted and estimate else None,
+        control=plain[0][0],
+        treatment=shown_treatment,
         lift=_effect(point, (lower, upper), spent),
         diff=difference,
-        scale="lift" if difference is None else "diff",
+        scale=scale,
         rejected=found.rejected,
         direction=found.direction,
         reason=reason,
         extra=extra,
     )
+
+
+def _plain_arms(cell: _PlannedCell) -> list[tuple[float | None, float | None]]:
+    """Each arm's plain average and its standard error, as a look shows them.
+
+    A long-term index's arms are its inputs, so its averages are of the predicted outcome, which
+    needs both arms.
+    """
+    metric, arms = cell.metric, cell.arms
+    if metric is not None and metric.index is not None:
+        if arms[0] is None or arms[1] is None:
+            return [(None, None)] * 2
+        arms = metric.index.weighted_pair(arms, next(iter(metric.covariates), None))
+    ratio = metric is not None and metric.kind == "ratio"
+    return [_plain(arm, ratio=ratio) for arm in arms]
+
+
+def _plain(arm: Moments | None, *, ratio: bool) -> tuple[float | None, float | None]:
+    """An arm's plain average and its standard error, the error none for one unit. A ratio is the
+    arm's sum of its first column over its sum of its second, which has to be positive; the error is
+    the delta method's.
+    """
+    if arm is None or not arm.n or (ratio and mean(arm, 1) <= 0):
+        return None, None
+    if arm.n < 2:
+        return float(exact_mean(arm) / (exact_mean(arm, 1) if ratio else 1)), None
+    found = compare.ratio_of(arm) if ratio else compare.mean_of(arm)
+    return float(found.value), found.se
 
 
 def _effect(point: float | None, ends: Ends, spent: float) -> Effect:

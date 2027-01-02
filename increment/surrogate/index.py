@@ -16,20 +16,24 @@ from narwhals.dependencies import is_ibis_table
 from scipy.special import bdtrc
 
 from increment import compare, pool
-from increment.cells import Note
+from increment.cells import SLOPE, UNCALIBRATED, Note
 from increment.columns import open_table, read_numbers
 from increment.design import label
 from increment.errors import InvalidData, check_choice, check_text, refuse
 from increment.least_squares import ROUNDING, independent, least_squares
 from increment.metrics import conflict
 from increment.moments import Moments, covariance, exact_mean, exact_sum, mean, weighted
+from increment.numerics import critical
 from increment.result import as_plain, from_plain
 from increment.spec import write_file
 from increment.surrogate.record import IndexCheck
+from increment.surrogate.slope import Slope, Three
 from increment.tables import Piece, Printed, as_frame, as_text
 from increment.words import way
 
 HOLDS = "index"  # what a saved file says it holds
+# What a calibrated row says beside the core's columns; None on every other long-term row.
+CALIBRATED = (*SLOPE, *UNCALIBRATED, "beyond_checked")
 MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
 TENTHS = 10
 RANK_SCALE = 10**9  # the index's rank key, in billionths of its largest size
@@ -135,9 +139,32 @@ class Index(Printed):
         gap, cross, base = _form(d, v, d), _form(d, v, a), _form(a, v, a)
         return max(gap, 0.0), -cross, max(base, 0.0)
 
+    def learned(self) -> Slope | None:
+        """The slope the check learned, by which rows are calibrated; None where there is none."""
+        fit = None if self.check is None else self.check.slope()
+        return None if fit is None or fit.slope is None else fit
+
+    def calibrated(
+        self, control: Fraction, treatment: Fraction, three: Sequence[Fraction], level: float
+    ) -> tuple[Fraction, tuple[Fraction, ...], dict[str, float | bool]] | None:
+        """A look's treatment value and its three numbers of variance, calibrated, and the columns
+        that say so; None where no slope was learned or there is no effect on its scale.
+        """
+        fit = self.learned()
+        if fit is None or three[0] <= 0 or (fit.scale == "lift" and min(control, treatment) <= 0):
+            return None
+        variance = cast(Three, tuple(map(float, three)))
+        done = fit.applied(control, treatment, variance)
+        # A look reads on the Normal scale: widened for the history's degrees of freedom.
+        tail = level / 2.0
+        rho = critical(tail, done.df(math.inf, tail)) / critical(tail, None)
+        widened = tuple(Fraction(rho * rho * one) for one in done.variance)
+        return control + Fraction(done.step), widened, done.columns
+
     def extras(self, control: Moments | None) -> dict[str, float | str | None]:
         """The words on the inputs of a row: the column whose mean in control lies furthest from the
-        past users', how far in their standard deviations, and the joint shift.
+        past users', how far in their standard deviations, and the joint shift. The columns that a
+        calibrated row fills are empty.
         """
         name, shift = None, None
         if self.means and control is not None and control.n:
@@ -148,6 +175,7 @@ class Index(Printed):
             )
             shift, name = max(shifts, key=lambda one: one[0])
         return {
+            **dict.fromkeys(CALIBRATED),
             "furthest_input": name,
             "furthest_input_shift": shift,
             "inputs_shift": self.inputs_shift(control),
@@ -166,8 +194,8 @@ class Index(Printed):
         chance = np.trace(solved[:, 1:]) / control.n + len(at) / self.units
         return math.sqrt(max(delta @ solved[:, 0] - chance, 0.0))
 
-    def notes(self, metric: str) -> list[Note]:
-        """What a row of this index rests on."""
+    def notes(self, metric: str, *, calibrated: bool = False) -> list[Note]:
+        """What a row of this index rests on; `calibrated`, whether any of them uses the slope."""
         conditions = (
             f"the interval holds only if the change reaches {self.outcome!r} through these columns "
             "alone, the weights are what moving a column does, the outcome is a straight line in "
@@ -178,9 +206,20 @@ class Index(Printed):
             notes = [Note("not_checked", message, metric)]
         else:
             pooled = self.check.pooled("lift")
-            message = f"{conditions}; {self.check.said()}"
-            if self.check.outliers():
-                message += "; this row's interval does not allow for these gaps"
+            fit = self.learned() if calibrated else None
+            if fit is not None:
+                what = "lift" if fit.scale == "lift" else "difference"
+                message = (
+                    f"calibrated on {fit.experiments} past experiments, in which the outcome's "
+                    f"{what} was {fit.slope:.2f} times the index's ({fit.lower:.2f} to "
+                    f"{fit.upper:.2f}); it holds only if this change is like theirs in kind and "
+                    "size, they were not picked for their results, and these users are like the "
+                    "past ones"
+                )
+            else:
+                message = f"{conditions}; {self.check.said()}"
+                if self.check.outliers():
+                    message += "; this row's interval does not allow for these gaps"
             details = {
                 "experiments": pooled.experiments,
                 "gap": None if pooled.mean is None else math.expm1(pooled.mean),
@@ -188,16 +227,51 @@ class Index(Printed):
                 # as `outliers` counts
                 "beyond": self.check.pooled(self.check._shown_scale()).beyond,
             }
+            if fit is not None:
+                details |= {"slope": fit.slope, "slope_lower": fit.lower}
+                details |= {"slope_upper": fit.upper, "slope_spread": fit.spread}
             notes = [Note("checked", message, metric, details=details)]
         if self.units is None:
             message = "the error of the model that scored the column is not in the interval"
             notes.append(Note("own_model_error_not_counted", message, metric))
         return notes
 
-    def past(self, scale: str, gap: float) -> str:
+    def unsettled(self, metric: str, tail: float, boundary: float | None = None) -> list[Note]:
+        """The note that no number of users gives a test against 0 a finding, where the slope is
+        known too poorly for that; `boundary` as in `Slope.settles`, for a plan of looks."""
+        fit = self.learned()
+        if fit is None or fit.settles(tail, boundary):
+            return []
+        asked, way_out = "no number of users", "more past experiments may"
+        one_readout = boundary is not None and fit.settles(tail)
+        if boundary is not None:
+            asked = "no look of this plan, however many users arrive,"
+            way_out = "only more past experiments can, with one readout at the end"
+        if one_readout:
+            way_out = "one readout at the end, without sequential=, may"
+        message = (
+            f"for a change no larger than the checked ones, {asked} can give a finding, as past "
+            f"experiments pin the slope down too poorly; {way_out}"
+        )
+        return [Note("slope_cannot_settle", message, metric, details={"one_readout": one_readout})]
+
+    def past(self, scale: str, gap: float, *, calibrated: bool = False) -> str:
         """What the past experiments say of the gap on its scale, and whether that reaches past the
         tipping gap `gap` on the side of the flip; or why they say nothing."""
-        check = self.check
+        check, doubt = self.check, ""
+        if check is not None:
+            uneven, several = check.uneven()
+            if bdtrc(uneven - 1, several, check.alpha) < check.alpha:  # more than chance
+                doubt = f"{uneven} of {several}"
+        if calibrated:
+            said = (
+                "the interval allows for how far past experiments were from the prediction, for a "
+                "change of about their usual size; a larger one can be off by more"
+            )
+            if doubt:
+                said += ", and so can this one if the gap depends on the index, as it did in "
+                said += f"{doubt} of them"
+            return said
         lift = scale == "lift"
         count = 0 if check is None else check.pooled(scale).experiments
         if not count:
@@ -210,15 +284,10 @@ class Index(Printed):
         if (ends := check.new_gap(scale)) is None:
             few = "one past experiment is" if count == 1 else f"{count} past experiments are"
             return f"{few} too few to show how large the gap has been"
-        uneven, several = check.uneven()
-        depends = bool(bdtrc(uneven - 1, several, check.alpha) < check.alpha)  # more than chance
         if ends[0] < gap if gap < 0 else ends[1] > gap:
             said = "that is enough to flip it"
-        elif depends:  # the range is of average gaps, which can cancel
-            said = (
-                f"but in {uneven} of {several} of them the gap depends on the index, so it may be "
-                "off by more"
-            )
+        elif doubt:  # the range is of average gaps, which can cancel
+            said = f"but in {doubt} of them the gap depends on the index, so it may be off by more"
         elif several < pool.FEWEST:  # silence of the tenths is no reassurance
             said = (
                 "that would not flip it, but too few of them can show whether the gap depends on "

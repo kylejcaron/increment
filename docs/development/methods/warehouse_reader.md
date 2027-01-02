@@ -92,9 +92,9 @@ All are anchored at `e`, also with a trigger (`nat:2953-2966`).
 
 ### 2.7 Uptake
 
-With an encouragement, `d = 1` if a row of the uptake fact has `t >= e` and `t < e + 24h·u` for an uptake window of `u` days, else 0 (`bld:2066-2104`). Hours, not local days, and the instant of exposure counts. A null value does not matter. Uptake is not limited by `H` unless a snapshot certifies a day.
+With an encouragement, `d = 1` if a row of the uptake fact has `t >= e` and `t < e + 24h·u` for an uptake window of `u` days, else 0 (`bld:2066-2104`). Hours, not local days, and the instant of exposure counts. Where the exposures or the uptake fact hold dates, the window is the `u` whole dates from the day of exposure, and its last date counts. A null value does not matter. Uptake is not limited by `H` unless a snapshot certifies a day.
 
-In 0.2 a row counts up to the table's last whole day, and a unit whose time to take up is not over (`E + u > Q_g`) is in no estimate: that it has not taken up yet says nothing. It is counted like other open windows. By date, the time is days `0 <= T - E < u`.
+In 0.2 a row counts up to the table's last whole day, and a unit whose time to take up is not over (`E + u > Q_g` with times, `E + u - 1 > Q_g` by date) is in no estimate: that it has not taken up yet says nothing. It is counted like other open windows. By date, the time is days `0 <= T - E < u`.
 
 ### 2.8 By day
 
@@ -106,7 +106,7 @@ For each unit and each local day `d` from `S` to `H` (`bld:1261-1344`), with `i 
 | as of a day | `i >= 0`, retention `i >= a` | over all rows of the window up to `d`; `avg_calendar_day` divides by `min(i + 1, w)` |
 | as of, completed | complete units with `i >= w`, retention `i >= b` | the same |
 
-(`bld:2573-2884`, `bld:2994-3192`.) A daily retention is served by exposure day instead (`bld:2886-2964`): in 0.2 a segment, `by="exposed_day"`. Uptake by day is whether it had happened by the end of `d`; completed also asks `d - E >= u`.
+(`bld:2573-2884`, `bld:2994-3192`.) A daily retention is served by exposure day instead (`bld:2886-2964`): in 0.2 a segment, `by="exposed_day"`. Uptake by day is whether it had happened by the end of `d`; completed also asks `d - E >= u`, from a dataframe and from a warehouse alike. So a day's window still ends one day later than the plain read's last whole date (§2.7).
 
 Numbers of different values by day do not add up. As of a day, `count_distinct` is the sum over days of the rows that are the first of their value in the unit's window (`row_number() = 1` by unit and value, in order of days).
 
@@ -137,6 +137,8 @@ A segment's label is the text of the trait; Booleans are `true` and `false`.
 ### 3.4 Clusters
 
 Values are summed within a cluster, then §3.1 runs over clusters with the pair (total, size), or (total, total of the denominator) for a ratio (`bld:2480-2540`). The size, or the denominator, always stands second; an encouragement's uptake comes after it. Refused: a unit whose rows have two labels, a null label, a cluster with units in two arms (`itg:62-81`, `itg:158-191`).
+
+A summary's whole row and each row of its `by=` columns add up their own clusters, as a dataframe does, so a cluster with units in two segments counts once in each.
 
 ### 3.5 Order of rows
 

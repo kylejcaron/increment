@@ -1,4 +1,5 @@
-"""The long-term row: the plain comparison of an index, with the error of its weights added.
+"""The long-term row: the comparison of an index, with the error of its weights added, and where
+its check learned a slope, moved by it and as unsure as the past experiments leave it.
 
 The weights' error joins that of the comparison by the delta method (Athey and others, "The
 surrogate index", Theorem 2), with degrees of freedom by Satterthwaite's rule. Formulas:
@@ -8,6 +9,7 @@ docs/development/methods/surrogate.md.
 import math
 from collections.abc import Sequence
 from dataclasses import replace
+from fractions import Fraction
 from functools import partial
 from typing import NoReturn, cast
 
@@ -19,7 +21,6 @@ from increment.cells import (
     Cell,
     Key,
     Needs,
-    Note,
     Reading,
     Row,
     Schema,
@@ -27,10 +28,12 @@ from increment.cells import (
 )
 from increment.errors import refuse
 from increment.metrics import Metric, written
-from increment.moments import Moments, exact_sum, weighted
+from increment.moments import Moments, covariance, spread, weighted
 from increment.numerics import welch_df
+from increment.plan import first_test
 from increment.spec import Spec
-from increment.surrogate.index import Index, adjusted_means
+from increment.surrogate.index import Index
+from increment.surrogate.slope import Applied, Slope, Three, at_lift, carried
 
 
 def check(spec: Spec) -> None:
@@ -131,16 +134,115 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
         build = partial(_cell, *pair, covariate=covariate, index=index)
         found.append(_named(compare.apart(key, build), index, control))
     if found:
-        found[0] = replace(found[0], notes=(*index.notes(metric.name), *found[0].notes))
+        rows = (cell.cut(Test(spec.alpha)) for cell in found)
+        calibrated = any(row.extra.get("slope") is not None for row in rows)
+        notes, test = index.notes(metric.name, calibrated=calibrated), first_test(metric, spec)
+        if calibrated and not test.null:
+            # A family's or an arm's smaller level settles no more than the whole one.
+            notes += index.unsettled(metric.name, test.tail)
+        found[0] = replace(found[0], notes=(*notes, *found[0].notes))
     return found
 
 
-def _cell(key: Key, *pair: object, **given: object) -> Cell:
-    found = estimates(key, *pair, **given)
+def _cell(
+    key: Key,
+    control: Moments | None,
+    treatment: Moments | None,
+    weights: Sequence[tuple[int, float]],
+    constant: float,
+    *,
+    covariate: str | None,
+    index: Index,
+) -> Cell:
+    """The row of the index, calibrated where its check learned a slope that it can be moved by."""
+    found = estimates(key, control, treatment, weights, constant, covariate=covariate, index=index)
     if isinstance(found, Cell):
         return found
-    known, log, diff, notes = found
-    return Cell(key, partial(compare.unit_row, known, log, diff), notes=notes)
+    known, log, diff, notes, _ = found
+    plain = partial(compare.unit_row, known, log, diff)
+    fit = index.learned()
+    tested = fit and (log if fit.scale == "lift" else diff)
+    if not (fit and tested and tested.se):
+        return Cell(key, plain, notes=notes)
+    pair = cast("tuple[Moments, Moments]", (control, treatment))
+    own = _own_three(pair, covariate, index, found[4])
+    (known, log, diff), done = _calibrated(fit, own, index.weights_variance(pair, covariate), found)
+
+    def cut(test: Test) -> Row:
+        df = done.df(tested.df, test.tail)
+        row = compare.unit_row(known, log and log._replace(df=df), diff._replace(df=df), test)
+        today = getattr(plain(test), row.scale)
+        ends = {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}
+        return replace(row, extra={**row.extra, "uncalibrated": today.point, **ends})
+
+    return Cell(key, cut, notes=notes)
+
+
+def _own_three(
+    pair: tuple[Moments, Moments],
+    covariate: str | None,
+    index: Index,
+    arms: tuple[compare.ArmValue, compare.ArmValue],
+) -> Three:
+    """The users' three numbers of variance: `(gap, cross, base)` of `T - (1 + x) C`."""
+    one, other = arms
+    if covariate is None:
+        return one.se**2 + other.se**2, one.se**2, one.se**2
+    # Both adjusted means share the pooled covariate mean, so their errors are correlated.
+    both = index.weighted_pair(pair, covariate)
+    theta = Fraction(cast(float, compare.slope(both, 1, 0)))
+    w1 = Fraction(both[1].n, both[0].n + both[1].n)
+    one_t = [(0, Fraction(1)), (1, -theta)]
+    c_weights = ([(0, Fraction(1)), (1, -theta * w1)], [(1, theta * w1)])
+    gap = cross = base = Fraction(0)
+    for sign, arm, c_w in zip((1, -1), both, c_weights, strict=True):
+        g_part, b_part = spread(arm, one_t) / arm.n, spread(arm, c_w) / arm.n
+        gap, base = gap + g_part, base + b_part
+        if g_part and b_part:
+            each = {j for j in (0, 1) if covariance(arm, j, j)}
+            pair_cov = sum(
+                (
+                    a * b * Fraction(covariance(arm, i, j))
+                    for i, a in one_t
+                    for j, b in c_w
+                    if i in each and j in each
+                ),
+                Fraction(0),
+            )
+            cross += sign * pair_cov / arm.n
+    return float(gap), float(cross), float(base)
+
+
+def _calibrated(
+    fit: Slope, own: Three, weights: Three, found: compare.Compared
+) -> tuple[tuple[Row, compare.Estimate | None, compare.Estimate], Applied]:
+    """What the row is tested by once it is moved by the slope (the method note, section 3), and the
+    comparison that gives its degrees of freedom at a test."""
+    (known, log, diff, _, (one, other)), lifted = found, fit.scale == "lift"
+    alone, tested = (USERS_LOG_LIFT_SE, log) if lifted else (USERS_DIFF_SE, diff)
+    total = tuple(map(math.fsum, zip(own, weights, strict=True)))
+    done = fit.applied(one.value, other.value, total)
+    users, c = carried(own, done.p, done.q), float(one.value)
+    moved, reason = c + done.step, known.reason
+    extra = {USERS_DIFF_SE: math.sqrt(users[0]), USERS_LOG_LIFT_SE: None}
+    if log and moved <= 0:
+        log, reason = None, "nonpositive_mean"
+    elif log:
+        x = done.step / c
+        log = compare.Estimate(math.log1p(x), math.sqrt(at_lift(done.variance, x)) / moved, None)
+        extra[USERS_LOG_LIFT_SE] = math.sqrt(at_lift(users, x)) / moved
+        if log.se >= compare.UNRELIABLE:
+            log, reason = None, "unreliable_lift"
+    # What every segment shares: the weights' part of today's error, and the past experiments'.
+    part = abs(fit.slope) * math.sqrt(max(tested.se**2 - known.extra[alone] ** 2, 0.0))
+    if part or done.history:
+        df = known.extra.get(WEIGHTS_DF, math.inf)
+        extra[WEIGHTS_DF] = welch_df(part, df, done.history, done.history_df)
+    extra |= done.columns
+    shown = known.control * moved / c if lifted else known.control + done.step
+    known = replace(known, method="calibrated_index", treatment=shown, reason=reason, extra=extra)
+    diff = compare.Estimate(done.step, math.sqrt(done.variance[0]), None)
+    return (known, log, diff), done
 
 
 def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
@@ -150,7 +252,8 @@ def _named(cell: Cell, index: Index, control: Moments | None) -> Cell:
 
     def cut(test: Test) -> Row:
         row = cell.cut(test)
-        return replace(row, extra={**row.extra, **added})
+        # Those of `added` that the row fills itself, a calibrated one's, keep what it says.
+        return replace(row, extra={**row.extra, **added, **row.extra})
 
     return replace(cell, cut=cut)
 
@@ -164,7 +267,7 @@ def estimates(
     *,
     covariate: str | None = None,
     index: Index | None = None,
-) -> Cell | tuple[Row, compare.Estimate | None, compare.Estimate, tuple[Note, ...]]:
+) -> Cell | compare.Compared:
     """The row of `constant + sum(weight * column)` of the moments' columns, not yet tested.
 
     `weights` pairs a column's place with its weight. With `index`, whose weights these are, their
@@ -178,27 +281,28 @@ def estimates(
     found = compare.unit_estimates(key, "mean", *arms, covariate)
     if isinstance(found, Cell):
         return found
-    known, log, diff, notes = found
+    known, log, diff, notes, (one, other) = found
     known = replace(known, method="index")
     if index is None:
-        return known, log, diff, notes
-    gap, cross, base = index.weights_variance(pair, covariate)
-    errors = 0.0, math.sqrt(gap)
+        return known, log, diff, notes, (one, other)
+    # A fitted index's weights add error that the arms' plain errors leave out.
+    if index.units is not None:
+        known = replace(known, extra={})
+    weighed = index.weights_variance(pair, covariate)
+    errors = 0.0, math.sqrt(weighed[0])
     if log:  # at the estimated lift
-        (one,), (other,) = adjusted_means(arms, covariate, (name,))
-        lift = compare.as_float(other / one - 1)
-        total = exact_sum([gap, 2.0 * cross * lift, base * lift * lift])
-        errors = math.sqrt(max(total, 0.0)) / compare.as_float(other), errors[1]
+        lift = compare.as_float(other.value / one.value - 1)
+        errors = math.sqrt(at_lift(weighed, lift)) / compare.as_float(other.value), errors[1]
     # The errors of these users alone, which segments of one index are compared by.
     users = {USERS_DIFF_SE: diff.se, USERS_LOG_LIFT_SE: log and log.se}
-    known = replace(known, extra=users)
+    known = replace(known, extra={**known.extra, **users})
     if any(errors):
         df = cast(int, index.units) - len(weights) - 1
-        known = replace(known, extra=users | {WEIGHTS_DF: df})
+        known = replace(known, extra={**known.extra, WEIGHTS_DF: df})
         log, diff = log and _with_error(log, errors[0], df), _with_error(diff, errors[1], df)
         if log and log.se >= compare.UNRELIABLE:
             known, log = replace(known, reason="unreliable_lift"), None
-    return known, log, diff, notes
+    return known, log, diff, notes, (one, other)
 
 
 def _with_error(estimate: compare.Estimate, se: float, df: int) -> compare.Estimate:

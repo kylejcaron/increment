@@ -64,6 +64,11 @@ _TABLE = {
     ("se",): "the standard error of the effect; for a lift it is that of log(1 + lift)",
     ("log_lift_se",): "the standard error of log(1 + lift), the scale on which a lift is tested",
     ("diff_se",): "the standard error of the diff, in the metric's units",
+    ("control_se", "treatment_se"): "the standard error of each arm's plain average, rate or "
+    "ratio. A row tested once by Welch or exactly has them, with or without covariates, "
+    "unless its users are clustered; a look has them for a mean, a conversion or a ratio; "
+    "a long-term row has them only when its index scores a column and is not calibrated by a "
+    "slope, and a long-term look with an arm missing has none; other rows do not",
     ("df",): "the degrees of freedom of the test: the fewer, the wider the interval",
     ("role",): "what the metric is for: a primary or a guardrail decides, a secondary informs",
     (
@@ -111,11 +116,21 @@ _TABLE = {
     ("lift_reason",): "why the lift beside a tested difference is missing",
     # Of a long-term row: the part of its error that its own users make, and the index's weights.
     ("users_diff_se",): "the part of a long-term row's diff_se from this experiment's own users; "
-    "the rest comes from the index's weights, which every segment shares",
+    "the rest comes from the index's weights and any past experiments, which every segment shares",
     ("users_log_lift_se",): "the part of a long-term row's log_lift_se from this experiment's own "
-    "users; the rest comes from the index's weights, which every segment shares",
-    ("weights_df",): "the degrees of freedom of the index's weights; present only where the "
-    "weights add error to the row",
+    "users; the rest comes from the index's weights and any past experiments, which every segment "
+    "shares",
+    ("weights_df",): "the degrees of freedom of the error every segment shares, from the index's "
+    "weights and any past experiments; present only where there is one",
+    ("slope",): "how many times the index's effect the outcome's was in past experiments, by which "
+    "a long-term row is calibrated",
+    ("slope_se",): "the standard error of slope",
+    ("slope_df",): "the degrees of freedom of slope_se: the past experiments less one",
+    ("uncalibrated",): "a calibrated long-term row's effect without the past experiments, on the "
+    "scale the row shows",
+    ("uncalibrated_lower", "uncalibrated_upper"): "the ends of uncalibrated's interval",
+    ("beyond_checked",): "whether the change moved the index further than any checked one did in "
+    "its direction, by more than its own error explains",
     # Of a switchback
     ("units",): "how many units the comparison rests on",
     ("cycles",): "how many cycles these units ran, added up",
@@ -345,15 +360,17 @@ def on_prediction(result: "Result") -> list[str]:
         gap = row.extra.get("tipping_gap")
         concluding = ("better", "worse", "no_worse", "higher", "lower")
         judged = decision.arms.get(row.arm, decision).verdict != "not_evaluated"
-        if not (gap and judged and row.role in roles and row.finding in concluding):
+        if not (judged and row.role in roles and row.metric in predicted):
             continue
         arm = f"For {row.arm}, " if len(decision.arms) > 1 else ""
-        what = "treatment-to-control ratio" if row.scale == "lift" else "difference"
-        found.append(
-            f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's {what} "
-            f"is more than {way(gap, row.scale)} than the predicted one; "
-            f"{predicted[row.metric].past(row.scale, gap)}."
-        )
+        calibrated = row.extra.get("slope") is not None
+        if gap and row.finding in concluding:
+            past = predicted[row.metric].past(row.scale, gap, calibrated=calibrated)
+            what = "treatment-to-control ratio" if row.scale == "lift" else "difference"
+            found.append(
+                f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's "
+                f"{what} is more than {way(gap, row.scale)} than the predicted one; {past}."
+            )
     return found
 
 

@@ -16,8 +16,10 @@ from scipy import integrate, stats
 
 import increment as incr
 from increment.plan import Decision
+from increment.pool import pooled_mean
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
+from tests.surrogate_support import narrowest_half
 
 HET = incr.heterogeneity
 SAME = pytest.approx
@@ -123,7 +125,72 @@ def test_equal_segments_have_a_plain_interval_and_a_note():
     half = stats.norm.isf(0.025) * 0.5 / math.sqrt(3.0)
     assert (row.q, row.spread, row.finding) == (0.0, 0.0, "inconclusive")
     assert (row.pooled_lower, row.pooled_upper) == SAME((2.0 - half, 2.0 + half))
-    assert [note.code for note in found.notes] == ["equal_segments"]
+    assert [note.code for note in found.notes] == ["equal_segments", "pooled_by_errors"]
+
+
+def test_uneven_arms_are_pooled_by_units_as_metafor_pools_them():
+    """The numbers are metafor 4.8.0's on the same rows, with w = n_t n_c / (n_t + n_c):
+    rma(yi, vi, weights = w, method = "DL", test = "t")."""
+    table = pl.DataFrame(
+        {
+            "experiment": ["a", "b", "c", "d"],
+            "diff": [0.10, 0.25, -0.05, 0.40],
+            "diff_se": [0.08, 0.15, 0.05, 0.30],
+            "n_control": [9000, 4500, 18000, 900],
+            "n_treatment": [1000, 500, 2000, 100],
+        }
+    )
+    found = HET.test(table)
+    (row,) = (row for row in found.rows if row.scale == "diff")
+    expected = (0.0458333333333333, -0.219359135118454, 0.311025801785121)
+    assert (row.pooled, row.pooled_lower, row.pooled_upper) == SAME(expected, rel=1e-9)
+    assert "pooled_by_units" in [note.code for note in found.notes]
+
+
+def test_the_pooled_effect_weighs_by_units_only_where_counts_say_the_arms_are_uneven():
+    lifts = [0.10, 0.25, -0.05, 0.40]
+    errors = [0.08, 0.15, 0.05, 0.30]
+    control, treated = [9000, 1200, 18000, 900], [1000, 300, 2000, 100]
+
+    def asked_of(scale="diff", **columns):
+        table = pl.DataFrame({"experiment": ["a", "b", "c", "d"], **columns})
+        found = HET.test(table)
+        (row,) = (row for row in found.rows if row.scale == scale)
+        said = [note.code for note in found.notes if note.code.startswith("pooled_by")]
+        return (row.pooled, row.pooled_lower, row.pooled_upper), said
+
+    typed, said = asked_of(diff=lifts, diff_se=errors)
+    assert said == ["pooled_by_errors"]
+
+    even, said = asked_of(diff=lifts, diff_se=errors, n_control=control, n_treatment=control)
+    assert (even, said) == (typed, [])
+
+    # Two rows are uneven, opposite ways, and the sums are even: the sums decide.
+    mixed = {"n_control": [9000, 1000, 5000, 5000], "n_treatment": [1000, 9000, 5000, 5000]}
+    assert asked_of(diff=lifts, diff_se=errors, **mixed) == (typed, [])
+
+    by_units, said = asked_of(
+        "lift", lift=lifts, log_lift_se=errors, n_control=control, n_treatment=treated
+    )
+    size = [c * t / (c + t) for c, t in zip(control, treated, strict=True)]
+    mean = sum(w * math.log1p(lift) for w, lift in zip(size, lifts, strict=True)) / sum(size)
+    assert by_units[0] == SAME(math.expm1(mean), rel=1e-12)
+    assert said == ["pooled_by_units"]
+
+
+def test_unit_weights_and_shared_error_combine_as_the_closed_form():
+    """Weighted by units, with a shared error: the mean is the weighted mean, and the half width
+    adds the shared part in quadrature. The shared part has no df, so it takes the Normal's point."""
+    y, v = np.array([1.0, 2.0, 4.0]), np.array([0.04, 0.09, 0.16])
+    weights, shared = np.array([900.0, 90.0, 9.0]), np.array([0.1, 0.2, 0.3])
+    mean, lower, upper, _ = pooled_mean(y, v, 0.05, 0.05, shared, None, weights)
+    p = weights / 999.0
+    half = math.hypot(
+        stats.t.ppf(0.975, 2) * math.sqrt(float(np.sum(p**2 * (v + 0.05)))),
+        stats.norm.isf(0.025) * float(p @ shared),
+    )
+    centre = float(p @ y)
+    assert (mean, lower, upper) == SAME((centre, centre - half, centre + half), rel=1e-12)
 
 
 def test_a_lift_is_compared_as_a_ratio():
@@ -135,7 +202,7 @@ def test_a_lift_is_compared_as_a_ratio():
 
 @pytest.mark.parametrize("scale", ["lift", "diff"])
 def test_a_pooled_effect_holds_the_error_its_segments_share(scale):
-    """Weighted as the mean is, by the t of the index and not of the segments."""
+    """Weighted as the mean is, and joined with the error between the segments."""
     y, errors, shared = np.array([0.2, 0.5, 0.9]), [0.1, 0.3, 0.1], [0.3, 0.1, 0.0]
     given = {"lifts" if scale == "lift" else "diffs": np.expm1(y) if scale == "lift" else y}
     plain, row = (
@@ -145,7 +212,8 @@ def test_a_pooled_effect_holds_the_error_its_segments_share(scale):
     ends = np.array([[one.pooled_lower, one.pooled_upper] for one in (plain, row)])
     alone, half = np.ptp(np.log1p(ends) if scale == "lift" else ends, axis=1) / 2.0
     share = np.average(shared, weights=1.0 / (np.square(errors) + plain.spread**2))
-    assert half == SAME(math.hypot(alone, stats.t.isf(0.025, 9) * share))
+    own = alone / stats.norm.isf(0.025)  # which keeps the t of its two degrees of freedom
+    assert half == SAME(narrowest_half(own, math.inf, share, 9, 0.025), rel=1e-4)
 
 
 def test_a_pooled_effect_of_few_past_users_takes_the_t_of_the_index():
@@ -157,10 +225,10 @@ def test_a_pooled_effect_of_few_past_users_takes_the_t_of_the_index():
     result = analyzed(users, metrics=[incr.long_term(index)])
     scored = analyzed(index.score(users), metrics=[incr.mean("later_index")])
     own, alone = (one.rows[0].diff_se for one in (result, scored))
-    shared = stats.t.isf(0.025, 30 - 1 - 1) * math.sqrt(own**2 - alone**2)
+    shared = math.sqrt(own**2 - alone**2)
     row, _ = asked(result)
-    half = math.hypot(stats.norm.isf(0.025) * alone / math.sqrt(3.0), shared)
-    assert row.pooled_upper - row.pooled == SAME(half)
+    half = narrowest_half(alone / math.sqrt(3.0), math.inf, shared, 30 - 1 - 1, 0.025)
+    assert row.pooled_upper - row.pooled == SAME(half, rel=1e-4)
 
 
 def test_the_answer_in_words_warns_only_when_nothing_was_found():
@@ -189,6 +257,10 @@ def averaged(y, v, prior, what):
     return mean(lambda one: density(one) * what(one)) / mean(density)
 
 
+# `by_segment` gives shared errors 9 degrees of freedom; a Normal reference alone would be too sure.
+WIDER, SURER = (stats.t.isf(tail, 9) / stats.norm.isf(tail) for tail in (0.025, 0.05))
+
+
 def given_spread(y, v, k, spread):
     """Morris's mean, variance and weight of segment k. The mean of shared errors is k's own."""
     w = 1.0 / (np.array(v) + spread**2)
@@ -208,6 +280,7 @@ SETS = [
 def test_shrunk_effects_are_averages_over_the_spread(y, errors, prior, share):
     v, shared = [one**2 for one in errors], [share * one for one in errors[::-1]]
     _, segments = asked(by_segment(y, errors, shared=shared), prior_spread={"diff": prior})
+    shared = [WIDER * one for one in shared]
 
     def squared(spread, k):
         mean, var, _ = given_spread(y, v, k, spread)
@@ -303,7 +376,8 @@ def test_a_mean_at_or_near_zero_is_no_scale(control):
     assert "prior_spread={'diff': " in note.message
     assert found.rows[1].finding == "differs"
     own = HET.test(result, prior_spread={"diff": 60.0})
-    assert own.segments[2].shrunk is not None and not own.notes
+    assert own.segments[2].shrunk is not None
+    assert [note.code for note in own.notes] == ["pooled_by_errors"]
 
 
 def test_two_segments_pool_to_a_point_without_an_interval():
@@ -340,7 +414,8 @@ def test_the_level_is_the_results_own_unless_given():
 
 def test_two_levels_side_by_side_are_labelled():
     for own, codes in ((0.9, ["two_levels"]), (0.95, [])):
-        levels = {"confidence": [own] * 2}
+        even = [5000] * 2
+        levels = {"confidence": [own] * 2, "n_control": even, "n_treatment": even}
         found = HET.test(by_segment(lifts=[0.1, 0.2], errors=[0.1, 0.1], row=levels))
         assert {one.confidence for one in found.segments} == {own}
         assert [note.code for note in found.notes] == codes
@@ -404,9 +479,12 @@ def test_estimates_whose_squares_are_numbers_are_tested_as_any_other(size):
     assert chances[0] == SAME(chances[1])
 
 
-def test_estimates_too_far_apart_for_a_number_are_given_no_test():
-    for size, error in ((1e140, 1e-100), (1e100, 1e-60)):  # the mean has none; only Q has none
-        result = by_segment([size, -size, 0.0], [error] * 3)
+@pytest.mark.parametrize("uneven", [False, True])
+def test_estimates_too_far_apart_for_a_number_are_given_no_test(uneven):
+    """With unit weights the mean is finite where Q and the spread are not: all three are held."""
+    counts = {"n_control": [9000] * 3, "n_treatment": [1000] * 3} if uneven else {}
+    for size, error in ((1e140, 1e-100), (1e100, 1e-60), (1e160, 1.0)):
+        result = by_segment([size, -size, 0.0], [error] * 3, row=counts)
         row, _ = asked(result, prior_spread={"diff": 1.0})
         assert (row.finding, row.reason) == ("unavailable", "not_representable")
 
@@ -778,12 +856,13 @@ def test_large_counts_have_an_error_also_where_the_exact_test_gave_the_p_value()
 @pytest.mark.parametrize(("y", "errors", "prior"), SETS)
 def test_the_value_has_the_luck_of_choosing_taken_out(y, errors, prior, share):
     v, least, shared = [one**2 for one in errors], 0.04, [share * one for one in errors[::-1]]
-    own = np.add(v, np.square(shared))
+    own = np.add(v, np.square(np.multiply(SURER, shared)))
     found = HET.rollout(
         by_segment(lifts=np.expm1(y).tolist(), errors=errors, shared=shared),
         cost_lift=math.expm1(least),
         prior_spread=prior,
     ).rows[0]
+    shared = [SURER * one for one in shared]
 
     def luck(spread):
         total = 0.0
@@ -819,7 +898,7 @@ def test_the_chance_of_a_gain_by_segment(shared):
 
     def gains(spread, k):
         mean, var, _ = given_spread(y, v, k, spread)
-        share = given_spread(shared or [0.0] * 3, v, k, spread)[0]
+        share = SURER * given_spread(shared or [0.0] * 3, v, k, spread)[0]
         return stats.norm.sf(least, mean, math.hypot(math.sqrt(var), share))
 
     chances = [averaged(y, v, 0.3, lambda s, k=k: gains(s, k)) for k in range(3)]
@@ -867,7 +946,7 @@ def test_the_offset_is_from_the_centre_of_the_posterior():
         return (w * y).sum() / w.sum()
 
     result = by_segment(lifts=np.expm1(y).tolist(), errors=errors, shared=shared)
-    own = math.sqrt(np.mean(np.add(v, np.square(shared))))
+    own = math.sqrt(np.mean(np.add(v, np.square(np.multiply(SURER, shared)))))
     found = HET.rollout(result).rows[0]
     assert found.offset == SAME(-averaged(y, v, 0.3, centre) / own, rel=1e-6)
 
@@ -1113,6 +1192,20 @@ REFUSED = {
         "out_of_range",
         "users_log_lift_se",
     ),
+    "a slope with no degrees of freedom": (
+        lambda: HET.test(
+            pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "slope_df": 0.0})
+        ),
+        "out_of_range",
+        "slope_df",
+    ),
+    "a slope's error below zero": (
+        lambda: HET.test(
+            pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "slope_se": -0.1})
+        ),
+        "out_of_range",
+        "slope_se",
+    ),
     "weights with no degrees of freedom": (
         lambda: HET.test(
             pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "weights_df": 0.0})
@@ -1301,3 +1394,13 @@ def test_a_refusal_names_the_field_and_the_way_out(case):
     assert error.route
     for again in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
         assert str(again) == str(error)
+
+
+def test_an_empty_table_is_refused_with_a_reason_of_its_own():
+    """Repeated names and no rows both break the one-row-per-segment rule; the reason says which."""
+    with pytest.raises(incr.IncrementError) as empty:
+        HET.test(pl.DataFrame({"segment": [], "diff": [], "diff_se": []}))
+    with pytest.raises(incr.IncrementError) as repeated:
+        HET.test(pl.DataFrame({"segment": ["a", "a"], "diff": 1.0, "diff_se": 1.0}))
+    assert empty.value.code == repeated.value.code == "ambiguous_labels"
+    assert empty.value.reason and empty.value.reason != repeated.value.reason

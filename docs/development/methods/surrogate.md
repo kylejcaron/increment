@@ -78,11 +78,13 @@ The code applies the two-part rule twice (the arms, then the result with `w`), w
 
 **Under looks** (asymptotic method, [sequential.md](sequential.md) §2.2 and §3) the row is the index compared as a mean, and the three numbers are added to the three of its users' variance at that lift, `v(x) = V(1 + x) = (v0 + 2 v1 + v2) + 2 (v1 + v2) x + v2 x²`, where `v0`, `v1`, `v2` and `V(r)` are those of sequential.md §2.2, for the ratio `r = 1 + x`. The set is every lift with `(T − (1 + x) C)² ≤ K(N) · (v(x) + w(x))`, with `K(N)` the boundary at `N` users, unchanged. The history's error is one draw, fixed before the first user of the experiment arrived: it is the same at every look and does not shrink as users arrive, so it is added whole to the variance of each look. This is an approximation and not a proof: the boundary is that of the users' error, and the history's is taken inside it; §7 measures it. The draw is the same at every look; what it adds is `w(x)` at that look's movement of the columns. Where the change moves them, that part of the width stays as users arrive; where it moves none, the added part shrinks with the users' own. Where unequal arms are levelled, the weights' numbers come from the users kept. The index must be the same at every look; the plan's digest holds it.
 
+**A calibrated look** (§3). The three numbers go through `Slope.applied`, and the result is multiplied by `ρ² = (t_{ν, ℓ/2} / z_{ℓ/2})²`, with `ν` the narrowest reference of §3 at today's degrees of freedom infinite, and `ℓ/2` the tail the set is cut at: `ℓ` the level the row spends, for a member of a family the family's smallest, so that the evidence that selects a row and the interval cut afterwards agree.
+
 **Width at a look.** With `u = N/λ` at the expected `N`, the information there, the tuning solves `u − ln(1 + u) = −2 ln α`, and `K = (1 + 1/u) (ln(1 + u) − 2 ln α) = 1 + u`. At `α = 0.05`, `u = 8.212` and `K = 9.212`, against `1.960² = 3.841` for one readout: the set is `√(9.212 / 3.841) = 1.549` times as wide, for any metric with the same variance. `K(N)` is least at the expected `N`, so it is wider at every other number. At `α = 0.1` the factor is 1.68, at 0.01 it is 1.39.
 
 **Families.** A row with a role joins what a mean of that role joins: at one readout the `secondary` family for a secondary, and with `by=` under a false-discovery rate the family of the metrics with a role. A row without a role joins none at one readout, and with `by=` under a false-discovery rate a family of long-term rows alone. Under looks a secondary joins the family of secondaries; with `by=` under Bonferroni, the default, every metric of the plan, with a role or not, is in one family, each cell at its own level, so a long-term row beside other metrics can lower their level, from the third metric on at the default rates. `segment_correction="none"` makes no family and leaves each level as it is; `"fdr"` is refused.
 
-**Finding.** The method is `index`. A row has a level, a side, a p-value and a finding as a mean of its role does, checked or not; a primary or a guardrail adds to a verdict the sentence that it rests on a prediction. Without a role the finding of a tested row is `reported`, with no word of "higher" or "lower". Where `by=` selects rows under a false-discovery rate, long-term rows without a role are a family of their own: they conclude nothing, so beside the other metrics they would use up rejections that no claim shows, and change what those metrics claim.
+**Finding.** The method is `index`, or `calibrated_index` (§3). A row has a level, a side, a p-value and a finding as a mean of its role does, checked or not; a primary or a guardrail adds to a verdict the sentence that it rests on a prediction. Without a role the finding of a tested row is `reported`, with no word of "higher" or "lower". Where `by=` selects rows under a false-discovery rate, long-term rows without a role are a family of their own: they conclude nothing, so beside the other metrics they would use up rejections that no claim shows, and change what those metrics claim.
 
 **Full detail** adds `furthest_input` and `furthest_input_shift`: the input `j` with the largest `|m_cj − mean_j| / sd_j` against the past users' mean and standard deviation, and that ratio. It also adds `inputs_shift`, the joint shift: the square root of `δᵀΣ⁻¹δ − tr(Σ⁻¹C)/n_c − p/n`, floored at zero, with `δ` the control means less the past users' means, `Σ` the past users' covariance, `C` control's covariance, `n_c` control's users, `n` the past users and `p` the number of columns. It decides nothing.
 
@@ -113,7 +115,7 @@ Var = s²(y_i − (1 + r) I_i) / (I_c² n_c)
 
 It is the error of its users alone: every experiment of a check shares the weights, so their error would move all levels together. A check of other users (below) is one sample, and its level's error holds the weights' as well.
 
-**Over experiments**, one gap each, on each scale: the average with the Hartung and Knapp interval, the spread by DerSimonian and Laird, and Cochran's test of no spread, as the package pools segments ([heterogeneity.md](heterogeneity.md) §2 and §3; `increment/pool.py`). Arms of one experiment share a control, so pooling arms would count an experiment several times. Below three experiments nothing is pooled. A spread is stated as a size only where the test rejects; otherwise the experiments differ by no more than chance explains.
+**Over experiments**, one gap each, on each scale: the average with the Hartung and Knapp interval, the spread by DerSimonian and Laird, and Cochran's test of no spread, as the package pools segments ([heterogeneity.md](heterogeneity.md) §2 and §3; `increment/pool.py`). Uneven arms are weighted by their units, as [heterogeneity.md](heterogeneity.md) §3 says. Arms of one experiment share a control, so pooling arms would count an experiment several times. Below three experiments nothing is pooled. A spread is stated as a size only where the test rejects; otherwise the experiments differ by no more than chance explains.
 
 **The allowance for a new experiment** (`new_gap`, from four experiments on) is where a new experiment's gap may fall. With `m` the pooled average, `h` the half-width of its interval, `t = t_{α/2, k−1}` and `S̄` the spread's mean below,
 
@@ -121,15 +123,29 @@ It is the error of its users alone: every experiment of a check shares the weigh
 m ± sqrt(h² + t² · S̄)
 ```
 
-on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: [simulated](#the-checks-of-an-index), it held a further experiment's gap 0.92 to 0.99 of the time. Where the gaps are equal to rounding, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point.
+on the log scale for a lift, then `exp` less one. It is an allowance, not a 95% interval: [simulated](#the-checks-of-an-index), it held a further experiment's gap 0.92 to 0.99 of the time. Where the gaps are equal to rounding, the pool takes the normal width `z/√total` with no `t` (`pool.pooled_mean`), and `S̄` is zero, so the allowance is `m ± z·se` and not a point. The allowance pools by the gaps' errors whatever the arms' sizes: the weighting by units of the pooled gap is not carried into it.
 
 **The spread's mean** `S̄` is the mean of the spread's confidence distribution, `∫₀^∞ F_{k−1}(Q(t)) dt`, with `Q(t) = Σ r²/(v+t)`, `r` the residuals of the average and `F` the chi-square cdf (`spread_mean` in `increment/surrogate/slope.py`). With one residual per experiment and one variance `v`, it has the closed form `S̄ = E[(S/X − v)⁺]`, `S = Σ r²`, `X ~ χ²_{k−1}`. The integrand falls like `(S/t)^{(k−1)/2}`, so the integral ends only when `k − 1 > 2`: that is why four experiments are the fewest.
 
-**The slope** (`check.slope()`, in `increment/surrogate/slope.py`) is the outcome's effect against the index's, `b`, over the arms, each arm's index effect `x` and outcome effect `y` with its errors `s_x`, `s_y`. It weights each arm by its error plus the spread between experiments: a first slope, the spread moment-estimated at it, then the slope again with the weights that spread gives. It is learned only where the index moved beyond its own error: with `d = Σ w(x² − s_x²)`, the slope is learned when `d` exceeds `z_{α/2} · √(Σ_k p_k²)`, where `p_k` is experiment `k`'s share of the error of `d`, each arm's `w · √(2 s_x⁴ + 4 max(x² − s_x², 0) s_x²)`. The same ratio `d / √(Σ_k p_k²)` is then taken with each experiment left out in turn, and must exceed 1 each time: one experiment alone does not carry the move (`one_experiment_carries_it`). Otherwise the check says why. Its error leaves one experiment out at a time, `se² = (K − 1)/K · Σ_k (b₍₋k₎ − b̄)²`, and its interval is `b ± t_{α/2, K−1} · se`. The spread of the outcome about the line, `S̄`, is the allowance's integral over the arms' residuals about the line, each weighted by one over its experiment's number of arms. On the lift, `b` is a ratio of logs, so the line takes an index lift `ℓ` to `exp(b · log(1 + ℓ)) − 1`: at an index lift of 30% and a slope of 1.5 it gives 48%, not 45%. `held(arms, alpha)`, which only the print uses, counts the arms whose outcome lies inside the interval of the slope learned without their experiment, and how many arms it could not read. The row does not use the slope: its interval and verdict are unchanged.
+**The slope** (`check.slope()`, in `increment/surrogate/slope.py`) is the outcome's effect against the index's, `b`, over the arms, each arm's index effect `x` and outcome effect `y` with its errors `s_x`, `s_y`. It weights each arm by its error plus the spread between experiments: a first slope, the spread moment-estimated at it, then the slope again with the weights that spread gives. It is learned only where the index moved beyond its own error: with `d = Σ w(x² − s_x²)`, the slope is learned when `d` exceeds `z_{α/2} · √(Σ_k p_k²)`, where `p_k` is experiment `k`'s share of the error of `d`, each arm's `w · √(2 s_x⁴ + 4 max(x² − s_x², 0) s_x²)`. The same ratio `d / √(Σ_k p_k²)` is then taken with each experiment left out in turn, and must exceed 1 each time: one experiment alone does not carry the move (`one_experiment_carries_it`). Otherwise the check says why. Its error leaves one experiment out at a time, `se² = (K − 1)/K · Σ_k (b₍₋k₎ − b̄)²`, and its interval is `b ± t_{α/2, K−1} · se`. The spread of the outcome about the line, `S̄`, is the allowance's integral over the arms' residuals about the line, each weighted by one over its experiment's number of arms. On the lift, `b` is a ratio of logs, so the line takes an index lift `ℓ` to `exp(b · log(1 + ℓ)) − 1`: at an index lift of 30% and a slope of 1.5 it gives 48%, not 45%. `held(arms, alpha)`, which only the print uses, counts the arms whose outcome lies inside the interval of the slope learned without their experiment, and how many arms it could not read.
+
+**The calibrated row** (where a slope `b` is learned and the row has an estimate on the slope's scale; `Slope.applied`). With `C`, `T` the arms' mean index, and `e` the index's own effect, `log(T/C)` or `T − C`, of variance `S²` with the users' and the weights' error:
+
+```
+e' = b e        T' = C exp(b e)   or   C + b e
+H  = e² se_b² + spread²
+Var(e') = b² S² + H
+```
+
+`H` has Satterthwaite's degrees of freedom of its two parts, with `K − 1` for the slope's and `max((K − 1) (spread² / (spread² + v̄))², 1)` for the spread's, `v̄` the arms' noise averaged with the fit's weights. The row's degrees of freedom are the narrowest reference (below). The three numbers of the variance of `T − (1 + x) C` are carried to `T'` as to `p T + q C`, with `p = ∂T'/∂T` and `q = ∂T'/∂C`, and `H` is added to the gap (times `T'²` on the lift); the difference and the users' own errors follow from them. `weights_df` is Satterthwaite's of the weights' part of `b² S²` and `H`. Segments share that part (section 5). The row is `beyond_checked` where `e − 2S` is above the largest index effect of a checked arm, or `e + 2S` below the smallest, 0 counting as an arm; the result then carries that note for the metric, at one readout and at a look.
+
+**The narrowest reference** (`narrowest_df`, in `increment/numerics.py`). Satterthwaite's degrees of freedom of `b² S²` on today's `f` and `H` on its own `f_H` can fall towards 1 as `S` shrinks, and `t` then grows faster than the error falls: more users would widen the interval. An error larger than the users' own is always allowed, so with `h(d) = t_{ν(d)} · sqrt(b² S² + d + H)`, `ν(d)` Satterthwaite's of `sqrt(b² S² + d)` on `f` and `sqrt(H)` on `f_H`, the row takes, never above `f`, the `ν` at which the plain error has the half-width `min h(d)` over `d ≥ 0`. The minimum is taken over `d = H ·` (0 and 200 points from 10⁻³ to 10³, evenly apart in logs). It depends on the tail, so a row works it out at the test it is cut at. `H` leaves out `S² se_b²`, which the square of an estimated `e` holds on average already; so nothing in it moves with the number of users.
+
+**When no number of users settles it** (`slope_cannot_settle`, for a test against 0 on a calibrated row, while a row of its metric has no finding). With no error of the users, and `H` at an index effect `x` at either end of the checked arms' reach, the half-width is `h₀ = t_ν · sqrt(H)`, `ν` the narrowest reference; at a look, `s · h₀ / z` with `s² = K(N)` at the planned number of users. With `m = b x`, a finding at one readout or on the difference takes `|m| > h`; a look on the lift tests the set `exp(m) (1 ± h)`, and takes `|exp(−m) − 1| > h`. Where neither end gives one, no change as large as the checked ones, or smaller, can. The side of a one-sided test is not looked at, so there the note can be missing. At a look the note also says whether one readout may, by `h₀`: the weights' error is not in that limit, so it is no promise.
 
 **The tipping gap** (`tipping_gap`, in the long-term row) is how much the effect may differ before the row's interval reaches the null. Wherever the interval leaves out the null, it is taken from the shown end of the interval nearer the null: `(1 + null)/(1 + end) − 1` on the lift, `null − end` on the difference. The scale is the row's own when the null is 0, else the test's. It is empty where the interval holds the null, or no such end is shown.
 
-**On the row.** The note of a checked index and `print(index)` give the lifts' average and spread, the tenths count below from three experiments with two tenths to compare, and the arms beyond their own error. Under a verdict of a row that is `better`, `worse`, `no_worse`, `higher` or `lower`, the allowance is set beside the tipping gap `g`: it is enough to flip the finding where its lower end lies below `g < 0`, or its upper end above `g > 0`. The allowance is of average gaps, which can cancel across tenths. So where `u` of `m` experiments are uneven and `P(X ≥ u) < α` for `X` binomial `(m, α)`, a range that would not flip the finding says that the gap depends on the index. Short of that, with fewer than three experiments to compare by tenths, it says that too few can show whether the gap depends on it. The tail already allows for how few experiments there are, so it has no minimum of its own: 2 uneven of 2 counts, though the row's note gives counts from three.
+**On the row.** A calibrated row (above) says that its interval allows for the past experiments' gaps for a change of about their usual size, and whether the gap depends on the index, which the slope does not mend. What follows of a verdict is for the other rows. The note of a checked index and `print(index)` give the lifts' average and spread, the tenths count below from three experiments with two tenths to compare, and the arms beyond their own error. Under a verdict of a row that is `better`, `worse`, `no_worse`, `higher` or `lower`, the allowance is set beside the tipping gap `g`: it is enough to flip the finding where its lower end lies below `g < 0`, or its upper end above `g > 0`. The allowance is of average gaps, which can cancel across tenths. So where `u` of `m` experiments are uneven and `P(X ≥ u) < α` for `X` binomial `(m, α)`, a range that would not flip the finding says that the gap depends on the index. Short of that, with fewer than three experiments to compare by tenths, it says that too few can show whether the gap depends on it. The tail already allows for how few experiments there are, so it has no minimum of its own: 2 uneven of 2 counts, though the row's note gives counts from three.
 
 **Arms beyond their own error.** The share of arms with a lift gap for which `|gap| > z_{1−α/2} · se`, on the difference where no arm has a lift. The print, `print(index)` and the note of a checked index give the count, from one experiment on. About `α` of them should be, on average; arms of one experiment share a control, so the share varies more than for separate experiments. It needs no pooling.
 
@@ -175,7 +191,7 @@ digits, are the fitted ones: named as such, with no level.
 
 ## 5. What segments and summaries answer
 
-**Segments.** All rows of one metric share the weights' error. The test, the spread and `contrast` of `incr.heterogeneity` leave it out, as it cancels where segments move the same inputs; [limitations](../../limitations.md) say what that costs where they do not. A pooled effect, the shrunken effects and a roll-out hold it ([heterogeneity.md](heterogeneity.md) §3, §4 and §6). How often the 95% interval of the pooled lift held the true one, with four segments of one true effect, before that error was added and after:
+**Segments.** All rows of one metric share the weights' error, and calibrated rows the past experiments'. The test, the spread and `contrast` of `incr.heterogeneity` leave the shared error out, as it cancels where segments move the same inputs; [limitations](../../limitations.md) say what that costs where they do not. The slope's error does not cancel: the difference of two calibrated segments is the slope times the difference of their index effects. So the p-value of a calibrated test is the larger of Cochran's and the two-sided t test of `b / se_b` on `K − 1` against 0, and `contrast` adds `|difference| · se_b / |b|` to the users' error, with the narrowest reference (§3) of the two. A segment with no effect on the slope's scale, such as one whose index mean is not above 0, stays uncalibrated: beside calibrated ones it is left out of every comparison, on both scales, with the reason that its own row gives. A pooled effect, the shrunken effects and a roll-out hold the shared error ([heterogeneity.md](heterogeneity.md) §3, §4 and §6). How often the 95% interval of the pooled lift held the true one, with four segments of one true effect, before that error was added and after:
 
 | Experiment | Past users | Before | After | Width, before and after (points of lift) |
 |---|---|---|---|---|
@@ -189,9 +205,11 @@ digits, are the fitted ones: named as such, with no level.
 | | 2,000 | 0.914 | 0.993 | 0.87, 1.15 |
 | | 5,000 | 0.939 | 0.986 | 0.81, 0.94 |
 
+Since then the two parts are joined by one reference, and the width stayed within 0.1%: both formulas were worked out on the same 3,000 drawn sets of estimates, for 3, 4 and 10 segments, a shared error of 0.3, 1 and 3 times a pooled own one, and 500 and 5,000 past users.
+
 One standard error is at most 0.007. The usual effect is the one of §7; the large one is a difference of 0.6 in an outcome whose noise around the index is 6. The error matters where the experiment is large beside the history and the change moves the inputs far. Seed 0, 5,000 runs a row, at commits `ef2ea2799` and `2b2bc7ef2`, by [simulate_pooled_segments.py](https://github.com/kylejcaron/increment/blob/48d14d2e10ea526c7ee32ca8e4b092e066a9e141/scripts/simulate_pooled_segments.py).
 
-**A result's full-detail frame** holds the error of the users alone, `users_diff_se` and `users_log_lift_se`, and `weights_df` where the weights add error; `incr.heterogeneity` on it reads them and answers as on the result. A table without the columns gets `shared_error_unknown` on a long-term row, since it does not say how much error its rows share; `weights_error_left_out` is given where rows are compared by less than their whole error. Experiments of a table are compared and pooled by their whole errors, since they may come from separate indexes.
+**A result's full-detail frame** holds the error of the users alone, `users_diff_se` and `users_log_lift_se`, and `weights_df` where the weights or past experiments add error, and on a calibrated row `slope`, `slope_se` and `slope_df`; `incr.heterogeneity` on it reads them and answers as on the result. A table without the columns gets `shared_error_unknown` on a long-term row, since it does not say how much error its rows share; `weights_error_left_out` is given where rows are compared by less than their whole error. Experiments of a table are compared and pooled by their whole errors, since they may come from separate indexes.
 
 **Summaries.** A summary holds the sums of the columns of the index, not its weights, so it answers any index over the same columns, covariate and `missing=`. `incr.Summary.from_stats` holds one column and cannot.
 
@@ -199,7 +217,7 @@ One standard error is at most 0.007. The usual effect is the one of §7; the lar
 
 - How far the four conditions are from true: the change reaching the outcome only through the inputs, the weights being what moving a column does, the outcome being a line in them, and the experiment's users being like the past ones. A verdict on the row, at one readout or at a look, rests on them too.
 - The error of a model that scored a column, for a scored index.
-- The result of a check: the check never moves or widens a row.
+- What a check found, but for its slope: the gaps, their spread and the allowance move and widen no row, except that a calibrated row's interval takes in the slope's error and the spread of past experiments about it (section 3).
 
 ## 7. Simulation
 
@@ -463,8 +481,97 @@ Where every run agrees, the `±` shown is the error at a rate of 0.05.
 
 In *hidden-primary* the true loss is inside the margin, so a guardrail that clears is right; what misleads is a primary that says `better`: 0.268 and 0.282 of experiments of 16,000 users and 0.936 of 100,000 at one readout, and 0.074 to 0.094 and 0.684 to 0.718 at any of five looks. In *hidden-guardrail* the true loss is beyond the margin, and the guardrail cleared it in 0.336 to 0.348 at 16,000 users and 0.936 to 0.938 at 100,000 at one readout (0.098 to 0.110 and 0.678 to 0.752 at looks). More users make the wrong verdict more certain, not less.
 
+### The calibrated row
+
+How often the 95% interval of a row calibrated by a slope (section 3) holds the true long-term effect. Every past experiment and the new one have 16,000 users unless said otherwise, and the index is fitted on 5,000 past users. A change of the usual size is drawn as the past ones were. One readout was drawn 14,000 times for a right index, 3,000 for the experiments kept because they won, 1,000 for the unlike changes and about 5,000 for the rest; the looks 3,000 times. Seed 0; one standard error is at most 0.01 but in the table of unlike changes, where it is 0.02. Scripts: [one readout](https://github.com/kylejcaron/increment/blob/ef3d8d50a44243aac91242508a3faede19f33d92/scripts/simulate_calibration.py), [looks](https://github.com/kylejcaron/increment/blob/0cee2804a7e2229f1c6bd48279f503d42458cebb/scripts/simulate_calibrated_looks.py).
+
+In each table the first number is the calibrated row's and the second that of the index alone, on the same histories: those that taught a slope.
+
+**A right index.** Effects of the past experiments spread over twice their error.
+
+| Past experiments | Taught a slope | Held, usual change | Held, 2.5 times as large | Held, 25 times the users | Left out 0 with no effect | Found the usual change | Width over the index alone's, over waiting's |
+|---|---|---|---|---|---|---|---|
+| 4 | 0.26 | 0.994, 0.953 | 0.985, 0.950 | 0.998, 0.953 | 0.005, 0.048 | 0.102, 0.372 | 2.13, 1.59 |
+| 6 | 0.47 | 0.984, 0.950 | 0.977, 0.951 | 0.994, 0.951 | 0.010, 0.050 | 0.177, 0.371 | 1.51, 1.13 |
+| 12 | 0.85 | 0.979, 0.950 | 0.969, 0.951 | 0.992, 0.949 | 0.017, 0.049 | 0.257, 0.375 | 1.24, 0.93 |
+| 30 | 1.00 | 0.968, 0.949 | 0.964, 0.950 | 0.991, 0.949 | 0.030, 0.048 | 0.318, 0.374 | 1.11, 0.83 |
+
+Changed one at a time at 12 past experiments (effects all one way; three arms; sizes over a factor of 100; 500 or 200,000 past users; skewed spend; effects as large as their error, and four times), and at 100 past experiments, it held 0.964 to 0.984 for the usual change and left out 0 in 0.011 to 0.037 with no effect.
+
+**A wrong index.**
+
+| World | Past experiments | Held, usual change | Held, 25 times the users | Held, 2.5 times as large | Found the usual change |
+|---|---|---|---|---|---|
+| Weights confounded, effects one way | 12 | 0.978, 0.710 | 0.988, 0.093 | 0.958, 0.268 | 0.867, 0.924 |
+| Weights confounded, effects one way | 30 | 0.970, 0.710 | 0.992, 0.093 | 0.953, 0.268 | 0.900, 0.924 |
+| Weights confounded, effects both ways | 12 | 0.976, 0.624 | 0.975, 0.157 | 0.906, 0.324 | 0.633, 0.751 |
+| Weights confounded, effects both ways | 30 | 0.967, 0.624 | 0.975, 0.157 | 0.855, 0.324 | 0.687, 0.751 |
+| Weights confounded, 7 of 10 past changes without effect | 12 | 0.980, 0.819 | 0.982, 0.687 | 0.940, 0.716 | 0.298, 0.392 |
+| Weights confounded, 7 of 10 past changes without effect | 30 | 0.967, 0.819 | 0.980, 0.684 | 0.922, 0.717 | 0.338, 0.395 |
+| Every change also acts outside the columns, by 0.10 on average | 12 | 0.963, 0.486 | 0.971, 0.115 | 0.893, 0.527 | 0.670, 0.933 |
+| Every change also acts outside the columns, by 0.10 on average | 30 | 0.956, 0.486 | 0.960, 0.115 | 0.852, 0.527 | 0.748, 0.933 |
+| The same, by 0 on average | 12 | 0.969, 0.653 | 0.970, 0.182 | 0.961, 0.667 | 0.503, 0.933 |
+| The same, by 0 on average | 30 | 0.962, 0.653 | 0.953, 0.182 | 0.960, 0.667 | 0.621, 0.933 |
+| Users 30% above the past users' level | 12 | 0.977, 0.764 | 0.994, 0.056 | 0.965, 0.279 | 0.899, 0.931 |
+| Users 30% above the past users' level | 30 | 0.969, 0.764 | 0.994, 0.056 | 0.967, 0.279 | 0.918, 0.931 |
+
+**Past experiments kept because the index rose**, where the outcome moved by 1, 0.5 or 0 times what the index says.
+
+| Outcome | Past experiments | Held, usual change | Held, 25 times the users | Found the usual change |
+|---|---|---|---|---|
+| 1 | 4 | 0.994, 0.955 | 0.996, 0.946 | 0.107, 0.386 |
+| 1 | 12 | 0.977, 0.954 | 0.996, 0.946 | 0.286, 0.385 |
+| 1 | 30 | 0.970, 0.954 | 0.994, 0.946 | 0.335, 0.385 |
+| 0.5 | 4 | 0.997, 0.839 | 0.997, 0.310 | 0.034, 0.386 |
+| 0.5 | 12 | 0.992, 0.840 | 0.994, 0.309 | 0.138, 0.385 |
+| 0.5 | 30 | 0.985, 0.840 | 0.995, 0.309 | 0.217, 0.385 |
+| 0 | 4 | 0.999, 0.614 | 0.998, 0.164 | 0.001, 0.386 |
+| 0 | 12 | 0.996, 0.615 | 0.995, 0.164 | 0.004, 0.385 |
+| 0 | 30 | 0.995, 0.615 | 0.993, 0.164 | 0.005, 0.385 |
+
+**A change unlike the checked ones**, after 12 past experiments.
+
+| The new change | Held |
+|---|---|
+| Moves the outcome and not the columns; the checked ones moved both, one way | 0.927, 0.491 |
+| Moves the columns the other way than all the checked ones | 0.759, 0.484 |
+| More buyers, and repeat revenue down by 10%, which no checked change had moved | 0.453, 0.421 |
+| Repeat revenue alone down by 10% | 0.429, 0.419 |
+
+**At weekly looks.** The largest share of experiments in which the true lift was outside the interval at any of 15 looks, out to three times the planned number, where 0.05 is promised; over 5,000 and 50,000 past users (one of them for the last two worlds) and plans of 16,000 and 100,000 users.
+
+| World | Past experiments | No effect | Usual change | 2.5 times as large |
+|---|---|---|---|---|
+| A right index | 4 | 0.001, 0.017 | 0.001, 0.014 | 0.010, 0.022 |
+| A right index | 12 | 0.002, 0.014 | 0.004, 0.013 | 0.009, 0.015 |
+| A right index | 30 | 0.005, 0.015 | 0.006, 0.014 | 0.009, 0.014 |
+| A right index | 100 | 0.010, 0.015 | 0.006, 0.014 | 0.009, 0.014 |
+| Weights confounded, effects one way | 4 | 0.001, 0.018 | 0.004, 0.827 | 0.017, 0.955 |
+| Weights confounded, effects one way | 12 | 0.004, 0.018 | 0.004, 0.827 | 0.016, 0.955 |
+| Weights confounded, effects one way | 30 | 0.007, 0.018 | 0.007, 0.827 | 0.021, 0.955 |
+| Weights confounded, effects one way | 100 | 0.011, 0.018 | 0.010, 0.827 | 0.023, 0.955 |
+| Every change also acts outside the columns, by 0 on average | 4 | 0.000, 0.015 | 0.011, 0.761 | 0.016, 0.919 |
+| Every change also acts outside the columns, by 0 on average | 12 | 0.000, 0.015 | 0.010, 0.761 | 0.010, 0.918 |
+| Every change also acts outside the columns, by 0 on average | 30 | 0.000, 0.015 | 0.008, 0.761 | 0.008, 0.918 |
+| Every change also acts outside the columns, by 0 on average | 100 | 0.000, 0.015 | 0.009, 0.761 | 0.007, 0.918 |
+| Weights confounded, effects both ways | 4 | 0.000, 0.013 | 0.003, 0.734 | 0.023, 0.884 |
+| Weights confounded, effects both ways | 12 | 0.002, 0.013 | 0.006, 0.735 | 0.050, 0.885 |
+| Weights confounded, effects both ways | 30 | 0.003, 0.013 | 0.008, 0.735 | 0.079, 0.885 |
+| Weights confounded, effects both ways | 100 | 0.004, 0.013 | 0.008, 0.735 | 0.118, 0.885 |
+| A right index, skewed spend | 4 | 0.000, 0.005 | 0.001, 0.013 | 0.007, 0.026 |
+| A right index, skewed spend | 12 | 0.000, 0.007 | 0.004, 0.012 | 0.016, 0.027 |
+
+What falls short of 0.95:
+
+- **Much larger changes under a wrong index.** Where one column has too much weight, the distance from the line grows with the change, and the interval takes it to be the same at every size. Of the changes 2.5 times the usual size it held 0.85 to 0.94 in three worlds of six, and fewer after more past experiments, since the interval narrows and the distance does not. At looks it missed them in up to 0.118 of experiments, where 0.05 is promised.
+- **Changes unlike the checked ones.** Nothing in the past experiments shows how they differ.
+
+Rows tested at a smaller level, as one of five secondaries (0.01) or of ten segments (0.005), missed at looks in at most 0.006 of experiments for a change of the usual size.
+
+The guide's table comes from `validation/studies/surrogate_checks.py`, which draws the effects and their errors and no users. It is run again with `python -m validation surrogate_checks`.
+
 ## References
 
 - Athey, S., Chetty, R., Imbens, G. and Kang, H. Estimating Treatment Effects using Multiple Surrogates: The Role of the Surrogate Score and the Surrogate Index. arXiv 1603.09326.
 - Zhang, V., Zhao, M., Dimakopoulou, M., Le, A. and Kallus, N. Evaluating the Surrogate Index as a Decision-Making Tool Using 200 A/B Tests at Netflix. arXiv 2311.11922.
-- The pooled interval, the spread and the test of no spread (Hartung and Knapp; DerSimonian and Laird; Cochran) are derived in [heterogeneity.md](heterogeneity.md) §2 and §3.
+- The pooled interval, the spread and the test of no spread (Hartung and Knapp; DerSimonian and Laird; Cochran) are derived in [heterogeneity.md](heterogeneity.md) §2 and §3. Uneven arms are weighted by their units, as §3 says.

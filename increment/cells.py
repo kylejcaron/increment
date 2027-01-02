@@ -103,6 +103,8 @@ METHODS = {
     "order_statistic": "bounds on a quantile from the ordered values",
     "custom": "a statistic of your own",
     "index": "a surrogate index's arm means, with the error of its weights added",
+    "calibrated_index": "a surrogate index's arm means, moved by how much of the index's effects "
+    "past experiments showed",
     "paired_t": "the differences of each unit's two values, and Student's t",
     "wald": "an encouragement's effect on takers, or its uptake",
     "asymptotic": "a boundary that holds at every look, for many units",
@@ -119,18 +121,28 @@ METHODS = {
 # A long-term row's error from its own users, and the degrees of freedom of its index's weights:
 # full detail names them, so a table of estimates is answered as the result it came from.
 USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF = "users_diff_se", "users_log_lift_se", "weights_df"
+SLOPE = ("slope", "slope_se", "slope_df")  # of a calibrated one: what it was moved by
+UNCALIBRATED = ("uncalibrated", "uncalibrated_lower", "uncalibrated_upper")  # and what it was
 
 # The cautions a result can come with: the words of `Note.code`, beside those of REASONS, which are
 # used where a covariate is left out for one of them.
 NOTES = {
     "not_checked": "no past experiment has checked the surrogate index behind a row",
+    "slope_cannot_settle": "past experiments pin a surrogate index's slope down too poorly for more "
+    "users to give a finding",
+    "beyond_checked": "a change moved the index further than any checked one did in its direction, "
+    "so the interval may be too narrow: check the index on experiments of this size, or wait for the "
+    "outcome",
+    "differences_rest_on_slope": "segments of a calibrated long-term row differ only as far as the "
+    "slope differs from 0, so its own test bounds their p-value",
     "checked": "past experiments have checked the surrogate index behind a row, with its gap "
     "and its spread",
     "own_model_error_not_counted": "the error of the model that scored a column is not in the "
     "interval",
     "weights_error_left_out": "the test for a difference, the spread and "
     "`incr.heterogeneity.contrast` leave out the error that a long-term metric's rows share; where "
-    "segments move different inputs they find differences too often",
+    "segments move different inputs, or each strays from the index in its own way, they find "
+    "differences too often",
     "shared_error_unknown": "how much of their error long-term rows share could not be read from "
     "the table, so where one index read them all, pooled and shrunken effects and a rollout's "
     "chances can be too sure; for the segments of one experiment, give the result or its "
@@ -202,6 +214,10 @@ NOTES = {
     "no_spread": "an arm's units all have one value, and the other arm's spread stands in for theirs",
     "late_not_sequential": "a look gives no effect on takers",
     "equal_segments": "every segment has the same estimate",
+    "pooled_by_units": "one arm holds under 45% of the units, so the pooled effect weights each "
+    "segment by its units",
+    "pooled_by_errors": "a segment's units are not known, so the pooled effect may lean where one "
+    "arm is much smaller",
     "no_scale": "control's mean is unknown or near zero, so no difference has a typical size",
     "two_levels": "two intervals of a segment hold at different confidence",
 }

@@ -66,13 +66,12 @@ class Sums:
         query: Statement,
         asked: Sequence[SumRequest],
         *,
-        splits: Sequence[str],
         clustered: bool,
         uptake: str | None,
         units: object,
         cubed: bool = False,
     ) -> None:
-        self.query, self.asked, self.splits, self.cubed = query, asked, splits, cubed
+        self.query, self.asked, self.cubed = query, asked, cubed
         self.clustered, self.uptake = clustered, uptake
         self.means = self._means(units)
 
@@ -92,9 +91,9 @@ class Sums:
             found[f"mean_{name}"] = self.query.total(value) / value.count().nullif(0)
         return self.query.step("means", units.aggregate(**found))
 
-    def of(self, units: object, part: str) -> object:
-        """A row per group of arm, segments and day, with the sums of each request."""
-        keys = [f"value_{name}" for name in self.splits]
+    def of(self, units: object, part: str, splits: Sequence[str]) -> object:
+        """A row per group of arm, segments of `splits` and day, with the sums of each request."""
+        keys = [f"value_{name}" for name in splits]
         keys = ["arm", *keys, *(["date"] if "date" in units.columns else [])]
         used = self.query.step(f"{part}_used", self._used(units, keys))
         if self.clustered:

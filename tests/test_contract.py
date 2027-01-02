@@ -355,7 +355,9 @@ def ways(route, fill):
         choice = re.search("<one of ([^<>]*)>", way)
         for word in choice[1].split(", ") if choice else [""]:
             chosen = way.replace(choice[0], word) if choice else way
-            yield re.sub("<[^<>]*>", fill, re.sub("'<[^<>]*>'", "'z'", chosen))
+            for name in dict.fromkeys(re.findall("'<[^<>]*>'", chosen)):  # two names are two
+                chosen = chosen.replace(name, "'z'" if "'z'" not in chosen else "'z1'")
+            yield re.sub("<[^<>]*>", fill, chosen)
 
 
 def follow(way, function, given):

@@ -4,7 +4,6 @@ Section numbers are those of docs/development/methods/heterogeneity.md.
 """
 
 import math
-import sys
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import partial
@@ -13,14 +12,31 @@ from typing import Any, ClassVar, NamedTuple
 import narwhals as nw
 import numpy as np
 
-from increment.cells import NEVER_MEMBER, NOTES, USERS_DIFF_SE, USERS_LOG_LIFT_SE, WEIGHTS_DF, Note
+from increment.cells import (
+    NEVER_MEMBER,
+    NOTES,
+    SLOPE,
+    USERS_DIFF_SE,
+    USERS_LOG_LIFT_SE,
+    WEIGHTS_DF,
+    Note,
+)
 from increment.cells import REASONS as ROW_REASONS
 from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.numerics import critical
-from increment.pool import FEWEST, pooled_mean, shrink, spread_of
+from increment.numerics import critical, narrowest_df, p_value
+from increment.pool import (
+    ERRORS,
+    FEWEST,
+    UNEVEN,
+    estimate,
+    pooled_mean,
+    shrink,
+    spread_of,
+    unit_weights,
+)
 from increment.result import Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
 from increment.spec import DEFAULTS
@@ -59,7 +75,7 @@ class Difference:
     finding: str = "unavailable"  # "differs", or "inconclusive": no sign of it
     p_value: float | None = None  # were all effects equal
     spread: float | None = None  # standard deviation of the true effects; of their logs for a lift
-    pooled: float | None = None  # the mean effect of a segment, however many units it has
+    pooled: float | None = None  # the mean effect: rows weighted by error, or by units if uneven
     pooled_lower: float | None = None
     pooled_upper: float | None = None
     reason: str | None = None  # why a number is missing, a word of REASONS
@@ -196,7 +212,6 @@ KEYS = ("metric", "estimand", "arm")  # of a group of segments
 WORDS = (*KEYS, "segment", "method", "reason")
 # The notes of a result that say that a metric left units out.
 LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
-ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 # Where a row keeps the error of its own users, apart from one that all its metric's rows share.
 ALONE = {"lift": USERS_LOG_LIFT_SE, "diff": USERS_DIFF_SE}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
@@ -276,7 +291,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     if column in given:
         frame = frame.rename({column: "segment"})
     # Experiments may come from separate indexes, so their errors are compared whole.
-    shared = (*ALONE.values(), WEIGHTS_DF) if column == "segment" else ()
+    shared = (*ALONE.values(), WEIGHTS_DF, *SLOPE) if column == "segment" else ()
     held = [
         name
         for name in (*WORDS, *ENDS, *ERRORS.values(), *shared, *LEVELS, *COUNTS)
@@ -297,10 +312,10 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        floor = 0.0 if name == WEIGHTS_DF else -math.inf
+        floor = 0.0 if name in (WEIGHTS_DF, SLOPE[2]) else -math.inf
         read = label if name in WORDS else partial(check_number, name, above=floor)
         columns[name] = [None if gone else read(value) for value, gone in cells]
-    for name in (*ERRORS.values(), *ALONE.values()):
+    for name in (*ERRORS.values(), *ALONE.values(), SLOPE[1]):
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
     blank = {"metric": None, "arm": None}
@@ -311,7 +326,8 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
         rows.append(ResultRow(**blank | named, extra=extra))
     keys = {(row.metric, row.estimand, row.arm, row.segment) for row in rows}
     if not rows or len(keys) < len(rows) or None in columns["segment"]:
-        reason = f"each {column} has one row, with its name, for each metric, estimand and arm"
+        shape = f"each {column} has one row, with its name, for each metric, estimand and arm"
+        reason = "the table has no rows" if not rows else shape
         route = f"result=<the table with one row for each {column}>"
         refuse("ambiguous_labels", field=column, value=None, route=route, reason=reason)
     better = dict.fromkeys(row.metric for row in rows)
@@ -342,25 +358,18 @@ def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow
     for row in source.rows:
         if metric in (None, row.metric):
             found.setdefault((row.metric, row.estimand, row.arm), []).append(row)
-    return found
+    return {key: _of_one_kind(rows) for key, rows in found.items()}
 
 
-def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
-    """A segment's estimate and its variance; a lift's are those of the log ratio.
-
-    A row that keeps the error of its own users is compared by it: what the segments share cancels
-    in their differences where they move the same inputs.
-    """
-    if scale == "diff":
-        point = row.diff
-    elif _by_counts(row):
-        return _from_counts(row)
-    else:
-        point = None if row.lift is None or row.lift <= -1.0 else math.log1p(row.lift)
-    se = _error(row, scale)
-    if point is None or se is None or not sys.float_info.min <= se * se < math.inf:
-        return None
-    return point, se * se
+def _of_one_kind(rows: list[ResultRow]) -> list[ResultRow]:
+    """The rows, without the effect of one that could not be calibrated where others are: an index's
+    own effect is not compared with predicted ones. Its reason stays."""
+    if _slope_of(rows) is None:
+        return rows
+    return [
+        replace(row, **dict.fromkeys(ENDS)) if row.extra.get(SLOPE[0]) is None else row
+        for row in rows
+    ]
 
 
 def _error(row: ResultRow, scale: str) -> float | None:
@@ -377,24 +386,6 @@ def _shared(row: ResultRow, scale: str) -> float:
     return math.sqrt(max(own - alone, 0.0)) * math.sqrt(own + alone)
 
 
-def _by_counts(row: ResultRow) -> bool:
-    """Whether the exact test gave the row, so that its lift has no error."""
-    return row.log_lift_se is None and row.method == "exact"
-
-
-def _from_counts(row: ResultRow) -> tuple[float, float] | None:
-    """The exact test gives no error, so that of large counts stands in for it here."""
-    x_c, n_c, x_t, n_t = (
-        *(row.successes_control, row.n_control),
-        *(row.successes_treatment, row.n_treatment),
-    )
-    if not (x_c and n_c and x_t and n_t):
-        return None
-    log = math.fsum((math.log(x_t), -math.log(n_t), -math.log(x_c), math.log(n_c)))
-    variance = math.fsum((1.0 / x_t, -1.0 / n_t, 1.0 / x_c, -1.0 / n_c))
-    return (log, variance) if variance > 0.0 else None
-
-
 @dataclass(frozen=True, slots=True)
 class _Siblings:
     """The segments of one metric, estimand and arm on one scale."""
@@ -409,7 +400,7 @@ class _Siblings:
 
     @classmethod
     def of(cls, key: tuple, rows: list[ResultRow], scale: str) -> "_Siblings":
-        found = [(row, _estimate(row, scale)) for row in rows]
+        found = [(row, estimate(row, scale, _error(row, scale))) for row in rows]
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
         shared = np.array([_shared(row, scale) for row, _ in used])
@@ -442,7 +433,7 @@ def _why_lost(row: ResultRow, scale: str) -> str:
 
 def _unread(row: ResultRow) -> bool:
     """Whether a long-term row does not say which part of its error its users make."""
-    return row.method == "index" and any(
+    return row.method in ("index", "calibrated_index") and any(
         getattr(row, ERRORS[scale]) is not None and row.extra.get(ALONE[scale]) is None
         for scale in ALONE
     )
@@ -520,9 +511,15 @@ def test(
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
         notes += [note for note in _small(key, members, source.word) if note not in notes]
+        if _slope_of(members):
+            message = (
+                f"these rows are calibrated by a slope, and the {source.word}' effects differ only "
+                "if it differs from 0: a p-value is the larger of Cochran's and the slope's own"
+            )
+            notes.append(Note("differences_rest_on_slope", message, key[0], key[2]))
         for scale in SCALES:
             group = _Siblings.of(key, members, scale)
-            row, equal = _difference(group, scale, alpha)
+            row, equal, weighting = _difference(group, scale, alpha)
             rows.append(row)
             prior = _prior(group, scale, priors)
             segments += _effects(group, scale, alpha, prior)
@@ -532,6 +529,10 @@ def test(
                 message = f"on {scale}, the {source.word}' estimates are equal to rounding"
                 details = {"scale": scale}
                 notes.append(Note("equal_segments", message, key[0], key[2], details=details))
+            if weighting is not None:
+                note = _weighting_note(weighting, key, source.word)
+                if note not in notes:
+                    notes.append(note)
         summary.append(f"{group.name}: {_in_words(rows[-2:], source.word)}")
     if any(one.confidence not in (None, 1.0 - alpha) for one in segments):
         message = (
@@ -589,21 +590,61 @@ def _no_scale(key: tuple) -> Note:
     return Note("no_scale", message, key[0], key[2])
 
 
+def _widened(group: _Siblings, tail: float) -> np.ndarray:
+    """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
+    wider = []
+    for row, error in zip(group.used, group.shared, strict=True):
+        df = row.extra.get(WEIGHTS_DF, math.inf)  # no wider than any larger error would be
+        wider.append(critical(tail, narrowest_df(0.0, math.inf, error, df, tail)))
+    return group.shared * wider / critical(tail, None)
+
+
+def _slope_of(rows: Iterable[ResultRow]) -> list[float] | None:
+    """The slope these rows are calibrated by, its error and that error's degrees of freedom."""
+    held = ([row.extra.get(name) for name in SLOPE] for row in rows)
+    return next((one for one in held if None not in one), None)
+
+
+def _weighting_note(code: str, key: tuple, word: str) -> Note:
+    """What a pooled effect of uneven arms, or of arms of unknown size, rests on."""
+    if code == "pooled_by_units":
+        message = (
+            f"one arm holds under {UNEVEN:.0%} of the units of the {word}, so the pooled effect "
+            "weights each by its units and not by its error"
+        )
+    else:
+        message = (
+            f"not all {word} have n_control and n_treatment, so the pooled effect weights each by "
+            "its error, which leans where values are skewed and one arm is much smaller: give "
+            "n_control and n_treatment and the package checks it"
+        )
+    return Note(code, message, key[0], key[2])
+
+
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
-def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference, bool]:
-    """The test on one scale, and whether the estimates are all equal."""
+def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference, bool, str | None]:
+    """The test on one scale, whether the estimates are all equal, and the note that the pooled
+    effect's weights call for.
+    """
     known = {**group.key, "scale": scale, "segments": len(group.y), **group.lost}
     if len(group.y) < 2:
-        return Difference(**known, reason="too_few_segments"), False
+        return Difference(**known, reason="too_few_segments"), False, None
     found = spread_of(group.y, group.v, alpha)
-    # One index serves all rows of a metric; a row that its weights add nothing to holds no df.
-    df = next((row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), None)
-    *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df)
-    if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
-        return Difference(**known, reason="not_representable"), False
+    weights, counted = unit_weights(group.used)
+    # The fewest of the shared error; a row that holds none has none.
+    df = min((row.extra[WEIGHTS_DF] for row in group.used if WEIGHTS_DF in row.extra), default=None)
+    *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha, group.shared, df, weights)
+    # Unit weights can leave the mean finite where Q or the spread is not.
+    if not all(map(math.isfinite, (pooled[0], found.q, found.tau2))):
+        return Difference(**known, reason="not_representable"), False, None
     (pooled, *ends), reason = _shown(pooled, scale)
     if len(group.y) < FEWEST:
         ends, reason = (None, None), "interval_needs_three_segments"
+    if held := _slope_of(group.used):
+        # Differences of calibrated effects are the slope times those of the index.
+        slope, se, slope_df = held
+        own = p_value(slope / se, slope_df, "two-sided") if se else float(not slope)
+        found = found._replace(p_value=max(found.p_value, own))
     known |= {"spread": math.sqrt(found.tau2), "i2": found.i2}
     known |= {"i2_lower": found.i2_lower, "i2_upper": found.i2_upper}
     if group.lost["lost_to_outcomes"]:
@@ -620,7 +661,8 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
         confidence=1.0 - alpha,
         reason=reason,
     )
-    return row, not varies
+    weighting = "pooled_by_units" if weights is not None else None
+    return row, not varies, weighting if counted else "pooled_by_errors"
 
 
 def _shown(values: Iterable[float], scale: str) -> tuple[list[float | None], str | None]:
@@ -639,7 +681,8 @@ def _effects(
     drawn, reason, z = {}, "too_few_segments", critical(alpha / 2.0, None)
     if len(group.y) > 1:
         reason = "no_scale" if prior is None else "not_integrated"
-        if prior is not None and (found := shrink(group.y, group.v, group.shared, prior)):
+        shared = _widened(group, alpha / 2.0)
+        if prior is not None and (found := shrink(group.y, group.v, shared, prior)):
             for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
                 half = z * math.sqrt(variance)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
@@ -764,12 +807,12 @@ def contrast(
             allowed = list(rows) if len(rows) <= SHOWN else None
             route = one_of(name, list(rows))
             refuse("invalid_option", field=name, value=value, allowed=allowed, route=route)
-        one = _estimate(found, scale)
+        one = estimate(found, scale, _error(found, scale))
         if one is None:
             why = _why_lost(found, scale)
             reason = {**ROW_REASONS, **REASONS}.get(why)
             route = f"{name}=<a segment with an estimate>"
-            if scale == "lift" and _estimate(found, "diff"):
+            if scale == "lift" and estimate(found, "diff", _error(found, "diff")):
                 route = "scale='diff'"
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
         pair.append(one)
@@ -778,8 +821,15 @@ def contrast(
         reason = "a segment does not differ from itself"
         refuse("conflicting_option", field="against", value=against, route=route, reason=reason)
     (one, var_one), (other, var_other) = pair
-    apart, se = one - other, math.sqrt(var_one + var_other)
-    half = critical(alpha / 2.0, None) * se
+    apart, se, df = one - other, math.sqrt(var_one + var_other), None
+    sides = (rows[label(segment)], rows[label(against)])
+    if held := _slope_of(sides):
+        # The slope's relative error moves the difference as a whole.
+        slope, slope_se, slope_df = held
+        more = abs(apart) * slope_se / abs(slope) if slope else 0.0
+        df = narrowest_df(se, math.inf, more, slope_df, alpha / 2.0)
+        se = math.hypot(se, more)
+    half = critical(alpha / 2.0, df) * se
     (effect, lower, upper), lost = _shown((apart, apart - half, apart + half), scale)
     if lost:
         route = "alpha=<a larger level>, or the metric in larger units"
@@ -793,9 +843,7 @@ def contrast(
         effect_lower=lower,
         effect_upper=upper,
         confidence=1.0 - alpha,
-        notes=tuple(
-            _small(key, (rows[label(segment)], rows[label(against)]), omit="shared_error_unknown")
-        ),
+        notes=tuple(_small(key, sides, omit="shared_error_unknown")),
     )
 
 
@@ -868,7 +916,7 @@ def rollout(
 
 def _scale(members: Iterable[ResultRow]) -> str:
     """The scale to weigh effects on that cost nothing."""
-    return "lift" if any(_estimate(row, "lift") for row in members) else "diff"
+    return "lift" if any(estimate(row, "lift", _error(row, "lift")) for row in members) else "diff"
 
 
 def _costs(given: Mapping[str, object], names: set[str | None]) -> dict[str | None, tuple]:
@@ -929,7 +977,8 @@ def _rollout(
 ) -> tuple[Rollout, list[RolloutSegment], dict[str, float]]:
     """The price of the segments beyond the cost; every segment; and the chances of those beyond."""
     least = math.log1p(cost) if scale == "lift" else cost
-    own = group.v + group.shared * group.shared
+    shared = _widened(group, 1.0 - SURE)  # of the chance that decides
+    own = group.v + shared * shared
     clears = group.y > least
     row = Rollout(
         **group.key,
@@ -944,7 +993,7 @@ def _rollout(
         row = replace(row, reason="too_few_segments")
     elif prior is None:
         row = replace(row, reason="no_scale")
-    elif not (found := shrink(group.y, group.v, group.shared, prior, at=least)):
+    elif not (found := shrink(group.y, group.v, shared, prior, at=least)):
         row = replace(row, reason="not_integrated")
     if found:
         names = [one.segment for one in group.used]

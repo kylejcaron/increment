@@ -219,10 +219,10 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
             x = known[metric.covariates[0]]
             shared = float(_slope(metric, list(sums.values()), Fraction(found["average"])))
             bottom = known[metric.denominator].mean() if metric.kind == "ratio" else 1.0
-            left = score - _centred(x) * (shared / bottom)
-        skewness = None if metric.kind == "conversion" else _skewness(left)
-        df = _settled(found["average"], score, left, skewness)
-        found |= {"skewness": skewness, "pilot": replace(found["pilot"], df=df)}
+            left = score - centred(x) * (shared / bottom)
+        skew = None if metric.kind == "conversion" else skewness(left)
+        df = settled(found["average"], score, left, skew)
+        found |= {"skewness": skew, "pilot": replace(found["pilot"], df=df)}
     found |= _shares(metric, control, found, summary or table, waiting)
     return found | ({"uptake": _uptake(table, control)} if uptake is not None else {})
 
@@ -246,18 +246,18 @@ def _of_sums(
     if math.isnan(arms[control].c2[0][0]):
         _refuse_pilot(metric, "data", REASONS["unknown_spread"])
     found = _unclustered(metric, control, arms)
-    skewness = None if metric.kind == "conversion" else _of_cubes(metric, control, arms, cubes)
-    if skewness is not None:
+    skew = None if metric.kind == "conversion" else _of_cubes(metric, control, arms, cubes)
+    if skew is not None:
         pilot = found["pilot"]
-        df = max(min(pilot.df, pilot.units / max(skewness**2, 1e-9)), 1.0)
-        found |= {"skewness": skewness, "pilot": replace(pilot, df=df)}
+        df = max(min(pilot.df, pilot.units / max(skew**2, 1e-9)), 1.0)
+        found |= {"skewness": skew, "pilot": replace(pilot, df=df)}
     return found | _shares(metric, control, found, summary)
 
 
 def _of_cubes(
     metric: Metric, control: str, arms: Mapping[str, Moments], cubes: Mapping[str, Cubes]
 ) -> float | None:
-    """What `_skewness` is of the scores, from the sums of products of three residuals.
+    """What `skewness` is of the scores, from the sums of products of three residuals.
 
     A score is a weighted sum of the columns, whose cube those products give. None: not summed, or
     past what a float holds.
@@ -420,12 +420,12 @@ def _values(metric: Metric, table: UnitTable, control: str) -> dict[str, np.ndar
 def _score(metric: Metric, average: float, known: Mapping[str, np.ndarray]) -> np.ndarray:
     """What each unit adds to the average over the others; of a ratio, by the delta method."""
     if metric.kind != "ratio":
-        return _centred(known[metric.outcome])
+        return centred(known[metric.outcome])
     below = known[metric.denominator]
-    return _centred((known[metric.outcome] - average * below) / below.mean())
+    return centred((known[metric.outcome] - average * below) / below.mean())
 
 
-def _centred(values: np.ndarray) -> np.ndarray:
+def centred(values: np.ndarray) -> np.ndarray:
     """The values about their mean, twice: far from 0 the first mean is off by its rounding."""
     values = values - values.mean()
     return values - values.mean()
@@ -460,19 +460,19 @@ def _differ(values: np.ndarray, size: float | None = None) -> bool:
     if not largest:
         return False
     level = abs(float((values / largest).mean())) if size is None else size / largest
-    return float(_centred(values / largest).std()) > ALIKE * level
+    return float(centred(values / largest).std()) > ALIKE * level
 
 
 def _mean_square(values: np.ndarray) -> float:
     return float(np.mean(values * values))
 
 
-def _skewness(left: np.ndarray) -> float:
+def skewness(left: np.ndarray) -> float:
     left = left / math.sqrt(_mean_square(left))
     return round(float(np.mean(left**3)), 9)  # the order of the rows changes the last digits
 
 
-def _settled(average: float, score: np.ndarray, left: np.ndarray, skewness: float | None) -> float:
+def settled(average: float, score: np.ndarray, left: np.ndarray, skewness: float | None) -> float:
     """`Pilot.df`, from how much each unit moves the variance over the squared average; `left` is what
     the covariates leave of the scores.
 

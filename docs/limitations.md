@@ -68,6 +68,8 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 - The test for a difference between segments takes each segment's error as known. With ten segments of 5 users an arm it finds a difference in 16.5% of experiments that have none.
 - A segment must be known before the experiment. A split by something the treatment changed compares unlike users.
 - Few segments hide real differences.
+- Where one arm is much smaller, the pooled effect of lifts still reads a little low over a hundred or more segments or experiments: with 1,600 control and 400 treated users in each of 100, its 95% range held the truth in 92% of simulated sets.
+- A typed table without `n_control` and `n_treatment` weights each row by its error. With skewed values and 9,000 control against 1,000 treated users a row, the pooled effect's 95% range then held the truth in 87% of sets at 10 rows and 11% at 100.
 
 ### Days and windows
 
@@ -80,7 +82,7 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 - The shares of the arms must stay the same. In 1,000 simulated rollouts from 2% to 25% treated, without an effect but with a metric that grew, every one was called different. A clear change of shares blocks; a small one goes unseen.
 - Earlier values must not change. A look is refused when they did.
 - On Snowflake, BigQuery and other warehouses a later look from a log can be refused as `changed_look` though no user changed. The warehouse can add a user's rows in another order, and a total of amounts with fractions or refunds, or an average, can then differ in its last digits. Totals of whole numbers, such as cents, are safe there. On DuckDB and PostgreSQL a user's amounts are added in the order of their values, so this cannot happen. A table of your own with one row per user is read as given: its totals must be the same at every look.
-- `"exact"` holds at every look. `"asymptotic"` does not have that proof: it kept to 5% in the simulated cases from 20 users an arm, and to 5.5% where the arms lie otherwise than planned. It takes one treatment arm.
+- `"exact"` holds at every look. `"asymptotic"` does not have that proof: it kept to 5% in the simulated cases from 20 users an arm, and to 5.5% where the arms lie otherwise than planned.
 - With skewed values in unequal arms it leaves users of the larger arm out, so it is slow. A revenue that is zero for 90% of users, halved in a 5% canary, was seen within 5,000 users in 7 of 100 runs.
 - There is no guard for a job that writes one arm more than a day late.
 
@@ -105,13 +107,14 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 
 ### Two rankers in one list
 
-- It names a winner, not an effect size. The lift is of what users chose in the merged list, not of what a rollout would change, so there is no margin and no guardrail.
+- It names a winner, not an effect size. The lift is of what users chose in the merged list, not of what a rollout would change, so there is no margin and no guardrail. In [simulations](guides/interleaving.md#how-it-was-checked) two rankers that shared 9 of 10 results showed a clear lift of 6.8%, where a rollout would have given 0.8%.
 - A merge takes items from each list one by one. What a ranker does with the list as a whole, such as variety or layout, is lost.
 - Side by side, a small difference between rankers can look large: users pick between items next to each other.
 - A slow ranker is not seen, since each user waits for both. A group kept on the present list alone can show a much slower one.
 - A winner here can lose an A/B test, as the two ask different questions. Confirm a change that matters with an ordinary experiment.
-- A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item.
+- A choice the user would have made anyway, such as ordering the usual again by clicking it, is credited to whoever placed the item. Such choices do not fall evenly: they favour the ranker that draws more clicks. See [before you trust a win on orders](guides/interleaving.md#before-you-trust-a-win-on-orders).
 - Amounts such as order value are not meant to be read. The check for whole numbers stops an amount with decimals, not one in whole cents, and a few large values can make a difference look sure. Compare a yes or no column, such as "bought".
+- The check of `first_picks` sees an unfair page. It does not see clicks lost for one ranker's items only, or credited to the wrong ranker, and either can name a false winner. Compare the present ranker [with itself](guides/interleaving.md#check-the-setup-first) first.
 
 ### Not randomized
 
@@ -160,7 +163,10 @@ What a check cannot show:
 - Anything about changes unlike those checked, or experiments picked for how they came out.
 - An index fitted on users of an experiment it is then checked on: the gap comes out too small, and nothing catches it.
 - A clean check of few or small experiments shows little; read the interval of the gap.
-- A slope from the past experiments (`check.slope()`) is learned from four or more of them, and only where the index moved beyond its own error and no one experiment alone carried the move; its interval is wide where few experiments moved it, and held the true slope a little less often than its 95%: in a simulation in 93% of histories of four experiments, and in 89% of those of six whose errors differed up to tenfold. The row does not use it, so its interval and verdict are unchanged.
+- A slope from the past experiments (`check.slope()`) is learned from four or more of them, and only where the index moved beyond its own error and no one experiment alone carried the move; its interval is wide where few experiments moved it, and held the true slope a little less often than its 95%: in a simulation in 93% of histories of four experiments, and in 89% of those of six whose errors differed up to tenfold. The row is calibrated by it all the same. A slope known poorly can give no finding for a change no larger than the checked ones, however many users there are, at a look sooner than at one readout (`slope_cannot_settle`). At looks a calibrated row kept its promise for changes of the usual size and fell short for much larger ones ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#the-calibrated-row)). The interval allows for a change of about the usual size of the checked ones; a larger one can be off by more, inside the checked range too, where the index's columns have different slopes. The test for a difference between segments holds the slope's own test, and `contrast` its error.
+- A calibrated row of few past experiments finds little: with a right index it found an effect in 10% of simulated experiments after four of them and in 26% after twelve, where the index alone found one in 39% and 37%. After four it was also wider than waiting for the outcome would have been ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#the-calibrated-row)).
+- A calibrated row is not shown to hold for changes much larger than the checked ones. With a wrong index and a change 2.5 times the usual size, its 95% interval held the truth in 90% of simulated experiments after twelve past ones, and in 85% after thirty ([how well it does](guides/long-term.md#calibrated-on-past-experiments)). More past experiments narrow the interval and do not mend this, at one readout or at looks.
+- Nor for a new kind of change. Where one cut repeat revenue, which no checked change had touched, it held the truth about as seldom as the index alone.
 - A slope is a line through zero, learned from the experiments given; kept because the index rose, they teach one nearer to 1 than the truth for an index of `fit`, and for a scored column one toward what the score and the outcome show among users of one arm; it says nothing about changes much larger than the checked ones or of another kind.
 - A failed condition apart from a small history, since the fitted weights' own error is a gap too.
 - Gaps with heavy tails, which the average's interval takes as Normal.
@@ -191,6 +197,25 @@ What a check cannot show:
 ### Saved files
 
 - A saved plan holds when it was written, and a result says whether it was made with one. The files say so; they do not prove it. Anyone who can write the folder can change them.
+
+### Track record
+
+- Launched changes are assumed to add up without overlap, each unit counted once over the metric's window and nothing later. The total depends on it.
+- The record does not check that results measure a metric of one name the same way. A 7-day and a 28-day read of one metric are averaged without a word.
+- Under ten experiments the average is noisy (the note `few_experiments` says so), and the forecast and the total lean on the model's assumptions.
+- The total's 95% range held 86.5% of the time with a few very large effects at 100 experiments and arms of 9,000 : 1,000, against 95% stated. Its ends are a Normal summary of the sum, given the model's settings, so they are close to, but not equal to, the ends from integrating the model exactly. In the same programmes the truth lay above the range in 13.5% and below it in 0%, so when the range misses, the total understates what the launches added; in none of the programmes with a launch did the whole range lie above the truth. Widening the model's prior did not remove it; the cause is not known.
+- With 100 experiments, alike effects and arms of 9,000 and 1,000 units, the next difference held 94.5% of the time, and the average lift held 93.0%, against 95% stated. The note `small_arms` names each such experiment.
+- A pooled effect has no correction for experiments with looks (`monitored`), so `record.estimates()` leaves them out.
+- A long-term metric (`shared_index`) is not read. The record reads randomized experiments, with or without looks, and switchbacks. An encouragement or interleaved design (`other_design`) measures another effect than giving the change to everyone, so it is left out. A result that is not of a randomized experiment (`not_randomized`), such as an observational one, is left out too.
+- A record as of a day reads each experiment as last saved before that day, so a later save does not change an earlier record. An experiment first saved after that day is missing from it (`no_run`).
+- An experiment with looks, or with a covariate and uneven arms, needs arm averages, arm errors and counts. An earlier release did not save these, so the experiment is left out with `no_plain_estimate`. Analysing it again and saving the new run under the same name brings it back; a record as of a day before that save still leaves it out.
+- An experiment with looks enters the track record's averages as measured, with no correction for stopping at a look. Such an average can look better than the truth when the experiments stopped at a good look, and the record does not correct it. In the simulation, with 30% of 30 experiments looked at up to five times, the average difference held 95.0% of the time, against 95% stated; the study measures only that average, in that one setting.
+- A lift is left out where an arm's average is too close to zero for its noise (`unreliable_lift`). That holds for an experiment estimated with a covariate too, even where its own lift looks precise.
+- The range of an average lift is not widened for skew, and no note flags skewed arms. Where an experiment's arm errors are known, each lift loses the first part of its lean; what is left is not measured. A clustered experiment has a lift but no error on the log scale, so the record cannot average it (`no_error_on_scale`); a switchback has no lift it can average. Each counts on its difference alone; a switchback's `units` are the windows the launch reached, not users, since its difference is per window. A percentile has a lift but no difference, so its lift is averaged and it never counts in the total. A result saved by an earlier release without arm errors is averaged without that correction.
+- One experiment without arm counts, such as a switchback, in `record.estimates()` makes `incr.heterogeneity.test` weight every experiment's difference by its error, also those with uneven arms. It has no lift, so the pooled lift is not affected. Filter it out to weight the other differences by their units.
+- The simulation covered a heavily skewed mean only. Not simulated: other metrics (conversions, ratios, percentiles, retention, means that are not skewed), clustered users and several treatment arms. The rule that leaves out a lift too noisy to report rests on a derivation, not on a simulation (method note, section 2).
+
+The [guide](guides/track-record.md) shows the calls, and [what was measured](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/program.md#10-what-was-measured) in the method note gives the simulation's settings and the ranges each setting counts.
 
 ## What it does not do yet
 

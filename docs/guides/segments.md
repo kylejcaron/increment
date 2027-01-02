@@ -49,7 +49,7 @@ revenue  treatment  us       diff   2.1342   1.4478        2.8207        0.9667 
 note: the intervals of effect hold at `confidence`, as analysed, and those of shrunk at 0.95: do not compare their widths
 ```
 
-The first line is the answer. `shrunk` draws noisy segments toward the others, because the largest of many estimates is large partly by luck.
+The first line is the answer. `shrunk` draws noisy segments toward the others, because the largest of many estimates is large partly by luck. `pooled` is the mean effect over segments. Where one arm holds under 45% of their units, each segment is weighted by its units, not by its error, and a note says so.
 
 ```python
 incr.heterogeneity.contrast(by_country, "us", "eu")  # two segments chosen beforehand
@@ -75,7 +75,8 @@ revenue  treatment  us       diff   2.1342   True    1.0000
 - **Small or skewed segments raise false alarms.** With ten segments of 180 against 20 users and revenue less skewed than in the table below, `test` claimed a difference in 19% of experiments that had none, on the lift.
 - **A shrunk interval is slightly narrow:** 93% held the truth with twelve segments, not 95%.
 - **Shrinking assumes that effects typically vary by 30% of control's average.** `prior_spread=` changes that share; where the average is near zero, as for a profit, give it in the metric's units: `prior_spread={"diff": 5.0}`.
-- Estimates from elsewhere work too: pass a table with `segment`, `lift` and `log_lift_se`, or `diff` and `diff_se`. `log_lift_se` is the error of `log(1 + lift)`; from the error of the lift itself it is `se / (1 + lift)`. With a column `experiment` in place of `segment`, the rows are experiments and `test` says so.
+- Estimates from elsewhere work too: pass a table with `segment`, `lift` and `log_lift_se`, or `diff` and `diff_se`. `log_lift_se` is the error of `log(1 + lift)`; from the error of the lift itself it is `se / (1 + lift)`. With a column `experiment` in place of `segment`, the rows are experiments and `test` says so. Give `n_control` and `n_treatment` too: without them the pooled effect cannot be weighted by units where one arm is much smaller.
+- Use the segments of one experiment for rows by country or device, and a record's `estimates()` for one row per experiment ([track record](track-record.md)).
 
 To plan for a difference of 10% between two segments, size a pair: `incr.sample_size(incr.heterogeneity.Pair(incr.Baseline.mean(20, 6), shares={"us": 0.4, "eu": 0.3}), lift=0.10)`.
 
