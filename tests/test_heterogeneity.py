@@ -1121,6 +1121,20 @@ REFUSED = {
         "out_of_range",
         "users_log_lift_se",
     ),
+    "a slope with no degrees of freedom": (
+        lambda: HET.test(
+            pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "slope_df": 0.0})
+        ),
+        "out_of_range",
+        "slope_df",
+    ),
+    "a slope's error below zero": (
+        lambda: HET.test(
+            pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "slope_se": -0.1})
+        ),
+        "out_of_range",
+        "slope_se",
+    ),
     "weights with no degrees of freedom": (
         lambda: HET.test(
             pl.DataFrame({"segment": ["a", "b"], "diff": 1.0, "diff_se": 1.0, "weights_df": 0.0})

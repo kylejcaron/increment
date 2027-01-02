@@ -191,10 +191,10 @@ def _joined(*errors):
     return math.sqrt(squares), squares**2 / sum(se**4 / df for se, df in errors)
 
 
-@pytest.mark.parametrize(("side", "tail"), [("two-sided", 0.025), ("greater", 0.05)])
-def test_the_row_is_the_slope_times_todays_with_the_historys_errors(bare, made, side, tail):
+@pytest.mark.parametrize(("looks_for", "tail"), [("two-sided", 0.025), ("greater", 0.05)])
+def test_the_row_is_the_slope_times_todays_with_the_historys_errors(bare, made, looks_for, tail):
     index = _given(bare, made, X[:4], OFF[:4])  # so few that more users could widen it
-    given = ARMS | {"alternative": side}
+    given = ARMS | {"alternative": looks_for}
     (row,), (today,) = (_once(one, given=given).rows for one in (index, bare))
     fit = index.check.slope()
     b, e, own = fit.slope, math.log1p(today.lift), today.log_lift_se

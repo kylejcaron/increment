@@ -205,7 +205,7 @@ digits, are the fitted ones: named as such, with no level.
 | | 2,000 | 0.914 | 0.993 | 0.87, 1.15 |
 | | 5,000 | 0.939 | 0.986 | 0.81, 0.94 |
 
-Since then the two parts are joined by one reference, which left the width within 0.1% in 18 cases of 3, 4 and 10 segments and 500 and 5,000 past users.
+Since then the two parts are joined by one reference, and the width stayed within 0.1%: both formulas were worked out on the same 3,000 drawn sets of estimates, for 3, 4 and 10 segments, a shared error of 0.3, 1 and 3 times a pooled own one, and 500 and 5,000 past users.
 
 One standard error is at most 0.007. The usual effect is the one of §7; the large one is a difference of 0.6 in an outcome whose noise around the index is 6. The error matters where the experiment is large beside the history and the change moves the inputs far. Seed 0, 5,000 runs a row, at commits `ef2ea2799` and `2b2bc7ef2`, by [simulate_pooled_segments.py](https://github.com/kylejcaron/increment/blob/48d14d2e10ea526c7ee32ca8e4b092e066a9e141/scripts/simulate_pooled_segments.py).
 
@@ -483,7 +483,7 @@ In *hidden-primary* the true loss is inside the margin, so a guardrail that clea
 
 ### The calibrated row
 
-How often the 95% interval of a row calibrated by a slope (section 3) holds the true long-term effect. Every past experiment and the new one have 16,000 users unless said otherwise, and the index is fitted on 5,000 past users. A change of the usual size is drawn as the past ones were. One readout was drawn 14,000 times for a right index, 3,000 for the experiments kept because they won, 1,000 for the unlike changes and about 5,000 for the rest; the looks 3,000 times. Seed 0; one standard error is at most 0.005 but in the table of unlike changes, where it is 0.02. Scripts: [one readout](https://github.com/kylejcaron/increment/blob/ef3d8d50a44243aac91242508a3faede19f33d92/scripts/simulate_calibration.py), [looks](https://github.com/kylejcaron/increment/blob/ef3d8d50a44243aac91242508a3faede19f33d92/scripts/simulate_calibrated_looks.py).
+How often the 95% interval of a row calibrated by a slope (section 3) holds the true long-term effect. Every past experiment and the new one have 16,000 users unless said otherwise, and the index is fitted on 5,000 past users. A change of the usual size is drawn as the past ones were. One readout was drawn 14,000 times for a right index, 3,000 for the experiments kept because they won, 1,000 for the unlike changes and about 5,000 for the rest; the looks 3,000 times. Seed 0; one standard error is at most 0.006 but in the table of unlike changes, where it is 0.02. Scripts: [one readout](https://github.com/kylejcaron/increment/blob/ef3d8d50a44243aac91242508a3faede19f33d92/scripts/simulate_calibration.py), [looks](https://github.com/kylejcaron/increment/blob/0cee2804a7e2229f1c6bd48279f503d42458cebb/scripts/simulate_calibrated_looks.py).
 
 In each table the first number is the calibrated row's and the second that of the index alone, on the same histories: those that taught a slope.
 
