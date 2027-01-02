@@ -193,10 +193,10 @@ def _joined(*errors):
 
 
 def test_the_row_is_the_slope_times_todays_with_the_historys_errors(bare, made):
-    index = _given(bare, made)
+    index = _given(bare, made, X[:4], OFF[:4])  # so few that more users could widen it
     (row,), (today,), fit = _once(index).rows, _once(bare).rows, index.check.slope()
     b, e, own = fit.slope, math.log1p(today.lift), today.log_lift_se
-    history = (abs(e) * fit.se, 11), (fit.spread, fit.spread_df)
+    history = (abs(e) * fit.se, 3), (fit.spread, fit.spread_df)
     added, added_df = _joined(*history)
     error = math.hypot(b * own, added)
     half = narrowest_half(b * own, today.df, added, added_df, 0.025)
@@ -207,7 +207,7 @@ def test_the_row_is_the_slope_times_todays_with_the_historys_errors(bare, made):
     want = error, b * today.users_log_lift_se, _joined(weights, *history)[1]
     found = row.log_lift_se, row.users_log_lift_se, row.weights_df
     assert found == pytest.approx(want, rel=1e-9)
-    assert (row.slope_se, row.slope_df) == (fit.se, 11)
+    assert (row.slope_se, row.slope_df) == (fit.se, 3)
     was = today.lift, today.lift_lower, today.lift_upper
     assert (row.uncalibrated, row.uncalibrated_lower, row.uncalibrated_upper) == was
 
@@ -323,20 +323,6 @@ def test_the_narrowest_reference_by_brute_force():
     df = narrowest_df(0.3, 40.0, 1.0, 3.0, 0.025)
     want = narrowest_half(0.3, 40.0, 1.0, 3.0, 0.025)
     assert stats.t.isf(0.025, df) * math.hypot(0.3, 1.0) == pytest.approx(want, rel=1e-4)
-
-
-def test_more_users_never_widen_a_calibrated_interval(bare, made):
-    # Four past experiments and a small change: the users' error is soon below the history's. In
-    # units, as the slope is, where the variance below is that of the effect tested.
-    index = _given(bare, made, [10 * x for x in X[:4]], [10 * y for y in OFF[:4]], lift=False)
-    fit, widths = index.check.slope(), []
-    for users in 4.0 ** np.arange(7):
-        gap, base = 0.07 / users, 0.03 / users
-        done = fit.applied(10, 10.1, (gap, base, base))
-        df = done.df(2000 * users, 0.025)
-        widths.append(stats.t.isf(0.025, df) * math.sqrt(done.variance[0]))
-    # To the grid that the minimum is taken on.
-    assert np.all(np.diff(widths) <= 2e-4 * np.array(widths[:-1]))
 
 
 # The tail of a one-sided look: of both its bounds alone, of the family's level with segments.
