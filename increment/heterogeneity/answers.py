@@ -359,7 +359,7 @@ def _of_one_kind(rows: list[ResultRow]) -> list[ResultRow]:
     if _slope_of(rows) is None:
         return rows
     return [
-        replace(row, diff=None, lift=None) if row.extra.get(SLOPE[0]) is None else row
+        replace(row, **dict.fromkeys(ENDS)) if row.extra.get(SLOPE[0]) is None else row
         for row in rows
     ]
 

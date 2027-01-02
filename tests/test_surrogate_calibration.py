@@ -337,8 +337,9 @@ def test_a_segment_that_could_not_be_calibrated_is_left_out_beside_those_that_ar
     result = _once(_given(bare, made), table, given=ARMS | {"by": "place"})
     assert {row.segment: row.slope is None for row in result.rows}["low"]
     found = incr.heterogeneity.test(result)
-    left = [one.reason for one in found.segments if one.segment == "low" and one.effect is None]
-    assert left == ["nonpositive_mean"] * 2  # on either scale
+    left = [one for one in found.segments if one.segment == "low"]
+    assert [one.reason for one in left] == ["nonpositive_mean"] * 2  # on either scale
+    assert {(one.effect, one.effect_lower, one.effect_upper) for one in left} == {(None,) * 3}
     assert [one.segments for one in found.rows] == [2, 2]
     with pytest.raises(incr.IncrementError, match="low"):
         incr.heterogeneity.contrast(result, "north", "low", scale="diff")
