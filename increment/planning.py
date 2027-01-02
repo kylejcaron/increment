@@ -39,7 +39,7 @@ from increment.errors import (
 )
 from increment.metrics import Kinded, Metric, has_kind, written
 from increment.numerics import UNIT
-from increment.pilot import Pilot, fields_of, refuse_other, small_pilot
+from increment.pilot import Pilot, after_weeks, fields_of, refuse_other, small_pilot
 from increment.plan import planned_test
 from increment.spec import Spec
 from increment.tables import as_call
@@ -263,6 +263,7 @@ class Baseline:
         design: Kinded | None = None,
         date: str | None = None,
         exposed: str | None = None,
+        weeks: int | None = None,
     ) -> "Baseline":
         """The baseline of past units, or of the control arm of an earlier experiment.
 
@@ -274,6 +275,7 @@ class Baseline:
         is taken as measured.
         A design with a `cluster` or an `uptake` column gives the clusters or the uptake too.
         `date` and `exposed` read a table with a row per unit and day, as in `incr.Spec`.
+        `weeks=3` reads the past as a run of 3 weeks would have left it: give the length you plan.
         """
         if not isinstance(metric, Metric):
             route = "metric=incr.mean('<column>')"
@@ -287,6 +289,8 @@ class Baseline:
             date=date,
             exposed=exposed,
         )
+        if weeks is not None:
+            data = after_weeks(data, spec, weeks)
         found = _unit((spec.design.kind, metric.kind), "baseline")
         return found(data, metric, spec) if found else cls(**fields_of(data, metric, spec))
 

@@ -7,6 +7,7 @@ Section numbers are those of docs/development/methods/planning.md.
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from fractions import Fraction
 from itertools import product
 from types import MappingProxyType
@@ -19,16 +20,23 @@ from scipy import special
 
 from increment import _units
 from increment.cells import REASONS, Needs, Note, Slice
-from increment.columns import open_table
+from increment.columns import numbered, open_table
 from increment.compare import slope
-from increment.errors import refuse
+from increment.days import read_line
+from increment.errors import check_count, refuse
 from increment.metrics import Metric, conversion, written
 from increment.moments import Moments, mean, spread
 from increment.numerics import ALIKE
 from increment.reading import read, schema, source_of, summary_of
 from increment.spec import Spec
 from increment.summary import Summary
-from increment.table_checks import check_table, check_uptake_days, known_control
+from increment.table_checks import (
+    check_present,
+    check_present_columns,
+    check_table,
+    check_uptake_days,
+    known_control,
+)
 from increment.unit_table import NO_NEEDS, UnitTable
 
 CONFIDENCE = 0.80  # of the upper bound that a pilot's variance is raised to
@@ -110,6 +118,52 @@ def small_pilot(baseline: object) -> tuple[Note, ...]:
     )
     details = {"units": pilot.units, "clusters": pilot.clusters, "factor": factor}
     return (Note("small_pilot", message, details=details | {"least": low, "most": high}),)
+
+
+def after_weeks(data: object, spec: Spec, weeks: int) -> object:
+    """Past data as a run of so many weeks, from its first day, would have left it: users who have
+    been in for longer have done more, so a plan rests on a past as long as the run."""
+    days = 7 * check_count("weeks", weeks)
+    if _is_log(data):
+        last = _units.require(source_of(data), "held")(data, spec.metrics[0])
+        if last is not None and data.end is not None:
+            last = min(last, data.end)  # nobody entered later
+        _check_held(0 if last is None else (last - data.start).days + 1, days, weeks)
+        stop = data.start + timedelta(days=days - 1)
+        return replace(data, end=stop, observed_through=stop, observation_end=None)
+    names = {"unit": spec.unit, "date": spec.date, "exposed": spec.exposed}
+    if isinstance(data, Summary) or source_of(data) or None in names.values():
+        route = "data=<a table of users by day, in memory>, with unit=, date= and exposed="
+        reason = "a run of some weeks is read from each user's day of entry"
+        refuse("unsupported", field="weeks", value=weeks, route=route, reason=reason)
+    frame = open_table(data)
+    check_present_columns(frame.columns, names, (), ())
+    for role in names:
+        check_present(frame, names, role)
+    day, entry = (read_line(frame[names[role]], role) for role in ("date", "exposed"))
+    if not len(frame) or day.kind != entry.kind:
+        return data  # which `check_table` refuses
+    start = np.floor(entry.number.min())
+    _check_held(int(day.number.max() - start) + 1, days, weeks)
+    unit, entered = numbered(frame[spec.unit]), entry.number < start + days
+    seen = entered & (day.number < start + days)
+    # A user who entered in the run stays, also without a row in it: one of the later rows is put
+    # before their entry, where it counts for nothing.
+    later = np.flatnonzero(entered & ~np.isin(unit, unit[seen]))
+    stand = later[np.unique(unit[later], return_index=True)[1]]
+    moved, seen[stand] = day.number.copy(), True
+    moved[stand] = np.floor(entry.number[stand]) - 1
+    columns = {spec.date: moved, spec.exposed: entry.number}
+    new = (nw.new_series(k, v, backend=frame.implementation) for k, v in columns.items())
+    return frame.with_columns(*new)[np.flatnonzero(seen)].to_native()
+
+
+def _check_held(held: int, days: int, weeks: int) -> None:
+    """Refuse a run longer than the past."""
+    if days > held:
+        route = f"weeks={held // 7}" if held >= 7 else "without weeks="
+        reason = f"the past data holds {max(held, 0)} days"
+        refuse("out_of_range", field="weeks", value=weeks, route=route, reason=reason)
 
 
 def fields_of(data: object, metric: Metric, spec: Spec) -> dict[str, object]:

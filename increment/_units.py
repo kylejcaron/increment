@@ -105,6 +105,8 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "pilot": ("data", "spec"),
     # of a source -> (it without the units that have no arm, how many), or (it, None) if it says so
     "armed": ("data", "spec"),
+    # of a log and one metric -> the last day all its tables are complete, None where none is
+    "held": ("data", "metric"),
     # of a source with events -> (Reading, {column: the whole site's total}, (first day, last day))
     "site": ("data", "spec"),
     "add": ("row", "metric", "test"),  # -> extra columns, name to value
