@@ -2699,3 +2699,22 @@ def test_a_log_fetched_into_pandas_is_read_as_it_was_stored(con, zone):
     one, other = (incr.analyze(data, **given) for data in (users, fetched))
     assert one.rows == other.rows and one.sample_ratio == other.sample_ratio
     assert incr.analyze(stored, **given).sample_ratio == other.sample_ratio
+
+
+@pytest.mark.integration
+def test_no_percentile_is_planned_from_a_log_without_events(con):
+    arms = pl.DataFrame({"u": range(40), "arm": ["c", "t"] * 20, "at": [datetime(2025, 3, 1)] * 40})
+    none = pl.DataFrame(schema={"u": pl.Int64, "amount": pl.Float64, "at": pl.Datetime})
+    events = measure.Events(con.create_table("bought_empty", none.to_arrow()), time="at")
+    data = incr.Exposures(
+        con.create_table("log_empty_q", arms.to_arrow()),
+        unit="u",
+        arm="arm",
+        exposed="at",
+        start="2025-03-01",
+        observed_through="2025-03-31",
+        measures={"bought": measure.average(events, "amount", days=7)},
+    )
+    with pytest.raises(incr.OutOfRange) as raised:
+        incr.Baseline.from_data(data, incr.quantile("bought", 0.5), control="c")
+    assert (raised.value.code, raised.value.field) == ("out_of_range", "data")

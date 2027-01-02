@@ -1,7 +1,7 @@
 """What a user notices of `incr.quantile`: its interval, its p-value, thin or tied data, its sizing."""
 
 import math
-from datetime import date, datetime
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -12,8 +12,6 @@ from scipy import stats
 
 import increment as incr
 from increment import quantiles
-
-from .warehouse_support import connect
 
 LIBRARIES = {"polars": pl.DataFrame, "pandas": pd.DataFrame, "pyarrow": pa.table}
 SIX = [8.0, 9.0, 10.0, 12.0, 13.0, 14.0]
@@ -190,26 +188,6 @@ def test_an_arm_without_a_value_or_a_unit_says_so():
     found = analyze(table(SIX, [None] * 4), skip, SPEND, design=design)
     assert [row.reason for row in found.rows[:2]] == ["no_values", "no_units"]
     assert found.rows[2].p_value is not None
-
-
-@pytest.mark.integration
-def test_no_percentile_is_planned_from_a_log_without_events():
-    con = connect()
-    arms = pl.DataFrame({"u": range(40), "arm": ["c", "t"] * 20, "at": [datetime(2025, 3, 1)] * 40})
-    none = pl.DataFrame(schema={"u": pl.Int64, "amount": pl.Float64, "at": pl.Datetime})
-    events = incr.measure.Events(con.create_table("bought", none), time="at")
-    data = incr.Exposures(
-        con.create_table("log", arms),
-        unit="u",
-        arm="arm",
-        exposed="at",
-        start="2025-03-01",
-        observed_through="2025-03-31",
-        measures={"bought": incr.measure.average(events, "amount", days=7)},
-    )
-    with pytest.raises(incr.OutOfRange) as raised:
-        incr.Baseline.from_data(data, incr.quantile("bought", 0.5), control="c")
-    assert (raised.value.code, raised.value.field) == ("out_of_range", "data")
 
 
 def test_a_selected_quantile_is_cut_again_at_the_familys_level():

@@ -275,7 +275,7 @@ def units_of(sums: Moments) -> int:
 def with_clusters(spec: Spec, summary: Summary) -> Spec:
     """The spec with the clusters that a summary was made of: every rule about them reads it."""
     column, design = summary.columns.get("cluster"), spec.design
-    if column and design.kind == "randomized" and design.cluster is None:
+    if column and hasattr(design, "cluster") and design.cluster is None:
         found = spec.replace(design=replace(design, cluster=column))
         keep(found, saved=spec.saved)
         return found

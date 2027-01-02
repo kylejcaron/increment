@@ -263,3 +263,15 @@ def test_a_summary_of_whole_clusters_is_read_as_one_without_design(tmp_path):
     with pytest.raises(incr.Unsupported) as raised:
         incr.analyze(summary, metrics=[believed])
     assert raised.value.field == "prior"
+    enc_rows = [row | {"took": int((row["store"] + int(row["half"] == "x")) % 2)} for row in rows]
+    enc = incr.Encouragement(uptake="took", cluster="store")
+    enc_sum = incr.summarize(
+        pl.DataFrame(enc_rows), arm="arm", control="c", metrics=[metric], by="half", design=enc
+    )
+    enc_res = incr.analyze(
+        enc_sum, metrics=[metric], by="half", design=incr.Encouragement(uptake="took")
+    )
+    assert enc_res.spec.design.cluster == "store"
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.analyze(enc_sum, metrics=[believed], design=incr.Encouragement(uptake="took"))
+    assert raised.value.field == "prior"
