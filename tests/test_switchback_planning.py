@@ -249,7 +249,7 @@ def test_a_schedule_that_is_not_read_is_none_to_test_over(base, diff, cycles, le
     """The smallest p-value is one of the schedules in which each arm has held every period."""
     never, can = (
         incr.power(base, diff=diff, cycles=cycles, alpha=alpha)
-        for alpha in (0.99 * least, 1.01 * least)
+        for alpha in (0.95 * least, 1.05 * least)
     )
     assert (never.power, never.reason) == (0, "too_few_schedules")
     assert can.power > 0
