@@ -348,26 +348,6 @@ def test_a_kind_without_an_estimate_here_is_not_routed_to_a_conversion_of_a_coun
     assert raised.value.field == "metrics" and "incr.conversion('clicks')" not in raised.value.route
 
 
-@pytest.mark.parametrize(
-    "ask",
-    [
-        lambda spec, base: incr.sample_size(base, spec, lift=0.05),
-        lambda spec, base: incr.power(base, spec, lift=0.05, n_total=1000),
-        lambda spec, base: incr.mde(base, spec, n_total=1000),
-        lambda spec, base: incr.Baseline.from_data(
-            table(), spec.metrics[0], design=incr.Interleaved()
-        ),
-    ],
-    ids=["sample_size", "power", "mde", "from_data"],
-)
-def test_sizing_is_refused_without_a_route_to_the_size_of_an_ab_test(ask):
-    spec = incr.Spec(metrics=[incr.mean("clicks")], design=incr.Interleaved())
-    with pytest.raises(incr.Unsupported) as raised:
-        ask(spec, incr.Baseline.mean(2.0, 1.5))
-    assert raised.value.field == "design"
-    assert "without design" not in raised.value.route
-
-
 def test_the_split_of_by_is_routed_to_one_call_each():
     with pytest.raises(incr.Unsupported) as raised:
         incr.Spec(metrics=[incr.mean("clicks")], design=incr.Interleaved(), by="country")

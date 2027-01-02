@@ -11,7 +11,7 @@ from bisect import bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
-from itertools import count
+from itertools import chain, count, filterfalse
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 from increment.errors import hidden, refuse, removed
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from increment.assignment.bandits import BanditWeights as BanditWeights
     from increment.assignment.bandits import bandit_weights as bandit_weights
 
-__all__ = ["BanditWeights", "Compiled", "bandit_weights", "compile"]
+__all__ = ["BanditWeights", "Compiled", "Merged", "bandit_weights", "compile", "interleave"]
 
 
 def __dir__() -> list[str]:
@@ -119,14 +119,19 @@ def _named(name: str, steps: Mapping[str, Draw | str], asked: object) -> Draw | 
 
 
 def _is_text(value: object) -> bool:
+    """Text that UTF-8 can hold and is not empty: an id, a name or an item."""
     return type(value) is str and value != "" and SURROGATE.search(value) is None
 
 
 def _framed_unit(unit: object) -> bytes:
-    if not _is_text(unit):
-        route = "the unit's id as text that is not empty, such as str(id)"
-        refuse("invalid_option", field="unit", value=hidden(unit), route=route)
-    return _framed(unit.encode())
+    return _framed(_text(unit, "unit").encode())
+
+
+def _text(value: object, field: str, what: str = "id") -> str:
+    if not _is_text(value):
+        route = f"the {field}'s {what} as text that is not empty, such as str({what})"
+        refuse("invalid_option", field=field, value=hidden(value), route=route)
+    return value
 
 
 def _framed(text: bytes) -> bytes:
@@ -342,6 +347,77 @@ def _whole(value: object, where: str, least: int, most: int) -> int:
     if not whole or not least <= value <= most:
         _bad(where, value, f"a whole number from {least} through {most}")
     return int(value)
+
+
+class Placed(NamedTuple):
+    """One item of a merged list: its place, its ranker, and its pair if it had one."""
+
+    item: str
+    position: int
+    ranker: str | None  # None when the item was in both lists, or only one still had it
+    pair: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Merged:
+    """The list to show, and what to log for each item of it."""
+
+    experiment: str
+    request: str
+    items: tuple[Placed, ...]
+
+    @property
+    def shown(self) -> tuple[str, ...]:
+        return tuple(one.item for one in self.items)
+
+    def rows(self) -> list[dict[str, object]]:
+        """One row per shown item, in the columns of the log."""
+        return [
+            {"experiment": self.experiment, "request": self.request, **one._asdict()}
+            for one in self.items
+        ]
+
+
+def interleave(
+    experiment: str, unit: str, request: str, lists: Mapping[str, list[str] | tuple[str, ...]]
+) -> Merged:
+    """Merge two rankers' lists into one. The same ids and the same two lists give the same list.
+
+    Each place where the two lists disagree is a pair, and a coin drawn from the ids decides
+    which ranker's item goes first. Items already placed are skipped, so an item is shown once.
+    """
+    prefix = _prefix("interleave", _text(experiment, "experiment", "key"))
+    ids = _framed_unit(unit) + _framed(_text(request, "request").encode())
+    reason = None
+    if not (isinstance(lists, Mapping) and len(lists) == 2):
+        reason = "a merge needs exactly two rankers"
+        route = "lists={<ranker>: [<item>, ...], <ranker>: [<item>, ...]}"
+    elif not all(isinstance(items, list | tuple) for items in lists.values()):
+        reason = "each ranker's items must be a list or a tuple"
+        route = "a list for each ranker, such as df['item'].to_list() or array.tolist()"
+    elif not all(map(_is_text, chain(lists, *lists.values()))):
+        reason = "each ranker's name and each item must be text that is not empty"
+        route = "text that is not empty for each name and item, such as str(item)"
+    if reason:
+        refuse("invalid_option", field="lists", value=hidden(lists), route=route, reason=reason)
+    first, second = sorted(lists)  # code point order is UTF-8 byte order
+    placed: dict[str, tuple[str | None, int | None]] = {}
+    # What each list has left that is not placed yet, looked up only when it is asked for.
+    a, b = (filterfalse(placed.__contains__, lists[name]) for name in (first, second))
+    pair = 0
+    while True:
+        x, y = next(a, None), next(b, None)
+        if x and y and x != y:
+            below = _bucket(prefix, ids + pair.to_bytes(4, "big")) < FULL // 2
+            for item, ranker in ((x, first), (y, second)) if below else ((y, second), (x, first)):
+                placed[item] = (ranker, pair)
+            pair += 1
+        elif head := x or y:  # one list has run out, or both have the same next item
+            placed[head] = (None, None)
+        else:
+            break
+    items = tuple(Placed(item, at, *by) for at, (item, by) in enumerate(placed.items()))
+    return Merged(experiment, request, items)
 
 
 if not TYPE_CHECKING:

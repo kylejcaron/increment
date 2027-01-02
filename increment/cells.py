@@ -202,6 +202,10 @@ NOTES = {
     "no_spread": "an arm's units all have one value, and the other arm's spread stands in for theirs",
     "late_not_sequential": "a look gives no effect on takers",
     "equal_segments": "every segment has the same estimate",
+    "pooled_by_units": "one arm holds under 45% of the units, so the pooled effect weights each "
+    "segment by its units",
+    "pooled_by_errors": "a segment's units are not known, so the pooled effect may lean where one "
+    "arm is much smaller",
     "no_scale": "control's mean is unknown or near zero, so no difference has a typical size",
     "two_levels": "two intervals of a segment hold at different confidence",
 }
