@@ -55,6 +55,7 @@ VALID2 = Law(m1=(0.0, 2 * ERR / (2 * math.sqrt(2))), m2=(0.0, 2 * ERR / (1.5 * m
 WORLDS = {
     "valid": VALID2,
     "one_way": Law(m1=(0.10, 0.05), m2=(0.05, 0.0), confounded=True),
+    "both_signs": Law(m1=(0.0, 0.15), m2=(0.05, 0.0), confounded=True),
     "direct_zero": Law(m1=(0.10, 0.05), m2=(0.05, 0.0), direct=(0.0, 0.10), confounded=True),
 }
 SPEND_MEAN = 0.3 * math.exp(3 + 1.6**2 / 2)
