@@ -205,6 +205,13 @@ def _undated(column: str | None) -> Note:
     return Note("entry_not_dated", message)
 
 
+def mismatch_code(sizes: SampleRatio) -> str | None:
+    """The code for arms not split as planned; None when they were."""
+    if sizes.finding != "mismatch":
+        return None
+    return "trigger_mismatch" if sizes.reason == "triggered" else "allocation_mismatch"
+
+
 def found_at(evidence: float) -> str:
     """The finding of a test that has this much evidence."""
     return "mismatch" if evidence >= -math.log(ALPHA) else "consistent"

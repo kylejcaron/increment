@@ -1,22 +1,41 @@
-"""Every user saw two rankers' items in one merged list: each user's two values are compared."""
+"""Every user saw two rankers' items in one merged list: each user's two values are compared.
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+`incr.sample_size`, `incr.power` and `incr.mde` size such an experiment from a pilot of it.
+"""
+
+import math
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from fractions import Fraction
 from functools import partial
-from typing import Any, NoReturn
+from typing import Any, ClassVar, NoReturn
 
 import narwhals as nw
 import numpy as np
+from narwhals.dependencies import is_ibis_table
 
 from increment.cells import Arms, Cell, Key, Needs, Note, Reading, Row, Test
+from increment.closed_form import (
+    MOST_LIFT,
+    MOST_UNITS,
+    NoEffect,
+    at_most,
+    chance,
+    first_float,
+    first_whole,
+    lift_of,
+)
 from increment.columns import absent, open_table, read_labels
 from increment.compare import Estimate, as_float, joint_row, unavailable
-from increment.design import label
-from increment.errors import refuse
+from increment.design import Interleaved, label
+from increment.errors import percent, refuse
 from increment.metrics import Metric, written
-from increment.moments import centred, covariance, exact_mean, spread
+from increment.moments import Moments, centred, covariance, exact_mean, spread
 from increment.numerics import root
+from increment.pilot import FEWEST, Pilot, raised, settled, skewness, small_pilot
+from increment.pilot import centred as about_mean
+from increment.planning import Request, check_side, refuse_effect
 from increment.reading import limited, source_of
 from increment.spec import Spec
 from increment.stored import check_table as check_stored
@@ -29,7 +48,16 @@ from increment.table_checks import (
     check_table,
     known_control,
 )
+from increment.tables import Printed, as_call
 from increment.unit_table import UnitTable
+
+__all__ = ["Credit", "credit"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: the names that this file offers."""
+    return sorted(__all__)
+
 
 FEW_USERS = 20  # below this many, a t test is noted as an approximation
 FEW_WORDS = "so few that intervals can be too narrow and false alarms too frequent"
@@ -43,6 +71,13 @@ MERGED = (
 UNUSED = ("by", "exposed", "date", "trend", "segment_correction", "segment_fdr")
 # Options with no estimate in a merged list, and the value each keeps when it is not given.
 OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "method": None}
+CREDIT_NOTES = {
+    "nobody": "on an item of no ranker",
+    "no_list": "in no shown list",
+    "no_click": "with no click of their own behind them",
+}
+DELAYS = {"hour": "within an hour", "day": "within a day", "week": "within a week"}
+DELAYS |= {"later": "later than a week"}
 
 
 def check(spec: Spec) -> None:
@@ -92,21 +127,214 @@ def _check_metric(metric: Metric) -> None:
         refuse("unsupported", field="missing", value="skip", route=route, reason=reason)
 
 
-def solve(request: object) -> NoReturn:
-    """Refuse a plan: it counts users per arm, and here every user is in both."""
-    _unsized()
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
+class InterleavedBaseline:
+    """A pilot of the two rankers: what each user's two values were."""
+
+    metric: Metric
+    moments: Moments  # the other ranker's column, then control's
+    differ: int | None  # users whose two answers differ, of a yes or no
+    pilot: Pilot
+    variance: float  # of a user's difference, raised for how few they are
+
+    kind: ClassVar[str] = "interleaved"
+    designed: ClassVar[bool] = True  # it is read with a `design=`
+    crossed: ClassVar[bool] = True  # every user is in both arms, so a size is a total
+
+    @property
+    def average(self) -> float:
+        """Control's average."""
+        return float(exact_mean(self.moments, 1))
+
+    def __repr__(self) -> str:
+        """The two averages and the users they come from."""
+        texts = [f"control={self.average:.6g}", f"treatment={exact_mean(self.moments):.6g}"]
+        return as_call("InterleavedBaseline", [*texts, f"pilot_units={self.moments.n}"])
 
 
-def baseline(data: object, metric: Metric, spec: Spec) -> NoReturn:
-    """Refuse a baseline, whose size would be that of an experiment with two groups of users."""
-    _unsized()
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class InterleavedPlan:
+    """The users of an interleaved experiment, the lift in the merged list, and the power."""
+
+    n_total: int  # every one of them sees both rankers
+    lift: float  # of what users choose in the merged list, not of what a rollout would change
+    diff: float  # the same, as treatment less control per user
+    power: float
+    alpha: float  # the level of this metric's test, after sharing with others
+    alternative: str
+    pilot_units: int
+    notes: tuple[Note, ...] = field(default=(), hash=False)
+
+    def __repr__(self) -> str:
+        """What was asked and found."""
+        texts = [f"n_total={self.n_total}"]
+        texts += [f"lift={self.lift:.4g} ({percent(self.lift)}) in the merged list"]
+        texts += [f"power={self.power:.4g}", f"alpha={self.alpha:.4g}"]
+        texts += [f"alternative={self.alternative!r}", f"pilot_units={self.pilot_units}"]
+        texts += [f"notes={[note.code for note in self.notes]}"] if self.notes else []
+        return as_call("InterleavedPlan", texts)
 
 
-def _unsized() -> NoReturn:
-    route = "compare your ranker with one you made worse on purpose; four times the users halve "
-    route += "the interval"
-    reason = "a plan counts users per arm, and here every user is in both"
-    refuse("unsupported", field="design", value="interleaved", route=route, reason=reason)
+def baseline(data: object, metric: Metric, spec: Spec) -> InterleavedBaseline:
+    """The pilot that sizes an interleaved experiment: a table that `analyze` would read."""
+    _, _, _, _, tables = _tables(data, spec)
+    metric = spec.metrics[0]
+    found = _metrics((metric,), tables)[0][metric.name]
+    if found is None:
+        route = "data=<a pilot whose values are whole numbers> or incr.conversion('<a yes or no>')"
+        _refuse_pilot(metric, "a merged list is sized from counts and yes or no values", route)
+    both, _, differ = found
+    reason = None
+    if both.n < FEWEST:
+        reason = f"a pilot needs {FEWEST} or more users"
+    elif min(exact_mean(both, 0), exact_mean(both, 1)) <= 0:
+        reason = "control or the other ranker earned nothing"
+    elif not spread(both, [(0, Fraction(1)), (1, Fraction(-1))]):
+        reason = "every user's two values differ alike"
+    if reason:
+        _refuse_pilot(metric, reason, "data=<a pilot with more users or other values>")
+    c = float(exact_mean(both, 1))
+    control, other = (table.values(None, metric)[metric.outcome] for table in tables)
+    score, left = about_mean(control), about_mean(other - control)
+    df = settled(c, score, left, skewness(left))
+    # The variance of a user's difference as the pilot had it; `raised` allows for how few they are.
+    measured = float(spread(both, [(0, Fraction(1)), (1, Fraction(-1))]))
+    pilot = Pilot(metric, measured, both.n, df)
+    return InterleavedBaseline(metric, both, differ, pilot, raised(measured, both.n - 1))
+
+
+def _refuse_pilot(metric: Metric, reason: str, route: str) -> NoReturn:
+    refuse("out_of_range", field="data", value=metric.name, route=route, reason=reason)
+
+
+def solve(request: Request) -> InterleavedPlan:
+    """The users needed, the power or the smallest lift, by the test that `analyze` runs."""
+    base = _check_request(request)
+    side, level = request.test.side, request.test.level
+    if request.question == "effect":
+        lift, users = _smallest_lift(base, request), request.n_total
+    else:
+        lift = _lift(base, request)
+        users = request.n_total if request.question == "power" else _users(base, request, lift)
+    return InterleavedPlan(
+        n_total=users,
+        lift=lift,
+        diff=lift * base.average,
+        power=_power(base, request.test, lift, users),
+        alpha=level,
+        alternative=side,
+        pilot_units=base.moments.n,
+        notes=small_pilot(base),
+    )
+
+
+def _check_request(request: Request) -> InterleavedBaseline:
+    """The pilot, once the question and the spec fit an experiment in which users see both."""
+    base, spec = request.baseline, request.spec
+    if not isinstance(base, InterleavedBaseline):
+        metric = "incr.mean('<column>')" if request.metric is None else repr(request.metric)
+        route = "baseline=incr.Baseline.from_data(<a pilot: a row per user and ranker>, "
+        route += f"{metric}, unit=, arm=, control=, design=incr.Interleaved())"
+        reason = "an interleaved experiment is sized from a pilot of each user's two values"
+        refuse("conflicting_option", field="baseline", value=base, route=route, reason=reason)
+    if spec.design.kind != base.kind:
+        if "design" in spec.declared:
+            reason, route = "the baseline is of merged lists", "spec.replace(design=None)"
+            value = spec.design.kind
+            refuse("conflicting_option", field="design", value=value, route=route, reason=reason)
+        spec.replace(design=Interleaved())  # refuses what merged lists do not combine with
+    if request.n_total is None:
+        for name in ("n_control", "n_treatment"):
+            if (value := getattr(request, name)) is not None:
+                reason, route = "every user is in both", "n_total=<users>"
+                refuse("unsupported", field=name, value=value, route=route, reason=reason)
+    if request.share != 0.5 or request.others:
+        reason, route = "every user is in both", "without allocation="
+        if request.question != "size":
+            route += ", with n_total=<users>"
+        value = request.share
+        refuse("unsupported", field="allocation", value=value, route=route, reason=reason)
+    return base
+
+
+def _lift(base: InterleavedBaseline, request: Request) -> float:
+    """The lift asked about; a yes or no cannot pass a rate of 1."""
+    lift, average = request.lift, base.average
+    if lift > MOST_LIFT:  # only from `diff=`: the core bounds a `lift=` itself
+        route = f"diff=<at most {at_most(MOST_LIFT * average)}>"
+        reason = f"a lift is planned up to {MOST_LIFT:g} times control's average"
+        refuse("out_of_range", field="diff", value=lift * average, route=route, reason=reason)
+    if base.differ is not None and exact_mean(base.moments, 1) * (1 + Fraction(repr(lift))) > 1:
+        route = f"lift=<at most {at_most(lift_of(1.0 - average, average))}>"
+        reason = "the rate would be above 1"
+        refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
+    return lift
+
+
+def _variance(base: InterleavedBaseline, lift: float) -> float:
+    """The variance of a user's difference under a lift of control's average, before it is raised."""
+    both = base.moments
+    t, c = exact_mean(both, 0), exact_mean(both, 1)
+    if base.differ is not None:  # at least the share who differ must change an answer to move it
+        diff = lift * float(c)
+        changing = base.differ / both.n + abs(diff - float(t - c))
+        return max(min(1.0, changing) - diff * diff, 0.0)
+
+    def at(one: float) -> Fraction:  # the pilot's own lift is taken out and `one` put in
+        g = (1 + Fraction(one)) * c / t
+        fewer = max(g * (1 - g), 0) * t  # each click is kept with chance g, which adds noise
+        return spread(both, [(0, g), (1, Fraction(-1))]) + fewer
+
+    return float(max(at(lift), at(0.0)))  # a decrease keeps the spread
+
+
+def _power(base: InterleavedBaseline, test: Test, lift: float, users: int) -> float:
+    """The chance that the paired t test rejects."""
+    diff = lift * base.average
+    if not diff:
+        return test.level
+    variance = _variance(base, lift) * raised(1.0, base.moments.n - 1)
+    away = diff * math.sqrt(users / variance) if variance else math.copysign(math.inf, diff)
+    return chance(away, test, users - 1)
+
+
+def _users(base: InterleavedBaseline, request: Request, lift: float) -> int:
+    """The fewest users with the power asked for."""
+    check_side(request.test, lift, lift)
+
+    def enough(users: int) -> bool:
+        return _power(base, request.test, lift, users) >= request.power
+
+    found = first_whole(enough, 2, 2, MOST_UNITS)
+    if found is None:
+        route = "lift=<one further from 0> or power=<a lower one>"
+        reason = f"no experiment of up to {MOST_UNITS:.0e} users finds it"
+        refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
+    return found
+
+
+def _smallest_lift(base: InterleavedBaseline, request: Request) -> float:
+    """The smallest lift found as often as asked: an increase, unless the test looks down."""
+    test, users = request.test, request.n_total
+
+    def found(lift: float) -> bool:
+        return _power(base, test, lift, users) >= request.power
+
+    if found(0.0):
+        refuse_effect(request, NoEffect("at_or_below_null_power", reached=test.level))
+    if test.side == "less":
+        farthest = math.nextafter(-1.0, 0.0)
+    elif base.differ is not None:
+        farthest = min(lift_of(1.0 - base.average, base.average), MOST_LIFT)
+    else:
+        farthest = MOST_LIFT
+    # Outwards in steps of a tenth: noise can outgrow the lift, so the farthest may not pass.
+    tried = [farthest * 0.9**step for step in reversed(range(300))]
+    passing = next(filter(found, tried), None)
+    if passing is None:
+        reached = max(_power(base, test, one, users) for one in tried)
+        refuse_effect(request, NoEffect("unattainable", reached=reached))
+    return first_float(0.0, passing, found)
 
 
 def sql(data: object, spec: Spec) -> str:
@@ -116,6 +344,35 @@ def sql(data: object, spec: Spec) -> str:
 
 def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     """The table of one row per user and ranker, as each metric's two values per user."""
+    frame, source, (control, other), picks, tables = _tables(data, spec)
+    control_table, other_table = tables
+    n = len(control_table.arm)
+    both, notes = _metrics(spec.metrics, tables)
+    if 2 <= n < FEW_USERS:  # the t tests are approximations there, whatever the metric
+        few = f"tests are t approximations on {n} users: {FEW_WORDS}"
+        notes.insert(0, Note("approximate_t", few))
+    return Reading(
+        metrics=spec.metrics,
+        control=control,
+        arms=_arms(control, other, n, picks),
+        moments={},
+        backend=None if source else str(frame.implementation),
+        source=source,
+        payload=both,
+        notes=(
+            Note("merged_lists", MERGED),
+            Note("first_picks", _first_picks_message(control, other, picks)),
+            *notes,
+        ),
+    )
+
+
+def _tables(
+    data: object, spec: Spec
+) -> tuple[Any, str | None, tuple[str, str], dict[str, int] | None, tuple[UnitTable, UnitTable]]:
+    """The table, checked: its frame, what it was read from if stored, control and the other
+    ranker, their first picks, and each ranker's values over all users.
+    """
     names = spec.names()
     unit, arm = _named_unit(spec), names["arm"]
     word = source_of(data)
@@ -175,26 +432,8 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
         )
         for text, value in labels.items()
     }
-    control_table, other_table = _completed(tables[control], tables[other])
-    n = len(control_table.arm)
-    both, notes = _metrics(spec.metrics, (control_table, other_table))
-    if 2 <= n < FEW_USERS:  # the t tests are approximations there, whatever the metric
-        few = f"tests are t approximations on {n} users: {FEW_WORDS}"
-        notes.insert(0, Note("approximate_t", few))
-    return Reading(
-        metrics=spec.metrics,
-        control=control,
-        arms=_arms(control, other, n, picks),
-        moments={},
-        backend=None if word == "ibis" else str(frame.implementation),
-        source=source,
-        payload=both,
-        notes=(
-            Note("merged_lists", MERGED),
-            Note("first_picks", _first_picks_message(control, other, picks)),
-            *notes,
-        ),
-    )
+    both = _completed(tables[control], tables[other])
+    return frame, source, (control, other), picks, both
 
 
 def _named_unit(spec: Spec) -> str:
@@ -342,3 +581,292 @@ def _tested(cut: Callable[[Test], Row], test: Test, *, spread_in_change: bool) -
     if row.p_value is None or row.reason == "disconnected_interval":
         return replace(on_diff, reason=row.reason)
     return replace(row, p_value=on_diff.p_value)
+
+
+@dataclass(frozen=True, repr=False)
+class Credit(Printed):
+    """Each user's events under each of the two rankers, with what no ranker earned."""
+
+    frame: Any
+    first_picks: Mapping[str, int]
+    users: int
+    lists_left_out: int
+    counts: Mapping[str, Mapping[str, int]]
+    delays: Mapping[str, Mapping[str, int]]
+    within: timedelta | None  # the limit the printed text names; the counts hold the rest
+
+    def to_frame(self) -> Any:
+        """One row per user and ranker, in the library of `shown`; of a warehouse, in memory."""
+        return self.frame
+
+    def _parts(self) -> Iterable[str]:
+        picks = ", ".join(f"{name} {n}" for name, n in self.first_picks.items()) or "none"
+        pairs = sum(self.first_picks.values())
+        yield f"{self.users} users with a competing pair, {pairs} pairs; first picks: {picks}"
+        if self.lists_left_out:
+            yield (
+                f"{self.lists_left_out} lists left out: an item in them is logged two ways,"
+                " or two items in one place"
+            )
+        notes = dict(CREDIT_NOTES)
+        if self.within is not None:
+            notes["too_late"] = f"more than {_span(self.within)} after their click"
+        for name, tally in self.counts.items():
+            lost = [f"{tally[key]} {text}" for key, text in notes.items() if tally[key]]
+            yield "; ".join([f"{name}: {tally['credited']} credited", *lost])
+            left = [f"{n} {DELAYS[key]}" for key, n in self.delays.get(name, {}).items() if n]
+            if left:
+                yield "    after their click: " + ", ".join(left)
+
+
+def credit(
+    shown: object,
+    events: Mapping[str, object],
+    *,
+    unit: str,
+    item: str = "item",
+    request: str = "request",
+    time: str = "time",
+    within: timedelta | None = None,
+) -> Credit:
+    """Each event credited to the ranker of the item it names in the list its request names,
+    or an order to the ranker of the click before it; what no ranker earned is counted."""
+    names = (unit, request, item, time)
+    first, named, orders = _check_events(shown, events, names, within)
+    # A list is torn by an item logged two ways, or by two items in one place.
+    same = [nw.len().over("unit", "request", one) for one in ("item", "position")]
+    rows = first.unique().with_columns(most=nw.max_horizontal(*same))
+    rows = rows.with_columns(torn=nw.col("most").max().over("unit", "request") > 1)
+    kept = rows.filter(~nw.col("torn"))
+    rankers = _rankers(kept)
+    paired = kept.filter(~nw.col("pair").is_null())
+    users = paired.select("unit").unique()
+    frame = users.join(kept.select("ranker").drop_nulls().unique(), how="cross")
+    listed = kept.select("unit", "request", "item", "ranker", listed=nw.lit(True))
+    counts: dict[str, dict[str, int]] = {}
+    delays: dict[str, dict[str, int]] = {}
+    for name, data in named.items():
+        named[name] = data.join(listed, on=["unit", "request", "item"], how="left")
+        frame, counts[name] = _count(frame, name, *_by_list(named[name]))
+    for name, data in orders.items():
+        earned, lost = _by_click(nw.concat([*named.values()]), data, within)
+        frame, counts[name] = _count(frame, name, earned, lost)
+        delays[name] = _delays(earned)
+    return Credit(
+        frame=_collected(frame).sort("unit", "ranker").rename({"unit": unit}).to_native(),
+        first_picks=_first_picks(paired, rankers),
+        users=_size(users),
+        lists_left_out=_size(rows.filter(nw.col("torn")).select("unit", "request").unique()),
+        counts=counts,
+        delays=delays,
+        within=within,
+    )
+
+
+def _check_events(
+    shown: object, events: Mapping[str, object], names: tuple[str, ...], within: timedelta | None
+) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    """Refuses what `credit` cannot read; returns the tables under the fixed names."""
+    unit, request, item, time = names
+    if not isinstance(events, Mapping) or not events:
+        refuse("invalid_option", field="events", value=events, route='events={"clicks": clicks}')
+    for name in events:
+        if name in (unit, "unit", "ranker"):
+            route = f"events={{'clicks': clicks}} named other than {name!r}"
+            reason = f"{name!r} is an output column"
+            refuse("invalid_option", field="events", value=name, route=route, reason=reason)
+    first = _lazy(shown, "shown")
+    tables = {name: _lazy(data, "events") for name, data in events.items()}
+    libraries = {str(frame.implementation) for frame in (first, *tables.values())}
+    if len(libraries) > 1:
+        route = f"events=<tables in the library of shown, {first.implementation}>"
+        refuse("conflicting_option", field="events", value=sorted(libraries), route=route)
+    shown_columns = first.collect_schema().names()
+    if item not in shown_columns and "items" in shown_columns:
+        route = "shown=<one row per item, logged by merged.rows()>"
+        refuse("unknown_column", field="item", value=item, allowed=shown_columns, route=route)
+    ids = {"unit": unit, "request": request, "item": item}
+    shown_roles = ids | {role: role for role in ("position", "ranker", "pair")}
+    check_present_columns(shown_columns, shown_roles, (), ())
+    if within is not None and (not isinstance(within, timedelta) or within <= timedelta(0)):
+        route = "within=datetime.timedelta(days=7)"
+        refuse("invalid_option", field="within", value=within, route=route)
+    schemas = {name: frame.collect_schema() for name, frame in tables.items()}
+    unlisted = [name for name, schema in schemas.items() if request not in schema]
+    if len(unlisted) == len(tables):
+        route = f"events={{'clicks': <a table with the {request!r} column>, ...}}"
+        refuse("unsupported", field="events", value=sorted(unlisted), route=route)
+    if within is not None and not unlisted:
+        refuse("conflicting_option", field="within", value=within, route="without within=")
+    named, orders, clock = {}, {}, None
+    fixed = _fixed(first, shown_roles)
+    for name, frame in tables.items():
+        schema = schemas[name]
+        roles = {one: ids[one] for one in ids if one != "request" or name not in unlisted}
+        check_present_columns(schema.names(), roles, (), ())
+        for role in roles.values():
+            one, other = _kind(frame, role), _kind(first, role)
+            if one != other:
+                reason = f"{role!r} is {one} in {name!r} and {other} in shown"
+                route = f"events[{name!r}]=<the table with {role!r} cast to the type in shown>"
+                refuse("conflicting_option", field="events", value=role, route=route, reason=reason)
+        if unlisted:
+            if time not in schema:
+                route = f"events[{name!r}]=<a table with the {time!r} column>"
+                reason = (
+                    f"a table with no {request!r} column is given, so every table needs {time!r}"
+                )
+                allowed = schema.names()
+                given = {"value": time, "allowed": allowed, "route": route, "reason": reason}
+                refuse("unknown_column", field="time", **given)
+            clock = _check_time(name, schema, time, clock)
+            roles["time"] = time
+        (orders if name in unlisted else named)[name] = _fixed(frame, roles, fixed)
+    for role, column in ids.items():
+        if _size(first.filter(nw.col(column).is_null())):
+            route = f"shown=<the table without the rows where {column!r} is empty>"
+            refuse("missing_values", field="shown", value=role, route=route)
+    return fixed, named, orders
+
+
+def _check_time(name: str, schema: nw.Schema, time: str, clock: str | None) -> str:
+    """What a table's times are, in words; refused unless they compare with `clock`, the first's."""
+    dtype = schema[time]
+    if dtype != nw.Date and not isinstance(dtype, nw.Datetime):
+        route = f"events[{name!r}]=<the table with {time!r} cast to a datetime, in its library>"
+        refuse("invalid_times", field="events", value=name, route=route)
+    zone = getattr(dtype, "time_zone", None)
+    kind = f"a datetime in {zone}" if zone else "a datetime with no zone"
+    kind = "a date" if dtype == nw.Date else kind
+    if clock not in (None, kind):
+        route = f"events[{name!r}]=<a table whose {time!r} is {clock}>"
+        refuse("conflicting_option", field="events", value=time, route=route)
+    return kind
+
+
+def _fixed(frame: Any, columns: Mapping[str, str], shown: Any = None) -> Any:
+    """The columns a reader needs under fixed names, with one type for every text and one for
+    every whole number, to be joined. A date is midnight."""
+    frame = frame.select([nw.col(user).alias(fixed) for fixed, user in columns.items()])
+    casts: dict[str, Any] = {one: nw.String for one in columns if _kind(frame, one) == "text"}
+    small = (nw.Int8, nw.Int16, nw.Int32, nw.UInt8, nw.UInt16, nw.UInt32)
+    casts |= {one: nw.Int64 for one, kind in frame.collect_schema().items() if kind in small}
+    if isinstance(shown, nw.LazyFrame):  # a warehouse stacks two tables only where types agree
+        kinds = shown.collect_schema()
+        casts |= {one: kinds[one] for one in columns if one != "time" and kinds[one].is_numeric()}
+    if "time" in columns:
+        zone = getattr(frame.collect_schema()["time"], "time_zone", None)
+        casts["time"] = nw.Datetime("us", zone)
+    return frame.with_columns(nw.col(one).cast(kind) for one, kind in casts.items())
+
+
+def _rankers(kept: Any) -> list[str]:
+    """The rankers of the kept lists, which a user sees two of at most."""
+    rankers = sorted(_collected(kept.select("ranker").drop_nulls().unique()).get_column("ranker"))
+    if len(rankers) > 2:
+        route = "shown=<a table with two rankers>"
+        refuse("unsupported", field="shown", value=rankers, route=route, reason="a user sees two")
+    return rankers
+
+
+def _first_picks(paired: Any, rankers: list[str]) -> dict[str, int]:
+    """Each ranker's count of the pairs in which its item was placed first."""
+    first = nw.col("position") == nw.col("position").min().over("unit", "request", "pair")
+    picks = _tally(
+        paired.with_columns(first=first).filter(nw.col("first")).drop_nulls("ranker"), "ranker"
+    )
+    return {name: picks.get(name, 0) for name in rankers}
+
+
+def _by_list(events: Any) -> tuple[Any, dict[str, int]]:
+    """The events that name a kept list, and the count of those that do not."""
+    missing = nw.col("listed").is_null()
+    return events.filter(~missing), {"no_list": _size(events.filter(missing))}
+
+
+def _by_click(pool: Any, orders: Any, within: timedelta | None) -> tuple[Any, dict[str, int]]:
+    """Each order follows the last click on its item at or before it, in a shown list or not, unless
+    two lists have that click. Past `within` it is too late. A click has its earliest order alone."""
+    clicks = (  # no n_unique: PostgreSQL cannot compile it
+        pool.unique(subset=["unit", "item", "time", "request"])
+        .group_by("unit", "item", "time")
+        .agg(nw.len().alias("lists"), nw.col("ranker").max(), nw.col("listed").max())
+        .rename({"time": "click"})
+    )
+    before = orders.join(clicks, on=["unit", "item"], how="inner")
+    before = before.filter(nw.col("click") <= nw.col("time"))
+    last = nw.col("click") == nw.col("click").max().over("unit", "item", "time")
+    followed = before.with_columns(last=last).filter(nw.col("last"), nw.col("lists") == 1)
+    followed, lost = _by_list(followed)
+    if within is not None:
+        over = nw.col("time") > nw.col("click") + within
+        lost["too_late"] = _size(followed.filter(over))
+        followed = followed.filter(~over)
+    earned = followed.group_by("unit", "item", "click").agg(
+        nw.col("time").min(), nw.col("ranker").max()
+    )
+    lost["no_click"] = _size(orders) - _size(earned) - sum(lost.values())
+    return earned, lost
+
+
+def _count(
+    frame: Any, name: str, earned: Any, lost: Mapping[str, int]
+) -> tuple[Any, dict[str, int]]:
+    """The frame with one table's column, per user and ranker, and that table's outcomes."""
+    ranked = earned.drop_nulls("ranker")
+    credited = _size(ranked)
+    counts = {"credited": credited, "nobody": _size(earned) - credited}
+    counts |= {key: lost.get(key, 0) for key in ("no_list", "no_click", "too_late")}
+    per = ranked.group_by("unit", "ranker").agg(nw.len().alias(name))
+    frame = frame.join(per, on=["unit", "ranker"], how="left")
+    return frame.with_columns(nw.col(name).fill_null(0)), counts
+
+
+def _delays(earned: Any) -> dict[str, int]:
+    """How many credited orders came within an hour of their click, a day, a week, or later."""
+    bucket = nw.lit("later")
+    for key, span in (("week", 168), ("day", 24), ("hour", 1)):
+        soon = nw.col("time") <= nw.col("click") + timedelta(hours=span)
+        bucket = nw.when(soon).then(nw.lit(key)).otherwise(bucket)
+    found = _tally(earned.drop_nulls("ranker").with_columns(bucket=bucket), "bucket")
+    return {key: found.get(key, 0) for key in DELAYS}
+
+
+def _lazy(data: object, field: str) -> Any:
+    """The table as narwhals: lazy for a warehouse table, eager otherwise."""
+    return nw.from_native(data) if is_ibis_table(data) else open_table(data, field)
+
+
+def _collected(frame: Any) -> nw.DataFrame:
+    """The frame in memory, also of a warehouse table."""
+    return frame.collect() if isinstance(frame, nw.LazyFrame) else frame
+
+
+def _kind(frame: Any, column: str) -> str:
+    """What a column holds, in words: two columns are joined only where these agree."""
+    dtype = frame.collect_schema()[column]
+    if dtype in (nw.String, nw.Categorical, nw.Enum):
+        return "text"
+    # Pandas and a warehouse join numbers of every type; a pandas id with a gap is a decimal.
+    strict = frame.implementation.is_polars() or frame.implementation.is_pyarrow()
+    whole = dtype.is_integer() and dtype != nw.UInt64 if strict else dtype.is_numeric()
+    return "a whole number" if whole else str(dtype)
+
+
+def _tally(frame: Any, key: str) -> dict[Any, int]:
+    """Each value of a key column with the count of its rows."""
+    return dict(_collected(frame.group_by(key).agg(nw.len().alias("n"))).rows())
+
+
+def _size(frame: Any) -> int:
+    """The count of a frame's rows, also of a warehouse table."""
+    return _collected(frame.select(n=nw.len())).item()
+
+
+def _span(span: timedelta) -> str:
+    """A span in the largest whole unit that names it: days, hours, minutes, then seconds."""
+    sizes = {"day": 86400, "hour": 3600, "minute": 60, "second": 1}
+    seconds = span.total_seconds()
+    unit = next((unit for unit, size in sizes.items() if seconds % size == 0), "second")
+    count = seconds / sizes[unit]
+    return f"{count:g} {unit}{'' if count == 1 else 's'}"

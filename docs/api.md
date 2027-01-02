@@ -183,8 +183,8 @@ look = incr.analyze(
 )  # any later look: the plan comes with it
 ```
 ```text
-metric   arm        effect  effect_lower  effect_upper  finding
-revenue  treatment  0.0765  0.0112        0.1462        better
+metric   arm        control  treatment  effect  effect_lower  effect_upper  finding
+revenue  treatment  15.9030  17.1189    0.0765  0.0112        0.1462        better
 effects are lifts, relative to control; 95% intervals
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
@@ -210,6 +210,8 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0
 ```
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
+
+An experiment with `incr.Interleaved` is sized from a pilot of the two rankers: `incr.Baseline.from_data(..., design=incr.Interleaved())`. Every user sees both, so `power` and `mde` take `n_total=`, and there is no `n_control=`, `n_treatment=` or unequal `allocation=`. [How many users](guides/interleaving.md#how-many-users).
 
 ## 7. What if the events are in a warehouse?
 
@@ -391,6 +393,8 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | We could only encourage people | `design=incr.Encouragement(uptake="clicked", exclusion="...")` | [encouragement](guides/encouragement.md) |
 | People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
 | Which of two rankers do users choose from? | `incr.analyze(df, unit="user", arm="ranker", control="current", design=incr.Interleaved(first_picks={"current": 5012, "new": 4988}), metrics=[...])` | [interleaving](guides/interleaving.md) |
+| Which ranker earned each click? | `incr.interleaving.credit(shown, {"clicks": clicks}, unit="user")` | [interleaving](guides/interleaving.md) |
+| Which ranker earned each order? | `incr.interleaving.credit(shown, {"clicks": clicks, "orders": orders}, unit="user", within=timedelta(days=7))` | [interleaving](guides/interleaving.md#orders) |
 | How does it develop day by day? | `trend="cumulative"` | [days](guides/days.md) |
 | Is the data in order? | `incr.health.check(df, spec)` | [data checks](guides/health.md) |
 | **Beyond one result** | | |
@@ -406,7 +410,11 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Would another policy have earned more? | `incr.logged_policy.compare(trace, target=new, reference=old)` | [logged policies](guides/logged-policies.md) |
 | Which arm does this user get? | `incr.assignment.compile(config).assign("checkout", "user-42")` | [assignment](guides/assignment.md) |
 | Where should a bandit send traffic? | `incr.assignment.bandit_weights(df, arm="model", metrics=[incr.mean("cost")], minimize="cost")`, on a row for each unit, or on each arm's sums without the keywords of a table | [assignment](guides/assignment.md) |
+| Which ranker's item comes next, for each user? | `incr.assignment.interleave("ranking", "user-6", "req-81", {"current": current_items, "new": new_items})` | [interleaving](guides/interleaving.md) |
 | I only have averages, not users | `incr.Summary.from_stats(stats, metrics=[incr.mean("revenue")])`, then `analyze` it | [summaries](guides/summaries.md) |
+| **Across past experiments** | | |
+| Did a programme's past experiments pay off? | `incr.program.record(store, table, "revenue")`, with `store` a `Store` and `table` the experiments and whether each launched | [track record](guides/track-record.md) |
+| Is one effect shared by runs of the same change? | `incr.heterogeneity.test(record.estimates())` | [track record](guides/track-record.md) |
 
 ## The options
 
@@ -456,8 +464,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `allocation` | arm to planned share, control included | not declared, so arm sizes are not checked and nothing can `pass` |
 | `scheme` | how units were drawn, written only when it was not each on its own: `"blocked"`, `"fixed_counts"`, `"quota"` or `"adaptive"`, whose arm sizes no test here can check | `"independent"`: each unit drawn on its own, at shares that did not change |
 | `cluster` | the column of the groups that were assigned as a whole | units were assigned |
-| `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions, with one treatment arm | required |
-| `expected_units` | about how many users you expect in all, all arms: where the interval is narrowest. `incr.sample_size(...)` finds it, and gives fewer for skewed values in unequal arms, where a look leaves some out | required to analyze with `"asymptotic"` |
+| `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions. Each treatment arm is compared with control | required |
+| `expected_units` | about how many users you expect in control and one treatment arm together: where the interval of each comparison is narrowest. `incr.sample_size(...)` finds it, and gives fewer for skewed values in unequal arms, where a look leaves some out | required to analyze with `"asymptotic"` |
 | `baseline_rate` | the control rate you expect; it changes power, not validity | for `"exact"` |
 | `segments` | the values of the `by=` column, fixed before the first look: `{"country": ["us", "eu"]}` | |
 | `looks` | how many looks you plan; read only when sizing | `14` |
@@ -478,6 +486,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `by=` | yes | yes | yes | yes | no | yes | yes |
 | `trend=` | yes | yes | yes | yes | no | yes | no |
 | `Randomized(cluster=)` | yes | yes | yes | yes | no | no | no |
+| `Randomized(cluster=)` with looks | no | no | no | no | no | no | no |
 | `Sequential(method="exact")` | no | no | yes | yes | no | no | no |
 | `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
 | `Encouragement(...)` | yes | no | yes | no | no | no | no |
@@ -485,7 +494,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=`, `trend=` or looks (read once, at an end fixed beforehand), and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
 
 ## The words in a result
 
@@ -494,6 +503,7 @@ What all rows share is printed once, under the table: the `scale` and the `confi
 | Word | Means |
 |---|---|
 | `control`, `treatment` | each arm's plain average, ratio or rate; where people chose for themselves, the averages after adjustment, with the plain ones as `unadjusted_control` and `unadjusted_treatment` in full detail |
+| `control_se`, `treatment_se` | the standard error of each arm's plain average, rate or ratio. A row tested once by Welch or exactly has them, with or without covariates, unless its users are clustered; a look has them for a mean, a conversion or a ratio; a long-term row has them only when its index scores a column, and a long-term look with an arm missing has none; other rows do not |
 | `effect` | the estimate, on the scale named beside it or under the table |
 | `effect_lower`, `effect_upper` | the ends of the interval: every effect between them still fits the data |
 | `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |

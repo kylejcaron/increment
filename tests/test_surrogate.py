@@ -336,6 +336,29 @@ def test_the_row_is_the_scored_columns_with_the_weights_error_added(covariate):
         assert (row.method, row.finding, row.role) == ("index", "reported", None)
 
 
+@pytest.mark.parametrize("fitted", [True, False], ids=["fitted", "scored"])
+def test_a_long_term_row_keeps_each_arms_error_only_for_a_scored_index(fitted):
+    # Equal input means in both arms (30 of 100 ones), so the weights add no error to the difference.
+    table = pl.DataFrame(
+        {
+            "arm": np.repeat(["c", "t"], 100),
+            "s1": np.tile(np.r_[np.ones(30), np.zeros(70)], 2),
+        }
+    )
+    if fitted:
+        index = incr.surrogate.fit(_past(), outcome="y", short_term=["s1"])
+    else:
+        index = incr.surrogate.scored("s1", outcome="y")
+    row = incr.analyze(table, metrics=[incr.long_term(index)], **ARMS).rows[0]
+    if fitted:
+        assert "control_se" not in row.extra and "treatment_se" not in row.extra
+    else:
+        # The predicted outcome is the input itself: sample variance 21 / 99 over 100 users.
+        plain = math.sqrt(21 / 9900)
+        assert row.extra["control_se"] == pytest.approx(plain, rel=1e-9)
+        assert row.extra["treatment_se"] == pytest.approx(plain, rel=1e-9)
+
+
 @pytest.mark.parametrize(
     "given",
     [{"by": "place", "segment_correction": "bonferroni"}, {"alternative": "greater"}],
@@ -1297,7 +1320,9 @@ def test_no_spread_is_reported_that_chance_explains():
 
 def test_the_pooled_gap_is_what_a_table_of_the_gaps_gives():
     index = incr.surrogate.fit(_past(), **FIT)
-    named = {f"e{k}": _experiment(1000, seed=k, moved=0.1 * k) for k in range(5)}
+    # One treated user in six, so that the gaps are weighted by their units.
+    kept = (pl.col("arm") == "c") | (pl.int_range(pl.len()) % 10 == 1)
+    named = {f"e{k}": _experiment(1000, seed=k, moved=0.1 * k).filter(kept) for k in range(5)}
     check = incr.surrogate.check(index, named, **ARMS)
 
     found = HET.test(check.to_frame())
@@ -1305,8 +1330,14 @@ def test_the_pooled_gap_is_what_a_table_of_the_gaps_gives():
     for row in found.rows:
         pooled = check.pooled(row.scale)
         mean = math.expm1(pooled.mean) if row.scale == "lift" else pooled.mean
-        assert (row.pooled, row.p_value, row.spread) == pytest.approx(
-            (mean, pooled.q_p_value, pooled.spread), rel=1e-9
+        ends = (pooled.lower, pooled.upper)
+        if row.scale == "lift":
+            ends = tuple(map(math.expm1, ends))
+        assert (row.pooled, row.pooled_lower, row.pooled_upper) == pytest.approx(
+            (mean, *ends), rel=1e-9
+        )
+        assert (row.p_value, row.spread) == pytest.approx(
+            (pooled.q_p_value, pooled.spread), rel=1e-9
         )
     assert [row.scale for row in found.rows] == ["lift", "diff"]
     # The interval is at the check's alpha: Student's t with 4 degrees of freedom.
