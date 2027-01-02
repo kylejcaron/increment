@@ -101,6 +101,8 @@ The row's interval holds the true long-term effect if all four hold.
 3. **The outcome is a straight line in the columns.**
 4. **The experiment's users are like the past users**, with the columns named, measured and windowed alike.
 
+Past experiments can stand in for the first three: see [calibrated on past experiments](#calibrated-on-past-experiments).
+
 ## Check the index on past experiments
 
 Only experiments that ran until the 180 days were over can check an index. Give every one like those you mean to read (same product, same kind of change, recent), launched or not: experiments kept because they won teach a slope nearer to 1 than the truth. Give none the index was fitted on.
@@ -178,7 +180,7 @@ To a manager: "If the change works through what we measured in two weeks, we pre
 
 ## Save it and add to the check
 
-Put the check on the index, and every row's note says what it found. Where the check learned a slope, every row is also calibrated by it: the estimate is the slope times the index's, and the interval also holds the slope's error and the spread of past experiments about that line.
+Put the check on the index. Every row's note then says what it found, and where it learned a slope the row is [calibrated](#calibrated-on-past-experiments) by it.
 
 ```python
 index = index.with_check(check)
@@ -208,16 +210,27 @@ incr.load("revenue_180d.index").check.finding()
 
 ## Calibrated on past experiments
 
-With a slope learned, each long-term row is calibrated: its estimate is the slope times the index's step, and its interval adds the slope's error and the spread of past experiments about that line. The calibrated interval is wider than today's, so it is harder to decide a change with.
+A check changes the row once it has learned a slope, which takes at least four past experiments that moved the index. The estimate is then the slope times the index's own lift. The interval also allows for how well the slope is known and for how far single experiments lay from it. The note under the table says so, and `method` in full detail is `calibrated_index`.
 
-We made up 2,000 histories for each of four cells. In each, an index had a slope on the outcome of 1 (right) or 0.5 (wrong), past experiments of it, and one new experiment. "Usual" is a change of 3 times the past spread; "far" is 7.5 times, with the wrong index. Where a slope was learned, in 59 of 100 histories at 4 past experiments and 99 of 100 at 12:
+A calibrated row does not need the first three of the [four conditions](#the-four-conditions). It needs these:
 
-- Right index, usual change, 4 past experiments: the calibrated interval held the true effect in 99 of 100 histories. It decided the change in 6 of 100, against 52 of 100 for today's row.
-- Right index, usual change, 12 past experiments: it held in 97 of 100 and decided 21 of 100, against 54 of 100.
-- Wrong index, far change, 12 past experiments: it held in 97 of 100, against 35 of 100 for today's row.
-- Wrong index, far change, 30 past experiments: it held in 96 of 100, against 35 of 100.
+- **The change is like the checked ones**, in kind and in size.
+- **The checked experiments were not picked for their results.** Check every experiment that waited long enough, launched or not.
+- **The users are like the past ones**, as before.
 
-So the calibrated row holds more often, and decides less often. It is only as good as the slope: four experiments teach a loose one. These histories were not of winners, nor of users unlike the past ones, so those cases are not covered here. Where the check says the slope cannot settle, read the row as uncalibrated.
+You gain an interval that holds when the index is wrong, and you find fewer effects. In a simulation with 16,000 users in each experiment:
+
+| Index | New change | Past experiments | Interval held the truth | Index alone | Found an effect | Index alone |
+|---|---|---|---|---|---|---|
+| Right | usual size | 4 | 99% | 96% | 10% | 39% |
+| Right | usual size | 12 | 97% | 95% | 26% | 37% |
+| Wrong | usual size | 12 | 98% | 62% | 64% | 76% |
+| Wrong | 2.5 times as large | 12 | 90% | 31% | 84% | 90% |
+| Wrong | 2.5 times as large | 30 | 85% | 31% | 88% | 90% |
+
+**It falls short for changes much larger than the checked ones.** The last two rows should read 95%. The wrong index here gives one column too much weight, so a large change is off by more than the past ones were. More past experiments do not help: the interval only gets narrower. Under a verdict, one sentence names this limit, and another says when the change moved the index further than any checked one did. For such a change, check the index on experiments of that size, or wait for the outcome.
+
+Full detail keeps the row without the past experiments in `uncalibrated`, `uncalibrated_lower` and `uncalibrated_upper`. Read it where the checked experiments tell you nothing about this change; it rests on the four conditions again. Adding one experiment to a check can teach a first slope, and so change the next row.
 
 ## Check it on other users
 
