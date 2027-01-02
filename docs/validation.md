@@ -70,6 +70,7 @@ Where the truth has to be known, experiments are drawn from it: false alarms of 
 - [switchbacks](guides/switchbacks.md) with few stores
 - [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 - [long-term effects](guides/long-term.md): a surrogate index checked on past experiments, and how often its interval holds
+- [track record](guides/track-record.md): the averages, forecasts and totals of a programme of experiments
 - [interleaving](guides/interleaving.md#how-it-was-checked): false winners, users needed beside an A/B test, and which faults of a page or a log are noticed
 
 To get a simulated number again, run `uv run python -m validation <topic>` in a copy of the repository, for example `uv run python -m validation small_samples`. Some topics take hours. For each topic the command prints what was tried, the right answer, what it got and a verdict in words. A verdict that reads `CHANGED` or `not in docs` means that the new number and the page no longer agree within five of the simulation's errors and the page's rounding, or that the page lost the number. `uv run python -m validation --list` names every number it covers, and its page. Some simulated numbers on our pages are not among them. A fast test, which draws nothing, fails when a page no longer shows a number on that list. More in [validation/README.md](https://github.com/kylejcaron/increment/blob/main/validation/README.md).
@@ -103,6 +104,7 @@ Seven methods are also held to numbers that another tool computed, saved in `tes
 - **The width of a percentile's interval.** R gave the ranks and the percentiles; the formula for the width is ours, and no case has ties inside an interval.
 - **The exact test of two conversion rates beyond 30 against 30.** exact2x2 was checked on every table of 30 against 30 users, with equal arms and the p-value of no effect only. Not unequal arms, where the two rank the tables differently; not a margin; and not the intervals, which exact2x2 builds another way.
 - **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
+- **The track record beyond a skewed mean.** Its simulations covered a heavily skewed mean only; [the limitations](limitations.md#track-record) list what was not simulated.
 - **Interleaving on real logs.** It rests on formulas and simulations. How users read a page is assumed there, so your saving over an A/B test will differ.
 
 ## Tell us about a number that is wrong

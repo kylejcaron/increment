@@ -7,6 +7,7 @@ against the dense matrices of the weighted regression.
 import math
 import re
 from dataclasses import replace
+from functools import partial
 from itertools import product
 
 import numpy as np
@@ -130,6 +131,17 @@ def test_a_covariate_that_varies_in_one_arm_only_still_adjusts():
     point, se, df = by_derivatives(CONTRASTS["diff"], columns, "a")
     half = stats.t.isf(0.025, df) * se
     assert [row.diff, row.diff_lower] == close([point, point - half])
+
+
+@pytest.mark.parametrize(
+    ("make", "covariate"),
+    [(partial(incr.mean, "y"), "x"), (partial(incr.ratio, "y", "w"), ["x", "z"])],
+    ids=["mean", "ratio_by_several"],
+)
+def test_a_covariate_leaves_the_arms_plain_errors_as_they_are(make, covariate):
+    plain, row = (analyze(one).rows[0].extra for one in (make(), make(covariate=covariate)))
+    for error in ("control_se", "treatment_se"):
+        assert row[error] == pytest.approx(plain[error], rel=1e-9)
 
 
 # Several numbers, and categories

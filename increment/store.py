@@ -8,7 +8,7 @@ is taken.
 
 from collections.abc import Iterator
 from dataclasses import dataclass, fields, replace
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from os import PathLike, link
 from pathlib import Path
@@ -17,7 +17,7 @@ from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from increment.cells import Day
-from increment.errors import SHOWN, check_choice, check_text, hidden, refuse, removed
+from increment.errors import SHOWN, check_choice, check_instant, check_text, hidden, refuse, removed
 from increment.result import Result, made_of, rows_with, text_of
 from increment.spec import parse_file
 from increment.stored import fitting
@@ -134,7 +134,7 @@ class Store:
             return found[0].result if found else self._refuse_run(experiment, run)
         found = self._all(experiment)
         if before is not None:
-            end = _moment(before)
+            end = check_instant("before", before)
             first = found[0].saved
             found = [one for one in found if one.saved < end]
             if not found:
@@ -241,19 +241,6 @@ def _is_empty(path: Path) -> bool:
         return path.stat().st_size == 0
     except OSError:
         return False
-
-
-def _moment(before: object) -> datetime:
-    """The start of a day, or a moment, with its zone."""
-    try:
-        moment = datetime.fromisoformat(before) if isinstance(before, str) else before
-    except ValueError:
-        moment = None
-    if isinstance(moment, date) and not isinstance(moment, datetime):
-        moment = datetime.combine(moment, time())
-    if not isinstance(moment, datetime):
-        refuse("invalid_option", field="before", value=before, route="before='2025-03-01'")
-    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 class Kept(NamedTuple):

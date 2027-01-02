@@ -16,6 +16,7 @@ from scipy import integrate, stats
 
 import increment as incr
 from increment.plan import Decision
+from increment.pool import pooled_mean
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
 
@@ -123,7 +124,72 @@ def test_equal_segments_have_a_plain_interval_and_a_note():
     half = stats.norm.isf(0.025) * 0.5 / math.sqrt(3.0)
     assert (row.q, row.spread, row.finding) == (0.0, 0.0, "inconclusive")
     assert (row.pooled_lower, row.pooled_upper) == SAME((2.0 - half, 2.0 + half))
-    assert [note.code for note in found.notes] == ["equal_segments"]
+    assert [note.code for note in found.notes] == ["equal_segments", "pooled_by_errors"]
+
+
+def test_uneven_arms_are_pooled_by_units_as_metafor_pools_them():
+    """The numbers are metafor 4.8.0's on the same rows, with w = n_t n_c / (n_t + n_c):
+    rma(yi, vi, weights = w, method = "DL", test = "t")."""
+    table = pl.DataFrame(
+        {
+            "experiment": ["a", "b", "c", "d"],
+            "diff": [0.10, 0.25, -0.05, 0.40],
+            "diff_se": [0.08, 0.15, 0.05, 0.30],
+            "n_control": [9000, 4500, 18000, 900],
+            "n_treatment": [1000, 500, 2000, 100],
+        }
+    )
+    found = HET.test(table)
+    (row,) = (row for row in found.rows if row.scale == "diff")
+    expected = (0.0458333333333333, -0.219359135118454, 0.311025801785121)
+    assert (row.pooled, row.pooled_lower, row.pooled_upper) == SAME(expected, rel=1e-9)
+    assert "pooled_by_units" in [note.code for note in found.notes]
+
+
+def test_the_pooled_effect_weighs_by_units_only_where_counts_say_the_arms_are_uneven():
+    lifts = [0.10, 0.25, -0.05, 0.40]
+    errors = [0.08, 0.15, 0.05, 0.30]
+    control, treated = [9000, 1200, 18000, 900], [1000, 300, 2000, 100]
+
+    def asked_of(scale="diff", **columns):
+        table = pl.DataFrame({"experiment": ["a", "b", "c", "d"], **columns})
+        found = HET.test(table)
+        (row,) = (row for row in found.rows if row.scale == scale)
+        said = [note.code for note in found.notes if note.code.startswith("pooled_by")]
+        return (row.pooled, row.pooled_lower, row.pooled_upper), said
+
+    typed, said = asked_of(diff=lifts, diff_se=errors)
+    assert said == ["pooled_by_errors"]
+
+    even, said = asked_of(diff=lifts, diff_se=errors, n_control=control, n_treatment=control)
+    assert (even, said) == (typed, [])
+
+    # Two rows are uneven, opposite ways, and the sums are even: the sums decide.
+    mixed = {"n_control": [9000, 1000, 5000, 5000], "n_treatment": [1000, 9000, 5000, 5000]}
+    assert asked_of(diff=lifts, diff_se=errors, **mixed) == (typed, [])
+
+    by_units, said = asked_of(
+        "lift", lift=lifts, log_lift_se=errors, n_control=control, n_treatment=treated
+    )
+    size = [c * t / (c + t) for c, t in zip(control, treated, strict=True)]
+    mean = sum(w * math.log1p(lift) for w, lift in zip(size, lifts, strict=True)) / sum(size)
+    assert by_units[0] == SAME(math.expm1(mean), rel=1e-12)
+    assert said == ["pooled_by_units"]
+
+
+def test_unit_weights_and_shared_error_combine_as_the_closed_form():
+    """Weighted by units, with a shared error: the mean is the weighted mean, and the half width
+    adds the shared part in quadrature. The shared part has no df, so it takes the Normal's point."""
+    y, v = np.array([1.0, 2.0, 4.0]), np.array([0.04, 0.09, 0.16])
+    weights, shared = np.array([900.0, 90.0, 9.0]), np.array([0.1, 0.2, 0.3])
+    mean, lower, upper, _ = pooled_mean(y, v, 0.05, 0.05, shared, None, weights)
+    p = weights / 999.0
+    half = math.hypot(
+        stats.t.ppf(0.975, 2) * math.sqrt(float(np.sum(p**2 * (v + 0.05)))),
+        stats.norm.isf(0.025) * float(p @ shared),
+    )
+    centre = float(p @ y)
+    assert (mean, lower, upper) == SAME((centre, centre - half, centre + half), rel=1e-12)
 
 
 def test_a_lift_is_compared_as_a_ratio():
@@ -303,7 +369,8 @@ def test_a_mean_at_or_near_zero_is_no_scale(control):
     assert "prior_spread={'diff': " in note.message
     assert found.rows[1].finding == "differs"
     own = HET.test(result, prior_spread={"diff": 60.0})
-    assert own.segments[2].shrunk is not None and not own.notes
+    assert own.segments[2].shrunk is not None
+    assert [note.code for note in own.notes] == ["pooled_by_errors"]
 
 
 def test_two_segments_pool_to_a_point_without_an_interval():
@@ -340,7 +407,8 @@ def test_the_level_is_the_results_own_unless_given():
 
 def test_two_levels_side_by_side_are_labelled():
     for own, codes in ((0.9, ["two_levels"]), (0.95, [])):
-        levels = {"confidence": [own] * 2}
+        even = [5000] * 2
+        levels = {"confidence": [own] * 2, "n_control": even, "n_treatment": even}
         found = HET.test(by_segment(lifts=[0.1, 0.2], errors=[0.1, 0.1], row=levels))
         assert {one.confidence for one in found.segments} == {own}
         assert [note.code for note in found.notes] == codes
@@ -404,9 +472,12 @@ def test_estimates_whose_squares_are_numbers_are_tested_as_any_other(size):
     assert chances[0] == SAME(chances[1])
 
 
-def test_estimates_too_far_apart_for_a_number_are_given_no_test():
-    for size, error in ((1e140, 1e-100), (1e100, 1e-60)):  # the mean has none; only Q has none
-        result = by_segment([size, -size, 0.0], [error] * 3)
+@pytest.mark.parametrize("uneven", [False, True])
+def test_estimates_too_far_apart_for_a_number_are_given_no_test(uneven):
+    """With unit weights the mean is finite where Q and the spread are not: all three are held."""
+    counts = {"n_control": [9000] * 3, "n_treatment": [1000] * 3} if uneven else {}
+    for size, error in ((1e140, 1e-100), (1e100, 1e-60), (1e160, 1.0)):
+        result = by_segment([size, -size, 0.0], [error] * 3, row=counts)
         row, _ = asked(result, prior_spread={"diff": 1.0})
         assert (row.finding, row.reason) == ("unavailable", "not_representable")
 
@@ -1301,3 +1372,13 @@ def test_a_refusal_names_the_field_and_the_way_out(case):
     assert error.route
     for again in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
         assert str(again) == str(error)
+
+
+def test_an_empty_table_is_refused_with_a_reason_of_its_own():
+    """Repeated names and no rows both break the one-row-per-segment rule; the reason says which."""
+    with pytest.raises(incr.IncrementError) as empty:
+        HET.test(pl.DataFrame({"segment": [], "diff": [], "diff_se": []}))
+    with pytest.raises(incr.IncrementError) as repeated:
+        HET.test(pl.DataFrame({"segment": ["a", "a"], "diff": 1.0, "diff_se": 1.0}))
+    assert empty.value.code == repeated.value.code == "ambiguous_labels"
+    assert empty.value.reason and empty.value.reason != repeated.value.reason
