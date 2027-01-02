@@ -10,20 +10,23 @@ from pathlib import Path
 
 _VECTORS = Path(__file__).resolve().parents[1] / "docs/reference/assignment-v1-vectors.json"
 _CUTOFF = 4_294_960_000
-_STAGES = {"holdout", "layer", "enroll", "arm"}
+_STAGES = {"holdout", "layer", "enroll", "arm", "interleave"}
 
 
 def _same(actual: object, expected: object) -> bool:
     return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
 
 
-def _frame(stage: str, key: str, unit: str, attempt: int) -> bytes:
+def _frame(*fields: str | int | None) -> bytes:
+    """Each text after its length, each number as four bytes; None is not part of the draw."""
     frame = bytearray(b"increment.alloc.v1\x00")
-    for field in (stage, key, unit):
-        encoded = field.encode("utf-8")
-        frame.extend(struct.pack(">I", len(encoded)))
-        frame.extend(encoded)
-    frame.extend(struct.pack(">I", attempt))
+    for field in fields:
+        if isinstance(field, str):
+            encoded = field.encode("utf-8")
+            frame.extend(struct.pack(">I", len(encoded)))
+            frame.extend(encoded)
+        elif field is not None:
+            frame.extend(struct.pack(">I", field))
     return bytes(frame)
 
 
@@ -33,7 +36,7 @@ class _Witnesses:
         self._unused = set()
         for row in rows:
             stage, key, unit, attempt = (row[k] for k in ("stage", "key", "unit_id", "attempt"))
-            address = (stage, key, unit, attempt)
+            address = (stage, key, unit, row.get("request"), row.get("pair"), attempt)
             if stage not in _STAGES or type(attempt) is not int or address in self._buckets:
                 raise ValueError(f"Invalid or repeated hash witness: {address!r}")
             framed = _frame(*address)
@@ -52,10 +55,10 @@ class _Witnesses:
             self._buckets[address] = bucket
             self._unused.add(address)
 
-    def draw(self, stage, key, unit):
+    def draw(self, stage, key, unit, request=None, pair=None):
         attempt = 0
         while True:
-            address = (stage, key, unit, attempt)
+            address = (stage, key, unit, request, pair, attempt)
             if address not in self._buckets:
                 raise ValueError(f"Missing hash witness: {address!r}")
             self._unused.discard(address)
@@ -83,6 +86,8 @@ def _membership(config, holdout, unit, witnesses):
 
 
 def _result(config, case, witnesses):
+    if case["op"] == "interleave":
+        return _interleave(case, witnesses)
     target, unit = case["target"], case["unit_id"]
     holdouts = config.get("holdouts", [])
     if case["op"] == "membership":
@@ -126,6 +131,28 @@ def _result(config, case, witnesses):
     raise ValueError(f"Arms do not cover bucket in {experiment!r}")
 
 
+def _interleave(case, witnesses):
+    """Merge the two lists as the published rule says, drawing each coin from its witness."""
+    experiment, unit, request = case["target"], case["unit_id"], case["request"]
+    first, second = sorted(case["lists"])  # code point order is UTF-8 byte order
+    a, b = case["lists"][first], case["lists"][second]
+    placed, pair = {}, 0
+    while True:
+        a, b = ([item for item in items if item not in placed] for items in (a, b))
+        if a and b and a[0] != b[0]:
+            below = witnesses.draw("interleave", experiment, unit, request, pair) < 5_000
+            both = [(a[0], (first, pair)), (b[0], (second, pair))]
+            placed.update(both if below else reversed(both))
+            pair += 1
+        elif a or b:
+            placed[(a or b)[0]] = (None, None)
+        else:
+            break
+    names = ("experiment", "request", "item", "position", "ranker", "pair")
+    rows = ((experiment, request, item, at, *by) for at, (item, by) in enumerate(placed.items()))
+    return [dict(zip(names, row, strict=True)) for row in rows]
+
+
 def _check_cases(corpus, witnesses):
     seen = set()
     failures = 0
@@ -135,7 +162,8 @@ def _check_cases(corpus, witnesses):
             if name in seen or ("expected" in case) == ("error" in case):
                 raise ValueError("Repeated ID or missing/ambiguous outcome")
             seen.add(name)
-            config = corpus["configs"][case["config"]]
+            # Interleave cases name no config: their lists are their input.
+            config = None if case["op"] == "interleave" else corpus["configs"][case["config"]]
             if "error" in case:
                 # Refusals are tested against the SDKs; there is no SDK validator here.
                 op = case["op"]
@@ -143,6 +171,11 @@ def _check_cases(corpus, witnesses):
                     "compile": {"allocation.invalid_config"},
                     "decide": {"allocation.invalid_target", "allocation.invalid_unit"},
                     "membership": {"allocation.invalid_target", "allocation.invalid_unit"},
+                    "interleave": {
+                        "allocation.invalid_target",
+                        "allocation.invalid_unit",
+                        "allocation.invalid_request",
+                    },
                 }
                 if case["error"] not in allowed[op]:
                     raise ValueError("Refusal code does not match the operation")
