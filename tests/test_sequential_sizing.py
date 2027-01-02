@@ -347,6 +347,17 @@ def test_shares_and_the_scale_of_the_metric(method):
     assert small.n_total == incr.sample_size(MEAN, spec(), lift=0.05).n_total
 
 
+def test_each_of_several_arms_is_sized_as_alone_at_its_part_of_alpha():
+    shares = dict.fromkeys(["control", "t1", "t2", "t3", "t4"], 1)
+    design = incr.Randomized(allocation=shares, scheme="independent")
+    bought = incr.conversion("y", role="primary", better="higher")
+    many = incr.sample_size(RATE, spec(bought, design=design), metric="y", lift=0.1)
+    alone = incr.sample_size(RATE, spec(bought, alpha=0.0125), metric="y", lift=0.1)
+    assert (many.n_control, many.n_treatment) == (alone.n_control, alone.n_treatment)
+    assert many.n_total == 5 * alone.n_treatment
+    assert many.sequential == alone.sequential  # tuned to the users of one comparison
+
+
 def test_more_looks_need_more_units_at_most_never_on_average():
     """Against one test at the end, which is asked for by leaving `sequential=` out."""
     one = incr.sample_size(MEAN, lift=0.1).n_total

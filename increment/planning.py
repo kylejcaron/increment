@@ -22,6 +22,7 @@ from increment.closed_form import (
     PlannedTest,
     Shift,
     SizedPlan,
+    at_most,
     lift_of,
     smallest_size,
 )
@@ -383,6 +384,7 @@ class Request:
     others: Mapping[str, float] = field(default_factory=dict)  # the others' shares, over its own
     n_control: int | None = None  # one or both for "power" and "effect", None for "size"
     n_treatment: int | None = None
+    n_total: int | None = None  # as given, for a unit whose users are in no arm of their own
     units: object = None  # for a switchback, as given: its unit checks both
     cycles: object = None
     lift: float | None = None  # at most one of the two, and none for "effect"
@@ -453,7 +455,7 @@ def power(  # noqa: PLR0913
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
-    return _answer(Request(question="power", **asked, **sizes, **effect))
+    return _answer(Request(question="power", n_total=n_total, **asked, **sizes, **effect))
 
 
 def _of_the_module(name: str) -> Callable[..., NoReturn]:
@@ -492,7 +494,7 @@ def mde(
     arms = {"n_control": n_control, "n_treatment": n_treatment, "n_total": n_total}
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
-    return _answer(Request(question="effect", power=power, **asked, **sizes))
+    return _answer(Request(question="effect", power=power, n_total=n_total, **asked, **sizes))
 
 
 def _asked(
@@ -517,6 +519,7 @@ def _asked(
         _units.require(metric.kind, "baseline")(baseline, metric, spec)
     if metric is not None and pilot is not None:
         designed = pilot.clusters is not None or getattr(baseline, "uptake", 1.0) != 1.0
+        designed |= getattr(baseline, "designed", False)
         gains = bool(getattr(baseline, "rho", 0.0))
         refuse_other(pilot.metric, metric, gains=gains, designed=designed)
     spec = (spec or Spec()).adding(alpha=alpha, alternative=alternative)
@@ -639,7 +642,7 @@ def _effect(
         if _treatments(baseline) and isinstance(diff, Mapping):
             return {"diff": diff}
         diff = check_number("diff", diff)
-        if not isinstance(baseline, Baseline):
+        if getattr(baseline, "average", None) is None:  # its unit says what it is added to
             return {"diff": diff}
         if not -1.0 < diff / baseline.average < math.inf:
             route = f"diff=<a number above {-baseline.average:g}>"
@@ -672,8 +675,10 @@ def _sizes(
             asked, check_count("n_total", n_total, 2 * (2 + len(asked.get("others", ()))))
         )
     if not given:
-        route = "n_control=<units in control> or n_total=<units in all arms>"
-        refuse("missing_option", field="n_control", value=None, route=route)
+        field, route = "n_control", "n_control=<units in control> or n_total=<units in all arms>"
+        if getattr(asked["baseline"], "crossed", False):  # every unit is in every arm
+            field, route = "n_total", "n_total=<units>"
+        refuse("missing_option", field=field, value=None, route=route)
     if len(given) == 2 and allocation is not None:
         route = "without allocation= or without n_treatment="
         reason = "both sizes are given"
@@ -791,7 +796,7 @@ def model_for(request: Request) -> PlannedTest:
         moves=not rate,
     )
     if rate and model.treated_rate(0.0, test.null) > 1:
-        route = written(metric, f"margin_lift=<at most {1.0 / model.average - 1.0:.6g}>")
+        route = written(metric, f"margin_lift=<at most {at_most(1.0 / model.average - 1.0)}>")
         reason = "the margin allows a rate above 1"
         value = metric.margin_lift
         refuse("out_of_range", field="margin_lift", value=value, route=route, reason=reason)
@@ -823,9 +828,24 @@ def _shift(model: PlannedTest, request: Request) -> Shift:
     shift = model.shift(lift)
     if shift is None:
         most = (1.0 / model.average - 1.0) / model.uptake
-        route, reason = f"lift=<at most {most:.6g}>", "the rate would be above 1"
+        route = f"lift=<at most {at_most(most)}>"
+        reason = "the rate would be above 1"
         refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
     return shift
+
+
+def check_side(test: Test, distance: float, lift: float) -> None:
+    """Refuse a size for a lift that is not on the side of the null where the test looks."""
+    if distance * {"greater": 1.0, "less": -1.0}.get(test.side, distance) > 0.0:
+        return
+    null = f"{test.null:g}"
+    reason = f"the test asks whether the lift is away from {null}, and this one is not"
+    route = f"lift=<a number other than {null}>"
+    if test.side != "two-sided":
+        way = "above" if test.side == "greater" else "below"
+        reason = f"the test looks for a lift {way} {null}"
+        route = f"lift=<a number {way} {null}>"
+    refuse("conflicting_option", field="lift", value=lift, route=route, reason=reason)
 
 
 def _size(
@@ -833,16 +853,7 @@ def _size(
 ) -> tuple[SizedPlan, object, str | None]:
     """The smallest arms with the power, that power, and `Plan.set_by` (§2.2)."""
     lift = request.lift
-    toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
-    if not shift.distance * toward > 0.0:
-        null = f"{model.test.null:g}"
-        reason = f"the test asks whether the lift is away from {null}, and this one is not"
-        route = f"lift=<a number other than {null}>"
-        if model.test.side != "two-sided":
-            way = "above" if model.test.side == "greater" else "below"
-            reason = f"the test looks for a lift {way} {null}"
-            route = f"lift=<a number {way} {null}>"
-        refuse("conflicting_option", field="lift", value=lift, route=route, reason=reason)
+    check_side(model.test, shift.distance, lift)
     if model.counted and model.average * (1.0 + lift * model.uptake) <= 0.0:
         found = None
     elif model.counted:
@@ -929,7 +940,8 @@ def plan_for(
 
 def refuse_effect(request: Request, lost: NoEffect) -> NoReturn:
     """Say why arms of these sizes have no smallest effect (§6)."""
-    route = "larger n_control= and n_treatment= or power=<a lower one>"
+    sizes = "n_control= and n_treatment=" if request.n_total is None else "n_total="
+    route = f"larger {sizes} or power=<a lower one>"
     if lost.reason == "at_or_below_null_power":
         route = f"power=<above {lost.details['reached']:.4g}>"
     details = {"reason": lost.reason, **lost.details}

@@ -39,9 +39,11 @@ if TYPE_CHECKING:  # every public name and namespace once more, for type checker
     from increment import dashboard as dashboard
     from increment import health as health
     from increment import heterogeneity as heterogeneity
+    from increment import interleaving as interleaving
     from increment import logged_policy as logged_policy
     from increment import observational as observational
     from increment import overlap as overlap
+    from increment import program as program
     from increment import sitewide as sitewide
     from increment import surrogate as surrogate
     from increment import switchback as switchback
