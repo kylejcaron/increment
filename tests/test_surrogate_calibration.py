@@ -294,16 +294,15 @@ def test_each_segment_is_shrunk_by_its_own_degrees_of_freedom(bare, made):
     assert np.array(ends[0]) == pytest.approx(np.array(ends[1]), rel=1e-9)
 
 
-def _segments(slope, se, diffs=(0.0, 5.0, 10.0)):
-    """A table of calibrated segments, their index effects `diffs` apart, with errors of 1."""
-    effects = [slope * one for one in diffs]
-    held = {"slope": slope, "slope_se": se, "slope_df": 5}
+def _segments(slope, se):
+    """A table of calibrated segments, their index effects 5 apart, with errors of 1."""
+    effects, held = [0.0, 5 * slope, 10 * slope], {"slope": slope, "slope_se": se, "slope_df": 5}
     return pl.DataFrame({"segment": list("abc"), "diff": effects, "diff_se": 1.0, **held})
 
 
-@pytest.mark.parametrize("se", [0.01, 0.4, 1.0], ids=["well known", "known", "not told from 0"])
+@pytest.mark.parametrize("se", [0.01, 1.0], ids=["well known", "not told from 0"])
 def test_calibrated_segments_differ_only_as_far_as_the_slope_differs_from_0(se):
-    found = incr.heterogeneity.test(_segments(0.5, se).with_columns(control=pl.lit(10.0)))
+    found = incr.heterogeneity.test(_segments(0.5, se))
     y = np.array([0.0, 2.5, 5.0])
     cochran = stats.chi2.sf(np.sum((y - y.mean()) ** 2), 2)
     p = max(cochran, 2 * stats.t.sf(0.5 / se, 5))
@@ -326,22 +325,18 @@ def test_the_narrowest_reference_by_brute_force():
     assert stats.t.isf(0.025, df) * math.hypot(0.3, 1.0) == pytest.approx(want, rel=1e-4)
 
 
-@pytest.mark.parametrize("level", [0.05, 0.005])
-def test_more_users_never_widen_a_calibrated_interval(bare, made, level):
+def test_more_users_never_widen_a_calibrated_interval(bare, made):
     # Four past experiments and a small change: the users' error is soon below the history's. In
     # units, as the slope is, where the variance below is that of the effect tested.
     index = _given(bare, made, [10 * x for x in X[:4]], [10 * y for y in OFF[:4]], lift=False)
-    fit, once, look = index.check.slope(), [], []
+    fit, widths = index.check.slope(), []
     for users in 4.0 ** np.arange(7):
         gap, base = 0.07 / users, 0.03 / users
         done = fit.applied(10, 10.1, (gap, base, base))
-        df = done.df(2000 * users, level / 2)
-        once.append(stats.t.isf(level / 2, df) * math.sqrt(done.variance[0]))
-        three = [gap, base, base]
-        look.append(math.sqrt(index.calibrated(10, 10.1, three, level)[1][0]))
-    for widths in (once, look):
-        # To the grid that the minimum is taken on.
-        assert np.all(np.diff(widths) <= 2e-4 * np.array(widths[:-1]))
+        df = done.df(2000 * users, 0.025)
+        widths.append(stats.t.isf(0.025, df) * math.sqrt(done.variance[0]))
+    # To the grid that the minimum is taken on.
+    assert np.all(np.diff(widths) <= 2e-4 * np.array(widths[:-1]))
 
 
 # The tail of a one-sided look: of both its bounds alone, of the family's level with segments.

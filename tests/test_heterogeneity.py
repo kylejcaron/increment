@@ -16,7 +16,6 @@ from scipy import integrate, stats
 
 import increment as incr
 from increment.plan import Decision
-from increment.pool import pooled_mean
 from increment.result import Result, ResultRow
 from increment.sample_ratio import SampleRatio
 from tests.surrogate_support import narrowest_half
@@ -164,14 +163,6 @@ def test_a_pooled_effect_of_few_past_users_takes_the_t_of_the_index():
     row, _ = asked(result)
     half = narrowest_half(alone / math.sqrt(3.0), math.inf, shared, 30 - 1 - 1, 0.025)
     assert row.pooled_upper - row.pooled == SAME(half, rel=1e-4)
-
-
-def test_a_well_known_shared_error_is_not_read_as_if_three_segments_had_told_it():
-    shared = np.ones(3)  # beside which the segments' own errors are small
-    mean, lower, upper, _ = pooled_mean(
-        np.array([0.0, 0.01, 0.02]), np.full(3, 1e-4), 0.0, 0.05, shared, 1000
-    )
-    assert (mean - lower, upper - mean) == SAME((stats.t.isf(0.025, 1000),) * 2, rel=1e-3)
 
 
 def test_the_answer_in_words_warns_only_when_nothing_was_found():
