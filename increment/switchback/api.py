@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from fractions import Fraction
 from functools import partial
 
 from narwhals.dependencies import is_ibis_table
@@ -212,10 +213,9 @@ def _over_schedules(panel: Panel, measure: PeriodValues, found: SwitchbackEstima
         return False
     if found.reason is not None or found.control is None or not found.se:
         return False
-    # Whole numbers that no float tells apart stay with Student's t, which is exact.
+    # Where floats cannot tell the contrasts apart, Student's t is exact.
     held = measure.outcome
-    whole = not held.coarse and held.unit == 1
-    return not (whole and held.values.max() - held.values.min() > 2**53)
+    return (held.values.max() - held.values.min()) * held.unit <= 10**9 * Fraction(found.se)
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> object:
