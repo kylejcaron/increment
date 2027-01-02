@@ -215,7 +215,7 @@ One standard error is at most 0.007. The usual effect is the one of §7; the lar
 
 - How far the four conditions are from true: the change reaching the outcome only through the inputs, the weights being what moving a column does, the outcome being a line in them, and the experiment's users being like the past ones. A verdict on the row, at one readout or at a look, rests on them too.
 - The error of a model that scored a column, for a scored index.
-- What a check found, but for its slope: the gaps, their spread and the allowance move and widen no row.
+- What a check found, but for its slope: the gaps, their spread and the allowance move and widen no row, except that a calibrated row's interval takes in the slope's error and the spread of past experiments about it (section 7).
 
 ## 7. Simulation
 
@@ -478,6 +478,28 @@ The shop of the guide: the index is fitted on 14-day spend, purchases and a cova
 Where every run agrees, the `±` shown is the error at a rate of 0.05.
 
 In *hidden-primary* the true loss is inside the margin, so a guardrail that clears is right; what misleads is a primary that says `better`: 0.268 and 0.282 of experiments of 16,000 users and 0.936 of 100,000 at one readout, and 0.074 to 0.094 and 0.684 to 0.718 at any of five looks. In *hidden-guardrail* the true loss is beyond the margin, and the guardrail cleared it in 0.336 to 0.348 at 16,000 users and 0.936 to 0.938 at 100,000 at one readout (0.098 to 0.110 and 0.678 to 0.752 at looks). More users make the wrong verdict more certain, not less.
+
+### The calibrated row
+
+A row with a learned slope is calibrated by it (section 2). Its interval adds the slope's error and the spread of past experiments about the line, so it is wider than today's. These figures come from simulation study S1 (seed 0, code at `fd7177326`): 14,000 histories in each base world and 5,000 in each failing world. "Calibrated holds" and "decides" are means over the histories where a slope was learned; today's row is on the same histories.
+
+| world, new change | learned | calibrated holds | today holds | decides: calibrated / today | width over today |
+|---|---|---|---|---|---|
+| base, like the past | 0.263 at 4 past | 0.994 | 0.953 | 0.102 / 0.372 | 2.13 |
+| base, like the past | 0.850 at 12 past | 0.979 | 0.950 | 0.257 / 0.375 | 1.24 |
+| base, change ×25 | 0.850 at 12 past | 0.992 | 0.949 | 0.402 / 0.840 | 4.54 |
+| base, far change | 0.850 at 12 past | 0.969 | 0.951 | 0.607 / 0.701 | 1.35 |
+| fail both signs, far | 1.000 at 12 past | 0.906 | 0.324 | 0.840 / 0.897 | 1.16 |
+| fail direct, far | 1.000 at 30 past | 0.852 | 0.527 | 0.972 / 0.990 | 2.70 |
+| fail one way, far | 1.000 at 12 past | 0.958 | 0.268 | 0.974 / 0.982 | 1.08 |
+| fail mostly null, far (625 histories) | 0.950 at 12 past | 0.933 ± 0.010 | 0.739 | 0.588 / 0.791 | 1.11 |
+| fail level, change ×25 | 1.000 at 12 past | 0.994 | 0.056 | 0.955 / 0.995 | 3.20 |
+
+- The far cells fall below 95% in the failing worlds: 0.852 to 0.933 for fail both signs, fail direct and fail mostly null, and 0.953 to 0.958 for fail one way. Base far cells hold at 0.964 to 0.985.
+- By the size of the change, base like 4 holds at 0.995 under the usual size, 0.994 to twice it, and 0.891 above (46 histories).
+- The learned share differs from the slope-interval table above: S1 learns a slope in 26% of histories at 4 past experiments, and that table shows 50% at 4. These are different worlds.
+- The guide's figures come from a separate, smaller run of the same idea (`surrogate_checks.calibrated`, 2,000 histories per cell, seed 0), not from S1. Its cells are right and wrong indexes with usual and 2.5-times changes.
+<!-- PENDING: calibrated row at looks; histories of winners; skewed spend; sizes; three arms; 500 and 200,000 past users -->
 
 ## References
 

@@ -206,6 +206,19 @@ incr.load("revenue_180d.index").check.finding()
 "in 5 past experiments the outcome's treatment-to-control ratio was on average 0.5% higher than the index's (0.0% to 0.9% higher), and the experiments' gaps differ by no more than chance can explain"
 ```
 
+## Calibrated on past experiments
+
+With a slope learned, each long-term row is calibrated: its estimate is the slope times the index's step, and its interval adds the slope's error and the spread of past experiments about that line. The calibrated interval is wider than today's, so it is harder to decide a change with.
+
+We made up 2,000 histories for each of four cells. In each, an index had a slope on the outcome of 1 (right) or 0.5 (wrong), past experiments of it, and one new experiment. "Usual" is a change of 3 times the past spread; "far" is 7.5 times, with the wrong index. Where a slope was learned, in 59 of 100 histories at 4 past experiments and 99 of 100 at 12:
+
+- Right index, usual change, 4 past experiments: the calibrated interval held the true effect in 99 of 100 histories. It decided the change in 6 of 100, against 52 of 100 for today's row.
+- Right index, usual change, 12 past experiments: it held in 97 of 100 and decided 21 of 100, against 54 of 100.
+- Wrong index, far change, 12 past experiments: it held in 97 of 100, against 35 of 100 for today's row.
+- Wrong index, far change, 30 past experiments: it held in 96 of 100, against 35 of 100.
+
+So the calibrated row holds more often, and decides less often. It is only as good as the slope: four experiments teach a loose one. These histories were not of winners, nor of users unlike the past ones, so those cases are not covered here. Where the check says the slope cannot settle, read the row as uncalibrated.
+
 ## Check it on other users
 
 Are newer users still like those the index was fitted on? Fit on older ones and check on newer, with 180 days between them, as far apart as in real use; a split in the middle of a short history tests less. Here `user` follows arrival, and the 4,000 left out stand for the 180 days.
