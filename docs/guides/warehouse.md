@@ -73,6 +73,17 @@ decision: not_evaluated: give role='primary' to what must improve, and role='gua
 
 `days=7` reads the day of exposure and the 6 after it, `pre_days=7` the days before. `where=` keeps some events: `where=payments.table.amount > 20`. An event with an empty amount refuses the call; `missing="skip"` on the measure leaves out that event and keeps the user, and a note counts such events; `missing="zero"` counts it as 0. No events count as 0; `no_rows="missing"` leaves the user out instead.
 
+`after="<name>"` counts only the events at or after the moment each unit reached the measure named `<name>` (on the same day, when the table is dated by day). A funnel is such a chain:
+
+```python
+measures = {
+    "paid": incr.measure.occurred(payments, days=7),
+    "paid_over_20": incr.measure.occurred(payments, days=7, where=ibis._.amount > 20, after="paid"),
+}
+```
+
+`after=` takes an `occurred` measure with no `pre_days=` and no `band=`, and the name must be in the same `measures=`. Read it with `incr.funnel("paid", "paid_over_20")`, which gives the share at each step and the rate between them.
+
 **Three days to get right**
 
 - `start` and `end`: users first exposed on these days, both included. A user seen before `start` is left out, and a note counts them.

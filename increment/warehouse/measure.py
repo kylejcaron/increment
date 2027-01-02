@@ -7,7 +7,7 @@ day of exposure counts whole, as after it. Rows are matched by the unit's column
 name in the events table as in the exposures.
 """
 
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, replace
 
 from increment.errors import check_choice, check_count, refuse
 from increment.stored import check_table, name_of
@@ -68,6 +68,7 @@ class Measure:
     missing: str = "refuse"  # what a null in `column` means: one of MISSING
     no_rows: str = "zero"  # what a unit without a row gets: one of NO_ROWS
     promises: tuple = ()  # what a file of shared metrics says of the tables, to check on their rows
+    follows: str | None = None  # the measure this one is a step after, by name: see `after=`
 
     @property
     def last(self) -> int:
@@ -83,6 +84,8 @@ class Measure:
             given["band"] = self.first if self.after is None else (self.first, self.after)
         else:
             given |= {"days": self.after, "pre_days": self.pre_days}
+        if self.follows is not None:
+            given["after"] = self.follows
         given["missing"] = None if self.missing == "refuse" else self.missing
         given["no_rows"] = "missing" if self.no_rows != "zero" else None
         if self.kind in UNDEFINED:
@@ -130,25 +133,39 @@ def occurred(
     pre_days: int | None = None,
     where: object = None,
     missing: str = "refuse",
+    after: str | None = None,
 ) -> Measure:
     """1 for a unit with a row, else 0.
 
     `band=(7, 14)` asks for a row on days 7 to 13 after exposure, for retention; `band=7` for one on
-    day 7 or any later day.
+    day 7 or any later day. `after='<name>'` makes it a step of `incr.funnel`: it counts from the
+    first row of the measure named `<name>` in `measures=`, and only after that.
     """
+    if after is not None and (band is not None or pre_days is not None):
+        route = "without band= and pre_days=, or without after="
+        refuse("conflicting_option", field="after", value=after, route=route)
     if band is None:
-        return _measure("occurred", events, column, days, pre_days, where, missing, "zero")
+        made = _measure("occurred", events, column, days, pre_days, where, missing, "zero")
+        return made if after is None else _follows(made, after)
     if days is not None or pre_days is not None:
         route = "without days= and pre_days= or without band="
         refuse("conflicting_option", field="band", value=band, route=route)
-    first, after = band if isinstance(band, tuple | list) and len(band) == 2 else (band, None)
+    first, end = band if isinstance(band, tuple | list) and len(band) == 2 else (band, None)
     first = check_count("band", first, least=0)
-    after = None if after is None else check_count("band", after, least=0)
-    if after is not None and after <= first:
+    end = None if end is None else check_count("band", end, least=0)
+    if end is not None and end <= first:
         route, reason = f"band=({first}, {first + 1})", "the second day is the first left out"
-        refuse("invalid_option", field="band", value=after, route=route, reason=reason)
+        refuse("invalid_option", field="band", value=end, route=route, reason=reason)
     made = _measure("occurred", events, column, None, None, where, missing, "zero")
-    return Measure("occurred", events, column, first, after, None, made.where, made.missing)
+    return Measure("occurred", events, column, first, end, None, made.where, made.missing)
+
+
+def _follows(made: Measure, name: object) -> Measure:
+    """The measure, as a step after the measure named `name`."""
+    if not isinstance(name, str):
+        route = "after='<the name of a measure in measures=>'"
+        refuse("invalid_option", field="after", value=name, route=route)
+    return replace(made, follows=name)
 
 
 def distinct(

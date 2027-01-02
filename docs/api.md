@@ -441,6 +441,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 
 **A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`, `incr.long_term(index)` for what an index of short-term columns expects in the long term. `incr.long_term` takes `name` (by default `"<outcome> (predicted)"`), `description`, one `covariate` from before exposure (one of the index's own serves), `missing` for every column of the index at once, `days`, `role`, `better` and a margin.
 
+`incr.funnel('viewed', 'carted', 'bought')` takes the names of steps made with `incr.measure.occurred(..., after='<earlier step>')`. It returns the share of units reaching each step, then the share of those reaching one step that reach the next. `role`, `better` and a margin decide on the last step only, and `covariate`, `missing` and `covariate_missing` apply to every step. It gives several metrics: put them in `metrics=` with `*`, as in `metrics=[*incr.funnel("viewed", "carted"), incr.mean("revenue")]`. From a table with a row per unit, the steps are columns, and nothing checks their order: keep it yourself.
+
 | Keyword | Values | Default |
 |---|---|---|
 | `name` | what its row is called | the column, or `numerator/denominator` |
@@ -495,6 +497,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
 Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=`, `trend=` or looks (read once, at an end fixed beforehand), and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+
+A funnel (`incr.funnel`) is conversions and the ratios between them. Its rates are refused under `Sequential(method="exact")`, `Encouragement(...)`, `Observational(...)` and `Interleaved(...)`, as ratios are. It takes no `cap=`, `days=` or `prior=`; a step's window goes on its measure (`occurred(..., days=)`).
 
 ## The words in a result
 

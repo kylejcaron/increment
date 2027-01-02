@@ -44,6 +44,7 @@ from increment.warehouse.statement import Statement, check_column, check_spellin
 from increment.warehouse.sums import Sums, account, number, requests, segment_of
 from increment.warehouse.units import (
     UnitSteps,
+    check_chain,
     is_outcome,
     refuse_conflicting,
     refuse_gaps,
@@ -656,6 +657,7 @@ class _Exposed(_UnitStatement):
     def _check_metric(self, metric: Metric) -> None:
         """Refuse what a measure says already, and a covariate or outcome of the wrong time."""
         refuse_itself(metric)
+        check_chain(self.data, metric)
         for name in ("days", "band"):
             if getattr(metric, name) is not None:
                 route = f"{written(metric)} of a measure made with {name}="
@@ -786,12 +788,17 @@ class _Exposed(_UnitStatement):
         return tuple(first + timedelta(days=n) for n in range(span))
 
     def edge(self, metric: Metric) -> date | None:
-        """The last day a metric's windows are judged on."""
-        own = [self.data.measures.get(name) for name in metric.columns]
-        edges = [
-            self.fact[f"edge_{self.found.source(one)}"] for one in own if one and is_outcome(one)
-        ]
-        return min(filter(None, edges), default=None)
+        """The last day a metric's windows are judged on; none while a step's chain is unknown."""
+        days = []
+        for name in metric.columns:
+            one = self.data.measures.get(name)
+            chain = []
+            while one is not None and is_outcome(one):
+                chain.append(self.fact[f"edge_{self.found.source(one)}"])
+                one = self.data.measures.get(one.follows) if one.follows else None
+            if chain:
+                days.append(None if None in chain else min(chain))
+        return None if None in days else min(days, default=None)
 
     def trigger(self) -> Trigger | None:
         said = self.data

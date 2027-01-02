@@ -107,12 +107,14 @@ class Metric:
     fn: Callable | None = None  # custom only
     takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
     index: Indexed | None = None  # long_term only
+    follows: str | None = None  # funnel only: the step before this one, which it counts after
     # The author's words on what it measures, shown beside it; no number depends on them.
     description: str | None = field(default=None, compare=False)
 
     def __repr__(self) -> str:
         """The call that makes it."""
         call = as_call(self)
+        call.pop("follows", None)  # conversion() takes no follows=; the funnel that made it does
         if len(self.covariates) == 1:
             call["covariate"] = self.covariates[0]
         if self.band is not None and self.band[1] is None:
@@ -288,6 +290,41 @@ def conversion(  # noqa: PLR0913
         days=days,
         description=description,
     )
+
+
+def funnel(
+    *steps: str,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
+    covariate: str | Sequence[str] | None = None,
+    missing: str = "refuse",
+    covariate_missing: str = "refuse",
+    **others: Never,
+) -> tuple[Metric, ...]:
+    """The share of units that reach each step, and each step's share of the one before it.
+
+    Each step is a measure made with `occurred(..., after=)`, and each step after the first counts
+    only from the units that reached the one before. `role=`, `better=` and a margin decide on the
+    last step alone.
+    """
+    if others:
+        option, value = next(iter(others.items()))
+        allowed = tuple(signature(funnel).parameters)[:-1]
+        route = f"without {option}=; a step's window goes on its measure, via occurred(days=)"
+        refuse("invalid_option", field=option, value=value, allowed=allowed, route=route)
+    if len(steps) < 2 or len(set(steps)) != len(steps):
+        route = "funnel('<step>', '<later step>', ...) with two or more different steps"
+        refuse("invalid_option", field="steps", value=steps, route=route)
+    options = {"covariate": covariate, "covariate_missing": covariate_missing, "missing": missing}
+    shares = [conversion(name, **options) for name in steps[:-1]]
+    last = {"role": role, "better": better, "margin_lift": margin_lift, "margin_diff": margin_diff}
+    shares.append(conversion(steps[-1], **last, **options))
+    shares = [replace(one, follows=steps[at - 1]) if at else one for at, one in enumerate(shares)]
+    pairs = zip(steps, steps[1:], strict=False)
+    rates = [ratio(later, earlier, **options) for earlier, later in pairs]
+    return (*shares, *rates)
 
 
 def retention(  # noqa: PLR0913
@@ -509,7 +546,8 @@ def from_call(call: Mapping[str, object]) -> Metric:
     given = dict(call)
     kind = given.pop("kind")
     check_choice("kind", kind, tuple(KINDS))
-    return KINDS[kind](**given)
+    follows = given.pop("follows", None)
+    return replace(KINDS[kind](**given), follows=follows)
 
 
 def written(metric: Metric, change: str = "", *, other: str | None = None) -> str:

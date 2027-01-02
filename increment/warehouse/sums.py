@@ -347,6 +347,17 @@ def account(
             found[f"events_{name}"] = units[f"events_{name}"].sum(where=counted)
         if f"skipped_{name}" in units.columns:
             found[f"skipped_{name}"] = units[f"skipped_{name}"].sum(where=here)
+    for col in units.columns:
+        if col in found:
+            continue
+        if col.startswith("gaps_"):
+            found[col] = units[col].sum()
+        elif col.startswith("events_"):
+            found[col] = units[col].sum(where=counted)
+        elif col.startswith("skipped_"):
+            name = col.removeprefix("skipped_")
+            here = counted & units[f"in_{name}"] if f"in_{name}" in units.columns else counted
+            found[col] = units[col].sum(where=here)
     for m, one in enumerate(asked):
         on = reduce(and_, [units[f"in_{name}"] for name in one.own], counted)
         found[f"open{m}"] = units.count(where=counted & ~on)

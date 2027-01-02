@@ -409,8 +409,12 @@ def _check_stated(metric: Metric) -> None:
         reason = f"a row of statistics cannot hold a {metric.kind}"
         value = metric.name
         refuse("unsupported", field="metrics", value=value, route=route, reason=reason)
+    if metric.follows is not None:
+        route = "incr.analyze(<a table with one row per unit>, ...)"
+        reason = "a funnel counts units, and these are statistics already"
+        refuse("unsupported", field="metrics", value=metric.name, route=route, reason=reason)
     for name in summed_as(metric):
-        if name not in ("kind", "column"):
+        if name not in ("kind", "column", "follows"):
             route = f"{written(metric)} without {name}="
             reason = "it is applied to units, and these are statistics already"
             value = getattr(metric, name, metric.covariates)
