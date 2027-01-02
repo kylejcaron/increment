@@ -256,6 +256,7 @@ def _cell(key: Key, metric: Metric, model: Regression, sums: list[Moments], at: 
     if log is None and not diff.se:
         return compare.unavailable(key, "zero_variance")
     raw = [exact_mean(sums[a]) / (exact_mean(sums[a], 1) if ratio else 1) for a in pair]
+    plain = [(compare.ratio_of if ratio else compare.mean_of)(sums[a]).se for a in pair]
     counts = sums[0].successes, sums[at].successes
     known = Row(
         key=key,
@@ -266,7 +267,12 @@ def _cell(key: Key, metric: Metric, model: Regression, sums: list[Moments], at: 
         treatment=float(raw[1]),
         successes=counts if metric.kind == "conversion" else None,
         reason=reason,
-        extra={"covariate_columns": model.q.shape[1], "max_leverage": float(model.leverage.max())},
+        extra={
+            "covariate_columns": model.q.shape[1],
+            "max_leverage": float(model.leverage.max()),
+            "control_se": plain[0],
+            "treatment_se": plain[1],
+        },
     )
     cell = Cell(key, partial(_row, known, log, diff))
     chance = model.imbalance(0, at)

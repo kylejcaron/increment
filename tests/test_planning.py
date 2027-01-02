@@ -1391,6 +1391,23 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
     return incr.sample_size(baseline, *spec, lift=lift, **options)
 
 
+@pytest.mark.parametrize("name", ["lift", "margin_lift"])
+def test_the_largest_value_that_a_refusal_names_is_accepted(name):
+    """A rate of 0.6 can rise by two thirds, which rounded up is refused again."""
+
+    def ask(value):
+        if name == "lift":
+            return size(Baseline.conversion(0.6), lift=value)
+        guard = incr.conversion("y", role="guardrail", better="lower", margin_lift=value)
+        return size(Baseline.conversion(0.6), incr.Spec(metrics=[guard]), lift=0.0)
+
+    with pytest.raises(OutOfRange) as refused:
+        ask(0.9)
+    most = re.search(rf"{name}=<at most ([\d.]+)>", refused.value.route)[1]
+    assert float(most) == pytest.approx(2 / 3, abs=1e-5)
+    ask(float(most))
+
+
 @pytest.mark.parametrize(
     ("call", "error", "field", "route"),
     [

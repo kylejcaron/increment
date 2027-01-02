@@ -20,6 +20,7 @@ import pytest
 
 import increment as incr
 
+from .test_interleaving_credit import CLICKS, ORDERS, SHOWN
 from .warehouse_support import connect
 
 N = 160
@@ -226,6 +227,26 @@ def test_a_bandit_counts_the_units_a_trigger_picked(con):
 
 
 @pytest.mark.integration
+def test_several_arms_are_looked_at_alike_from_every_table(con):
+    thirds = SOUND.with_columns(arm=pl.Series(np.array(["c", "t", "u"])[np.arange(N) % 3]))
+    call = CALL | {
+        "metrics": [incr.mean("y", covariate="past")],
+        "design": incr.Randomized(allocation={"c": 1, "t": 1, "u": 1}, scheme="independent"),
+        "sequential": incr.Sequential(method="asymptotic", expected_units=107),
+    }
+    wanted = answered(lambda: thirds, call)
+    assert [arm for arm, _ in wanted] == ["t", "u"]
+    days = pl.concat(
+        thirds.with_columns(on=pl.lit(DAY + timedelta(days=day)), y=pl.col("y") * share)
+        for day, share in enumerate((0.75, 0.25, 0.0))  # the last day shows that both are over
+    ).with_columns(since=pl.lit(DAY))
+    by_day = call | {"date": "on", "metrics": [incr.mean("y", covariate="past", days=2)]}
+    stored, log = _stored(con, "thirds", thirds), _log(con, "none", thirds)
+    for data, given in ((stored, call), (log, call), (days, by_day)):
+        assert same(wanted, answered(lambda data=data: data, given))
+
+
+@pytest.mark.integration
 def test_saved_totals_of_a_warehouse_table_need_no_control_and_analyze_as_a_dataframe(con):
     named = {"arm": "arm", "unit": "user", "metrics": [incr.mean("y"), incr.conversion("hit")]}
     stored = _stored(con, "saved_totals", SOUND)
@@ -329,6 +350,18 @@ def test_an_interleaved_table_in_a_warehouse_gives_the_rows_of_a_dataframe(con):
     }
     stored = con.create_table("interleaved_credit", credit.to_arrow())
     assert incr.analyze(stored, **call).rows == incr.analyze(credit, **call).rows
+    pilots = [
+        incr.Baseline.from_data(
+            data,
+            call["metrics"][0],
+            unit="user",
+            arm="ranker",
+            control="current",
+            design=incr.Interleaved(),
+        )
+        for data in (stored, credit)
+    ]
+    assert incr.sample_size(pilots[0], lift=0.1) == incr.sample_size(pilots[1], lift=0.1)
     sent = incr.warehouse.sql(
         stored, incr.Spec(**call)
     ).lower()  # the statement that fetches the rows
@@ -354,3 +387,36 @@ def test_a_stored_interleaved_table_that_cannot_be_read_is_refused(con):
                 metrics=[incr.mean(column)],
             )
         assert raised.value.code == code and raised.value.route
+
+
+@pytest.mark.integration
+def test_logs_in_a_warehouse_are_credited_as_dataframes_are(con):
+    tables = {"shown": SHOWN, "clicks": CLICKS, "orders": ORDERS}
+    stored = {name: con.create_table(name, one.to_arrow()) for name, one in tables.items()}
+    there, here = (
+        incr.interleaving.credit(logs.pop("shown"), logs, unit="user") for logs in (stored, tables)
+    )
+    assert pl.DataFrame(there.to_frame()).rows() == here.to_frame().rows()
+    assert replace(there, frame=None) == replace(here, frame=None)
+
+
+def test_a_warehouse_joins_ids_of_two_number_types(con):
+    ids = pl.col("user", "request", "item").str.slice(-1).str.to_integer(base=16)
+    shown, clicks = (table.with_columns(ids) for table in (SHOWN, CLICKS))
+    shown = shown.with_columns(pl.col("user", "request", "item").cast(pl.Int32))
+    never = clicks.head(1).with_columns(item=pl.lit(2**40))  # shown to nobody
+    tables = {"ids_shown": shown, "ids_saves": pl.concat([clicks, never])}
+    tables["ids_clicks"] = clicks.with_columns(pl.col("request", "item").cast(pl.Decimal(20, 0)))
+    stored = {name: con.create_table(name, one.to_arrow()) for name, one in tables.items()}
+    events = {"clicks": stored["ids_clicks"], "saves": stored["ids_saves"]}
+    orders = con.create_table(
+        "ids_orders",
+        ORDERS.with_columns(
+            pl.col("user", "item")
+            .replace_strict({"z": "f"}, default=pl.col("user", "item"))
+            .str.slice(-1)
+            .str.to_integer(base=16)
+        ).to_arrow(),
+    )
+    found = incr.interleaving.credit(stored["ids_shown"], events | {"orders": orders}, unit="user")
+    assert [found.counts[name]["credited"] for name in ("clicks", "saves", "orders")] == [4, 4, 2]
