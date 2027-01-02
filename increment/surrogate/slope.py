@@ -61,7 +61,7 @@ class Applied(NamedTuple):
     own: float  # today's error, moved by the slope, on the slope's scale
     history: float  # the error that the past experiments add, on the slope's scale
     history_df: float
-    beyond: bool  # no checked arm moved the index as far in this direction
+    columns: dict[str, float | bool]  # what its row says of the slope
 
     def df(self, own_df: float, tail: float) -> float:
         """The degrees of freedom of the comparison at a test's tail, where today's has `own_df`."""
@@ -111,11 +111,6 @@ class Slope(NamedTuple):
             moved = math.expm1(moved) if self.scale == "lift" else moved
         return moved > half
 
-    def columns(self, *, beyond: bool) -> dict[str, float | bool]:
-        """What a calibrated row says of its slope."""
-        said = zip(SLOPE, (self.slope, self.se, self.experiments - 1), strict=True)
-        return {**dict(said), "beyond_checked": beyond}
-
     def applied(self, control: "Fraction", treatment: "Fraction", variance: Three) -> Applied:
         """The comparison of two means of the index moved by the slope, with the slope's error and
         the spread of past experiments about the line added."""
@@ -129,10 +124,12 @@ class Slope(NamedTuple):
             e, own = compare.as_float(treatment - control), math.sqrt(variance[0])
             step, unit, p, q = b * e, 1.0, b, 1.0 - b
         history, history_df = self.added(e)
-        beyond = not self.reach[0] <= e <= self.reach[1]
+        columns = dict(zip(SLOPE, (b, self.se, self.experiments - 1), strict=True))
+        # Whether no checked arm moved the index as far in this direction.
+        columns["beyond_checked"] = not self.reach[0] <= e <= self.reach[1]
         gap, cross, base = carried(variance, p, q)
         variance = gap + (history * unit) ** 2, cross, base
-        return Applied(step, p, q, variance, abs(b) * own, history, history_df, beyond)
+        return Applied(step, p, q, variance, abs(b) * own, history, history_df, columns)
 
 
 def _row(one: "ArmGap", scale: str) -> tuple | None:

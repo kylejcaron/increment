@@ -200,7 +200,7 @@ def _calibrated(
     if part or done.history:
         df = known.extra.get(WEIGHTS_DF, math.inf)
         extra[WEIGHTS_DF] = welch_df(part, df, done.history, done.history_df)
-    extra |= fit.columns(beyond=done.beyond)
+    extra |= done.columns
     shown = known.control * moved / c if lifted else known.control + done.step
     known = replace(known, method="calibrated_index", treatment=shown, reason=reason, extra=extra)
     diff = compare.Estimate(done.step, math.sqrt(done.variance[0]), None)

@@ -165,7 +165,7 @@ class Index(Printed):
         tail = level / 2.0
         rho = critical(tail, done.df(math.inf, tail)) / critical(tail, None)
         widened = tuple(Fraction(rho * rho * one) for one in done.variance)
-        return control + Fraction(done.step), widened, fit.columns(beyond=done.beyond)
+        return control + Fraction(done.step), widened, done.columns
 
     def extras(self, control: Moments | None) -> dict[str, float | str | None]:
         """The words on the inputs of a row: the column whose mean in control lies furthest from the
