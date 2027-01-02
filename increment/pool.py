@@ -85,9 +85,8 @@ def pooled_mean(
     # The groups' part keeps the t of its own few degrees of freedom, which one joint reference for
     # both would trust too much; then the two are joined as if it were Normal.
     own = critical(tail, df if varies else None) * se / critical(tail, None)
-    half = critical(tail, narrowest_df(own, math.inf, share, more_df, tail)) * math.hypot(
-        own, share
-    )
+    joint = narrowest_df(own, math.inf, share, more_df, tail)
+    half = critical(tail, joint) * math.hypot(own, share)
     return mean, mean - half, mean + half, varies
 
 

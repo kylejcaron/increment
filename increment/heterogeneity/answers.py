@@ -670,9 +670,8 @@ def _effects(
     drawn, reason, z = {}, "too_few_segments", critical(alpha / 2.0, None)
     if len(group.y) > 1:
         reason = "no_scale" if prior is None else "not_integrated"
-        if prior is not None and (
-            found := shrink(group.y, group.v, _widened(group, alpha / 2.0), prior)
-        ):
+        shared = _widened(group, alpha / 2.0)
+        if prior is not None and (found := shrink(group.y, group.v, shared, prior)):
             for row, mean, variance, weight in zip(group.used, *found[:3], strict=True):
                 half = z * math.sqrt(variance)
                 ends, lost = _shown((mean, mean - half, mean + half), scale)
