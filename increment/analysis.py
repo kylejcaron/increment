@@ -12,7 +12,7 @@ from increment.metrics import Kinded, Metric
 from increment.plan import decide, settle
 from increment.reading import read, schema, summary_of
 from increment.result import Result, result_row
-from increment.sample_ratio import check_all, notes_on
+from increment.sample_ratio import check_all, had_by_all, notes_on
 from increment.segments import many_segments, skewed_segments, small_groups
 from increment.spec import Spec, Unsplit, check_names, now
 from increment.summary import Summary
@@ -94,6 +94,7 @@ def analyze(  # noqa: PLR0913
     looks = spec.sequential is not None
     notes = _of_findings(rows, notes)
     notes = [*notes, *notes_on(sizes, reading.arms, spec.exposed, looks=looks)]
+    notes += had_by_all(rows, sizes, spec)
     return Result(
         rows=tuple(result_row(row, reading.control) for row in rows),
         spec=spec,

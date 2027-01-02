@@ -6,16 +6,18 @@ docs/development/methods/srm_health.md.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import accumulate
 from typing import TYPE_CHECKING, Any
 
-from increment.cells import Arms, Note, Trigger
+from increment.cells import NOTES, Arms, Note, Row, Trigger
 from increment.errors import refuse
 
 if TYPE_CHECKING:
     import numpy as np
+
+    from increment.spec import Spec
 
 ALPHA = 0.001
 # How sure of the planned shares each part of the bet against them is, in units. The shares it expects
@@ -166,6 +168,26 @@ def notes_on(
     if arms.entered == {} and sizes.log_e_value is not None:
         found.append(_undated(exposed))
     return found
+
+
+def had_by_all(rows: Iterable[Row], sizes: SampleRatio, spec: "Spec") -> list[Note]:
+    """A note per yes or no that every unit a trigger picked has, in each arm, whatever table or view
+    it is read from: what triggered them may be that very event. `incr.analyze` alone gives it.
+    """
+    found: dict[str, bool] = {}
+    asked = {metric.name for metric in spec.metrics if metric.kind == "conversion"}
+    for row in rows if sizes.picked is not None else ():
+        units = row.n_control, row.n_treatment
+        if (
+            row.key.metric in asked
+            and row.key.estimand != "late"
+            and None not in units
+            and 0 not in units
+        ):
+            every = row.successes == units or row.control == row.treatment == 1.0
+            found[row.key.metric] = every and found.get(row.key.metric, True)
+    code = "own_event_counts"
+    return [Note(code, NOTES[code], metric) for metric, every in found.items() if every]
 
 
 def _off_plan(sizes: SampleRatio, *, looks: bool) -> Note:

@@ -210,7 +210,7 @@ LOG = pl.DataFrame(
 def _events() -> pl.DataFrame:
     rng, rows = np.random.default_rng(3), []
     for unit, at in LOG.select("id", "at").iter_rows():
-        rows.append((unit, at, 7.0, "paid"))  # at the instant of exposure: the site's alone
+        rows.append((unit, at, 7.0, "paid"))  # at the instant of exposure: in the site and the unit
         for hours in rng.uniform(-60, 300, 6):  # before it, after it, and after the last day
             kind = "paid" if rng.random() < 0.8 else "refused"
             rows.append((unit, at + timedelta(hours=hours), round(rng.gamma(3, 4), 2), kind))
@@ -254,7 +254,7 @@ def by_row(units: pl.DataFrame, hours: int = 0) -> tuple[pl.DataFrame, dict[str,
         day = (at + timedelta(hours=hours)).date()
         if kind != "paid" or not START <= day <= date(2025, 3, 7):
             continue
-        sums = [site] + ([held[unit]] if unit in held and at > exposed[unit] else [])
+        sums = [site] + ([held[unit]] if unit in held and at >= exposed[unit] else [])
         for one in sums:
             one[0], one[1] = one[0] + value, one[1] + 1
     found = units.with_columns(

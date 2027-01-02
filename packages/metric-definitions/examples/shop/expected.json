@@ -41,7 +41,7 @@
     "at_anchor": {
       "sql": "INSERT INTO orders VALUES (4, 'A', TIMESTAMP '2026-01-01 12:00:00', 'web', 30, 0);",
       "terrine_order_count_for_a": 3,
-      "increment_order_count_for_a": 2
+      "increment_order_count_for_a": 3
     }
   }
 }

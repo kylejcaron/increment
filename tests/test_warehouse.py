@@ -471,7 +471,7 @@ def worked_out(rule: object, first: int, last: int | None, offset: float = 0.0) 
         held = [
             (ts, amount, kind)
             for ts, amount, kind in rows[user]
-            if ts > at and day + first * DAY <= ts.date() <= min(edge, SEEN)
+            if ts >= at and day + first * DAY <= ts.date() <= min(edge, SEEN)
         ]
         seen = (min(edge, SEEN) - day).days + 1
         found[user] = rule(held, seen) if edge <= SEEN else None
@@ -528,7 +528,8 @@ def test_covariates_segments_and_clusters_are_read_before_exposure(logs):
         skipping = [replace(one, missing="skip") for one in metrics]
         found = incr.analyze(data, metrics=metrics, **given, **more)
         expected = incr.analyze(frame, arm="arm", unit="user", metrics=skipping, **given, **more)
-        assert_same(found, expected, but=OF_EVENTS)
+        # the warehouse reading does not say which segments are skewed; the table reading does
+        assert_same(found, expected, but=(*OF_EVENTS, "skewed_segments"))
 
 
 def test_a_log_reads_an_index_covariate_before_exposure_and_the_rest_after(logs):
@@ -602,7 +603,7 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
     arm = dict(LOG.select("user", "arm").iter_rows())
     totals = defaultdict(float)
     for user, ts, amount, _kind in EVENTS.iter_rows():
-        if user in users and ts > users[user]:
+        if user in users and ts >= users[user]:
             totals[user, ts.date()] += amount or 0.0
     for user, at in users.items():
         for k in range((SEEN - START).days + 1):
@@ -848,7 +849,7 @@ def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
     first = {user: at for user, _arm, at in logged.iter_rows()}
     totals = defaultdict(float)
     for user, ts, _amount, _kind in EVENTS.iter_rows():
-        if ts > first.get(user, datetime.max):
+        if ts >= first.get(user, datetime.max):
             totals[user, ts.date()] += 1.0
     took = {(user, ts.date()) for user, ts in clicks.iter_rows()}
     days = [START + k * DAY for k in range((SEEN - START).days + 1)]
@@ -1017,7 +1018,8 @@ def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_pa
         copy = pl.read_parquet(tmp_path / "units.parquet")
     skipping = spec.replace(metrics=[replace(one, missing="skip") for one in metrics])
     found = incr.analyze(copy, skipping, arm="arm")
-    assert_same(found, incr.analyze(data, spec), but=OF_EVENTS)
+    # the warehouse reading does not say which segments are skewed; the table reading does
+    assert_same(found, incr.analyze(data, spec), but=(*OF_EVENTS, "skewed_segments"))
     with pytest.raises(IncrementError) as caught:
         incr.analyze(copy, spec, arm="arm")
     assert caught.value.code == "missing_values"
@@ -1034,7 +1036,7 @@ def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_pa
     ids=["frame", "table, days", "table, triggered", "frame, days, triggered"],
 )
 def test_a_copy_of_an_encouragement_has_its_uptake_or_is_refused(way, days, trigger, con, logs):
-    """Some take up at the very instant of exposure, which no other measure counts."""
+    """Some take up at the very instant of exposure, which counts as uptake."""
     events = logs[1]
     data = exposures(
         logs,
@@ -1060,9 +1062,9 @@ def test_a_copy_of_an_encouragement_has_its_uptake_or_is_refused(way, days, trig
     assert near(read(copy.drop("exposed_day", "taken_day")).rows, read(copy).rows)
     first = pl.int_range(pl.len()) == 0
     changed = copy.with_columns(took=pl.when(first).then(1.0 - pl.col("took")).otherwise("took"))
-    counted = [dict(one.select("user", "took").iter_rows()) for one in (plain, copy)]
-    assert counted[0] != counted[1]
-    for wrong in (plain, plain.join(copy.select("user", "taken_day"), on="user"), changed):
+    joined = plain.join(copy.select("user", "taken_day"), on="user")
+    # Without a trigger and a day limit the take-up date is not read: the joined copy is right too.
+    for wrong in [plain, changed] if days is trigger is None else [plain, joined, changed]:
         with pytest.raises(IncrementError) as caught:
             read(wrong)
         assert (caught.value.code, caught.value.field) == ("conflicting_option", "uptake")
@@ -1193,6 +1195,31 @@ def test_a_copy_of_triggered_units_holds_no_others(logs):
     copied = incr.analyze(copy, arm="arm", control="a", metrics=[skipping])
     assert near(copied.rows, found.rows)
     assert len(copy) < sum(found.sample_ratio.counts.values())
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {},
+        {"design": incr.Randomized(cluster="shop")},
+        {
+            "design": incr.Randomized(allocation={"a": 0.5, "b": 0.5}),
+            "sequential": incr.Sequential(method="exact"),
+        },
+    ],
+)
+def test_a_yes_or_no_that_every_triggered_user_has_is_told(asked, logs):
+    seen = measure.occurred(logs[1], where=_.kind == "seen", days=4)
+    fired = measure.occurred(logs[1], where=_.kind == "seen")
+    told = {}
+    for name, one in (
+        ("seen", seen),
+        ("often", measure.occurred(logs[1], days=4, where=_.amount > 9.0)),
+    ):
+        data = exposures(logs, {name: one}, trigger=fired)
+        found = incr.analyze(data, control="a", metrics=[incr.conversion(name)], **asked)
+        told[name] = "own_event_counts" in {note.code for note in found.notes}
+    assert told == {"seen": True, "often": False}
 
 
 @pytest.mark.parametrize(

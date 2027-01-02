@@ -91,7 +91,7 @@ The series has a row for each day on which at least one analysed unit has a row,
 |---|---|---|
 | local day | the event's UTC time plus the fixed offset of `day_boundary`, as a date | `qb:304-319` |
 | enrolment | exposure events with local day in `[start, end]`, both included; no upper limit without `end`; a unit's first one counts | `qb:380-389`, `qb:392-436` |
-| outcome events | strictly **after** the exposure time; uptake at or after it | `qb:1511-1524` |
+| outcome events | **at or after** the exposure time, as uptake is | `qb:1511-1524` |
 | days of a unit | every calendar day from its exposure day to the horizon, with 0 events where there are none | `qb:1506-1509` |
 | horizon | `observation_end`, else `end`, else the last event of any declared metric | `qb:1506-1507`, `nat:2185-2215` |
 | pinned snapshot | events after the cutoff are gone; the horizon is at most the last complete local day | `nat:2761-2791` |
@@ -137,7 +137,7 @@ Each mature unit appears once, on its **exposure** day, with its whole-window ou
 
 ### 2.5 Triggered (definitions and artifacts with a trigger and a pinned snapshot)
 
-- *Who*: units with a trigger event at or after exposure, up to the cutoff; the first one is the anchor, and `e` in §2 becomes its local day. Outcome events count strictly after it (`qb:437-470`). Uptake keeps counting from the **exposure**.
+- *Who*: units with a trigger event at or after exposure, up to the cutoff; the first one is the anchor, and `e` in §2 becomes its local day. Outcome events count at or after it (`qb:437-470`). Uptake keeps counting from the **exposure**.
 - *Which rows*: every enrolled arm, on every day from `start` to the last day that has a row of the metric, and at most the pinned edge, whether or not it has a unit; by segment every assigned value too (`da:1070-1205`). Assigned views have no such rows.
 
 ### 2.6 Aggregations of events

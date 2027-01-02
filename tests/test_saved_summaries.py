@@ -116,6 +116,12 @@ def of_table(*metrics: object, **given: object) -> Callable:
     return lambda held: incr.summarize(held.table, metrics=metrics, **ARMS, **given)
 
 
+def _later(events: ibis.Table) -> incr.measure.Events:
+    """The same events, each a microsecond later: a trigger after its own event leaves it out."""
+    later = events.mutate(at=events.at + ibis.interval(microseconds=1))
+    return incr.measure.Events(later, time="at")
+
+
 def of_log(*metrics: object, said: Mapping = {}, **given: object) -> Callable:
     return lambda held: incr.summarize(
         held.exposures(**said), metrics=metrics, control="a", **given
@@ -203,10 +209,11 @@ KINDS = {
     "a log of clusters": of_log(LONG, BOUGHT, design=SHOPS),
     "a log with uptake": of_log(LONG, BOUGHT, design=UPTAKE),
     "a log with open windows": of_log(LONG, incr.mean("short"), said=LATE),
+    # A trigger 1 µs after its own event leaves that event out, as the file the version before wrote.
     "a log with a trigger": lambda held: of_log(
         LONG,
         BOUGHT,
-        said={"trigger": incr.measure.occurred(incr.measure.Events(held.events, time="at"))},
+        said={"trigger": incr.measure.occurred(_later(held.events))},
     )(held),
 }
 

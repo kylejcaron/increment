@@ -60,7 +60,7 @@ A measure reads rows with `T <= Q_g` of its own table, and its window is over wh
 
 ### 2.4 Values
 
-A row belongs to an outcome when `t > s`, strictly, and `T <= H` and `k` is inside `[0, w)` or `[a, b)`, or `k >= 0` without a window (`bld:1346-1366`). Over those rows, with the null rule of §4:
+A row belongs to an outcome when `t >= s`, and `T <= H` and `k` is inside `[0, w)` or `[a, b)`, or `k >= 0` without a window (`bld:1346-1366`). Over those rows, with the null rule of §4:
 
 | Kind | Value | Without a row |
 |---|---|---|
@@ -74,7 +74,7 @@ A row belongs to an outcome when `t > s`, strictly, and `T <= H` and `k` is insi
 
 (`bld:1057-1105`.) A conversion of a fact with a column has no occurrence in a row whose value is null under `skip`.
 
-A row at the instant of exposure itself is neither before nor after it: not an outcome, not a covariate.
+A row at the instant of exposure counts as after it: an outcome, and not a covariate.
 
 **Times that are dates.** Without an hour no row says whether it came before or after an exposure of the same day. If the events, the exposures or the trigger are by date, the two are compared by day: the day of exposure counts whole as after it, and only earlier days are before it (note `exposure_day_whole`). A date is a day already, so `utc_offset` does not move it. 0.1 refuses a column of dates.
 
@@ -204,6 +204,7 @@ When a table has rows and none belongs to an enrolled unit, `no_events` says so 
 | a unit whose time to take up is not over is left out (§2.7) | counted as not having taken up |
 | two names that differ only in capitals are refused: many warehouses read them as one | both kept |
 | an events table that shares no unit with the exposures has a note | zeros, silently |
+| a row at the instant of exposure or trigger is an outcome (§2.4) | strictly after it |
 
 ## 7. Numerical care
 

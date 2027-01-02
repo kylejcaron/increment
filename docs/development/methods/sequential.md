@@ -47,7 +47,7 @@ Handed over per unit: `v`, `d` (denominator), `x` (pre-period total) per metric,
 
 ### 1.4 Triggered units
 
-A second sequence over the units that triggered, anchored and ordered at the first trigger: outcomes strictly after the trigger, the covariate from before assignment (`nat:2943-2966`, `nat:6195-6225`). Every feed must be certified complete through `as_of` (`qc:30-48`), and a new unit whose window had closed by the previous look refuses (`qc:299-304`). No uptake in it (`ss:498-534`).
+A second sequence over the units that triggered, anchored and ordered at the first trigger: outcomes at or after the trigger, the covariate from before assignment (`nat:2943-2966`, `nat:6195-6225`). Every feed must be certified complete through `as_of` (`qc:30-48`), and a new unit whose window had closed by the previous look refuses (`qc:299-304`). No uptake in it (`ss:498-534`).
 
 ## 2. The two methods
 

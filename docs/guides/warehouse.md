@@ -58,7 +58,7 @@ incr.analyze(data, plan)
 ```
 ```text
 metric      arm  control  treatment  effect   effect_lower  effect_upper  p_value   finding
-spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        2.33e-13  higher
+spend       new  52.6745  59.9330    0.1234   0.0889        0.1590        3.13e-13  higher
 paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        0.982     inconclusive
 effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
@@ -110,7 +110,7 @@ incr.analyze(saved, plan, arm="arm", unit="user_id")  # the same answer, without
 ```
 ```text
 metric      arm  control  treatment  effect   effect_lower  effect_upper  p_value   finding
-spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        2.33e-13  higher
+spend       new  52.6745  59.9330    0.1234   0.0889        0.1590        3.13e-13  higher
 paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        0.982     inconclusive
 effects are lifts, relative to control; 95% intervals
 decision: not_evaluated: give role='primary' to what must improve, and role='guardrail' with a margin to what must not get worse
@@ -176,7 +176,7 @@ incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))
 ```
 ```text
 metric               arm  control  treatment  effect  effect_lower  effect_upper  p_value   finding
-revenue_per_payment  new  26.9854  30.7428    0.1392  0.1095        0.1698        7.32e-22  better
+revenue_per_payment  new  26.9711  30.7428    0.1398  0.1101        0.1704        5.45e-22  better
 effects are lifts, relative to control; 95% intervals
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares

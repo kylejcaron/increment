@@ -253,7 +253,7 @@ class UnitSteps:
         self.matched[at] = rows
         whole = self.dated[at] or self.dated_start
         before = self._before(at, rows, rows.day)
-        after = ~before & (rows.day >= rows.start_day if whole else rows["at"] > rows.start)
+        after = ~before & (rows.day >= rows.start_day if whole else rows["at"] >= rows.start)
         rows = rows.filter(before | (after & (rows.day <= rows.edge)))
         since = ibis.ifelse(
             after,

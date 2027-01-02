@@ -209,6 +209,8 @@ NOTES = {
     "untidy_arms": "an arm's label is empty or has a space at an end, and is an arm of its own",
     "arms_off_plan": "the arms do not have, or once did not have, the planned shares",
     "trigger_off_plan": "the treatment changes for whom the trigger fires",
+    "own_event_counts": "every triggered unit of each arm has it, as the event that triggered them "
+    "would make it",
     "entry_not_dated": "the arm sizes were checked in all, as no day of entry could be read",
     "tied_values": "repeated values make a percentile's interval wider than usual",
     "no_spread": "an arm's units all have one value, and the other arm's spread stands in for theirs",

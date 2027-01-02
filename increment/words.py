@@ -288,7 +288,7 @@ ADVICE = {
     "no_events": "Check the id column, the filter and the dates of the events table.",
     "events_end_early": "Load the missing days, or give observed_through= the last full one.",
     "events_in_future": "Check the clock of whatever wrote them.",
-    "exposure_day_whole": "With times on both tables, only what follows the exposure counts.",
+    "exposure_day_whole": "With times on both tables, an event counts from the instant of exposure on.",
     "exposures_torn": "Check the exposure log.",
     "exposed_before_start": "Give start= the first day of the experiment, if they belong to it.",
     "events_skipped": "A unit keeps what its other events say, so its value may be too low.",
@@ -302,6 +302,8 @@ ADVICE = {
     "no_spread": "Check that the column is still filled: a broken log looks like this too.",
     "arms_off_plan": "Find out why. If the share was raised on the way, leave out the users from before it "
     "was reached, or give each share a plan of its own.",
+    "own_event_counts": "If that is because it is the event that triggered them, ask who had it again "
+    "from the next day on: band=1, or retention with threshold_days: 1 in a definitions file.",
     "entry_not_dated": "Give exposed= a column of dates, of times, of ISO text or of days counted from a "
     "first one. date= alone is not enough.",
     # Findings and decisions
