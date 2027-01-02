@@ -425,3 +425,15 @@ def test_what_cannot_be_sized_is_refused(code, field, ask):
     with pytest.raises(incr.IncrementError) as raised:
         ask()
     assert (raised.value.code, raised.value.field) == (code, field) and raised.value.route
+
+
+def test_mde_of_a_lower_is_better_quantile_guardrail_searches_past_mean_peak():
+    guard = incr.quantile("y", 0.9, role="guardrail", better="lower", margin_lift=0.05)
+    spec = incr.Spec(metrics=[guard])
+    wide = pl.DataFrame({"y": np.exp(np.random.default_rng(0).normal(0, 1.5, 2000))})
+    base = incr.Baseline.from_data(wide, guard)
+    found = incr.mde(base, spec, n_control=50)
+    assert found.lift < -0.66
+    assert incr.power(base, spec, lift=found.lift, n_control=50).power == pytest.approx(
+        0.8, abs=1e-3
+    )

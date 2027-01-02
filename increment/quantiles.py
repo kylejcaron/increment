@@ -376,6 +376,7 @@ def solve(request: Request) -> Plan:
         eligible=request.baseline.eligible,
         fewest=FEWEST,
         guarded=True,
+        rising=True,
         test=request.test,
         target=request.power or 0.8,
         share=request.share,
