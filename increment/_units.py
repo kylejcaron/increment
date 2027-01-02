@@ -50,6 +50,7 @@ NAMESPACES = {
     "bayes": "increment.bayes",
     "dashboard": "increment.dashboard",
     "health": "increment.health",
+    "interleaving": "increment.interleaving",
     "logged_policy": "increment.logged_policy",
     "overlap": "increment.overlap",
     "program": "increment.program",

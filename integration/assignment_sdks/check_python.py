@@ -14,7 +14,10 @@ import increment as incr
 ARGUMENTS = {
     "target": "allocation.invalid_target",
     "holdout": "allocation.invalid_target",
+    "experiment": "allocation.invalid_target",
     "unit": "allocation.invalid_unit",
+    "request": "allocation.invalid_request",
+    "lists": "allocation.invalid_request",
 }
 
 
@@ -32,12 +35,16 @@ def main() -> None:
     vectors = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     for case in vectors["cases"]:
         try:
-            compiled = incr.assignment.compile(vectors["configs"][case["config"]])
+            if case["op"] != "interleave":
+                compiled = incr.assignment.compile(vectors["configs"][case["config"]])
             match case["op"]:
                 case "decide":
-                    result = compiled.assign(case["target"], case["unit_id"])
+                    record = compiled.assign(case["target"], case["unit_id"]).to_dict()
                 case "membership":
-                    result = compiled.holdout(case["target"], case["unit_id"])
+                    record = compiled.holdout(case["target"], case["unit_id"]).to_dict()
+                case "interleave":
+                    ask = (case[name] for name in ("target", "unit_id", "request", "lists"))
+                    record = incr.assignment.interleave(*ask).rows()
                 case other:
                     raise AssertionError(f"Unexpected successful operation {other!r}: {case['id']}")
         except incr.IncrementError as refused:
@@ -45,8 +52,8 @@ def main() -> None:
             code = protocol_code(refused)
             assert code == case["error"], (case["id"], code, refused)
         else:
-            assert "expected" in case, (case["id"], case["error"], result)
-            actual = json.dumps(result.to_dict(), sort_keys=True)
+            assert "expected" in case, (case["id"], case["error"], record)
+            actual = json.dumps(record, sort_keys=True)
             expected = json.dumps(case["expected"], sort_keys=True)
             assert actual == expected, (case["id"], actual, expected)
     print(
