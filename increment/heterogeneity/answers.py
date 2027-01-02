@@ -12,7 +12,6 @@ from typing import Any, ClassVar, NamedTuple
 
 import narwhals as nw
 import numpy as np
-from scipy import special
 
 from increment.cells import (
     NEVER_MEMBER,
@@ -28,7 +27,7 @@ from increment.columns import missing, open_table
 from increment.compare import UNRELIABLE
 from increment.design import label
 from increment.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
-from increment.numerics import critical, narrowest_df
+from increment.numerics import critical, narrowest_df, p_value
 from increment.pool import FEWEST, pooled_mean, shrink, spread_of
 from increment.result import Result, ResultRow
 from increment.segments import FEW, FEW_CLUSTERS
@@ -529,7 +528,7 @@ def test(
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
         notes += [note for note in _small(key, members, source.word) if note not in notes]
-        if any(map(_slope_of, members)):
+        if _slope_of(members):
             message = (
                 f"these rows are calibrated by a slope, and the {source.word}' effects differ only "
                 "if it differs from 0: a p-value is the larger of Cochran's and the slope's own"
@@ -616,10 +615,10 @@ def _widened(group: _Siblings, tail: float) -> np.ndarray:
     return group.shared * wider / critical(tail, None)
 
 
-def _slope_of(row: ResultRow) -> list[float] | None:
-    """The slope a long-term row is calibrated by, its error and that error's degrees of freedom."""
-    held = [row.extra.get(name) for name in SLOPE]
-    return None if None in held else held
+def _slope_of(rows: Iterable[ResultRow]) -> list[float] | None:
+    """The slope these rows are calibrated by, its error and that error's degrees of freedom."""
+    held = ([row.extra.get(name) for name in SLOPE] for row in rows)
+    return next((one for one in held if None not in one), None)
 
 
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
@@ -636,12 +635,11 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
     (pooled, *ends), reason = _shown(pooled, scale)
     if len(group.y) < FEWEST:
         ends, reason = (None, None), "interval_needs_three_segments"
-    p_value = found.p_value
-    if held := next(filter(None, map(_slope_of, group.used)), None):
+    if held := _slope_of(group.used):
         # Differences of calibrated effects are the slope times those of the index.
         slope, se, slope_df = held
-        own = 2.0 * float(special.stdtr(slope_df, -abs(slope) / se)) if se else float(not slope)
-        p_value = max(p_value, own)
+        own = p_value(slope / se, slope_df, "two-sided") if se else float(not slope)
+        found = found._replace(p_value=max(found.p_value, own))
     known |= {"spread": math.sqrt(found.tau2), "i2": found.i2}
     known |= {"i2_lower": found.i2_lower, "i2_upper": found.i2_upper}
     if group.lost["lost_to_outcomes"]:
@@ -649,8 +647,8 @@ def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference,
         known |= dict.fromkeys(("spread", "i2", "i2_lower", "i2_upper"))
     row = Difference(
         **known,
-        finding="differs" if p_value < alpha else "inconclusive",
-        p_value=p_value,
+        finding="differs" if found.p_value < alpha else "inconclusive",
+        p_value=found.p_value,
         q=found.q,
         pooled=pooled,
         pooled_lower=ends[0],
@@ -820,7 +818,7 @@ def contrast(
     (one, var_one), (other, var_other) = pair
     apart, se, df = one - other, math.sqrt(var_one + var_other), None
     sides = (rows[label(segment)], rows[label(against)])
-    if held := next(filter(None, map(_slope_of, sides)), None):
+    if held := _slope_of(sides):
         # The slope's relative error moves the difference as a whole.
         slope, slope_se, slope_df = held
         more = abs(apart) * slope_se / abs(slope) if slope else 0.0
@@ -840,9 +838,7 @@ def contrast(
         effect_lower=lower,
         effect_upper=upper,
         confidence=1.0 - alpha,
-        notes=tuple(
-            _small(key, (rows[label(segment)], rows[label(against)]), omit="shared_error_unknown")
-        ),
+        notes=tuple(_small(key, sides, omit="shared_error_unknown")),
     )
 
 
