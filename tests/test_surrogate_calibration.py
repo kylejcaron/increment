@@ -192,14 +192,17 @@ def _joined(*errors):
     return math.sqrt(squares), squares**2 / sum(se**4 / df for se, df in errors)
 
 
-def test_the_row_is_the_slope_times_todays_with_the_historys_errors(bare, made):
+@pytest.mark.parametrize(("side", "tail"), [("two-sided", 0.025), ("greater", 0.05)])
+def test_the_row_is_the_slope_times_todays_with_the_historys_errors(bare, made, side, tail):
     index = _given(bare, made, X[:4], OFF[:4])  # so few that more users could widen it
-    (row,), (today,), fit = _once(index).rows, _once(bare).rows, index.check.slope()
+    given = ARMS | {"alternative": side}
+    (row,), (today,) = (_once(one, given=given).rows for one in (index, bare))
+    fit = index.check.slope()
     b, e, own = fit.slope, math.log1p(today.lift), today.log_lift_se
     history = (abs(e) * fit.se, 3), (fit.spread, fit.spread_df)
     added, added_df = _joined(*history)
     error = math.hypot(b * own, added)
-    half = narrowest_half(b * own, today.df, added, added_df, 0.025)
+    half = narrowest_half(b * own, today.df, added, added_df, tail)
     ends = [math.expm1(b * e + side * half) for side in (-1, 0, 1)]
     assert (row.method, row.slope) == ("calibrated_index", b)
     assert [row.lift_lower, row.lift, row.lift_upper] == pytest.approx(ends, rel=1e-4)
@@ -398,3 +401,5 @@ def test_a_slope_too_poorly_known_for_any_users_says_what_can_settle_it(
         notes = {note.code: note for note in ask(index).notes}
         found = notes.get("slope_cannot_settle")
         assert (found and found.details["one_readout"]) is want
+    within = _once(index, role="guardrail", better="higher", margin_lift=0.05)
+    assert "slope_cannot_settle" not in {note.code for note in within.notes}  # no test against 0
