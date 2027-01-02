@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from fractions import Fraction
 
 from increment.cells import Effect, Key, Note, Row, Test
@@ -37,7 +38,7 @@ def cut(
     schedules' own beside Student's (§2.6), and the lift follows from it.
     """
     reason = untested(found, test)
-    lift, unlifted = _lift(found, test, tested=reason is None and redraws is None)
+    lift, unlifted = _lift(found, test, tested=reason is None)
     known = {"key": key, "method": found.method, "scale": "diff", "control": level, "lift": lift}
     if reason is None and found.adjusts:
         reason, unlifted = WITHOUT_POINT, None  # it explains control's average too, which is shown
@@ -60,12 +61,12 @@ def cut(
         p = max(p, redraws.p_value(float(test.null), test.side))
         ends = _redrawn_ends(redraws, test, lower, upper)
         if ends is None:  # no finding, and no interval to show
+            known |= {"lift": lift and Effect(lift.point), "reason": TOO_FEW}
             diff = Effect(found.point, found.se, found.df)
-            return Row(diff=diff, p_value=p, rejected=False, **{**known, "reason": TOO_FEW})
+            return Row(diff=diff, p_value=p, rejected=False, **known)
         lower, upper = ends
-        if lift is not None:
-            base = float(found.control.level)
-            lift, unlifted = _redrawn_lift(lift.point, base, redraws, ends, test)
+        if unlifted in (None, "one_sided"):
+            lift, unlifted = _widened(lift, float(found.control.level), redraws, ends, test)
             known |= {"lift": lift, "extra": {**extra, "lift_reason": unlifted}}
     sure = test.confidence(lower, upper, spent)
     diff = Effect(found.point, found.se, found.df, lower, upper, sure)
@@ -93,23 +94,24 @@ def _outside(test: Test, lower: float | None, upper: float | None) -> bool:
     return {"two-sided": below or above, "greater": below, "less": above}[test.side]
 
 
-def _redrawn_lift(
-    point: float,
+def _widened(
+    lift: Effect,
     level: float,
     redraws: Redraws,
     ends: tuple[float | None, float | None],
     test: Test,
 ) -> tuple[Effect, str | None]:
-    """The lift with the ends of the difference (§2.6): under an effect d control's level is the
-    one measured, and the arm's share of what d falls short of the estimate."""
-    lifts = []
-    for end in ends:
+    """The lift with each end as far out as that of the difference (§2.6): under an effect d
+    control's level in these windows is `level` and the arm's share of what d falls short by."""
+    shown = []
+    for end, own, farther in zip(ends, (lift.lower, lift.upper), (min, max), strict=True):
         base = level if end is None else level + redraws.share * (redraws.centre - end)
         if base <= 0:
-            return Effect(point), "nonpositive_mean"
-        lifts.append(None if end is None else end / base)
-    shown = test.shown(*lifts)
-    lift = Effect(point, None, redraws.n - 1, *shown, test.confidence(*shown, test.spent()))
+            return Effect(lift.point), "nonpositive_mean"
+        shown.append(None if end is None or own is None else farther(own, end / base))
+    lower, upper = shown
+    sure = test.confidence(lower, upper, test.spent())
+    lift = replace(lift, lower=lower, upper=upper, confidence=sure)
     return lift, "one_sided" if test.opens else None
 
 

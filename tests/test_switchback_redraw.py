@@ -129,11 +129,16 @@ def test_a_one_sided_end_over_the_schedules_is_the_margin_just_passed(alternativ
     assert passes(end + out * 1e-3) and not passes(end - out * 1e-3)
 
 
-def test_a_redrawn_lift_end_is_the_effect_over_the_control_level_it_implies():
+@pytest.mark.parametrize("apart", [0.0, 4.0])
+def test_a_lift_ends_where_its_t_and_the_difference_both_rule_out_more(apart):
+    """Stores far apart in level leave the lift less certain than the difference."""
     schedule = scheduled(HALF, cycles=9, units=("n", "s", "e"))
-    table = panel(schedule)
+    table = panel(schedule).with_columns(y=pl.col("y") + apart * pl.col("unit").eq("n"))
     row = incr.analyze(table, design=schedule, metrics=METRICS[:1], alpha=0.1).rows[0]
-    _, control = levels(table, schedule, "y", row.arm)
-    level = control.mean()
+    treated, control = levels(table, schedule, "y", row.arm)
     for effect, lift in ((row.diff_lower, row.lift_lower), (row.diff_upper, row.lift_upper)):
-        assert lift == pytest.approx(effect / (level + 0.5 * (row.diff - effect)), rel=1e-9)
+        of_effect = effect / (control.mean() + 0.5 * (row.diff - effect))
+        by_t = stats.ttest_1samp(treated - (1 + lift) * control, 0.0).pvalue
+        assert by_t <= 0.1 * (1 + 1e-6)
+        assert abs(lift - row.lift) >= abs(of_effect - row.lift) * (1 - 1e-9)
+        assert by_t == pytest.approx(0.1, rel=1e-6) or lift == pytest.approx(of_effect, rel=1e-9)

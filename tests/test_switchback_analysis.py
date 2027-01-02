@@ -326,9 +326,8 @@ def test_whole_numbers_past_the_floats_are_exact():
         table, design=schedule, metrics=[incr.mean("y"), incr.mean("far")]
     ).rows
     assert (far.diff, far.se, far.p_value) == (near.diff, near.se, near.p_value)
-    # Redrawn contrasts stay exact only within floats' 2**53: the margin here is 2**30.
-    moved = table.with_columns(far=pl.col("w") - 2**30 * pl.col("arm").ne("a").cast(pl.Int64))
-    guard = incr.mean("far", role="guardrail", better="higher", margin_diff=2.0**30)
+    moved = table.with_columns(far=pl.col("w") - 2**60 * pl.col("arm").ne("a").cast(pl.Int64))
+    guard = incr.mean("far", role="guardrail", better="higher", margin_diff=2.0**60)
     held = incr.analyze(moved, design=schedule, metrics=[guard]).rows[0]
     one = incr.analyze(table, design=schedule, metrics=[incr.mean("y")], alternative="greater")
     assert held.p_value == one.rows[0].p_value  # the margin leaves before anything is rounded

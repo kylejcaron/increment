@@ -210,7 +210,11 @@ def _over_schedules(panel: Panel, measure: PeriodValues, found: SwitchbackEstima
     plain = measure.kind in ("mean", "conversion") and measure.covariate is None
     if panel.law.coin or not plain or len(schedule.draws(panel)) > LARGE:
         return False
-    return found.reason is None and found.control is not None and bool(found.se)
+    if found.reason is not None or found.control is None or not found.se:
+        return False
+    # Whole numbers that no float tells apart stay with Student's t, which is exact.
+    held = measure.outcome
+    return bool(held.coarse or held.values.max() - held.values.min() <= 2**53)
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> object:
