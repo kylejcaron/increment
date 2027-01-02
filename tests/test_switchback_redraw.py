@@ -11,7 +11,7 @@ from scipy import stats
 import increment as incr
 from increment.switchback import Paired, draw
 
-from .test_switchback_analysis import LAWS, METRICS, levels, panel, scheduled
+from .switchback_support import LAWS, METRICS, levels, panel, scheduled
 
 HALF = Paired(
     treatment="b", probability=0.5, shared=False, washout=1, observe=3, carryover=1, burnout=1
