@@ -105,8 +105,8 @@ class Orders:
         """The test at the level that p-values over the schedules reach, and the chance of a usable
         schedule with which none can be below the level asked for (§2.6).
 
-        P-values come in steps of the chance of a typical schedule, with its mirror where that is
-        as far out, and none is smaller than the chance of the schedule that ran.
+        P-values come in steps of the chance of a typical schedule among those that are read, for
+        both directions in a two-sided test, and none is smaller than that of the one that ran.
         """
         draws, two = design.cycles * (1 if self.shared else design.units), test.side == "two-sided"
         if draws > LARGE:

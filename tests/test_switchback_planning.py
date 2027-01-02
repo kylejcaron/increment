@@ -213,9 +213,9 @@ THIRD = Baseline.conversion(FixedCount(periods=3, treated={"t": 1}, **SHARED), 0
 @pytest.mark.parametrize(
     ("base", "diff", "alternative", "cycles"),
     [
-        (PAIRED_HALF, 0.9, "two-sided", 5),  # 2/32 = 0.0625, above 0.05
+        (PAIRED_HALF, 0.9, "two-sided", 5),  # 2/30, above 0.05
         (FIXED_HALF, 0.2, "two-sided", 2),  # 2/36 = 0.056
-        (PAIRED_HALF, 0.9, "greater", 4),  # 1/16 = 0.0625
+        (PAIRED_HALF, 0.9, "greater", 4),  # 1/14
     ],
 )
 def test_a_design_with_too_few_schedules_has_no_power(base, diff, alternative, cycles):
@@ -227,9 +227,9 @@ def test_a_design_with_too_few_schedules_has_no_power(base, diff, alternative, c
 @pytest.mark.parametrize(
     ("base", "diff", "alternative", "cycles"),
     [
-        (PAIRED_HALF, 0.9, "two-sided", 6),  # 2/64 = 0.031, below 0.05
+        (PAIRED_HALF, 0.9, "two-sided", 6),  # 2/62, below 0.05
         (FIXED_HALF, 0.2, "two-sided", 3),  # 2/216
-        (PAIRED_HALF, 0.9, "greater", 5),  # 1/32
+        (PAIRED_HALF, 0.9, "greater", 5),  # 1/30
     ],
 )
 def test_a_design_with_enough_schedules_can_reject(base, diff, alternative, cycles):
